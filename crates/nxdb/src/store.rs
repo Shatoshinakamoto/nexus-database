@@ -415,7 +415,7 @@ fn read_router(rr: &mut PartitionReader) -> Result<RouterState, String> {
                 || l.leaves.len() > router::MAX_LEAVES
                 || l.leaves
                     .iter()
-                    .any(|n| !router::valid_name(n) || !seen.insert(n.as_str()))
+                    .any(|n| !router::valid_topic(n) || !seen.insert(n.as_str()))
             {
                 return Err("router topics are not valid".into());
             }

@@ -78,7 +78,7 @@ const USAGE: &str = "usage:
   nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
   nxdb store slice <store-dir> [--max-groups 1..64]
   nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
-  nxdb store teach <store-dir> --leaf L1/L2/L3 --file TEXT-FILE|- [--id N] [--wear-ledger FILE]
+  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--wear-ledger FILE]
   nxdb store forget <store-dir> <id> [--wear-ledger FILE]
   nxdb store compact <store-dir> [--no-slice] [--wear-ledger FILE]
   nxdb store index-ids <store-dir>
@@ -1189,7 +1189,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some("teach") => {
                     // NXDB-35: teach one document (text from a file or stdin, <= 64 KiB).
                     let d = Path::new(args.get(2).ok_or_else(|| usage("store teach needs a store folder"))?);
-                    let leaf = flag(args, "--leaf").ok_or_else(|| usage("store teach needs --leaf L1/L2/L3"))?;
+                    let leaf =
+                        flag(args, "--leaf").ok_or_else(|| usage("store teach needs --leaf TOPIC (1 to 6 levels)"))?;
                     let src = flag(args, "--file").ok_or_else(|| usage("store teach needs --file FILE (or -)"))?;
                     let id = num::<u64>(args, "--id").map_err(|e| usage(&e))?;
                     let text = read_text_capped(src, store::MAX_TEACH_BYTES).map_err(rt)?;

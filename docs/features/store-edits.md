@@ -8,7 +8,9 @@ NXDB-35 closes it without giving up what makes the NXDB format different: partit
 chunk-verified files with a Merkle root (they can be signed and checked one by one), and the router stays a
 naive Bayes topic model plus word-pair sketches.
 
-* **teach** adds one document to a topic (three levels, `l1/l2/l3`, created if new). It is found by the next
+* **teach** adds one document to a topic (1 to 6 levels since NXDB-37, for example `Place/Stream/River`; created
+  if new). The same text taught twice to one topic is stored once: the second teach writes nothing and reports
+  the existing document in `duplicate_of` (catdb's rule, NXDB-37). It is found by the next
   query, by exact phrase (sketch path) and by topic.
 * **forget** removes one document by id. Its text leaves the live partition file at once, its words leave the
   topic counts.
@@ -65,6 +67,10 @@ flowchart TB
   then the id index, removes the edits file and rebuilds the sliced sketch if there was one and edits were folded
   (`--no-slice` skips that). A store with
   edits in force refuses `store slice` and `store index-ids` until it is compacted.
+* **No duplicate text in a topic** (NXDB-37): before writing, teach takes the topic's partitions whose word-pair
+  sketch holds the text's first 32 word pairs (a sketch never misses; a partition without a sketch in RAM is
+  always taken), reads their verified documents and compares the text byte for byte. A match ends the teach with
+  `duplicate_of` set and nothing written, logged or committed. The same text in another topic is a new document.
 
 Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `compact`, `index_ids`,
 `edit_bench`, `Edits`, `IdIndex`), `router.rs` (`apply_doc`, `shift_word`, `add_leaf`, `push_partition`,
@@ -78,7 +84,8 @@ Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `com
 | Two writers overwrite each other's edits | OS advisory lock on `edit.lock` (`File::try_lock`, released by the OS if the holder dies; 5 s wait then refuse); an editor also refuses when the router root or edits generation changed since it opened the store | `store_edit.rs` `lock`, `begin_edit` | CWE-362, CWE-367, CWE-667 |
 | A crash leaves a half-applied edit | fixed order: partition `.next` synced; edits `.next` synced and renamed (commit); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its `.next` file if that has the right root, else the store is refused | `store_edit.rs`, `store.rs` | NIST SI-7, CWE-345, CWE-662 |
 | Damaged or tampered edits or id files | both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions | `store_edit.rs` `Edits::validate`, `IdIndex::load` | CWE-20, CWE-191, CWE-129, CWE-345 |
-| Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic three allow-listed levels, edits file <= 256 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
+| A damaged partition hides a duplicate (NXDB-37) | a candidate partition that fails its root or chunk check stops the teach with an error instead of being skipped | `store_edit.rs` `find_duplicate` | NIST SI-7, CWE-345 |
+| Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file <= 256 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
 | Forgotten text kept somewhere | the partition is replaced at once; the edits file holds only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
 | Edits without accountability (who removed what, when) | each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; `store log` finds the first changed or removed entry | `store_edit.rs` `log_append`, `read_log` | NIST AU-2, AU-3, AU-9, AU-10 |
@@ -155,14 +162,21 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 | `partition ... does not have the root the edits require` | a partition changed outside NXDB or was damaged | restore it from a copy or rebuild the store |
 | `the edit log's last entry does not match its hash` | `edits-log.jsonl` was changed or damaged | inspect with `nxdb store log`; restore the log from a copy (edits stay stopped until the tail is valid) |
 | `too many edits since the last compaction` | edits file would pass 256 MiB | `nxdb store compact <dir>` |
-| `topic must be three levels like Place/Stream/River` | topic name format | use three `/`-separated parts of letters, digits, `_` |
+| `topic must be 1 to 6 levels like Place/Stream/River` | topic name format | use 1 to 6 non-empty `/`-separated parts of letters, digits, `_` |
+| report has `duplicate_of` | the topic already holds exactly this text (NXDB-37); nothing was written | nothing to do; forget that id first to store it again, or teach it to another topic |
+| `partition ... of this topic failed its check; cannot look for a duplicate` | a partition of the topic is damaged, so a duplicate could be hidden | `nxdb verify` the store's partitions; restore the damaged one from a copy or rebuild |
 
 ## 8. Test evidence
 
 * Unit tests (`store::edit::tests`): `teach_then_forget_is_exact_and_survives_reopen`,
   `forget_base_new_topic_sliced_overrides_and_compact`, `crash_after_commit_rolls_forward_and_damage_is_refused`,
-  `refusals_and_two_writers`, `stores_without_id_index_get_one`, `edit_log_chains_and_detects_changes`;
+  `refusals_and_two_writers`, `stores_without_id_index_get_one`, `edit_log_chains_and_detects_changes`,
+  NXDB-37 `duplicate_text_is_not_stored_twice_in_one_topic`, `topics_from_one_to_six_levels`;
   `cargo test -p nxdb` 93 + 2 pass, clippy
   `-D warnings` clean (2026-12-12).
 * Bench on the 240,942-document store and the catdb comparison:
   [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).
+* NXDB-37 on the same store ([data/nxdb37/runs.json](../research/data/nxdb37/runs.json)): 200 corpus documents
+  taught again were all reported as `duplicate_of` their own id with nothing written (6.3 ms p50 per check through
+  the CLI); edit-bench teach p50 5.13 ms (5.06 ms before the duplicate check), forget 7.23 ms; a fresh build gives a
+  byte-identical router and partitions and `route-bench` has 0 differences.

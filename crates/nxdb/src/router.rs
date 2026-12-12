@@ -62,6 +62,16 @@ pub(crate) fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"_/".contains(&c))
 }
 
+/// Most levels in a topic name (NXDB-37: catdb's category depth).
+pub const MAX_TOPIC_DEPTH: usize = 6;
+
+/// A topic name: allow-listed characters (`valid_name`) and 1 to `MAX_TOPIC_DEPTH` non-empty `/`-separated levels.
+///
+/// Security: no empty level, so no leading, trailing or doubled `/` and never a `..`-like segment (CWE-20, CWE-22).
+pub(crate) fn valid_topic(s: &str) -> bool {
+    valid_name(s) && s.split('/').count() <= MAX_TOPIC_DEPTH && s.split('/').all(|l| !l.is_empty())
+}
+
 /// FNV-1a 64-bit (filter hashing only; not a security hash).
 fn fnv(bytes: &[u8], seed: u64) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64 ^ seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
@@ -267,7 +277,7 @@ pub fn sketch_of(grams: &[Vec<u8>], sketch_bits: u32) -> Bloom {
 pub struct TopicCounts {
     /// Word list; a word's position is its id.
     pub vocab: Vec<String>,
-    /// Leaf topic names (`l1/l2/l3`).
+    /// Leaf topic names (`l1/l2/l3`; since NXDB-37 1 to 6 levels).
     pub leaves: Vec<String>,
     /// Documents per leaf.
     pub leaf_docs: Vec<u64>,
@@ -304,16 +314,34 @@ pub struct Index {
     live_words: usize,
 }
 
-/// One corpus line (`{id, l1, l2, l3, shard, text}`; `id` optional).
+/// One corpus line: `{id, l1, l2, l3, shard, text}` (three levels) or, since NXDB-37, `{id, topic, shard, text}`
+/// with a topic of 1 to 6 levels (`a/b/c/d`); `id` optional. Exactly one of the two topic forms.
 #[derive(Deserialize)]
 pub struct CorpusLine {
     #[serde(default)]
     pub id: Option<u64>,
-    pub l1: String,
-    pub l2: String,
-    pub l3: String,
+    #[serde(default)]
+    pub l1: Option<String>,
+    #[serde(default)]
+    pub l2: Option<String>,
+    #[serde(default)]
+    pub l3: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
     pub shard: String,
     pub text: String,
+}
+
+impl CorpusLine {
+    /// The line's topic name (`l1/l2/l3`, or `topic`), or None when it gives both forms, neither, or only part of
+    /// `l1/l2/l3`. The name is not validated here (`valid_topic`).
+    pub fn leaf(&self) -> Option<String> {
+        match (&self.topic, &self.l1, &self.l2, &self.l3) {
+            (Some(t), None, None, None) => Some(t.clone()),
+            (None, Some(a), Some(b), Some(c)) => Some(format!("{a}/{b}/{c}")),
+            _ => None,
+        }
+    }
 }
 
 /// Reads a JSONL file line by line with caps, calling `f` on each parsed line.
@@ -368,8 +396,12 @@ pub fn scan_corpus(
         if bad.is_some() {
             return;
         }
-        let leaf = format!("{}/{}/{}", d.l1, d.l2, d.l3);
-        if !valid_name(&leaf) || !valid_name(&d.shard) || !d.shard.starts_with(&format!("{leaf}/")) {
+        // SECURITY: allow-listed topic of 1..=6 non-empty levels and a shard under its own topic (CWE-20, CWE-22).
+        let Some(leaf) = d.leaf().filter(|l| valid_topic(l)) else {
+            bad = Some("topic or shard name not allowed");
+            return;
+        };
+        if !valid_name(&d.shard) || !d.shard.starts_with(&format!("{leaf}/")) {
             bad = Some("topic or shard name not allowed");
             return;
         }
@@ -539,7 +571,7 @@ impl TopicCounts {
         for _ in 0..nl {
             let n = c.u16()? as usize;
             let name = std::str::from_utf8(c.take(n)?).map_err(|_| "leaf name is not UTF-8".to_string())?;
-            if !valid_name(name) {
+            if !valid_topic(name) {
                 return Err("leaf name not allowed".into());
             }
             tc.leaves.push(name.to_string());
@@ -676,16 +708,20 @@ impl Index {
 
     /// Builds the tree levels from the leaf names (level-1 and level-2 names sorted, leaves in index order: the v1
     /// order) and refreshes priors and totals.
+    ///
+    /// NXDB-37: topics have 1 to 6 levels. The beam's tree keeps three levels: the first level, the first two levels
+    /// (a one-level topic is its own group), then every topic under that group, however deep, as one choice. The
+    /// default hybrid router scores all topics flat, so depth does not change it.
     fn rebuild_tree(&mut self) {
         let mut tree: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
         for (i, name) in self.leaves.iter().enumerate() {
             let mut it = name.splitn(3, '/');
-            let (a, b) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
-            tree.entry(a.to_string())
-                .or_default()
-                .entry(format!("{a}/{b}"))
-                .or_default()
-                .push(i);
+            let a = it.next().unwrap_or("");
+            let group = match it.next() {
+                Some(b) => format!("{a}/{b}"),
+                None => a.to_string(),
+            };
+            tree.entry(a.to_string()).or_default().entry(group).or_default().push(i);
         }
         self.flat = Level::new((0..self.leaves.len()).map(|l| vec![l]).collect());
         self.l1_names = tree.keys().cloned().collect();
@@ -893,7 +929,7 @@ impl Index {
         if let Some(i) = self.leaf_index(name) {
             return Ok(i);
         }
-        if !valid_name(name) || self.leaves.len() >= MAX_LEAVES {
+        if !valid_topic(name) || self.leaves.len() >= MAX_LEAVES {
             return Err("topic not allowed".into());
         }
         self.leaves.push(name.to_string());

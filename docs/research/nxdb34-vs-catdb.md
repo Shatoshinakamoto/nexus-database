@@ -105,8 +105,8 @@ copy, hashed per 64 KiB chunk under a Merkle root that can be signed (NXDB-10b).
 | Storage tiers, drive detection, write-wear budget | no | yes (NXDB-2, 3, 25) |
 | Guards and safeguard detectors | no | yes (NXDB-9, 9f, 9g) |
 | MCP server | yes | yes, read-only (NXDB-19) |
-| Category depth | up to 6 levels | exactly 3 levels: **gap**, row NXDB-37 |
-| Duplicate refusal on teach (same text, same category) | yes | no: **gap**, row NXDB-37 |
+| Category depth | up to 6 levels | exactly 3 levels: **gap**, row NXDB-37 (*closed 2026-12-12: 1 to 6 levels*) |
+| Duplicate refusal on teach (same text, same category) | yes | no: **gap**, row NXDB-37 (*closed 2026-12-12: same text in one topic stored once, `duplicate_of`*) |
 | Office / PDF / e-book import (nexus-docconv) | yes | no: **gap**, row NXDB-38 |
 | Research cache (link -> what was read, expiry) | yes | no: **gap**, row NXDB-38 |
 | Used by nexus-runtime chat (`nexus_catdb`, auto-bound) and the desktop | yes | no, CLI and MCP only: **gap**, rows NXDB-20, NXDB-39 |

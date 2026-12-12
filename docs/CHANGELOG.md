@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-37: teach parity with catdb)
+
+### Added
+- `store teach` stores the same text only once per topic: a second teach writes nothing and reports the existing
+  document in `duplicate_of` (`EditReport.duplicate_of`, `Store::find_duplicate`).
+- Topics of 1 to 6 levels (`router::MAX_TOPIC_DEPTH`, `valid_topic`): corpus lines may give `{"topic": "a/b/c/d"}`
+  instead of `l1`, `l2`, `l3`; `store teach --leaf` takes 1 to 6 levels.
+- Tests `duplicate_text_is_not_stored_twice_in_one_topic`, `topics_from_one_to_six_levels`; data
+  docs/research/data/nxdb37/ (241k store: 200/200 duplicates found, build and routing unchanged).
+
+### Changed
+- Topic names with an empty level (`A//B`, leading or trailing `/`) are refused in corpora, router files, edits
+  files and teach (they were accepted before).
+- The tree beam groups a one-level topic under itself instead of under `name/`.
+
 ## 2026-12-12 (NXDB-9c: guard-model detector measured)
 
 ### Added

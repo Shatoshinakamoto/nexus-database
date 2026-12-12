@@ -19,6 +19,10 @@ The measured default ([research/nxdb5-router-bench.md](../research/nxdb5-router-
 
 The older catdb rule (gate + top-2, read everything when unsure) and a tree beam are kept as options for comparison.
 
+Topics have 1 to 6 levels (NXDB-37, catdb's depth; corpus lines give `l1`, `l2`, `l3` or one `topic` path). The
+hybrid scores every topic flat, so depth does not change it. The tree beam keeps three steps: the first level, the
+first two levels, then every topic under those two levels, however deep, as one choice.
+
 ## 2. How it works
 
 ```mermaid
@@ -56,7 +60,7 @@ makes many partitions pass the sketch.
 |---|---|---|
 | Corpus capped at 4 GiB and 1,000,000 lines, query files at 64 MiB and 100,000 lines, 64 KiB per line, 4,096 tokens per query, streamed line by line | `router.rs` | CWE-400, NIST SC-5 |
 | Typed JSON fields with serde; any bad line is an error with a line number and no content echoed | `router.rs` | CWE-20, CWE-209, ASVS V5.1 |
-| Topic and partition names allow-listed (letters, digits, `_` and `/` only: no dots, so no `..`); a test feeds a `../` name and expects refusal | `router.rs` | CWE-22, CWE-117 |
+| Topic and partition names allow-listed (letters, digits, `_` and `/` only: no dots, so no `..`); a test feeds a `../` name and expects refusal. Topics have 1 to 6 non-empty levels (NXDB-37, `valid_topic`) | `router.rs` | CWE-22, CWE-117, CWE-20 |
 | Scores computed in log space, softmax with max subtraction | `router.rs` | CWE-682 |
 | The Bloom filter has no false negatives; its hash (FNV) is not cryptographic, so crafted text can only cause false positives: extra reads, never a missed or wrong partition. The hybrid's 64-partition cap bounds that cost | `router.rs` | CWE-400 (accepted, bounded) |
 | `route-bench` is read-only; `--sketch-bits` allow-listed to 1..32 | `bin/nxdb.rs` | NIST AC-6 |
@@ -144,7 +148,8 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 | Error | Cause and fix |
 |---|---|
 | `nxdb: line N longer than 64 KiB` | a corpus or query line is too long; split the document |
-| `nxdb: line N is not valid` | the line is not the expected JSON shape (`l1`, `l2`, `l3`, `shard`, `text`); re-run `prepare_dbpedia.py` |
+| `nxdb: line N is not valid` | the line is not the expected JSON shape (`l1`, `l2`, `l3`, `shard`, `text`, or `topic`, `shard`, `text`); re-run `prepare_dbpedia.py` |
+| `topic or shard name not allowed` | a topic with more than 6 levels or an empty level, both `topic` and `l1/l2/l3` (or only part of them) on one line, or a shard not under its topic |
 | `nxdb: ... name ...` refusal | a topic or shard name has characters outside the allow-list |
 | `--sketch-bits must be in 1..=32` | pick 2, 4 (default) or 10 |
 | Many partitions read for short queries | short phrases share common word pairs; use longer queries or raise `max_sketch` |

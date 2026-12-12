@@ -17,7 +17,8 @@ library only; run with `-I` so nothing from the current folder is imported.
 | `--topical N` | int | 2000 | 1..100000 | Topical evaluation queries from the test split (1,000 calibration from val) |
 | `--seed N` | int | 0 | 0..2^32-1 | Seed for shard order and query sampling |
 
-**Outputs:** `corpus.jsonl` (`{id, l1, l2, l3, shard, text}`), `queries-known-{cal,eval}.jsonl`
+**Outputs:** `corpus.jsonl` (`{id, l1, l2, l3, shard, text}`; `nxdb store build` also takes `{id, topic, shard, text}`
+with a 1- to 6-level topic, NXDB-37), `queries-known-{cal,eval}.jsonl`
 (`{id, query, target_shard, target_doc}`), `queries-topical-{cal,eval}.jsonl` (`{id, query, target_leaf}`),
 `meta.json` (seed, counts, SHA-256 of every input and output). The JSON summary goes to stdout.
 

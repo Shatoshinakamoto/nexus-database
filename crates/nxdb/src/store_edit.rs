@@ -33,7 +33,11 @@
 //     place (the commit point); then the partition renamed over the old one and the folder synced. `open` checks
 //     every edited partition's root against the committed edits: a crash after the commit is finished from the
 //     `.next` file, anything else is refused, never guessed (NIST SI-7, CWE-345, CWE-662).
-//   - Caps before work: document text 64 KiB, topic names allow-listed with exactly three levels, edits file
+//   - NXDB-37: teach refuses to store the same text twice in one topic (catdb's rule): the candidates are the
+//     topic's partitions whose word-pair sketch holds the text's first word pairs (no false negatives), and their
+//     verified documents are compared byte for byte; a partition that fails its check stops the teach instead of
+//     being skipped (fail closed, CWE-345).
+//   - Caps before work: document text 64 KiB, topic names allow-listed with 1 to 6 levels (NXDB-37), edits file
 //     256 MiB, id index 1 GiB, partition documents 1 GiB (CWE-20, CWE-400); integer counts are checked so a forget
 //     can never drive a count below zero (CWE-191).
 //   - File names come from the allow-listed `pNNNNNN.nxdbp` pattern only, never from file contents (CWE-22).
@@ -49,7 +53,7 @@ use super::{
     is_part_file, list_parts, part_file, read_segment, write_part, DocLine, Store, MAX_DOCS_BYTES, STORE_FORMAT,
 };
 use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
-use crate::router::{self, bigram_bytes, tokens, valid_name, Index, PartitionInfo};
+use crate::router::{self, bigram_bytes, tokens, valid_name, valid_topic, Index, PartitionInfo};
 use crate::sliced::{self, SlicedUse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -403,14 +407,17 @@ fn is_root(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Topic names must have exactly three allow-listed levels (`l1/l2/l3`): the topic tree has three levels.
+/// Topic names: 1 to 6 allow-listed, non-empty levels (NXDB-37; three before, `l1/l2/l3`).
 fn check_leaf(leaf: &str) -> Result<(), String> {
-    let parts: Vec<&str> = leaf.split('/').collect();
-    if !valid_name(leaf) || parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
-        return Err("topic must be three levels like Place/Stream/River (letters, digits, _)".into());
+    if !valid_topic(leaf) {
+        return Err("topic must be 1 to 6 levels like Place/Stream/River (letters, digits, _)".into());
     }
     Ok(())
 }
+
+/// Word pairs used to find duplicate candidates: a partition holding the whole text holds its first pairs too, so
+/// this prefix finds every candidate while keeping sliced-sketch row reads bounded for long texts (NXDB-37).
+const DEDUPE_PREFIX_WORDS: usize = 33;
 
 impl Edits {
     fn new(router_root: &str, generation: u64) -> Edits {
@@ -721,6 +728,10 @@ pub struct EditReport {
     pub partition_doc_bytes: u64,
     /// Wall time of the whole edit (lock, read, write, sync, commit, model update).
     pub ms: f64,
+    /// NXDB-37: set when teach found the same text already in the topic: the id of that document. Nothing was
+    /// written (`id`, `partition`, `root` and `generation` describe the existing document and the store as it is).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duplicate_of: Option<u64>,
 }
 
 impl Store {
@@ -801,9 +812,12 @@ impl Store {
     /// NXDB-35: teaches one document to topic `leaf` (three levels; created if new) with `id` (or the next free id).
     /// The document is findable by the next query on this handle; other open handles see it after reopening.
     ///
+    /// NXDB-37: when the topic already holds exactly this text, nothing is written and the report names the
+    /// existing document in `duplicate_of` (catdb's rule: the same text twice in one category changes nothing).
+    ///
     /// Errors: bad topic, empty / over 64 KiB / wordless text, an id already in the store, a missing id index, a
-    /// store changed by another writer, or any file error (then nothing was committed, or the edit is finished on
-    /// the next open).
+    /// store changed by another writer, a partition of the topic that fails its check while looking for a duplicate,
+    /// or any file error (then nothing was committed, or the edit is finished on the next open).
     pub fn teach(&mut self, leaf: &str, text: &str, id: Option<u64>) -> Result<EditReport, String> {
         let t0 = Instant::now();
         check_leaf(leaf)?;
@@ -831,6 +845,28 @@ impl Store {
             return Err("document id out of range".into());
         }
         let li = self.index.leaf_index(leaf);
+        // NXDB-37: the same text already in this topic is not stored twice.
+        if let Some(l) = li {
+            if let Some((dup, p)) = self.find_duplicate(l, text, &toks)? {
+                return Ok(EditReport {
+                    op: "teach".into(),
+                    id: dup,
+                    leaf: leaf.into(),
+                    shard: self.index.partitions[p].name.clone(),
+                    partition: self.files[p]
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    new_partition: false,
+                    root: self.metas[p].root.clone(),
+                    generation: self.generation(),
+                    partition_doc_bytes: self.index.partitions[p].bytes,
+                    ms: t0.elapsed().as_secs_f64() * 1e3,
+                    duplicate_of: Some(dup),
+                });
+            }
+        }
         // The topic's smallest partition under the append cap (ties: lowest number), else a new partition.
         let target = li.and_then(|l| {
             self.index.by_leaf[l]
@@ -918,7 +954,32 @@ impl Store {
             generation,
             partition_doc_bytes: jsonl.len() as u64,
             ms: t0.elapsed().as_secs_f64() * 1e3,
+            duplicate_of: None,
         })
+    }
+
+    /// NXDB-37: a document of topic `l` whose text is exactly `text`, with its partition index.
+    ///
+    /// Candidates are the topic's partitions whose word-pair sketch holds the text's first word pairs (a sketch has
+    /// no false negatives; a partition without a sketch in RAM is a candidate), then their verified documents are
+    /// compared byte for byte, so the answer is exact.
+    ///
+    /// Security: a candidate that cannot be read or fails its Merkle root / chunk checks is an error, not a "no":
+    /// a damaged partition could hide the duplicate (fail closed, CWE-345, NIST SI-7).
+    fn find_duplicate(&self, l: usize, text: &str, toks: &[String]) -> Result<Option<(u64, usize)>, String> {
+        let probe = toks[..toks.len().min(DEDUPE_PREFIX_WORDS)].join(" ");
+        for p in self.index.sketch_pass(&probe, Some(&self.index.by_leaf[l])) {
+            let Some((docs, _, _)) = self.read_docs(p) else {
+                return Err(format!(
+                    "partition {} of this topic failed its check; cannot look for a duplicate",
+                    self.index.partitions[p].name
+                ));
+            };
+            if let Some((id, _)) = docs.iter().find(|(_, t)| t == text) {
+                return Ok(Some((*id, p)));
+            }
+        }
+        Ok(None)
     }
 
     /// NXDB-35: forgets document `id`: its line leaves its partition file (replaced at once) and its words leave the
@@ -990,6 +1051,7 @@ impl Store {
             generation,
             partition_doc_bytes: kept.len() as u64,
             ms: t0.elapsed().as_secs_f64() * 1e3,
+            duplicate_of: None,
         })
     }
 }
@@ -1239,7 +1301,7 @@ pub fn edit_bench(
     let (mut fl, mut tl) = (Vec::new(), Vec::new());
     for d in &picked {
         let id = d.id.expect("checked");
-        let leaf = format!("{}/{}/{}", d.l1, d.l2, d.l3);
+        let leaf = d.leaf().ok_or("corpus line has no topic")?;
         fl.push(st.forget(id)?.ms);
         tl.push(st.teach(&leaf, &d.text, Some(id))?.ms);
     }
@@ -1255,7 +1317,7 @@ pub fn edit_bench(
     let qs = [probe.as_str(), picked[picked.len() / 2].text.as_str()];
     let scores = |st: &Store| -> Vec<Vec<f64>> { qs.iter().map(|q| st.index.leaf_log_scores(q)).collect() };
     let (r0, s0) = (roots_now(dir)?, scores(&st));
-    let leaf = format!("{}/{}/{}", picked[0].l1, picked[0].l2, picked[0].l3);
+    let leaf = picked[0].leaf().ok_or("corpus line has no topic")?;
     let t = st.teach(&leaf, "nxdb exactness probe zebra quartz violin", None)?;
     st.forget(t.id)?;
     let teach_forget_exact = roots_now(dir)? == r0 && scores(&st) == s0;
@@ -1477,14 +1539,140 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_text_is_not_stored_twice_in_one_topic() {
+        // NXDB-37: catdb's rule, the same text twice in one topic changes nothing; elsewhere it is a new document.
+        let dir = store("dedupe");
+        let mut st = Store::open(&dir, 64).unwrap();
+        // A text already in the built store (id 100, topic A/X/x1), taught again: nothing written.
+        let (r0, g0) = (roots(&dir), st.generation());
+        let rep = st.teach("A/X/x1", "red apple fruit sweet orchard", Some(900)).unwrap();
+        assert_eq!(rep.duplicate_of, Some(100));
+        assert_eq!((rep.id, rep.generation, st.generation()), (100, g0, g0));
+        assert_eq!(roots(&dir), r0);
+        assert!(!dir.join(EDITS_FILE).exists() && read_log(&dir, 0).unwrap().entries == 0);
+        assert_eq!(st.doc_location(900), None);
+        // The same text in another topic is a new document; a near copy (one byte differs) is too.
+        let other = st.teach("A/X/x2", "red apple fruit sweet orchard", None).unwrap();
+        assert_eq!(other.duplicate_of, None);
+        let near = st.teach("A/X/x1", "red apple fruit sweet orchard.", None).unwrap();
+        assert_eq!(near.duplicate_of, None);
+        // A new text taught twice (also a one-word text: every partition of the topic is a candidate), across a
+        // reopen (sketches and edits come from the files).
+        let first = st.teach("A/Y/y1", "parsnip winter root", None).unwrap();
+        let one = st.teach("A/Y/y1", "kohlrabi", None).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let g = st.generation();
+        assert_eq!(
+            st.teach("A/Y/y1", "parsnip winter root", None).unwrap().duplicate_of,
+            Some(first.id)
+        );
+        assert_eq!(st.teach("A/Y/y1", "kohlrabi", None).unwrap().duplicate_of, Some(one.id));
+        assert_eq!(st.generation(), g);
+        // After forgetting it, the text can be taught again.
+        st.forget(first.id).unwrap();
+        let again = st.teach("A/Y/y1", "parsnip winter root", None).unwrap();
+        assert_eq!(again.duplicate_of, None);
+        assert_ne!(again.id, first.id);
+        // The same with the sketches over the RAM cap (topics-only routing): candidates come from the topic alone.
+        let mut st0 = Store::open(&dir, 0).unwrap();
+        assert_eq!(
+            st0.teach("A/Y/y1", "parsnip winter root", None).unwrap().duplicate_of,
+            Some(again.id)
+        );
+        // A damaged partition of the topic stops the teach instead of hiding a duplicate.
+        let p = st0.index.by_leaf[st0.index.leaf_index("B/Z/z2").unwrap()][0];
+        let f = st0.files[p].clone();
+        let mut b = std::fs::read(&f).unwrap();
+        let at = b.windows(6).position(|w| w == b"desert").unwrap();
+        b[at] ^= 0x20;
+        std::fs::write(&f, b).unwrap();
+        assert!(st0
+            .teach("B/Z/z2", "desert sand dune dry heat", None)
+            .unwrap_err()
+            .contains("failed its check"));
+    }
+
+    #[test]
+    fn topics_from_one_to_six_levels() {
+        // NXDB-37: topics of 1 to 6 levels in the corpus (`topic` field beside l1/l2/l3) and through teach.
+        let d = tmp("depth");
+        let docs = [
+            (r#""topic":"Solo""#, "Solo/s000", "lonely lighthouse keeper tide"),
+            (r#""topic":"Two/Levels""#, "Two/Levels/s000", "violin bow rosin string"),
+            (
+                r#""topic":"Deep/A/B/C/D/E""#,
+                "Deep/A/B/C/D/E/s000",
+                "quasar redshift telescope galaxy",
+            ),
+            (
+                r#""topic":"Deep/A/B/C""#,
+                "Deep/A/B/C/s000",
+                "glacier moraine ice valley",
+            ),
+            (
+                r#""l1":"Old","l2":"Three","l3":"Form""#,
+                "Old/Three/Form/s000",
+                "copper kettle stove tea",
+            ),
+        ];
+        let mut s = String::new();
+        for (i, (t, sh, x)) in docs.iter().enumerate() {
+            s.push_str(&format!(
+                "{{\"id\":{},{t},\"shard\":\"{sh}\",\"text\":\"{x}\"}}\n",
+                10 + i
+            ));
+        }
+        std::fs::write(d.join("corpus.jsonl"), &s).unwrap();
+        build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        let dir = d.join("store");
+        let mut st = Store::open(&dir, 64).unwrap();
+        assert_eq!(found(&st, "quasar redshift telescope"), vec![12]);
+        assert_eq!(found(&st, "lonely lighthouse keeper"), vec![10]);
+        // Flat posterior picks the deep topic; the beam reaches it too.
+        let deep = st.index.leaf_index("Deep/A/B/C/D/E").unwrap();
+        let post = st.index.leaf_posterior("quasar galaxy");
+        let best = (0..post.len()).max_by(|a, b| post[*a].total_cmp(&post[*b])).unwrap();
+        assert_eq!(best, deep);
+        assert!(st.index.beam("quasar galaxy", 0.5).iter().any(|(l, _)| *l == deep));
+        assert!(st
+            .index
+            .beam("lonely lighthouse", 0.5)
+            .iter()
+            .any(|(l, _)| st.index.leaves[*l] == "Solo"));
+        // Teach into a new five-level topic, found at once and after a reopen and a compaction.
+        let t = st.teach("Deep/A/B/C/D", "nebula dust cloud stars", None).unwrap();
+        assert!(t.shard.starts_with("Deep/A/B/C/D/n"));
+        assert_eq!(found(&st, "nebula dust cloud"), vec![t.id]);
+        compact(&dir, false).unwrap();
+        let st = Store::open(&dir, 64).unwrap();
+        assert_eq!(found(&st, "nebula dust cloud"), vec![t.id]);
+        assert_eq!(st.index.leaves.len(), 6);
+        // Corpus refusals: seven levels, an empty level, both topic forms, or a partial l1/l2/l3.
+        for bad in [
+            r#"{"topic":"A/B/C/D/E/F/G","shard":"A/B/C/D/E/F/G/s0","text":"x y"}"#,
+            r#"{"topic":"A//B","shard":"A//B/s0","text":"x y"}"#,
+            r#"{"topic":"A/B/C","l1":"A","l2":"B","l3":"C","shard":"A/B/C/s0","text":"x y"}"#,
+            r#"{"l1":"A","l2":"B","shard":"A/B/s0","text":"x y"}"#,
+        ] {
+            std::fs::write(d.join("bad.jsonl"), format!("{bad}\n")).unwrap();
+            let _ = std::fs::remove_dir_all(d.join("bad"));
+            assert!(build(&d.join("bad.jsonl"), &d.join("bad"), 4).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn refusals_and_two_writers() {
         let dir = store("refuse");
         let mut a = Store::open(&dir, 64).unwrap();
         let mut b = Store::open(&dir, 64).unwrap();
+        // NXDB-37: 1 to 6 non-empty levels; a seventh level, an empty level or a dot is refused.
         assert!(a
-            .teach("A/X", "two levels only", None)
+            .teach("A/B/C/D/E/F/G", "seven levels", None)
             .unwrap_err()
-            .contains("three levels"));
+            .contains("1 to 6 levels"));
+        for bad in ["A//X", "/A/X", "A/X/", ""] {
+            assert!(a.teach(bad, "empty level", None).is_err(), "{bad}");
+        }
         assert!(a.teach("A/X/../y", "dots", None).is_err());
         assert!(a.teach("A/X/x1", "", None).is_err());
         assert!(a.teach("A/X/x1", "!!! ---", None).unwrap_err().contains("no words"));

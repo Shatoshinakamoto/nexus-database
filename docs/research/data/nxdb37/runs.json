@@ -1,0 +1,56 @@
+{
+ "date": "2026-12-12",
+ "store": "DBpedia bench corpus, 240,942 documents, 219 three-level topics, 1,313 partitions",
+ "machine": "cloud container, 4 cores, files in the page cache, box otherwise idle",
+ "corpus_duplicates_same_topic_same_text": 0,
+ "fresh_build": {
+  "report": {
+   "partitions": 1313,
+   "topics": 219,
+   "documents": 240942,
+   "sketch_bits": 4,
+   "bytes_written": 218086788,
+   "seconds": 17.13831213
+  },
+  "proc": {
+   "wall_s": 17.29,
+   "peak_rss_mib": 1672.0,
+   "exit": 0
+  },
+  "router_and_all_1313_partitions_byte_identical_to_nxdb36_build": true
+ },
+ "route_bench_differences_vs_before": 0,
+ "edit_bench_n200": {
+  "result": {
+   "edited": 200,
+   "forget_ms_p50": 7.2297009999999995,
+   "forget_ms_p95": 10.559610000000001,
+   "forget_ms_max": 14.631321,
+   "teach_ms_p50": 5.1283639999999995,
+   "teach_ms_p95": 7.642651000000001,
+   "teach_ms_max": 11.485606,
+   "probe_same_documents": true,
+   "teach_forget_exact": true,
+   "generation": 402,
+   "edits_file_bytes": 98004,
+   "open_seconds": 0.053742111,
+   "sliced": "ram"
+  },
+  "proc": {
+   "wall_s": 2.86,
+   "peak_rss_mib": 47.4,
+   "exit": 0
+  },
+  "nxdb36_teach_ms_p50": 5.06,
+  "nxdb36_forget_ms_p50": 7.44
+ },
+ "dedupe_hits_cli": {
+  "taught_again": 200,
+  "reported_duplicate_of_own_id": 200,
+  "wrong": [],
+  "ms_p50": 6.26,
+  "ms_p95": 6.892,
+  "ms_max": 8.422,
+  "note": "200 corpus documents taught again with new ids through `nxdb store teach` (one process each); every report names the original id in duplicate_of; the edit log stayed at 402 entries (nothing written)"
+ }
+}

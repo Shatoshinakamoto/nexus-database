@@ -28,7 +28,7 @@ One segment `router/edits` (kind `meta`), JSON with exactly these keys (unknown 
 | `format` | string | `nxdb-edits-v1` | must match |
 | `generation` | u64 | as the attribute | |
 | `base_router_root` | 64 hex | router these edits apply to | must equal the current router root, unless `generation` <= the router's `edits_generation` (then the file is already folded and ignored) |
-| `parts` | object: file name -> `{base_root, root, shard, leaf}` | every partition changed since the router was written; `base_root` null for a partition created by teach | names match `pNNNNNN.nxdbp`; roots 64 hex; topic three allow-listed levels; shard under its topic |
+| `parts` | object: file name -> `{base_root, root, shard, leaf}` | every partition changed since the router was written; `base_root` null for a partition created by teach | names match `pNNNNNN.nxdbp`; roots 64 hex; topic 1 to 6 allow-listed non-empty levels (three before NXDB-37); shard under its topic |
 | `leaf_docs` | object: topic -> i64 | net document count change | no zero entries; result never below zero |
 | `words` | object: topic -> object: word -> i64 | net word count change | no zero entries; words are single tokens <= 1 KiB; result never below zero |
 | `ids_added` | object: id -> file name | documents taught since the router was written | names match `pNNNNNN.nxdbp` |

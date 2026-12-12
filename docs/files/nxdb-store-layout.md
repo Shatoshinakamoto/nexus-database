@@ -46,7 +46,8 @@ magic, out-of-range `m` or `k`, or a length that is not exactly `20 + m / 8` byt
 ## `router/leaves` (v2)
 
 JSON (at most 256 MiB, unknown fields refused): `{"format": "nxdb-router-v2", "leaves": ["<topic>", ...],
-"docs": [<documents per topic>, ...]}`. Names are allow-listed and unique; the two lists have the same length (at
+"docs": [<documents per topic>, ...]}`. Names are allow-listed, unique and have 1 to 6 non-empty levels (NXDB-37;
+the bench corpus uses three); the two lists have the same length (at
 most 1 Mi topics). Topic numbers in the other segments are positions in this list.
 
 ## `router/word-index` and `router/words` (v2, `crates/nxdb/src/words.rs`)

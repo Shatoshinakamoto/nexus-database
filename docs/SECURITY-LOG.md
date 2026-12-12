@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-12 — Topic depth checks and duplicate check that fails closed (NXDB-37)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20 (topic names), CWE-345 (damaged partition during the duplicate check)
+- **Severity:** low (new input form and a new check)
+- **Affected:** crates/nxdb `router.rs` (`valid_topic`, `CorpusLine::leaf`, `TopicCounts::decode`, `add_leaf`),
+  `store.rs` (`read_router`), `store_edit.rs` (`check_leaf`, `find_duplicate`, `teach`)
+- **What changed:** topic names must have 1 to 6 non-empty levels everywhere they enter (corpus, router files,
+  edits file, teach); a corpus line must give exactly one topic form. Teach looks for the same text in the topic
+  before writing; a candidate partition that fails its Merkle root or chunk check stops the teach with an error
+  instead of being skipped, so damage cannot hide a duplicate.
+- **Why it is secure now:** allow-listed, bounded names (CWE-20, ASVS V5.1.3); integrity failures stop the write
+  path (NIST SI-7, fail closed).
+- **Verification:** `cargo test -p nxdb` 103 + 2 pass (seven levels, empty levels, both topic forms refused; a
+  flipped byte in a candidate partition stops the teach); clippy `-D warnings` clean; 241k store unchanged at
+  depth 3 (byte-identical build, `route-bench` 0 differences).
+
 ## 2026-12-12 — Guard-model evaluation: harmful test prompts kept out, guard model kept off the built-in guards (NXDB-9c)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-502 (no unsafe deserialisation of downloads), CWE-94 (template sandboxed),
