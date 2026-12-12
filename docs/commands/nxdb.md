@@ -2,8 +2,8 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|cat|gguf|decide-eval|route-bench> ...`. **Privileges:** normal user; no root needed
-(O_DIRECT works without root). Only `pack`, `cat --out` and `gguf import/export` write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
+`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|route-bench> ...`. **Privileges:** normal user; no root needed
+(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign` and `key` (first use) write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -29,6 +29,14 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `ls <part>` | partition | path | required | partition file | Prints format, root, attributes and every segment (name, kind, offset, length, chunk count, root, attributes) |
 | | `--chunks` | switch | off | | Also prints every chunk hash |
 | `verify <part>` | partition | path | required | | Reads and checks every chunk; prints `{ok, root, segments, bytes}`; exit 1 on the first bad chunk |
+| | `--sig FILE` | path | none | signature file ([format](../files/nxdb-partition-signature.md)) | Also checks the signature first: trusted key, Ed25519, signing time not in the future, signed root = partition root; adds `signature: {publisher, label, signed_at_ms, partition_root}` |
+| | `--trust HEX` | 64 lowercase hex, repeatable | none | Ed25519 public keys | Keys accepted for `--sig`; at least one key (here or in a trust file) is required |
+| | `--trust-file FILE` | path | none | <= 256 KiB, <= 1,000 keys | One key per line, `#` comments |
+| `key <dir>` | key folder | path | required | | Loads `nxdb-signing.key` from the folder, creating folder and key on first use (0600 / owner-only ACL); prints `{public_key, created}`, never the private key |
+| `sign <part>` | partition | path | required | valid partition | Writes a detached Ed25519 signature over the partition root |
+| | `--key-dir DIR` | path | required | | Key folder (as for `key`) |
+| | `--label TEXT` | string | empty | up to 128 of letters, digits, space, `._:-@/` | Signer name or purpose, inside the signed message |
+| | `--out FILE` | path | `<part>.sig` | must not exist | Signature output path |
 | `cat <part> <segment>` | partition, name | path, string | required | | Writes the segment's verified bytes to stdout |
 | | `--offset N` / `--len N` | int | whole segment | range inside the segment; `--len` <= 256 MiB | Only this byte range (`--offset` needs `--len`) |
 | | `--out FILE` | path | stdout | must not exist | Write to a new file instead of stdout |
@@ -43,7 +51,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
-root does not prove who made a partition (no signatures yet, NXDB-10b). `gguf import` of a large model writes a
+root alone does not prove who made a partition: use `sign` and `verify --sig` with keys you trust (no `--sig` means
+no origin check). The key folder holds a private key: keep it on your own machine, never in a shared folder or git. `gguf import` of a large model writes a
 second copy of it: check free space first (`nxdb detect`). No write subcommand overwrites an existing file. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input.
 
 **Environment variables:** none. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
@@ -67,6 +76,10 @@ nxdb guards eval examples/guards-sample.json examples/guard-input-sample.json
 nxdb pack notes.nxdbp --seg table docs/readme README.md --seg extent blob/a data.bin
 nxdb verify notes.nxdbp
 nxdb cat notes.nxdbp blob/a --offset 4096 --len 64 --out first64.bin
+# signatures: publisher signs, reader checks with the publisher's public key
+nxdb key ~/.config/nxdb/keys
+nxdb sign notes.nxdbp --key-dir ~/.config/nxdb/keys --label "owner-pc"
+nxdb verify notes.nxdbp --sig notes.nxdbp.sig --trust-file trusted-publishers.txt
 # GGUF through NXDB and back, byte-identical
 nxdb gguf info model.gguf
 nxdb gguf import model.gguf model.nxdbp

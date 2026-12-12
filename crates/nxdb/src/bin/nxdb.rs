@@ -4,15 +4,18 @@
 //          compute physics bounds, check and evaluate guard files, write /
 //          list / verify / read partition files (NXDB-10) and split / join
 //          GGUF models through partitions (TWL-4), report decision calibration
-//          (NXDB-27) and benchmark the branching router (NXDB-5).
+//          (NXDB-27), benchmark the branching router (NXDB-5) and sign / check
+//          partition signatures (NXDB-10b).
 //          See docs/commands/nxdb.md for every flag.
 // Inputs:  argv (operator), JSON files named on the command line.
 // Outputs: JSON on stdout; one-line errors on stderr; exit 0 ok, 1 runtime
 //          error, 2 usage error.
 // Security controls:
 //   - No shell, no network (NIST AC-6). Files are only written by pack,
-//     cat --out and gguf import/export, always to a NEW path: an existing
-//     file is never overwritten (CWE-367, temp file + no-clobber publish).
+//     cat --out, gguf import/export, sign and key (first use), always to a
+//     NEW path: an existing file is never overwritten (CWE-367, temp file +
+//     no-clobber publish). `key` and `sign` never print the private key.
+//   - Signatures are deny-by-default: `verify --sig` needs trusted keys.
 //   - Partition and GGUF inputs are untrusted: parsed with caps, every chunk
 //     verified before bytes are returned (CWE-20, CWE-345, CWE-400).
 //   - JSON inputs capped at 64 MiB before parsing (CWE-400).
@@ -21,7 +24,7 @@
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{decision, feasibility, gguf, guards, placement, router, storage};
+use nxdb::{decision, feasibility, gguf, guards, placement, router, sign, storage};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -38,7 +41,9 @@ const USAGE: &str = "usage:
   nxdb guards eval <guards.json> <guard-input.json>
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
   nxdb ls <part.nxdbp> [--chunks]
-  nxdb verify <part.nxdbp>
+  nxdb verify <part.nxdbp> [--sig FILE (--trust HEX ... | --trust-file FILE)]
+  nxdb key <key-folder>
+  nxdb sign <part.nxdbp> --key-dir DIR [--label TEXT] [--out NEW.sig]
   nxdb cat <part.nxdbp> <segment> [--offset N] [--len N] [--out NEW_FILE]
   nxdb gguf info <model.gguf> [--tensors]
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
@@ -70,6 +75,14 @@ fn read_json_file(p: &str) -> Result<String, String> {
         return Err(format!("{p} is larger than 64 MiB"));
     }
     std::fs::read_to_string(p).map_err(|_| format!("cannot read {p}"))
+}
+
+/// Returns every value that follows `--name` (the flag may repeat).
+fn flags_all<'a>(args: &'a [String], name: &str) -> Vec<&'a str> {
+    args.windows(2)
+        .filter(|w| w[0] == name)
+        .map(|w| w[1].as_str())
+        .collect()
 }
 
 /// Returns the value after `--name`, if present.
@@ -257,10 +270,59 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => {
             let p = args.get(1).ok_or_else(|| usage("verify needs a partition"))?;
+            // With --sig: check who signed it first (deny by default: at least one trusted key is required).
+            let signed = match flag(args, "--sig") {
+                None => None,
+                Some(sp) => {
+                    let mut trusted =
+                        sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
+                    if let Some(tf) = flag(args, "--trust-file") {
+                        trusted.extend(sign::read_trust_file(Path::new(tf)).map_err(|e| rt(e.to_string()))?);
+                    }
+                    if trusted.is_empty() {
+                        return Err(usage("--sig needs --trust HEX or --trust-file FILE"));
+                    }
+                    let s = sign::read_signature(Path::new(sp)).map_err(|e| rt(e.to_string()))?;
+                    Some(
+                        sign::verify_signature(Path::new(p), &s, &trusted, sign::now_ms())
+                            .map_err(|e| rt(e.to_string()))?,
+                    )
+                }
+            };
             let mut r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
             let (n, bytes) = r.verify_all().map_err(|e| rt(e.to_string()))?;
-            print(&serde_json::json!({"ok": true, "root": r.manifest().root, "segments": n, "bytes": bytes}))
-                .map_err(rt)
+            // SECURITY: re-check the root after the full read, so the signed root is the root of the bytes just read.
+            if let Some(v) = &signed {
+                if v.partition_root != r.manifest().root {
+                    return Err(rt("signature check failed: root_mismatch".into()));
+                }
+            }
+            let mut out = serde_json::json!({"ok": true, "root": r.manifest().root, "segments": n, "bytes": bytes});
+            if let Some(v) = signed {
+                out["signature"] = serde_json::json!(v);
+            }
+            print(&out).map_err(rt)
+        }
+        Some("key") => {
+            // Prints only the PUBLIC key; the private key never leaves the key file (CWE-522).
+            let dir = args.get(1).ok_or_else(|| usage("key needs a key folder"))?;
+            let (k, created) = sign::load_or_create_key(Path::new(dir)).map_err(|e| rt(e.to_string()))?;
+            print(&serde_json::json!({"public_key": sign::public_key_hex(&k), "created": created})).map_err(rt)
+        }
+        Some("sign") => {
+            let p = args.get(1).ok_or_else(|| usage("sign needs a partition"))?;
+            let kd = flag(args, "--key-dir").ok_or_else(|| usage("sign needs --key-dir"))?;
+            let label = flag(args, "--label").unwrap_or("");
+            if !sign::valid_label(label) {
+                return Err(usage("--label: up to 128 of letters, digits, space and ._:-@/"));
+            }
+            let out = flag(args, "--out")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| sign::default_sig_path(Path::new(p)));
+            let (k, _) = sign::load_or_create_key(Path::new(kd)).map_err(|e| rt(e.to_string()))?;
+            let s =
+                sign::sign_partition(Path::new(p), &k, label, sign::now_ms(), &out).map_err(|e| rt(e.to_string()))?;
+            print(&serde_json::json!({"signature_file": out.display().to_string(), "signature": s})).map_err(rt)
         }
         Some("cat") => {
             let p = args.get(1).ok_or_else(|| usage("cat needs a partition"))?;

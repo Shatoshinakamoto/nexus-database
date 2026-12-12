@@ -317,7 +317,7 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-9 | Guard registry: definable, toggleable, locked child safety, audit chain | done 2026-12-12 | 5 unit tests |
 | NXDB-9b..d | Guard routes + desktop card; trained detectors; refusal-rate measurement | not started | See 2.8 |
 | NXDB-10 | NXDB partition layout reader/writer (extent, postings, vectors, graph, spatial, table, cache, tool, meta) | **done 2026-12-12**: own small format `nxdb-partition-v1` instead of `.nxm` v2 (no nexus-engine dependency; [features/partitions.md](../features/partitions.md)), `nxdb pack/ls/verify/cat`, 5 partition + 5 GGUF tests | Round-trip + Merkle verify tests |
-| NXDB-10b | Ed25519 signature over the partition root (origin, not only integrity), reusing the EMB-14 signed-pack scheme | not started | Tamper + wrong-key tests |
+| NXDB-10b | Ed25519 signature over the partition root (origin, not only integrity), reusing the EMB-14 signed-pack scheme | **done 2026-12-12**: `sign.rs`, `nxdb key / sign / verify --sig`, detached `.sig` file, deny-by-default trust list; TwIL-8B partition signed (18 ms) and verified (8.9 s); Windows key ACL to confirm on the PC (NXDB-PC-7) | Tamper + wrong-key tests |
 | NXDB-11 | MoE placement from measured expert hit rates | not started | PC 671B trace (NXDB-PC-3) |
 | NXDB-12..17 | Family executors and studies (SSM, ternary, ONNX, graph/spatial, diffusion/audio, JEPA study) | not started | Per row |
 | NXDB-18 | Shared partition cache for concurrent / swarm requests | not started | Throughput at N concurrent agents |
@@ -352,6 +352,7 @@ PC checks (queued by the coordinator, A: drive, never the D: working tree):
 | NXDB-PC-3 | Expert hit-rate trace on the 671B `.nxm` files on A:, then `nxdb bound --hit <measured>` |
 | NXDB-PC-4 | TwIL-8B GPU runs (TWL-6) under the GPU safety rules |
 | NXDB-PC-5 | TwIL-8B CPU runs (TWL-9) on the 5900X |
+| NXDB-PC-7 | Windows build of `nxdb` (ring + windows-sys): `cargo test -p nxdb` on the PC, then `nxdb key A:\nexus-tests\nxdb-keys` and check with `icacls` that the key file and folder grant only the owner |
 | NXDB-PC-6 | Router read orders on real drives: `nxdb probe` the owner's NVMe and HDD (small caps), then replay the NXDB-5 benchmark's read orders with the measured figures instead of the typical ones; light CPU, needs the DBpedia files on A: |
 
 ---

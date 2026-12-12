@@ -1,5 +1,30 @@
 # Security log
 
+## 2026-12-12 — Signed partitions (origin, not only integrity)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-59, CWE-180, CWE-209, CWE-345, CWE-347, CWE-354, CWE-367, CWE-400, CWE-522,
+  CWE-732
+- **Severity:** n/a (new control)
+- **Affected:** crates/nxdb `sign.rs`, `winacl.rs` (Windows), `bin/nxdb.rs` (`key`, `sign`, `verify --sig`)
+- **What changed:** partitions can carry a detached Ed25519 signature over a domain-separated message (format tag,
+  Merkle root, signing time, label). Verification is deny by default (only listed public keys), strict lowercase hex,
+  refuses signing times more than 5 minutes ahead, and compares the signed root with the root recomputed from the
+  manifest before and after the full chunk check. Key file created with `create_new`, 0600 / owner-only ACL, symlinks
+  and foreign-owned keys refused, private key never printed. Signature and trust files size-capped, strict JSON.
+- **Dependencies:** `ring =0.17.14` (latest stable), `windows-sys =0.61.2` (Windows only). OSV queried 2026-12-12 for
+  every crate the change added to Cargo.lock (ring 0.17.14, untrusted 0.9.0, getrandom 0.2.17, cc 1.14.0,
+  find-msvc-tools 0.1.18, shlex 2.0.1, wasi 0.11.1, windows-link 0.2.1, windows-sys 0.52.0 and 0.61.2,
+  windows-targets 0.52.6 and its platform crates): no advisories.
+- **Accepted risk:** no revocation list or expiry yet (remove a key from the trust list to distrust it); `ring` is not
+  a FIPS 140-3 validated module.
+- **Why it is secure now:** origin authentication of stored models and data (NIST SI-7, IA-9, SC-12; FIPS 186-5
+  Ed25519; OWASP ASVS V6.2), least privilege on key material (AC-6).
+- **Verification:** 3 unit tests (every signed field tampered -> `bad_signature`, key swap -> `bad_signature`, other
+  content -> `root_mismatch`, untrusted key, future time, symlinked / garbage key, oversized and unknown-field
+  signature files); crate 45/45; clippy clean; CLI smoke test; real TwIL-8B partition (5.35 GB) signed in 18 ms and
+  verified (signature + all 364 segments) in 8.9 s; Windows ACL calls type-checked for x86_64-pc-windows-msvc in a
+  scratch crate (ring cannot cross-build here; the PC run covers the full Windows build).
+
 ## 2026-12-12 — Router and benchmark inputs treated as untrusted
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-117, CWE-209, CWE-367, CWE-400, CWE-682

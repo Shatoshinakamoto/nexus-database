@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: signed partitions)
+
+### Added
+- `sign.rs` (NXDB-10b): detached Ed25519 signatures over partition roots (`nxdb-partition-sig-v1`), per-machine key
+  file with the EMB-14 rules (0600 / owner-only ACL, no symlinks), trusted keys deny by default; 3 tests (sign and
+  verify, tamper of every signed field, wrong key, root mismatch, future time, key and file guards).
+- CLI: `nxdb key <dir>`, `nxdb sign <part> --key-dir D [--label] [--out]`, `nxdb verify <part> --sig F --trust HEX |
+  --trust-file F`.
+- `winacl.rs`: copy of nexus-engine's owner-only ACL helper (Windows only).
+- Docs: `files/nxdb-partition-signature.md`; partitions feature page section 3, usage and troubleshooting; command rows.
+
+### Changed
+- Dependencies: `ring =0.17.14`; `windows-sys =0.61.2` on Windows only.
+- Plan: NXDB-10b done.
+
 ## 2026-12-12 (build: router)
 
 ### Added

@@ -11,10 +11,12 @@
 //            - gguf:        GGUF <-> partition split/join, byte-identical (TWL-4)
 //            - decision:    calibration + speed report for decision primitives (NXDB-27)
 //            - router:      branching topic router + storage-aware read order (NXDB-5)
+//            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
-//           except the page-aligned probe buffer in storage.rs (documented).
-// Dependencies: serde, serde_json, sha2 (pinned in Cargo.toml).
+//           except the page-aligned probe buffer in storage.rs and the Win32
+//           ACL calls in winacl.rs (Windows only; both documented).
+// Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 
 pub mod decision;
@@ -24,4 +26,7 @@ pub mod guards;
 pub mod partition;
 pub mod placement;
 pub mod router;
+pub mod sign;
 pub mod storage;
+#[cfg(windows)]
+mod winacl;

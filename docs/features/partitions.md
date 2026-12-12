@@ -1,4 +1,4 @@
-# Partition files and GGUF split/join (NXDB-10, TWL-4)
+# Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)
 
 ## 1. Overview
 
@@ -69,10 +69,22 @@ destination paths come from the operator.
 | New files only: `create_new` temp, sync, hard-link publish (no clobber); `cat --out` uses `create_new` | overwriting a user's file, check-then-act races | CWE-367, CWE-459 |
 | Errors are one line with no file contents | information exposure | CWE-209 |
 
-What this does **not** prove: who made the file. An unsigned partition is only internally consistent; anyone who can
-edit the file can recompute the hashes. `TODO(security)`: Ed25519 signature over the root (NXDB-10b), reusing the
-signed-pack scheme of nexus-engine EMB-14. Until then, compare the root or the `source_sha256` with a value from a
-trusted place.
+The root alone does not prove **who** made the file: anyone who can edit it can recompute the hashes. **Signatures
+(NXDB-10b)** add that: `nxdb sign` writes a detached Ed25519 signature over the root into `<file>.sig`, and
+`nxdb verify --sig` accepts it only for a public key the reader lists (`--trust` / `--trust-file`). Format and key
+files: [files/nxdb-partition-signature.md](../files/nxdb-partition-signature.md).
+
+| Control | What it stops | Standard |
+|---|---|---|
+| Ed25519 (RFC 8032) over a domain-separated message: format tag, root, signing time, label | forged origin; a signature made for another NEXUS file type replayed here | NIST SI-7, IA-9; FIPS 186-5; CWE-345, CWE-347 |
+| Deny by default: only listed public keys; strict lowercase hex, one spelling per key | a valid signature from an unknown key being accepted | NIST AC-3, IA-9 |
+| Signed root compared with the root recomputed from the manifest, before and after the full chunk check | a signature moved onto other content | CWE-354 |
+| Signing time more than 5 minutes ahead refused | back-dating tricks with far-future times | NIST AU-8 |
+| Key file `nxdb-signing.key`: PKCS#8, created with `create_new`, mode 0600 (Unix) or owner-only ACL (Windows); symlinks, files over 4 KiB and (Windows) keys owned by another account refused; the private key is never printed | key theft or key swap by another local account | CWE-59, CWE-522, CWE-732, NIST SC-12 |
+
+Not covered yet: key revocation lists and expiry (remove a key from the trust list to stop trusting it), and
+signatures inside the partition file itself (the detached file keeps the partition format unchanged and allows
+several signers).
 
 Licences: the tool moves bytes and does not change a model's licence. Do not commit or share partitions of weights
 whose licence forbids it (TwIL-8B is under the webAI Non-Commercial License 1.0).
@@ -91,19 +103,29 @@ nxdb gguf info model.gguf
 nxdb gguf import model.gguf model.nxdbp
 nxdb gguf export model.nxdbp model-copy.gguf     # refuses unless the SHA-256 equals the source
 sha256sum model.gguf model-copy.gguf
+# signatures: make (or load) this machine's key, sign, and check with the publisher's public key
+nxdb key ~/.config/nxdb/keys                      # prints {"public_key": "...", "created": true|false}
+nxdb sign model.nxdbp --key-dir ~/.config/nxdb/keys --label "owner-pc"   # writes model.nxdbp.sig
+nxdb verify model.nxdbp --sig model.nxdbp.sig --trust <publisher public key hex>
 ```
 
 From Rust: `nxdb::partition::{PartitionWriter, PartitionReader}`, `nxdb::gguf::{read_layout, import_gguf,
-export_gguf, read_tensor}`.
+export_gguf, read_tensor}`, `nxdb::sign::{load_or_create_key, sign_partition, read_signature, verify_signature}`.
 
 ## 5. Dependencies
 
-No new dependency. Uses `serde =1.0.230`, `serde_json =1.0.157`, `sha2 =0.10.9`, already pinned in
-`crates/nxdb/Cargo.toml`; OSV check of these three on 2026-12-12: no advisories (see SECURITY-LOG).
+`serde =1.0.230`, `serde_json =1.0.157`, `sha2 =0.10.9` (pinned in `crates/nxdb/Cargo.toml`), and for signatures
+`ring =0.17.14` (Ed25519 and OS randomness; latest stable; the same pin nexus-engine uses for EMB-14 packs) plus,
+on Windows only, `windows-sys =0.61.2` for the owner-only key ACL. OSV checks on 2026-12-12: no advisories for any of
+them or for the crates they pull in (`untrusted 0.9.0`, `getrandom 0.2.17`, build-time `cc 1.14.0`, full list in
+SECURITY-LOG). Neither
+`ring` nor `sha2` is a FIPS 140-3 validated module; a FIPS deployment would swap in a validated provider.
 
 ## 6. Limitations and known risks
 
-- No signature yet (see section 3); treat partitions from others like any download.
+- Signatures prove who signed, not that the content is good or allowed: a trusted key can sign a bad model. Keep
+  the trust list short, and keep licence rules (no redistributing TwIL-8B weights) regardless of signatures.
+- No revocation or expiry yet; a stolen key stays valid until every reader removes it from their trust list.
 - Space: each segment starts on a 4096-byte boundary, so a split model is slightly larger than the GGUF (TwIL-8B:
   see [research/twil-8b.md](../research/twil-8b.md)). The importer reserves manifest space up front from the file
   size; `finish` fails cleanly if a hand-built manifest outgrows it.
@@ -122,3 +144,8 @@ No new dependency. Uses `serde =1.0.230`, `serde_json =1.0.157`, `sha2 =0.10.9`,
 | `integrity check failed: segment chunk K does not match its hash` | the file changed on disk or in transit | fetch or copy the partition again |
 | `gguf: only versions 2 and 3 are supported` | very old GGUF | re-convert with a current llama.cpp `convert_hf_to_gguf.py` |
 | `exported bytes do not match the source SHA-256` | partition damaged or edited | run `nxdb verify`, then re-import from the original |
+| `signature check failed: untrusted_key` | the signer's public key is not in `--trust` / `--trust-file` | get the publisher's key from a trusted channel and add it |
+| `signature check failed: bad_signature` | the signature file was edited (label, time, root, key) or belongs to another key | fetch the `.sig` again from the publisher |
+| `signature check failed: root_mismatch` | the signature is for another version of the partition | fetch the matching partition or signature |
+| `signature check failed: exists` | `sign` output path already exists | pass `--out` with a new path |
+| `signature check failed: bad_key` | key file is not an Ed25519 PKCS#8 key, or (Windows) another account owns it | move it away and run `nxdb key` to make a new one |
