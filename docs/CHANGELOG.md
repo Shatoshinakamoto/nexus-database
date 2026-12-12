@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (change: composer sketch scan, compose-batch; NXDB-8 preparation)
+
+### Added
+- `nxdb compose-batch <store> <questions.jsonl>` (one rendered context per question) and `--sketch-stop N`.
+- `scripts/bench/prepare_fact_eval.py` (NXDB-8 entity questions from the bench corpus; `prepare` and `attach`).
+
+### Changed
+- Composer sketch path: up to `--max-sketch` (now 64) candidates are read in probability / cost order until
+  `--sketch-stop` (1) documents hold the exact phrase. Short names found 143/200 instead of 95/200 with fewer bytes;
+  known-item hits within noise (92.0 % vs 93.5 % at 256 tokens, 147 vs 181 KB). Benchmark data refreshed.
+
 ## 2026-12-12 (build: focal context composer, NXDB-6)
 
 ### Added

@@ -6,15 +6,15 @@ A small model answers well only if its context holds the right material and litt
 context from a routed store for one question: it reads a few partitions, ranks their documents, keeps the sentences
 that matter, fits everything into a token budget and labels every chunk with where it came from. Measured on 400
 DBpedia questions: the right topic is in the context 90 % of the time (79 % for a plain store read) with the same
-bytes, and at a 256-token budget the asked-for document fits 93.5 % of the time instead of 81.5 %
+bytes, and at a 256-token budget the asked-for document fits 92 % of the time instead of 80 %
 ([results](../research/nxdb6-composer.md)).
 
 ## 2. How it works
 
 ```mermaid
 flowchart LR
-  Q[question] --> R{word pairs in<br/>1..max-sketch partitions?}
-  R -->|yes| S[read those partitions]
+  Q[question] --> R{word pairs may be in<br/>1..max-sketch partitions?}
+  R -->|yes| S[read them in order until sketch-stop exact documents]
   S --> X{exact phrase found?}
   X -->|no| T
   R -->|no| T[read top topics, one partition per topic, up to --partitions]
@@ -26,9 +26,11 @@ flowchart LR
   B --> O[chunks with source nxdb:shard#doc and partition Merkle root]
 ```
 
-* **Route**: the hybrid router (NXDB-5). On the sketch path the partitions holding the question's word pairs are
-  read; if one holds the exact phrase, nothing else is read. Otherwise the router's top topics are read, at most
-  `--per-leaf` partitions per topic (spread), up to `--partitions`.
+* **Route**: the hybrid router (NXDB-5). When 1..`--max-sketch` (64) partitions may hold the question's word pairs,
+  they are read in probability / cost order until `--sketch-stop` (1) documents hold the exact phrase; then nothing
+  else is read. Otherwise the router's top topics are read, at most `--per-leaf` partitions per topic (spread), up
+  to `--partitions`. The early stop matters for short questions such as names, which pass many sketches through
+  Bloom false positives.
 * **Rank**: documents with the exact phrase first, then BM25 (k1 = 1.2, b = 0.75) on the question's content words
   (stop words removed), with document frequencies from the documents read. `--scoring read-order` keeps file order
   (the plain store read, for comparison).
@@ -89,7 +91,7 @@ None added (serde, serde_json, sha2 already pinned).
 
 | Message or symptom | Fix |
 |---|---|
-| `budget must be 64..=32768 tokens` (and similar) | use a value in the range |
+| `budget must be 64..=32768 tokens`, `sketch-stop must be 1..=64` (and similar) | use a value in the range |
 | `question must be at most 64 KiB without NUL` | shorten the question |
 | empty `chunks` | the budget is smaller than every candidate: raise `--budget` or keep compression on |
 | `path` is `sketch+topics` | the word pairs were found but not the exact phrase; the context comes from topics |

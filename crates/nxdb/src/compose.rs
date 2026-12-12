@@ -89,8 +89,11 @@ pub struct ComposeCfg {
     pub dedupe: bool,
     /// Topic leaves the router considers.
     pub k: usize,
-    /// Sketch path only when 1..=max_sketch partitions hold the question's word pairs.
+    /// Sketch path only when 1..=max_sketch partitions may hold the question's word pairs; they are read in
+    /// probability / cost order until `sketch_stop` documents hold the exact phrase.
     pub max_sketch: usize,
+    /// Exact-phrase documents after which the sketch scan stops (1..=64).
+    pub sketch_stop: usize,
 }
 
 impl Default for ComposeCfg {
@@ -106,7 +109,9 @@ impl Default for ComposeCfg {
             // Off by default: no measured gain on the bench corpus (few duplicates) and ~5 ms per composition.
             dedupe: false,
             k: 20,
-            max_sketch: 8,
+            // Sketch scans stop at the first exact match, so a wide limit costs little (NXDB-8 entity questions).
+            max_sketch: 64,
+            sketch_stop: 1,
         }
     }
 }
@@ -128,6 +133,9 @@ impl ComposeCfg {
         }
         if !(1..=1000).contains(&self.k) || !(1..=1000).contains(&self.max_sketch) {
             return Err("k and max-sketch must be 1..=1000".into());
+        }
+        if !(1..=64).contains(&self.sketch_stop) {
+            return Err("sketch-stop must be 1..=64".into());
         }
         Ok(())
     }
@@ -302,6 +310,9 @@ struct Cand {
 #[derive(Default)]
 struct Reads {
     done: HashSet<usize>,
+    /// Some document read so far holds the question's words in order, and how many do.
+    found_exact: bool,
+    exact_docs: usize,
     cands: Vec<Cand>,
     roots: Vec<String>,
     read: usize,
@@ -325,6 +336,8 @@ impl Reads {
         for (doc, text) in docs {
             let toks = tokens(&text);
             let exact = !want.is_empty() && toks.windows(want.len()).any(|w| w == want);
+            self.found_exact |= exact;
+            self.exact_docs += exact as usize;
             let pos = self.cands.len();
             self.cands.push(Cand {
                 part: p,
@@ -368,11 +381,16 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
     let route_ms = t0.elapsed().as_secs_f64() * 1e3;
 
     let mut rd = Reads::default();
-    // Sketch path: read the partitions holding the word pairs (no spread: they are the exact candidates).
-    for &(p, _) in sketch_sel.iter().take(cfg.max_partitions) {
+    // Sketch path: read the partitions that may hold the word pairs, in probability / cost order, and stop once
+    // `sketch_stop` documents hold the exact phrase (short questions such as names pass many sketches through Bloom
+    // false positives, so reading all of them costs far more than finding the ones that matter).
+    for &(p, _) in &sketch_sel {
+        if rd.exact_docs >= cfg.sketch_stop {
+            break;
+        }
         rd.read(store, p, &want);
     }
-    let found_exact = rd.cands.iter().any(|c| c.exact);
+    let found_exact = rd.found_exact;
     let path = match (sketch, found_exact) {
         (true, true) => "sketch",
         (true, false) => "sketch+topics",
@@ -825,6 +843,10 @@ mod tests {
             },
             ComposeCfg {
                 per_leaf: 0,
+                ..Default::default()
+            },
+            ComposeCfg {
+                sketch_stop: 0,
                 ..Default::default()
             },
         ] {

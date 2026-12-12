@@ -66,9 +66,11 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--scoring S` | word | `bm25` | `bm25`, `read-order` | Ranking after exact phrase matches |
 | | `--no-compress` | switch | off | | Keep whole documents (default keeps the first sentence and sentences sharing a content word) |
 | | `--dedupe` | switch | off | | Drop exact (SHA-256) and near (shingle Jaccard >= 0.8) duplicates; off by default (no measured gain on the bench corpus) |
-| | `--k N`, `--max-sketch N` | int | 20, 8 | 1..1000 | Router: topics considered; sketch path only when 1..N partitions hold the word pairs |
+| | `--k N`, `--max-sketch N` | int | 20, 64 | 1..1000 | Router: topics considered; sketch path only when 1..N partitions may hold the word pairs |
+| | `--sketch-stop N` | int | 1 | 1..64 | The sketch scan stops once N documents hold the exact phrase (higher finds more same-name entities, reads more) |
 | | `--render` | switch | off | | Print a prompt-ready block (data header, `[n] source`, neutralised text) instead of JSON |
 | | `--sketch-ram-mb N` | int | 1024 | | Sketch RAM cap when opening the store |
+| `compose-batch <store-dir> <questions.jsonl>` | folder, file | paths | required | one `{"id", "question"}` per line (unknown keys refused; id 1..128 of `[A-Za-z0-9._:-]`); 64 MiB / 100,000 lines / 64 KiB per line | Same flags as `compose` (no `--render`); prints one JSON line per question: `{id, render, path, tokens, partitions_read, bytes_read, sources, compose_ms}` or `{id, error}`. Used by the NXDB-8 evaluation |
 | `compose-bench` | `--store DIR`, `--dir DIR` | paths | required | store + folder from [prepare-dbpedia](prepare-dbpedia.md) | Read-only: nine composer configurations on topical and known-item questions; hit rate, leaf precision, chunks, tokens, partitions, KB read, mean / p95 ms ([results](../research/nxdb6-composer.md)) |
 | | `--queries N` | int | 200 | 1..100000 | First N questions of each set |
 | | `--budget N` | int | 1024 | 64..32768 | Token budget |

@@ -62,7 +62,8 @@ const USAGE: &str = "usage:
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
   nxdb compose <store-dir> <question> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
-               [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--render] [--sketch-ram-mb N]
+               [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render] [--sketch-ram-mb N]
+  nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
   nxdb escalate eval <decide-output.jsonl> [more.jsonl ...] [--rates R,R,..] [--thresholds T,T,..]
@@ -759,10 +760,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
         }
         Some("escalate") => escalate_cmd(args),
-        Some("compose") => {
-            // NXDB-6: read-only; the question is untrusted text and only used for routing and ranking.
+        Some(cmd @ ("compose" | "compose-batch")) => {
+            // NXDB-6: read-only; question text is untrusted and only used for routing and ranking.
             let dir = args.get(1).ok_or_else(|| usage("compose needs a store folder"))?;
-            let q = args.get(2).ok_or_else(|| usage("compose needs a question"))?;
+            let q = args
+                .get(2)
+                .ok_or_else(|| usage("compose needs a question (compose-batch: a questions file)"))?;
             let mut cfg = compose::ComposeCfg::default();
             let n = |name: &str, dflt: usize| -> Result<usize, (u8, String)> {
                 Ok(num::<usize>(args, name).map_err(|e| usage(&e))?.unwrap_or(dflt))
@@ -773,6 +776,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             cfg.max_chunks = n("--chunks", cfg.max_chunks)?;
             cfg.k = n("--k", cfg.k)?;
             cfg.max_sketch = n("--max-sketch", cfg.max_sketch)?;
+            cfg.sketch_stop = n("--sketch-stop", cfg.sketch_stop)?;
             cfg.scoring = match flag(args, "--scoring") {
                 None | Some("bm25") => compose::Scoring::Bm25,
                 Some("read-order") => compose::Scoring::ReadOrder,
@@ -785,6 +789,34 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 .map_err(|e| usage(&e))?
                 .unwrap_or(store::DEFAULT_SKETCH_RAM_MB);
             let st = store::Store::open(Path::new(dir), ram).map_err(rt)?;
+            if cmd == "compose-batch" {
+                // One `{"id", "question"}` per line (64 MiB / 100,000 lines / 64 KiB per line); one JSON line out
+                // per question: the rendered context, its sources and costs, or an error.
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct BatchQ {
+                    id: String,
+                    question: String,
+                }
+                let qs: Vec<BatchQ> = router::read_lines(Path::new(q)).map_err(rt)?;
+                for bq in qs {
+                    // SECURITY: ids are echoed, so they are allow-listed (CWE-117).
+                    let id_ok = (1..=128).contains(&bq.id.len())
+                        && bq.id.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:-".contains(&c));
+                    if !id_ok {
+                        return Err(rt("question ids must be 1..=128 of [A-Za-z0-9._:-]".into()));
+                    }
+                    let line = match compose::compose(&st, &bq.question, &cfg) {
+                        Ok(c) => serde_json::json!({"id": bq.id, "render": compose::render(&c), "path": c.path,
+                            "tokens": c.tokens, "partitions_read": c.partitions_read, "bytes_read": c.bytes_read,
+                            "sources": c.chunks.iter().map(|ch| &ch.source).collect::<Vec<_>>(),
+                            "compose_ms": c.compose_ms}),
+                        Err(e) => serde_json::json!({"id": bq.id, "error": e}),
+                    };
+                    println!("{line}");
+                }
+                return Ok(());
+            }
             let c = compose::compose(&st, q, &cfg).map_err(rt)?;
             if args.iter().any(|a| a == "--render") {
                 print!("{}", compose::render(&c));
