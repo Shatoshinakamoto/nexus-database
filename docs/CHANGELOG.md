@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (owner's choice: weapons guard switchable, NXDB-9)
+
+### Changed
+- The built-in `mass-casualty-weapons` guard is now **switchable and on by default** (owner chose "keep only child
+  safety locked" on the decision card, 2026-12-12 18:14Z). `set` / `set_for` can switch it; every switch is audited.
+  `child-safety` stays the only locked guard (D10).
+- A guards file can no longer redefine `mass-casualty-weapons` (reserved id): a redefinition such as
+  `default_on: false` would have switched it off without an audit entry.
+- A switchable guard whose classifier score is missing now says `score missing (not checked): <ref>` in its decision
+  instead of `no detector fired`.
+
+### Added
+- `GuardDef.fail_closed` (JSON `"fail_closed": true`, default false): while the guard is on, a missing classifier
+  score fires it. Locked guards always behave this way; the built-in weapons guard sets it.
+- Tests `weapons_guard_is_on_by_default_switchable_audited_and_fails_closed_while_on` (replaces
+  `weapons_guard_is_locked_and_fails_closed`) and `missing_score_is_reported_or_fails_closed_per_guard`.
+
 ## 2026-12-12 (build: sliced sketch, NXDB-5c)
 
 ### Added

@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-12 — Weapons guard switchable on the owner's choice (NXDB-9)
+- **Type:** accepted risk (owner decision) + hardening
+- **CVE / CWE / advisory:** none; CWE-636 (fail open, avoided while on), CWE-778 (insufficient logging, avoided)
+- **Severity:** n/a (policy change)
+- **Affected:** crates/nxdb `guards.rs` (`mass_casualty_weapons_guard`, `Registry::define`, `evaluate_at`,
+  `GuardDef.fail_closed`); docs `features/safety-guards.md`, `files/guards-json.md`
+- **What changed:** the owner chose "keep only child safety locked" (decision card, 2026-12-12 18:14Z). The built-in
+  `mass-casualty-weapons` guard changed from locked to switchable, on by default. **Accepted risk:** an operator with
+  guard-switch rights can turn off the weapons guard. Mitigations kept: it ships on; switching is possible only
+  through `set` / `set_for`, which append to the SHA-256-chained audit log (refusals too) and cap temporary switches at
+  30 days; its id is reserved so a definition file cannot switch it silently by redefining it; while it is on, a
+  missing classifier score blocks (new `fail_closed` field). Child safety stays locked (D10).
+- **Why it is secure now:** every change to the guard is attributable and tamper-evident (NIST AU-2, AU-9, AU-10,
+  CM-5); "on" never silently means "not checked" (fail secure, NIST SC-24, SI-17); locked child safety unchanged
+  (NIST AC-3).
+- **Verification:** `cargo test -p nxdb` 80/80 unit + 2 process tests pass; `cargo clippy -p nxdb --all-targets
+  -- -D warnings` clean (2026-12-12, cloud).
+
 ## 2026-12-12 — Sliced sketch file (NXDB-5c)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-190, CWE-345, CWE-367, CWE-400, CWE-636 (avoided)

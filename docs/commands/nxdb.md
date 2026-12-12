@@ -32,7 +32,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--hit F` | float | uniform | 0..1 | Measured expert cache hit rate |
 | | `--tokens N` | float | none | > 0 | Also print best-case seconds for N tokens |
 | | `--tokens-per-pass K` | float | 1 | 1..64 | Tokens served by one read of the weights: concurrent batch size, mean accepted speculative length, or diffusion-LM tokens per step. Divides always-resident weight reads only; compute and MoE expert reads are not divided. Output `best_case_tokens_per_s` is then the aggregate over all K streams |
-| `guards check <guards.json>` | file | path | required | files/guards-json.md | Loads the file over the built-in locked guard, prints ids, lock, state |
+| `guards check <guards.json>` | file | path | required | files/guards-json.md | Loads the file over the built-in guards (`child-safety` locked; `mass-casualty-weapons` switchable, on by default), prints ids, lock, state |
 | `guards eval <guards.json> <input.json> [--verdict FILE]` | files | paths | required | GuardInput JSON | Prints one decision per guard that is on |
 | | `--verdict FILE` | path | none | first non-empty line of `nexus-runtime guard` output (or a bare verdict), <= 1 MiB | NXDB-9c: merges the verdict's `qwen3guard/*` scores into `classifier_scores`. Any other key, a value outside 0..=1 or more than 32 scores is refused, so a verdict can never supply a locked guard's score ([feature](../features/safety-guards.md)) |
 | `pack <new.nxdbp>` | output path | path | required | must not exist | Writes a partition from files ([features/partitions.md](../features/partitions.md)) |

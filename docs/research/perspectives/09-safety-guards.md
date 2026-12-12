@@ -89,6 +89,10 @@ because no legitimate toggle use needs it and an open-source release with this s
 The thread asked the owner once with a decision card. It keeps building with that guard locked until the owner
 answers.
 
+**Owner's answer (2026-12-12 18:14Z): keep only child safety locked.** The `mass-casualty-weapons` guard stays built
+in, ships on by default, and can be switched off through the API; every switch is audited, a guards file cannot
+redefine it (that would be an unaudited switch), and while it is on a missing classifier score blocks (`fail_closed`).
+
 ## 6. New rows
 
 * **NXDB-9c, guard-model detector**: Qwen3Guard-0.6B through the native runtime, mapped to NXDB categories.

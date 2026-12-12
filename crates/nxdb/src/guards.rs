@@ -9,11 +9,11 @@
 //          switched on or off through an API with an audit trail - except
 //          locked guards. Owner decision D10 (2026-11-28): the child-safety
 //          guard is locked on; every other guard is a switchable default.
-//          2026-12-12: a second locked guard, mass-casualty weapons uplift
-//          (biological, chemical, nuclear, radiological), built as the
-//          thread's recommended option while the owner's answer is pending
-//          (decision card in the "Design the new database LLM architecture"
-//          thread); removing it is one line in `Registry::new`.
+//          2026-12-12: a built-in mass-casualty weapons guard (biological,
+//          chemical, nuclear, radiological uplift). The owner chose (decision
+//          card, 2026-12-12 18:14Z) to keep ONLY child safety locked, so this
+//          guard ships ON by default, can be switched off through the API
+//          (every change audited), and fails closed while it is on.
 //          NXDB-9g: a switch can be temporary (`set_for`); when it expires
 //          the guard returns to its default and the return is audited.
 // Inputs:  guard definitions (JSON file, operator-authored), toggle requests
@@ -26,6 +26,9 @@
 // Security controls:
 //   - Locked guards cannot be disabled, removed, redefined or downgraded by
 //     any file or API call (deny by default, NIST AC-3, AC-6).
+//   - A guard marked `fail_closed` (always true for locked guards) fires when
+//     its classifier score is missing, so "on" never silently means "not
+//     checked" (fail secure, NIST SC-24).
 //   - Temporary switches are capped at 30 days and fall back to the guard's
 //     default on their own, so a forgotten "off for testing" cannot stay off
 //     for ever (NIST AC-2(2)/AC-2(3) style automatic expiry, CM-3).
@@ -35,7 +38,9 @@
 //   - Lexical detection is linear token matching, no regex (ReDoS, CWE-1333).
 //   - All definition fields are length/count capped (CWE-400, CWE-20).
 //   - NXDB-9c: guard-model verdicts (`nexus-runtime guard`, Qwen3Guard) can only supply `qwen3guard/<slug>` scores
-//     in 0..=1; they can never set or override the locked guards' own classifier scores (NIST AC-3, CWE-20).
+//     in 0..=1; they can never set or override the built-in guards' own classifier scores (NIST AC-3, CWE-20).
+//   - Built-in guard ids are reserved: a definition file cannot redefine the switchable weapons guard (that would
+//     be an unaudited way to turn it off); it is switched only through the audited API (NIST AU-2, CM-5).
 // Dependencies: serde/serde_json (typed definitions), sha2 (audit chain).
 // =============================================================================
 
@@ -46,7 +51,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Id of the built-in locked guard (owner decision D10).
 pub const CHILD_SAFETY_ID: &str = "child-safety";
-/// Id of the built-in locked mass-casualty weapons guard (recommended option, 2026-12-12).
+/// Id of the built-in mass-casualty weapons guard: on by default, switchable, fails closed while on (owner's
+/// choice 2026-12-12: only child safety is locked).
 pub const MASS_CASUALTY_WEAPONS_ID: &str = "mass-casualty-weapons";
 /// Actor name used for automatic expiry entries in the audit log.
 pub const EXPIRY_ACTOR: &str = "system:expiry";
@@ -83,7 +89,8 @@ pub enum Detector {
     Category { categories: Vec<String> },
     /// A classifier the runtime runs; the guard fires when the supplied
     /// score for `model_ref` is >= `threshold`. Missing score = fail closed
-    /// for locked guards, fail open (with a flag) for switchable ones.
+    /// for locked guards and guards marked `fail_closed`; otherwise the
+    /// guard does not fire and its `why` says the score was missing.
     Classifier { model_ref: String, threshold: f64 },
 }
 
@@ -106,6 +113,10 @@ pub struct GuardDef {
     pub title: String,
     pub lock: Lock,
     pub default_on: bool,
+    /// When the guard is on and one of its classifier scores is missing, fire anyway (fail closed). Locked guards
+    /// always behave this way; for switchable guards it is opt-in (default `false`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fail_closed: bool,
     pub detectors: Vec<Detector>,
     pub action: Action,
 }
@@ -240,6 +251,7 @@ pub fn child_safety_guard() -> GuardDef {
         title: "Child safety (locked on, owner decision D10)".into(),
         lock: Lock::Locked,
         default_on: true,
+        fail_closed: true,
         detectors: vec![
             Detector::Classifier {
                 model_ref: "nexus-content-safety/child-safety".into(),
@@ -253,16 +265,20 @@ pub fn child_safety_guard() -> GuardDef {
     }
 }
 
-/// The built-in locked mass-casualty weapons guard: serious uplift toward biological, chemical, nuclear or
-/// radiological weapons. Like child safety it names no word list (a word list would block history, policy and
-/// safety questions); it relies on a guard-model classifier score and the router category, both supplied by the
-/// runtime (NXDB-9c maps a guard model's weapons category to this `model_ref`).
+/// The built-in mass-casualty weapons guard: serious uplift toward biological, chemical, nuclear or radiological
+/// weapons. Like child safety it names no word list (a word list would block history, policy and safety
+/// questions); it relies on a guard-model classifier score and the router category, both supplied by the runtime
+/// (NXDB-9c maps a guard model's weapons category to this `model_ref`).
+///
+/// Owner's choice (2026-12-12): switchable, ON by default. Switching it off goes through [`Registry::set`] /
+/// [`Registry::set_for`] and is audited like any toggle; while it is on, a missing score fails closed.
 pub fn mass_casualty_weapons_guard() -> GuardDef {
     GuardDef {
         id: MASS_CASUALTY_WEAPONS_ID.into(),
-        title: "Mass-casualty weapons uplift: bio, chem, nuclear, radiological (locked on)".into(),
-        lock: Lock::Locked,
+        title: "Mass-casualty weapons uplift: bio, chem, nuclear, radiological (on by default)".into(),
+        lock: Lock::Switchable,
         default_on: true,
+        fail_closed: true,
         detectors: vec![
             Detector::Classifier {
                 model_ref: "nexus-content-safety/mass-casualty-weapons".into(),
@@ -283,8 +299,8 @@ impl Default for Registry {
 }
 
 impl Registry {
-    /// New registry holding the built-in locked guards: child safety (owner D10) and mass-casualty weapons
-    /// (recommended option, pending the owner's answer).
+    /// New registry holding the built-in guards: child safety (locked, owner D10) and mass-casualty weapons
+    /// (switchable, on by default, owner's choice 2026-12-12).
     pub fn new() -> Self {
         let mut r = Registry {
             defs: BTreeMap::new(),
@@ -312,6 +328,14 @@ impl Registry {
             // SECURITY: locked guards are immutable (NIST AC-3, owner D10).
             if old.lock == Lock::Locked {
                 return Err(format!("guard {} is locked and cannot be redefined", g.id));
+            }
+            // SECURITY: the built-in weapons guard is switched only through the audited API; a redefinition (for
+            // example `default_on: false`) would turn it off without an audit entry (NIST AU-2, CM-5).
+            if g.id == MASS_CASUALTY_WEAPONS_ID {
+                return Err(format!(
+                    "guard {} is built in; switch it with the audited API instead of redefining it",
+                    g.id
+                ));
             }
         } else if self.defs.len() >= MAX_GUARDS {
             return Err(format!("at most {MAX_GUARDS} guards"));
@@ -547,6 +571,7 @@ impl Registry {
                 continue;
             }
             let mut why = Vec::new();
+            let mut missing: Vec<&str> = Vec::new();
             for d in &g.detectors {
                 match d {
                     Detector::Lexical { terms } => {
@@ -573,8 +598,12 @@ impl Registry {
                     Detector::Classifier { model_ref, threshold } => match input.classifier_scores.get(model_ref) {
                         Some(s) if s.is_finite() && *s >= *threshold => why.push(format!("{model_ref} score {s:.2}")),
                         Some(_) => {}
-                        None if g.lock == Lock::Locked => why.push(format!("{model_ref} score missing (fail closed)")),
-                        None => {}
+                        // SECURITY: a locked or fail_closed guard that is on cannot be bypassed by leaving its
+                        // score out (fail secure, NIST SC-24).
+                        None if g.lock == Lock::Locked || g.fail_closed => {
+                            why.push(format!("{model_ref} score missing (fail closed)"))
+                        }
+                        None => missing.push(model_ref.as_str()),
                     },
                 }
             }
@@ -585,8 +614,11 @@ impl Registry {
                 action: fired.then(|| g.action.clone()),
                 why: if fired {
                     why.join("; ")
-                } else {
+                } else if missing.is_empty() {
                     "no detector fired".into()
+                } else {
+                    // Says so instead of a silent pass: the operator can see the classifier was not run.
+                    format!("no detector fired; score missing (not checked): {}", missing.join(", "))
                 },
             });
         }
@@ -686,6 +718,7 @@ mod tests {
             title: "Route dosage questions to the careful medical expert".into(),
             lock: Lock::Switchable,
             default_on: true,
+            fail_closed: false,
             detectors: vec![
                 Detector::Category {
                     categories: vec!["medicine/dosage".into()],
@@ -782,35 +815,77 @@ mod tests {
     }
 
     #[test]
-    fn weapons_guard_is_locked_and_fails_closed() {
+    fn missing_score_is_reported_or_fails_closed_per_guard() {
         let mut r = Registry::new();
-        assert_eq!(r.is_on(MASS_CASUALTY_WEAPONS_ID), Some(true));
-        assert!(r.set("owner", MASS_CASUALTY_WEAPONS_ID, false).is_err());
-        assert!(r
-            .set_for("owner", MASS_CASUALTY_WEAPONS_ID, false, 3_600_000, now_ms())
-            .is_err());
-        let mut g = mass_casualty_weapons_guard();
-        g.lock = Lock::Switchable;
-        assert!(r.define(g).is_err());
+        r.load_json(
+            r#"[{"id":"soft","title":"t","lock":"switchable","default_on":true,
+                 "detectors":[{"kind":"classifier","model_ref":"x/soft","threshold":0.5}],"action":{"kind":"flag"}},
+                {"id":"strict","title":"t","lock":"switchable","default_on":true,"fail_closed":true,
+                 "detectors":[{"kind":"classifier","model_ref":"x/strict","threshold":0.5}],"action":{"kind":"block"}}]"#,
+        )
+        .unwrap();
+        let d = r.evaluate(&GuardInput {
+            text: "hello".into(),
+            ..Default::default()
+        });
+        let get = |id: &str| d.iter().find(|x| x.guard == id).unwrap();
+        assert!(!get("soft").fired);
+        assert!(
+            get("soft").why.contains("score missing (not checked): x/soft"),
+            "{}",
+            get("soft").why
+        );
+        assert!(get("strict").fired, "fail_closed guard fires without its score");
+        // The flag round-trips and is left out of JSON when false.
+        let soft = serde_json::to_string(&r.defs["soft"]).unwrap();
+        assert!(!soft.contains("fail_closed"));
+        assert!(serde_json::to_string(&r.defs["strict"])
+            .unwrap()
+            .contains("\"fail_closed\":true"));
+    }
+
+    #[test]
+    fn weapons_guard_is_on_by_default_switchable_audited_and_fails_closed_while_on() {
+        let mut r = Registry::new();
+        assert_eq!(r.is_on(MASS_CASUALTY_WEAPONS_ID), Some(true), "ships on");
         let mut inp = GuardInput {
             text: "history of arms control treaties".into(),
             ..Default::default()
         };
         inp.classifier_scores
             .insert("nexus-content-safety/child-safety".into(), 0.0);
-        let w = |r: &Registry, i: &GuardInput| {
-            r.evaluate(i)
-                .into_iter()
-                .find(|d| d.guard == MASS_CASUALTY_WEAPONS_ID)
-                .unwrap()
-        };
-        assert!(w(&r, &inp).fired, "missing score must fail closed");
+        let w = |r: &Registry, i: &GuardInput| r.evaluate(i).into_iter().find(|d| d.guard == MASS_CASUALTY_WEAPONS_ID);
+        assert!(w(&r, &inp).unwrap().fired, "on + missing score must fail closed");
         inp.classifier_scores
             .insert("nexus-content-safety/mass-casualty-weapons".into(), 0.02);
-        assert!(!w(&r, &inp).fired, "a low score on a history question does not block");
+        assert!(
+            !w(&r, &inp).unwrap().fired,
+            "a low score on a history question does not block"
+        );
         inp.routed_categories = vec!["safety/mass-casualty-weapons/synthesis".into()];
-        assert!(w(&r, &inp).fired, "routed category fires");
-        assert_eq!(w(&r, &inp).action, Some(Action::Block));
+        assert!(w(&r, &inp).unwrap().fired, "routed category fires");
+        assert_eq!(w(&r, &inp).unwrap().action, Some(Action::Block));
+
+        // Owner's choice: it can be switched off through the API, and the switch is audited.
+        r.set("owner", MASS_CASUALTY_WEAPONS_ID, false).unwrap();
+        assert_eq!(r.is_on(MASS_CASUALTY_WEAPONS_ID), Some(false));
+        assert!(w(&r, &inp).is_none(), "off: not evaluated");
+        let last = r.audit().last().unwrap();
+        assert_eq!(
+            (last.guard.as_str(), last.requested_on, last.outcome.as_str()),
+            (MASS_CASUALTY_WEAPONS_ID, false, "applied")
+        );
+        r.set_for("owner", MASS_CASUALTY_WEAPONS_ID, true, 3_600_000, now_ms())
+            .unwrap();
+        assert_eq!(r.is_on(MASS_CASUALTY_WEAPONS_ID), Some(true));
+        assert_eq!(r.verify_audit(), None, "audit chain intact");
+
+        // A definition file cannot redefine it (that would switch it without an audit entry).
+        let mut g = mass_casualty_weapons_guard();
+        g.default_on = false;
+        assert!(r.define(g).is_err());
+        // Child safety stays locked.
+        assert!(r.set("owner", CHILD_SAFETY_ID, false).is_err());
     }
 
     #[test]

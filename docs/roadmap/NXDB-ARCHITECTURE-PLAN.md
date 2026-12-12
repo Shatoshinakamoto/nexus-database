@@ -232,7 +232,9 @@ A topic toggle is then precise: it matches a category path, not words scattered 
 Built in `nxdb::guards` (tests pass): definable guards (lexical, category, classifier detectors; block / flag / route
 actions), API toggles with a SHA-256-chained audit log, locked guards that no file or call can disable, redefine or
 downgrade, fail-closed when a locked guard's classifier score is missing. The built-in `child-safety` guard is
-locked (D10). Next rows:
+locked (D10). The built-in `mass-casualty-weapons` guard is switchable and on by default (owner's choice
+2026-12-12 18:14Z: keep only child safety locked); it is switched only through the audited API and fails closed while
+on. Next rows:
 
 * NXDB-9b: runtime routes `/v1/nexus/nxdb/guards` (list / set / eval), owner-only writes, desktop card.
 * NXDB-9c: train detectors from labelled examples with the catdb classifier (dbrt-cnb-tree-v1), measured precision
@@ -334,7 +336,7 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-9d | Safeguard map: refusal rate per topic (harmful + over-refusal probes), signed report; TwIL-8B first | not started | Report |
 | NXDB-9e | Steering toggles for switchable topics only, per request, audited | not started | Over-refusal drop without harmful-refusal loss |
 | NXDB-9f | Card and data safeguard detectors (nexus-detect tags, dataset refusal share) | not started | Unit + real cards |
-| NXDB-9g | Expiring guard switches (`expires_at`), audited return to default | **done 2026-12-12**: `Registry::set_for` (1 min..30 days), `expire_due`, evaluation honours expiry at once; plus the locked `mass-casualty-weapons` guard (recommended option, owner answer pending) | Unit (2 tests) |
+| NXDB-9g | Expiring guard switches (`expires_at`), audited return to default | **done 2026-12-12**: `Registry::set_for` (1 min..30 days), `expire_due`, evaluation honours expiry at once; plus the built-in `mass-casualty-weapons` guard (first built locked as the recommended option; owner chose 2026-12-12 18:14Z to keep only child safety locked, so it is now switchable, on by default, audited, `fail_closed`) | Unit (2 tests) |
 | NXDB-22 | Activation-sparse FFN reads for dense models (predictor + row bundles) | not started (study first) | Bytes read per token at equal LCB / perplexity |
 | NXDB-23 | Memory-layer partitions (looked-up weights on NVMe) | study | Quality per byte vs a dense layer |
 | NXDB-24 | Learned index for partition lookup | study | Faster than B-tree / FTS5 lookup at equal recall |
