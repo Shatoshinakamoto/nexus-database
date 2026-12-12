@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Write-wear budget and bounded write probe
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-59, CWE-190, CWE-362, CWE-367, CWE-400, CWE-459
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `wear.rs`, `write_probe.rs`, `storage.rs` (sysfs readers), `bin/nxdb.rs` (`probe-write`,
+  `wear`, `--wear-ledger` on writers), `tests/wear_cli.rs`
+- **What changed:** NXDB's own writes are counted per drive per day against a budget derived from the drive's rated
+  endurance; background writers are refused over budget, operator jobs warn (refused with `--enforce-wear`); failed
+  jobs stay charged. The write probe writes at most 64 MiB + 256 x 4 KiB within 60 s to a file created with
+  O_CREAT|O_EXCL (existing files, folders and symlinks refused and untouched), 0600, removed on every path. The
+  ledger is parsed with a 1 MiB cap, strict keys, allow-listed drive and day keys and ranged ratings, and written
+  under a create_new lock through temp file + fsync + rename; counters saturate. Capacity and OS write counters are
+  read from /sys with allow-listed names and capped reads.
+- **Why it is secure now:** resource protection for the drive itself (NIST SC-5), fail-safe defaults (CISA Secure by
+  Design), input validation of local state (SI-10, ASVS V5.1), race-free file creation and replacement.
+- **Verification:** 6 unit tests (`wear`: dates, ratings, budget rules, hostile ledgers, lock wait and stale lock,
+  volume keys; `write_probe`: cleanup, existing / symlink / dangling symlink refused, caps refused before any file is
+  created, zero time cap) and a process test (charges equal bytes written; status is read-only; enforced job leaves
+  no output and no charge); crate 56 + 2 tests pass; clippy clean; gitleaks clean. No new dependency.
+
 ## 2026-12-12 — Read-only MCP server for agents
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-59, CWE-117, CWE-209, CWE-347, CWE-400, CWE-532; OWASP LLM06

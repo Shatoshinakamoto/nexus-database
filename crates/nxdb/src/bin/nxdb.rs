@@ -6,28 +6,34 @@
 //          GGUF models through partitions (TWL-4), report decision calibration
 //          (NXDB-27), benchmark the branching router (NXDB-5), sign / check
 //          partition signatures (NXDB-10b), build / query routed stores
-//          (NXDB-5b) and serve all read-only views over MCP (NXDB-19).
+//          (NXDB-5b), serve all read-only views over MCP (NXDB-19), keep a
+//          per-drive write-wear budget (NXDB-25) and run a bounded write
+//          probe (NXDB-26).
 //          See docs/commands/nxdb.md for every flag.
 // Inputs:  argv (operator), JSON files named on the command line.
 // Outputs: JSON on stdout; one-line errors on stderr; exit 0 ok, 1 runtime
 //          error, 2 usage error.
 // Security controls:
 //   - No shell, no network (NIST AC-6). Files are only written by pack,
-//     cat --out, gguf import/export, sign, key (first use) and store build
-//     (into a folder it creates), always to a
+//     cat --out, gguf import/export, sign, key (first use), store build
+//     (into a folder it creates) and probe-write (a new scratch file it
+//     always removes), always to a
 //     NEW path: an existing file is never overwritten (CWE-367, temp file +
 //     no-clobber publish). `key` and `sign` never print the private key.
 //   - Signatures are deny-by-default: `verify --sig` needs trusted keys.
 //   - Partition and GGUF inputs are untrusted: parsed with caps, every chunk
 //     verified before bytes are returned (CWE-20, CWE-345, CWE-400).
 //   - JSON inputs capped at 64 MiB before parsing (CWE-400).
+//   - With --wear-ledger, writers charge the drive's daily wear budget
+//     before writing and settle to the bytes really written; the wear
+//     ledger is replaced atomically under a lock (NIST SC-5).
 //   - Errors are one line without internals or backtraces (CWE-209).
 // Dependencies: nxdb library, serde_json.
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{decision, feasibility, gguf, guards, mcp, placement, router, sign, storage, store};
-use std::path::Path;
+use nxdb::{decision, feasibility, gguf, guards, mcp, placement, router, sign, storage, store, wear, write_probe};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -55,7 +61,11 @@ const USAGE: &str = "usage:
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N]
-  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N]";
+  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N]
+  nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
+  nxdb wear status <ledger.json> <path>
+  nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
+  pack, gguf import/export, store build and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
 const MAX_CAT_RANGE: u64 = 256 << 20;
@@ -111,6 +121,95 @@ fn print<T: serde::Serialize>(v: &T) -> Result<(), String> {
     Ok(())
 }
 
+/// An open wear charge for one operator job (NXDB-25).
+struct WearCharge {
+    ledger: PathBuf,
+    decision: wear::Decision,
+}
+
+/// With `--wear-ledger FILE`, charges `planned` bytes to the drive that will hold `out` before a job writes.
+///
+/// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
+/// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
+/// half-written temp file wore the drive too). Without the flag nothing is read or written.
+fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCharge>, (u8, String)> {
+    let Some(ledger) = flag(args, "--wear-ledger") else {
+        return Ok(None);
+    };
+    // Check the obvious refusal first, so a job that cannot start is not charged.
+    if out.exists() {
+        return Err((1, format!("{} already exists", out.display())));
+    }
+    let enforce = args.iter().any(|a| a == "--enforce-wear");
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let drive = wear::DriveRef::of(&storage::detect_class(dir), dir);
+    let d = wear::with_ledger(Path::new(ledger), |l| {
+        l.charge(&drive, wear::WriteKind::Operator, planned, wear::now_ms(), enforce)
+    })
+    .map_err(|e| (1u8, format!("wear ledger: {e}")))?;
+    let gb = |b: u64| b as f64 / 1e9;
+    if !d.allowed {
+        return Err((
+            1,
+            format!(
+                "wear budget: drive {} has {:.2} of {:.2} GB used today and this job plans {:.2} GB \
+                 (see `nxdb wear status`; drop --enforce-wear or raise --share-pct)",
+                d.drive,
+                gb(d.used_before),
+                gb(d.budget.unwrap_or(0)),
+                gb(planned)
+            ),
+        ));
+    }
+    if d.over_budget {
+        eprintln!(
+            "nxdb: warning: this job takes drive {} past NXDB's daily wear budget ({:.2} + {:.2} of {:.2} GB)",
+            d.drive,
+            gb(d.used_before),
+            gb(planned),
+            gb(d.budget.unwrap_or(0))
+        );
+    }
+    Ok(Some(WearCharge {
+        ledger: PathBuf::from(ledger),
+        decision: d,
+    }))
+}
+
+/// Replaces the planned charge with the bytes the job really wrote. A ledger error only warns: the job is done.
+fn wear_end(c: Option<WearCharge>, actual: u64) {
+    if let Some(c) = c {
+        if let Err(e) = wear::with_ledger(&c.ledger, |l| l.settle(&c.decision, actual)) {
+            eprintln!("nxdb: warning: wear ledger not updated: {e}");
+        }
+    }
+}
+
+/// Size of a file, 0 when unreadable.
+fn file_len(p: &Path) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+/// Bytes in the regular files of a store folder (the folder and its `parts/` sub-folder; symlinks not followed).
+fn store_bytes(dir: &Path) -> u64 {
+    let sum = |d: &Path| -> u64 {
+        std::fs::read_dir(d)
+            .map(|rd| {
+                rd.filter_map(Result::ok)
+                    .take(1_000_000)
+                    .filter_map(|e| e.metadata().ok())
+                    .filter(|m| m.is_file())
+                    .map(|m| m.len())
+                    .sum()
+            })
+            .unwrap_or(0)
+    };
+    sum(dir).saturating_add(sum(&dir.join("parts")))
+}
+
 fn run(args: &[String]) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
     let rt = |m: String| (1u8, m);
@@ -138,6 +237,109 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let r = storage::probe_reads(Path::new(p), lim).map_err(|e| rt(format!("probe failed: {e}")))?;
             let prof = storage::profile_from_probe(base, &r);
             print(&serde_json::json!({ "profile": prof, "probe": r })).map_err(rt)
+        }
+        Some("probe-write") => {
+            let p = args
+                .get(1)
+                .ok_or_else(|| usage("probe-write needs a new scratch file path"))?;
+            // Bounded operator flags (CWE-20, CWE-400): the probe wears the drive, so the caps are small.
+            let bounded = |name: &str, default: u64, lo: u64, hi: u64| -> Result<u64, (u8, String)> {
+                match num::<u64>(args, name).map_err(|e| usage(&e))? {
+                    None => Ok(default),
+                    Some(v) if (lo..=hi).contains(&v) => Ok(v),
+                    Some(_) => Err(usage(&format!("{name} must be in {lo}..={hi}"))),
+                }
+            };
+            let lim = write_probe::WriteProbeLimits {
+                max_bytes: bounded("--max-mib", 16, 1, 64)? << 20,
+                appends: bounded("--appends", 32, 0, u64::from(write_probe::MAX_APPENDS))? as u32,
+                max_time: Duration::from_secs(bounded("--max-secs", 10, 1, 60)?),
+            };
+            let planned = lim.max_bytes + u64::from(lim.appends) * write_probe::APPEND_BYTES as u64;
+            let charge = wear_begin(args, Path::new(p), planned)?;
+            let dir = Path::new(p)
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let prof = storage::detect_class(dir);
+            let r = write_probe::probe_writes(Path::new(p), lim).map_err(|e| rt(format!("write probe failed: {e}")))?;
+            let wear = charge.as_ref().map(|c| c.decision.clone());
+            wear_end(charge, r.bytes_total);
+            print(&serde_json::json!({ "profile": prof, "write_probe": r, "wear": wear })).map_err(rt)
+        }
+        Some("wear") => {
+            let ledger = args.get(2).ok_or_else(|| usage("wear needs a ledger file"))?;
+            let target = args.get(3).ok_or_else(|| usage("wear needs a path on the drive"))?;
+            let prof = storage::detect_class(Path::new(target));
+            let wear::DriveRef {
+                key,
+                capacity_bytes: cap,
+                ..
+            } = wear::DriveRef::of(&prof, Path::new(target));
+            match args.get(1).map(String::as_str) {
+                Some("status") => {
+                    // Read-only: the ledger is loaded but not written; an unknown drive shows the defaults it would get.
+                    let mut l = wear::Ledger::load(Path::new(ledger)).map_err(|e| rt(format!("wear ledger: {e}")))?;
+                    let known = l.drives.contains_key(&key);
+                    let d = l.drive_mut(&key, prof.class, cap).clone();
+                    let today = wear::utc_day(wear::now_ms());
+                    let used = d.days.get(&today).copied().unwrap_or_default();
+                    let os_written = prof.device.as_deref().and_then(storage::os_bytes_written);
+                    let uptime = storage::uptime_secs();
+                    let os_per_day = os_written.zip(uptime).map(|(b, s)| b as f64 / s * 86_400.0);
+                    print(&serde_json::json!({
+                        "drive": key, "in_ledger": known, "profile": prof, "capacity_bytes": d.capacity_bytes,
+                        "rating": d.rating, "share_pct": d.share_pct,
+                        "rated_bytes_per_day": d.rating.as_ref().map(wear::Rating::daily_bytes),
+                        "budget_bytes_per_day": d.budget(), "today": today, "used_today": used,
+                        "left_today": d.budget().map(|b| b.saturating_sub(used.total())),
+                        "days": d.days,
+                        "os": {"bytes_written_since_boot": os_written, "uptime_s": uptime,
+                               "bytes_per_day_since_boot": os_per_day}
+                    }))
+                    .map_err(rt)
+                }
+                Some("set") => {
+                    let f = |name: &str, lo: f64, hi: f64| -> Result<Option<f64>, (u8, String)> {
+                        match num::<f64>(args, name).map_err(|e| usage(&e))? {
+                            None => Ok(None),
+                            Some(v) if v.is_finite() && (lo..=hi).contains(&v) => Ok(Some(v)),
+                            Some(_) => Err(usage(&format!("{name} must be in {lo}..={hi}"))),
+                        }
+                    };
+                    let endurance = f("--endurance-tb", 0.001, 1e6)?;
+                    let years = f("--over-years", 0.1, 50.0)?;
+                    let share = f("--share-pct", 0.1, 100.0)?;
+                    if endurance.is_some() != years.is_some() {
+                        return Err(usage("--endurance-tb and --over-years go together"));
+                    }
+                    if endurance.is_none() && share.is_none() {
+                        return Err(usage("wear set needs --endurance-tb with --over-years, or --share-pct"));
+                    }
+                    let d = wear::with_ledger(Path::new(ledger), |l| {
+                        let d = l.drive_mut(&key, prof.class, cap);
+                        if let (Some(e), Some(y)) = (endurance, years) {
+                            d.rating = Some(wear::Rating {
+                                endurance_tb: e,
+                                over_years: y,
+                                source: wear::RatingSource::Operator,
+                                basis: "set by the operator (drive datasheet)".to_string(),
+                            });
+                        }
+                        if let Some(s) = share {
+                            d.share_pct = s;
+                        }
+                        d.clone()
+                    })
+                    .map_err(|e| rt(format!("wear ledger: {e}")))?;
+                    print(
+                        &serde_json::json!({"drive": key, "rating": d.rating, "share_pct": d.share_pct,
+                                             "budget_bytes_per_day": d.budget()}),
+                    )
+                    .map_err(rt)
+                }
+                _ => Err(usage("wear needs status or set")),
+            }
         }
         Some("plan") => {
             let p = args.get(1).ok_or_else(|| usage("plan needs an input file"))?;
@@ -222,7 +424,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         segs.push((kind, t[1].clone(), t[2].clone()));
                         i += 4;
                     }
-                    "--chunk-kb" => i += 2,
+                    "--chunk-kb" | "--wear-ledger" => i += 2,
+                    "--enforce-wear" => i += 1,
                     _ => return Err(usage("unexpected pack argument")),
                 }
             }
@@ -238,6 +441,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             let reserve = (65_536 + (total / cb + segs.len() as u64) * 70 + segs.len() as u64 * 1024)
                 .min(nxdb::partition::MAX_MANIFEST_BYTES);
+            let charge = wear_begin(args, Path::new(out), total.saturating_add(reserve))?;
             let mut w = PartitionWriter::create(Path::new(out), cb, reserve).map_err(|e| rt(e.to_string()))?;
             for (kind, name, f) in &segs {
                 let mut file = std::fs::File::open(f).map_err(|_| rt(format!("cannot read {f}")))?;
@@ -246,6 +450,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     .map_err(|e| rt(e.to_string()))?;
             }
             let m = w.finish().map_err(|e| rt(e.to_string()))?;
+            wear_end(charge, file_len(Path::new(out)));
             print(&serde_json::json!({"root": m.root, "segments": m.segments.len(), "chunk_bytes": m.chunk_bytes}))
                 .map_err(rt)
         }
@@ -385,13 +590,19 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let src = args.get(2).ok_or_else(|| usage("gguf import needs a GGUF file"))?;
                 let dst = args.get(3).ok_or_else(|| usage("gguf import needs an output path"))?;
                 let cb = chunk_flag(args).map_err(|e| usage(&e))?.unwrap_or(0);
+                // Planned: the model plus headers, manifest and alignment (settled to the real size after).
+                let n = file_len(Path::new(src));
+                let charge = wear_begin(args, Path::new(dst), n.saturating_add(n / 100).saturating_add(16 << 20))?;
                 let rep = gguf::import_gguf(Path::new(src), Path::new(dst), cb).map_err(|e| rt(e.to_string()))?;
+                wear_end(charge, file_len(Path::new(dst)));
                 print(&rep).map_err(rt)
             }
             Some("export") => {
                 let src = args.get(2).ok_or_else(|| usage("gguf export needs a partition"))?;
                 let dst = args.get(3).ok_or_else(|| usage("gguf export needs an output path"))?;
+                let charge = wear_begin(args, Path::new(dst), file_len(Path::new(src)))?;
                 let rep = gguf::export_gguf(Path::new(src), Path::new(dst)).map_err(|e| rt(e.to_string()))?;
+                wear_end(charge, file_len(Path::new(dst)));
                 print(&rep).map_err(rt)
             }
             _ => Err(usage("gguf needs info, import or export")),
@@ -470,7 +681,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .get(3)
                         .ok_or_else(|| usage("store build needs a new store folder"))?;
                     let bits = bounded("--sketch-bits", router::DEFAULT_SKETCH_BITS as u64, 1, 32)? as u32;
-                    print(&store::build(Path::new(c), Path::new(o), bits).map_err(rt)?).map_err(rt)
+                    // Planned: documents, sketches and 4 KiB segment alignment came to 1.24x the corpus file on
+                    // DBpedia (183 MB -> 227 MB); 1.6x leaves room, and the charge is settled to the real size.
+                    let n = file_len(Path::new(c));
+                    let charge = wear_begin(args, Path::new(o), n.saturating_mul(8) / 5 + (16 << 20))?;
+                    let rep = store::build(Path::new(c), Path::new(o), bits).map_err(rt)?;
+                    wear_end(charge, store_bytes(Path::new(o)));
+                    print(&rep).map_err(rt)
                 }
                 Some("query") => {
                     let d = args.get(2).ok_or_else(|| usage("store query needs a store folder"))?;

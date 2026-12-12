@@ -1,0 +1,40 @@
+{
+  "budget_bytes_per_day": 4515448163,
+  "capacity_bytes": 274877906944,
+  "days": {
+    "2026-12-12": {
+      "background": 0,
+      "operator": 346235546
+    }
+  },
+  "drive": "vda",
+  "in_ledger": true,
+  "left_today": 4169212617,
+  "os": {
+    "bytes_per_day_since_boot": 366641670175.50586,
+    "bytes_written_since_boot": 51348717568,
+    "uptime_s": 12100.45
+  },
+  "profile": {
+    "avoid_random": true,
+    "class": "network",
+    "device": "vda",
+    "fs_type": "ext4",
+    "random_read_us": 2000.0,
+    "seq_read_mb_s": 100.0,
+    "source": "typical"
+  },
+  "rated_bytes_per_day": 45154481633.51129,
+  "rating": {
+    "basis": "medium hidden: SATA SSD assumption, 300 TBW per TB, 5 years",
+    "endurance_tb": 82.4633720832,
+    "over_years": 5.0,
+    "source": "typical"
+  },
+  "share_pct": 10.0,
+  "today": "2026-12-12",
+  "used_today": {
+    "background": 0,
+    "operator": 346235546
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "profile": {
+    "avoid_random": false,
+    "class": "ram",
+    "device": null,
+    "fs_type": "tmpfs",
+    "random_read_us": 1.0,
+    "seq_read_mb_s": 20000.0,
+    "source": "typical"
+  },
+  "wear": null,
+  "write_probe": {
+    "append_fsync_us_max": 3.3280000000000003,
+    "append_fsync_us_p50": 1.553,
+    "append_fsync_us_p95": 3.017,
+    "appends_done": 32,
+    "bytes_total": 16908288,
+    "elapsed_ms": 7.5958570000000005,
+    "removed": true,
+    "seq_buffered_mb_s": 2905.4666125885424,
+    "seq_bytes": 16777216,
+    "seq_durable_mb_s": 2904.4525825699075,
+    "seq_fsync_ms": 0.001702,
+    "stopped_early": false
+  }
+}

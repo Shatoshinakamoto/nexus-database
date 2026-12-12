@@ -47,8 +47,9 @@ small partitions, splitting large ones, sealing archives). Each has a different 
   another tier or skip caching. Default: 10% of the computed daily budget, so NXDB never becomes the main wear source.
 * **Idle-only compaction:** compaction runs only when the drive's busy share is low (the same signal the strain guard
   uses) and pauses on user I/O (DRV-16 auto-throttle).
-* **Write probe:** not built. A write probe writes real data and wears the drive; if added (NXDB-26) it writes at most
-  64 MiB to a scratch file the operator names, deletes it, and is never run automatically.
+* **Write probe:** built 2026-12-12 as NXDB-26 (`nxdb probe-write`): at most 64 MiB plus 256 fsync'd 4 KiB appends
+  to a new scratch file the operator names, deleted afterwards, never run automatically. The wear budget is built
+  too (NXDB-25, `nxdb wear`, `--wear-ledger`). See [the feature page](../../features/wear-budget.md).
 
 ## 5. For catdb today
 

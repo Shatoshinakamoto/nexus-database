@@ -11,14 +11,17 @@
 // Trust boundaries: the path is operator input; /sys files are kernel data.
 // Security controls:
 //   - Read-only: probes open files read-only and never write, truncate or
-//     delete (NIST AC-6 least privilege). Scratch-file creation lives in the
-//     CLI behind an explicit flag, not here.
+//     delete (NIST AC-6 least privilege). The write probe lives in
+//     write_probe.rs (NXDB-26), behind its own command and caps.
 //   - Bounded work: every probe has a byte cap and a wall-clock cap so a slow
 //     or failing disk cannot hang the caller (CWE-400, NIST SC-5) - this is
 //     the "reduce strain" rule from the drive safeguards (DRV rows).
 //   - /sys reads are size-capped and parsed with allow-listed characters
 //     (CWE-20); device names are checked before being joined into a path
 //     (CWE-22).
+//   - Capacity, bytes written since boot and uptime (for the wear budget,
+//     NXDB-25) come from /sys/class/block and /proc/uptime: read-only,
+//     unprivileged, names allow-listed, reads capped.
 // Dependencies: std only.
 // =============================================================================
 
@@ -197,6 +200,47 @@ fn read_sys_attr(path: &Path) -> Option<String> {
     // SECURITY: cap the read so a hostile/odd file cannot exhaust memory.
     f.take(SYSFS_READ_CAP).read_to_string(&mut s).ok()?;
     Some(s.trim().to_string())
+}
+
+/// Max bytes read from a /sys `stat` line (17 counters on current kernels, each up to 20 digits).
+const SYSFS_STAT_CAP: u64 = 1024;
+
+/// Capacity of a block device or partition in bytes, from `/sys/class/block/<dev>/size` (512-byte units).
+///
+/// Read-only and unprivileged. Returns None off Linux, for unsafe names, or when the file is unreadable.
+/// Security: the name is allow-listed before it is joined into a /sys path (CWE-22); the read is capped (CWE-400).
+pub fn device_capacity_bytes(dev: &str) -> Option<u64> {
+    if !cfg!(target_os = "linux") || !is_safe_dev_name(dev) {
+        return None;
+    }
+    let s = read_sys_attr(Path::new(&format!("/sys/class/block/{dev}/size")))?;
+    s.parse::<u64>().ok()?.checked_mul(512)
+}
+
+/// Bytes the whole system wrote to a device since boot (all programs, not only NXDB), from field 7 ("sectors
+/// written", 512-byte units) of `/sys/class/block/<dev>/stat`.
+///
+/// Read-only and unprivileged; used only to show NXDB's wear budget next to what the machine writes anyway.
+/// Security: allow-listed name (CWE-22), capped read (CWE-400), digits only parsed (CWE-20).
+pub fn os_bytes_written(dev: &str) -> Option<u64> {
+    if !cfg!(target_os = "linux") || !is_safe_dev_name(dev) {
+        return None;
+    }
+    let f = File::open(format!("/sys/class/block/{dev}/stat")).ok()?;
+    let mut s = String::new();
+    // SECURITY: capped read.
+    f.take(SYSFS_STAT_CAP).read_to_string(&mut s).ok()?;
+    s.split_whitespace().nth(6)?.parse::<u64>().ok()?.checked_mul(512)
+}
+
+/// Seconds since boot from `/proc/uptime` (Linux), for turning `os_bytes_written` into a daily rate.
+pub fn uptime_secs() -> Option<f64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let s = read_sys_attr(Path::new("/proc/uptime"))?;
+    let v = s.split_whitespace().next()?.parse::<f64>().ok()?;
+    (v.is_finite() && v > 0.0).then_some(v)
 }
 
 /// Accepts only kernel-style block device names (letters, digits, '-', '_').

@@ -24,8 +24,10 @@
 | [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
 | [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
 | [features/mcp-server.md](features/mcp-server.md) | `nxdb mcp`: read-only MCP tools for agents (store search, partition verify, guards, bounds) |
+| [features/wear-budget.md](features/wear-budget.md) | Per-drive daily write-wear budget and the bounded write probe (`nxdb wear`, `probe-write`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
+| [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |

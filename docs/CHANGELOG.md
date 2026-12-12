@@ -2,6 +2,28 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: wear budget and write probe)
+
+### Added
+- `wear.rs` (NXDB-25): per-drive daily write-wear budget (default 10 % of the rated daily endurance) and a JSON
+  ledger (`nxdb-wear-ledger-v1`) with per-day background / operator bytes; class default ratings from datasheets
+  (NVMe 600 TBW per TB over 5 years, HDD 55 TB/year over 2 years; SATA SSD 300 TBW per TB is an assumption); RAM has
+  no limit; Windows drives keyed by letter (`vol-A`); 4 tests.
+- `write_probe.rs` (NXDB-26): bounded write probe on a new scratch file (sequential buffered and durable MB/s, final
+  fsync, 4 KiB append + fdatasync latency), file always deleted; 2 tests.
+- `storage::{device_capacity_bytes, os_bytes_written, uptime_secs}` (read-only sysfs / procfs).
+- CLI: `nxdb probe-write`, `nxdb wear status | set`, `--wear-ledger FILE [--enforce-wear]` on `pack`, `gguf import`,
+  `gguf export`, `store build`, `probe-write`. Process test `tests/wear_cli.rs`.
+- Docs: `features/wear-budget.md`, `files/nxdb-wear-ledger.md`, command rows; cloud measurements in
+  `research/data/nxdb25-26/`; PC check NXDB-PC-8.
+
+### Fixed
+- Before the first commit: the write probe generated its payload inside the timed loop, which capped results near
+  2 GB/s; the payload is now generated before timing and stamped per 4 KiB page.
+
+### Changed
+- Plan: NXDB-25 and NXDB-26 done (PC part open); perspectives page 04 updated.
+
 ## 2026-12-12 (build: MCP server)
 
 ### Added

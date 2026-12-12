@@ -338,8 +338,8 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-22 | Activation-sparse FFN reads for dense models (predictor + row bundles) | not started (study first) | Bytes read per token at equal LCB / perplexity |
 | NXDB-23 | Memory-layer partitions (looked-up weights on NVMe) | study | Quality per byte vs a dense layer |
 | NXDB-24 | Learned index for partition lookup | study | Faster than B-tree / FTS5 lookup at equal recall |
-| NXDB-25 | Write-wear budget per drive (10 % of the TBW-derived daily budget by default) | not started | Unit + PC drive check |
-| NXDB-26 | Bounded write probe (sequential + fsync latency) | not started | Unit + cloud + PC |
+| NXDB-25 | Write-wear budget per drive (10 % of the TBW-derived daily budget by default) | **done 2026-12-12** (PC check NXDB-PC-8 open): `wear.rs`, `nxdb wear status / set`, `--wear-ledger [--enforce-wear]` on pack, gguf import / export, store build and probe-write; default ratings from datasheets (NVMe 600 TBW per TB / 5 years; HDD 55 TB/year / 2 years; SATA SSD 300 TBW per TB is an assumption); background writers refused over budget, operator jobs warned; ledger locked and replaced atomically ([feature](../features/wear-budget.md)) | Unit + PC drive check |
+| NXDB-26 | Bounded write probe (sequential + fsync latency) | **done 2026-12-12** (PC part in NXDB-PC-8): `write_probe.rs`, `nxdb probe-write` (<= 64 MiB + 256 appends, <= 60 s, create_new, always deleted); cloud ext4 16 MiB durable 1.6-1.9 GB/s, 4 KiB append + fdatasync p50 87-97 us; tmpfs ~3 GB/s, 1-2 us ([feature](../features/wear-budget.md)) | Unit + cloud + PC |
 | NXDB-27 | Decision primitives (`choice`, `score`, `yes_no`) from one prefill, calibrated | **done 2026-12-12**: nexus-engine `nexus-runtime decide` + `nxdb decide-eval`; Qwen2.5-0.5B: same accuracy as generating (ARC-Easy 63.5 %, BoolQ 71 %), 1.06-1.34x faster, held-out ECE halved by one fitted temperature ([research page](../research/nxdb27-decision-primitives.md)) | Expected calibration error + latency vs generation |
 | NXDB-27b | Store a fitted temperature per model and decision kind; router and guards read calibrated probabilities; escalate below a confidence threshold (with NXDB-7) | not started | Router recall at equal reads; guard F1 |
 | NXDB-28 | State snapshots for SSM / hybrid models, keyed by (model, document) hashes | not started | Bytes and resume time vs KV pages and re-reading |
@@ -358,6 +358,7 @@ PC checks (queued by the coordinator, A: drive, never the D: working tree):
 | NXDB-PC-3 | Expert hit-rate trace on the 671B `.nxm` files on A:, then `nxdb bound --hit <measured>` |
 | NXDB-PC-4 | TwIL-8B GPU runs (TWL-6) under the GPU safety rules |
 | NXDB-PC-5 | TwIL-8B CPU runs (TWL-9) on the 5900X |
+| NXDB-PC-8 | Wear budget and write probe on real drives (NXDB-25/26): on the PC, `nxdb probe-write A:\nexus-tests\nxdb-wprobe.tmp` (defaults, then `--max-mib 64 --appends 256`) on the NVMe, SATA and HDD drives the owner allows; `nxdb wear status` and `nxdb wear set` with each drive's datasheet rating; check that each drive gets its own `vol-X` key, that the scratch file is gone, and that a ledger-tracked `gguf import` of TwIL-8B settles to the file size; light I/O (<= 65 MiB written per probe) |
 | NXDB-PC-7 | Windows build of `nxdb` (ring + windows-sys): `cargo test -p nxdb` on the PC, then `nxdb key A:\nexus-tests\nxdb-keys` and check with `icacls` that the key file and folder grant only the owner |
 | NXDB-PC-6 | Router read orders on real drives: `nxdb probe` the owner's NVMe and HDD (small caps), then replay the NXDB-5 benchmark's read orders with the measured figures instead of the typical ones; light CPU, needs the DBpedia files on A: |
 

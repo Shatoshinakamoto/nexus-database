@@ -14,6 +14,8 @@
 //            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
 //            - store:       routed document store on partition files, router in the read path (NXDB-5b)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
+//            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
+//            - write_probe: bounded write probe on a scratch file (NXDB-26)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
 //           except the page-aligned probe buffer in storage.rs and the Win32
@@ -32,5 +34,7 @@ pub mod router;
 pub mod sign;
 pub mod storage;
 pub mod store;
+pub mod wear;
 #[cfg(windows)]
 mod winacl;
+pub mod write_probe;

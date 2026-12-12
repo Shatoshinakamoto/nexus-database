@@ -14,6 +14,17 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--max-mb N` | int | 256 | clamped 1..16,384 | Sequential bytes cap (MiB) |
 | | `--max-reads N` | int | 512 | clamped 1..100,000 | Random 4 KiB reads cap |
 | | `--max-secs N` | int | 10 | clamped 1..600 | Wall-clock cap |
+| `probe-write <new-file>` | scratch path | path | required | must not exist (file, folder or symlink); its folder must exist | Bounded write probe ([feature](../features/wear-budget.md)): sequential pass (buffered and durable MB/s, final fsync ms), then small appends each made durable with fdatasync (p50 / p95 / max us); deletes the file; prints `{profile, write_probe, wear}`. Writes wear the drive: never run automatically |
+| | `--max-mib N` | int | 16 | 1..64 | Sequential bytes (MiB) |
+| | `--appends N` | int | 32 | 0..256 | 4 KiB appends, each followed by fdatasync |
+| | `--max-secs N` | int | 10 | 1..60 | Wall-clock cap; the probe stops early and reports `stopped_early` |
+| `wear status <ledger> <path>` | ledger, path | paths | required | [ledger format](../files/nxdb-wear-ledger.md); missing ledger = empty | Read-only. Prints the drive key, profile, capacity, rating, share, rated and budget bytes per day, today's use and what is left, kept days, and the OS's bytes written since boot on that device and their daily rate |
+| `wear set <ledger> <path>` | ledger, path | paths | required | | Sets the drive's rating and / or share (locks, validates, saves atomically); prints the new budget |
+| | `--endurance-tb N` | float | none | 0.001..1,000,000; needs `--over-years` | Rated endurance from the datasheet (TBW, or HDD workload TB/year x years) |
+| | `--over-years Y` | float | none | 0.1..50; needs `--endurance-tb` | Years the endurance covers (usually the warranty) |
+| | `--share-pct P` | float | 10 | 0.1..100 | NXDB's share of the rated daily endurance |
+| `pack`, `gguf import`, `gguf export`, `store build`, `probe-write` | `--wear-ledger FILE` | path | none | ledger file | Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging |
+| | `--enforce-wear` | switch | off | with `--wear-ledger` | Refuse the job (nothing written, nothing charged) when it would pass the day's budget; without it the job runs and warns |
 | `plan <input.json>` | file | path | required | <= 64 MiB, see files/placement-input.md | Prints the PlacementPlan |
 | `bound` | `--model X` | preset or JSON file | required | `deepseek-v3`, `twil-8b`, or a ModelShape file | Model shape |
 | | `--machine X` | preset or JSON file | required | `low-end-laptop`, `desktop-5900x`, `gpu-24gb`, or a Machine file | Hardware |
@@ -74,7 +85,10 @@ root alone does not prove who made a partition: use `sign` and `verify --sig` wi
 no origin check). The key folder holds a private key: keep it on your own machine, never in a shared folder or git. `gguf import` of a large model writes a
 second copy of it: check free space first (`nxdb detect`). No write subcommand overwrites an existing file. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input. `mcp` exposes only what its flags name: every
 tool is read-only, file names are confined to `--partitions` (symlinks that lead out are refused), and refusals are
-logged to stderr as JSON lines without arguments. Do not point `--partitions` at a folder holding keys or secrets.
+logged to stderr as JSON lines without arguments. Do not point `--partitions` at a folder holding keys or secrets. `probe-write` writes
+up to 65 MiB to the drive (wear) and refuses any existing path, so it can never overwrite or follow a symlink; run
+it only on drives you mean to measure. `--wear-ledger` without `--enforce-wear` only warns; background writers
+(caches, later rows) always enforce.
 
 **Environment variables:** none. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
 2 usage error. **Output:** pretty JSON on stdout; one-line `nxdb: ...` errors on stderr.
@@ -117,6 +131,11 @@ nxdb store build ~/rb-data/s200/corpus.jsonl ~/stores/dbpedia
 nxdb store query ~/stores/dbpedia "running of the Kentucky Derby. The race took place on" --limit 3
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
 nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia
+# wear budget: see the drive's budget, set the datasheet rating, charge an import, measure writes
+nxdb wear status "$HOME/.local/state/nxdb/wear.json" /data
+nxdb wear set "$HOME/.local/state/nxdb/wear.json" /data --endurance-tb 1200 --over-years 5
+nxdb gguf import model.gguf /data/model.nxdbp --wear-ledger "$HOME/.local/state/nxdb/wear.json" --enforce-wear
+nxdb probe-write /data/nxdb-probe.tmp --max-mib 64 --appends 256
 # MCP server for agents (read-only), with signature checks against a trust file
 nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --partitions "$HOME/stores/dbpedia" --trust-file "$HOME/.config/nxdb/trusted-keys.txt"
 ```

@@ -1,0 +1,35 @@
+{
+  "profile": {
+    "avoid_random": true,
+    "class": "network",
+    "device": "vda",
+    "fs_type": "ext4",
+    "random_read_us": 2000.0,
+    "seq_read_mb_s": 100.0,
+    "source": "typical"
+  },
+  "wear": {
+    "allowed": true,
+    "asked": 16908288,
+    "budget": 4515448163,
+    "day": "2026-12-12",
+    "drive": "vda",
+    "kind": "operator",
+    "over_budget": false,
+    "used_before": 16908288
+  },
+  "write_probe": {
+    "append_fsync_us_max": 397.428,
+    "append_fsync_us_p50": 87.361,
+    "append_fsync_us_p95": 198.526,
+    "appends_done": 32,
+    "bytes_total": 16908288,
+    "elapsed_ms": 17.314722,
+    "removed": true,
+    "seq_buffered_mb_s": 5143.291412742213,
+    "seq_bytes": 16777216,
+    "seq_durable_mb_s": 1890.1847979138267,
+    "seq_fsync_ms": 5.613796,
+    "stopped_early": false
+  }
+}

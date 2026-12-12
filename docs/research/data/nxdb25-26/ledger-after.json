@@ -1,0 +1,22 @@
+{
+  "format": "nxdb-wear-ledger-v1",
+  "drives": {
+    "vda": {
+      "class": "network",
+      "capacity_bytes": 274877906944,
+      "rating": {
+        "endurance_tb": 82.4633720832,
+        "over_years": 5.0,
+        "source": "typical",
+        "basis": "medium hidden: SATA SSD assumption, 300 TBW per TB, 5 years"
+      },
+      "share_pct": 10.0,
+      "days": {
+        "2026-12-12": {
+          "background": 0,
+          "operator": 346235546
+        }
+      }
+    }
+  }
+}
