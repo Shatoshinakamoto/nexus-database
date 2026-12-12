@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-12 — Damaged partitions reported on the query path (NXDB-34 finding)
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-390 / CWE-754 (error condition detected but not reported)
+- **Severity:** low (damaged content was never served; the answer could silently miss documents)
+- **Affected:** crates/nxdb `store.rs` (`query`, `batch`), `bin/nxdb.rs` (`compose-batch` output)
+- **What changed:** a partition that fails to open or fails its chunk check is still skipped (its content is
+  never used), and is now named in `partitions_unreadable` (store query, MCP store query) and counted in
+  `unreadable_reads` (store batch) and `partitions_unreadable` (compose-batch).
+- **Why it is secure now:** integrity failures are visible to the operator and the agent (NIST SI-7 (5)
+  automated response to integrity violations, AU-2); a tamper test on the 241k-document store shows the changed
+  partition refused and named, while catdb served a changed passage with `integrity_check` = `ok`
+  (docs/research/nxdb34-vs-catdb.md).
+- **Verification:** `cargo test -p nxdb` 94 + 2 pass (new test `damaged_partition_is_reported_and_never_served`);
+  clippy `-D warnings` clean.
+
 ## 2026-12-12 — Store edit audit log (NXDB-35b)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-778 (insufficient logging) closed for store edits, CWE-117 n/a (JSON

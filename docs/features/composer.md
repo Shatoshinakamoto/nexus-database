@@ -27,9 +27,11 @@ flowchart LR
 ```
 
 * **Route**: the hybrid router (NXDB-5). When 1..`--max-sketch` (64) partitions may hold the question's word pairs,
-  they are read in probability / cost order until `--sketch-stop` (1) documents hold the exact phrase; then nothing
-  else is read. Otherwise the router's top topics are read, at most `--per-leaf` partitions per topic (spread), up
-  to `--partitions`. The early stop matters for short questions such as names, which pass many sketches through
+  they are read in probability / cost order until `--sketch-stop` (16; 1 until NXDB-34) documents hold the exact
+  phrase; then nothing else is read. Otherwise the router's top topics are read, at most `--per-leaf` (2; 1 until
+  NXDB-34) partitions per topic (spread), up to `--partitions`. NXDB-34 re-measured both on 4,000 questions: stop 16
+  finds 99.1 % of known items instead of 94.8 %, and 2 per topic lifts topic precision from 65 % to 72 % at the same
+  hit rate ([research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md)). The early stop matters for short questions such as names, which pass many sketches through
   Bloom false positives.
 * **Rank**: documents with the exact phrase first, then BM25 (k1 = 1.2, b = 0.75) on the question's content words
   (stop words removed), with document frequencies from the documents read. `--scoring read-order` keeps file order

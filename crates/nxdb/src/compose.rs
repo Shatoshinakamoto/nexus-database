@@ -97,21 +97,26 @@ pub struct ComposeCfg {
 }
 
 impl Default for ComposeCfg {
-    /// Defaults chosen from the NXDB-6 benchmark (docs/research/nxdb6-composer.md).
+    /// Defaults chosen from the NXDB-6 benchmark (docs/research/nxdb6-composer.md), with `per_leaf` and
+    /// `sketch_stop` re-measured on 2,000 + 2,000 questions in NXDB-34 (docs/research/nxdb34-vs-catdb.md).
     fn default() -> Self {
         ComposeCfg {
             budget_tokens: 1024,
             max_partitions: 8,
-            per_leaf: 1,
+            // NXDB-34: 2 per topic keeps the topical hit rate of 1 (88.5 % vs 88.4 %) and lifts topic precision
+            // from 65 % to 72 % (catdb 73 %); 4 or 8 raise precision further but lose hits.
+            per_leaf: 2,
             max_chunks: 32,
             scoring: Scoring::Bm25,
             compress: true,
             // Off by default: no measured gain on the bench corpus (few duplicates) and ~5 ms per composition.
             dedupe: false,
             k: 20,
-            // Sketch scans stop at the first exact match, so a wide limit costs little (NXDB-8 entity questions).
+            // Sketch scans stop after a few exact matches, so a wide limit costs little (NXDB-8 entity questions).
             max_sketch: 64,
-            sketch_stop: 1,
+            // NXDB-34: stopping after 16 exact-phrase documents finds 99.1 % of known items instead of 94.8 % (the
+            // phrase often repeats in other documents); p50 unchanged at 3.2 ms, p95 6.8 -> 14 ms.
+            sketch_stop: 16,
         }
     }
 }

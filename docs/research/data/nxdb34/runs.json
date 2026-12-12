@@ -1,0 +1,117 @@
+{
+ "corpus": {
+  "file": "rb-data/s200/corpus.jsonl (scripts/bench/prepare_dbpedia.py, HF DeveloperOats/DBPedia_Classes rev 4d0aa960)",
+  "documents": 240942,
+  "topics": 219
+ },
+ "questions": {
+  "known": "queries-known-eval.jsonl, 2,000 (10-word phrases from a document; target = that document)",
+  "topical": "queries-topical-eval.jsonl, 2,000 held-out documents; target = their topic"
+ },
+ "machine": "cloud container, 4 vCPU, 15 GiB RAM, ext4 on virtio disk; files in the OS page cache for queries",
+ "catdb_build": {
+  "docs": 240942,
+  "docs_per_s": 114.40152648748007,
+  "file_bytes": 793731072,
+  "seconds": 2106.108260945,
+  "teach_ms_max": 2286.20811,
+  "teach_ms_p50": 7.991231,
+  "teach_ms_p95": 16.012878
+ },
+ "nxdb_build": {
+  "partitions": 1313,
+  "topics": 219,
+  "documents": 240942,
+  "sketch_bits": 4,
+  "bytes_written": 230265026,
+  "seconds": 19.795718063
+ },
+ "nxdb_build_process": {
+  "wall_s": 19.99,
+  "peak_rss_mib": 1671.4,
+  "exit": 0
+ },
+ "nxdb_slice": {
+  "file": "sketch-sliced.nxdbp",
+  "partitions": 1313,
+  "sizes_before_merge": 8,
+  "sliced_bytes": 19398656,
+  "source_sketch_bytes": 18090900,
+  "file_bytes": 19505152,
+  "seconds": 0.490316168
+ },
+ "nxdb_store_bytes_total": 249770178,
+ "catdb_edit": {
+  "edited": 200,
+  "forget_ms_max": 655.145879,
+  "forget_ms_p50": 38.362151,
+  "forget_ms_p95": 47.701906,
+  "probe_context_identical": true,
+  "teach_ms_max": 21.583721,
+  "teach_ms_p50": 7.9181740000000005,
+  "teach_ms_p95": 15.001149
+ },
+ "catdb_edit_process": {
+  "wall_s": 11.49,
+  "peak_rss_mib": 388.4,
+  "exit": 0
+ },
+ "nxdb_edit": {
+  "edited": 200,
+  "forget_ms_p50": 7.8567849999999995,
+  "forget_ms_p95": 11.107066,
+  "forget_ms_max": 19.999284,
+  "teach_ms_p50": 5.36907,
+  "teach_ms_p95": 7.974831999999999,
+  "teach_ms_max": 12.583797,
+  "probe_same_documents": true,
+  "teach_forget_exact": true,
+  "generation": 402,
+  "edits_file_bytes": 98004,
+  "open_seconds": 0.669007916,
+  "sliced": "ram"
+ },
+ "nxdb_edit_process": {
+  "wall_s": 4.05,
+  "peak_rss_mib": 230.0,
+  "exit": 0
+ },
+ "nxdb_compact_after_402_edits": {
+  "compacted": true,
+  "generation": 402,
+  "topics": 219,
+  "documents": 240942,
+  "router_root": "b281e4c7b7387d2ded0ef552d4778d617a68295477e29a7da3491bc5328c4503",
+  "resliced": true,
+  "seconds": 1.697103531
+ },
+ "one_shot_cli_open_plus_query_s_median_of_7": {
+  "nxdb_compose_cli_s": 0.591,
+  "catdb_context_cli_s": 0.099
+ },
+ "nxdb_open_seconds_by_mode": {
+  "sliced ram": 0.511,
+  "sliced disk": 0.472,
+  "topics only": 0.458
+ },
+ "tamper": {
+  "method": "second letter of 'Tomichi Creek which takes' changed to Q in a copy of each store (tamper_at.py / tamper.py)",
+  "nxdb": {
+   "verify_exit": 1,
+   "verify_message": "integrity check failed: segment chunk 2 does not match its hash",
+   "altered_text_served": false,
+   "query_partitions_unreadable": [
+    "Place/Stream/River/s000"
+   ],
+   "compose_partitions_unreadable": 1
+  },
+  "catdb_passage_copy_changed": {
+   "sqlite_integrity_check": "ok",
+   "altered_text_served_by_context": true
+  },
+  "catdb_fts_copy_changed": {
+   "sqlite_integrity_check": "fts5: checksum mismatch for table passage_fts",
+   "altered_text_served_by_context": false
+  }
+ }
+}

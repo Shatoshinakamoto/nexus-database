@@ -325,6 +325,9 @@ pub struct QueryReport {
     /// Modelled read time of the selection on the store's drive class (for comparison with the benchmark).
     pub modelled_read_ms: f64,
     pub matches: Vec<Match>,
+    /// Selected partitions that could not be read or failed their chunk check (shard names, at most 64). Their
+    /// content is never used; a non-empty list means the answer may be missing documents (repair or rebuild them).
+    pub partitions_unreadable: Vec<String>,
 }
 
 impl Store {
@@ -568,6 +571,13 @@ impl Store {
             read_ms: t1.elapsed().as_secs_f64() * 1e3,
             modelled_read_ms: sel.iter().map(|(p, _)| cost(*p)).sum::<f64>() * 1e3,
             matches: acc.matches,
+            // SECURITY: damaged partitions are reported, not hidden (fail visible, NIST SI-7 (5)).
+            partitions_unreadable: acc
+                .unreadable
+                .iter()
+                .take(64)
+                .map(|p| self.index.partitions[*p].name.clone())
+                .collect(),
         }
     }
 
@@ -596,6 +606,7 @@ impl Store {
             // more when nothing is reused).
             let stream = |acc: &mut ReadAcc| {
                 let Some(data) = raw() else {
+                    acc.unreadable.push(p);
                     return;
                 };
                 acc.read += 1;
@@ -630,7 +641,10 @@ impl Store {
                     stream(acc);
                     continue;
                 }
-                Lookup::Unreadable => continue,
+                Lookup::Unreadable => {
+                    acc.unreadable.push(p);
+                    continue;
+                }
             };
             acc.read += 1;
             acc.bytes += part.raw_bytes;
@@ -695,6 +709,8 @@ struct ReadAcc {
     from_cache: usize,
     bytes: u64,
     matches: Vec<Match>,
+    /// Partitions that failed to read or verify.
+    unreadable: Vec<usize>,
 }
 
 /// Matches collected per batch query: enough to include the target when a phrase repeats in a few documents.
@@ -727,6 +743,8 @@ pub struct BatchReport {
     /// Sliced rows read from disk per query (disk mode), and rows that failed their check.
     pub sliced_rows_per_query: f64,
     pub sliced_read_errors: u64,
+    /// Partition reads that failed (unreadable or failed their chunk check), summed over the queries.
+    pub unreadable_reads: usize,
     pub drive_class: DeviceClass,
 }
 
@@ -752,7 +770,7 @@ pub fn batch(
     let rows0 = store.index.sliced().map_or(0, |s| s.rows_read());
     let mut totals = Vec::with_capacity(qs.len());
     let (mut found, mut sk, mut parts, mut bytes, mut rms, mut dms) = (0usize, 0usize, 0.0, 0.0, 0.0, 0.0);
-    let (mut at_limit, mut unread, mut missed_ids) = (0usize, 0usize, Vec::new());
+    let (mut at_limit, mut unread, mut missed_ids, mut bad_reads) = (0usize, 0usize, Vec::new(), 0usize);
     for q in qs {
         let r = store.query(&q.query, max_sketch, k, MATCH_LIMIT, read_topics);
         let hit = r.matches.iter().any(|m| m.id == q.target_doc);
@@ -765,6 +783,7 @@ pub fn batch(
             }
         }
         sk += (r.path == "sketch") as usize;
+        bad_reads += r.partitions_unreadable.len();
         parts += r.partitions_read as f64;
         bytes += r.bytes_read as f64;
         rms += r.route_ms;
@@ -798,6 +817,7 @@ pub fn batch(
         sliced: store.sliced.clone(),
         sliced_rows_per_query: store.index.sliced().map_or(0.0, |s| (s.rows_read() - rows0) as f64 / n),
         sliced_read_errors: store.index.sliced().map_or(0, |s| s.read_errors()),
+        unreadable_reads: bad_reads,
         drive_class: store.class,
     })
 }
@@ -947,6 +967,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn damaged_partition_is_reported_and_never_served() {
+        let d = tmp("damaged");
+        build(&corpus(&d), &d.join("store"), 4).unwrap();
+        let st = Store::open(&d.join("store"), 64).unwrap();
+        // Flip one byte of the document text inside the partition that holds "desert sand dune".
+        let f = st.files[st
+            .index
+            .partitions
+            .iter()
+            .position(|p| p.name == "B/Z/z2/s000")
+            .unwrap()]
+        .clone();
+        let mut b = std::fs::read(&f).unwrap();
+        let at = b.windows(6).position(|w| w == b"desert").unwrap();
+        b[at] = b'D';
+        std::fs::write(&f, b).unwrap();
+        let r = st.query("desert sand dune", 64, 3, 10, true);
+        assert!(r.matches.is_empty());
+        assert_eq!(r.partitions_unreadable, vec!["B/Z/z2/s000".to_string()]);
+        // Other partitions still answer.
+        assert_eq!(
+            st.query("apple orchard", 64, 3, 10, true).partitions_unreadable.len(),
+            0
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@
 | [research/nxdb18-partition-cache.md](research/nxdb18-partition-cache.md) | NXDB-18: shared partition cache, 1-4 agents, cache sizes, plain LRU vs admission, parity |
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
+| [research/nxdb34-vs-catdb.md](research/nxdb34-vs-catdb.md) | NXDB-34: NXDB vs catdb on the same 240,942 documents and 4,000 questions: build, size, recall, precision, latency, edits, tamper test, capability gaps |
 | [research/nxdb5c-sliced-sketch.md](research/nxdb5c-sliced-sketch.md) | NXDB-5c: sliced sketch keeps the sketch path from disk (4.9 ms vs 380 ms per lookup over the RAM cap, identical candidates) and is 20x faster in RAM |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
 | [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |

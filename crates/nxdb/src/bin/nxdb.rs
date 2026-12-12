@@ -952,7 +952,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     }
                     let line = match compose::compose(&st, &bq.question, &cfg) {
                         Ok(c) => serde_json::json!({"id": bq.id, "render": compose::render(&c), "path": c.path,
-                            "tokens": c.tokens, "partitions_read": c.partitions_read, "bytes_read": c.bytes_read,
+                            "tokens": c.tokens, "partitions_read": c.partitions_read,
+                            "partitions_unreadable": c.partitions_unreadable, "bytes_read": c.bytes_read,
                             "sources": c.chunks.iter().map(|ch| &ch.source).collect::<Vec<_>>(),
                             "compose_ms": c.compose_ms}),
                         Err(e) => serde_json::json!({"id": bq.id, "error": e}),

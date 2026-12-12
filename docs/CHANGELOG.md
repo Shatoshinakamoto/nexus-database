@@ -2,6 +2,22 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-34: head-to-head with catdb, fixes from it)
+
+### Added
+- docs/research/nxdb34-vs-catdb.md with data/nxdb34/{scores,runs}.json: same 240,942 documents and 4,000
+  questions through catdb and NXDB (build, size, hit rates, topic precision, latency, edits, tamper test,
+  capability table). Plan rows NXDB-36..40 for what catdb still does better or has.
+- `QueryReport.partitions_unreadable` (shards that failed to read or verify) and `BatchReport.unreadable_reads`;
+  `compose-batch` lines carry `partitions_unreadable`. Test `damaged_partition_is_reported_and_never_served`.
+
+### Changed
+- Composer defaults: `sketch_stop` 1 -> 16 (known-item hit 94.8 % -> 99.1 %), `per_leaf` 1 -> 2 (topic precision
+  65 % -> 72 % at the same hit rate).
+
+### Fixed
+- `store query` skipped a partition that failed its chunk check without saying so; it is now reported.
+
 ## 2026-12-12 (NXDB-35b: edit audit log)
 
 ### Added
