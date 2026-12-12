@@ -21,6 +21,9 @@
 //          CWE-22, CWE-117); all scoring in log space (CWE-682). The non-cryptographic hash in the Bloom filter is
 //          only a filter: a false positive costs one extra read and never changes correctness; someone who can write
 //          text that makes many partitions pass only causes extra reads, bounded by the hybrid's max_sketch cap.
+// NXDB-27b (2026-12-12): `tempered` / `fit_beta` / `calib_bench` and the TopP configuration test whether a fitted
+//          temperature makes an adaptive top-p topic router beat flat top-k at equal reads. It does not (negative
+//          result, docs/research/nxdb27b-router-temperature.md); they remain as a benchmark only.
 // Dependencies: serde / serde_json (already pinned), storage module. No new dependency.
 // =============================================================================
 
@@ -148,6 +151,13 @@ impl Nb {
 }
 
 /// Softmax of log scores.
+/// Softmax of `ls * beta`: the posterior with inverse temperature `beta` (1 = the raw naive-Bayes posterior; below 1
+/// spreads an over-confident posterior out).
+pub fn tempered(ls: &[f64], beta: f64) -> Vec<f64> {
+    let scaled: Vec<f64> = ls.iter().map(|x| x * beta).collect();
+    posterior(&scaled)
+}
+
 fn posterior(ls: &[f64]) -> Vec<f64> {
     let m = ls.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let z: f64 = ls.iter().map(|x| (x - m).exp()).sum();
@@ -605,7 +615,12 @@ impl Index {
 
     /// Flat leaf posterior.
     pub fn leaf_posterior(&self, q: &str) -> Vec<f64> {
-        posterior(&self.flat.log_scores(&self.query_ids(q), self.vocab.len() as f64))
+        posterior(&self.leaf_log_scores(q))
+    }
+
+    /// Flat leaf log scores (unnormalised naive-Bayes log joint), for temperature scaling (NXDB-27b).
+    pub fn leaf_log_scores(&self, q: &str) -> Vec<f64> {
+        self.flat.log_scores(&self.query_ids(q), self.vocab.len() as f64)
     }
 
     /// Beam over the tree: returns (leaf, path probability) for every leaf whose path probability stays within
@@ -804,6 +819,13 @@ pub enum RouterCfg {
         max_sketch: usize,
         k: usize,
     },
+    /// NXDB-27b experiment: read topics in order of the tempered posterior until their probability adds up to `p`
+    /// (at most `max_k` topics). Adaptive: confident queries read few topics, unsure ones read more.
+    TopP {
+        p: f64,
+        beta: f64,
+        max_k: usize,
+    },
 }
 
 /// Selected partitions with a probability weight each (used for ordering).
@@ -845,6 +867,21 @@ pub fn select(index: &Index, cfg: &RouterCfg, q: &str) -> Vec<(usize, f64)> {
             } else {
                 pass.into_iter().map(|p| (p, w[&p])).collect()
             }
+        }
+        RouterCfg::TopP { p, beta, max_k } => {
+            let post = tempered(&index.leaf_log_scores(q), *beta);
+            let mut v: Vec<(usize, f64)> = post.into_iter().enumerate().collect();
+            v.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let mut cum = 0.0;
+            let mut out = Vec::new();
+            for (l, pr) in v.into_iter().take(*max_k) {
+                out.push((l, pr));
+                cum += pr;
+                if cum >= *p {
+                    break;
+                }
+            }
+            leaves_to_parts(out)
         }
         RouterCfg::Hybrid { max_sketch, k } => {
             let post = index.leaf_posterior(q);
@@ -1068,6 +1105,203 @@ pub fn bench_index(index: &Index, dir: &Path, sketch_bits: u32, build_s: f64) ->
     })
 }
 
+/// Mean negative log-likelihood of the target leaf under the posterior tempered by `beta`.
+pub fn nll(rows: &[(Vec<f64>, usize)], beta: f64) -> f64 {
+    let n = rows.len().max(1) as f64;
+    rows.iter()
+        .map(|(ls, y)| {
+            let m = ls.iter().map(|x| x * beta).fold(f64::NEG_INFINITY, f64::max);
+            let lse = m + ls.iter().map(|x| (x * beta - m).exp()).sum::<f64>().ln();
+            lse - ls[*y] * beta
+        })
+        .sum::<f64>()
+        / n
+}
+
+/// Expected calibration error of the top-1 topic (equal-width bins over confidence).
+pub fn ece(rows: &[(Vec<f64>, usize)], beta: f64, bins: usize) -> f64 {
+    let mut acc = vec![(0.0f64, 0.0f64, 0usize); bins];
+    for (ls, y) in rows {
+        let post = tempered(ls, beta);
+        let (top, conf) = post
+            .iter()
+            .copied()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((0, 0.0));
+        let b = ((conf * bins as f64) as usize).min(bins - 1);
+        acc[b].0 += conf;
+        acc[b].1 += f64::from(u8::from(top == *y));
+        acc[b].2 += 1;
+    }
+    let n = rows.len().max(1) as f64;
+    acc.iter().filter(|a| a.2 > 0).map(|a| (a.0 - a.1).abs() / n).sum()
+}
+
+/// Fits the inverse temperature that minimises `nll` (convex in `beta`): golden-section search on ln(beta) over
+/// [ln 1e-4, ln 10], 100 steps.
+pub fn fit_beta(rows: &[(Vec<f64>, usize)]) -> f64 {
+    let (mut a, mut b) = ((1e-4f64).ln(), (10.0f64).ln());
+    let g = (5f64.sqrt() - 1.0) / 2.0;
+    let f = |x: f64| nll(rows, x.exp());
+    let (mut c, mut d) = (b - g * (b - a), a + g * (b - a));
+    let (mut fc, mut fd) = (f(c), f(d));
+    for _ in 0..100 {
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - g * (b - a);
+            fc = f(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + g * (b - a);
+            fd = f(d);
+        }
+    }
+    ((a + b) / 2.0).exp()
+}
+
+/// One query set in the calibration benchmark.
+#[derive(Debug, Clone, Serialize)]
+pub struct CalibSet {
+    pub queries: usize,
+    /// Inverse temperature fitted on the calibration queries.
+    pub beta: f64,
+    /// Target-topic NLL and top-1 ECE on the evaluation queries, raw (beta = 1) and tempered.
+    pub nll_raw: f64,
+    pub nll_fit: f64,
+    pub ece_raw: f64,
+    pub ece_fit: f64,
+    pub flat: Vec<RouterResult>,
+    pub top_p_raw: Vec<RouterResult>,
+    pub top_p_fit: Vec<RouterResult>,
+    /// For each tempered top-p point: flat top-k recall interpolated at the same mean partitions read.
+    pub equal_reads: Vec<EqualReads>,
+    /// The same comparison for a grid of other inverse temperatures (is the NLL-fitted one simply the wrong one?).
+    pub beta_sweep: Vec<SweepPoint>,
+}
+
+/// One (beta, p) point of the sweep against flat top-k at equal reads.
+#[derive(Debug, Clone, Serialize)]
+pub struct SweepPoint {
+    pub beta: f64,
+    pub p: f64,
+    pub mean_partitions: f64,
+    pub recall_top_p: f64,
+    pub recall_flat_interp: Option<f64>,
+}
+
+/// A top-p point against the flat top-k frontier at the same mean reads.
+#[derive(Debug, Clone, Serialize)]
+pub struct EqualReads {
+    pub p: f64,
+    pub mean_partitions: f64,
+    pub recall_top_p: f64,
+    pub recall_flat_interp: Option<f64>,
+}
+
+/// Flat top-k recall at `m` mean partitions, linear between the two surrounding k points (None outside the range).
+fn flat_recall_at(flat: &[RouterResult], m: f64) -> Option<f64> {
+    let mut pts: Vec<(f64, f64)> = flat.iter().map(|r| (r.mean_partitions, r.recall)).collect();
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    pts.windows(2).find(|w| w[0].0 <= m && m <= w[1].0).map(|w| {
+        let t = if w[1].0 > w[0].0 {
+            (m - w[0].0) / (w[1].0 - w[0].0)
+        } else {
+            0.0
+        };
+        w[0].1 + t * (w[1].1 - w[0].1)
+    })
+}
+
+/// Runs the NXDB-27b router experiment on one calibration / evaluation pair.
+fn calib_set(index: &Index, cal: &[Query], eval: &[Query]) -> CalibSet {
+    let rows = |qs: &[Query]| -> Vec<(Vec<f64>, usize)> {
+        qs.iter()
+            .map(|q| (index.leaf_log_scores(&q.text), q.target_leaf))
+            .collect()
+    };
+    let (rc, re) = (rows(cal), rows(eval));
+    let beta = fit_beta(&rc);
+    let ks = [1, 2, 3, 4, 5, 7, 10, 15, 20, 25, 30, 40, 50];
+    let ps = [0.5, 0.7, 0.8, 0.9, 0.95, 0.98, 0.99, 0.995, 0.999];
+    let max_k = index.leaves.len();
+    let flat: Vec<RouterResult> = ks
+        .iter()
+        .map(|&k| run_router(index, &RouterCfg::FlatTopK { k }, eval))
+        .collect();
+    let run_p = |b: f64| -> Vec<RouterResult> {
+        ps.iter()
+            .map(|&p| run_router(index, &RouterCfg::TopP { p, beta: b, max_k }, eval))
+            .collect()
+    };
+    let (top_p_raw, top_p_fit) = (run_p(1.0), run_p(beta));
+    let equal_reads = top_p_fit
+        .iter()
+        .zip(ps)
+        .map(|(r, p)| EqualReads {
+            p,
+            mean_partitions: r.mean_partitions,
+            recall_top_p: r.recall,
+            recall_flat_interp: flat_recall_at(&flat, r.mean_partitions),
+        })
+        .collect();
+    let mut beta_sweep = Vec::new();
+    for b in [0.02, 0.05, 0.1, 0.2, 0.4, 1.0] {
+        for p in [0.9, 0.95, 0.99] {
+            let r = run_router(index, &RouterCfg::TopP { p, beta: b, max_k }, eval);
+            beta_sweep.push(SweepPoint {
+                beta: b,
+                p,
+                mean_partitions: r.mean_partitions,
+                recall_top_p: r.recall,
+                recall_flat_interp: flat_recall_at(&flat, r.mean_partitions),
+            });
+        }
+    }
+    CalibSet {
+        beta_sweep,
+        queries: eval.len(),
+        beta,
+        nll_raw: nll(&re, 1.0),
+        nll_fit: nll(&re, beta),
+        ece_raw: ece(&re, 1.0, 10),
+        ece_fit: ece(&re, beta, 10),
+        flat,
+        top_p_raw,
+        top_p_fit,
+        equal_reads,
+    }
+}
+
+/// NXDB-27b report: does a temperature fitted on held-out queries make an adaptive top-p topic router beat flat
+/// top-k at equal reads?
+#[derive(Debug, Clone, Serialize)]
+pub struct CalibReport {
+    pub partitions: usize,
+    pub topics: usize,
+    pub topical: CalibSet,
+    /// Known-item queries routed by topics only (what the hybrid does when the sketch path gives up).
+    pub known_topics_only: CalibSet,
+}
+
+/// Runs the calibration experiment on the query files in `dir` (from prepare_dbpedia.py).
+pub fn calib_bench(index: &Index, dir: &Path) -> Result<CalibReport, String> {
+    let (kc, _) = load_queries(index, &dir.join("queries-known-cal.jsonl"))?;
+    let (ke, _) = load_queries(index, &dir.join("queries-known-eval.jsonl"))?;
+    let (tc, _) = load_queries(index, &dir.join("queries-topical-cal.jsonl"))?;
+    let (te, _) = load_queries(index, &dir.join("queries-topical-eval.jsonl"))?;
+    Ok(CalibReport {
+        partitions: index.partitions.len(),
+        topics: index.leaves.len(),
+        topical: calib_set(index, &tc, &te),
+        known_topics_only: calib_set(index, &kc, &ke),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1147,6 +1381,86 @@ mod tests {
         );
         let expect = |first: f64, second: f64| 0.5 * first + 0.5 * (first + second);
         assert!(expect(c_fast, c_slow) < expect(c_slow, c_fast));
+    }
+
+    #[test]
+    fn temperature_fit_and_top_p() {
+        // Synthetic scores: the true class gets +3, then the scores are blown up 10x (an over-confident model).
+        // The fitted inverse temperature must cool it (well below 1) and cut both NLL and ECE.
+        let mut s = 7u64;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s % 1000) as f64 / 1000.0
+        };
+        let rows: Vec<(Vec<f64>, usize)> = (0..400)
+            .map(|i| {
+                let y = i % 5;
+                let ls: Vec<f64> = (0..5)
+                    .map(|c| 10.0 * (rnd() * 4.0 + if c == y { 3.0 } else { 0.0 }))
+                    .collect();
+                (ls, y)
+            })
+            .collect();
+        let b = fit_beta(&rows);
+        assert!((0.03..0.6).contains(&b), "{b}");
+        assert!(nll(&rows, b) < nll(&rows, 1.0));
+        assert!(ece(&rows, b, 10) < ece(&rows, 1.0, 10));
+        assert_eq!(tempered(&[0.0, 0.0], 1.0), vec![0.5, 0.5]);
+
+        // Top-p stops once the mass reaches p and never reads more than max_k topics.
+        let d = std::env::temp_dir().join(format!("nxdb-router-topp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        tiny(&d);
+        let ix = Index::build(&d.join("corpus.jsonl")).unwrap();
+        let topics = |cfg: RouterCfg| -> std::collections::BTreeSet<usize> {
+            select(&ix, &cfg, "apple orchard")
+                .iter()
+                .map(|x| ix.partitions[x.0].leaf)
+                .collect()
+        };
+        let one = topics(RouterCfg::TopP {
+            p: 0.01,
+            beta: 1.0,
+            max_k: 5,
+        });
+        assert_eq!(one.len(), 1);
+        assert_eq!(ix.leaves[*one.iter().next().unwrap()], "A/X/x1");
+        assert_eq!(
+            topics(RouterCfg::TopP {
+                p: 1.1,
+                beta: 1.0,
+                max_k: 5
+            })
+            .len(),
+            5
+        );
+        assert_eq!(
+            topics(RouterCfg::TopP {
+                p: 1.1,
+                beta: 1.0,
+                max_k: 2
+            })
+            .len(),
+            2
+        );
+        // A lower beta spreads the mass, so the same p needs at least as many topics.
+        let sharp = topics(RouterCfg::TopP {
+            p: 0.9,
+            beta: 1.0,
+            max_k: 5,
+        })
+        .len();
+        let flat = topics(RouterCfg::TopP {
+            p: 0.9,
+            beta: 0.01,
+            max_k: 5,
+        })
+        .len();
+        assert!(flat >= sharp && flat > 1, "{sharp} {flat}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

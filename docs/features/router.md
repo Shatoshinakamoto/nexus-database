@@ -120,6 +120,9 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 * Word-level naive Bayes topics only; an embedding router is not tested yet. New wording reaches 76 % recall at top-1
   and 96 % at top-20 on this data.
 * Exact sketches miss paraphrases by design; the topic fallback covers them.
+* Topic posteriors are over-confident. A fitted temperature fixes the calibration (NLL 10.2 -> 1.6 on topical
+  queries) but does not improve routing: a calibrated top-p rule loses 3-7 recall points to flat top-k at equal
+  reads, so the hybrid keeps flat top-20 (`nxdb route-calib`, [results](../research/nxdb27b-router-temperature.md)).
 
 ## 7. Troubleshooting
 

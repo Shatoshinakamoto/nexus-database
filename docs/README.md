@@ -7,6 +7,7 @@
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
 | [research/nxdb5-router-bench.md](research/nxdb5-router-bench.md) | NXDB-5 router benchmark on 1,313 partitions: hybrid sketch + topics beats the gate; tree beam is a negative result |
+| [research/nxdb27b-router-temperature.md](research/nxdb27b-router-temperature.md) | NXDB-27b: a fitted temperature calibrates the topic router but does not route better than flat top-k (negative) |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
 | [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |
 | [research/perspectives/03-storage-for-compute.md](research/perspectives/03-storage-for-compute.md) | What compute can honestly be traded for storage |

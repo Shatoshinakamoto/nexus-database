@@ -4,7 +4,8 @@
 //          compute physics bounds, check and evaluate guard files, write /
 //          list / verify / read partition files (NXDB-10) and split / join
 //          GGUF models through partitions (TWL-4), report decision calibration
-//          (NXDB-27), benchmark the branching router (NXDB-5), sign / check
+//          (NXDB-27), benchmark the branching router (NXDB-5) and its
+//          temperature calibration (NXDB-27b, read-only), sign / check
 //          partition signatures (NXDB-10b), build / query routed stores
 //          (NXDB-5b), serve all read-only views over MCP (NXDB-19), keep a
 //          per-drive write-wear budget (NXDB-25) and run a bounded write
@@ -58,6 +59,7 @@ const USAGE: &str = "usage:
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
+  nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N]
@@ -612,6 +614,20 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let (records, bad_lines) = decision::parse_jsonl(&read_json_file(p).map_err(rt)?);
             let rep = decision::evaluate(&records);
             print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
+        }
+        Some("route-calib") => {
+            // NXDB-27b experiment: temperature-scaled adaptive top-p vs flat top-k at equal reads (read-only).
+            let dir = flag(args, "--dir").ok_or_else(|| usage("route-calib needs --dir"))?;
+            let index = match flag(args, "--store") {
+                Some(st) => {
+                    store::Store::open(Path::new(st), store::DEFAULT_SKETCH_RAM_MB)
+                        .map_err(rt)?
+                        .index
+                }
+                None => router::Index::build_with(&Path::new(dir).join("corpus.jsonl"), router::DEFAULT_SKETCH_BITS)
+                    .map_err(rt)?,
+            };
+            print(&router::calib_bench(&index, Path::new(dir)).map_err(rt)?).map_err(rt)
         }
         Some("route-bench") => {
             // Read-only benchmark over a folder made by scripts/bench/prepare_dbpedia.py.

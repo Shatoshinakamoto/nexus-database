@@ -141,8 +141,9 @@ hybrid 0.44 ms (known) and 2.0 ms (topical). All small next to one HDD positioni
 * **NXDB-5b (done, section below):** sketches stored inside each partition and the hybrid in a real read path; over
   the RAM cap the store drops sketches and routes by topics (spilling sketches to NVMe is not built: NXDB-5c).
   **NXDB-PC-6** replay the read orders on the
-  owner's real NVMe and HDD with `nxdb probe` figures instead of the typical figures; NXDB-27b's temperature scaling
-  could make a gate usable again and is worth one re-run once it lands.
+  owner's real NVMe and HDD with `nxdb probe` figures instead of the typical figures; NXDB-27b tested temperature scaling
+  (2026-12-12): it calibrates the posterior but an adaptive top-p router still loses 3-7 recall points to flat
+  top-k at equal reads ([results](nxdb27b-router-temperature.md)), so flat top-20 stays.
 
 ## Live store on partition files (NXDB-5b, 2026-12-12)
 

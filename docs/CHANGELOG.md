@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (study: router temperature, NXDB-27b)
+
+### Added
+- `router::{tempered, nll, ece, fit_beta, calib_bench}`, `Index::leaf_log_scores`, benchmark configuration
+  `RouterCfg::TopP` (read topics until the tempered mass reaches p); 1 test.
+- CLI: `nxdb route-calib --dir D [--store S]` (read-only experiment).
+- Research page `research/nxdb27b-router-temperature.md` and raw output `research/data/nxdb27b/route-calib.json`.
+
+### Changed
+- Plan: NXDB-27b router part tested and NEGATIVE (calibrated top-p loses 3-7 recall points to flat top-k at equal
+  reads); stored temperatures moved to NXDB-7. Router default unchanged (hybrid with flat top-20).
+
 ## 2026-12-12 (build: wear budget and write probe)
 
 ### Added

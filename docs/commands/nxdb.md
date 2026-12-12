@@ -2,7 +2,7 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|route-bench|store> ...`. **Privileges:** normal user; no root needed
+`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|route-bench|route-calib|store|mcp|wear> ...`. **Privileges:** normal user; no root needed
 (O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
@@ -60,6 +60,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `route-bench` | `--dir DIR` | path | required | folder written by [prepare-dbpedia](prepare-dbpedia.md) (corpus <= 4 GiB / 1,000,000 lines; query files <= 64 MiB / 100,000 lines; 64 KiB per line) | Read-only. Builds the router index and runs every router (all, gate top-2, flat top-k, beam, sketch, beam+sketch, hybrid) on the known-item, short known-item and topical queries; prints recall, partitions and MB read, modelled NVMe / HDD / mixed read time, time-to-hit by probability vs probability / cost, router CPU time ([feature](../features/router.md), [results](../research/nxdb5-router-bench.md)) |
 | | `--sketch-bits N` | int | 4 | 1..32 | Bloom filter bits per word pair; more bits = fewer false positives, more RAM |
 | | `--store DIR` | path | none | store folder from `store build` | Route with the index loaded from the store's partition files instead of building it from the corpus (parity check, NXDB-5b) |
+| `route-calib` | `--dir DIR` | path | required | as for `route-bench` | Read-only NXDB-27b experiment: fits an inverse temperature on the calibration queries, prints NLL and top-1 ECE before / after, flat top-k vs temperature-scaled top-p recall and mean partitions, recall at equal reads, and a beta x p sweep, for the topical and known-item (topics only) sets ([results](../research/nxdb27b-router-temperature.md)). About 3 minutes on 1,313 partitions |
+| | `--store DIR` | path | none | store folder | Load the index from the store's partition files instead of building it |
 | `store build <corpus.jsonl> <new-dir>` | files | paths | required | corpus <= 4 GiB / 1,000,000 lines; folder must not exist | Writes one partition per shard (`docs/jsonl` + `router/sketch`) and `router.nxdbp` (topic counts) ([layout](../files/nxdb-store-layout.md)); prints partitions, topics, documents, bytes, seconds |
 | | `--sketch-bits N` | int | 4 | 1..32 | Sketch size per word pair |
 | `store query <dir> <text>` | folder, text | path, string | required | text <= 64 KiB | Opens the store (all router state chunk-verified), routes with the hybrid router, reads in probability / cost order, prints path (`sketch` or `topics`), read order, partitions and bytes read, measured and modelled ms, exact matches |
@@ -131,6 +133,8 @@ nxdb store build ~/rb-data/s200/corpus.jsonl ~/stores/dbpedia
 nxdb store query ~/stores/dbpedia "running of the Kentucky Derby. The race took place on" --limit 3
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
 nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia
+# temperature-scaled top-p vs flat top-k at equal reads (NXDB-27b; about 3 minutes)
+nxdb route-calib --dir ~/rb-data/s200 --store ~/stores/dbpedia > route-calib.json
 # wear budget: see the drive's budget, set the datasheet rating, charge an import, measure writes
 nxdb wear status "$HOME/.local/state/nxdb/wear.json" /data
 nxdb wear set "$HOME/.local/state/nxdb/wear.json" /data --endurance-tb 1200 --over-years 5
