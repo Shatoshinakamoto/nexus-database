@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Focal context composer
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-74, CWE-150, CWE-345, CWE-400; OWASP LLM01 (indirect prompt injection)
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `compose.rs`, `store.rs` (`read_docs`, `sketch_path`), `bin/nxdb.rs` (`compose`,
+  `compose-bench`)
+- **What changed:** a read-only composer that turns stored documents into model context. Stored text is treated as
+  untrusted: control characters are replaced and the rendered block is labelled as data with chat-template markers
+  (`<|`, `|>`, `<think>`, `[INST]`, `<s>` and their closing forms) broken up, so a stored document cannot close the
+  caller's template. Every chunk carries its source and the partition's Merkle root; text is read only through the
+  chunk-verified reader. Question size, budget, partitions, chunks and router settings are range-checked; ranking
+  considers at most 4 x chunks candidates.
+- **Why it is secure now:** input validation and resource limits (NIST SI-10, SC-5), integrity and provenance of
+  retrieved data (SI-7), defence in depth against indirect prompt injection (OWASP LLM01). Residual risk: plain-word
+  instructions inside retrieved text can still influence a model; tool permissions and guards must not depend on
+  retrieved content.
+- **Verification:** 6 composer tests (including an end-to-end store test with an injected `<|im_end|>` document);
+  75 crate unit tests + 2 process tests pass; clippy `-D warnings` clean; `compose-bench` on the 1,313-partition
+  store (`research/data/nxdb6/`); gitleaks clean. No new dependency.
+
 ## 2026-12-12 — Escalation policy, temperatures file, guard-model scores
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-117, CWE-367, CWE-400, CWE-682, CWE-835

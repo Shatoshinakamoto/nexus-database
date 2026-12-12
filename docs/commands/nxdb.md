@@ -2,7 +2,7 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|route-bench|route-calib|store|mcp|wear> ...`. **Privileges:** normal user; no root needed
+`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. **Privileges:** normal user; no root needed
 (O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
@@ -58,6 +58,20 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--chunk-kb N` | int | automatic (1 MiB, larger for files over ~200 GB) | power of two, 64..65,536 | Chunk size in KiB |
 | `gguf export <part> <new.gguf>` | files | paths | required | output must not exist | Joins a GGUF split back; keeps the file only if its SHA-256 equals the source's |
 | `decide-eval <out.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | Prints accuracy, ECE (10 bins), Brier, NLL, mean label mass, decision and generation timings, agreement, and a temperature fitted on the first half with the second half before/after ([research page](../research/nxdb27-decision-primitives.md)) |
+| `compose <store-dir> <question>` | folder, text | path, string | required | store from `store build`; question <= 64 KiB, no NUL | NXDB-6, read-only: routes, reads a few partitions, ranks, compresses and fits a context into a token budget; prints `{path, chunks[{source, shard, doc, partition_root, score, exact, tokens, compressed, text}], tokens, partitions_read, bytes_read, docs_scored, dropped_duplicates, dropped_budget, route_ms, compose_ms}` ([feature](../features/composer.md)) |
+| | `--budget N` | int | 1024 | 64..32768 | Token budget (estimate: characters / 4) |
+| | `--partitions N` | int | 8 | 1..256 | Partitions read at most |
+| | `--per-leaf N` | int | 1 | 1..64 | Partitions per topic on the topic path (1 = spread over topics) |
+| | `--chunks N` | int | 32 | 1..256 | Chunks at most |
+| | `--scoring S` | word | `bm25` | `bm25`, `read-order` | Ranking after exact phrase matches |
+| | `--no-compress` | switch | off | | Keep whole documents (default keeps the first sentence and sentences sharing a content word) |
+| | `--dedupe` | switch | off | | Drop exact (SHA-256) and near (shingle Jaccard >= 0.8) duplicates; off by default (no measured gain on the bench corpus) |
+| | `--k N`, `--max-sketch N` | int | 20, 8 | 1..1000 | Router: topics considered; sketch path only when 1..N partitions hold the word pairs |
+| | `--render` | switch | off | | Print a prompt-ready block (data header, `[n] source`, neutralised text) instead of JSON |
+| | `--sketch-ram-mb N` | int | 1024 | | Sketch RAM cap when opening the store |
+| `compose-bench` | `--store DIR`, `--dir DIR` | paths | required | store + folder from [prepare-dbpedia](prepare-dbpedia.md) | Read-only: nine composer configurations on topical and known-item questions; hit rate, leaf precision, chunks, tokens, partitions, KB read, mean / p95 ms ([results](../research/nxdb6-composer.md)) |
+| | `--queries N` | int | 200 | 1..100000 | First N questions of each set |
+| | `--budget N` | int | 1024 | 64..32768 | Token budget |
 | `escalate fit <decide.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | NXDB-7: fits one temperature per (model, kind) by NLL on the answered decisions (>= 20 per kind) and adds or replaces it in the temperatures file ([feature](../features/escalation.md)) |
 | | `--model NAME` | string | required | 1..128 of `[A-Za-z0-9._:/-]` | Model the decisions came from |
 | | `--temps FILE` | path | required | [nxdb-temperatures-v1](../files/nxdb-temperatures.md), <= 1 MiB; created when missing | Written atomically (temp file 0600, fsync, rename) |
@@ -150,6 +164,9 @@ nxdb gguf export model.nxdbp model-copy.gguf
 # score decision primitives measured by the runtime
 nexus-runtime decide model.gguf --items arc-easy.jsonl --compare-generate 8 > out.jsonl
 nxdb decide-eval out.jsonl
+# NXDB-6: a prompt-ready context for a question, and the benchmark
+nxdb compose STORE "Which river flows through the Rio Grande Valley?" --budget 256 --render
+nxdb compose-bench --store STORE --dir DATA --queries 200
 # NXDB-7: measure the escalation policy, store temperatures, apply it
 nxdb escalate eval arc.decide.jsonl boolq.decide.jsonl
 nxdb escalate fit arc.decide.jsonl --model qwen2.5-0.5b --temps temps.json

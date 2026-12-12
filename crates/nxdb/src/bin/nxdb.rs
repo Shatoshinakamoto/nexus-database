@@ -34,7 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    decision, escalate, feasibility, gguf, guards, mcp, placement, router, sign, storage, store, wear, write_probe,
+    compose, decision, escalate, feasibility, gguf, guards, mcp, placement, router, sign, storage, store, wear,
+    write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -60,6 +61,9 @@ const USAGE: &str = "usage:
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
+  nxdb compose <store-dir> <question> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
+               [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--render] [--sketch-ram-mb N]
+  nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
   nxdb escalate eval <decide-output.jsonl> [more.jsonl ...] [--rates R,R,..] [--thresholds T,T,..]
   nxdb escalate decide <decide-output.jsonl> --model NAME --threshold T (--temps FILE | --raw) [--attempt 0|1]
@@ -755,6 +759,52 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
         }
         Some("escalate") => escalate_cmd(args),
+        Some("compose") => {
+            // NXDB-6: read-only; the question is untrusted text and only used for routing and ranking.
+            let dir = args.get(1).ok_or_else(|| usage("compose needs a store folder"))?;
+            let q = args.get(2).ok_or_else(|| usage("compose needs a question"))?;
+            let mut cfg = compose::ComposeCfg::default();
+            let n = |name: &str, dflt: usize| -> Result<usize, (u8, String)> {
+                Ok(num::<usize>(args, name).map_err(|e| usage(&e))?.unwrap_or(dflt))
+            };
+            cfg.budget_tokens = n("--budget", cfg.budget_tokens)?;
+            cfg.max_partitions = n("--partitions", cfg.max_partitions)?;
+            cfg.per_leaf = n("--per-leaf", cfg.per_leaf)?;
+            cfg.max_chunks = n("--chunks", cfg.max_chunks)?;
+            cfg.k = n("--k", cfg.k)?;
+            cfg.max_sketch = n("--max-sketch", cfg.max_sketch)?;
+            cfg.scoring = match flag(args, "--scoring") {
+                None | Some("bm25") => compose::Scoring::Bm25,
+                Some("read-order") => compose::Scoring::ReadOrder,
+                Some(_) => return Err(usage("--scoring must be bm25 or read-order")),
+            };
+            cfg.compress = !args.iter().any(|a| a == "--no-compress");
+            cfg.dedupe = args.iter().any(|a| a == "--dedupe");
+            cfg.validate().map_err(|e| usage(&e))?;
+            let ram = num::<u64>(args, "--sketch-ram-mb")
+                .map_err(|e| usage(&e))?
+                .unwrap_or(store::DEFAULT_SKETCH_RAM_MB);
+            let st = store::Store::open(Path::new(dir), ram).map_err(rt)?;
+            let c = compose::compose(&st, q, &cfg).map_err(rt)?;
+            if args.iter().any(|a| a == "--render") {
+                print!("{}", compose::render(&c));
+                Ok(())
+            } else {
+                print(&c).map_err(rt)
+            }
+        }
+        Some("compose-bench") => {
+            let sd = flag(args, "--store").ok_or_else(|| usage("compose-bench needs --store"))?;
+            let dd = flag(args, "--dir").ok_or_else(|| usage("compose-bench needs --dir"))?;
+            let nq = num::<usize>(args, "--queries").map_err(|e| usage(&e))?.unwrap_or(200);
+            if !(1..=100_000).contains(&nq) {
+                return Err(usage("--queries must be 1..=100000"));
+            }
+            let budget = num::<usize>(args, "--budget").map_err(|e| usage(&e))?.unwrap_or(1024);
+            let st = store::Store::open(Path::new(sd), store::DEFAULT_SKETCH_RAM_MB).map_err(rt)?;
+            let rows = compose::bench(&st, Path::new(dd), nq, budget).map_err(rt)?;
+            print(&serde_json::json!({"queries_per_set": nq, "budget_tokens": budget, "rows": rows})).map_err(rt)
+        }
         Some("route-calib") => {
             // NXDB-27b experiment: temperature-scaled adaptive top-p vs flat top-k at equal reads (read-only).
             let dir = flag(args, "--dir").ok_or_else(|| usage("route-calib needs --dir"))?;

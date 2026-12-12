@@ -1,0 +1,348 @@
+{
+  "budget_tokens": 256,
+  "queries_per_set": 200,
+  "rows": [
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": false,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 8,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "read_order"
+      },
+      "known": {
+        "hit_rate": 0.815,
+        "leaf_precision": 0.0,
+        "mean_chunks": 3.41,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 180.89638671875,
+        "mean_ms": 3.7303345350000012,
+        "mean_partitions": 1.545,
+        "mean_tokens": 246.61,
+        "p95_ms": 7.853923000000001,
+        "queries": 200
+      },
+      "name": "read-order, full docs (plain store read)",
+      "topical": {
+        "hit_rate": 0.78,
+        "leaf_precision": 0.7620833333333334,
+        "mean_chunks": 3.61,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 526.8237255859375,
+        "mean_ms": 19.7760139,
+        "mean_partitions": 8.0,
+        "mean_tokens": 248.415,
+        "p95_ms": 32.084516,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": false,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 8,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.815,
+        "leaf_precision": 0.0,
+        "mean_chunks": 3.27,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 180.89638671875,
+        "mean_ms": 4.1102864499999985,
+        "mean_partitions": 1.545,
+        "mean_tokens": 247.73,
+        "p95_ms": 9.215676,
+        "queries": 200
+      },
+      "name": "bm25, full docs",
+      "topical": {
+        "hit_rate": 0.84,
+        "leaf_precision": 0.6914166666666668,
+        "mean_chunks": 2.605,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 526.8237255859375,
+        "mean_ms": 26.615908884999975,
+        "mean_partitions": 8.0,
+        "mean_tokens": 244.465,
+        "p95_ms": 44.168115,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 8,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "read_order"
+      },
+      "known": {
+        "hit_rate": 0.935,
+        "leaf_precision": 0.0,
+        "mean_chunks": 5.13,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 180.89638671875,
+        "mean_ms": 3.667007954999999,
+        "mean_partitions": 1.545,
+        "mean_tokens": 249.375,
+        "p95_ms": 8.015799000000001,
+        "queries": 200
+      },
+      "name": "read-order, compressed",
+      "topical": {
+        "hit_rate": 0.785,
+        "leaf_precision": 0.7707261904761904,
+        "mean_chunks": 4.195,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 526.8237255859375,
+        "mean_ms": 19.72848795000001,
+        "mean_partitions": 8.0,
+        "mean_tokens": 249.105,
+        "p95_ms": 31.04449,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 8,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.935,
+        "leaf_precision": 0.0,
+        "mean_chunks": 4.0,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 180.89638671875,
+        "mean_ms": 4.467898285000003,
+        "mean_partitions": 1.545,
+        "mean_tokens": 249.355,
+        "p95_ms": 10.883610000000001,
+        "queries": 200
+      },
+      "name": "bm25, compressed (default)",
+      "topical": {
+        "hit_rate": 0.87,
+        "leaf_precision": 0.7064047619047618,
+        "mean_chunks": 2.765,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 526.8237255859375,
+        "mean_ms": 27.029292364999993,
+        "mean_partitions": 8.0,
+        "mean_tokens": 246.195,
+        "p95_ms": 44.376469,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 8,
+        "max_sketch": 8,
+        "per_leaf": 8,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.95,
+        "leaf_precision": 0.0,
+        "mean_chunks": 3.99,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 193.9579638671875,
+        "mean_ms": 4.718622089999999,
+        "mean_partitions": 1.545,
+        "mean_tokens": 249.11,
+        "p95_ms": 14.031075000000001,
+        "queries": 200
+      },
+      "name": "bm25, compressed, no spread (8 per leaf)",
+      "topical": {
+        "hit_rate": 0.78,
+        "leaf_precision": 0.77875,
+        "mean_chunks": 2.545,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 1044.1231005859374,
+        "mean_ms": 53.94624533499999,
+        "mean_partitions": 8.0,
+        "mean_tokens": 240.19,
+        "p95_ms": 93.30471,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": true,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 8,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.935,
+        "leaf_precision": 0.0,
+        "mean_chunks": 4.0,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 180.89638671875,
+        "mean_ms": 6.0669167749999975,
+        "mean_partitions": 1.545,
+        "mean_tokens": 249.355,
+        "p95_ms": 16.404477,
+        "queries": 200
+      },
+      "name": "bm25, compressed, dedupe",
+      "topical": {
+        "hit_rate": 0.87,
+        "leaf_precision": 0.7064047619047618,
+        "mean_chunks": 2.765,
+        "mean_dropped_duplicates": 0.02,
+        "mean_kb_read": 526.8237255859375,
+        "mean_ms": 32.043807224999966,
+        "mean_partitions": 8.0,
+        "mean_tokens": 246.28,
+        "p95_ms": 56.088876000000006,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 1,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.85,
+        "leaf_precision": 0.0,
+        "mean_chunks": 3.97,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 122.7265087890625,
+        "mean_ms": 3.343020609999999,
+        "mean_partitions": 1.0,
+        "mean_tokens": 248.605,
+        "p95_ms": 4.8115559999999995,
+        "queries": 200
+      },
+      "name": "bm25, compressed, 1 partitions",
+      "topical": {
+        "hit_rate": 0.775,
+        "leaf_precision": 0.775,
+        "mean_chunks": 2.82,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 66.464541015625,
+        "mean_ms": 5.712942314999999,
+        "mean_partitions": 1.0,
+        "mean_tokens": 246.72,
+        "p95_ms": 10.425256000000001,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 4,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.92,
+        "leaf_precision": 0.0,
+        "mean_chunks": 4.0,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 162.921201171875,
+        "mean_ms": 4.047293970000001,
+        "mean_partitions": 1.355,
+        "mean_tokens": 249.09,
+        "p95_ms": 8.004878999999999,
+        "queries": 200
+      },
+      "name": "bm25, compressed, 4 partitions",
+      "topical": {
+        "hit_rate": 0.835,
+        "leaf_precision": 0.6987380952380952,
+        "mean_chunks": 2.785,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 264.3025,
+        "mean_ms": 14.580925799999996,
+        "mean_partitions": 4.0,
+        "mean_tokens": 246.4,
+        "p95_ms": 23.117296999999997,
+        "queries": 200
+      }
+    },
+    {
+      "cfg": {
+        "budget_tokens": 256,
+        "compress": true,
+        "dedupe": false,
+        "k": 20,
+        "max_chunks": 32,
+        "max_partitions": 16,
+        "max_sketch": 8,
+        "per_leaf": 1,
+        "scoring": "bm25"
+      },
+      "known": {
+        "hit_rate": 0.935,
+        "leaf_precision": 0.0,
+        "mean_chunks": 4.0,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 195.1814453125,
+        "mean_ms": 4.61536829,
+        "mean_partitions": 1.745,
+        "mean_tokens": 249.355,
+        "p95_ms": 14.626467,
+        "queries": 200
+      },
+      "name": "bm25, compressed, 16 partitions",
+      "topical": {
+        "hit_rate": 0.85,
+        "leaf_precision": 0.7030476190476189,
+        "mean_chunks": 2.765,
+        "mean_dropped_duplicates": 0.0,
+        "mean_kb_read": 1072.64607421875,
+        "mean_ms": 53.72647715499999,
+        "mean_partitions": 16.0,
+        "mean_tokens": 245.735,
+        "p95_ms": 83.684889,
+        "queries": 200
+      }
+    }
+  ]
+}

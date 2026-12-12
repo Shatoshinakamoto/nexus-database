@@ -15,6 +15,7 @@
 //            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
 //            - store:       routed document store on partition files, router in the read path (NXDB-5b)
 //            - cache:       shared parsed-partition cache: single-flight loads, byte cap, use-count admission (NXDB-18)
+//            - compose:     focal context composer: route, rank, dedupe, compress, provenance, token budget (NXDB-6)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
@@ -26,6 +27,7 @@
 // =============================================================================
 
 pub mod cache;
+pub mod compose;
 pub mod decision;
 pub mod escalate;
 pub mod feasibility;

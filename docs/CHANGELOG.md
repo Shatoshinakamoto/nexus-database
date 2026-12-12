@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: focal context composer, NXDB-6)
+
+### Added
+- `compose.rs`: `compose` (hybrid route; spread topic reads; exact phrase first then BM25; extractive compress slot;
+  optional exact + near-duplicate removal; token budget; provenance with the partition Merkle root), `render`
+  (prompt-ready, data header, template markers neutralised), `bench`. 6 tests.
+- `Store::read_docs` and `Store::sketch_path` (crate-internal) for the composer.
+- CLI: `nxdb compose <store> <question> [...]` and `nxdb compose-bench`.
+- Docs: `features/composer.md`, `research/nxdb6-composer.md`, raw reports in `research/data/nxdb6/`.
+
+### Changed
+- Plan: NXDB-6 done. Defaults from the benchmark: BM25 + compression + one partition per topic on (measured gains),
+  dedupe off (no measured gain on the bench corpus).
+
 ## 2026-12-12 (build: escalation policy, NXDB-7; guard-model scores in the registry, NXDB-9c part 1)
 
 ### Added

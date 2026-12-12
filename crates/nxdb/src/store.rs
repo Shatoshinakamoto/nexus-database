@@ -190,6 +190,9 @@ fn read_segment(r: &mut PartitionReader, name: &str, cap: u64) -> Result<Vec<u8>
     r.read_range(name, 0, len, cap).map_err(|e| e.to_string())
 }
 
+/// A partition's documents `(id, text)`, its `docs/jsonl` byte size and its Merkle root (hex) (NXDB-6).
+pub(crate) type PartDocs = (Vec<(u64, String)>, u64, String);
+
 /// An opened store.
 pub struct Store {
     dir: PathBuf,
@@ -381,7 +384,7 @@ impl Store {
 
     /// Sorts by probability / read cost, highest first (all partitions share one drive class here, so this is
     /// probability / size; with a placement plan the class differs per partition).
-    fn order_by_p_per_cost(&self, sel: &mut [(usize, f64)]) {
+    pub(crate) fn order_by_p_per_cost(&self, sel: &mut [(usize, f64)]) {
         let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
         sel.sort_by(|a, b| (b.1 / cost(b.0)).total_cmp(&(a.1 / cost(a.0))).then(a.0.cmp(&b.0)));
     }
@@ -453,6 +456,31 @@ impl Store {
                     });
                 }
             }
+        }
+    }
+
+    /// NXDB-6: reads one partition's documents with their full text through the chunk-verified reader. Returns the
+    /// documents (`{id, text}` lines; other lines skipped), the segment's byte size and the partition's Merkle root
+    /// (hex, for provenance), or None when the file is unreadable or fails verification. The composer needs the full
+    /// text, which the NXDB-18 cache does not keep, so this path does not use the cache.
+    pub(crate) fn read_docs(&self, p: usize) -> Option<PartDocs> {
+        let mut r = PartitionReader::open(self.files.get(p)?).ok()?;
+        let root = r.manifest().root.clone();
+        let data = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).ok()?;
+        let docs = data
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| serde_json::from_slice::<DocLine>(l).ok())
+            .map(|d| (d.id, d.text))
+            .collect();
+        Some((docs, data.len() as u64, root))
+    }
+
+    /// True when the hybrid router takes the sketch path for `q` (1..=max_sketch partitions hold its word pairs).
+    pub(crate) fn sketch_path(&self, q: &str, max_sketch: usize) -> bool {
+        self.index.sketches_ready() && {
+            let n = self.index.sketch_pass(q, None).len();
+            n >= 1 && n <= max_sketch
         }
     }
 
