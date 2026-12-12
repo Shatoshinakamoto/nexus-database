@@ -157,6 +157,23 @@ struct WearCharge {
 ///
 /// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
 /// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
+/// Maps a legacy Windows ledger key `vol-X` to the physical-disk key that letter is on now (`pd<N>`), for
+/// `Ledger::adopt_legacy`. Only a single ASCII letter is accepted before it becomes a path (CWE-20); off Windows
+/// there are no letters, so it answers None.
+fn legacy_volume_disk(vol: &str) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let l = vol.strip_prefix("vol-")?;
+    let b = l.as_bytes();
+    if b.len() != 1 || !b[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let root = format!("{}:\\", l.to_ascii_uppercase());
+    let key = wear::drive_key(&storage::detect_class(Path::new(&root)));
+    key.starts_with("pd").then_some(key)
+}
+
 /// half-written temp file wore the drive too). Without the flag nothing is read or written.
 fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCharge>, (u8, String)> {
     let Some(ledger) = flag(args, "--wear-ledger") else {
@@ -173,6 +190,13 @@ fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCh
         .unwrap_or(Path::new("."));
     let drive = wear::DriveRef::of(&storage::detect_class(dir), dir);
     let d = wear::with_ledger(Path::new(ledger), |l| {
+        // A ledger from before physical-disk keys: fold this disk's drive-letter entries in first (NXDB-PC-8 rerun).
+        for k in l.adopt_legacy(&drive, legacy_volume_disk) {
+            eprintln!(
+                "nxdb: wear ledger: moved entry {k} to {} (same physical disk)",
+                drive.key
+            );
+        }
         l.charge(&drive, wear::WriteKind::Operator, planned, wear::now_ms(), enforce)
     })
     .map_err(|e| (1u8, format!("wear ledger: {e}")))?;
@@ -434,16 +458,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let ledger = args.get(2).ok_or_else(|| usage("wear needs a ledger file"))?;
             let target = args.get(3).ok_or_else(|| usage("wear needs a path on the drive"))?;
             let prof = storage::detect_class(Path::new(target));
-            let wear::DriveRef {
-                key,
-                capacity_bytes: cap,
-                ..
-            } = wear::DriveRef::of(&prof, Path::new(target));
+            let drive = wear::DriveRef::of(&prof, Path::new(target));
+            let (key, cap) = (drive.key.clone(), drive.capacity_bytes);
             match args.get(1).map(String::as_str) {
                 Some("status") => {
                     // Read-only: the ledger is loaded but not written; an unknown drive shows the defaults it would get.
                     let mut l = wear::Ledger::load(Path::new(ledger)).map_err(|e| rt(format!("wear ledger: {e}")))?;
-                    let known = l.drives.contains_key(&key);
+                    // Shown merged (in memory only; the next write saves the merge): a ledger from before
+                    // physical-disk keys keeps its rating and today's bytes under the new key.
+                    let existed = l.drives.contains_key(&key);
+                    let migrated = l.adopt_legacy(&drive, legacy_volume_disk);
+                    let known = existed || !migrated.is_empty();
                     let d = l.drive_mut(&key, prof.class, cap).clone();
                     let today = wear::utc_day(wear::now_ms());
                     let used = d.days.get(&today).copied().unwrap_or_default();
@@ -451,7 +476,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let uptime = storage::uptime_secs();
                     let os_per_day = os_written.zip(uptime).map(|(b, s)| b as f64 / s * 86_400.0);
                     print(&serde_json::json!({
-                        "drive": key, "in_ledger": known, "profile": prof, "capacity_bytes": d.capacity_bytes,
+                        "drive": key, "in_ledger": known, "migrated_from": migrated,
+                        "profile": prof, "capacity_bytes": d.capacity_bytes,
                         "rating": d.rating, "share_pct": d.share_pct,
                         "rated_bytes_per_day": d.rating.as_ref().map(wear::Rating::daily_bytes),
                         "budget_bytes_per_day": d.budget(), "today": today, "used_today": used,
@@ -480,6 +506,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         return Err(usage("wear set needs --endurance-tb with --over-years, or --share-pct"));
                     }
                     let d = wear::with_ledger(Path::new(ledger), |l| {
+                        // Fold this disk's legacy drive-letter entries first, so their bytes are kept (NXDB-PC-8).
+                        for k in l.adopt_legacy(&drive, legacy_volume_disk) {
+                            eprintln!("nxdb: wear ledger: moved entry {k} to {key} (same physical disk)");
+                        }
                         let d = l.drive_mut(&key, prof.class, cap);
                         if let (Some(e), Some(y)) = (endurance, years) {
                             d.rating = Some(wear::Rating {

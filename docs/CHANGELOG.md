@@ -16,6 +16,10 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   keys on the physical disk (`pd<N>`); the letter (`vol-X`) is only a fallback when Windows does not answer.
 - Default wear rating on Windows guessed "SATA SSD, 300 TBW" for a 4 TB NVMe; class and size are now detected
   (NVMe 4 TB: 2,400 TBW over 5 years). A rating set with `wear set` still wins.
+- A ledger from before physical-disk keys lost its rating and today's bytes under the new `pd<N>` key (NXDB-PC-8
+  rerun). `Ledger::adopt_legacy` now folds every `vol-X` entry on the same physical disk into it (counters added,
+  operator rating kept); `wear status` shows `migrated_from`, writes save the merge. Test
+  `legacy_letter_entries_fold_into_the_physical_disk`.
 - `nxdb probe-write --help` took `--help` as the scratch file and ran a real 16 MiB probe. `--help` / `-h`
   anywhere (or `nxdb help`) now prints the usage and does nothing else; a probe-write name starting with `-` is
   refused. Test added to `tests/wear_cli.rs`.
@@ -24,7 +28,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - NXDB-32 done in nexus-engine (prompt-prefix KV kept on disk across restarts, `NEXUS_PREFIX_DISK_DIR`); plan row
   updated with the measured restart gain.
 - NXDB-PC-7 passed at ca7e908 (81 tests; key and folder owner-only). NXDB-PC-8 runs on A:, D: (HDD) and E: (NVMe):
-  results in the plan row; a rerun checks the fixes above.
+  results in the plan row. NXDB-PC-1 + PC-8 rerun PASSED at 55a183a (83/83 tests; A: and C: both `pd1`/nvme, D:
+  `pd0`/hdd, E: `pd2`/nvme; 4.1 TB capacity; `--help` writes nothing); its one finding (ledger migration) is fixed
+  above.
 
 ## 2026-12-12 (owner's choice: weapons guard switchable, NXDB-9)
 

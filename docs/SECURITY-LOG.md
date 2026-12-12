@@ -15,10 +15,13 @@
   32 extents and disk numbers < 1024; the file system name is allow-listed. Wear keys become `pd<N>`.
 - **Why it is secure now:** no command acts on a mistyped flag (fail safe, NIST SI-10); disk queries follow least
   privilege (NIST AC-6) and bounded parsing; one wear budget per physical drive keeps the NXDB-25 resource limit
-  honest (NIST SC-5).
+  honest (NIST SC-5). Legacy `vol-X` ledger entries on the same disk are folded into the `pd<N>` entry (counters
+  added saturating, operator rating kept), so the key change never resets counted wear or a datasheet rating
+  (fail safe: wear is over- rather than under-counted).
 - **Verification:** `cargo test -p nxdb` and `cargo clippy -p nxdb --all-targets -- -D warnings` on Linux;
   `windisk.rs` type-checked for x86_64-pc-windows-msvc in a scratch crate (ring cannot be cross-built here); real
-  Windows run = NXDB-PC-8 rerun.
+  Windows run PASSED at 55a183a (nexus-engine HistoryTest 2026-12-12_185549Z_nxdb_9e8359b: 83/83 tests, A:/C: one
+  key `pd1`, D: `pd0` hdd, E: `pd2` nvme, `--help` writes nothing).
 
 ## 2026-12-12 — Weapons guard switchable on the owner's choice (NXDB-9)
 - **Type:** accepted risk (owner decision) + hardening

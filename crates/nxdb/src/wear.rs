@@ -451,6 +451,55 @@ impl Ledger {
         }
     }
 
+    /// Folds legacy drive-letter entries (`vol-X`) that belong to `drive` into its physical-disk entry and returns
+    /// the keys it folded (empty when there were none).
+    ///
+    /// Why: until 2026-12-12 Windows drives were keyed by letter; now they are keyed by physical disk (`pd<N>`). The
+    /// NXDB-PC-8 rerun found that an older ledger then showed `in_ledger: false` under the new key, silently
+    /// dropping the operator's datasheet rating and the bytes already counted that day. `resolve` maps a `vol-X`
+    /// key to the physical-disk key its letter is on now (the CLI asks Windows; it returns None elsewhere), so
+    /// every letter on one SSD (A: and C:) is folded into the same entry.
+    ///
+    /// Merge rules (fail safe: never lose counted wear, NIST SC-5): day counters are added (saturating); an
+    /// operator-set rating wins over a class default, the entry's own operator rating wins over a legacy one, and
+    /// the share percent travels with the rating that is kept; class and capacity come from today's detection.
+    pub fn adopt_legacy(&mut self, drive: &DriveRef, resolve: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        let olds: Vec<String> = self
+            .drives
+            .keys()
+            .filter(|k| k.starts_with("vol-") && **k != drive.key)
+            .filter(|k| resolve(k).as_deref() == Some(drive.key.as_str()))
+            .cloned()
+            .collect();
+        if olds.is_empty() {
+            return olds;
+        }
+        let removed: Vec<DriveWear> = olds.iter().filter_map(|k| self.drives.remove(k)).collect();
+        let entry = self.drive_mut(&drive.key, drive.class, drive.capacity_bytes);
+        // Detection now knows the class and size; keep what it says.
+        entry.class = drive.class;
+        if drive.capacity_bytes.is_some() {
+            entry.capacity_bytes = drive.capacity_bytes;
+        }
+        let operator = |w: &DriveWear| w.rating.as_ref().is_some_and(|r| r.source == RatingSource::Operator);
+        for old in removed {
+            if !operator(entry) && operator(&old) {
+                entry.rating = old.rating.clone();
+                entry.share_pct = old.share_pct;
+            }
+            for (day, u) in old.days {
+                let e = entry.days.entry(day).or_default();
+                e.background = e.background.saturating_add(u.background);
+                e.operator = e.operator.saturating_add(u.operator);
+            }
+        }
+        if !operator(entry) {
+            // A class default from the old (wrong) guess is replaced by today's class default.
+            entry.rating = Rating::typical(drive.class, drive.capacity_bytes);
+        }
+        olds
+    }
+
     /// Replaces a planned charge with the bytes actually written (both directions, saturating).
     pub fn settle(&mut self, d: &Decision, actual: u64) {
         if !d.allowed {
@@ -755,5 +804,70 @@ mod tests {
         .unwrap();
         assert!(got && !lp.exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn legacy_letter_entries_fold_into_the_physical_disk() {
+        let mut l = Ledger::default();
+        let t = 1_800_000_000_000u64;
+        // An old ledger: A: (operator rating, 2 GB today) and C: (class default, 1 GB today) on one SSD, D: elsewhere.
+        let old = |c| DriveRef {
+            key: c,
+            class: DeviceClass::Unknown,
+            capacity_bytes: None,
+        };
+        l.charge(&old("vol-A".into()), WriteKind::Operator, 2_000_000_000, t, false);
+        l.drive_mut("vol-A", DeviceClass::Unknown, None).rating = Some(Rating {
+            endurance_tb: 2400.0,
+            over_years: 3.0,
+            source: RatingSource::Operator,
+            basis: "datasheet".into(),
+        });
+        l.drive_mut("vol-A", DeviceClass::Unknown, None).share_pct = 5.0;
+        l.charge(&old("vol-C".into()), WriteKind::Background, 1_000_000_000, t, false);
+        l.charge(&old("vol-D".into()), WriteKind::Operator, 7, t, false);
+        let pd1 = DriveRef {
+            key: "pd1".into(),
+            class: DeviceClass::Nvme,
+            capacity_bytes: Some(4_000_000_000_000),
+        };
+        let resolve = |k: &str| match k {
+            "vol-A" | "vol-C" => Some("pd1".to_string()),
+            "vol-D" => Some("pd0".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            l.adopt_legacy(&pd1, resolve),
+            vec!["vol-A".to_string(), "vol-C".to_string()]
+        );
+        let d = &l.drives["pd1"];
+        let day = utc_day(t);
+        assert_eq!(
+            (d.days[&day].operator, d.days[&day].background),
+            (2_000_000_000, 1_000_000_000)
+        );
+        let r = d.rating.as_ref().unwrap();
+        assert_eq!(
+            (r.source, r.endurance_tb, d.share_pct),
+            (RatingSource::Operator, 2400.0, 5.0)
+        );
+        assert_eq!(
+            (d.class, d.capacity_bytes),
+            (DeviceClass::Nvme, Some(4_000_000_000_000))
+        );
+        assert!(!l.drives.contains_key("vol-A") && !l.drives.contains_key("vol-C") && l.drives.contains_key("vol-D"));
+        // Nothing left to fold: a second call is a no-op.
+        assert!(l.adopt_legacy(&pd1, resolve).is_empty());
+        // A class-default legacy entry folded into a fresh key gets today's class default, not the old SATA guess.
+        let mut l2 = Ledger::default();
+        l2.charge(&old("vol-E".into()), WriteKind::Operator, 1, t, false);
+        let pd2 = DriveRef {
+            key: "pd2".into(),
+            class: DeviceClass::Nvme,
+            capacity_bytes: Some(4_000_000_000_000),
+        };
+        l2.adopt_legacy(&pd2, |k| (k == "vol-E").then(|| "pd2".to_string()));
+        let r2 = l2.drives["pd2"].rating.as_ref().unwrap();
+        assert_eq!((r2.source, r2.endurance_tb), (RatingSource::Typical, 2400.0));
     }
 }

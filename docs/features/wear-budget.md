@@ -57,9 +57,12 @@ a half-written temp file wore the drive too. That errs towards counting more wea
 **Drive keys.** The kernel device name (`nvme0n1`, `sda`, `vda`). Otherwise `fs-<type>` for RAM and network
 filesystems. On Windows the physical disk number (`pd1`; `pd0_1` for a volume that spans two disks), so every volume
 on one SSD shares one budget: the NXDB-PC-8 run found A: and C: on one SSD getting two budgets when keys were drive
-letters (fixed 2026-12-12). Only when Windows does not answer is the drive letter used (`vol-A`). Ledger entries
-written under a `vol-X` key before the update stay in the file until they age out (31 days); they are not merged
-into the `pd<N>` entry, so the first day after the update can under-count that day's earlier writes.
+letters (fixed 2026-12-12). Only when Windows does not answer is the drive letter used (`vol-A`). A ledger written
+before physical-disk keys is carried over: every `vol-X` entry whose letter is now on the same physical disk is
+folded into the `pd<N>` entry (day counters added, an operator-set rating and its share kept, a class-default rating
+replaced by today's class default). `wear status` shows the merged view and lists the old keys in `migrated_from`
+without writing; the next charge or `wear set` saves the merge and prints `moved entry vol-X to pd<N>` on stderr
+(`Ledger::adopt_legacy`, found by the NXDB-PC-8 rerun).
 
 **Default rating on Windows.** Detection now gives the class (NVMe / SATA SSD / HDD) and the disk size, so a 4 TB
 NVMe defaults to 2,400 TBW over 5 years instead of the "SATA SSD, 300 TBW" guess the NXDB-PC-8 run saw (unknown
