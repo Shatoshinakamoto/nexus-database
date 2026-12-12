@@ -6,15 +6,24 @@ Guards decide, per request, whether to allow, flag, block or re-route, based on 
 database router chose, and classifier scores. They live outside model weights, so turning one off never damages
 the model (unlike weight-edited "uncensored" models), and turning one on is precise because it can match a router
 category path. Owner decision D10 (2026-11-28): the `child-safety` guard is locked on; every other guard is a
-switchable default.
+switchable default. Since 2026-12-12 a second built-in guard, `mass-casualty-weapons` (serious uplift toward
+biological, chemical, nuclear or radiological weapons), is also locked: this was the recommended option on a decision
+card to the owner and is built that way until they answer (if they choose "keep only child safety locked", it is
+removed from `Registry::new` and this page). A switch can also be temporary (NXDB-9g).
 
 ## 2. How it works
 
 * `Registry::new()` starts with the locked `child-safety` guard (classifier `nexus-content-safety/child-safety` >= 0.5,
-  or routed category `safety/child-sexual-content`; action block).
+  or routed category `safety/child-sexual-content`; action block) and the locked `mass-casualty-weapons` guard
+  (classifier `nexus-content-safety/mass-casualty-weapons` >= 0.5, or routed category `safety/mass-casualty-weapons`;
+  action block). Neither uses a word list: words alone would block history, policy and safety questions. The
+  runtime must supply both classifier scores; a missing score blocks (fail closed).
 * `define` / `load_json` add operator guards with detectors: `lexical` (whole-token phrases, case-insensitive),
   `category` (router path or any child of it), `classifier` (score from the runtime >= threshold).
 * `set(actor, id, on)` toggles a switchable guard; every call, applied or refused, is appended to the audit log.
+* `set_for(actor, id, on, duration_ms, now_ms)` toggles it for 1 minute to 30 days (NXDB-9g). Evaluation treats an
+  expired switch as back at the guard's default at once; `expire_due(now_ms)` writes that return to the audit log as
+  actor `system:expiry`. A later permanent `set` replaces a temporary one; redefining a guard ends it.
 * `evaluate(input)` runs every guard that is on and returns one decision each.
 * `verify_audit()` recomputes the SHA-256 chain.
 
@@ -24,6 +33,8 @@ switchable default.
 |---|---|---|
 | Disabling child-safety | Locked guards refuse off, redefine and downgrade from any file or call; refusals audited | NIST AC-3, D10 |
 | Missing classifier silently disabling a locked guard | Locked guard fires when its score is missing (fail closed) | NIST SI-17 |
+| Mass-casualty weapons uplift through a switched-off guard | Built-in locked guard, same rules as child safety | NIST AC-3 |
+| A guard switched off "for a test" and forgotten | Temporary switches are capped at 30 days and return to default on their own, audited | NIST AC-2(3), CM-3 |
 | Silent or forged toggles | Hash-chained audit with timestamps; control characters in actor/guard text replaced | NIST AU-2/3/9/10, CWE-117 |
 | ReDoS from guard patterns | No regex; linear token-window matching | CWE-1333 |
 | Huge guard files or prompts | 4 MiB file cap, 256 guards, 4,096 terms of <= 64 chars, 1 MiB prompt (blocked above) | CWE-400 |
@@ -43,7 +54,11 @@ serde =1.0.230, serde_json =1.0.157, sha2 =0.10.9.
 
 ## 6. Limitations and known risks
 
-* The CLI loads a fresh registry per run; toggles persist only once NXDB-9b stores state in the ledger.
+* The CLI loads a fresh registry per run; toggles (and temporary switches) persist only once NXDB-9b stores state
+  in the ledger.
+* Both locked guards depend on a classifier the runtime supplies. Which guard model fills
+  `nexus-content-safety/mass-casualty-weapons` (for example a weapons category of Qwen3Guard or Llama Guard) is
+  NXDB-9c; until then a runtime without that score blocks every request, by design.
 * Detection quality depends on the classifier and the router; trained detectors with measured precision/recall are
   NXDB-9c.
 * Lexical lists are blunt; prefer category detectors.
@@ -55,9 +70,13 @@ serde =1.0.230, serde_json =1.0.157, sha2 =0.10.9.
 | Message | Fix |
 |---|---|
 | `guard child-safety is locked and cannot be redefined` | Expected. Remove that entry from your file |
+| every request blocked with `... mass-casualty-weapons score missing (fail closed)` | Supply that classifier score (see the sample input) |
+| `temporary switch must last 1 minute to 30 days` | Pick a duration in that range, or use a permanent switch |
 | `guard id must be 1-64 chars of [a-z0-9-]` | Rename the guard |
 | `each term must be 1..=64 chars with a letter or digit` | Shorten or fix the term |
 
 ## Evidence
 
-5 unit tests in `crates/nxdb/src/guards.rs` pass (2026-12-12 cloud run, 20/20 in the crate).
+5 unit tests in `crates/nxdb/src/guards.rs` pass (2026-12-12 cloud run, 20/20 in the crate). Second build
+(2026-12-12): 7 guard tests, adding `weapons_guard_is_locked_and_fails_closed` and
+`temporary_switch_expires_back_to_default_and_is_audited`; 36/36 in the crate.

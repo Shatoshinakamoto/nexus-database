@@ -278,9 +278,9 @@ top-p 0.95, up to 32k output tokens).
 | TWL-1 | Download verbose Q4_K_M GGUF, verify SHA-256 against the HF LFS id | cloud | done 2026-12-12 (`5646abbb...e64ef0` matches) |
 | TWL-2 | Native NEXUS load + generate on CPU (llama.cpp comparison dropped: the owner counts it as a mock, and TWL-3 is stronger) | cloud CPU | done 2026-12-12: coherent, 1.46 tok/s on 4 vCPU |
 | TWL-3 | Pack into current `.dbrt` (`nexus-ollama dbrt-pack`), verify, logits bit-identical to the GGUF path | cloud | **done 2026-12-12: 2,408,448 logits, 0 differ** (nexus-engine run `2026-12-12_124348Z_twil-dbrt_3589a9e`) |
-| TWL-4b | NEXUS chat-template renderer adds the generation prefix (TwIL's `<think>\n` when thinking is on); without it TwIL answers with thinking off | nexus-engine | not started; blocks TWL-5 runs ([12](../research/perspectives/12-twil-8b-deep.md)) |
-| TWL-4 | Pack into the NXDB layout: dense core as one `extent` partition + empty memory partitions; logits bit-identical | cloud | not started (needs NXDB-10) |
-| TWL-5 | Eval harness: LCB v6 with the version/window recorded, vendor sampling settings, code executed in a sandbox (no network, CPU/time caps); HumanEval+ / MBPP+ sanity first | cloud harness, PC run | harness done in nexus-engine `scripts/lcb` (LCB-0..2, smoke run 5/20 with Qwen2.5-Coder-1.5B); TwIL runs wait on TWL-4b |
+| TWL-4b | NEXUS chat-template renderer adds the generation prefix (TwIL's `<think>\n` when thinking is on); without it TwIL answers with thinking off | nexus-engine | **done 2026-12-12** (nexus-engine 4eedb61f; runs `2026-12-12_131834Z_twil-template_4eedb61`, `2026-12-12_133759Z_twil-thinking_6239385`: TwIL now reasons first). Follow-up TWL-4c: per-request thinking toggle and low-effort mode |
+| TWL-4 | Pack into the NXDB layout: one `extent` segment per tensor + the GGUF header; byte-identical round trip | cloud | **done 2026-12-12**: `nxdb gguf import/export`, rebuilt GGUF SHA-256 = original (`5646abbb...e64ef0`), so logits are identical by construction ([twil-8b.md](../research/twil-8b.md)). Empty memory partitions come with NXDB-5/6; loading straight from the partition is NXDB-20 |
+| TWL-5 | Eval harness: LCB v6 with the version/window recorded, vendor sampling settings, code executed in a sandbox (no network, CPU/time caps); HumanEval+ / MBPP+ sanity first | cloud harness, PC run | harness done in nexus-engine `scripts/lcb` (LCB-0..2, smoke run 5/20 with Qwen2.5-Coder-1.5B); TwIL runs unblocked (TWL-4b done), queued for the PC GPU (NXDB-PC-4) |
 | TWL-6 | GPU runs of TWL-5 on the PC (all three paths: GGUF reference, `.dbrt`, NXDB), under the GPU safety rules (short submissions, cancellable, not the display GPU without the owner's yes) | PC | NXDB-PC-4 |
 | TWL-7 | Claude Opus 5.5 on the same LCB problems via the API, same sandbox and scoring; cost estimated and shown before the run | cloud, needs an Anthropic API key in the environment | not started |
 | TWL-8 | Improvement experiments, each kept only if it measurably helps: routed docs/API partitions as context, execute-and-repair with public tests, self-consistency voting, draft-model speculative decoding for speed | cloud + PC | not started |
@@ -307,7 +307,8 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-8 | Focal vs larger-model eval on a fact-heavy set | not started | Measured |
 | NXDB-9 | Guard registry: definable, toggleable, locked child safety, audit chain | done 2026-12-12 | 5 unit tests |
 | NXDB-9b..d | Guard routes + desktop card; trained detectors; refusal-rate measurement | not started | See 2.8 |
-| NXDB-10 | NXDB partition layout reader/writer on `.nxm` v2 segments (extent, postings, vectors, graph, table, tool) | not started | Round-trip + Merkle verify tests |
+| NXDB-10 | NXDB partition layout reader/writer (extent, postings, vectors, graph, spatial, table, cache, tool, meta) | **done 2026-12-12**: own small format `nxdb-partition-v1` instead of `.nxm` v2 (no nexus-engine dependency; [features/partitions.md](../features/partitions.md)), `nxdb pack/ls/verify/cat`, 5 partition + 5 GGUF tests | Round-trip + Merkle verify tests |
+| NXDB-10b | Ed25519 signature over the partition root (origin, not only integrity), reusing the EMB-14 signed-pack scheme | not started | Tamper + wrong-key tests |
 | NXDB-11 | MoE placement from measured expert hit rates | not started | PC 671B trace (NXDB-PC-3) |
 | NXDB-12..17 | Family executors and studies (SSM, ternary, ONNX, graph/spatial, diffusion/audio, JEPA study) | not started | Per row |
 | NXDB-18 | Shared partition cache for concurrent / swarm requests | not started | Throughput at N concurrent agents |
@@ -318,7 +319,7 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-9d | Safeguard map: refusal rate per topic (harmful + over-refusal probes), signed report; TwIL-8B first | not started | Report |
 | NXDB-9e | Steering toggles for switchable topics only, per request, audited | not started | Over-refusal drop without harmful-refusal loss |
 | NXDB-9f | Card and data safeguard detectors (nexus-detect tags, dataset refusal share) | not started | Unit + real cards |
-| NXDB-9g | Expiring guard switches (`expires_at`), audited return to default | not started | Unit |
+| NXDB-9g | Expiring guard switches (`expires_at`), audited return to default | **done 2026-12-12**: `Registry::set_for` (1 min..30 days), `expire_due`, evaluation honours expiry at once; plus the locked `mass-casualty-weapons` guard (recommended option, owner answer pending) | Unit (2 tests) |
 | NXDB-22 | Activation-sparse FFN reads for dense models (predictor + row bundles) | not started (study first) | Bytes read per token at equal LCB / perplexity |
 | NXDB-23 | Memory-layer partitions (looked-up weights on NVMe) | study | Quality per byte vs a dense layer |
 | NXDB-24 | Learned index for partition lookup | study | Faster than B-tree / FTS5 lookup at equal recall |

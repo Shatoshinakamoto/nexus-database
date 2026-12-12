@@ -1,0 +1,805 @@
+// =============================================================================
+// File: crates/nxdb/src/partition.rs
+// Purpose: NXDB partition files (`nxdb-partition-v1`, row NXDB-10): one file holding named, typed segments
+//          (weight extents, postings, vectors, graph, tables, tool bundles, caches), each split into fixed-size
+//          chunks with a SHA-256 per chunk, so any byte range of any segment can be read and verified on its own.
+//          This is the storage unit the router places on RAM / NVMe / SSD / HDD tiers.
+// Inputs: segment bytes from callers (writer); partition files from disk (reader), which are UNTRUSTED.
+// Outputs: verified segment bytes or byte ranges; a manifest with a Merkle root over every chunk.
+// Trust boundary: a partition file may come from a peer or a download. The reader parses it with hard caps,
+//          checked arithmetic and an allow-list of segment kinds and name characters, and verifies every chunk it
+//          returns against the manifest (CWE-20, CWE-22, CWE-190, CWE-345, CWE-400, CWE-1284).
+// Security controls:
+//   - Integrity: SHA-256 per chunk; a domain-separated Merkle tree (leaf 0x00, node 0x01, segment 0x02, partition
+//     0x03) gives one root for the whole file, so a reordered, renamed, re-typed or truncated segment, an edited
+//     attribute (tensor type, shape, source hash) or a changed chunk size changes the root (NIST SI-7).
+//   - Origin is NOT proven by this file alone: an unsigned partition only proves it is internally consistent.
+//     TODO(security): Ed25519 signature over the root (NXDB-10b), reusing the signed-pack scheme of EMB-14.
+//   - Writer: temp file created with create_new in the target folder, fsync, then published with a hard link that
+//     fails if the name exists (atomic no-clobber), so a crash never leaves a half-written partition under the final
+//     name and a file created meanwhile is never replaced (CWE-367, CWE-459).
+// Dependencies: serde/serde_json (manifest), sha2 (hashes). No new dependency.
+// =============================================================================
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+/// File magic: ASCII `NXDBPRT1`.
+pub const MAGIC: [u8; 8] = *b"NXDBPRT1";
+/// Format version written in the header.
+pub const VERSION: u32 = 1;
+/// Format name in the manifest.
+pub const FORMAT: &str = "nxdb-partition-v1";
+/// Segment data alignment (bytes): page and O_DIRECT friendly.
+pub const ALIGN: u64 = 4096;
+/// Largest manifest accepted. SECURITY: bounds JSON parsing work and memory (CWE-400).
+pub const MAX_MANIFEST_BYTES: u64 = 64 << 20;
+/// Most segments in one partition. SECURITY: CWE-400.
+pub const MAX_SEGMENTS: usize = 65_536;
+/// Longest segment name, in bytes.
+pub const MAX_NAME_BYTES: usize = 256;
+/// Most attributes per segment, and longest attribute key / value.
+pub const MAX_ATTRS: usize = 32;
+pub const MAX_ATTR_BYTES: usize = 1024;
+/// Allowed chunk sizes: powers of two from 64 KiB to 64 MiB. Default 1 MiB.
+pub const MIN_CHUNK: u64 = 64 << 10;
+pub const MAX_CHUNK: u64 = 64 << 20;
+pub const DEFAULT_CHUNK: u64 = 1 << 20;
+/// Fixed header: magic (8) + version (4) + flags (4) + manifest length (8).
+const HEADER_BYTES: u64 = 24;
+
+/// What a segment holds. An allow-list: unknown kinds are refused on read (CWE-1284).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentKind {
+    /// Raw weight bytes (a tensor, an expert, an adapter) or any byte range read by offset.
+    Extent,
+    /// Inverted-index postings (full text).
+    Postings,
+    /// Embedding vectors or vector-index data.
+    Vectors,
+    /// Graph adjacency (code graph, knowledge graph, spatial neighbourhoods).
+    Graph,
+    /// Spatial index data (geohash / tiles).
+    Spatial,
+    /// Row data (tables, ledgers).
+    Table,
+    /// Cached intermediate results (KV pages, recurrent state snapshots, answers).
+    Cache,
+    /// Tool or skill bundles (MCP tool descriptions, skills).
+    Tool,
+    /// Metadata of the source (for example a GGUF header).
+    Meta,
+}
+
+/// One segment's entry in the manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentEntry {
+    pub name: String,
+    pub kind: SegmentKind,
+    /// Absolute file offset of the first byte (multiple of [`ALIGN`]).
+    pub offset: u64,
+    /// Length in bytes.
+    pub length: u64,
+    /// SHA-256 (hex) of every chunk, in order. The last chunk may be short.
+    pub chunks: Vec<String>,
+    /// Merkle root (hex) over `chunks`.
+    pub root: String,
+    /// Free-form attributes (tensor type, shape, source offsets), bounded.
+    #[serde(default)]
+    pub attrs: BTreeMap<String, String>,
+}
+
+/// The partition manifest stored after the fixed header.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub format: String,
+    pub chunk_bytes: u64,
+    pub segments: Vec<SegmentEntry>,
+    /// Merkle root (hex) over all segment leaves.
+    pub root: String,
+    /// Free-form partition attributes (source file name and SHA-256, creator), bounded.
+    #[serde(default)]
+    pub attrs: BTreeMap<String, String>,
+}
+
+/// Errors. Messages never include file contents (CWE-209).
+#[derive(Debug)]
+pub enum PartitionError {
+    Io(std::io::Error),
+    Invalid(String),
+    Integrity(String),
+}
+
+impl std::fmt::Display for PartitionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "i/o error: {}", e.kind()),
+            Self::Invalid(m) => write!(f, "invalid partition: {m}"),
+            Self::Integrity(m) => write!(f, "integrity check failed: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for PartitionError {}
+
+impl From<std::io::Error> for PartitionError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+type Result<T> = std::result::Result<T, PartitionError>;
+
+pub(crate) fn invalid(m: impl Into<String>) -> PartitionError {
+    PartitionError::Invalid(m.into())
+}
+
+/// Hash of one chunk: SHA-256(0x00 || bytes).
+fn leaf_hash(bytes: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update([0u8]);
+    h.update(bytes);
+    h.finalize().into()
+}
+
+/// Merkle root over leaf hashes: node = SHA-256(0x01 || left || right); an odd node is carried up unchanged; the
+/// root of an empty list is SHA-256(0x01).
+pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+    if leaves.is_empty() {
+        return Sha256::digest([1u8]).into();
+    }
+    let mut level = leaves.to_vec();
+    while level.len() > 1 {
+        level = level
+            .chunks(2)
+            .map(|pair| match pair {
+                [l, r] => {
+                    let mut h = Sha256::new();
+                    h.update([1u8]);
+                    h.update(l);
+                    h.update(r);
+                    h.finalize().into()
+                }
+                [one] => *one,
+                _ => unreachable!("chunks(2) yields one or two items"),
+            })
+            .collect();
+    }
+    level[0]
+}
+
+/// Canonical bytes of an attribute map: JSON of a BTreeMap (sorted keys, serde_json escaping), so the same map
+/// always hashes the same.
+fn attrs_bytes(a: &BTreeMap<String, String>) -> Vec<u8> {
+    serde_json::to_vec(a).unwrap_or_default()
+}
+
+/// Leaf for a whole segment in the partition tree:
+/// SHA-256(0x02 || kind || 0 || name || 0 || length || root || attrs JSON).
+/// Binding name, kind, length and attributes means a renamed, re-typed or re-described segment changes the root.
+/// (Name and kind cannot contain a 0 byte: names are allow-listed and kinds are fixed words.)
+fn segment_leaf(e: &SegmentEntry, seg_root: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update([2u8]);
+    h.update(serde_json::to_string(&e.kind).unwrap_or_default().as_bytes());
+    h.update([0u8]);
+    h.update(e.name.as_bytes());
+    h.update([0u8]);
+    h.update(e.length.to_le_bytes());
+    h.update(seg_root);
+    h.update(attrs_bytes(&e.attrs));
+    h.finalize().into()
+}
+
+/// Partition root: SHA-256(0x03 || Merkle root of segment leaves || chunk size || partition attrs JSON).
+fn partition_root(seg_leaves: &[[u8; 32]], chunk_bytes: u64, attrs: &BTreeMap<String, String>) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update([3u8]);
+    h.update(merkle_root(seg_leaves));
+    h.update(chunk_bytes.to_le_bytes());
+    h.update(attrs_bytes(attrs));
+    h.finalize().into()
+}
+
+pub(crate) fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Segment names: 1..=256 bytes of `[A-Za-z0-9._/:+-]`, no empty path parts, no `..`.
+/// SECURITY: names may later become file names on export or keys in a catalog (CWE-22, CWE-117).
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._/:+-".contains(&c))
+        && !name.starts_with('/')
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && part != ".." && part != ".")
+}
+
+fn valid_attrs(a: &BTreeMap<String, String>) -> bool {
+    a.len() <= MAX_ATTRS
+        && a.iter().all(|(k, v)| {
+            !k.is_empty()
+                && k.len() <= MAX_ATTR_BYTES
+                && v.len() <= MAX_ATTR_BYTES
+                && k.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                && !v.chars().any(char::is_control)
+        })
+}
+
+fn align_up(x: u64) -> Option<u64> {
+    x.checked_add(ALIGN - 1).map(|v| v / ALIGN * ALIGN)
+}
+
+/// Writes a partition. Segments are streamed to a temp file; `finish` writes the manifest and renames atomically.
+///
+/// Layout: header (24 bytes) + manifest JSON, padded to [`ALIGN`]; then each segment at an aligned offset. The
+/// manifest is written last, into space reserved up front, so segment data never moves.
+pub struct PartitionWriter {
+    file: File,
+    tmp: PathBuf,
+    dest: PathBuf,
+    chunk_bytes: u64,
+    reserve: u64,
+    pos: u64,
+    segments: Vec<SegmentEntry>,
+    attrs: BTreeMap<String, String>,
+}
+
+impl PartitionWriter {
+    /// Starts a partition at `dest`. `chunk_bytes` must be a power of two in 64 KiB..=64 MiB. `manifest_reserve` is
+    /// the space kept for the manifest (rounded up to [`ALIGN`]); `finish` fails if the manifest does not fit.
+    ///
+    /// SECURITY: the temp file is created with `create_new` next to `dest` (no clobbering, same filesystem for an
+    /// atomic rename); an existing `dest` is refused so nothing is overwritten by accident.
+    pub fn create(dest: &Path, chunk_bytes: u64, manifest_reserve: u64) -> Result<Self> {
+        if !(chunk_bytes.is_power_of_two() && (MIN_CHUNK..=MAX_CHUNK).contains(&chunk_bytes)) {
+            return Err(invalid("chunk size must be a power of two in 64 KiB..=64 MiB"));
+        }
+        if manifest_reserve > MAX_MANIFEST_BYTES {
+            return Err(invalid("manifest reserve above the 64 MiB cap"));
+        }
+        if dest.exists() {
+            return Err(invalid("destination exists; refusing to overwrite"));
+        }
+        let tmp = temp_path_for(dest)?;
+        let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let reserve =
+            align_up(HEADER_BYTES + manifest_reserve.max(ALIGN)).ok_or_else(|| invalid("reserve overflow"))?;
+        Ok(Self {
+            file,
+            tmp,
+            dest: dest.to_path_buf(),
+            chunk_bytes,
+            reserve,
+            pos: reserve,
+            segments: Vec::new(),
+            attrs: BTreeMap::new(),
+        })
+    }
+
+    /// Sets a partition attribute (bounded; checked again in `finish`).
+    pub fn set_attr(&mut self, key: &str, value: &str) {
+        self.attrs.insert(key.to_string(), value.to_string());
+    }
+
+    /// Streams one segment from `src` (exactly `length` bytes) and records its chunk hashes.
+    pub fn add_segment(
+        &mut self,
+        name: &str,
+        kind: SegmentKind,
+        attrs: BTreeMap<String, String>,
+        src: &mut dyn Read,
+        length: u64,
+    ) -> Result<()> {
+        if !valid_name(name) {
+            return Err(invalid("segment name not allowed"));
+        }
+        if !valid_attrs(&attrs) {
+            return Err(invalid("segment attributes out of bounds"));
+        }
+        if self.segments.len() >= MAX_SEGMENTS {
+            return Err(invalid("too many segments"));
+        }
+        if self.segments.iter().any(|s| s.name == name) {
+            return Err(invalid("duplicate segment name"));
+        }
+        let offset = align_up(self.pos).ok_or_else(|| invalid("offset overflow"))?;
+        self.file.seek(SeekFrom::Start(offset))?;
+        let mut chunks = Vec::new();
+        let mut leaves = Vec::new();
+        let mut left = length;
+        let mut buf = vec![0u8; self.chunk_bytes as usize];
+        while left > 0 {
+            let n = left.min(self.chunk_bytes) as usize;
+            src.read_exact(&mut buf[..n])?;
+            self.file.write_all(&buf[..n])?;
+            let h = leaf_hash(&buf[..n]);
+            leaves.push(h);
+            chunks.push(hex(&h));
+            left -= n as u64;
+        }
+        let root = merkle_root(&leaves);
+        self.segments.push(SegmentEntry {
+            name: name.to_string(),
+            kind,
+            offset,
+            length,
+            chunks,
+            root: hex(&root),
+            attrs,
+        });
+        self.pos = offset.checked_add(length).ok_or_else(|| invalid("length overflow"))?;
+        Ok(())
+    }
+
+    /// Writes the manifest, syncs, and renames the temp file to the destination. Returns the manifest.
+    pub fn finish(mut self) -> Result<Manifest> {
+        if !valid_attrs(&self.attrs) {
+            return Err(invalid("partition attributes out of bounds"));
+        }
+        let leaves: Vec<[u8; 32]> = self
+            .segments
+            .iter()
+            .map(|e| segment_leaf(e, &unhex32(&e.root).expect("own hex")))
+            .collect();
+        let manifest = Manifest {
+            format: FORMAT.to_string(),
+            chunk_bytes: self.chunk_bytes,
+            segments: std::mem::take(&mut self.segments),
+            root: hex(&partition_root(&leaves, self.chunk_bytes, &self.attrs)),
+            attrs: std::mem::take(&mut self.attrs),
+        };
+        let json = serde_json::to_vec(&manifest).map_err(|_| invalid("manifest encode"))?;
+        if HEADER_BYTES + json.len() as u64 > self.reserve {
+            let _ = std::fs::remove_file(&self.tmp);
+            return Err(invalid(format!(
+                "manifest needs {} bytes; reserve more (--manifest-mb) or use bigger chunks",
+                json.len()
+            )));
+        }
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&MAGIC)?;
+        self.file.write_all(&VERSION.to_le_bytes())?;
+        self.file.write_all(&0u32.to_le_bytes())?;
+        self.file.write_all(&(json.len() as u64).to_le_bytes())?;
+        self.file.write_all(&json)?;
+        // Make the file at least as long as the reserved area even with no segments.
+        let end = self.pos.max(self.reserve);
+        self.file.set_len(end)?;
+        self.file.sync_all()?;
+        publish_no_clobber(&self.tmp, &self.dest)?;
+        Ok(manifest)
+    }
+}
+
+/// Moves a finished, synced temp file to `dest` without ever replacing an existing file, then syncs the folder.
+/// On any refusal the temp file is removed.
+///
+/// SECURITY: no check-then-act race (CWE-367). A hard link is atomic and fails with AlreadyExists if the name was
+/// taken meanwhile; the temp name is then removed. Filesystems without hard links (FAT, exFAT, some network shares)
+/// fall back to check + rename, which is still atomic for readers but has a small race window (documented).
+pub(crate) fn publish_no_clobber(tmp: &Path, dest: &Path) -> Result<()> {
+    match std::fs::hard_link(tmp, dest) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(tmp);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(tmp);
+            return Err(invalid("destination appeared while writing; refusing to overwrite"));
+        }
+        Err(_) => {
+            if dest.exists() {
+                let _ = std::fs::remove_file(tmp);
+                return Err(invalid("destination appeared while writing; refusing to overwrite"));
+            }
+            std::fs::rename(tmp, dest)?;
+        }
+    }
+    if let Some(dir) = dest.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if let Ok(d) = File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
+/// Temp-file path next to `dest`: `.<name>.tmp-<pid>` (same folder, so the final link/rename stays on one
+/// filesystem).
+pub(crate) fn temp_path_for(dest: &Path) -> Result<PathBuf> {
+    let file_name = dest
+        .file_name()
+        .ok_or_else(|| invalid("destination has no file name"))?;
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(file_name);
+    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    Ok(dest.with_file_name(tmp_name))
+}
+
+impl Drop for PartitionWriter {
+    fn drop(&mut self) {
+        // A writer dropped without `finish` leaves no temp file behind (CWE-459).
+        if self.tmp.exists() {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+/// Reads and verifies a partition file.
+pub struct PartitionReader {
+    file: File,
+    file_len: u64,
+    manifest: Manifest,
+}
+
+impl PartitionReader {
+    /// Opens `path`, parses the header and manifest with caps, and checks the manifest's internal consistency:
+    /// segment layout (aligned, in bounds, not overlapping), chunk counts, every segment root and the partition root.
+    /// Data chunks are verified when read.
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut file = File::open(path)?;
+        let file_len = file.metadata()?.len();
+        let mut head = [0u8; HEADER_BYTES as usize];
+        file.read_exact(&mut head)
+            .map_err(|_| invalid("file shorter than the header"))?;
+        if head[..8] != MAGIC {
+            return Err(invalid("not an NXDB partition (bad magic)"));
+        }
+        let version = u32::from_le_bytes(head[8..12].try_into().expect("4 bytes"));
+        if version != VERSION {
+            return Err(invalid("unsupported partition version"));
+        }
+        let flags = u32::from_le_bytes(head[12..16].try_into().expect("4 bytes"));
+        if flags != 0 {
+            return Err(invalid("unknown header flags"));
+        }
+        let mlen = u64::from_le_bytes(head[16..24].try_into().expect("8 bytes"));
+        if mlen == 0 || mlen > MAX_MANIFEST_BYTES || HEADER_BYTES + mlen > file_len {
+            return Err(invalid("manifest length out of bounds"));
+        }
+        let mut json = vec![0u8; mlen as usize];
+        file.read_exact(&mut json)?;
+        let manifest: Manifest = serde_json::from_slice(&json).map_err(|_| invalid("manifest is not valid JSON"))?;
+        check_manifest(&manifest, HEADER_BYTES + mlen, file_len)?;
+        Ok(Self {
+            file,
+            file_len,
+            manifest,
+        })
+    }
+
+    /// The verified manifest.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// Looks up a segment by name.
+    pub fn segment(&self, name: &str) -> Option<&SegmentEntry> {
+        self.manifest.segments.iter().find(|s| s.name == name)
+    }
+
+    /// Reads `len` bytes at `offset` inside segment `name`, verifying every chunk the range touches.
+    /// SECURITY: `len` is capped by the caller's `max_len` so a hostile request cannot allocate without bound.
+    pub fn read_range(&mut self, name: &str, offset: u64, len: u64, max_len: u64) -> Result<Vec<u8>> {
+        let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?.clone();
+        let end = offset.checked_add(len).ok_or_else(|| invalid("range overflow"))?;
+        if end > seg.length {
+            return Err(invalid("range past the end of the segment"));
+        }
+        if len > max_len {
+            return Err(invalid("range larger than allowed"));
+        }
+        let cb = self.manifest.chunk_bytes;
+        let mut out = Vec::with_capacity(len as usize);
+        if len == 0 {
+            return Ok(out);
+        }
+        let first = offset / cb;
+        let last = (end - 1) / cb;
+        let mut buf = vec![0u8; cb as usize];
+        for ci in first..=last {
+            let c_start = ci * cb;
+            let c_len = cb.min(seg.length - c_start);
+            self.file.seek(SeekFrom::Start(seg.offset + c_start))?;
+            self.file.read_exact(&mut buf[..c_len as usize])?;
+            if hex(&leaf_hash(&buf[..c_len as usize])) != seg.chunks[ci as usize] {
+                return Err(PartitionError::Integrity(format!(
+                    "segment chunk {ci} does not match its hash"
+                )));
+            }
+            let from = offset.max(c_start) - c_start;
+            let to = end.min(c_start + c_len) - c_start;
+            out.extend_from_slice(&buf[from as usize..to as usize]);
+        }
+        Ok(out)
+    }
+
+    /// Streams a whole segment to `out`, verifying every chunk. Returns the bytes written.
+    pub fn copy_segment(&mut self, name: &str, out: &mut dyn Write) -> Result<u64> {
+        let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?.clone();
+        let cb = self.manifest.chunk_bytes;
+        let mut buf = vec![0u8; cb as usize];
+        self.file.seek(SeekFrom::Start(seg.offset))?;
+        let mut done = 0u64;
+        for (ci, want) in seg.chunks.iter().enumerate() {
+            let n = cb.min(seg.length - done) as usize;
+            self.file.read_exact(&mut buf[..n])?;
+            if &hex(&leaf_hash(&buf[..n])) != want {
+                return Err(PartitionError::Integrity(format!(
+                    "segment chunk {ci} does not match its hash"
+                )));
+            }
+            out.write_all(&buf[..n])?;
+            done += n as u64;
+        }
+        Ok(done)
+    }
+
+    /// Reads every chunk of every segment and checks it. Returns (segments, bytes) verified.
+    pub fn verify_all(&mut self) -> Result<(usize, u64)> {
+        let names: Vec<String> = self.manifest.segments.iter().map(|s| s.name.clone()).collect();
+        let mut bytes = 0;
+        for n in &names {
+            bytes += self.copy_segment(n, &mut std::io::sink())?;
+        }
+        Ok((names.len(), bytes))
+    }
+
+    /// Total file length in bytes.
+    pub fn file_len(&self) -> u64 {
+        self.file_len
+    }
+}
+
+/// Checks a parsed manifest against the file: format, chunk size, names, kinds, attributes, layout (aligned, in
+/// bounds, sorted, not overlapping, not inside the header), chunk counts, segment roots and the partition root.
+fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
+    if m.format != FORMAT {
+        return Err(invalid("unknown format name"));
+    }
+    if !(m.chunk_bytes.is_power_of_two() && (MIN_CHUNK..=MAX_CHUNK).contains(&m.chunk_bytes)) {
+        return Err(invalid("chunk size out of range"));
+    }
+    if m.segments.len() > MAX_SEGMENTS {
+        return Err(invalid("too many segments"));
+    }
+    if !valid_attrs(&m.attrs) {
+        return Err(invalid("partition attributes out of bounds"));
+    }
+    let mut prev_end = header_end;
+    let mut names = std::collections::BTreeSet::new();
+    let mut leaves = Vec::with_capacity(m.segments.len());
+    for s in &m.segments {
+        if !valid_name(&s.name) || !names.insert(s.name.as_str()) {
+            return Err(invalid("segment name not allowed or repeated"));
+        }
+        if !valid_attrs(&s.attrs) {
+            return Err(invalid("segment attributes out of bounds"));
+        }
+        let end = s
+            .offset
+            .checked_add(s.length)
+            .ok_or_else(|| invalid("segment overflow"))?;
+        if s.offset % ALIGN != 0 || s.offset < prev_end || end > file_len {
+            return Err(invalid("segment layout out of bounds or overlapping"));
+        }
+        prev_end = end;
+        let want_chunks = s.length.div_ceil(m.chunk_bytes);
+        if s.chunks.len() as u64 != want_chunks {
+            return Err(invalid("chunk count does not match the segment length"));
+        }
+        let leaves_s: Vec<[u8; 32]> = s
+            .chunks
+            .iter()
+            .map(|c| unhex32(c).ok_or_else(|| invalid("bad chunk hash")))
+            .collect::<Result<_>>()?;
+        let root = merkle_root(&leaves_s);
+        if hex(&root) != s.root {
+            return Err(PartitionError::Integrity(
+                "segment root does not match its chunks".into(),
+            ));
+        }
+        leaves.push(segment_leaf(s, &root));
+    }
+    if hex(&partition_root(&leaves, m.chunk_bytes, &m.attrs)) != m.root {
+        return Err(PartitionError::Integrity(
+            "partition root does not match its segments".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-part-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn sample(dest: &Path) -> (Vec<u8>, Vec<u8>) {
+        let a: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let b: Vec<u8> = b"hello partition".to_vec();
+        let mut w = PartitionWriter::create(dest, MIN_CHUNK, 1 << 20).unwrap();
+        w.set_attr("source", "test");
+        let attrs = BTreeMap::from([("ggml_type".to_string(), "q4_k".to_string())]);
+        w.add_segment(
+            "tensor/blk.0.w",
+            SegmentKind::Extent,
+            attrs,
+            &mut a.as_slice(),
+            a.len() as u64,
+        )
+        .unwrap();
+        w.add_segment(
+            "docs/readme",
+            SegmentKind::Table,
+            BTreeMap::new(),
+            &mut b.as_slice(),
+            b.len() as u64,
+        )
+        .unwrap();
+        w.add_segment("empty", SegmentKind::Meta, BTreeMap::new(), &mut [].as_slice(), 0)
+            .unwrap();
+        w.finish().unwrap();
+        (a, b)
+    }
+
+    #[test]
+    fn round_trip_and_ranges_are_verified() {
+        let d = tmpdir("rt");
+        let p = d.join("x.nxdbp");
+        let (a, b) = sample(&p);
+        let mut r = PartitionReader::open(&p).unwrap();
+        assert_eq!(r.manifest().segments.len(), 3);
+        assert_eq!(r.segment("tensor/blk.0.w").unwrap().offset % ALIGN, 0);
+        // A range across a chunk boundary (64 KiB chunks).
+        let got = r.read_range("tensor/blk.0.w", 65_000, 2_000, 1 << 20).unwrap();
+        assert_eq!(got, a[65_000..67_000]);
+        let mut all = Vec::new();
+        r.copy_segment("docs/readme", &mut all).unwrap();
+        assert_eq!(all, b);
+        assert_eq!(r.read_range("empty", 0, 0, 1).unwrap(), Vec::<u8>::new());
+        assert_eq!(r.verify_all().unwrap(), (3, a.len() as u64 + b.len() as u64));
+        assert!(r.read_range("tensor/blk.0.w", 299_999, 2, 10).is_err(), "past the end");
+        assert!(r.read_range("tensor/blk.0.w", 0, 1000, 10).is_err(), "above max_len");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn flipped_data_byte_is_caught_on_read() {
+        let d = tmpdir("flip");
+        let p = d.join("x.nxdbp");
+        sample(&p);
+        let off = PartitionReader::open(&p)
+            .unwrap()
+            .segment("tensor/blk.0.w")
+            .unwrap()
+            .offset
+            + 70_000;
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[off as usize] ^= 0x01;
+        std::fs::write(&p, &bytes).unwrap();
+        let mut r = PartitionReader::open(&p).unwrap(); // manifest still consistent
+        assert!(
+            r.read_range("tensor/blk.0.w", 0, 100, 1 << 20).is_ok(),
+            "chunk 0 untouched"
+        );
+        assert!(matches!(
+            r.read_range("tensor/blk.0.w", 69_000, 2_000, 1 << 20),
+            Err(PartitionError::Integrity(_))
+        ));
+        assert!(r.verify_all().is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn tampered_manifest_is_refused() {
+        let d = tmpdir("tamper");
+        let p = d.join("x.nxdbp");
+        sample(&p);
+        let bytes = std::fs::read(&p).unwrap();
+        let mlen = u64::from_le_bytes(bytes[16..24].try_into().unwrap()) as usize;
+        let json = String::from_utf8(bytes[24..24 + mlen].to_vec()).unwrap();
+        // Same length edits so the header stays valid: rename a segment, change its kind, edit a segment attribute,
+        // edit a partition attribute.
+        for (from, to) in [
+            ("docs/readme", "docs/readmf"),
+            ("\"table\"", "\"graph\""),
+            ("\"q4_k\"", "\"q8_0\""),
+            ("\"test\"", "\"tost\""),
+        ] {
+            let edited = json.replacen(from, to, 1);
+            assert_eq!(edited.len(), json.len());
+            let mut b2 = bytes.clone();
+            b2[24..24 + mlen].copy_from_slice(edited.as_bytes());
+            let q = d.join("t.nxdbp");
+            std::fs::write(&q, &b2).unwrap();
+            assert!(
+                matches!(PartitionReader::open(&q), Err(PartitionError::Integrity(_))),
+                "{from}"
+            );
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn hostile_headers_and_names_are_refused() {
+        let d = tmpdir("hostile");
+        let q = d.join("h.nxdbp");
+        let mut b = Vec::new();
+        b.extend_from_slice(&MAGIC);
+        b.extend_from_slice(&VERSION.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&(u64::MAX).to_le_bytes());
+        std::fs::write(&q, &b).unwrap();
+        assert!(PartitionReader::open(&q).is_err(), "huge manifest length");
+        std::fs::write(&q, b"NOTAPART").unwrap();
+        assert!(PartitionReader::open(&q).is_err(), "short / bad magic");
+        for bad in [
+            "",
+            "../x",
+            "a/../b",
+            "/abs",
+            "a//b",
+            "sp ace",
+            "new\nline",
+            &"x".repeat(300),
+        ] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+        assert!(valid_name("tensor/blk.0.ffn_down.weight"));
+        // Writer refuses to overwrite and refuses bad chunk sizes.
+        let p = d.join("x.nxdbp");
+        sample(&p);
+        assert!(PartitionWriter::create(&p, MIN_CHUNK, 4096).is_err());
+        assert!(PartitionWriter::create(&d.join("y"), 1000, 4096).is_err());
+        // No temp file is left behind by a dropped writer.
+        {
+            let _w = PartitionWriter::create(&d.join("z.nxdbp"), MIN_CHUNK, 4096).unwrap();
+        }
+        let left: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}"); // h.nxdbp + x.nxdbp
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn merkle_root_is_domain_separated() {
+        let a = leaf_hash(b"a");
+        let b = leaf_hash(b"b");
+        assert_ne!(merkle_root(&[a, b]), merkle_root(&[b, a]));
+        assert_eq!(merkle_root(&[a]), a);
+        // A node hash cannot be passed off as a leaf of the concatenated bytes.
+        let mut cat = a.to_vec();
+        cat.extend_from_slice(&b);
+        assert_ne!(merkle_root(&[a, b]), leaf_hash(&cat));
+    }
+}

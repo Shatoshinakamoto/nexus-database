@@ -7,6 +7,8 @@
 //            - placement:   which partition goes on which tier (RAM/NVMe/SSD/HDD)
 //            - feasibility: physics lower bounds for routed / MoE / dense models
 //            - guards:      toggleable safety guards outside the weights
+//            - partition:   nxdb-partition-v1 chunk-verified segment files (NXDB-10)
+//            - gguf:        GGUF <-> partition split/join, byte-identical (TWL-4)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
 //           except the page-aligned probe buffer in storage.rs (documented).
@@ -14,6 +16,8 @@
 // =============================================================================
 
 pub mod feasibility;
+pub mod gguf;
 pub mod guards;
+pub mod partition;
 pub mod placement;
 pub mod storage;

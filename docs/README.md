@@ -19,8 +19,10 @@
 | [research/perspectives/12-twil-8b-deep.md](research/perspectives/12-twil-8b-deep.md) | TwIL-8B runs, parity, thinking gap, run costs |
 | [features/storage-planner.md](features/storage-planner.md) | Drive detection, read probe, tier placement with strain guard |
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |
+| [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |
 | [files/placement-input.md](files/placement-input.md) | `nxdb plan` input format |
+| [files/nxdb-partition-format.md](files/nxdb-partition-format.md) | `nxdb-partition-v1` byte layout, manifest keys, hashes, GGUF attributes |
 | [CHANGELOG.md](CHANGELOG.md) | Changes, newest first |
 | [SECURITY-LOG.md](SECURITY-LOG.md) | Security-relevant changes and dependency checks |

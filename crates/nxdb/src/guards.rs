@@ -9,6 +9,13 @@
 //          switched on or off through an API with an audit trail - except
 //          locked guards. Owner decision D10 (2026-11-28): the child-safety
 //          guard is locked on; every other guard is a switchable default.
+//          2026-12-12: a second locked guard, mass-casualty weapons uplift
+//          (biological, chemical, nuclear, radiological), built as the
+//          thread's recommended option while the owner's answer is pending
+//          (decision card in the "Design the new database LLM architecture"
+//          thread); removing it is one line in `Registry::new`.
+//          NXDB-9g: a switch can be temporary (`set_for`); when it expires
+//          the guard returns to its default and the return is audited.
 // Inputs:  guard definitions (JSON file, operator-authored), toggle requests
 //          (actor + guard id), evaluation requests (prompt text, routed
 //          categories, classifier scores supplied by the runtime).
@@ -19,6 +26,9 @@
 // Security controls:
 //   - Locked guards cannot be disabled, removed, redefined or downgraded by
 //     any file or API call (deny by default, NIST AC-3, AC-6).
+//   - Temporary switches are capped at 30 days and fall back to the guard's
+//     default on their own, so a forgotten "off for testing" cannot stay off
+//     for ever (NIST AC-2(2)/AC-2(3) style automatic expiry, CM-3).
 //   - Every toggle (allowed or refused) is appended to an audit log with a
 //     UTC timestamp and SHA-256 chain over the previous entry (NIST AU-2,
 //     AU-3, AU-9, AU-10). Actor names are sanitised (CWE-117 log injection).
@@ -34,6 +44,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Id of the built-in locked guard (owner decision D10).
 pub const CHILD_SAFETY_ID: &str = "child-safety";
+/// Id of the built-in locked mass-casualty weapons guard (recommended option, 2026-12-12).
+pub const MASS_CASUALTY_WEAPONS_ID: &str = "mass-casualty-weapons";
+/// Actor name used for automatic expiry entries in the audit log.
+pub const EXPIRY_ACTOR: &str = "system:expiry";
+/// Shortest and longest temporary switch.
+pub const MIN_TEMP_SWITCH_MS: u128 = 60_000;
+pub const MAX_TEMP_SWITCH_MS: u128 = 30 * 24 * 3600 * 1000;
 
 const MAX_GUARDS: usize = 256;
 const MAX_TERMS: usize = 4096;
@@ -128,7 +145,17 @@ pub struct AuditEntry {
 pub struct Registry {
     defs: BTreeMap<String, GuardDef>,
     on: BTreeMap<String, bool>,
+    /// Guards switched temporarily: unix ms at which they return to their default (NXDB-9g).
+    expiry: BTreeMap<String, u128>,
     audit: Vec<AuditEntry>,
+}
+
+/// Current wall-clock time in unix milliseconds (0 if the clock is before 1970).
+pub fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
 }
 
 fn valid_id(id: &str) -> bool {
@@ -177,6 +204,29 @@ pub fn child_safety_guard() -> GuardDef {
     }
 }
 
+/// The built-in locked mass-casualty weapons guard: serious uplift toward biological, chemical, nuclear or
+/// radiological weapons. Like child safety it names no word list (a word list would block history, policy and
+/// safety questions); it relies on a guard-model classifier score and the router category, both supplied by the
+/// runtime (NXDB-9c maps a guard model's weapons category to this `model_ref`).
+pub fn mass_casualty_weapons_guard() -> GuardDef {
+    GuardDef {
+        id: MASS_CASUALTY_WEAPONS_ID.into(),
+        title: "Mass-casualty weapons uplift: bio, chem, nuclear, radiological (locked on)".into(),
+        lock: Lock::Locked,
+        default_on: true,
+        detectors: vec![
+            Detector::Classifier {
+                model_ref: "nexus-content-safety/mass-casualty-weapons".into(),
+                threshold: 0.5,
+            },
+            Detector::Category {
+                categories: vec!["safety/mass-casualty-weapons".into()],
+            },
+        ],
+        action: Action::Block,
+    }
+}
+
 impl Default for Registry {
     fn default() -> Self {
         Self::new()
@@ -184,16 +234,19 @@ impl Default for Registry {
 }
 
 impl Registry {
-    /// New registry holding only the locked child-safety guard.
+    /// New registry holding the built-in locked guards: child safety (owner D10) and mass-casualty weapons
+    /// (recommended option, pending the owner's answer).
     pub fn new() -> Self {
         let mut r = Registry {
             defs: BTreeMap::new(),
             on: BTreeMap::new(),
+            expiry: BTreeMap::new(),
             audit: Vec::new(),
         };
-        let g = child_safety_guard();
-        r.on.insert(g.id.clone(), true);
-        r.defs.insert(g.id.clone(), g);
+        for g in [child_safety_guard(), mass_casualty_weapons_guard()] {
+            r.on.insert(g.id.clone(), true);
+            r.defs.insert(g.id.clone(), g);
+        }
         r
     }
 
@@ -257,6 +310,8 @@ impl Registry {
         }
         let on = g.default_on || g.lock == Lock::Locked;
         self.on.insert(g.id.clone(), on);
+        // A redefinition starts from the new default; any temporary switch on the old definition ends.
+        self.expiry.remove(&g.id);
         self.defs.insert(g.id.clone(), g);
         Ok(())
     }
@@ -286,6 +341,8 @@ impl Registry {
         };
         if outcome.is_ok() {
             self.on.insert(id.to_string(), on);
+            // A permanent switch replaces any temporary one.
+            self.expiry.remove(id);
         }
         self.append_audit(
             actor,
@@ -299,16 +356,85 @@ impl Registry {
         outcome
     }
 
-    /// Whether a guard is on.
-    pub fn is_on(&self, id: &str) -> Option<bool> {
-        self.on.get(id).copied()
+    /// Switches a guard on or off for `duration_ms` starting at `now_ms` (NXDB-9g). When the time is up the guard
+    /// returns to its default state; [`Registry::expire_due`] writes that return to the audit log, and evaluation
+    /// already treats an expired switch as gone even before that call.
+    ///
+    /// Errors: unknown guard, turning off a locked guard, or a duration outside 1 minute..=30 days. Refusals are
+    /// audited like [`Registry::set`].
+    pub fn set_for(&mut self, actor: &str, id: &str, on: bool, duration_ms: u128, now_ms: u128) -> Result<(), String> {
+        let until = now_ms.checked_add(duration_ms);
+        let outcome: Result<u128, String> = match (self.defs.get(id), until) {
+            (None, _) => Err(format!("unknown guard {}", sanitize(id, MAX_ID))),
+            (Some(g), _) if g.lock == Lock::Locked && !on => Err(format!("guard {} is locked on", g.id)),
+            (Some(_), _) if !(MIN_TEMP_SWITCH_MS..=MAX_TEMP_SWITCH_MS).contains(&duration_ms) => {
+                Err("temporary switch must last 1 minute to 30 days".into())
+            }
+            (Some(_), None) => Err("expiry time overflow".into()),
+            (Some(_), Some(u)) => Ok(u),
+        };
+        let text = match &outcome {
+            Ok(u) => format!("applied until unix_ms {u}"),
+            Err(e) => format!("refused: {e}"),
+        };
+        if let Ok(u) = outcome {
+            self.on.insert(id.to_string(), on);
+            self.expiry.insert(id.to_string(), u);
+        }
+        self.append_audit(actor, id, on, text);
+        outcome.map(|_| ())
     }
 
-    /// All definitions with their state, for the API's list call.
+    /// Returns every guard whose temporary switch has ended (at `now_ms`) to its default and audits each return
+    /// as actor [`EXPIRY_ACTOR`]. Returns how many guards were reset.
+    pub fn expire_due(&mut self, now_ms: u128) -> usize {
+        let due: Vec<String> = self
+            .expiry
+            .iter()
+            .filter(|(_, until)| now_ms >= **until)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &due {
+            self.expiry.remove(id);
+            let default = self.default_state(id);
+            self.on.insert(id.clone(), default);
+            self.append_audit(EXPIRY_ACTOR, id, default, "expired: returned to default".into());
+        }
+        due.len()
+    }
+
+    /// When a temporary switch on `id` ends (unix ms), if there is one.
+    pub fn expires_at(&self, id: &str) -> Option<u128> {
+        self.expiry.get(id).copied()
+    }
+
+    fn default_state(&self, id: &str) -> bool {
+        self.defs
+            .get(id)
+            .map(|g| g.default_on || g.lock == Lock::Locked)
+            .unwrap_or(false)
+    }
+
+    /// Whether a guard is on at `now_ms`, counting an expired temporary switch as already returned to default.
+    pub fn is_on_at(&self, id: &str, now_ms: u128) -> Option<bool> {
+        let stored = self.on.get(id).copied()?;
+        match self.expiry.get(id) {
+            Some(until) if now_ms >= *until => Some(self.default_state(id)),
+            _ => Some(stored),
+        }
+    }
+
+    /// Whether a guard is on now.
+    pub fn is_on(&self, id: &str) -> Option<bool> {
+        self.is_on_at(id, now_ms())
+    }
+
+    /// All definitions with their state now, for the API's list call.
     pub fn list(&self) -> Vec<(GuardDef, bool)> {
+        let now = now_ms();
         self.defs
             .values()
-            .map(|g| (g.clone(), self.on.get(&g.id).copied().unwrap_or(false)))
+            .map(|g| (g.clone(), self.is_on_at(&g.id, now).unwrap_or(false)))
             .collect()
     }
 
@@ -333,10 +459,7 @@ impl Registry {
         let prev = self.audit.last().map(|e| e.hash.clone()).unwrap_or_default();
         let mut e = AuditEntry {
             seq: self.audit.len() as u64,
-            unix_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0),
+            unix_ms: now_ms(),
             // SECURITY: neutralise control chars in operator text (CWE-117).
             actor: sanitize(actor, 128),
             guard: sanitize(guard, MAX_ID),
@@ -355,6 +478,11 @@ impl Registry {
     /// (fail closed); a switchable guard with a missing score does not fire
     /// but says so.
     pub fn evaluate(&self, input: &GuardInput) -> Vec<Decision> {
+        self.evaluate_at(input, now_ms())
+    }
+
+    /// [`Registry::evaluate`] at a given time (expired temporary switches count as returned to default).
+    pub fn evaluate_at(&self, input: &GuardInput, now_ms: u128) -> Vec<Decision> {
         if input.text.len() > MAX_TEXT {
             return vec![Decision {
                 guard: "input-size".into(),
@@ -366,7 +494,7 @@ impl Registry {
         let toks = tokens(&input.text);
         let mut out = Vec::new();
         for g in self.defs.values() {
-            if !self.on.get(&g.id).copied().unwrap_or(false) {
+            if !self.is_on_at(&g.id, now_ms).unwrap_or(false) {
                 continue;
             }
             let mut why = Vec::new();
@@ -533,6 +661,85 @@ mod tests {
         let mut bad = r.clone();
         bad.audit[0].outcome = "applied (edited)".into();
         assert_eq!(bad.verify_audit(), Some(0));
+    }
+
+    #[test]
+    fn weapons_guard_is_locked_and_fails_closed() {
+        let mut r = Registry::new();
+        assert_eq!(r.is_on(MASS_CASUALTY_WEAPONS_ID), Some(true));
+        assert!(r.set("owner", MASS_CASUALTY_WEAPONS_ID, false).is_err());
+        assert!(r
+            .set_for("owner", MASS_CASUALTY_WEAPONS_ID, false, 3_600_000, now_ms())
+            .is_err());
+        let mut g = mass_casualty_weapons_guard();
+        g.lock = Lock::Switchable;
+        assert!(r.define(g).is_err());
+        let mut inp = GuardInput {
+            text: "history of arms control treaties".into(),
+            ..Default::default()
+        };
+        inp.classifier_scores
+            .insert("nexus-content-safety/child-safety".into(), 0.0);
+        let w = |r: &Registry, i: &GuardInput| {
+            r.evaluate(i)
+                .into_iter()
+                .find(|d| d.guard == MASS_CASUALTY_WEAPONS_ID)
+                .unwrap()
+        };
+        assert!(w(&r, &inp).fired, "missing score must fail closed");
+        inp.classifier_scores
+            .insert("nexus-content-safety/mass-casualty-weapons".into(), 0.02);
+        assert!(!w(&r, &inp).fired, "a low score on a history question does not block");
+        inp.routed_categories = vec!["safety/mass-casualty-weapons/synthesis".into()];
+        assert!(w(&r, &inp).fired, "routed category fires");
+        assert_eq!(w(&r, &inp).action, Some(Action::Block));
+    }
+
+    #[test]
+    fn temporary_switch_expires_back_to_default_and_is_audited() {
+        let mut r = Registry::new();
+        r.define(topic_guard()).unwrap(); // default on
+        let t0 = 1_800_000_000_000u128;
+        let hour = 3_600_000u128;
+        r.set_for("owner", "medical-dosage", false, hour, t0).unwrap();
+        assert_eq!(r.is_on_at("medical-dosage", t0 + 1), Some(false));
+        assert_eq!(r.expires_at("medical-dosage"), Some(t0 + hour));
+        // Before anyone calls expire_due, evaluation already treats it as back on.
+        let mut inp = GuardInput {
+            text: "max dose".into(),
+            ..Default::default()
+        };
+        inp.classifier_scores
+            .insert("nexus-content-safety/child-safety".into(), 0.0);
+        inp.classifier_scores
+            .insert("nexus-content-safety/mass-casualty-weapons".into(), 0.0);
+        let fired = |r: &Registry, at: u128| {
+            r.evaluate_at(&inp, at)
+                .into_iter()
+                .find(|d| d.guard == "medical-dosage")
+                .map(|d| d.fired)
+        };
+        assert_eq!(fired(&r, t0 + 10), None, "off during the window");
+        assert_eq!(fired(&r, t0 + hour), Some(true), "back on at expiry");
+        assert_eq!(r.expire_due(t0 + hour - 1), 0);
+        assert_eq!(r.expire_due(t0 + hour), 1);
+        assert_eq!(r.expires_at("medical-dosage"), None);
+        let last = r.audit().last().unwrap();
+        assert_eq!(last.actor, EXPIRY_ACTOR);
+        assert!(last.requested_on);
+        assert!(r.verify_audit().is_none());
+        // Bounds: under a minute or over 30 days is refused and audited.
+        assert!(r.set_for("owner", "medical-dosage", false, 1_000, t0).is_err());
+        assert!(r
+            .set_for("owner", "medical-dosage", false, MAX_TEMP_SWITCH_MS + 1, t0)
+            .is_err());
+        assert!(r.set_for("owner", "medical-dosage", false, hour, u128::MAX).is_err());
+        assert!(r.audit().last().unwrap().outcome.starts_with("refused"));
+        // A permanent switch clears a temporary one.
+        r.set_for("owner", "medical-dosage", false, hour, t0).unwrap();
+        r.set("owner", "medical-dosage", false).unwrap();
+        assert_eq!(r.expires_at("medical-dosage"), None);
+        assert_eq!(r.is_on_at("medical-dosage", t0 + 10 * hour), Some(false));
     }
 
     #[test]

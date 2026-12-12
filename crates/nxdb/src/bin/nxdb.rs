@@ -1,19 +1,26 @@
 // =============================================================================
 // File: crates/nxdb/src/bin/nxdb.rs
 // Purpose: `nxdb` command line: detect / probe storage, plan tier placement,
-//          compute physics bounds, check and evaluate guard files.
+//          compute physics bounds, check and evaluate guard files, write /
+//          list / verify / read partition files (NXDB-10) and split / join
+//          GGUF models through partitions (TWL-4).
 //          See docs/commands/nxdb.md for every flag.
 // Inputs:  argv (operator), JSON files named on the command line.
 // Outputs: JSON on stdout; one-line errors on stderr; exit 0 ok, 1 runtime
 //          error, 2 usage error.
 // Security controls:
-//   - No shell, no network, read-only file access (NIST AC-6).
+//   - No shell, no network (NIST AC-6). Files are only written by pack,
+//     cat --out and gguf import/export, always to a NEW path: an existing
+//     file is never overwritten (CWE-367, temp file + no-clobber publish).
+//   - Partition and GGUF inputs are untrusted: parsed with caps, every chunk
+//     verified before bytes are returned (CWE-20, CWE-345, CWE-400).
 //   - JSON inputs capped at 64 MiB before parsing (CWE-400).
 //   - Errors are one line without internals or backtraces (CWE-209).
 // Dependencies: nxdb library, serde_json.
 // =============================================================================
 
-use nxdb::{feasibility, guards, placement, storage};
+use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use nxdb::{feasibility, gguf, guards, placement, storage};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -27,7 +34,31 @@ const USAGE: &str = "usage:
   nxdb bound --model <deepseek-v3|twil-8b|file.json> --machine <low-end-laptop|desktop-5900x|gpu-24gb|file.json>
              [--bpp BYTES_PER_PARAM] [--hit 0..1] [--tokens N] [--tokens-per-pass 1..64]
   nxdb guards check <guards.json>
-  nxdb guards eval <guards.json> <guard-input.json>";
+  nxdb guards eval <guards.json> <guard-input.json>
+  nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
+  nxdb ls <part.nxdbp> [--chunks]
+  nxdb verify <part.nxdbp>
+  nxdb cat <part.nxdbp> <segment> [--offset N] [--len N] [--out NEW_FILE]
+  nxdb gguf info <model.gguf> [--tensors]
+  nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
+  nxdb gguf export <part.nxdbp> <new.gguf>";
+
+/// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
+const MAX_CAT_RANGE: u64 = 256 << 20;
+
+/// Parses `--chunk-kb` (power of two, 64..=65536 KiB) into bytes; None means automatic/default.
+fn chunk_flag(args: &[String]) -> Result<Option<u64>, String> {
+    match num::<u64>(args, "--chunk-kb")? {
+        None => Ok(None),
+        Some(k) if k.is_power_of_two() && (64..=65_536).contains(&k) => Ok(Some(k * 1024)),
+        Some(_) => Err("--chunk-kb must be a power of two in 64..=65536".into()),
+    }
+}
+
+/// Maps a kind word to a segment kind (allow-list).
+fn kind_of(k: &str) -> Option<SegmentKind> {
+    serde_json::from_value(serde_json::Value::String(k.to_string())).ok()
+}
 
 /// Reads a JSON file with a size cap. SECURITY: cap before reading (CWE-400).
 fn read_json_file(p: &str) -> Result<String, String> {
@@ -154,6 +185,146 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 _ => Err(usage("guards needs check or eval")),
             }
         }
+        Some("pack") => {
+            let out = args.get(1).ok_or_else(|| usage("pack needs an output path"))?;
+            // Collect every `--seg KIND NAME FILE` triple.
+            let mut segs = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--seg" => {
+                        let t = args
+                            .get(i + 1..i + 4)
+                            .ok_or_else(|| usage("--seg needs KIND NAME FILE"))?;
+                        let kind = kind_of(&t[0]).ok_or_else(|| usage("unknown segment kind"))?;
+                        segs.push((kind, t[1].clone(), t[2].clone()));
+                        i += 4;
+                    }
+                    "--chunk-kb" => i += 2,
+                    _ => return Err(usage("unexpected pack argument")),
+                }
+            }
+            if segs.is_empty() {
+                return Err(usage("pack needs at least one --seg"));
+            }
+            let cb = chunk_flag(args)
+                .map_err(|e| usage(&e))?
+                .unwrap_or(nxdb::partition::DEFAULT_CHUNK);
+            let mut total = 0u64;
+            for (_, _, f) in &segs {
+                total = total.saturating_add(std::fs::metadata(f).map_err(|_| rt(format!("cannot read {f}")))?.len());
+            }
+            let reserve = (65_536 + (total / cb + segs.len() as u64) * 70 + segs.len() as u64 * 1024)
+                .min(nxdb::partition::MAX_MANIFEST_BYTES);
+            let mut w = PartitionWriter::create(Path::new(out), cb, reserve).map_err(|e| rt(e.to_string()))?;
+            for (kind, name, f) in &segs {
+                let mut file = std::fs::File::open(f).map_err(|_| rt(format!("cannot read {f}")))?;
+                let len = file.metadata().map_err(|_| rt(format!("cannot read {f}")))?.len();
+                w.add_segment(name, *kind, Default::default(), &mut file, len)
+                    .map_err(|e| rt(e.to_string()))?;
+            }
+            let m = w.finish().map_err(|e| rt(e.to_string()))?;
+            print(&serde_json::json!({"root": m.root, "segments": m.segments.len(), "chunk_bytes": m.chunk_bytes}))
+                .map_err(rt)
+        }
+        Some("ls") => {
+            let p = args.get(1).ok_or_else(|| usage("ls needs a partition"))?;
+            let r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
+            let m = r.manifest();
+            let with_chunks = args.iter().any(|a| a == "--chunks");
+            let segs: Vec<_> = m
+                .segments
+                .iter()
+                .map(|s| {
+                    let mut v = serde_json::json!({
+                        "name": s.name, "kind": s.kind, "offset": s.offset, "length": s.length,
+                        "chunk_count": s.chunks.len(), "root": s.root, "attrs": s.attrs,
+                    });
+                    if with_chunks {
+                        v["chunks"] = serde_json::json!(s.chunks);
+                    }
+                    v
+                })
+                .collect();
+            print(&serde_json::json!({
+                "format": m.format, "chunk_bytes": m.chunk_bytes, "root": m.root, "attrs": m.attrs,
+                "file_len": r.file_len(), "segments": segs,
+            }))
+            .map_err(rt)
+        }
+        Some("verify") => {
+            let p = args.get(1).ok_or_else(|| usage("verify needs a partition"))?;
+            let mut r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
+            let (n, bytes) = r.verify_all().map_err(|e| rt(e.to_string()))?;
+            print(&serde_json::json!({"ok": true, "root": r.manifest().root, "segments": n, "bytes": bytes}))
+                .map_err(rt)
+        }
+        Some("cat") => {
+            let p = args.get(1).ok_or_else(|| usage("cat needs a partition"))?;
+            let seg = args.get(2).ok_or_else(|| usage("cat needs a segment name"))?;
+            let mut r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
+            let offset = num::<u64>(args, "--offset").map_err(|e| usage(&e))?;
+            let len = num::<u64>(args, "--len").map_err(|e| usage(&e))?;
+            // SECURITY: --out must be a new file (create_new): cat never overwrites (CWE-367).
+            let mut out: Box<dyn std::io::Write> = match flag(args, "--out") {
+                Some(o) => Box::new(
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(o)
+                        .map_err(|_| rt(format!("cannot create {o} (it must not exist)")))?,
+                ),
+                None => Box::new(std::io::stdout().lock()),
+            };
+            match (offset, len) {
+                (None, None) => {
+                    r.copy_segment(seg, &mut out).map_err(|e| rt(e.to_string()))?;
+                }
+                (o, l) => {
+                    let o = o.unwrap_or(0);
+                    let l = l.ok_or_else(|| usage("--offset needs --len"))?;
+                    let b = r.read_range(seg, o, l, MAX_CAT_RANGE).map_err(|e| rt(e.to_string()))?;
+                    out.write_all(&b).map_err(|_| rt("write failed".into()))?;
+                }
+            }
+            out.flush().map_err(|_| rt("write failed".into()))
+        }
+        Some("gguf") => match args.get(1).map(|s| s.as_str()) {
+            Some("info") => {
+                let p = args.get(2).ok_or_else(|| usage("gguf info needs a file"))?;
+                let l = gguf::read_layout(Path::new(p)).map_err(|e| rt(e.to_string()))?;
+                let mut by_type = std::collections::BTreeMap::<u32, (u64, u64)>::new();
+                for t in &l.tensors {
+                    let e = by_type.entry(t.ggml_type).or_default();
+                    e.0 += 1;
+                    e.1 += t.bytes.unwrap_or(0);
+                }
+                let mut v = serde_json::json!({
+                    "version": l.version, "kv_count": l.kv_count, "alignment": l.alignment,
+                    "data_start": l.data_start, "file_len": l.file_len, "architecture": l.architecture,
+                    "tensor_count": l.tensors.len(),
+                    "by_ggml_type": by_type.iter().map(|(t, (n, b))| serde_json::json!({"ggml_type": t, "tensors": n, "bytes": b})).collect::<Vec<_>>(),
+                });
+                if args.iter().any(|a| a == "--tensors") {
+                    v["tensors"] = serde_json::json!(l.tensors);
+                }
+                print(&v).map_err(rt)
+            }
+            Some("import") => {
+                let src = args.get(2).ok_or_else(|| usage("gguf import needs a GGUF file"))?;
+                let dst = args.get(3).ok_or_else(|| usage("gguf import needs an output path"))?;
+                let cb = chunk_flag(args).map_err(|e| usage(&e))?.unwrap_or(0);
+                let rep = gguf::import_gguf(Path::new(src), Path::new(dst), cb).map_err(|e| rt(e.to_string()))?;
+                print(&rep).map_err(rt)
+            }
+            Some("export") => {
+                let src = args.get(2).ok_or_else(|| usage("gguf export needs a partition"))?;
+                let dst = args.get(3).ok_or_else(|| usage("gguf export needs an output path"))?;
+                let rep = gguf::export_gguf(Path::new(src), Path::new(dst)).map_err(|e| rt(e.to_string()))?;
+                print(&rep).map_err(rt)
+            }
+            _ => Err(usage("gguf needs info, import or export")),
+        },
         _ => Err(usage("unknown command")),
     }
 }

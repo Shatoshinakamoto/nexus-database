@@ -1,8 +1,9 @@
 # `nxdb` command
 
-**Purpose:** inspect storage, plan partition placement, compute physics bounds, and check/evaluate guard files for
-the NXDB architecture. **Synopsis:** `nxdb <detect|probe|plan|bound|guards> ...`. **Privileges:** normal user. It
-only reads files; no root needed (O_DIRECT works without root). Build: `cargo build --release` -> `target/release/nxdb`.
+**Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
+read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
+`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|cat|gguf> ...`. **Privileges:** normal user; no root needed
+(O_DIRECT works without root). Only `pack`, `cat --out` and `gguf import/export` write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -22,9 +23,25 @@ only reads files; no root needed (O_DIRECT works without root). Build: `cargo bu
 | | `--tokens-per-pass K` | float | 1 | 1..64 | Tokens served by one read of the weights: concurrent batch size, mean accepted speculative length, or diffusion-LM tokens per step. Divides always-resident weight reads only; compute and MoE expert reads are not divided. Output `best_case_tokens_per_s` is then the aggregate over all K streams |
 | `guards check <guards.json>` | file | path | required | files/guards-json.md | Loads the file over the built-in locked guard, prints ids, lock, state |
 | `guards eval <guards.json> <input.json>` | files | paths | required | GuardInput JSON | Prints one decision per guard that is on |
+| `pack <new.nxdbp>` | output path | path | required | must not exist | Writes a partition from files ([features/partitions.md](../features/partitions.md)) |
+| | `--seg KIND NAME FILE` | 3 words, repeatable | at least one | KIND: `extent postings vectors graph spatial table cache tool meta`; NAME: [format rules](../files/nxdb-partition-format.md) | Adds FILE as segment NAME |
+| | `--chunk-kb N` | int | 1024 | power of two, 64..65,536 | Chunk size in KiB |
+| `ls <part>` | partition | path | required | partition file | Prints format, root, attributes and every segment (name, kind, offset, length, chunk count, root, attributes) |
+| | `--chunks` | switch | off | | Also prints every chunk hash |
+| `verify <part>` | partition | path | required | | Reads and checks every chunk; prints `{ok, root, segments, bytes}`; exit 1 on the first bad chunk |
+| `cat <part> <segment>` | partition, name | path, string | required | | Writes the segment's verified bytes to stdout |
+| | `--offset N` / `--len N` | int | whole segment | range inside the segment; `--len` <= 256 MiB | Only this byte range (`--offset` needs `--len`) |
+| | `--out FILE` | path | stdout | must not exist | Write to a new file instead of stdout |
+| `gguf info <model.gguf>` | file | path | required | GGUF v2/v3 | Prints version, alignment, data start, architecture, tensor count and bytes per ggml type |
+| | `--tensors` | switch | off | | Also lists every tensor (name, dims, type, offset, bytes) |
+| `gguf import <model.gguf> <new.nxdbp>` | files | paths | required | output must not exist | Splits the GGUF into a partition (header + one segment per tensor); prints source SHA-256 and partition root |
+| | `--chunk-kb N` | int | automatic (1 MiB, larger for files over ~200 GB) | power of two, 64..65,536 | Chunk size in KiB |
+| `gguf export <part> <new.gguf>` | files | paths | required | output must not exist | Joins a GGUF split back; keeps the file only if its SHA-256 equals the source's |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
-on HDDs. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input.
+on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
+root does not prove who made a partition (no signatures yet, NXDB-10b). `gguf import` of a large model writes a
+second copy of it: check free space first (`nxdb detect`). No write subcommand overwrites an existing file. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input.
 
 **Environment variables:** none. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
 2 usage error. **Output:** pretty JSON on stdout; one-line `nxdb: ...` errors on stderr.
@@ -43,4 +60,12 @@ nxdb bound --model deepseek-v3 --machine desktop-5900x --hit 0.9 --tokens 32768
 nxdb bound --model twil-8b --machine low-end-laptop --tokens-per-pass 4
 nxdb bound --model twil-8b --machine gpu-24gb --bpp 2.0
 nxdb guards eval examples/guards-sample.json examples/guard-input-sample.json
+# partitions: pack two files, check them, read 64 bytes
+nxdb pack notes.nxdbp --seg table docs/readme README.md --seg extent blob/a data.bin
+nxdb verify notes.nxdbp
+nxdb cat notes.nxdbp blob/a --offset 4096 --len 64 --out first64.bin
+# GGUF through NXDB and back, byte-identical
+nxdb gguf info model.gguf
+nxdb gguf import model.gguf model.nxdbp
+nxdb gguf export model.nxdbp model-copy.gguf
 ```

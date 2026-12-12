@@ -1,5 +1,41 @@
 # Security log
 
+## 2026-12-12 — Partition files and GGUF parser treat their input as untrusted
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-117, CWE-125, CWE-190, CWE-209, CWE-345, CWE-367, CWE-400,
+  CWE-459, CWE-787, CWE-1284
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `partition.rs`, `gguf.rs`, `bin/nxdb.rs` (pack, ls, verify, cat, gguf)
+- **What changed:** partition and GGUF headers are parsed with hard caps (manifest 64 MiB, 65,536 segments; GGUF
+  header 512 MiB, strings 16 MiB, arrays 16 Mi items, depth 2, 65,535 tensors, 4 dims, 2^48 elements), checked
+  arithmetic, allow-listed names/kinds/attribute keys/value types, and layout checks (aligned, in bounds, ordered,
+  non-overlapping; GGUF tensors sized by block type). Every chunk is hashed and checked before its bytes are
+  returned; the Merkle root binds segment names, kinds, lengths, attributes and the chunk size. Writers create a temp
+  file with `create_new`, sync it, and publish with a hard link that fails if the name exists (rename fallback only
+  where hard links are unsupported); `cat --out` uses `create_new`; GGUF export is deleted unless its SHA-256 equals
+  the source. Errors are one line with no file contents.
+- **Accepted risk:** partitions are not signed yet, so a matching root proves consistency, not origin
+  (TODO(security) NXDB-10b).
+- **Why it is secure now:** NIST SI-7, SI-10, SC-5; OWASP ASVS V5.1, V12.3 (file paths).
+- **Verification:** `cargo test` 36/36, `cargo clippy --all-targets` clean; hostile-header, tamper (rename, re-type,
+  attribute edit, flipped data byte), no-overwrite and no-leftover-temp tests; TwIL-8B (5.35 GB) import, verify and
+  export with matching SHA-256. No dependency added (serde, serde_json, sha2 unchanged; OSV check of 2026-12-12
+  applies).
+
+## 2026-12-12 — Second locked guard and expiring guard switches
+- **Type:** hardening
+- **CVE / CWE / advisory:** none
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `guards.rs`, `examples/guard-input-sample.json`
+- **What changed:** built-in locked `mass-casualty-weapons` guard (classifier + router category, fails closed when
+  the score is missing), the recommended option of an open owner decision; temporary switches capped at 1 minute to
+  30 days that return to the guard's default on their own, with the return written to the hash-chained audit log as
+  `system:expiry`; locked guards refuse temporary off too.
+- **Why it is secure now:** deny by default and automatic expiry of temporary changes (NIST AC-3, AC-2(3), CM-3,
+  AU-2/AU-10).
+- **Verification:** `weapons_guard_is_locked_and_fails_closed`, `temporary_switch_expires_back_to_default_and_is_audited`
+  pass; crate 36/36.
+
 ## 2026-12-12 — Second pass: filesystem type and tokens-per-pass inputs are bounded
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-117 (log/output injection), CWE-1284

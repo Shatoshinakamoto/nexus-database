@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: partitions, GGUF split/join, guards)
+
+### Added
+- `nxdb-partition-v1` partition files (NXDB-10): `partition.rs` writer/reader with per-chunk SHA-256, domain-separated
+  Merkle root binding names, kinds, lengths, attributes and chunk size; no-clobber atomic publish; 5 tests.
+- GGUF split/join (TWL-4): `gguf.rs` bounded GGUF v2/v3 header parser, `import_gguf`, `export_gguf` (refuses unless
+  the SHA-256 equals the source), `read_tensor`; 5 tests. TwIL-8B round trip byte-identical.
+- CLI: `nxdb pack`, `ls`, `verify`, `cat`, `gguf info|import|export`.
+- Guards: temporary switches `set_for` / `expire_due` with audited return to default (NXDB-9g); built-in locked
+  `mass-casualty-weapons` guard (recommended option, owner answer pending); 2 tests.
+- Docs: `features/partitions.md`, `files/nxdb-partition-format.md`; command page rows; TwIL results and download
+  facts (repo `webAI-Official/TwIL-8B`, public, not gated).
+
+### Changed
+- `examples/guard-input-sample.json` carries the weapons classifier score.
+- Plan: NXDB-10, NXDB-9g, TWL-4, TWL-4b done; new row NXDB-10b (signed partitions).
+
 ## 2026-12-12 (second pass)
 
 ### Added
