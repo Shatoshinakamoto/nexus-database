@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: decision primitives)
+
+### Added
+- `nxdb decide-eval` and `decision.rs` (NXDB-27): accuracy, ECE, Brier, NLL, label mass, timings, agreement with
+  generation, temperature fitted on one half and reported on the other; 3 tests.
+- Research page `research/nxdb27-decision-primitives.md` with the first measurement (Qwen2.5-0.5B, ARC-Easy and
+  BoolQ, 200 items each); the runtime side is nexus-engine `nexus-runtime decide`.
+
+### Changed
+- Plan: NXDB-27 done; new row NXDB-27b (stored temperatures, calibrated router and guards, escalation).
+
 ## 2026-12-12 (build: partitions, GGUF split/join, guards)
 
 ### Added

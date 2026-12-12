@@ -5,6 +5,7 @@
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
+| [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
 | [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |
 | [research/perspectives/03-storage-for-compute.md](research/perspectives/03-storage-for-compute.md) | What compute can honestly be traded for storage |

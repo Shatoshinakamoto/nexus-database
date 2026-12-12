@@ -20,7 +20,7 @@
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{feasibility, gguf, guards, placement, storage};
+use nxdb::{decision, feasibility, gguf, guards, placement, storage};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -41,7 +41,8 @@ const USAGE: &str = "usage:
   nxdb cat <part.nxdbp> <segment> [--offset N] [--len N] [--out NEW_FILE]
   nxdb gguf info <model.gguf> [--tensors]
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
-  nxdb gguf export <part.nxdbp> <new.gguf>";
+  nxdb gguf export <part.nxdbp> <new.gguf>
+  nxdb decide-eval <decide-output.jsonl>";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
 const MAX_CAT_RANGE: u64 = 256 << 20;
@@ -325,6 +326,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             _ => Err(usage("gguf needs info, import or export")),
         },
+        Some("decide-eval") => {
+            let p = args.get(1).ok_or_else(|| usage("decide-eval needs a JSONL file"))?;
+            let (records, bad_lines) = decision::parse_jsonl(&read_json_file(p).map_err(rt)?);
+            let rep = decision::evaluate(&records);
+            print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
+        }
         _ => Err(usage("unknown command")),
     }
 }

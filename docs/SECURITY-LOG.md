@@ -1,5 +1,17 @@
 # Security log
 
+## 2026-12-12 — Decision report reads runtime output as untrusted
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-400, CWE-682
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `decision.rs`, `bin/nxdb.rs` (`decide-eval`)
+- **What changed:** the JSONL file is size-capped (64 MiB) before reading, records capped at 1,000,000 and options at
+  255; a record with a non-finite or out-of-range number, probabilities that do not sum to 1, or an answer/choice
+  index out of range is counted as invalid and never used; logs are clamped at 1e-12 before `ln`.
+- **Why it is secure now:** input validation and fail-safe numerics (NIST SI-10; OWASP ASVS V5.1).
+- **Verification:** 3 unit tests (perfect/over-confident calibration, temperature fit, invalid records); crate
+  39/39; `cargo clippy --all-targets` clean.
+
 ## 2026-12-12 — Partition files and GGUF parser treat their input as untrusted
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-117, CWE-125, CWE-190, CWE-209, CWE-345, CWE-367, CWE-400,

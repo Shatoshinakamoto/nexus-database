@@ -325,7 +325,8 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-24 | Learned index for partition lookup | study | Faster than B-tree / FTS5 lookup at equal recall |
 | NXDB-25 | Write-wear budget per drive (10 % of the TBW-derived daily budget by default) | not started | Unit + PC drive check |
 | NXDB-26 | Bounded write probe (sequential + fsync latency) | not started | Unit + cloud + PC |
-| NXDB-27 | Decision primitives (`choice`, `score`, `yes_no`) from one prefill, calibrated | not started | Expected calibration error + latency vs generation |
+| NXDB-27 | Decision primitives (`choice`, `score`, `yes_no`) from one prefill, calibrated | **done 2026-12-12**: nexus-engine `nexus-runtime decide` + `nxdb decide-eval`; Qwen2.5-0.5B: same accuracy as generating (ARC-Easy 63.5 %, BoolQ 71 %), 1.06-1.34x faster, held-out ECE halved by one fitted temperature ([research page](../research/nxdb27-decision-primitives.md)) | Expected calibration error + latency vs generation |
+| NXDB-27b | Store a fitted temperature per model and decision kind; router and guards read calibrated probabilities; escalate below a confidence threshold (with NXDB-7) | not started | Router recall at equal reads; guard F1 |
 | NXDB-28 | State snapshots for SSM / hybrid models, keyed by (model, document) hashes | not started | Bytes and resume time vs KV pages and re-reading |
 | NXDB-29 | Tokens per weight pass in `nxdb bound` | done 2026-12-12 | 3 unit tests |
 | NXDB-30 | Consolidation loop: episodic partition merged after confirmation, within the wear budget | not started | Interference test |

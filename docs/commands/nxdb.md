@@ -2,7 +2,7 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|cat|gguf> ...`. **Privileges:** normal user; no root needed
+`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|cat|gguf|decide-eval> ...`. **Privileges:** normal user; no root needed
 (O_DIRECT works without root). Only `pack`, `cat --out` and `gguf import/export` write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
@@ -37,6 +37,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `gguf import <model.gguf> <new.nxdbp>` | files | paths | required | output must not exist | Splits the GGUF into a partition (header + one segment per tensor); prints source SHA-256 and partition root |
 | | `--chunk-kb N` | int | automatic (1 MiB, larger for files over ~200 GB) | power of two, 64..65,536 | Chunk size in KiB |
 | `gguf export <part> <new.gguf>` | files | paths | required | output must not exist | Joins a GGUF split back; keeps the file only if its SHA-256 equals the source's |
+| `decide-eval <out.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | Prints accuracy, ECE (10 bins), Brier, NLL, mean label mass, decision and generation timings, agreement, and a temperature fitted on the first half with the second half before/after ([research page](../research/nxdb27-decision-primitives.md)) |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
@@ -68,4 +69,7 @@ nxdb cat notes.nxdbp blob/a --offset 4096 --len 64 --out first64.bin
 nxdb gguf info model.gguf
 nxdb gguf import model.gguf model.nxdbp
 nxdb gguf export model.nxdbp model-copy.gguf
+# score decision primitives measured by the runtime
+nexus-runtime decide model.gguf --items arc-easy.jsonl --compare-generate 8 > out.jsonl
+nxdb decide-eval out.jsonl
 ```
