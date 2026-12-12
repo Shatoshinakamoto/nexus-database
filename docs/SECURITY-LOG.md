@@ -1,5 +1,32 @@
 # Security log
 
+## 2026-12-12 — Store edits: concurrent writers, crash consistency, forget (NXDB-35)
+- **Type:** hardening (new write path)
+- **CVE / CWE / advisory:** none; CWE-362 / CWE-367 / CWE-667 (one writer, stale-handle refusal, OS lock released
+  on death), CWE-662 / CWE-345 (commit order, roll-forward only to the committed root), CWE-20 / CWE-191 /
+  CWE-129 (edits JSON schema, no negative counts, id index bounds), CWE-400 (caps), CWE-22 (allow-listed file
+  names), CWE-212 (forgotten text leaves the live file and the cache)
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `store_edit.rs` (new), `store.rs`, `router.rs`, `cache.rs`, `sliced.rs`,
+  `bin/nxdb.rs` (`store teach/forget/compact/index-ids/edit-bench`), workspace `Cargo.toml` (rust-version 1.89)
+- **What changed:** an edit takes the store's advisory lock and refuses when the router root or edits generation
+  changed since the handle opened the store; it writes the new partition as `.next` (synced), then commits by
+  renaming a synced `edits.nxdbp.next`, then renames the partition and syncs the folder. On open, every edited
+  partition must have the committed root; an interrupted rename is finished only when the `.next` file has that
+  exact root, otherwise the store refuses to open. The edits and id files are chunk-verified partition files; the
+  edits JSON refuses unknown keys, checks roots, names and topic levels, and applying it can never take a count
+  below zero; the id index must be sorted, unique, bound to the router root and name existing partitions. Text
+  1 B..64 KiB, edits file 256 MiB, id index 1 GiB.
+- **Accepted risk:** forget replaces the live file at once, but SSDs and copy-on-write file systems may keep old
+  blocks until reused (use an encrypted volume where that matters). Deleting `edits.nxdbp` by hand while edits
+  are in force is not detected unless a sliced sketch exists (documented in files/nxdb-store-edits.md). The
+  folder sync after a rename is Unix-only in std; Windows crash behaviour is a PC check.
+- **Why it is secure now:** writes are serialised and atomic at the edit level (NIST SI-7 integrity, SC-24 fail
+  in known state); hostile store files are refused rather than applied (SI-10).
+- **Verification:** `cargo test -p nxdb` 92 + 2 pass (incl. crash-after-commit roll-forward, damaged edits file
+  refused, second writer refused, stale handle refused), `cargo clippy -p nxdb --all-targets -- -D warnings`
+  clean; bench and catdb comparison in docs/research/nxdb34-vs-catdb.md.
+
 ## 2026-12-12 — Safeguard detectors read untrusted cards and datasets (NXDB-9f)
 - **Type:** hardening (new read-only feature)
 - **CVE / CWE / advisory:** none; CWE-400, CWE-367 (capped reads from the open handle), CWE-1333 (no regex),

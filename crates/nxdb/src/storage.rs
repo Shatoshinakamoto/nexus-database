@@ -388,7 +388,7 @@ mod linux {
             let mnt = mnt.replace("\\040", " ");
             if canon.starts_with(&mnt) {
                 let len = mnt.len();
-                if best.as_ref().map_or(true, |(l, _)| len > *l) {
+                if best.as_ref().is_none_or(|(l, _)| len > *l) {
                     best = Some((len, fstype.to_string()));
                 }
             }

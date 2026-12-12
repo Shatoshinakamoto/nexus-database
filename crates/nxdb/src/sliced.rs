@@ -274,6 +274,11 @@ pub fn build(store_dir: &Path, max_groups: usize) -> Result<SliceReport, String>
         return Err(format!("max groups must be in 1..={MAX_GROUPS}"));
     }
     store::check_store(store_dir)?;
+    // NXDB-35: with edits in force the slice would describe edited partitions that open() treats as overrides;
+    // fold them first so the sliced file and the router describe the same state.
+    if store::edits_in_force(store_dir)? {
+        return Err("the store has edits in force: run `nxdb store compact` first".into());
+    }
     let names = store::list_parts(store_dir)?;
     if names.is_empty() {
         return Err("store has no partitions".into());
@@ -694,7 +699,7 @@ mod tests {
         // A tiny filter merges into the next size for free (both fit one word per row); merging into a group whose
         // row word is full costs bytes, so it is left alone while the group count is within the limit.
         let mut sizes = vec![(64, 3), (128, 3), (128, 3)];
-        sizes.extend(std::iter::repeat((1 << 16, 3)).take(64));
+        sizes.extend(std::iter::repeat_n((1 << 16, 3), 64));
         let g = plan_groups(&sizes, 4);
         assert_eq!(g.len(), 2);
         assert_eq!(g[0].1, 128);

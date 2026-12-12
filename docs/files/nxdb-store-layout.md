@@ -8,9 +8,12 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 
 | Path | What |
 |---|---|
-| `router.nxdbp` | partition with one segment `router/topics` (kind `meta`); attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions` |
-| `parts/p000000.nxdbp` ... | one partition per shard (numbered in shard-name order); attributes `shard` (e.g. `Place/Stream/River/s000`) and `leaf` (its topic) |
+| `router.nxdbp` | partition with one segment `router/topics` (kind `meta`); attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions`, and after a compaction `edits_generation` (the last edit folded in) |
+| `parts/p000000.nxdbp` ... | one partition per shard (numbered in shard-name order); attributes `shard` (e.g. `Place/Stream/River/s000`, or `<topic>/nNNNNNN` for a partition `store teach` created) and `leaf` (its topic) |
 | `sketch-sliced.nxdbp` (optional) | the sliced sketch written by `nxdb store slice` (NXDB-5c): every partition's sketch as rows, bound to this store state ([format](nxdb-sliced-sketch.md)) |
+| `ids.nxdbp` | document id index (id -> partition), bound to the router root; written by `store build` (since NXDB-35), `store index-ids`, `store compact` ([format](nxdb-store-edits.md)) |
+| `edits.nxdbp` (while edits are in force) | net teach / forget changes since the router was written; the commit point of each edit ([format](nxdb-store-edits.md)) |
+| `edit.lock` | advisory lock file, one editor at a time ([format](nxdb-store-edits.md)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are opened; anything else is ignored. Every file is
 an ordinary partition ([nxdb-partition-format.md](nxdb-partition-format.md)): chunk SHA-256s and a Merkle root, so
@@ -36,6 +39,12 @@ Little-endian: magic `NXDBTOP1`; word count (u32, at most 16 Mi); leaf count (u3
 length + UTF-8 bytes (at most 64 KiB); then per leaf: name (u16 length + bytes, allow-listed characters), document
 count (u64), pair count (u32), pairs of (word id u32, count u32) with strictly increasing word ids. No trailing bytes.
 
+## Edits (NXDB-35)
+
+`store teach` and `store forget` replace one partition file copy-on-write and record the net change in
+`edits.nxdbp`; `open` applies it to the topic counts and checks every edited partition's root
+([features/store-edits.md](../features/store-edits.md)). `store compact` folds the edits into `router.nxdbp`.
+
 ## Changing the format
 
 A new layout gets a new `store_format` value and a new magic; readers refuse values they do not know. Do not edit
@@ -44,6 +53,7 @@ files by hand: any byte change breaks the chunk hash and the store refuses to op
 ## Risks of misuse
 
 * Copying partitions between stores mixes topic counts from one store with sketches from another: rebuild instead.
+  With edits in force, a replaced partition makes the store refuse to open.
 * The store trusts whoever wrote the files. For stores from other people, check signatures (`nxdb verify --sig`)
   on `router.nxdbp` and every partition before opening.
 * Document text is stored as given: do not build stores from data you may not redistribute when you plan to share

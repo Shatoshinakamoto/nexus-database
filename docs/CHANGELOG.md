@@ -2,6 +2,28 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-35: teach and forget one document; NXDB-34 head-to-head with catdb)
+
+### Added
+- `store_edit.rs` (`store::edit`): `Store::teach` (one document into a topic's smallest partition under 512 KiB
+  or a new partition, copy-on-write), `Store::forget` (by id), `compact` (fold edits into the router and the id
+  index, rebuild the sliced sketch), `index_ids` (id index for stores built before NXDB-35), `edit_bench`.
+  Commit point `edits.nxdbp` (`nxdb-edits-v1`), id index `ids.nxdbp` (`nxdb-ids-v1`), edit lock `edit.lock`,
+  roll-forward of an interrupted edit on open. 5 tests.
+- `router.rs`: exact integer topic-count updates (`apply_doc`), `add_leaf`, `push_partition`, `to_counts`,
+  `leaf_index`; `live_words` (words with a non-zero count) replaces the vocabulary size in smoothing so scores
+  after edits equal those of a rebuilt store. `sketch_pass` uses an edited partition's own sketch over its stale
+  sliced rows.
+- `cache.rs`: `PartitionCache::invalidate`.
+- CLI: `nxdb store teach`, `forget`, `compact`, `index-ids`, `edit-bench`; `store build` writes `ids.nxdbp`.
+- `scripts/bench/nxdb34_score.py`: scores NXDB and catdb answers to the same questions.
+- Plan rows NXDB-34 and NXDB-35; docs features/store-edits.md, files/nxdb-store-edits.md.
+
+### Changed
+- Workspace `rust-version` 1.80 -> 1.89 (`std::fs::File::try_lock`); clippy's MSRV-aware fixes in `decision.rs`,
+  `gguf.rs`, `storage.rs` (`is_none_or`).
+- `store slice` refuses a store with edits in force (run `store compact`).
+
 ## 2026-12-12 (NXDB-9f: card and data safeguard detectors)
 
 ### Added

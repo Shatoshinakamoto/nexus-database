@@ -3,7 +3,7 @@
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
 `nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
-(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
+(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path, except the store editors (`store teach`, `forget`, `compact`, `index-ids`, `edit-bench`, NXDB-35), which replace store files copy-on-write under an edit lock; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -126,6 +126,20 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--wear-ledger FILE`, `--enforce-wear` | | | | As for `store build` (planned charge a quarter of the store folder, settled to the real file size) |
 | `store slice-check <dir> <queries.jsonl>` | folder, file | paths | required | `{query, ...}` lines, <= 64 MiB / 100,000 lines | Read-only: runs every query's sketch pass with the per-partition sketches in RAM, the sliced sketch in RAM and from disk; prints identical / differing counts (first 20 ids), mean candidates, mean / p50 / p95 microseconds per mode, disk rows per query, read errors. Needs the per-partition sketches to fit 1 TiB |
 | | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
+| `store teach <dir>` | folder | path | required | an `nxdb-store-v1` folder with `ids.nxdbp` | NXDB-35: adds one document (written copy-on-write into the topic's smallest partition under 512 KiB, or a new partition); prints `{op, id, leaf, shard, partition, new_partition, root, generation, partition_doc_bytes, ms}` ([feature](../features/store-edits.md)) |
+| | `--leaf L1/L2/L3` | string | required | three `/`-separated levels of letters, digits, `_` | Topic; created if new |
+| | `--file FILE` | path or `-` | required | UTF-8, 1 byte..64 KiB, no NUL, at least one word | Document text (`-` = stdin; at most 64 KiB + 1 byte is read) |
+| | `--id N` | u64 | next free id | not already in the store, < 2^64 - 1 | Document id |
+| | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` (how the store is opened) |
+| | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned charge 2 MiB + twice the edits file, settled to the rewritten partition + edits file |
+| `store forget <dir> <id>` | folder, u64 | path, int | required | an existing document id | NXDB-35: removes the document from its partition file (replaced at once) and its words from the topic counts; prints the same report as `teach` (`op` = `forget`). Same `--sketch-ram-mb`, `--sliced`, `--wear-ledger` flags |
+| `store compact <dir>` | folder | path | required | | NXDB-35: folds the edits into `router.nxdbp` (attribute `edits_generation`) and `ids.nxdbp`, removes `edits.nxdbp`, rebuilds the sliced sketch if the store had one; prints `{compacted, generation, topics, documents, router_root, resliced, seconds}` (`compacted` false = nothing to fold) |
+| | `--no-slice` | switch | off | | Do not rebuild the sliced sketch (delete it, or run `store slice` later) |
+| | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned 1.5 x (router + id index + sliced file), settled to their new sizes |
+| `store index-ids <dir>` | folder | path | required | no edits in force | NXDB-35: writes `ids.nxdbp` for a store built before NXDB-35 (reads every partition, verified); prints `{documents, partitions, bytes, seconds}` |
+| `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
+| | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
+| | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
 | `mcp` | | | | | MCP server over stdio for agents, read-only tools only ([feature](../features/mcp-server.md)); runs until stdin closes |
 | | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
 | | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
@@ -215,5 +229,11 @@ nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --cache-mb 512
 # sliced sketch (NXDB-5c): build once, check parity, then lookups keep the sketch path even with no sketch RAM
 nxdb store slice ~/stores/dbpedia
 nxdb store slice-check ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
+# NXDB-35: teach and forget one document, fold edits, benchmark on a copy
+nxdb store index-ids ~/stores/dbpedia   # once, for stores built before NXDB-35
+echo "Tomichi Creek joins the Gunnison River." | nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file - --id 900000001
+nxdb store forget ~/stores/dbpedia 900000001
+nxdb store compact ~/stores/dbpedia
+cp -r ~/stores/dbpedia /tmp/copy && nxdb store edit-bench /tmp/copy ~/rb-data/s200/corpus.jsonl --n 200
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sketch-ram-mb 0
 ```

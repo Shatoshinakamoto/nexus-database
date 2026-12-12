@@ -276,7 +276,7 @@ pub fn read_layout(path: &Path) -> Result<GgufLayout> {
         }
         let bytes = match ggml_block(ggml_type) {
             Some((be, bb)) => {
-                if elements % be != 0 {
+                if !elements.is_multiple_of(be) {
                     return Err(invalid("gguf: element count not a multiple of the block size"));
                 }
                 Some(
@@ -314,7 +314,7 @@ pub fn read_layout(path: &Path) -> Result<GgufLayout> {
             return Err(invalid("gguf: tensor offsets repeat or run past the file"));
         }
         if let Some(b) = tensors[i].bytes {
-            if start.checked_add(b).map_or(true, |end| end > next) {
+            if start.checked_add(b).is_none_or(|end| end > next) {
                 return Err(invalid("gguf: tensor overlaps the next one or the end of the file"));
             }
         }

@@ -57,7 +57,7 @@ pub fn tokens(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"_/".contains(&c))
 }
 
@@ -238,6 +238,12 @@ pub struct Index {
     pub by_leaf: Vec<Vec<usize>>,
     /// Sliced sketch used when the per-partition sketches are not in RAM (NXDB-5c).
     sliced: Option<crate::sliced::SlicedSketch>,
+    /// Documents per leaf (NXDB-35: kept so teach / forget can update the priors exactly).
+    leaf_docs: Vec<u64>,
+    /// Occurrences of each word id over all leaves; a word at 0 (all its documents forgotten) is treated as unknown.
+    word_total: Vec<u64>,
+    /// Words with a non-zero total: the vocabulary size used for smoothing (equals `vocab.len()` for a built store).
+    live_words: usize,
 }
 
 /// One corpus line (`{id, l1, l2, l3, shard, text}`; `id` optional).
@@ -549,6 +555,15 @@ impl Index {
         if leaf_docs.len() != leaves.len() || leaf_counts.len() != leaves.len() {
             return Err("topic counts are inconsistent".into());
         }
+        let mut word_total = vec![0u64; vocab_list.len()];
+        for lc in &leaf_counts {
+            for (t, c) in lc {
+                if let Some(w) = word_total.get_mut(*t as usize) {
+                    *w += *c as u64;
+                }
+            }
+        }
+        let live_words = word_total.iter().filter(|c| **c > 0).count();
         let vocab: HashMap<String, u32> = vocab_list.into_iter().enumerate().map(|(i, w)| (w, i as u32)).collect();
         let total_docs: u64 = leaf_docs.iter().sum::<u64>().max(1);
         let nb_of = |members: &[usize]| -> Nb {
@@ -628,15 +643,224 @@ impl Index {
             partitions,
             by_leaf,
             sliced: None,
+            leaf_docs,
+            word_total,
+            live_words,
         })
     }
 
+    /// Query words known to the router. A word whose documents were all forgotten (total 0) counts as unknown, so
+    /// teach + forget leaves every score exactly as before (NXDB-35).
     fn query_ids(&self, q: &str) -> Vec<u32> {
         tokens(q)
             .iter()
             .take(MAX_QUERY_TOKENS)
             .filter_map(|t| self.vocab.get(t).copied())
+            .filter(|id| self.word_total.get(*id as usize).is_some_and(|c| *c > 0))
             .collect()
+    }
+
+    /// Index of a leaf topic by name.
+    pub fn leaf_index(&self, name: &str) -> Option<usize> {
+        self.leaves.iter().position(|l| l == name)
+    }
+
+    /// NXDB-35: adds (`sign` = 1) or removes (`sign` = -1) one document's words to / from leaf `leaf` in every
+    /// topic model (flat, level 1, level 2, level 3) and recomputes the priors, giving exactly the state
+    /// `from_counts` would build from the edited counts. Removing more than is there is refused before anything
+    /// changes (the caller's counts and the store disagree: CWE-682).
+    pub fn apply_doc(&mut self, leaf: usize, toks: &[String], sign: i64) -> Result<(), String> {
+        if leaf >= self.leaves.len() || !(sign == 1 || sign == -1) {
+            return Err("unknown topic".into());
+        }
+        let mut doc: BTreeMap<&str, u32> = BTreeMap::new();
+        for t in toks {
+            let e = doc.entry(t.as_str()).or_insert(0);
+            *e = e.saturating_add(1);
+        }
+        let n: u64 = doc.values().map(|c| *c as u64).sum();
+        let (a, b) = {
+            let mut it = self.leaves[leaf].splitn(3, '/');
+            let a = it.next().unwrap_or("").to_string();
+            let b = format!("{a}/{}", it.next().unwrap_or(""));
+            (a, b)
+        };
+        let i1 = self
+            .l1_names
+            .iter()
+            .position(|x| *x == a)
+            .ok_or("topic tree is inconsistent")?;
+        let i2 = self.l2[i1]
+            .0
+            .iter()
+            .position(|x| *x == b)
+            .ok_or("topic tree is inconsistent")?;
+        let i3 = self
+            .l3
+            .get(&b)
+            .and_then(|(ls, _)| ls.iter().position(|l| *l == leaf))
+            .ok_or("topic tree is inconsistent")?;
+        if sign < 0 {
+            // Check first, change after: a forget never leaves the models half-updated.
+            if self.leaf_docs[leaf] == 0 {
+                return Err("topic has no documents to remove".into());
+            }
+            for (w, c) in &doc {
+                let have = self
+                    .vocab
+                    .get(*w)
+                    .and_then(|id| self.flat.counts[leaf].get(id))
+                    .copied()
+                    .unwrap_or(0);
+                if have < *c {
+                    return Err("document words are not in this topic's counts".into());
+                }
+            }
+        }
+        for (w, c) in &doc {
+            let id = match self.vocab.get(*w) {
+                Some(id) => *id,
+                None => {
+                    let id = self.word_total.len() as u32;
+                    self.vocab.insert(w.to_string(), id);
+                    self.word_total.push(0);
+                    id
+                }
+            };
+            let before = self.word_total[id as usize];
+            let after = if sign > 0 {
+                before + *c as u64
+            } else {
+                before - *c as u64
+            };
+            self.word_total[id as usize] = after;
+            if before == 0 && after > 0 {
+                self.live_words += 1;
+            } else if before > 0 && after == 0 {
+                self.live_words -= 1;
+            }
+            let models: [(&mut Nb, usize); 4] = [
+                (&mut self.flat, leaf),
+                (&mut self.l1, i1),
+                (&mut self.l2[i1].1, i2),
+                (&mut self.l3.get_mut(&b).ok_or("topic tree is inconsistent")?.1, i3),
+            ];
+            for (m, class) in models {
+                let e = m.counts[class].entry(id).or_insert(0);
+                if sign > 0 {
+                    *e = e.saturating_add(*c);
+                } else {
+                    *e -= *c;
+                    if *e == 0 {
+                        m.counts[class].remove(&id);
+                    }
+                }
+            }
+        }
+        for (m, class) in [
+            (&mut self.flat, leaf),
+            (&mut self.l1, i1),
+            (&mut self.l2[i1].1, i2),
+            (&mut self.l3.get_mut(&b).ok_or("topic tree is inconsistent")?.1, i3),
+        ] {
+            // Totals are sums of integer counts, exact in f64 below 2^53, so the order of edits does not matter.
+            if sign > 0 {
+                m.totals[class] += n as f64;
+            } else {
+                m.totals[class] -= n as f64;
+            }
+        }
+        if sign > 0 {
+            self.leaf_docs[leaf] += 1;
+        } else {
+            self.leaf_docs[leaf] -= 1;
+        }
+        self.recompute_priors();
+        Ok(())
+    }
+
+    /// Priors from `leaf_docs`, with the same formula as `from_counts` (every model divides by all documents).
+    fn recompute_priors(&mut self) {
+        let total = self.leaf_docs.iter().sum::<u64>().max(1) as f64;
+        let ln = |d: u64| (d.max(1) as f64 / total).ln();
+        let docs = &self.leaf_docs;
+        let sum = |ls: &[usize]| ls.iter().map(|l| docs[*l]).sum::<u64>();
+        self.flat.log_prior = docs.iter().map(|d| ln(*d)).collect();
+        for (i, (names, m)) in self.l2.iter_mut().enumerate() {
+            let mut group = 0u64;
+            for (j, n2) in names.iter().enumerate() {
+                let (ls, m3) = self.l3.get_mut(n2).expect("tree built from the same names");
+                let s = sum(ls);
+                group += s;
+                m.log_prior[j] = ln(s);
+                m3.log_prior = ls.iter().map(|l| ln(docs[*l])).collect();
+            }
+            self.l1.log_prior[i] = ln(group);
+        }
+    }
+
+    /// NXDB-35: the topic counts this index was built from, with every edit applied (words at 0 dropped and ids
+    /// renumbered), for writing a compacted router or adding a new topic.
+    pub fn to_counts(&self) -> TopicCounts {
+        let mut words: Vec<(&String, u32)> = self
+            .vocab
+            .iter()
+            .filter(|(_, id)| self.word_total[**id as usize] > 0)
+            .map(|(w, id)| (w, *id))
+            .collect();
+        words.sort_by_key(|(_, id)| *id);
+        let remap: HashMap<u32, u32> = words
+            .iter()
+            .enumerate()
+            .map(|(new, (_, old))| (*old, new as u32))
+            .collect();
+        let leaf_counts = self
+            .flat
+            .counts
+            .iter()
+            .map(|m| {
+                let mut v: Vec<(u32, u32)> = m
+                    .iter()
+                    .filter_map(|(id, c)| remap.get(id).map(|n| (*n, *c)))
+                    .filter(|(_, c)| *c > 0)
+                    .collect();
+                v.sort_unstable();
+                v
+            })
+            .collect();
+        TopicCounts {
+            vocab: words.into_iter().map(|(w, _)| w.clone()).collect(),
+            leaves: self.leaves.clone(),
+            leaf_docs: self.leaf_docs.clone(),
+            leaf_counts,
+        }
+    }
+
+    /// NXDB-35: adds an empty leaf topic (rebuilds the models; partitions and the sliced sketch are kept).
+    pub fn add_leaf(&mut self, name: &str) -> Result<usize, String> {
+        if let Some(i) = self.leaf_index(name) {
+            return Ok(i);
+        }
+        let mut tc = self.to_counts();
+        tc.leaves.push(name.to_string());
+        tc.leaf_docs.push(0);
+        tc.leaf_counts.push(Vec::new());
+        let parts = std::mem::take(&mut self.partitions);
+        let sliced = self.sliced.take();
+        *self = Index::from_counts(tc, parts)?;
+        self.sliced = sliced;
+        Ok(self.leaves.len() - 1)
+    }
+
+    /// NXDB-35: appends a partition (a new shard made by teach); returns its index.
+    pub fn push_partition(&mut self, p: PartitionInfo) -> Result<usize, String> {
+        if p.leaf >= self.leaves.len() {
+            return Err("partition names an unknown topic".into());
+        }
+        let i = self.partitions.len();
+        self.by_leaf[p.leaf].push(i);
+        self.partitions.push(p);
+        Ok(i)
     }
 
     /// Flat leaf posterior.
@@ -646,14 +870,14 @@ impl Index {
 
     /// Flat leaf log scores (unnormalised naive-Bayes log joint), for temperature scaling (NXDB-27b).
     pub fn leaf_log_scores(&self, q: &str) -> Vec<f64> {
-        self.flat.log_scores(&self.query_ids(q), self.vocab.len() as f64)
+        self.flat.log_scores(&self.query_ids(q), self.live_words as f64)
     }
 
     /// Beam over the tree: returns (leaf, path probability) for every leaf whose path probability stays within
     /// `ratio` of the best path at every level.
     pub fn beam(&self, q: &str, ratio: f64) -> Vec<(usize, f64)> {
         let ids = self.query_ids(q);
-        let v = self.vocab.len() as f64;
+        let v = self.live_words as f64;
         let p1 = posterior(&self.l1.log_scores(&ids, v));
         let best1 = p1.iter().copied().fold(0.0, f64::max);
         let mut paths2 = Vec::new();
@@ -695,7 +919,20 @@ impl Index {
             }
         };
         // NXDB-5c: no per-partition sketches in RAM but a sliced sketch: read only the rows the word pairs hash to.
+        // NXDB-35: partitions changed by teach / forget since the slice was built carry their own sketch, which
+        // overrides their (stale) sliced rows; new partitions are not in the sliced file at all.
         if let (Some(s), false) = (&self.sliced, self.partitions.iter().all(|p| p.sketch.is_some())) {
+            if self.partitions.iter().any(|p| p.sketch.is_some()) {
+                let pass = s.pass(&grams);
+                return cand
+                    .iter()
+                    .copied()
+                    .filter(|&p| match &self.partitions[p].sketch {
+                        Some(b) => grams.iter().all(|g| b.contains(g)),
+                        None => pass.as_ref().is_none_or(|v| v.binary_search(&p).is_ok()),
+                    })
+                    .collect();
+            }
             return match s.pass(&grams) {
                 Some(pass) => match among {
                     None => pass,

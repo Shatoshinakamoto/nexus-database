@@ -102,13 +102,13 @@ pub fn is_valid(r: &Record) -> bool {
         && d.probs.iter().all(|p| finite_prob(*p))
         && (d.probs.iter().sum::<f64>() - 1.0).abs() < 1e-6
         && d.logprobs.iter().all(|l| l.is_finite() && *l <= 1e-9)
-        && d.label_mass.map_or(true, finite_prob)
+        && d.label_mass.is_none_or(finite_prob)
         && d.total_ms.is_finite()
         && d.total_ms >= 0.0
-        && r.answer.map_or(true, |a| a < k)
-        && r.generate.as_ref().map_or(true, |g| {
-            g.total_ms.is_finite() && g.total_ms >= 0.0 && g.choice.map_or(true, |c| c < k)
-        })
+        && r.answer.is_none_or(|a| a < k)
+        && r.generate
+            .as_ref()
+            .is_none_or(|g| g.total_ms.is_finite() && g.total_ms >= 0.0 && g.choice.is_none_or(|c| c < k))
 }
 
 /// Softmax of `logprobs / t`.

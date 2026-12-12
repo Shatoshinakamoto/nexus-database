@@ -78,7 +78,12 @@ const USAGE: &str = "usage:
   nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
   nxdb store slice <store-dir> [--max-groups 1..64]
   nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
-  --sliced MODE: auto (default: sliced sketch only when sketches pass the RAM cap) | off | ram | disk
+  nxdb store teach <store-dir> --leaf L1/L2/L3 --file TEXT-FILE|- [--id N] [--wear-ledger FILE]
+  nxdb store forget <store-dir> <id> [--wear-ledger FILE]
+  nxdb store compact <store-dir> [--no-slice] [--wear-ledger FILE]
+  nxdb store index-ids <store-dir>
+  nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
+  --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
@@ -241,6 +246,27 @@ fn wear_end(c: Option<WearCharge>, actual: u64) {
 }
 
 /// Size of a file, 0 when unreadable.
+/// Reads a text file (or stdin for `-`) of at most `cap` bytes as UTF-8 (NXDB-35 teach).
+///
+/// Security: at most cap + 1 bytes are read from the open handle (CWE-400); invalid UTF-8 is refused, not repaired,
+/// so what is stored is what was given (CWE-20); errors do not echo contents (CWE-209).
+fn read_text_capped(src: &str, cap: usize) -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let r: Box<dyn Read> = if src == "-" {
+        Box::new(std::io::stdin())
+    } else {
+        Box::new(std::fs::File::open(src).map_err(|_| "cannot read the text file".to_string())?)
+    };
+    r.take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read the text".to_string())?;
+    if bytes.len() > cap {
+        return Err(format!("text is larger than {} KiB", cap >> 10));
+    }
+    String::from_utf8(bytes).map_err(|_| "text is not UTF-8".to_string())
+}
+
 fn file_len(p: &Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
@@ -1140,8 +1166,75 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let lq = bounded("--limit-queries", 100_000, 1, 100_000)? as usize;
                     print(&sliced::check(Path::new(d), Path::new(qf), lq).map_err(rt)?).map_err(rt)
                 }
+                Some("teach") => {
+                    // NXDB-35: teach one document (text from a file or stdin, <= 64 KiB).
+                    let d = Path::new(args.get(2).ok_or_else(|| usage("store teach needs a store folder"))?);
+                    let leaf = flag(args, "--leaf").ok_or_else(|| usage("store teach needs --leaf L1/L2/L3"))?;
+                    let src = flag(args, "--file").ok_or_else(|| usage("store teach needs --file FILE (or -)"))?;
+                    let id = num::<u64>(args, "--id").map_err(|e| usage(&e))?;
+                    let text = read_text_capped(src, store::MAX_TEACH_BYTES).map_err(rt)?;
+                    let mut st = store::Store::open_with(d, ram, sliced_flag(args)?).map_err(rt)?;
+                    // Planned: one partition rewrite (<= 1 MiB after the append cap) plus the edits file.
+                    let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
+                    let charge = wear_begin(args, d, planned)?;
+                    let r = st.teach(leaf, &text, id).map_err(rt)?;
+                    wear_end(
+                        charge,
+                        file_len(&d.join("parts").join(&r.partition)) + file_len(&d.join("edits.nxdbp")),
+                    );
+                    print(&r).map_err(rt)
+                }
+                Some("forget") => {
+                    let d = Path::new(args.get(2).ok_or_else(|| usage("store forget needs a store folder"))?);
+                    let id: u64 = args
+                        .get(3)
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(|| usage("store forget needs a document id"))?;
+                    let mut st = store::Store::open_with(d, ram, sliced_flag(args)?).map_err(rt)?;
+                    let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
+                    let charge = wear_begin(args, d, planned)?;
+                    let r = st.forget(id).map_err(rt)?;
+                    wear_end(
+                        charge,
+                        file_len(&d.join("parts").join(&r.partition)) + file_len(&d.join("edits.nxdbp")),
+                    );
+                    print(&r).map_err(rt)
+                }
+                Some("compact") => {
+                    let d = Path::new(args.get(2).ok_or_else(|| usage("store compact needs a store folder"))?);
+                    let reslice = !args.iter().any(|a| a == "--no-slice");
+                    let files = |d: &Path| {
+                        ["router.nxdbp", "ids.nxdbp", sliced::SLICED_FILE]
+                            .iter()
+                            .map(|f| file_len(&d.join(f)))
+                            .sum::<u64>()
+                    };
+                    let charge = wear_begin(args, d, files(d).saturating_mul(3) / 2 + (16 << 20))?;
+                    let r = store::compact(d, reslice).map_err(rt)?;
+                    wear_end(charge, if r.compacted { files(d) } else { 0 });
+                    print(&r).map_err(rt)
+                }
+                Some("index-ids") => {
+                    let d = args
+                        .get(2)
+                        .ok_or_else(|| usage("store index-ids needs a store folder"))?;
+                    print(&store::index_ids(Path::new(d)).map_err(rt)?).map_err(rt)
+                }
+                Some("edit-bench") => {
+                    // NXDB-34 / 35 benchmark; EDITS the store (use a copy).
+                    let d = args
+                        .get(2)
+                        .ok_or_else(|| usage("store edit-bench needs a store folder (a copy)"))?;
+                    let c = args
+                        .get(3)
+                        .ok_or_else(|| usage("store edit-bench needs the corpus file"))?;
+                    let n = bounded("--n", 200, 1, 10_000)? as usize;
+                    let r = store::edit_bench(Path::new(d), Path::new(c), n, ram, sliced_flag(args)?).map_err(rt)?;
+                    print(&r).map_err(rt)
+                }
                 _ => Err(usage(
-                    "store needs build, query, batch, concurrency, slice or slice-check",
+                    "store needs build, query, batch, concurrency, slice, slice-check, teach, forget, compact, \
+                     index-ids or edit-bench",
                 )),
             }
         }

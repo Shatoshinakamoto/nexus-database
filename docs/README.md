@@ -35,10 +35,12 @@
 | [features/partition-cache.md](features/partition-cache.md) | Shared partition cache for concurrent agents (`--cache-mb`, `nxdb store concurrency`) |
 | [features/composer.md](features/composer.md) | Focal context composer: route, rank, compress, budget, provenance (`nxdb compose`) |
 | [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
+| [features/store-edits.md](features/store-edits.md) | Teach and forget one document in a store; compaction; crash recovery (`nxdb store teach / forget / compact`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
+| [files/nxdb-store-edits.md](files/nxdb-store-edits.md) | Store edit files: `edits.nxdbp` (`nxdb-edits-v1`), `ids.nxdbp` (`nxdb-ids-v1`), `edit.lock`, `.next` files |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |

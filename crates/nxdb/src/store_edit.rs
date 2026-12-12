@@ -1,0 +1,1261 @@
+// =============================================================================
+// File: crates/nxdb/src/store_edit.rs   (module `store::edit`)
+// Purpose: Teach and forget one document in a routed store (plan row NXDB-35), the capability catdb had and NXDB
+//          lacked (NXDB-34 head-to-head). Partitions stay immutable, signed-able files; an edit replaces ONE partition
+//          copy-on-write and records the net change since the router was last written in `edits.nxdbp`:
+//            * teach: append the document to the topic's smallest partition (or start a new one past 512 KiB),
+//              rebuild that partition's sketch, add the words to the topic counts;
+//            * forget: remove the document's line from its partition, rebuild the sketch, subtract the words;
+//            * compact: fold the edits into router.nxdbp and the id index, delete edits.nxdbp, rebuild the sliced
+//              sketch;
+//            * index-ids: write the document id index for a store built before NXDB-35.
+//          Exactness: the topic models are updated with integer counts (router.rs `apply_doc`), so teach + forget
+//          of a document leaves every routing score bit-identical, and the partition it touched is rewritten to the
+//          same bytes and Merkle root (same lines, same sketch, same writer).
+//
+//          Files (store folder):
+//            edits.nxdbp   segment `router/edits` (meta, JSON, nxdb-edits-v1); attrs store_format, edits_format,
+//                          generation, base_router_root
+//            ids.nxdbp     segment `index/ids` (table): 12-byte records (id u64 LE, partition number u32 LE), sorted,
+//                          unique; attrs store_format, ids_format, router_root, partitions
+//            edit.lock     advisory lock file (one writer at a time)
+//            parts/pNNNNNN.nxdbp.next, edits.nxdbp.next, router.nxdbp.next, ids.nxdbp.next: files being written
+//
+// Inputs:  document text and topic from the operator or an agent (untrusted), store files (untrusted: every read is
+//          chunk-verified, the edits JSON is schema-checked with unknown keys refused).
+// Outputs: replaced partition files, edits / ids / router files, edit reports (JSON-serialisable).
+// Security controls:
+//   - One writer at a time: an OS advisory lock on `edit.lock` (std File::try_lock); an editor also refuses to write
+//     when the store changed since it opened it (router root or edits generation differ), so two processes never
+//     overwrite each other's edits (CWE-362, CWE-367).
+//   - Commit order: new partition written and synced as `.next`; new edits file written, synced and renamed into
+//     place (the commit point); then the partition renamed over the old one and the folder synced. `open` checks
+//     every edited partition's root against the committed edits: a crash after the commit is finished from the
+//     `.next` file, anything else is refused, never guessed (NIST SI-7, CWE-345, CWE-662).
+//   - Caps before work: document text 64 KiB, topic names allow-listed with exactly three levels, edits file
+//     256 MiB, id index 1 GiB, partition documents 1 GiB (CWE-20, CWE-400); integer counts are checked so a forget
+//     can never drive a count below zero (CWE-191).
+//   - File names come from the allow-listed `pNNNNNN.nxdbp` pattern only, never from file contents (CWE-22).
+//   - Forget removes the text from the live partition file at once (the old file is replaced). On SSDs and copy-on-
+//     write file systems old blocks may survive until the device reuses them, as with any file deletion.
+// Dependencies: partition.rs, router.rs, sliced.rs, std (File::try_lock, Rust >= 1.89); serde / serde_json (pinned).
+// =============================================================================
+
+use super::{
+    is_part_file, list_parts, part_file, read_segment, write_part, DocLine, Store, MAX_DOCS_BYTES, STORE_FORMAT,
+};
+use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use crate::router::{self, bigram_bytes, tokens, valid_name, PartitionInfo, TopicCounts};
+use crate::sliced::{self, SlicedUse};
+use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Edits file name in the store folder.
+pub const EDITS_FILE: &str = "edits.nxdbp";
+/// Document id index file name.
+pub const IDS_FILE: &str = "ids.nxdbp";
+/// Advisory lock file name.
+pub const LOCK_FILE: &str = "edit.lock";
+/// Edits format label.
+pub const EDITS_FORMAT: &str = "nxdb-edits-v1";
+/// Id index format label.
+pub const IDS_FORMAT: &str = "nxdb-ids-v1";
+/// Largest document taught at once.
+pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// Teach appends to a topic's smallest partition while its documents are under this size, else starts a new one.
+pub const MAX_APPEND_BYTES: u64 = 512 * 1024;
+/// Largest edits file read (fold them with `store compact` long before this).
+const MAX_EDITS_BYTES: u64 = 256 << 20;
+/// Largest id index read (about 89 million documents).
+const MAX_IDS_BYTES: u64 = 1 << 30;
+/// How long an editor waits for another one to finish.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+thread_local! {
+    /// True while this thread holds the edit lock (so `open` inside compact does not wait for itself).
+    static HOLDS_LOCK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The held edit lock; released when dropped (the OS also releases it if the process dies).
+pub(crate) struct EditLock {
+    _file: File,
+}
+
+impl Drop for EditLock {
+    fn drop(&mut self) {
+        HOLDS_LOCK.with(|h| h.set(false));
+    }
+}
+
+/// Takes the store's edit lock, waiting up to 5 s for another editor.
+///
+/// Security: an advisory OS lock (flock / LockFileEx) is released by the OS when the holder dies, so a crash never
+/// leaves the store locked (CWE-667); the lock file holds no data.
+pub(crate) fn lock(dir: &Path) -> Result<EditLock, String> {
+    let f = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_FILE))
+        .map_err(|_| "cannot open the store's edit lock (is the folder writable?)".to_string())?;
+    let t0 = Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => {
+                HOLDS_LOCK.with(|h| h.set(true));
+                return Ok(EditLock { _file: f });
+            }
+            Err(TryLockError::WouldBlock) if t0.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::WouldBlock) => return Err("another process is editing this store; try again".into()),
+            Err(TryLockError::Error(_)) => return Err("cannot lock the store for editing".into()),
+        }
+    }
+}
+
+/// Syncs a folder so renames inside it survive a crash (Unix; Windows has no folder handle sync in std).
+fn sync_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| "cannot sync the store folder".to_string())?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+/// `name.next` beside `path`.
+fn next_of(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".next");
+    PathBuf::from(s)
+}
+
+/// Removes a leftover `.next` file (from an edit that crashed before its commit). Only called under the lock.
+fn clear_next(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(next_of(path)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("cannot remove a leftover .next file".into()),
+    }
+}
+
+/// Moves `path.next` over `path` and syncs the folder.
+fn publish_next(path: &Path) -> Result<(), String> {
+    // SECURITY: rename replaces the old file in one step (POSIX rename / MoveFileEx REPLACE_EXISTING), so a reader
+    // sees either the old or the new partition, never a mix (CWE-367).
+    std::fs::rename(next_of(path), path).map_err(|_| "cannot replace the file".to_string())?;
+    sync_dir(path.parent().unwrap_or(Path::new(".")))
+}
+
+/// NXDB-35: finishes an edit a crash interrupted after its commit: partition `name` must have `root`; if it does
+/// not but `name.next` does, the `.next` file is moved into place. Anything else is refused.
+pub(crate) fn roll_forward(dir: &Path, name: &str, root: &str) -> Result<(), String> {
+    let _lock = if HOLDS_LOCK.with(|h| h.get()) {
+        None
+    } else {
+        Some(lock(dir)?)
+    };
+    let path = dir.join("parts").join(name);
+    let root_of = |p: &Path| PartitionReader::open(p).ok().map(|r| r.manifest().root.clone());
+    if root_of(&path).as_deref() == Some(root) {
+        return Ok(()); // another process finished it meanwhile
+    }
+    if root_of(&next_of(&path)).as_deref() == Some(root) {
+        return publish_next(&path);
+    }
+    Err(format!(
+        "{name} does not match the committed edit and no finished copy exists: the store is damaged (restore it \
+         from a backup or rebuild it)"
+    ))
+}
+
+/// One edited partition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PartEdit {
+    /// Root before the first edit since the router was written; None for a partition teach created.
+    pub base_root: Option<String>,
+    /// Root the file must have now.
+    pub root: String,
+    pub shard: String,
+    pub leaf: String,
+}
+
+/// Net edits since router.nxdbp was written (`nxdb-edits-v1`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Edits {
+    pub format: String,
+    /// Raised by one per edit; also continues after the router's `edits_generation` once compacted.
+    pub generation: u64,
+    /// Root of the router.nxdbp these edits apply to.
+    pub base_router_root: String,
+    pub parts: BTreeMap<String, PartEdit>,
+    /// Net document count change per topic.
+    pub leaf_docs: BTreeMap<String, i64>,
+    /// Net word count change per topic.
+    pub words: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Documents taught since the router was written: id -> partition file.
+    pub ids_added: BTreeMap<u64, String>,
+    /// Documents of the id index that were forgotten.
+    pub ids_removed: BTreeSet<u64>,
+    /// Smallest id a teach without an id may take.
+    pub next_id: u64,
+}
+
+fn is_root(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Topic names must have exactly three allow-listed levels (`l1/l2/l3`): the topic tree has three levels.
+fn check_leaf(leaf: &str) -> Result<(), String> {
+    let parts: Vec<&str> = leaf.split('/').collect();
+    if !valid_name(leaf) || parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
+        return Err("topic must be three levels like Place/Stream/River (letters, digits, _)".into());
+    }
+    Ok(())
+}
+
+impl Edits {
+    fn new(router_root: &str, generation: u64) -> Edits {
+        Edits {
+            format: EDITS_FORMAT.into(),
+            generation,
+            base_router_root: router_root.into(),
+            parts: BTreeMap::new(),
+            leaf_docs: BTreeMap::new(),
+            words: BTreeMap::new(),
+            ids_added: BTreeMap::new(),
+            ids_removed: BTreeSet::new(),
+            next_id: 0,
+        }
+    }
+
+    /// Schema checks on loaded edits (the file is untrusted input: CWE-20, CWE-22).
+    fn validate(&self) -> Result<(), String> {
+        let bad = |w: &str| Err(format!("{EDITS_FILE} is not valid: {w}"));
+        if self.format != EDITS_FORMAT || !is_root(&self.base_router_root) {
+            return bad("format or router root");
+        }
+        for (n, p) in &self.parts {
+            if !is_part_file(n)
+                || !is_root(&p.root)
+                || p.base_root.as_deref().is_some_and(|b| !is_root(b))
+                || check_leaf(&p.leaf).is_err()
+                || !valid_name(&p.shard)
+                || !p.shard.starts_with(&format!("{}/", p.leaf))
+            {
+                return bad("partition entry");
+            }
+        }
+        for (l, d) in &self.leaf_docs {
+            if check_leaf(l).is_err() || *d == 0 {
+                return bad("topic document count");
+            }
+        }
+        for (l, ws) in &self.words {
+            if check_leaf(l).is_err() || ws.is_empty() {
+                return bad("topic word counts");
+            }
+            for (w, d) in ws {
+                if *d == 0 || w.len() > 1024 || tokens(w) != [w.clone()] {
+                    return bad("word count");
+                }
+            }
+        }
+        if self.ids_added.values().any(|n| !is_part_file(n)) {
+            return bad("id entry");
+        }
+        Ok(())
+    }
+
+    /// Loads the edits in force for a store whose router has `router_root` and (after a compaction)
+    /// `edits_generation = folded`. None: no edits file, or its edits are already folded into the router.
+    pub(crate) fn load_for(dir: &Path, router_root: &str, folded: Option<u64>) -> Result<Option<Edits>, String> {
+        let path = dir.join(EDITS_FILE);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let mut r = PartitionReader::open(&path).map_err(|e| format!("{EDITS_FILE}: {e}"))?;
+        let a = &r.manifest().attrs;
+        if a.get("edits_format").map(String::as_str) != Some(EDITS_FORMAT)
+            || a.get("store_format").map(String::as_str) != Some(STORE_FORMAT)
+        {
+            return Err(format!("{EDITS_FILE} has an unknown format"));
+        }
+        let e: Edits = serde_json::from_slice(&read_segment(&mut r, "router/edits", MAX_EDITS_BYTES)?)
+            .map_err(|_| format!("{EDITS_FILE} is not valid JSON of the expected shape"))?;
+        e.validate()?;
+        if folded.is_some_and(|g| g >= e.generation) {
+            return Ok(None); // compacted: the router already holds these edits
+        }
+        if e.base_router_root != router_root {
+            // SECURITY: edits made against another router state are never applied (NIST SI-7).
+            return Err(format!(
+                "{EDITS_FILE} belongs to another router state; the store is inconsistent"
+            ));
+        }
+        Ok(Some(e))
+    }
+
+    /// Applies the net edits to topic counts read from router.nxdbp (open path). New topics (also those of
+    /// partitions teach created) are appended in name order; a count that would go below zero refuses the store.
+    pub(crate) fn apply_to(&self, c: &mut TopicCounts) -> Result<(), String> {
+        let mut leaf_ix: HashMap<String, usize> = c.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
+        let names: BTreeSet<&String> = self
+            .leaf_docs
+            .keys()
+            .chain(self.words.keys())
+            .chain(self.parts.values().map(|p| &p.leaf))
+            .collect();
+        for n in names {
+            if !leaf_ix.contains_key(n) {
+                leaf_ix.insert(n.clone(), c.leaves.len());
+                c.leaves.push(n.clone());
+                c.leaf_docs.push(0);
+                c.leaf_counts.push(Vec::new());
+            }
+        }
+        let bad = || format!("{EDITS_FILE} removes more than the router holds; the store is inconsistent");
+        for (l, d) in &self.leaf_docs {
+            let i = leaf_ix[l];
+            c.leaf_docs[i] = u64::try_from(c.leaf_docs[i] as i128 + *d as i128).map_err(|_| bad())?;
+        }
+        let mut vocab: HashMap<String, u32> = c.vocab.iter().enumerate().map(|(i, w)| (w.clone(), i as u32)).collect();
+        for (l, ws) in &self.words {
+            let i = leaf_ix[l];
+            let mut m: BTreeMap<u32, u32> = c.leaf_counts[i].iter().copied().collect();
+            for (w, d) in ws {
+                let id = *vocab.entry(w.clone()).or_insert_with(|| {
+                    c.vocab.push(w.clone());
+                    (c.vocab.len() - 1) as u32
+                });
+                let now = u32::try_from(*m.get(&id).unwrap_or(&0) as i64 + d).map_err(|_| bad())?;
+                if now == 0 {
+                    m.remove(&id);
+                } else {
+                    m.insert(id, now);
+                }
+            }
+            c.leaf_counts[i] = m.into_iter().collect();
+        }
+        Ok(())
+    }
+
+    /// Writes the edits file: `edits.nxdbp.next`, synced, then renamed into place (the commit point of an edit).
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        let path = dir.join(EDITS_FILE);
+        clear_next(&path)?;
+        let json = serde_json::to_vec(self).map_err(|_| "cannot encode the edits".to_string())?;
+        if json.len() as u64 > MAX_EDITS_BYTES {
+            return Err("too many edits since the last compaction: run `nxdb store compact`".into());
+        }
+        let mut w = PartitionWriter::create(&next_of(&path), 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
+            .map_err(|e| e.to_string())?;
+        w.set_attr("store_format", STORE_FORMAT);
+        w.set_attr("edits_format", EDITS_FORMAT);
+        w.set_attr("generation", &self.generation.to_string());
+        w.set_attr("base_router_root", &self.base_router_root);
+        w.add_segment(
+            "router/edits",
+            SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &json[..],
+            json.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+        publish_next(&path)
+    }
+
+    fn add_doc(&mut self, leaf: &str, toks: &[String], sign: i64) {
+        let d = self.leaf_docs.entry(leaf.to_string()).or_insert(0);
+        *d += sign;
+        if *d == 0 {
+            self.leaf_docs.remove(leaf);
+        }
+        let ws = self.words.entry(leaf.to_string()).or_default();
+        for t in toks {
+            let c = ws.entry(t.clone()).or_insert(0);
+            *c += sign;
+            if *c == 0 {
+                ws.remove(t);
+            }
+        }
+        if ws.is_empty() {
+            self.words.remove(leaf);
+        }
+    }
+
+    /// Records partition `name`'s new root; drops the entry when an existing partition is back at its base root.
+    fn set_part(&mut self, name: &str, current_root: Option<String>, root: String, shard: &str, leaf: &str) {
+        let base_root = match self.parts.get(name) {
+            Some(p) => p.base_root.clone(),
+            None => current_root,
+        };
+        if base_root.as_deref() == Some(root.as_str()) {
+            self.parts.remove(name);
+        } else {
+            self.parts.insert(
+                name.to_string(),
+                PartEdit {
+                    base_root,
+                    root,
+                    shard: shard.to_string(),
+                    leaf: leaf.to_string(),
+                },
+            );
+        }
+    }
+}
+
+/// Document id index: sorted (id, partition number) pairs.
+pub(crate) struct IdIndex {
+    ids: Vec<(u64, u32)>,
+}
+
+impl IdIndex {
+    /// Loads `ids.nxdbp`, which must belong to router root `router_root`.
+    fn load(dir: &Path, router_root: &str) -> Result<IdIndex, String> {
+        let path = dir.join(IDS_FILE);
+        if !path.exists() {
+            return Err(format!(
+                "no document id index: run `nxdb store index-ids {}` once (stores built before NXDB-35)",
+                dir.display()
+            ));
+        }
+        let mut r = PartitionReader::open(&path).map_err(|e| format!("{IDS_FILE}: {e}"))?;
+        let a = &r.manifest().attrs;
+        if a.get("ids_format").map(String::as_str) != Some(IDS_FORMAT) {
+            return Err(format!("{IDS_FILE} has an unknown format"));
+        }
+        if a.get("router_root").map(String::as_str) != Some(router_root) {
+            return Err(format!(
+                "{IDS_FILE} belongs to another router state: run `nxdb store index-ids` (or `compact` again)"
+            ));
+        }
+        let parts: u32 = a
+            .get("partitions")
+            .and_then(|p| p.parse().ok())
+            .ok_or_else(|| format!("{IDS_FILE} is not valid"))?;
+        let b = read_segment(&mut r, "index/ids", MAX_IDS_BYTES)?;
+        if b.len() % 12 != 0 {
+            return Err(format!("{IDS_FILE} is not valid"));
+        }
+        let ids: Vec<(u64, u32)> = b
+            .chunks_exact(12)
+            .map(|c| {
+                (
+                    u64::from_le_bytes(c[..8].try_into().expect("8 bytes")),
+                    u32::from_le_bytes(c[8..].try_into().expect("4 bytes")),
+                )
+            })
+            .collect();
+        if ids.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err(format!("{IDS_FILE} is not sorted"));
+        }
+        // SECURITY: every record must name one of the partitions the index was written for (CWE-129); a record
+        // past that count would make a document look absent and let a duplicate id be taught.
+        if ids.iter().any(|(_, p)| *p >= parts) {
+            return Err(format!("{IDS_FILE} names a partition the store does not have"));
+        }
+        Ok(IdIndex { ids })
+    }
+
+    fn get(&self, id: u64) -> Option<u32> {
+        self.ids.binary_search_by_key(&id, |x| x.0).ok().map(|i| self.ids[i].1)
+    }
+
+    fn max_id(&self) -> Option<u64> {
+        self.ids.last().map(|x| x.0)
+    }
+}
+
+/// Writes `ids.nxdbp` (via `.next` + rename) for router root `router_root`; refuses duplicate ids. Returns the bytes
+/// written.
+pub(crate) fn write_ids(dir: &Path, ids: &mut [(u64, u32)], router_root: &str, parts: usize) -> Result<u64, String> {
+    ids.sort_unstable();
+    if let Some(w) = ids.windows(2).find(|w| w[0].0 == w[1].0) {
+        return Err(format!("document id {} appears twice; ids must be unique", w[0].0));
+    }
+    let mut b = Vec::with_capacity(ids.len() * 12);
+    for (id, p) in ids.iter() {
+        b.extend_from_slice(&id.to_le_bytes());
+        b.extend_from_slice(&p.to_le_bytes());
+    }
+    let path = dir.join(IDS_FILE);
+    clear_next(&path)?;
+    let mut w = PartitionWriter::create(&next_of(&path), 1 << 20, 16 * 1024 + (b.len() as u64 >> 20) * 80)
+        .map_err(|e| e.to_string())?;
+    w.set_attr("store_format", STORE_FORMAT);
+    w.set_attr("ids_format", IDS_FORMAT);
+    w.set_attr("router_root", router_root);
+    w.set_attr("partitions", &parts.to_string());
+    w.add_segment(
+        "index/ids",
+        SegmentKind::Table,
+        BTreeMap::new(),
+        &mut &b[..],
+        b.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    publish_next(&path)?;
+    Ok(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0))
+}
+
+/// A partition's raw `docs/jsonl` bytes and its root (chunk-verified).
+fn read_raw(path: &Path) -> Result<(Vec<u8>, String), String> {
+    let mut r = PartitionReader::open(path).map_err(|e| e.to_string())?;
+    let root = r.manifest().root.clone();
+    Ok((read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES)?, root))
+}
+
+/// Word pairs of every document in `jsonl`, as `build` makes them (per document, in order).
+fn grams_of(jsonl: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let mut g = Vec::new();
+    for line in jsonl.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
+        let t = tokens(&d.text);
+        g.extend(t.windows(2).map(|w| bigram_bytes(&w[0], &w[1])));
+    }
+    Ok(g)
+}
+
+/// What one teach or forget did.
+#[derive(Debug, Clone, Serialize)]
+pub struct EditReport {
+    /// `teach` or `forget`.
+    pub op: String,
+    pub id: u64,
+    pub leaf: String,
+    pub shard: String,
+    /// Partition file changed (`pNNNNNN.nxdbp`).
+    pub partition: String,
+    /// True when teach started a new partition.
+    pub new_partition: bool,
+    /// Merkle root of the partition after the edit.
+    pub root: String,
+    /// Edits generation after this edit.
+    pub generation: u64,
+    /// Bytes of the partition's documents after the edit.
+    pub partition_doc_bytes: u64,
+    /// Wall time of the whole edit (lock, read, write, sync, commit, model update).
+    pub ms: f64,
+}
+
+impl Store {
+    /// Edits generation in force (0 when the store was never edited).
+    pub fn generation(&self) -> u64 {
+        self.edits.as_ref().map_or(self.edits_folded, |e| e.generation)
+    }
+
+    /// Takes the lock and checks that the store is still the one this handle opened.
+    fn begin_edit(&mut self) -> Result<EditLock, String> {
+        let l = lock(&self.dir)?;
+        let rr = PartitionReader::open(&self.dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        let now_gen = match PartitionReader::open(&self.dir.join(EDITS_FILE)) {
+            Ok(r) => r.manifest().attrs.get("generation").and_then(|g| g.parse::<u64>().ok()),
+            Err(_) => None,
+        };
+        let mine = self.edits.as_ref().map(|e| e.generation);
+        // A folded edits file (generation <= router's edits_generation) counts as none.
+        let now_gen = now_gen.filter(|g| *g > self.edits_folded);
+        // SECURITY: optimistic concurrency: never write over another writer's edits (CWE-362).
+        if rr.manifest().root != self.router_root || now_gen != mine {
+            return Err("the store changed since it was opened (another writer or a compaction); open it again".into());
+        }
+        if self.edits.is_none() && self.dir.join(EDITS_FILE).exists() {
+            std::fs::remove_file(self.dir.join(EDITS_FILE)).map_err(|_| "cannot remove folded edits".to_string())?;
+        }
+        if self.ids.is_none() {
+            self.ids = Some(IdIndex::load(&self.dir, &self.router_root)?);
+        }
+        Ok(l)
+    }
+
+    /// Partition file holding document `id`, if any.
+    fn doc_location(&self, id: u64) -> Option<String> {
+        if let Some(e) = &self.edits {
+            if let Some(n) = e.ids_added.get(&id) {
+                return Some(n.clone());
+            }
+            if e.ids_removed.contains(&id) {
+                return None;
+            }
+        }
+        let p = self.ids.as_ref()?.get(id)? as usize;
+        self.files.get(p)?.file_name()?.to_str().map(str::to_string)
+    }
+
+    fn file_index(&self, name: &str) -> Option<usize> {
+        self.files
+            .iter()
+            .position(|f| f.file_name().and_then(|n| n.to_str()) == Some(name))
+    }
+
+    /// Writes `pNNNNNN.nxdbp.next` with `jsonl`, returns its root and sketch.
+    fn write_next(&self, name: &str, shard: &str, leaf: &str, jsonl: &[u8]) -> Result<(String, router::Bloom), String> {
+        let path = self.dir.join("parts").join(name);
+        clear_next(&path)?;
+        write_part(&next_of(&path), shard, leaf, jsonl, &grams_of(jsonl)?, self.sketch_bits)
+    }
+
+    /// Updates the in-memory partition after its file was replaced.
+    fn after_write(&mut self, p: usize, bytes: u64, bloom: router::Bloom, sketches_ready: bool) {
+        self.index.partitions[p].bytes = bytes;
+        // Keep the sketch path exact: per-partition sketches in RAM get the new one; with a sliced sketch the new
+        // one overrides the partition's stale rows (router.rs `sketch_pass`). Topics-only stores keep none.
+        if sketches_ready {
+            self.index.partitions[p].sketch = Some(bloom);
+        }
+        if let Some(c) = &self.cache {
+            c.invalidate(p);
+        }
+    }
+
+    /// NXDB-35: teaches one document to topic `leaf` (three levels; created if new) with `id` (or the next free id).
+    /// The document is findable by the next query on this handle; other open handles see it after reopening.
+    ///
+    /// Errors: bad topic, empty / over 64 KiB / wordless text, an id already in the store, a missing id index, a
+    /// store changed by another writer, or any file error (then nothing was committed, or the edit is finished on
+    /// the next open).
+    pub fn teach(&mut self, leaf: &str, text: &str, id: Option<u64>) -> Result<EditReport, String> {
+        let t0 = Instant::now();
+        check_leaf(leaf)?;
+        if text.is_empty() || text.len() > MAX_TEXT_BYTES || text.contains('\0') {
+            return Err("text must be 1 byte to 64 KiB without NUL".into());
+        }
+        let toks = tokens(text);
+        if toks.is_empty() {
+            return Err("text has no words".into());
+        }
+        let _lock = self.begin_edit()?;
+        let mut e = self
+            .edits
+            .clone()
+            .unwrap_or_else(|| Edits::new(&self.router_root, self.edits_folded));
+        let id = match id {
+            Some(i) if self.doc_location(i).is_some() => return Err(format!("document id {i} already exists")),
+            Some(i) => i,
+            None => {
+                let base = self.ids.as_ref().and_then(IdIndex::max_id).map_or(0, |m| m + 1);
+                e.next_id.max(base)
+            }
+        };
+        if id == u64::MAX {
+            return Err("document id out of range".into());
+        }
+        let li = self.index.leaf_index(leaf);
+        // The topic's smallest partition under the append cap (ties: lowest number), else a new partition.
+        let target = li.and_then(|l| {
+            self.index.by_leaf[l]
+                .iter()
+                .copied()
+                .filter(|p| self.index.partitions[*p].bytes < MAX_APPEND_BYTES)
+                .min_by_key(|p| (self.index.partitions[*p].bytes, *p))
+        });
+        let (name, shard, mut jsonl, current_root) = match target {
+            Some(p) => {
+                let (raw, root) = read_raw(&self.files[p])?;
+                let name = self.files[p]
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_string();
+                (name, self.index.partitions[p].name.clone(), raw, Some(root))
+            }
+            None => {
+                let next = list_parts(&self.dir)?
+                    .last()
+                    .and_then(|n| n[1..7].parse::<usize>().ok())
+                    .map_or(0, |n| n + 1);
+                if next > 999_999 {
+                    return Err("the store has no free partition numbers".into());
+                }
+                (part_file(next), format!("{leaf}/n{next:06}"), Vec::new(), None)
+            }
+        };
+        jsonl.extend_from_slice(serde_json::json!({"id": id, "text": text}).to_string().as_bytes());
+        jsonl.push(b'\n');
+        let (root, bloom) = self.write_next(&name, &shard, leaf, &jsonl)?;
+        e.generation += 1;
+        e.set_part(&name, current_root, root.clone(), &shard, leaf);
+        e.add_doc(leaf, &toks, 1);
+        e.ids_added.insert(id, name.clone());
+        e.next_id = e.next_id.max(id + 1);
+        e.save(&self.dir)?; // commit point
+        let path = self.dir.join("parts").join(&name);
+        publish_next(&path)?;
+        // In memory, after the commit (a failure here leaves the files right; reopening picks them up).
+        let ready = self.index.sketches_ready();
+        let l = match li {
+            Some(l) => l,
+            None => self.index.add_leaf(leaf)?,
+        };
+        self.index.apply_doc(l, &toks, 1)?;
+        let p = match target {
+            Some(p) => p,
+            None => {
+                let p = self.index.push_partition(PartitionInfo {
+                    name: shard.clone(),
+                    leaf: l,
+                    bytes: 0,
+                    sketch: None,
+                })?;
+                self.files.push(path);
+                p
+            }
+        };
+        self.after_write(p, jsonl.len() as u64, bloom, ready);
+        let generation = e.generation;
+        self.edits = Some(e);
+        Ok(EditReport {
+            op: "teach".into(),
+            id,
+            leaf: leaf.into(),
+            shard,
+            partition: name,
+            new_partition: target.is_none(),
+            root,
+            generation,
+            partition_doc_bytes: jsonl.len() as u64,
+            ms: t0.elapsed().as_secs_f64() * 1e3,
+        })
+    }
+
+    /// NXDB-35: forgets document `id`: its line leaves its partition file (replaced at once) and its words leave the
+    /// topic counts. Errors as for `teach`, plus an unknown id.
+    pub fn forget(&mut self, id: u64) -> Result<EditReport, String> {
+        let t0 = Instant::now();
+        let _lock = self.begin_edit()?;
+        let name = self
+            .doc_location(id)
+            .ok_or_else(|| format!("no document with id {id}"))?;
+        let p = self
+            .file_index(&name)
+            .ok_or("the id index names a partition that is not in the store")?;
+        let (raw, current_root) = read_raw(&self.files[p])?;
+        let mut kept = Vec::with_capacity(raw.len());
+        let mut text = None;
+        for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
+            if d.id == id && text.is_none() {
+                text = Some(d.text);
+                continue;
+            }
+            kept.extend_from_slice(line);
+            kept.push(b'\n');
+        }
+        let text = text.ok_or("the id index points at a partition without this document (damaged index)")?;
+        let toks = tokens(&text);
+        let leaf = self.index.leaves[self.index.partitions[p].leaf].clone();
+        let shard = self.index.partitions[p].name.clone();
+        let (root, bloom) = self.write_next(&name, &shard, &leaf, &kept)?;
+        let mut e = self
+            .edits
+            .clone()
+            .unwrap_or_else(|| Edits::new(&self.router_root, self.edits_folded));
+        e.generation += 1;
+        e.set_part(&name, Some(current_root), root.clone(), &shard, &leaf);
+        e.add_doc(&leaf, &toks, -1);
+        if e.ids_added.remove(&id).is_none() {
+            e.ids_removed.insert(id);
+        }
+        e.save(&self.dir)?; // commit point
+        publish_next(&self.dir.join("parts").join(&name))?;
+        let ready = self.index.sketches_ready();
+        let l = self.index.partitions[p].leaf;
+        self.index.apply_doc(l, &toks, -1)?;
+        self.after_write(p, kept.len() as u64, bloom, ready);
+        let generation = e.generation;
+        self.edits = Some(e);
+        Ok(EditReport {
+            op: "forget".into(),
+            id,
+            leaf,
+            shard,
+            partition: name,
+            new_partition: false,
+            root,
+            generation,
+            partition_doc_bytes: kept.len() as u64,
+            ms: t0.elapsed().as_secs_f64() * 1e3,
+        })
+    }
+}
+
+/// What `compact` did.
+#[derive(Debug, Clone, Serialize)]
+pub struct CompactReport {
+    /// False when there were no edits to fold.
+    pub compacted: bool,
+    pub generation: u64,
+    pub topics: usize,
+    pub documents: u64,
+    pub router_root: String,
+    /// Sliced sketch rebuilt (it existed before).
+    pub resliced: bool,
+    pub seconds: f64,
+}
+
+/// NXDB-35: folds the edits in force into router.nxdbp and the id index, removes edits.nxdbp, and rebuilds the
+/// sliced sketch if the store had one (`reslice`).
+///
+/// Crash safety: the new router (with `edits_generation`) is the commit; before it, nothing changed; after it, the
+/// old edits count as folded, and an interrupted id index or sliced rebuild is redone by `index-ids` / `slice`.
+pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
+    let t0 = Instant::now();
+    let _lock = lock(dir)?;
+    let st = Store::open_with(dir, 0, SlicedUse::Off)?;
+    let Some(e) = st.edits.clone() else {
+        return Ok(CompactReport {
+            compacted: false,
+            generation: st.edits_folded,
+            topics: st.index.leaves.len(),
+            documents: 0,
+            router_root: st.router_root.clone(),
+            resliced: false,
+            seconds: t0.elapsed().as_secs_f64(),
+        });
+    };
+    // Merged id index (needs the base index of the current router).
+    let base = IdIndex::load(dir, &st.router_root)?;
+    let mut ids: Vec<(u64, u32)> = base
+        .ids
+        .into_iter()
+        .filter(|(id, _)| !e.ids_removed.contains(id))
+        .collect();
+    for (id, name) in &e.ids_added {
+        let p = st
+            .file_index(name)
+            .ok_or("an edit names a partition that is not in the store")?;
+        ids.push((*id, p as u32));
+    }
+    let tc = st.index.to_counts();
+    let documents: u64 = tc.leaf_docs.iter().sum();
+    let topics_bytes = tc.encode();
+    let rpath = dir.join("router.nxdbp");
+    clear_next(&rpath)?;
+    let mut w = PartitionWriter::create(
+        &next_of(&rpath),
+        1 << 20,
+        16 * 1024 + (topics_bytes.len() as u64 >> 20) * 80 + 4096,
+    )
+    .map_err(|e| e.to_string())?;
+    w.set_attr("store_format", STORE_FORMAT);
+    w.set_attr("sketch_bits", &st.sketch_bits.to_string());
+    w.set_attr("partitions", &st.files.len().to_string());
+    w.set_attr("edits_generation", &e.generation.to_string());
+    w.add_segment(
+        "router/topics",
+        SegmentKind::Meta,
+        BTreeMap::new(),
+        &mut &topics_bytes[..],
+        topics_bytes.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    let new_root = w.finish().map_err(|e| e.to_string())?.root;
+    publish_next(&rpath)?; // commit
+    write_ids(dir, &mut ids, &new_root, st.files.len())?;
+    std::fs::remove_file(dir.join(EDITS_FILE)).map_err(|_| "cannot remove the folded edits file".to_string())?;
+    sync_dir(dir)?;
+    let sliced_path = dir.join(sliced::SLICED_FILE);
+    let resliced = reslice && sliced_path.exists();
+    if resliced {
+        std::fs::remove_file(&sliced_path).map_err(|_| "cannot remove the old sliced sketch".to_string())?;
+        sliced::build(dir, sliced::DEFAULT_MAX_GROUPS)?;
+    }
+    Ok(CompactReport {
+        compacted: true,
+        generation: e.generation,
+        topics: tc.leaves.len(),
+        documents,
+        router_root: new_root,
+        resliced,
+        seconds: t0.elapsed().as_secs_f64(),
+    })
+}
+
+/// What `index_ids` wrote.
+#[derive(Debug, Clone, Serialize)]
+pub struct IdsReport {
+    pub documents: usize,
+    pub partitions: usize,
+    pub bytes: u64,
+    pub seconds: f64,
+}
+
+/// NXDB-35: writes the document id index for a store built before NXDB-35 (reads every partition, verified).
+/// Refused while edits are in force (`compact` rewrites the index then).
+pub fn index_ids(dir: &Path) -> Result<IdsReport, String> {
+    let t0 = Instant::now();
+    let _lock = lock(dir)?;
+    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
+        return Err("not an nxdb store".into());
+    }
+    let root = rr.manifest().root.clone();
+    let folded = rr
+        .manifest()
+        .attrs
+        .get("edits_generation")
+        .and_then(|g| g.parse::<u64>().ok());
+    if Edits::load_for(dir, &root, folded)?.is_some() {
+        return Err("edits are in force: run `nxdb store compact` (it rewrites the id index)".into());
+    }
+    let names = list_parts(dir)?;
+    let mut ids = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        let (raw, _) = read_raw(&dir.join("parts").join(n)).map_err(|e| format!("{n}: {e}"))?;
+        for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            let d: DocLine = serde_json::from_slice(line).map_err(|_| format!("{n}: a line is not valid"))?;
+            ids.push((d.id, i as u32));
+        }
+    }
+    let documents = ids.len();
+    let bytes = write_ids(dir, &mut ids, &root, names.len())?;
+    Ok(IdsReport {
+        documents,
+        partitions: names.len(),
+        bytes,
+        seconds: t0.elapsed().as_secs_f64(),
+    })
+}
+
+/// What `edit_bench` measured (NXDB-34 / NXDB-35).
+#[derive(Debug, Clone, Serialize)]
+pub struct EditBench {
+    pub edited: usize,
+    pub forget_ms_p50: f64,
+    pub forget_ms_p95: f64,
+    pub forget_ms_max: f64,
+    pub teach_ms_p50: f64,
+    pub teach_ms_p95: f64,
+    pub teach_ms_max: f64,
+    /// The probe query (first words of the first edited document) returns the same documents after every edited
+    /// document was forgotten and taught back.
+    pub probe_same_documents: bool,
+    /// Teaching a new document and forgetting it left every partition root and every routing score identical.
+    pub teach_forget_exact: bool,
+    pub generation: u64,
+    pub edits_file_bytes: u64,
+    pub open_seconds: f64,
+    pub sliced: String,
+}
+
+fn pct(v: &mut [f64], p: f64) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    v[(((v.len() - 1) as f64) * p).round() as usize]
+}
+
+/// NXDB-34 / 35 benchmark, the NXDB side of catdb's `edit` run: picks `n` documents spread over the corpus file the
+/// store was built from, forgets each and teaches it back (timing both, on one open handle), checks a probe query,
+/// then teaches a new document and forgets it and checks that partition roots and routing scores are unchanged.
+///
+/// It EDITS the store: run it on a copy. Corpus lines are capped (64 KiB, 4 GiB, 1,000,000 lines).
+pub fn edit_bench(
+    dir: &Path,
+    corpus: &Path,
+    n: usize,
+    sketch_ram_mb: u64,
+    sliced_use: SlicedUse,
+) -> Result<EditBench, String> {
+    use std::io::BufRead;
+    if !(1..=10_000).contains(&n) {
+        return Err("n must be 1..=10000".into());
+    }
+    let mut st = Store::open_with(dir, sketch_ram_mb, sliced_use)?;
+    let total: u64 = st.index.to_counts().leaf_docs.iter().sum();
+    let step = (total as usize / n).max(1);
+    let f = File::open(corpus).map_err(|_| "cannot read the corpus".to_string())?;
+    let r = std::io::BufReader::new(std::io::Read::take(f, 4 << 30));
+    let mut picked: Vec<router::CorpusLine> = Vec::new();
+    for (i, line) in r.lines().enumerate() {
+        let line = line.map_err(|_| "corpus read error".to_string())?;
+        if i >= 1_000_000 || line.len() > 64 * 1024 {
+            return Err("corpus line or file over its cap".into());
+        }
+        if i % step == 0 && picked.len() < n {
+            picked.push(serde_json::from_str(&line).map_err(|_| format!("corpus line {} is not valid", i + 1))?);
+        }
+    }
+    if picked.is_empty() || picked.iter().any(|d| d.id.is_none()) {
+        return Err("the corpus needs ids to edit by".into());
+    }
+    let probe: String = tokens(&picked[0].text)
+        .into_iter()
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ids_of = |st: &Store| -> Vec<u64> {
+        let mut v: Vec<u64> = st
+            .query(&probe, 64, 20, 64, true)
+            .matches
+            .iter()
+            .map(|m| m.id)
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    let before = ids_of(&st);
+    let (mut fl, mut tl) = (Vec::new(), Vec::new());
+    for d in &picked {
+        let id = d.id.expect("checked");
+        let leaf = format!("{}/{}/{}", d.l1, d.l2, d.l3);
+        fl.push(st.forget(id)?.ms);
+        tl.push(st.teach(&leaf, &d.text, Some(id))?.ms);
+    }
+    let probe_same_documents = ids_of(&st) == before;
+    // Exactness cycle on a new document.
+    let roots_now = |dir: &Path| -> Result<Vec<String>, String> {
+        list_parts(dir)?
+            .iter()
+            .map(|n| PartitionReader::open(&dir.join("parts").join(n)).map(|r| r.manifest().root.clone()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    };
+    let qs = [probe.as_str(), picked[picked.len() / 2].text.as_str()];
+    let scores = |st: &Store| -> Vec<Vec<f64>> { qs.iter().map(|q| st.index.leaf_log_scores(q)).collect() };
+    let (r0, s0) = (roots_now(dir)?, scores(&st));
+    let leaf = format!("{}/{}/{}", picked[0].l1, picked[0].l2, picked[0].l3);
+    let t = st.teach(&leaf, "nxdb exactness probe zebra quartz violin", None)?;
+    st.forget(t.id)?;
+    let teach_forget_exact = roots_now(dir)? == r0 && scores(&st) == s0;
+    Ok(EditBench {
+        edited: picked.len(),
+        forget_ms_p50: pct(&mut fl.clone(), 0.5),
+        forget_ms_p95: pct(&mut fl.clone(), 0.95),
+        forget_ms_max: pct(&mut fl, 1.0),
+        teach_ms_p50: pct(&mut tl.clone(), 0.5),
+        teach_ms_p95: pct(&mut tl.clone(), 0.95),
+        teach_ms_max: pct(&mut tl, 1.0),
+        probe_same_documents,
+        teach_forget_exact,
+        generation: st.generation(),
+        edits_file_bytes: std::fs::metadata(dir.join(EDITS_FILE)).map(|m| m.len()).unwrap_or(0),
+        open_seconds: st.open_seconds,
+        sliced: st.sliced.clone(),
+    })
+}
+
+/// True when the store has edits not yet folded into its router (the sliced sketch cannot be rebuilt then).
+pub(crate) fn edits_in_force(dir: &Path) -> Result<bool, String> {
+    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let folded = rr
+        .manifest()
+        .attrs
+        .get("edits_generation")
+        .and_then(|g| g.parse::<u64>().ok());
+    Ok(Edits::load_for(dir, &rr.manifest().root, folded)?.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::build;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-edit-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A small store: 7 documents, 5 topics, 6 partitions (ids 100..=106).
+    fn store(tag: &str) -> PathBuf {
+        let d = tmp(tag);
+        let docs = [
+            ("A", "X", "x1", "s000", "red apple fruit sweet orchard"),
+            ("A", "X", "x1", "s001", "green apple fruit sour orchard"),
+            ("A", "X", "x2", "s000", "banana yellow fruit tropical"),
+            ("A", "Y", "y1", "s000", "carrot root vegetable orange"),
+            ("B", "Z", "z1", "s000", "river flows into the sea delta"),
+            ("B", "Z", "z1", "s000", "mountain river valley stream water"),
+            ("B", "Z", "z2", "s000", "desert sand dune dry heat"),
+        ];
+        let mut s = String::new();
+        for (i, (a, b, c, sh, t)) in docs.iter().enumerate() {
+            let shard = format!("{a}/{b}/{c}/{sh}");
+            s.push_str(
+                &serde_json::json!({"id": 100 + i, "l1": a, "l2": b, "l3": c, "shard": shard, "text": t}).to_string(),
+            );
+            s.push('\n');
+        }
+        std::fs::write(d.join("corpus.jsonl"), s).unwrap();
+        build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        d.join("store")
+    }
+
+    fn roots(dir: &Path) -> Vec<(String, String)> {
+        list_parts(dir)
+            .unwrap()
+            .into_iter()
+            .map(|n| {
+                let r = PartitionReader::open(&dir.join("parts").join(&n))
+                    .unwrap()
+                    .manifest()
+                    .root
+                    .clone();
+                (n, r)
+            })
+            .collect()
+    }
+
+    fn found(st: &Store, q: &str) -> Vec<u64> {
+        st.query(q, 64, 3, 64, true).matches.iter().map(|m| m.id).collect()
+    }
+
+    const PROBES: [&str; 4] = ["apple orchard", "river delta water", "purple plum fruit", "sand heat"];
+
+    fn scores(st: &Store) -> Vec<Vec<f64>> {
+        PROBES.iter().map(|q| st.index.leaf_log_scores(q)).collect()
+    }
+
+    #[test]
+    fn teach_then_forget_is_exact_and_survives_reopen() {
+        let dir = store("exact");
+        let before_roots = roots(&dir);
+        let mut st = Store::open(&dir, 64).unwrap();
+        let before = scores(&st);
+        let t = st.teach("A/X/x1", "purple plum fruit juicy orchard", None).unwrap();
+        assert_eq!((t.id, t.op.as_str(), t.new_partition), (107, "teach", false));
+        assert_eq!(found(&st, "purple plum"), vec![107]);
+        // Reopened from the files: same answers and bit-identical scores as the edited handle.
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(found(&re, "purple plum"), vec![107]);
+        assert_eq!(scores(&re), scores(&st));
+        assert_ne!(scores(&st), before);
+        let f = st.forget(107).unwrap();
+        assert_eq!((f.op.as_str(), f.generation), ("forget", 2));
+        assert!(found(&st, "purple plum").is_empty());
+        // Exact: same partition bytes (roots) and the same routing scores, in memory and after reopening.
+        assert_eq!(roots(&dir), before_roots);
+        assert_eq!(scores(&st), before);
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(scores(&re), before);
+        assert!(found(&re, "purple plum").is_empty());
+        assert_eq!(re.generation(), 2);
+    }
+
+    #[test]
+    fn forget_base_new_topic_sliced_overrides_and_compact() {
+        let dir = store("compact");
+        crate::sliced::build(&dir, 4).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        assert_eq!(st.sliced, "ram");
+        assert_eq!(found(&st, "red apple"), vec![100]);
+        st.forget(100).unwrap();
+        assert!(found(&st, "red apple").is_empty());
+        let t = st.teach("C/W/w1", "glacier ice cold north wind", Some(500)).unwrap();
+        assert!(t.new_partition);
+        assert_eq!(t.shard, "C/W/w1/n000006");
+        assert_eq!(found(&st, "glacier ice"), vec![500]);
+        // Reopen: the sliced file still matches the base state; edited and new partitions use their own sketch.
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(re.sliced, "ram");
+        assert_eq!(found(&re, "glacier ice"), vec![500]);
+        assert!(found(&re, "red apple").is_empty());
+        assert_eq!(found(&re, "green apple"), vec![101]);
+        // The sliced sketch cannot be rebuilt over edits; compact folds them and rebuilds it.
+        std::fs::remove_file(dir.join(sliced::SLICED_FILE)).unwrap();
+        assert!(crate::sliced::build(&dir, 4).unwrap_err().contains("compact"));
+        crate::sliced::build(&dir, 4).unwrap_err();
+        let before = scores(&re);
+        let c = compact(&dir, true).unwrap();
+        assert!(c.compacted && !c.resliced && c.documents == 7 && c.topics == 6);
+        assert!(!dir.join(EDITS_FILE).exists());
+        crate::sliced::build(&dir, 4).unwrap();
+        let mut re = Store::open(&dir, 64).unwrap();
+        assert_eq!(re.sliced, "ram");
+        assert_eq!(found(&re, "glacier ice"), vec![500]);
+        assert!(found(&re, "red apple").is_empty());
+        assert_eq!(scores(&re), before);
+        // Generations continue after compaction, and the rewritten id index knows the taught document.
+        assert_eq!(re.generation(), 2);
+        assert_eq!(re.forget(500).unwrap().generation, 3);
+        assert_eq!(
+            re.teach("A/X/x1", "red apple fruit sweet orchard", Some(100))
+                .unwrap()
+                .id,
+            100
+        );
+        assert_eq!(compact(&dir, true).unwrap().generation, 4);
+        assert!(index_ids(&dir).is_ok());
+    }
+
+    #[test]
+    fn crash_after_commit_rolls_forward_and_damage_is_refused() {
+        let dir = store("crash");
+        let p = dir.join("parts").join("p000000.nxdbp");
+        let old = std::fs::read(&p).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let t = st.teach("A/X/x1", "purple plum fruit juicy orchard", None).unwrap();
+        assert_eq!(t.partition, "p000000.nxdbp");
+        drop(st);
+        // Crash after the commit, before the rename: the new file is still `.next`, the old one in place.
+        std::fs::rename(&p, next_of(&p)).unwrap();
+        std::fs::write(&p, &old).unwrap();
+        let st = Store::open(&dir, 64).unwrap();
+        assert_eq!(found(&st, "purple plum"), vec![107]);
+        assert!(!next_of(&p).exists());
+        // Damage: an edited partition with another root and no finished copy is refused, not guessed.
+        std::fs::write(&p, &old).unwrap();
+        assert!(Store::open(&dir, 64).err().unwrap().contains("damaged"));
+    }
+
+    #[test]
+    fn refusals_and_two_writers() {
+        let dir = store("refuse");
+        let mut a = Store::open(&dir, 64).unwrap();
+        let mut b = Store::open(&dir, 64).unwrap();
+        assert!(a
+            .teach("A/X", "two levels only", None)
+            .unwrap_err()
+            .contains("three levels"));
+        assert!(a.teach("A/X/../y", "dots", None).is_err());
+        assert!(a.teach("A/X/x1", "", None).is_err());
+        assert!(a.teach("A/X/x1", "!!! ---", None).unwrap_err().contains("no words"));
+        assert!(a.teach("A/X/x1", &"a ".repeat(40_000), None).is_err());
+        assert!(a
+            .teach("A/X/x1", "duplicate id", Some(103))
+            .unwrap_err()
+            .contains("already exists"));
+        assert!(a.forget(999).unwrap_err().contains("no document"));
+        a.teach("A/X/x1", "first writer wins", None).unwrap();
+        // The second handle opened before that edit: it must not write over it.
+        assert!(b
+            .teach("A/X/x1", "second writer", None)
+            .unwrap_err()
+            .contains("changed since it was opened"));
+        assert!(b.forget(101).is_err());
+        assert!(index_ids(&dir).unwrap_err().contains("compact"));
+        // Edits file damaged on disk: refused at open.
+        let e = dir.join(EDITS_FILE);
+        let mut bytes = std::fs::read(&e).unwrap();
+        let n = bytes.windows(9).position(|w| w == b"\"next_id\"").unwrap();
+        bytes[n + 1] ^= 1;
+        std::fs::write(&e, bytes).unwrap();
+        assert!(Store::open(&dir, 64).is_err());
+    }
+
+    #[test]
+    fn stores_without_id_index_get_one() {
+        let dir = store("ids");
+        std::fs::remove_file(dir.join(IDS_FILE)).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        assert!(st.forget(100).unwrap_err().contains("index-ids"));
+        let r = index_ids(&dir).unwrap();
+        assert_eq!((r.documents, r.partitions), (7, 6));
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.forget(100).unwrap();
+        assert!(found(&st, "red apple").is_empty());
+    }
+}

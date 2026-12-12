@@ -33,8 +33,18 @@
 //   - NXDB-18: an optional shared cache (cache.rs) keeps verified, parsed partitions under a byte cap; concurrent
 //     queries for the same partition read it once; once full, partitions the admission rule declines are streamed
 //     uncached. Only data that passed the chunk checks enters it.
+//   - NXDB-35: teach / forget one document (store_edit.rs) replace one partition copy-on-write and record the
+//     net change in `edits.nxdbp`; `open` applies it, checks every edited partition's root against it, and finishes
+//     an edit a crash interrupted (or refuses the store). See store_edit.rs for the edit controls.
 // Dependencies: partition.rs, router.rs, storage.rs, cache.rs; serde_json (pinned). No new dependency.
 // =============================================================================
+
+#[path = "store_edit.rs"]
+mod edit;
+pub(crate) use edit::edits_in_force;
+/// Largest document `teach` takes (NXDB-35).
+pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
+pub use edit::{compact, edit_bench, index_ids, CompactReport, EditBench, EditReport, IdsReport};
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
@@ -78,8 +88,8 @@ pub struct BuildReport {
     pub seconds: f64,
 }
 
-/// One shard while building: (leaf name, JSONL bytes, word pairs).
-type ShardBuf = (String, Vec<u8>, Vec<Vec<u8>>);
+/// One shard while building: (leaf name, JSONL bytes, word pairs, document ids).
+type ShardBuf = (String, Vec<u8>, Vec<Vec<u8>>, Vec<u64>);
 
 /// Name of partition file number `i`.
 fn part_file(i: usize) -> String {
@@ -150,7 +160,7 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
     let counts = scan_corpus(corpus, |d, leaf, toks| {
         let e = shards
             .entry(d.shard.clone())
-            .or_insert_with(|| (leaf.to_string(), Vec::new(), Vec::new()));
+            .or_insert_with(|| (leaf.to_string(), Vec::new(), Vec::new(), Vec::new()));
         let id = d.id.unwrap_or(next_id);
         next_id = id.saturating_add(1);
         let line = serde_json::json!({"id": id, "text": d.text}).to_string();
@@ -159,6 +169,7 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
         for w in toks.windows(2) {
             e.2.push(bigram_bytes(&w[0], &w[1]));
         }
+        e.3.push(id);
         docs += 1;
     })?;
     if shards.len() > MAX_PARTITIONS {
@@ -166,34 +177,12 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
     }
     let mut written = 0u64;
     let n = shards.len();
-    for (i, (shard, (leaf, jsonl, grams))) in shards.into_iter().enumerate() {
-        let sketch = sketch_of(&grams, sketch_bits).to_bytes();
+    let mut ids: Vec<(u64, u32)> = Vec::with_capacity(docs as usize);
+    for (i, (shard, (leaf, jsonl, grams, doc_ids))) in shards.into_iter().enumerate() {
         let path = parts_dir.join(part_file(i));
-        let reserve = 16 * 1024 + (jsonl.len() as u64 / CHUNK + sketch.len() as u64 / CHUNK + 2) * 80;
-        let mut w = PartitionWriter::create(&path, CHUNK, reserve).map_err(|e| e.to_string())?;
-        w.set_attr("shard", &shard);
-        w.set_attr("leaf", &leaf);
-        w.add_segment(
-            "docs/jsonl",
-            SegmentKind::Table,
-            BTreeMap::new(),
-            &mut &jsonl[..],
-            jsonl.len() as u64,
-        )
-        .map_err(|e| e.to_string())?;
-        let mut sattrs = BTreeMap::new();
-        sattrs.insert("scheme".to_string(), SKETCH_SCHEME.to_string());
-        sattrs.insert("bits_per_item".to_string(), sketch_bits.to_string());
-        w.add_segment(
-            "router/sketch",
-            SegmentKind::Meta,
-            sattrs,
-            &mut &sketch[..],
-            sketch.len() as u64,
-        )
-        .map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())?;
+        write_part(&path, &shard, &leaf, &jsonl, &grams, sketch_bits)?;
         written += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        ids.extend(doc_ids.into_iter().map(|d| (d, i as u32)));
     }
     let topics = counts.encode();
     let rpath = out.join("router.nxdbp");
@@ -210,8 +199,10 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
         topics.len() as u64,
     )
     .map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())?;
+    let router_root = w.finish().map_err(|e| e.to_string())?.root;
     written += std::fs::metadata(&rpath).map(|m| m.len()).unwrap_or(0);
+    // NXDB-35: the document id index teach / forget use (a duplicate id refuses the build).
+    written += edit::write_ids(out, &mut ids, &router_root, n)?;
     Ok(BuildReport {
         partitions: n,
         topics: counts.leaves.len(),
@@ -220,6 +211,45 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
         bytes_written: written,
         seconds: t0.elapsed().as_secs_f64(),
     })
+}
+
+/// Writes one shard partition: `docs/jsonl` and the word-pair sketch of `grams`. Used by `build` and by teach /
+/// forget (NXDB-35), so the same documents always give the same bytes and the same Merkle root. Returns the root
+/// and the sketch.
+pub(crate) fn write_part(
+    path: &Path,
+    shard: &str,
+    leaf: &str,
+    jsonl: &[u8],
+    grams: &[Vec<u8>],
+    sketch_bits: u32,
+) -> Result<(String, router::Bloom), String> {
+    let bloom = sketch_of(grams, sketch_bits);
+    let sketch = bloom.to_bytes();
+    let reserve = 16 * 1024 + (jsonl.len() as u64 / CHUNK + sketch.len() as u64 / CHUNK + 2) * 80;
+    let mut w = PartitionWriter::create(path, CHUNK, reserve).map_err(|e| e.to_string())?;
+    w.set_attr("shard", shard);
+    w.set_attr("leaf", leaf);
+    w.add_segment(
+        "docs/jsonl",
+        SegmentKind::Table,
+        BTreeMap::new(),
+        &mut &jsonl[..],
+        jsonl.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    let mut sattrs = BTreeMap::new();
+    sattrs.insert("scheme".to_string(), SKETCH_SCHEME.to_string());
+    sattrs.insert("bits_per_item".to_string(), sketch_bits.to_string());
+    w.add_segment(
+        "router/sketch",
+        SegmentKind::Meta,
+        sattrs,
+        &mut &sketch[..],
+        sketch.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((w.finish().map_err(|e| e.to_string())?.root, bloom))
 }
 
 /// Reads a whole segment with a cap, verifying every chunk.
@@ -254,6 +284,14 @@ pub struct Store {
     pub sliced: String,
     /// Shared parsed-partition cache (NXDB-18); None = read and parse on every query.
     cache: Option<PartCache>,
+    /// NXDB-35 edit state: router root and sketch bits of this store, the edits in force (None = none), and the
+    /// document id index (loaded on the first teach / forget).
+    router_root: String,
+    sketch_bits: u32,
+    edits: Option<edit::Edits>,
+    ids: Option<edit::IdIndex>,
+    /// Router attribute `edits_generation`: the last edits generation folded in by `compact` (0 = never).
+    edits_folded: u64,
 }
 
 /// One exact match.
@@ -303,23 +341,60 @@ impl Store {
         if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
             return Err("not an nxdb store".into());
         }
-        let counts = TopicCounts::decode(&read_segment(&mut rr, "router/topics", MAX_TOPICS_BYTES)?)?;
+        let router_root = rr.manifest().root.clone();
+        let sketch_bits: u32 = rr
+            .manifest()
+            .attrs
+            .get("sketch_bits")
+            .and_then(|b| b.parse().ok())
+            .filter(|b| (1..=32).contains(b))
+            .unwrap_or(router::DEFAULT_SKETCH_BITS);
+        let folded = rr
+            .manifest()
+            .attrs
+            .get("edits_generation")
+            .and_then(|g| g.parse::<u64>().ok());
+        let mut counts = TopicCounts::decode(&read_segment(&mut rr, "router/topics", MAX_TOPICS_BYTES)?)?;
+        // NXDB-35: apply the edits in force (net word and document counts per topic) before the models are built.
+        let edits = edit::Edits::load_for(dir, &router_root, folded)?;
+        if let Some(e) = &edits {
+            e.apply_to(&mut counts)?;
+        }
         let leaf_of: HashMap<String, usize> = counts.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
         let names = list_parts(dir)?;
         let cap = sketch_ram_mb.saturating_mul(1 << 20);
         let mut parts = Vec::with_capacity(names.len());
         let mut files = Vec::with_capacity(names.len());
-        let mut names_roots = Vec::with_capacity(names.len());
         let mut sketch_bytes = 0u64;
         // NXDB-5c: in Auto mode a sliced sketch file is preferred (same candidates; on the DBpedia bench its sketch
         // pass took 13 us vs 244 us for 1,313 per-partition filters, at +7 % RAM), so the per-partition sketches
         // are loaded only when there is no sliced file or it cannot be used. Forced sliced modes never load them.
         let prefer_sliced = sliced_use == SlicedUse::Auto && dir.join(crate::sliced::SLICED_FILE).exists();
         let mut keep = sliced_use == SlicedUse::Off || (sliced_use == SlicedUse::Auto && !prefer_sliced);
+        // Partitions changed since the sliced sketch / base router (NXDB-35) and the sketches that override them.
+        let mut base_roots: Vec<(String, String)> = Vec::new();
+        let mut overrides: Vec<(usize, router::Bloom)> = Vec::new();
         for n in names {
             let path = dir.join("parts").join(&n);
             let mut r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
-            names_roots.push((n.clone(), r.manifest().root.clone()));
+            let pe = edits.as_ref().and_then(|e| e.parts.get(&n));
+            if let Some(pe) = pe {
+                if r.manifest().root != pe.root {
+                    // SECURITY: an edited partition must have exactly the root the committed edit recorded; a
+                    // crash between commit and rename is finished from the `.next` file, anything else is refused
+                    // (NIST SI-7, CWE-345).
+                    edit::roll_forward(dir, &n, &pe.root)?;
+                    r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
+                }
+            }
+            match pe {
+                Some(pe) => {
+                    if let Some(b) = &pe.base_root {
+                        base_roots.push((n.clone(), b.clone()));
+                    }
+                }
+                None => base_roots.push((n.clone(), r.manifest().root.clone())),
+            }
             let attrs = &r.manifest().attrs;
             let shard = attrs.get("shard").cloned().ok_or_else(|| format!("{n}: no shard"))?;
             let leaf = attrs
@@ -347,6 +422,13 @@ impl Store {
             } else {
                 None
             };
+            if pe.is_some() {
+                let own = match &sketch {
+                    Some(b) => b.clone(),
+                    None => router::Bloom::from_bytes(&read_segment(&mut r, "router/sketch", MAX_SKETCH_BYTES)?)?,
+                };
+                overrides.push((parts.len(), own));
+            }
             parts.push(PartitionInfo {
                 name: shard,
                 leaf,
@@ -370,7 +452,9 @@ impl Store {
                     SlicedUse::Disk => 0,
                     _ => cap,
                 };
-                match SlicedSketch::open(dir, &names_roots, ram_cap) {
+                // NXDB-35: the sliced file describes the partitions as they were before any edit (base roots);
+                // edited and new partitions use their own sketch (set below).
+                match SlicedSketch::open(dir, &base_roots, ram_cap) {
                     // Auto takes the sliced sketch in RAM, or from disk when the per-partition sketches do not fit
                     // either; forced modes take it as asked.
                     Ok(Some(s)) if s.in_ram() || mode != SlicedUse::Auto || !fits => {
@@ -404,6 +488,11 @@ impl Store {
                 }
             }
         };
+        if index.sliced().is_some() {
+            for (p, b) in overrides {
+                index.partitions[p].sketch = Some(b);
+            }
+        }
         Ok(Store {
             dir: dir.to_path_buf(),
             class: storage::detect_class(dir).class,
@@ -414,6 +503,11 @@ impl Store {
             sketch_bytes,
             sketches_in_ram: keep,
             sliced,
+            router_root,
+            sketch_bits,
+            edits,
+            ids: None,
+            edits_folded: folded.unwrap_or(0),
         })
     }
 

@@ -1,0 +1,147 @@
+# Store edits: teach and forget one document (`nxdb store teach / forget / compact`, NXDB-35)
+
+## 1. Overview
+
+catdb (nexus-engine `nexus-catdb`) can add one passage to a category and remove it again; before NXDB-35 an NXDB
+store could only be rebuilt from its whole corpus. The NXDB-34 head-to-head with catdb found that gap first, so
+NXDB-35 closes it without giving up what makes the NXDB format different: partitions stay immutable,
+chunk-verified files with a Merkle root (they can be signed and checked one by one), and the router stays a
+naive Bayes topic model plus word-pair sketches.
+
+* **teach** adds one document to a topic (three levels, `l1/l2/l3`, created if new). It is found by the next
+  query, by exact phrase (sketch path) and by topic.
+* **forget** removes one document by id. Its text leaves the live partition file at once, its words leave the
+  topic counts.
+* **Exact:** topic counts are integers, so teaching a document and forgetting it leaves every routing score
+  bit-identical, and the partition it touched is rewritten to the same bytes and Merkle root.
+* **compact** folds the edits into `router.nxdbp` and the id index, so a store with many edits opens as fast as a
+  freshly built one.
+
+Measured against catdb: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).
+
+## 2. How it works
+
+```mermaid
+flowchart TB
+  T[teach leaf, text, id] --> L[edit lock + store unchanged since open?]
+  F[forget id] --> L
+  L --> P[read the partition, chunk-verified]
+  P --> N[write parts/pNNNNNN.nxdbp.next: new lines + new sketch, synced]
+  N --> E[edits.nxdbp.next: net topic-count deltas, partition roots, ids; synced]
+  E -->|rename = commit| C[edits.nxdbp]
+  C --> R[rename .next over the partition, sync folder]
+  R --> M[update the open index in RAM: counts, sketch, cache entry]
+  O[Store::open] --> A[router counts + edits deltas]
+  O --> V{each edited partition has the committed root?}
+  V -->|no, .next has it| RF[finish the rename: roll forward]
+  V -->|no| X[refuse to open]
+  K[store compact] --> KR[router.nxdbp with folded counts + edits_generation = commit]
+  KR --> KI[ids.nxdbp rewritten, edits.nxdbp removed, sliced sketch rebuilt]
+```
+
+* **Where a taught document goes:** the topic's smallest partition while it holds under 512 KiB of documents
+  (ties: lowest number), else a new partition `parts/pNNNNNN.nxdbp` with shard name `<topic>/nNNNNNN`. Only that one
+  file is rewritten (copy-on-write); other partitions, their roots and signatures stay as they were.
+* **The edits file** (`edits.nxdbp`, format [nxdb-store-edits.md](../files/nxdb-store-edits.md)) holds the *net*
+  change since the router was written: per topic the document count and word count deltas, per edited partition
+  its base root and current root, ids taught and ids forgotten, a generation number and the root of the router
+  it applies to. A partition back at its base root (taught then forgotten) drops out of the file.
+* **The id index** (`ids.nxdbp`) maps every document id of the router's state to its partition: forget finds a
+  document by reading one partition, not the store. It is bound to the router root; stores built before NXDB-35
+  get one with `nxdb store index-ids`.
+* **Routing stays exact during edits:** the open index updates the flat and tree topic models with integer
+  counts (`router.rs` `apply_doc`); a word whose count reaches zero stops counting toward the vocabulary size used
+  for smoothing (`live_words`), so the scores equal those of a store built from the edited corpus. Each edited
+  partition gets a new sketch; with a sliced sketch file (NXDB-5c) the edited partitions' own sketches override
+  their stale rows, and new partitions are tested with their own sketch.
+* **Compaction** writes a new router with the folded counts and attribute `edits_generation`, then the id index,
+  removes the edits file and rebuilds the sliced sketch if there was one (`--no-slice` skips that). A store with
+  edits in force refuses `store slice` and `store index-ids` until it is compacted.
+
+Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `compact`, `index_ids`,
+`edit_bench`, `Edits`, `IdIndex`), `router.rs` (`apply_doc`, `add_leaf`, `push_partition`, `to_counts`),
+`store.rs` (`open_with` applies edits and rolls forward), `cache.rs` (`invalidate`).
+
+## 3. How it is secure
+
+| Threat | Control | Where | Standard |
+|---|---|---|---|
+| Two writers overwrite each other's edits | OS advisory lock on `edit.lock` (`File::try_lock`, released by the OS if the holder dies; 5 s wait then refuse); an editor also refuses when the router root or edits generation changed since it opened the store | `store_edit.rs` `lock`, `begin_edit` | CWE-362, CWE-367, CWE-667 |
+| A crash leaves a half-applied edit | fixed order: partition `.next` synced; edits `.next` synced and renamed (commit); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its `.next` file if that has the right root, else the store is refused | `store_edit.rs`, `store.rs` | NIST SI-7, CWE-345, CWE-662 |
+| Damaged or tampered edits or id files | both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions | `store_edit.rs` `Edits::validate`, `IdIndex::load` | CWE-20, CWE-191, CWE-129, CWE-345 |
+| Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic three allow-listed levels, edits file <= 256 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
+| Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
+| Forgotten text kept somewhere | the partition is replaced at once; the edits file holds only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
+| Disk wear from many small edits | `teach`, `forget`, `compact` take `--wear-ledger` like other writers (teach / forget plan 2 MiB plus twice the edits file; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written) | `bin/nxdb.rs` | NXDB-25 |
+
+Forget removes the text from the live file. As with any file deletion, SSDs and copy-on-write file systems may
+keep old blocks until the device reuses them; a store whose forgotten text must not be recoverable from the raw
+device belongs on an encrypted volume.
+
+## 4. How to use it
+
+```bash
+# once, for a store built before NXDB-35 (builds since then write ids.nxdbp themselves)
+nxdb store index-ids ~/stores/dbpedia
+
+# teach: text from a file or stdin (-), id optional (the next free id is used)
+nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file note.txt
+echo "Tomichi Creek joins the Gunnison River near Gunnison, Colorado." | \
+  nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file - --id 900000001
+nxdb store query ~/stores/dbpedia "Tomichi Creek joins the Gunnison River"
+
+# forget by id
+nxdb store forget ~/stores/dbpedia 900000001
+
+# fold edits into the router (do it after many edits; rebuilds the sliced sketch if the store has one)
+nxdb store compact ~/stores/dbpedia
+nxdb store compact ~/stores/dbpedia --no-slice
+
+# benchmark on a COPY (it forgets and re-teaches n documents, then checks exactness)
+cp -r ~/stores/dbpedia /tmp/dbpedia-copy
+nxdb store edit-bench /tmp/dbpedia-copy ~/rb-data/s200/corpus.jsonl --n 200
+```
+
+Each edit prints a JSON report: `op`, `id`, `leaf`, `shard`, `partition`, `new_partition`, `root`, `generation`,
+`partition_doc_bytes`, `ms`.
+
+## 5. Dependencies
+
+No new crate. `std::fs::File::try_lock` needs Rust 1.89 or newer, so the workspace `rust-version` moved from 1.80
+to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; OSV clean 2026-12-12).
+
+## 6. Limitations and known risks
+
+* Each edit rewrites one partition (on the DBpedia bench about 140 KiB) and the whole edits file, so the edits
+  file and the edit time grow with the number of edits since the last compaction; run `store compact` from time
+  to time. Measured numbers: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).
+* Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
+  handle refuses to edit.
+* While edits are in force the sliced sketch is not rebuilt; edited and new partitions are tested with their own
+  sketches (correct, a little more RAM); `compact` restores one sliced file.
+* Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself);
+  crash recovery is tested on Linux. A Windows crash test is a PC check.
+* A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
+  topic, as before.
+
+## 7. Troubleshooting
+
+| Message | Cause | Fix |
+|---|---|---|
+| `no document id index: run nxdb store index-ids ...` | store built before NXDB-35 | run `nxdb store index-ids <dir>` once |
+| `ids.nxdbp belongs to another router state` | the router changed after the index was written (old copy, or a compaction stopped half way) | `nxdb store index-ids <dir>` |
+| `another process is editing this store; try again` | another editor holds the lock for more than 5 s | wait and retry |
+| `the store changed since it was opened ...` | another writer or a compaction changed the store | open it again (the CLI does this per command) |
+| `edits are in force: run nxdb store compact` | `slice` or `index-ids` on a store with edits | `nxdb store compact <dir>` |
+| `partition ... does not have the root the edits require` | a partition changed outside NXDB or was damaged | restore it from a copy or rebuild the store |
+| `too many edits since the last compaction` | edits file would pass 256 MiB | `nxdb store compact <dir>` |
+| `topic must be three levels like Place/Stream/River` | topic name format | use three `/`-separated parts of letters, digits, `_` |
+
+## 8. Test evidence
+
+* Unit tests (`store::edit::tests`): `teach_then_forget_is_exact_and_survives_reopen`,
+  `forget_base_new_topic_sliced_overrides_and_compact`, `crash_after_commit_rolls_forward_and_damage_is_refused`,
+  `refusals_and_two_writers`, `stores_without_id_index_get_one`; `cargo test -p nxdb` 92 + 2 pass, clippy
+  `-D warnings` clean (2026-12-12).
+* Bench on the 240,942-document store and the catdb comparison:
+  [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).

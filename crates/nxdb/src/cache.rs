@@ -308,6 +308,21 @@ impl PartCache {
         loaded.map_or(Lookup::Unreadable, Lookup::Loaded)
     }
 
+    /// Drops partition `key` from the cache (NXDB-35: its file was replaced by teach / forget). Edits take
+    /// `&mut Store`, so no query, and so no load of this key, runs at the same time.
+    pub fn invalidate(&self, key: usize) {
+        let removed = {
+            let mut st = self.lock();
+            let old = st.map.remove(&key);
+            if let Some((v, t)) = &old {
+                st.order.remove(t);
+                st.used -= v.mem_bytes;
+            }
+            old
+        };
+        drop(removed);
+    }
+
     /// Current counters.
     pub fn stats(&self) -> CacheStats {
         let st = self.lock();

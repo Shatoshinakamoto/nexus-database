@@ -15,7 +15,7 @@ members = ["crates/nxdb"]
 [workspace.package]
 edition = "2021"
 license = "MIT OR Apache-2.0"
-rust-version = "1.80"
+rust-version = "1.89"
 
 [profile.release]
 # SECURITY: abort on integer overflow in release too (CWE-190, NIST SI-16).
