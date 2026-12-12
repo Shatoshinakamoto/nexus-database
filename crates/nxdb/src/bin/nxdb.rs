@@ -80,12 +80,16 @@ const USAGE: &str = "usage:
   nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
   nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--wear-ledger FILE]
   nxdb store forget <store-dir> <id> [--wear-ledger FILE]
+  nxdb store research-lookup <store-dir> <link> [--no-count]
+  nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--wear-ledger FILE]
+  nxdb store import <store-dir> <document> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--wear-ledger FILE]
   nxdb store compact <store-dir> [--no-slice] [--wear-ledger FILE]
   nxdb store index-ids <store-dir>
   nxdb store log <store-dir> [--last N]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
   --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk |
-                 one-shot (as auto, but sliced rows are read per query, not loaded: default of compose and store query)
+                 one-shot (as auto, but sliced rows are read per query, not loaded: default of compose, store query,
+                 teach, forget, research-remember and import)
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
@@ -277,6 +281,25 @@ fn read_text_capped(src: &str, cap: usize) -> Result<String, String> {
         return Err(format!("text is larger than {} KiB", cap >> 10));
     }
     String::from_utf8(bytes).map_err(|_| "text is not UTF-8".to_string())
+}
+
+/// Reads a regular file of at most `cap` bytes (NXDB-38 document import; symlinks and folders refused, CWE-59).
+fn read_file_capped(src: &str, cap: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let m = std::fs::symlink_metadata(src).map_err(|_| "cannot read the document file".to_string())?;
+    if !m.file_type().is_file() {
+        return Err("the document must be a regular file (not a link or folder)".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(src)
+        .map_err(|_| "cannot read the document file".to_string())?
+        .take(cap as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "cannot read the document file".to_string())?;
+    if bytes.len() > cap {
+        return Err(format!("the document is larger than {} MiB", cap >> 20));
+    }
+    Ok(bytes)
 }
 
 fn file_len(p: &Path) -> u64 {
@@ -1194,7 +1217,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let src = flag(args, "--file").ok_or_else(|| usage("store teach needs --file FILE (or -)"))?;
                     let id = num::<u64>(args, "--id").map_err(|e| usage(&e))?;
                     let text = read_text_capped(src, store::MAX_TEACH_BYTES).map_err(rt)?;
-                    let mut st = store::Store::open_with(d, ram, sliced_flag(args)?).map_err(rt)?;
+                    // NXDB-38: one-shot sketch mode by default (one edit per process: the sliced sketch is read
+                    // per lookup, not loaded; measured 57 -> 35 ms per CLI teach on the 241k store).
+                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                        .map_err(rt)?;
                     // Planned: one partition rewrite (<= 1 MiB after the append cap) plus the edits file.
                     let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
                     let charge = wear_begin(args, d, planned)?;
@@ -1205,13 +1231,92 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     );
                     print(&r).map_err(rt)
                 }
+                Some("research-lookup") => {
+                    // NXDB-38: is this link already read and learned? (fresh / stale / missing)
+                    let d = Path::new(args.get(2).ok_or_else(|| usage("store research-lookup needs a store folder"))?);
+                    let url = args
+                        .get(3)
+                        .ok_or_else(|| usage("store research-lookup needs a link"))?;
+                    let count = !args.iter().any(|a| a == "--no-count");
+                    // Light path: research cache, partition list and the page's partitions only (no topic models).
+                    print(&store::research_lookup_dir(d, url, count).map_err(rt)?).map_err(rt)
+                }
+                Some("research-remember") => {
+                    // NXDB-38: learn a page's text into a topic and cache its link.
+                    let d = Path::new(
+                        args.get(2)
+                            .ok_or_else(|| usage("store research-remember needs a store folder"))?,
+                    );
+                    let url = args
+                        .get(3)
+                        .ok_or_else(|| usage("store research-remember needs a link"))?;
+                    let leaf = flag(args, "--leaf")
+                        .ok_or_else(|| usage("store research-remember needs --leaf TOPIC (1 to 6 levels)"))?;
+                    let src = flag(args, "--file")
+                        .ok_or_else(|| usage("store research-remember needs --file FILE (or -)"))?;
+                    let title = flag(args, "--title").unwrap_or("");
+                    let ttl = bounded("--ttl-days", 0, 0, store::MAX_TTL_DAYS as u64)? as u32;
+                    let text = read_text_capped(src, store::MAX_PAGE_BYTES).map_err(rt)?;
+                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                        .map_err(rt)?;
+                    // Planned: a rewrite per part and per old part forgotten (<= 1 MiB each) plus the edits file.
+                    let parts = (text.len() / store::DEFAULT_CHUNK_CHARS + 1) as u64 * 2;
+                    let planned = parts.saturating_mul((2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2));
+                    let charge = wear_begin(args, d, planned)?;
+                    let r = st
+                        .research_remember(url, title, &text, leaf, (ttl > 0).then_some(ttl))
+                        .map_err(rt)?;
+                    let edits = file_len(&d.join("edits.nxdbp")) * (r.new + r.forgotten) as u64;
+                    wear_end(charge, r.bytes_written + edits);
+                    print(&r).map_err(rt)
+                }
+                Some("import") => {
+                    // NXDB-38: teach a document (office file, PDF, e-book via nexus-docconv; Markdown / text
+                    // directly) as cited parts.
+                    let d = Path::new(args.get(2).ok_or_else(|| usage("store import needs a store folder"))?);
+                    let f = args.get(3).ok_or_else(|| usage("store import needs a document file"))?;
+                    let leaf =
+                        flag(args, "--leaf").ok_or_else(|| usage("store import needs --leaf TOPIC (1 to 6 levels)"))?;
+                    let chunk = bounded(
+                        "--chunk-chars",
+                        store::DEFAULT_CHUNK_CHARS as u64,
+                        store::MIN_CHUNK_CHARS as u64,
+                        store::MAX_CHUNK_CHARS as u64,
+                    )? as usize;
+                    let timeout = bounded("--timeout", store::DEFAULT_TIMEOUT.as_secs(), 1, 600)?;
+                    let label = store::label_for_name(f)
+                        .ok_or_else(|| usage("store import takes .md, .markdown, .txt or a format nexus-docconv reads"))?;
+                    let name = flag(args, "--name").unwrap_or(f);
+                    let markdown = if store::is_text_label(label) {
+                        let b = read_file_capped(f, store::MAX_DOC_MARKDOWN_BYTES).map_err(rt)?;
+                        String::from_utf8(b).map_err(|_| rt("the document is not UTF-8 text".to_string()))?
+                    } else {
+                        let conv = store::ExternalConverter::from_env(std::time::Duration::from_secs(timeout))
+                            .ok_or_else(|| {
+                                rt("nexus-docconv not found: set NEXUS_DOCCONV_BIN to its absolute path or put it \
+                                    next to nxdb"
+                                    .to_string())
+                            })?;
+                        let bytes = read_file_capped(f, store::MAX_DOC_INPUT_BYTES).map_err(rt)?;
+                        conv.convert(&bytes, label).map_err(rt)?
+                    };
+                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                        .map_err(rt)?;
+                    let parts = (markdown.len() / chunk + 1).min(store::MAX_DOC_CHUNKS) as u64;
+                    let planned = parts.saturating_mul((2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2));
+                    let charge = wear_begin(args, d, planned)?;
+                    let r = st.import_document(leaf, name, &markdown, chunk).map_err(rt)?;
+                    wear_end(charge, r.bytes_written + file_len(&d.join("edits.nxdbp")) * r.new as u64);
+                    print(&r).map_err(rt)
+                }
                 Some("forget") => {
                     let d = Path::new(args.get(2).ok_or_else(|| usage("store forget needs a store folder"))?);
                     let id: u64 = args
                         .get(3)
                         .and_then(|v| v.parse().ok())
                         .ok_or_else(|| usage("store forget needs a document id"))?;
-                    let mut st = store::Store::open_with(d, ram, sliced_flag(args)?).map_err(rt)?;
+                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                        .map_err(rt)?;
                     let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
                     let charge = wear_begin(args, d, planned)?;
                     let r = st.forget(id).map_err(rt)?;
@@ -1265,8 +1370,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     print(&r).map_err(rt)
                 }
                 _ => Err(usage(
-                    "store needs build, query, batch, concurrency, slice, slice-check, teach, forget, compact, \
-                     index-ids, log or edit-bench",
+                    "store needs build, query, batch, concurrency, slice, slice-check, teach, forget, research-lookup, \
+                     research-remember, import, compact, index-ids, log or edit-bench",
                 )),
             }
         }

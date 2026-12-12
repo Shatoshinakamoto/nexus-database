@@ -1,0 +1,1013 @@
+// =============================================================================
+// File: crates/nxdb/src/store_research.rs   (module `store::research`)
+// Purpose: NXDB-38, the research cache (catdb parity, plan row NXDB-38): a link that was already read and learned is
+//          not fetched again. `research_remember` learns a page's text into a topic of the store (as documents whose
+//          `source` is the normalised link, so `compose` cites it) and records the link; `research_lookup` answers
+//          Fresh (do not fetch: here is what was learned), Stale (past its time-to-live) or Missing.
+//          Two improvements over catdb's `research` table:
+//            * a changed page forgets only the documents this cache taught for that link and that no other cached
+//              link still uses (catdb forgets the shared passage, so a second link that held the same text loses
+//              it; and it can forget a passage a person taught by hand with the same text);
+//            * a page over 64 KiB is learned as heading-aware parts (`link#part-N`) instead of one huge passage.
+//
+//          File: `research.nxdbp` in the store folder: one partition file (chunk SHA-256 + Merkle root, like every
+//          NXDB file) with attrs store_format, research_format (`nxdb-research-v1`), entries, and one JSON segment
+//          `research/entries`: {"entries": [Entry...]} sorted by key. Written copy-on-write (`.next`, synced,
+//          renamed) under the store's edit lock.
+//
+// Inputs:  links, titles, page text and topics from agents or tools (untrusted); research.nxdbp (untrusted: chunk-
+//          verified, schema-checked with unknown keys refused, every value re-validated).
+// Outputs: lookups and reports (JSON-serialisable); documents taught to / forgotten from the store.
+// Security controls:
+//   - CWE-918: nothing here fetches a URL; links are only normalised text.
+//   - CWE-522 / CWE-200: links with credentials (`user:pass@host`) are refused, never stored.
+//   - CWE-20: scheme allow-list (http, https), 2,048-byte link cap, host characters allow-listed, no control
+//     characters or spaces; titles without control characters (cut to 300 characters); time-to-live 0..=3650 days;
+//     page text 1 byte..=256 KiB without NUL; at most 100,000 links; research.nxdbp at most 64 MiB (CWE-400).
+//   - CWE-362 / CWE-367: remember holds the store's edit lock across its forgets, teaches and the file write, so two
+//     writers never interleave; a lookup that counts a hit re-reads the file under the lock.
+//   - NIST SI-7 / CWE-345: a cached document is only returned when its partition passes its Merkle root check and
+//     its text still has the SHA-256 recorded when it was learned; a damaged partition is an error (fail closed).
+//   - Crash safety: an interrupted remember leaves either the old entry (the next remember repairs it) or extra
+//     documents of this link (the next remember finds them by their text and source); never a half-written file.
+// Dependencies: sha2 (pinned, FIPS 180-4 SHA-256), serde / serde_json (pinned), store_edit.rs, store_import.rs.
+//          `normalize_url` is ported from nexus-engine crates/nexus-catdb/src/research.rs (same owner, same licence
+//          MIT OR Apache-2.0) so both databases give one link the same key.
+// =============================================================================
+
+use super::edit::{clear_next, lock_once, next_of, publish_next, roll_forward, Edits, MAX_TEXT_BYTES};
+use super::import::{chunk_markdown, DEFAULT_CHUNK_CHARS, MAX_DOC_CHUNKS};
+use super::{
+    is_part_file, read_leaves_and_parts, read_segment, DocLine, SlicedUse, Store, MAX_DOCS_BYTES, ROUTER_FORMAT,
+    STORE_FORMAT,
+};
+use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
+use crate::router::valid_topic;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// The research cache file in a store folder.
+pub const RESEARCH_FILE: &str = "research.nxdbp";
+/// Format tag of research.nxdbp.
+pub const RESEARCH_FORMAT: &str = "nxdb-research-v1";
+/// Longest accepted link (catdb's cap).
+pub const MAX_URL_LEN: usize = 2048;
+/// Longest kept title, in characters (catdb's cap).
+pub const MAX_TITLE_CHARS: usize = 300;
+/// Longest time-to-live, in days (catdb's cap).
+pub const MAX_TTL_DAYS: u32 = 3650;
+/// Largest page text remembered at once (catdb's cap).
+pub const MAX_PAGE_BYTES: usize = 256 * 1024;
+/// Most links in one cache (CWE-400).
+pub const MAX_ENTRIES: usize = 100_000;
+/// Largest research.nxdbp segment read (CWE-400).
+const MAX_FILE_BYTES: u64 = 64 << 20;
+
+/// Query parameters that only track clicks and never change the page.
+fn is_tracking_param(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("utm_") || matches!(n.as_str(), "fbclid" | "gclid" | "mc_cid" | "mc_eid" | "msclkid")
+}
+
+/// Normalises a link for the research cache (same rules as catdb, so both give one page one key).
+///
+/// * `raw`: the link as given (untrusted).
+/// * Returns the normalised link: lowercase scheme and host, default port removed, fragment removed, tracking
+///   parameters removed, empty path written as `/`.
+/// * Errors: a plain message for anything that is not an `http`/`https` link, or one that carries a user name or
+///   password.
+///
+/// Security: CWE-20 (scheme and host allow-lists, length cap, no control characters or spaces), CWE-522 (links
+/// with credentials are refused, never stored).
+pub fn normalize_url(raw: &str) -> Result<String, String> {
+    let bad = || "link must be a plain http or https URL (at most 2,048 bytes)".to_string();
+    let s = raw.trim();
+    if s.is_empty() || s.len() > MAX_URL_LEN || s.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(bad());
+    }
+    let (scheme, rest) = s.split_once("://").ok_or_else(bad)?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(bad());
+    }
+    // The fragment never reaches the server.
+    let rest = rest.split('#').next().unwrap_or("");
+    let auth_end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(auth_end);
+    if authority.contains('@') {
+        // SECURITY: credentials in links are refused, never stored (CWE-522).
+        return Err("links with a user name or password are refused".into());
+    }
+    let mut host = authority.to_ascii_lowercase();
+    let default_port = if scheme == "http" { ":80" } else { ":443" };
+    if host.ends_with(default_port) && !host.ends_with(']') {
+        host.truncate(host.len() - default_port.len());
+    }
+    if host.is_empty()
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']' | '_'))
+    {
+        return Err(bad());
+    }
+    let (path, query) = match tail.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (tail, None),
+    };
+    let path = if path.is_empty() { "/" } else { path };
+    let mut out = format!("{scheme}://{host}{path}");
+    if let Some(q) = query {
+        let kept: Vec<&str> = q
+            .split('&')
+            .filter(|kv| !kv.is_empty())
+            .filter(|kv| !is_tracking_param(kv.split('=').next().unwrap_or("")))
+            .collect();
+        if !kept.is_empty() {
+            out.push('?');
+            out.push_str(&kept.join("&"));
+        }
+    }
+    Ok(out)
+}
+
+/// SHA-256 (hex) of a normalised link: the cache key (same as catdb's).
+pub fn url_key(normalized: &str) -> String {
+    hex(&Sha256::digest(normalized.as_bytes()))
+}
+
+fn sha_hex(s: &str) -> String {
+    hex(&Sha256::digest(s.as_bytes()))
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// One document a cached link learned.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocRef {
+    id: u64,
+    /// Partition file holding it (documents never move between partition files; compaction keeps them).
+    partition: String,
+    /// SHA-256 of its text when it was learned (a different document under a reused id is never returned).
+    sha256: String,
+    /// True when this cache taught it (it carries this link as its source); only such documents are forgotten when
+    /// the page changes. False: the same text was already in the topic (taught by hand or from another link).
+    owned: bool,
+}
+
+/// One cached link.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    key: String,
+    url: String,
+    title: String,
+    content_sha256: String,
+    topic: String,
+    docs: Vec<DocRef>,
+    fetched_at: i64,
+    expires_at: Option<i64>,
+    hits: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntriesFile {
+    entries: Vec<Entry>,
+}
+
+/// What a lookup found (`status`: `fresh`, `stale` or `missing`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ResearchLookup {
+    /// Cached and within its time-to-live: do not fetch it again.
+    Fresh {
+        url: String,
+        title: String,
+        /// Topic the page was learned into (`None` if its documents were forgotten since).
+        topic: Option<String>,
+        /// The learned text, parts joined by a blank line (`None` if its documents were forgotten since).
+        text: Option<String>,
+        content_sha256: String,
+        /// Document ids the page was learned as.
+        docs: Vec<u64>,
+        /// Unix seconds.
+        fetched_at: i64,
+        /// Unix seconds, `None` = never stale.
+        expires_at: Option<i64>,
+        /// Times this entry answered a counted lookup.
+        hits: u64,
+    },
+    /// Cached but past its time-to-live: fetch it again and call `research_remember`.
+    Stale { url: String, fetched_at: i64 },
+    /// Never read.
+    Missing { url: String },
+}
+
+/// What one `research_remember` did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResearchReport {
+    pub url: String,
+    pub key: String,
+    pub topic: String,
+    /// Document ids of the page (one, or one per part for a page over 64 KiB).
+    pub docs: Vec<u64>,
+    /// Documents written (0 when the topic already held the text).
+    pub new: usize,
+    /// Old documents of this link forgotten because the page changed.
+    pub forgotten: usize,
+    /// True when the page had more parts than the cap (the rest was dropped).
+    pub truncated: bool,
+    pub fetched_at: i64,
+    pub expires_at: Option<i64>,
+    /// Hits kept from the earlier entry of this link.
+    pub hits: u64,
+    /// Document bytes of the partitions rewritten (forgets and new documents) plus research.nxdbp: the estimate a
+    /// wear ledger is settled with.
+    pub bytes_written: u64,
+    pub ms: f64,
+}
+
+/// Reads and validates research.nxdbp (an absent file is an empty cache).
+///
+/// Security: chunk-verified read, size cap, unknown keys refused, every value re-checked (CWE-20, CWE-502 n/a: JSON
+/// into fixed types only, NIST SI-7).
+fn load(dir: &Path) -> Result<BTreeMap<String, Entry>, String> {
+    let path = dir.join(RESEARCH_FILE);
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let mut r = PartitionReader::open(&path).map_err(|e| format!("{RESEARCH_FILE}: {e}"))?;
+    let a = &r.manifest().attrs;
+    if a.get("research_format").map(String::as_str) != Some(RESEARCH_FORMAT)
+        || a.get("store_format").map(String::as_str) != Some(STORE_FORMAT)
+    {
+        return Err(format!("{RESEARCH_FILE} has an unknown format"));
+    }
+    let f: EntriesFile = serde_json::from_slice(&read_segment(&mut r, "research/entries", MAX_FILE_BYTES)?)
+        .map_err(|_| format!("{RESEARCH_FILE} is not valid JSON of the expected shape"))?;
+    if f.entries.len() > MAX_ENTRIES {
+        return Err(format!("{RESEARCH_FILE} holds too many links"));
+    }
+    let bad = |what: &str| Err(format!("{RESEARCH_FILE} has an invalid {what}"));
+    let mut out = BTreeMap::new();
+    for e in f.entries {
+        if normalize_url(&e.url).ok().as_deref() != Some(e.url.as_str()) || url_key(&e.url) != e.key {
+            return bad("link");
+        }
+        if e.title.chars().any(char::is_control) || e.title.chars().count() > MAX_TITLE_CHARS + 1 {
+            return bad("title");
+        }
+        if !is_hex64(&e.content_sha256) || !valid_topic(&e.topic) {
+            return bad("entry");
+        }
+        if e.docs.is_empty()
+            || e.docs.len() > MAX_DOC_CHUNKS
+            || e.docs
+                .iter()
+                .any(|d| !is_part_file(&d.partition) || !is_hex64(&d.sha256))
+        {
+            return bad("document list");
+        }
+        if e.expires_at.is_some_and(|x| x < e.fetched_at) {
+            return bad("time-to-live");
+        }
+        if out.insert(e.key.clone(), e).is_some() {
+            return bad("duplicate link");
+        }
+    }
+    Ok(out)
+}
+
+/// Writes research.nxdbp copy-on-write. Caller holds the edit lock.
+fn save(dir: &Path, entries: &BTreeMap<String, Entry>) -> Result<(), String> {
+    let path = dir.join(RESEARCH_FILE);
+    clear_next(&path)?;
+    let f = EntriesFile {
+        entries: entries.values().cloned().collect(),
+    };
+    let json = serde_json::to_vec(&f).map_err(|_| "cannot encode the research cache".to_string())?;
+    if json.len() as u64 > MAX_FILE_BYTES {
+        return Err("the research cache is full".into());
+    }
+    let mut w = PartitionWriter::create(&next_of(&path), 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
+        .map_err(|e| e.to_string())?;
+    w.set_attr("store_format", STORE_FORMAT);
+    w.set_attr("research_format", RESEARCH_FORMAT);
+    w.set_attr("entries", &entries.len().to_string());
+    w.add_segment(
+        "research/entries",
+        SegmentKind::Meta,
+        BTreeMap::new(),
+        &mut &json[..],
+        json.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    publish_next(&path)
+}
+
+/// The lookup shared by the open-store path and the light path: `texts` returns a page's document texts (None when
+/// one was forgotten). Counting re-reads the cache under the edit lock and rewrites it.
+fn lookup_with(
+    dir: &Path,
+    url: &str,
+    count_hit: bool,
+    now: i64,
+    texts: impl Fn(&[DocRef]) -> Result<Option<Vec<String>>, String>,
+) -> Result<ResearchLookup, String> {
+    let norm = normalize_url(url)?;
+    let key = url_key(&norm);
+    let _lock = if count_hit { lock_once(dir)? } else { None };
+    let mut entries = load(dir)?;
+    let Some(e) = entries.get_mut(&key) else {
+        return Ok(ResearchLookup::Missing { url: norm });
+    };
+    if e.expires_at.is_some_and(|x| x <= now) {
+        return Ok(ResearchLookup::Stale {
+            url: norm,
+            fetched_at: e.fetched_at,
+        });
+    }
+    let texts = texts(&e.docs)?;
+    if count_hit {
+        e.hits = e.hits.saturating_add(1);
+    }
+    let out = ResearchLookup::Fresh {
+        url: norm,
+        title: e.title.clone(),
+        topic: texts.as_ref().map(|_| e.topic.clone()),
+        text: texts.map(|t| t.join("\n\n")),
+        content_sha256: e.content_sha256.clone(),
+        docs: e.docs.iter().map(|d| d.id).collect(),
+        fetched_at: e.fetched_at,
+        expires_at: e.expires_at,
+        hits: e.hits,
+    };
+    if count_hit {
+        save(dir, &entries)?;
+    }
+    Ok(out)
+}
+
+/// NXDB-38 light path: the roots a v2 store's partitions must have, read without the topic models (the router's
+/// leaves and partition list, and the committed edits); None for a v1 router.
+struct LightRoots {
+    dir: PathBuf,
+    listed: HashMap<String, String>,
+    edits: Option<Edits>,
+}
+
+impl LightRoots {
+    fn load(dir: &Path) -> Result<Option<LightRoots>, String> {
+        let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        let a = &rr.manifest().attrs;
+        if a.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
+            return Err("not an nxdb store".into());
+        }
+        if a.get("router_format").map(String::as_str) != Some(ROUTER_FORMAT) {
+            return Ok(None);
+        }
+        let folded = a.get("edits_generation").and_then(|g| g.parse::<u64>().ok());
+        let router_root = rr.manifest().root.clone();
+        let (_, parts) = read_leaves_and_parts(&mut rr)?;
+        let edits = Edits::load_for(dir, &router_root, folded)?;
+        Ok(Some(LightRoots {
+            dir: dir.to_path_buf(),
+            listed: parts.into_iter().map(|p| (p.file, p.root)).collect(),
+            edits,
+        }))
+    }
+
+    /// Same answer as `Store::page_texts`, reading each named partition once.
+    ///
+    /// Security: a partition must have the root the router or the committed edits name (an interrupted edit is
+    /// finished from its `.next` file, as `open` does); every chunk is verified while reading (NIST SI-7, CWE-345).
+    fn texts(&self, docs: &[DocRef]) -> Result<Option<Vec<String>>, String> {
+        let mut cache: HashMap<&str, HashMap<u64, String>> = HashMap::new();
+        let mut out = Vec::with_capacity(docs.len());
+        for d in docs {
+            if !cache.contains_key(d.partition.as_str()) {
+                cache.insert(d.partition.as_str(), self.read_part(&d.partition)?);
+            }
+            match cache[d.partition.as_str()].get(&d.id) {
+                Some(text) if sha_hex(text) == d.sha256 => out.push(text.clone()),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    fn read_part(&self, name: &str) -> Result<HashMap<u64, String>, String> {
+        let edited = self
+            .edits
+            .as_ref()
+            .and_then(|e| e.parts.get(name))
+            .map(|p| p.root.as_str());
+        let Some(want) = edited.or_else(|| self.listed.get(name).map(String::as_str)) else {
+            return Err("the research cache names a partition that is not in the store".into());
+        };
+        let path = self.dir.join("parts").join(name);
+        let failed = || format!("partition {name} failed its check");
+        let mut r = PartitionReader::open(&path).map_err(|_| failed())?;
+        if r.manifest().root != want {
+            if edited.is_none() {
+                return Err(failed());
+            }
+            roll_forward(&self.dir, name, want)?;
+            r = PartitionReader::open(&path).map_err(|_| failed())?;
+            if r.manifest().root != want {
+                return Err(failed());
+            }
+        }
+        let data = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).map_err(|_| failed())?;
+        Ok(data
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .filter_map(|l| serde_json::from_slice::<DocLine>(l).ok())
+            .map(|d| (d.id, d.text))
+            .collect())
+    }
+}
+
+/// NXDB-38: looks a link up without opening the whole store: reads research.nxdbp, the router's partition list and
+/// the partitions of the page only (no topic models), so a one-shot lookup costs milliseconds. A store with a v1
+/// router falls back to a full open. Same answers and errors as [`Store::research_lookup`].
+pub fn research_lookup_dir(dir: &Path, url: &str, count_hit: bool) -> Result<ResearchLookup, String> {
+    match LightRoots::load(dir)? {
+        Some(l) => lookup_with(dir, url, count_hit, now_secs(), |docs| l.texts(docs)),
+        None => Store::open_with(dir, 0, SlicedUse::OneShot)?.research_lookup(url, count_hit),
+    }
+}
+
+impl Store {
+    /// NXDB-38: looks a link up in the research cache. Fresh means: do not fetch it again.
+    ///
+    /// * `count_hit`: add one to the entry's hit count (rewrites research.nxdbp under the edit lock); read-only
+    ///   callers (the MCP server) pass false.
+    ///
+    /// Errors: a refused link, a damaged research.nxdbp, a partition of the page that fails its check, or a page
+    /// in a partition this handle does not know (the store changed since it was opened: open it again).
+    pub fn research_lookup(&self, url: &str, count_hit: bool) -> Result<ResearchLookup, String> {
+        self.research_lookup_at(url, count_hit, now_secs())
+    }
+
+    pub(crate) fn research_lookup_at(&self, url: &str, count_hit: bool, now: i64) -> Result<ResearchLookup, String> {
+        lookup_with(&self.dir, url, count_hit, now, |docs| self.page_texts(docs))
+    }
+
+    /// The texts of a page's documents, or None when any of them was forgotten (or replaced under its id).
+    fn page_texts(&self, docs: &[DocRef]) -> Result<Option<Vec<String>>, String> {
+        let mut out = Vec::with_capacity(docs.len());
+        for d in docs {
+            let p = self.file_index(&d.partition).ok_or(
+                "the research cache names a partition this handle does not know (the store changed since it was \
+                 opened; open it again)",
+            )?;
+            // SECURITY: verified read; a damaged partition is an error, not "forgotten" (fail closed, NIST SI-7).
+            let (part, _, _) = self.read_docs(p).ok_or_else(|| {
+                format!(
+                    "partition {} failed its check (damaged, or changed by another writer: open the store again)",
+                    d.partition
+                )
+            })?;
+            match part.into_iter().find(|(id, _, _)| *id == d.id) {
+                Some((_, text, _)) if sha_hex(&text) == d.sha256 => out.push(text),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// NXDB-38: learns what was read from a link into topic `topic` and caches the link.
+    ///
+    /// * `title`: page title (control characters refused; cut to 300 characters).
+    /// * `content`: page text, 1 byte..=256 KiB; up to 64 KiB it is one document (its text exactly), above that
+    ///   heading-aware parts of about 4,000 characters.
+    /// * `ttl_days`: `None` or 0 = never stale, else 1..=3650.
+    ///
+    /// A changed page first forgets the documents this cache taught for the link that no other cached link uses;
+    /// the same page again changes no document (teach's duplicate rule) and keeps the hit count.
+    ///
+    /// Errors: a refused link, title, text, topic or time-to-live; a full cache; any teach / forget error.
+    pub fn research_remember(
+        &mut self,
+        url: &str,
+        title: &str,
+        content: &str,
+        topic: &str,
+        ttl_days: Option<u32>,
+    ) -> Result<ResearchReport, String> {
+        self.research_remember_at(url, title, content, topic, ttl_days, now_secs())
+    }
+
+    pub(crate) fn research_remember_at(
+        &mut self,
+        url: &str,
+        title: &str,
+        content: &str,
+        topic: &str,
+        ttl_days: Option<u32>,
+        now: i64,
+    ) -> Result<ResearchReport, String> {
+        let t0 = Instant::now();
+        let norm = normalize_url(url)?;
+        let key = url_key(&norm);
+        let title = title.trim();
+        // SECURITY: titles are shown to people and models: no control characters, bounded (CWE-20, CWE-117).
+        if title.len() > MAX_TITLE_CHARS * 4 || title.chars().any(char::is_control) {
+            return Err("title must be at most 1,200 bytes without control characters".into());
+        }
+        let title = match title.char_indices().nth(MAX_TITLE_CHARS) {
+            Some((i, _)) => format!("{}…", &title[..i]),
+            None => title.to_string(),
+        };
+        if ttl_days.is_some_and(|d| d > MAX_TTL_DAYS) {
+            return Err(format!("time-to-live must be 0 to {MAX_TTL_DAYS} days"));
+        }
+        if content.is_empty() || content.len() > MAX_PAGE_BYTES || content.contains('\0') {
+            return Err("page text must be 1 byte to 256 KiB without NUL".into());
+        }
+        if !valid_topic(topic) {
+            return Err("topic must be 1 to 6 levels like Place/Stream/River (letters, digits, _)".into());
+        }
+        let sha = sha_hex(content);
+        // SECURITY: one writer for the whole remember: forgets, teaches and the cache file (CWE-362).
+        let _lock = lock_once(&self.dir)?;
+        let mut entries = load(&self.dir)?;
+        if !entries.contains_key(&key) && entries.len() >= MAX_ENTRIES {
+            return Err("the research cache is full".into());
+        }
+        let old = entries.get(&key).cloned();
+        let mut forgotten = 0;
+        let mut written = 0u64;
+        if let Some(o) = old.as_ref().filter(|o| o.content_sha256 != sha) {
+            for d in &o.docs {
+                // A document another cached link still uses stays; that link takes over ownership if this one
+                // taught it, so it is forgotten when the last link using it changes.
+                let mut shared = false;
+                for (k, other) in entries.iter_mut() {
+                    if *k == key {
+                        continue;
+                    }
+                    for r in other.docs.iter_mut().filter(|r| r.id == d.id) {
+                        r.owned |= d.owned;
+                        shared = true;
+                    }
+                }
+                if shared || !d.owned {
+                    continue;
+                }
+                match self.forget(d.id) {
+                    Ok(r) => {
+                        forgotten += 1;
+                        written += r.partition_doc_bytes;
+                    }
+                    // Forgotten in between (by hand, or a crash after an earlier forget): nothing left to do.
+                    Err(e) if e.starts_with("no document with id") => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        // The pieces to teach: the page itself, or its parts.
+        let (pieces, truncated): (Vec<(String, String)>, bool) = if content.len() <= MAX_TEXT_BYTES {
+            (vec![(content.to_string(), norm.clone())], false)
+        } else {
+            let parts = chunk_markdown(&title, &norm, content, DEFAULT_CHUNK_CHARS, MAX_DOC_CHUNKS);
+            let truncated = parts.len() >= MAX_DOC_CHUNKS;
+            let pieces = parts
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let src = if i == 0 {
+                        norm.clone()
+                    } else {
+                        format!("{norm}#part-{}", i + 1)
+                    };
+                    (t, src)
+                })
+                .collect();
+            (pieces, truncated)
+        };
+        let mut docs = Vec::with_capacity(pieces.len());
+        let mut new = 0;
+        for (text, src) in &pieces {
+            let r = match self.teach_with_source(topic, text, None, Some(src)) {
+                Ok(r) => r,
+                // A part without words (a rule line) is skipped, as catdb does.
+                Err(e) if e == "text has no words" && pieces.len() > 1 => continue,
+                Err(e) => return Err(e),
+            };
+            let owned = match r.duplicate_of {
+                None => {
+                    new += 1;
+                    written += r.partition_doc_bytes;
+                    true
+                }
+                // The topic already held this text: owned only if it carries this link (taught by this cache
+                // before, for example by a remember that a crash interrupted before its cache write).
+                Some(_) => self.source_of(&r.partition, r.id)?.as_deref() == Some(src.as_str()),
+            };
+            docs.push(DocRef {
+                id: r.id,
+                partition: r.partition,
+                sha256: sha_hex(text),
+                owned,
+            });
+        }
+        if docs.is_empty() {
+            return Err("text has no words".into());
+        }
+        let expires_at = match ttl_days {
+            Some(d) if d > 0 => Some(now + i64::from(d) * 86_400),
+            _ => None,
+        };
+        let hits = old.as_ref().map_or(0, |o| o.hits);
+        let ids = docs.iter().map(|d| d.id).collect();
+        entries.insert(
+            key.clone(),
+            Entry {
+                key: key.clone(),
+                url: norm.clone(),
+                title,
+                content_sha256: sha,
+                topic: topic.to_string(),
+                docs,
+                fetched_at: now,
+                expires_at,
+                hits,
+            },
+        );
+        save(&self.dir, &entries)?;
+        written += std::fs::metadata(self.dir.join(RESEARCH_FILE)).map_or(0, |m| m.len());
+        Ok(ResearchReport {
+            url: norm,
+            key,
+            topic: topic.to_string(),
+            docs: ids,
+            new,
+            forgotten,
+            truncated,
+            fetched_at: now,
+            expires_at,
+            hits,
+            bytes_written: written,
+            ms: t0.elapsed().as_secs_f64() * 1e3,
+        })
+    }
+
+    /// The stored source of document `id` in partition file `name` (verified read).
+    fn source_of(&self, name: &str, id: u64) -> Result<Option<String>, String> {
+        let p = self
+            .file_index(name)
+            .ok_or("teach named a partition that is not in the store")?;
+        let (docs, _, _) = self
+            .read_docs(p)
+            .ok_or_else(|| format!("partition {name} failed its check"))?;
+        Ok(docs.into_iter().find(|(i, _, _)| *i == id).and_then(|(_, _, s)| s))
+    }
+
+    /// Number of cached links (0 without a research cache).
+    pub fn research_entries(&self) -> Result<usize, String> {
+        load(&self.dir).map(|e| e.len())
+    }
+
+    /// Test helper: true when a document with `id` is in any partition this handle knows.
+    #[cfg(test)]
+    fn read_docs_by_id_for_test(&self, id: u64) -> bool {
+        (0..self.files.len()).any(|p| self.read_docs(p).is_some_and(|(d, _, _)| d.iter().any(|x| x.0 == id)))
+    }
+
+    /// Test helper: the partition file of a cached link's first document.
+    #[cfg(test)]
+    fn research_part_for_test(&self, url: &str) -> String {
+        let e = load(&self.dir).unwrap();
+        e[&url_key(&normalize_url(url).unwrap())].docs[0].partition.clone()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::compose::{compose, render, ComposeCfg};
+    use crate::store::build;
+    use std::path::PathBuf;
+
+    /// A small store (5 documents, 3 topics) in a fresh temporary folder.
+    pub(crate) fn small_store(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-research-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let docs = [
+            ("science", "space", "orbit", "rocket engines burn fuel to reach orbit"),
+            ("science", "space", "orbit", "moon phases follow the lunar orbit"),
+            ("science", "life", "cells", "cells divide by mitosis"),
+            ("docs", "finance", "misc", "invoices are paid within thirty days"),
+            ("docs", "finance", "misc", "the office closes on public holidays"),
+        ];
+        let mut s = String::new();
+        for (i, (a, b, c, t)) in docs.iter().enumerate() {
+            let shard = format!("{a}/{b}/{c}/s000");
+            s.push_str(&serde_json::json!({"id": i, "l1": a, "l2": b, "l3": c, "shard": shard, "text": t}).to_string());
+            s.push('\n');
+        }
+        std::fs::write(d.join("corpus.jsonl"), s).unwrap();
+        build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        d.join("store")
+    }
+
+    fn fresh(l: ResearchLookup) -> (Option<String>, Option<String>, u64, Vec<u64>) {
+        match l {
+            ResearchLookup::Fresh {
+                topic,
+                text,
+                hits,
+                docs,
+                ..
+            } => (topic, text, hits, docs),
+            other => panic!("expected fresh, got {other:?}"),
+        }
+    }
+
+    /// Mirrors catdb's contract test `research_cache_answers_without_a_second_fetch` (nexus-engine
+    /// crates/nexus-catdb/tests/catdb_contracts.rs), plus stale, uncounted and survive-reopen checks.
+    #[test]
+    fn research_cache_answers_without_a_second_fetch() {
+        let dir = small_store("contract");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let url = "https://Example.org/launch?utm_source=feed#top";
+        assert!(matches!(
+            st.research_lookup(url, true).unwrap(),
+            ResearchLookup::Missing { .. }
+        ));
+        let r = st
+            .research_remember(
+                url,
+                "Launch news",
+                "The heavy rocket launch reached orbit with three satellites.",
+                "science/space",
+                Some(30),
+            )
+            .unwrap();
+        assert_eq!((r.new, r.forgotten, r.docs.len()), (1, 0, 1));
+        assert_eq!(r.url, "https://example.org/launch");
+        let (topic, text, hits, _) = fresh(st.research_lookup("https://example.org/launch", true).unwrap());
+        assert_eq!(topic.as_deref(), Some("science/space"));
+        assert!(text.unwrap().contains("heavy rocket"));
+        assert_eq!(hits, 1);
+        // An uncounted lookup (read-only callers) leaves the count alone.
+        assert_eq!(fresh(st.research_lookup(url, false).unwrap()).2, 1);
+        // The light path (no topic models) gives the same answer, and counts the same way.
+        assert_eq!(
+            research_lookup_dir(&dir, url, false).unwrap(),
+            st.research_lookup(url, false).unwrap()
+        );
+        assert_eq!(fresh(research_lookup_dir(&dir, url, true).unwrap()).2, 2);
+        assert_eq!(fresh(st.research_lookup(url, false).unwrap()).2, 2);
+        // Learned while researching: the page now feeds context, cited by its link.
+        let c = compose(&st, "heavy rocket satellites", &ComposeCfg::default()).unwrap();
+        assert!(
+            c.chunks
+                .iter()
+                .any(|ch| ch.cite.as_deref() == Some("https://example.org/launch")),
+            "{c:?}"
+        );
+        assert!(render(&c).contains("https://example.org/launch ("));
+        // A changed page replaces the old copy (one copy per link).
+        let n = st.index.total_docs();
+        let r2 = st
+            .research_remember(
+                url,
+                "Launch news",
+                "Updated: the heavy rocket launch was scrubbed.",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        assert_eq!((r2.new, r2.forgotten, r2.hits), (1, 1, 2));
+        assert_eq!(st.index.total_docs(), n);
+        assert_eq!(st.research_entries().unwrap(), 1);
+        // The same page again writes nothing and keeps the count.
+        let r3 = st
+            .research_remember(
+                url,
+                "Launch news",
+                "Updated: the heavy rocket launch was scrubbed.",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        assert_eq!((r3.new, r3.forgotten, r3.docs.clone()), (0, 0, r2.docs.clone()));
+        // Links with credentials are refused.
+        assert!(st
+            .research_remember(
+                "https://user:pw@example.org/x",
+                "t",
+                "some text here",
+                "science/space",
+                None
+            )
+            .is_err());
+        // Time-to-live: stale after it, never stale without one; survives reopening.
+        st.research_remember_at(
+            "https://e.org/ttl",
+            "T",
+            "comet tails point away",
+            "science/space",
+            Some(1),
+            1_000,
+        )
+        .unwrap();
+        drop(st);
+        let st = Store::open(&dir, 64).unwrap();
+        assert!(matches!(
+            st.research_lookup_at("https://e.org/ttl", false, 1_000 + 86_399)
+                .unwrap(),
+            ResearchLookup::Fresh { .. }
+        ));
+        assert!(matches!(
+            st.research_lookup_at("https://e.org/ttl", false, 1_000 + 86_400)
+                .unwrap(),
+            ResearchLookup::Stale { fetched_at: 1_000, .. }
+        ));
+        assert!(matches!(
+            st.research_lookup_at(url, false, i64::MAX).unwrap(),
+            ResearchLookup::Fresh { .. }
+        ));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// NXDB-38 improvement over catdb: a page change never forgets text a person taught or another cached link
+    /// still uses; ownership passes to the last link using a document.
+    #[test]
+    fn shared_and_hand_taught_text_survives_a_page_change() {
+        let dir = small_store("shared");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let hand = st.teach("science/space", "comets carry ice and dust", None).unwrap();
+        let a = st
+            .research_remember(
+                "https://a.org/",
+                "A",
+                "comets carry ice and dust",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        assert_eq!((a.new, a.docs.clone()), (0, vec![hand.id]));
+        st.research_remember("https://a.org/", "A", "asteroids are rocky", "science/space", None)
+            .unwrap();
+        assert!(st.read_docs_by_id_for_test(hand.id), "hand-taught text was forgotten");
+        // Two links with the same text share one document; it stays until the last of them changes.
+        let b = st
+            .research_remember(
+                "https://b.org/",
+                "B",
+                "auroras glow near the poles",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        let c = st
+            .research_remember(
+                "https://c.org/",
+                "C",
+                "auroras glow near the poles",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        assert_eq!((b.new, c.new, b.docs.clone()), (1, 0, c.docs.clone()));
+        let n = st.index.total_docs();
+        let b2 = st
+            .research_remember(
+                "https://b.org/",
+                "B",
+                "meteor showers peak in august",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        assert_eq!(b2.forgotten, 0);
+        assert_eq!(
+            fresh(st.research_lookup("https://c.org/", false).unwrap()).1.as_deref(),
+            Some("auroras glow near the poles")
+        );
+        let c2 = st
+            .research_remember(
+                "https://c.org/",
+                "C",
+                "solar wind shapes comet tails",
+                "science/space",
+                None,
+            )
+            .unwrap();
+        assert_eq!(c2.forgotten, 1);
+        assert!(!st.read_docs_by_id_for_test(b.docs[0]));
+        assert_eq!(st.index.total_docs(), n + 1);
+        // Forgotten by hand: still cached (no second fetch), but its text and topic are gone (catdb's rule).
+        st.forget(c2.docs[0]).unwrap();
+        let (topic, text, _, _) = fresh(st.research_lookup("https://c.org/", false).unwrap());
+        assert_eq!((topic, text), (None, None));
+        let (topic, text, _, _) = fresh(research_lookup_dir(&dir, "https://c.org/", false).unwrap());
+        assert_eq!((topic, text), (None, None));
+        // After a compaction (edits folded into the router list) the light path still finds and checks the pages.
+        drop(st);
+        crate::store::compact(&dir, false).unwrap();
+        let (_, text, _, _) = fresh(research_lookup_dir(&dir, "https://b.org/", false).unwrap());
+        assert_eq!(text.as_deref(), Some("meteor showers peak in august"));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A page over 64 KiB is learned in cited parts; a damaged partition or cache file is refused, never served.
+    #[test]
+    fn big_page_in_parts_and_damage_is_refused() {
+        let dir = small_store("big");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let mut page = String::new();
+        for i in 0..40 {
+            page.push_str(&format!("# Section {i}\n"));
+            page.push_str(&format!("nebula{i} gas cloud stars form slowly. ").repeat(50));
+            page.push('\n');
+        }
+        assert!(page.len() > MAX_TEXT_BYTES);
+        let r = st
+            .research_remember("https://big.org/p", "Big", &page, "science/space", None)
+            .unwrap();
+        assert!(r.docs.len() > 10 && r.new == r.docs.len() && !r.truncated, "{r:?}");
+        let (_, text, _, _) = fresh(st.research_lookup("https://big.org/p", false).unwrap());
+        assert!(text.unwrap().contains("nebula39 gas"));
+        let c = compose(&st, "nebula17 gas cloud", &ComposeCfg::default()).unwrap();
+        assert!(
+            c.chunks.iter().any(|ch| ch
+                .cite
+                .as_deref()
+                .is_some_and(|s| s.starts_with("https://big.org/p#part-"))),
+            "{c:?}"
+        );
+        // Flip one byte inside the partition holding the first part: the lookup refuses (fail closed).
+        let part = dir.join("parts").join(st.research_part_for_test("https://big.org/p"));
+        drop(st);
+        let mut b = std::fs::read(&part).unwrap();
+        let at = b.windows(8).position(|w| w == b"nebula0 ").unwrap();
+        b[at] ^= 0x20;
+        std::fs::write(&part, b).unwrap();
+        let st = Store::open(&dir, 64).unwrap();
+        assert!(st
+            .research_lookup("https://big.org/p", false)
+            .unwrap_err()
+            .contains("failed its check"));
+        assert!(research_lookup_dir(&dir, "https://big.org/p", false)
+            .unwrap_err()
+            .contains("failed its check"));
+        // A damaged cache file is refused too.
+        let f = dir.join(RESEARCH_FILE);
+        let mut b = std::fs::read(&f).unwrap();
+        let at = b.windows(9).position(|w| w == b"https://b").unwrap();
+        b[at + 8] = b'x';
+        std::fs::write(&f, b).unwrap();
+        assert!(st.research_lookup("https://big.org/p", false).is_err());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn spellings_of_one_page_share_a_key_like_catdb() {
+        let a = normalize_url("HTTPS://Example.ORG:443/a/b?utm_source=x&id=7#top").unwrap();
+        let b = normalize_url("https://example.org/a/b?id=7").unwrap();
+        assert_eq!(a, "https://example.org/a/b?id=7");
+        assert_eq!(url_key(&a), url_key(&b));
+        assert_eq!(normalize_url("http://example.org").unwrap(), "http://example.org/");
+        // catdb's key for the same link (sha256 hex of the normalised text): both databases agree.
+        assert_eq!(url_key("http://example.org/"), sha_hex("http://example.org/"));
+    }
+
+    #[test]
+    fn hostile_links_are_refused() {
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://x.org/",
+            "https://exa mple.org/",
+            "https://example.org/\nx",
+            "https:///nohost",
+            "https://ex<am>ple.org/",
+        ] {
+            assert!(normalize_url(bad).is_err(), "{bad}");
+        }
+        assert!(normalize_url("https://user:pw@example.org/")
+            .unwrap_err()
+            .contains("user name or password"));
+        assert!(normalize_url(&format!("https://e.org/{}", "a".repeat(MAX_URL_LEN))).is_err());
+    }
+}

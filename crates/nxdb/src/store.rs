@@ -53,9 +53,24 @@
 
 #[path = "store_edit.rs"]
 mod edit;
+#[path = "store_import.rs"]
+mod import;
+#[path = "store_research.rs"]
+mod research;
 pub(crate) use edit::edits_in_force;
+// NXDB-38: research cache and document import.
+pub use import::{
+    chunk_markdown, citation_name, is_text_label, label_for_name, safe_code, ExternalConverter, ImportReport, BIN_ENV,
+    DEFAULT_CHUNK_CHARS, DEFAULT_TIMEOUT, DOC_LABELS, MAX_CHUNK_CHARS, MAX_DOC_CHUNKS, MAX_DOC_INPUT_BYTES,
+    MAX_DOC_MARKDOWN_BYTES, MIN_CHUNK_CHARS, TEXT_LABELS,
+};
+pub use research::{
+    normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES, MAX_TTL_DAYS,
+    RESEARCH_FILE,
+};
 /// Largest document `teach` takes (NXDB-35).
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
+pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
     compact, edit_bench, index_ids, read_log, CompactReport, EditBench, EditReport, IdsReport, LogEntry, LogReport,
 };
@@ -393,6 +408,52 @@ pub(crate) fn write_router(
 /// Router state read at open: the index (no partitions yet), the router format, and the v2 partition list.
 type RouterState = (Index, &'static str, Option<Vec<PartRecord>>);
 
+/// The topic names / document counts and the partition list of a v2 router, validated (NXDB-36; split out for the
+/// NXDB-38 light research lookup, which needs the expected partition roots but not the topic models).
+///
+/// Security: allow-listed, unique topic names; allow-listed file names in strictly increasing order; shards under
+/// their own topic; 64-hex roots; the count the router attribute states (CWE-20, CWE-22).
+fn read_leaves_and_parts(rr: &mut PartitionReader) -> Result<(RouterLeaves, Vec<PartRecord>), String> {
+    let l: RouterLeaves = serde_json::from_slice(&read_segment(rr, "router/leaves", MAX_LEAVES_BYTES)?)
+        .map_err(|_| "router topics are not valid JSON of the expected shape".to_string())?;
+    let mut seen = HashSet::new();
+    // SECURITY: allow-listed, unique topic names; one document count per topic (CWE-20).
+    if l.format != ROUTER_FORMAT
+        || l.leaves.len() != l.docs.len()
+        || l.leaves.len() > router::MAX_LEAVES
+        || l.leaves
+            .iter()
+            .any(|n| !router::valid_topic(n) || !seen.insert(n.as_str()))
+    {
+        return Err("router topics are not valid".into());
+    }
+    let rp: RouterParts = serde_json::from_slice(&read_segment(rr, "router/parts", MAX_PARTS_BYTES)?)
+        .map_err(|_| "router partition list is not valid JSON of the expected shape".to_string())?;
+    let attr_parts = rr
+        .manifest()
+        .attrs
+        .get("partitions")
+        .and_then(|p| p.parse::<usize>().ok());
+    // SECURITY: allow-listed file names in strictly increasing order (unique, CWE-22), shards under their
+    // own topic, topics in range, 64-hex roots, and the count the router attribute states (CWE-20).
+    let ok = rp.format == PARTS_FORMAT
+        && rp.parts.len() <= MAX_PARTITIONS
+        && attr_parts == Some(rp.parts.len())
+        && rp.parts.windows(2).all(|w| w[0].file < w[1].file)
+        && rp.parts.iter().all(|p| {
+            is_part_file(&p.file)
+                && (p.leaf as usize) < l.leaves.len()
+                && router::valid_name(&p.shard)
+                && p.shard.starts_with(&format!("{}/", l.leaves[p.leaf as usize]))
+                && p.root.len() == 64
+                && p.root.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+    if !ok {
+        return Err("router partition list is not valid".into());
+    }
+    Ok((l, rp.parts))
+}
+
 /// Reads the topic models of an open router file into an index without partitions: v2 loads the word table as
 /// bytes (validated in one pass, no per-word allocation), v1 decodes the topic counts and transposes them.
 ///
@@ -406,50 +467,14 @@ fn read_router(rr: &mut PartitionReader) -> Result<RouterState, String> {
             Ok((Index::from_counts(counts, Vec::new())?, "nxdb-router-v1", None))
         }
         Some(ROUTER_FORMAT) => {
-            let l: RouterLeaves = serde_json::from_slice(&read_segment(rr, "router/leaves", MAX_LEAVES_BYTES)?)
-                .map_err(|_| "router topics are not valid JSON of the expected shape".to_string())?;
-            let mut seen = HashSet::new();
-            // SECURITY: allow-listed, unique topic names; one document count per topic (CWE-20).
-            if l.format != ROUTER_FORMAT
-                || l.leaves.len() != l.docs.len()
-                || l.leaves.len() > router::MAX_LEAVES
-                || l.leaves
-                    .iter()
-                    .any(|n| !router::valid_topic(n) || !seen.insert(n.as_str()))
-            {
-                return Err("router topics are not valid".into());
-            }
-            let rp: RouterParts = serde_json::from_slice(&read_segment(rr, "router/parts", MAX_PARTS_BYTES)?)
-                .map_err(|_| "router partition list is not valid JSON of the expected shape".to_string())?;
-            let attr_parts = rr
-                .manifest()
-                .attrs
-                .get("partitions")
-                .and_then(|p| p.parse::<usize>().ok());
-            // SECURITY: allow-listed file names in strictly increasing order (unique, CWE-22), shards under their
-            // own topic, topics in range, 64-hex roots, and the count the router attribute states (CWE-20).
-            let ok = rp.format == PARTS_FORMAT
-                && rp.parts.len() <= MAX_PARTITIONS
-                && attr_parts == Some(rp.parts.len())
-                && rp.parts.windows(2).all(|w| w[0].file < w[1].file)
-                && rp.parts.iter().all(|p| {
-                    is_part_file(&p.file)
-                        && (p.leaf as usize) < l.leaves.len()
-                        && router::valid_name(&p.shard)
-                        && p.shard.starts_with(&format!("{}/", l.leaves[p.leaf as usize]))
-                        && p.root.len() == 64
-                        && p.root.bytes().all(|b| b.is_ascii_hexdigit())
-                });
-            if !ok {
-                return Err("router partition list is not valid".into());
-            }
+            let (l, parts) = read_leaves_and_parts(rr)?;
             let index = read_segment(rr, "router/word-index", MAX_WORD_INDEX_BYTES)?;
             let data = read_segment(rr, "router/words", MAX_TOPICS_BYTES)?;
             let table = WordTable::load(&index, data, l.leaves.len())?;
             Ok((
                 Index::from_table(l.leaves, l.docs, table, Vec::new())?,
                 ROUTER_FORMAT,
-                Some(rp.parts),
+                Some(parts),
             ))
         }
         Some(_) => Err("unknown router format (written by a newer nxdb?)".into()),
@@ -468,8 +493,9 @@ fn read_segment(r: &mut PartitionReader, name: &str, cap: u64) -> Result<Vec<u8>
     r.read_range(name, 0, len, cap).map_err(|e| e.to_string())
 }
 
-/// A partition's documents `(id, text)`, its `docs/jsonl` byte size and its Merkle root (hex) (NXDB-6).
-pub(crate) type PartDocs = (Vec<(u64, String)>, u64, String);
+/// A partition's documents `(id, text, source)`, its `docs/jsonl` byte size and its Merkle root (hex) (NXDB-6;
+/// `source` since NXDB-38: the link or file name a document was learned from, when it has one).
+pub(crate) type PartDocs = (Vec<(u64, String, Option<String>)>, u64, String);
 
 /// An opened store.
 pub struct Store {
@@ -928,7 +954,7 @@ impl Store {
             .split(|b| *b == b'\n')
             .filter(|l| !l.is_empty())
             .filter_map(|l| serde_json::from_slice::<DocLine>(l).ok())
-            .map(|d| (d.id, d.text))
+            .map(|d| (d.id, d.text, d.source))
             .collect();
         Some((docs, data.len() as u64, root))
     }
@@ -948,6 +974,10 @@ impl Store {
 struct DocLine {
     id: u64,
     text: String,
+    /// NXDB-38: where the document came from (a normalised link or `file name[#part-N]`), shown as the citation.
+    /// Optional: documents from `store build` have none.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 /// True when `needle` appears in `hay` as consecutive words (an empty needle matches nothing). The cached path's

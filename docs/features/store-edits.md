@@ -25,6 +25,11 @@ naive Bayes topic model plus word-pair sketches.
 
 Measured against catdb: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).
 
+NXDB-38 adds `Store::teach_with_source` (a document with a citation: a link or a file name, shown by `compose`),
+used by the [research cache](research-cache.md) and [document import](document-import.md), and makes `--sliced
+one-shot` the default of the teach and forget commands (one edit per process; 57 -> 31-42 ms per CLI teach on the
+241k store).
+
 ## 2. How it works
 
 ```mermaid
@@ -81,7 +86,8 @@ Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `com
 
 | Threat | Control | Where | Standard |
 |---|---|---|---|
-| Two writers overwrite each other's edits | OS advisory lock on `edit.lock` (`File::try_lock`, released by the OS if the holder dies; 5 s wait then refuse); an editor also refuses when the router root or edits generation changed since it opened the store | `store_edit.rs` `lock`, `begin_edit` | CWE-362, CWE-367, CWE-667 |
+| Two writers overwrite each other's edits | OS advisory lock on `edit.lock` (`File::try_lock`, released by the OS if the holder dies; 5 s wait then refuse); an editor also refuses when the router root or edits generation changed since it opened the store. NXDB-38: a research remember or document import holds the lock across all its teaches and forgets (the thread records which store folder it holds, so a teach inside it does not wait for itself, and a lock on one store never skips locking another) | `store_edit.rs` `lock`, `lock_once`, `begin_edit` | CWE-362, CWE-367, CWE-667 |
+| Unbounded citation labels (NXDB-38) | `teach_with_source`: a document's `source` is 1 to 4,096 bytes without control characters; `compose` neutralises it like the text | `store_edit.rs` `teach_with_source`, `compose.rs` `render` | CWE-20, CWE-74 |
 | A crash leaves a half-applied edit | fixed order: partition `.next` synced; edits `.next` synced and renamed (commit); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its `.next` file if that has the right root, else the store is refused | `store_edit.rs`, `store.rs` | NIST SI-7, CWE-345, CWE-662 |
 | Damaged or tampered edits or id files | both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions | `store_edit.rs` `Edits::validate`, `IdIndex::load` | CWE-20, CWE-191, CWE-129, CWE-345 |
 | A damaged partition hides a duplicate (NXDB-37) | a candidate partition that fails its root or chunk check stops the teach with an error instead of being skipped | `store_edit.rs` `find_duplicate` | NIST SI-7, CWE-345 |

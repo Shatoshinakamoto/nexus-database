@@ -1,0 +1,601 @@
+// =============================================================================
+// File: crates/nxdb/src/store_import.rs   (module `store::import`)
+// Purpose: NXDB-38, document import (catdb parity with NTI-71, plan row NXDB-38): an office file, PDF or e-book is
+//          converted to Markdown by the isolated `nexus-docconv` program (nexus-engine), and the Markdown is taught
+//          to a topic of the store as heading-aware parts, each with the file name (`name`, `name#part-N`) as its
+//          source, so `compose` cites it. Markdown and plain-text files are read directly (no converter).
+//          NXDB never parses office formats itself: the parser runs in nexus-docconv's own isolated helper (seccomp
+//          CPU-parser profile, rlimits, no network; Linux x86_64), started here as a separate program.
+//
+// Inputs:  document bytes and names (untrusted); the converter path from the operator (`NEXUS_DOCCONV_BIN`,
+//          absolute) or beside the running program; topic and part size from the caller.
+// Outputs: Markdown (from the converter), taught documents, an import report.
+// Security controls:
+//   - CWE-78: the converter runs with a fixed argument vector (`-`, `--format LABEL`, `--timeout S`), no shell.
+//   - CWE-426 / CWE-427: the program is an absolute operator-set path or this program's sibling; PATH is never
+//     searched; a relative `NEXUS_DOCCONV_BIN` is ignored, not resolved.
+//   - CWE-214: the converter's environment is cleared (no key or token of this process reaches it).
+//   - CWE-400: input at most 32 MiB, Markdown at most 16 MiB (the converter is drained past the cap so it cannot
+//     block), error text at most 4 KiB, a wall-clock limit with kill, at most 1,024 parts per document.
+//   - CWE-209 / CWE-532: only a sanitised refusal code (`docconv-...`, `[a-z0-9:=,>_-]`, 96 characters) leaves a
+//     failed conversion; the converter's other output (which may echo document text) is dropped.
+//   - CWE-20: format labels are an allow-list (`DOC_LABELS`, the converter's own list, plus md / markdown / txt).
+//   - CWE-200: a document is cited by its file name only (control characters removed, folders stripped, 512
+//     characters), never by a local path.
+//   - CWE-362: an import holds the store's edit lock across all its parts (no other writer interleaves).
+// Dependencies: std only (plus store_edit.rs). `ExternalConverter` and `chunk_markdown` are ported from nexus-engine
+//          crates/nexus-catdb/src/{docs,chunk}.rs (same owner, same licence MIT OR Apache-2.0) so both databases
+//          split and cite a document the same way.
+// =============================================================================
+
+use super::edit::lock_once;
+use super::Store;
+use serde::Serialize;
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Formats the converter accepts (same list as nexus-engine `nexus_runtime::doc_convert::LABELS` and catdb).
+pub const DOC_LABELS: &[&str] = &[
+    "doc", "docx", "docm", "odt", "pdf", "ppt", "pps", "pot", "pptx", "pptm", "ppsx", "ppsm", "rtf", "epub", "xlsx",
+    "xlsm", "xlsb", "xls", "ods", "odp", "csv",
+];
+/// Formats read directly as UTF-8 text (no converter).
+pub const TEXT_LABELS: &[&str] = &["md", "markdown", "txt"];
+/// Largest document handed to the converter (the converter's own input cap).
+pub const MAX_DOC_INPUT_BYTES: usize = 32 * 1024 * 1024;
+/// Largest Markdown accepted (from the converter or a text file).
+pub const MAX_DOC_MARKDOWN_BYTES: usize = 16 * 1024 * 1024;
+/// Environment variable naming the `nexus-docconv` program (absolute path).
+pub const BIN_ENV: &str = "NEXUS_DOCCONV_BIN";
+/// Default wall-clock limit for one conversion.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Default part size, in characters (catdb's default).
+pub const DEFAULT_CHUNK_CHARS: usize = 4000;
+/// Smallest part size, in characters.
+pub const MIN_CHUNK_CHARS: usize = 500;
+/// Largest part size, in characters: 12,000 characters (at most 48,000 bytes) plus the context lines stay under the
+/// 64 KiB document cap, so no part is ever cut (catdb allows 64,000 characters and cuts parts at 256 KiB).
+pub const MAX_CHUNK_CHARS: usize = 12_000;
+/// Most parts taken from one document (the rest is dropped and reported as `truncated`).
+pub const MAX_DOC_CHUNKS: usize = 1024;
+/// Longest document name kept, in characters.
+const MAX_NAME_CHARS: usize = 512;
+
+/// The label for a file name by its extension (`Report.PDF` -> `pdf`), from `DOC_LABELS` or `TEXT_LABELS`.
+pub fn label_for_name(name: &str) -> Option<&'static str> {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let (_, ext) = file.rsplit_once('.')?;
+    if ext.is_empty() || ext.len() > 8 || !ext.is_ascii() {
+        return None;
+    }
+    let lower = ext.to_ascii_lowercase();
+    DOC_LABELS.iter().chain(TEXT_LABELS).copied().find(|l| *l == lower)
+}
+
+/// True for a label read directly as text.
+pub fn is_text_label(label: &str) -> bool {
+    TEXT_LABELS.contains(&label)
+}
+
+/// Keeps a refusal code display-safe: `docconv-` then `[a-z0-9:=,>_-]`, at most 96 characters; anything else becomes
+/// `docconv-failed` (CWE-209, CWE-117).
+pub fn safe_code(code: &str) -> String {
+    let c = code.trim();
+    if c.is_empty()
+        || c.len() > 96
+        || !c.starts_with("docconv-")
+        || !c
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b":=,>_-".contains(&b))
+    {
+        return "docconv-failed".into();
+    }
+    c.to_string()
+}
+
+/// A document's citation name: file name only (folders stripped), control characters removed, at most 512
+/// characters; "document" when nothing is left (CWE-200: no local path is ever stored).
+pub fn citation_name(name: &str) -> String {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let n: String = file.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
+    let n = n.trim();
+    if n.is_empty() {
+        "document".into()
+    } else {
+        n.to_string()
+    }
+}
+
+/// Runs the `nexus-docconv` program (person mode, document on standard input) as the converter.
+#[derive(Clone, Debug)]
+pub struct ExternalConverter {
+    bin: PathBuf,
+    timeout: Duration,
+}
+
+impl ExternalConverter {
+    /// Finds the program: `env` (the value of `NEXUS_DOCCONV_BIN`) when it is an absolute path to a file, else
+    /// `nexus-docconv` (`.exe` on Windows) next to `exe`. Never searches PATH (CWE-426).
+    pub fn locate(env: Option<&OsStr>, exe: Option<&Path>) -> Option<PathBuf> {
+        if let Some(v) = env.filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(v);
+            // SECURITY: only an absolute path the operator set; a relative value is ignored, not resolved.
+            return (p.is_absolute() && p.is_file()).then_some(p);
+        }
+        let name = if cfg!(windows) {
+            "nexus-docconv.exe"
+        } else {
+            "nexus-docconv"
+        };
+        let sib = exe?.parent()?.join(name);
+        sib.is_file().then_some(sib)
+    }
+
+    /// `locate` with this process's environment and program path, and a wall-clock limit.
+    pub fn from_env(timeout: Duration) -> Option<Self> {
+        let env = std::env::var_os(BIN_ENV);
+        let exe = std::env::current_exe().ok();
+        Self::locate(env.as_deref(), exe.as_deref()).map(|bin| Self::new(bin, timeout))
+    }
+
+    /// A converter for program `bin` with a wall-clock limit (clamped to 1..=600 s).
+    pub fn new(bin: PathBuf, timeout: Duration) -> Self {
+        Self {
+            bin,
+            timeout: Duration::from_secs(timeout.as_secs().clamp(1, 600)),
+        }
+    }
+
+    /// Converts `bytes` of format `label` (one of `DOC_LABELS`) to Markdown.
+    ///
+    /// Errors: a display-safe code: `docconv-unsupported-format`, `docconv-empty-input`, `docconv-too-large`,
+    /// `docconv-unavailable` (cannot start), `docconv-timeout`, `docconv-bad-output`, or the converter's own refusal
+    /// code (for example `docconv-needs-ocr:pages=1-3` or `docconv-unavailable:platform`).
+    ///
+    /// Security: fixed argv, cleared environment, capped streams (drained past the caps), killed on timeout; only a
+    /// sanitised code leaves a failure (see the file header).
+    pub fn convert(&self, bytes: &[u8], label: &str) -> Result<String, String> {
+        if !DOC_LABELS.contains(&label) {
+            return Err("docconv-unsupported-format".into());
+        }
+        if bytes.is_empty() {
+            return Err("docconv-empty-input".into());
+        }
+        if bytes.len() > MAX_DOC_INPUT_BYTES {
+            return Err("docconv-too-large".into());
+        }
+        let mut cmd = Command::new(&self.bin);
+        // SECURITY: fixed argument vector, no shell (CWE-78); the converter enforces the same limit itself.
+        cmd.args(["-", "--format", label, "--timeout", &self.timeout.as_secs().to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // SECURITY: nothing from this process's environment (keys, tokens) reaches the converter (CWE-214).
+            .env_clear();
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            // Windows programs need SystemRoot to start; it carries no secret.
+            cmd.env("SystemRoot", root);
+        }
+        let mut child = cmd.spawn().map_err(|_| "docconv-unavailable".to_string())?;
+        let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("docconv-unavailable".into());
+        };
+        let input = bytes.to_vec();
+        // Writer and readers run on their own threads so a full pipe can never dead-lock the conversion. They are
+        // never joined: a program the converter started (a grandchild) can keep the pipes open after the converter
+        // was killed, and the answer must not wait for it (the threads end when the last pipe end closes).
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+            // Dropping stdin closes it: the converter sees the end of the input.
+        });
+        let (out_tx, out_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            // SECURITY: capped read (CWE-400); one byte over the cap marks the answer as too large, and the rest is
+            // drained so the converter never blocks on a full pipe.
+            let _ = (&mut stdout)
+                .take(MAX_DOC_MARKDOWN_BYTES as u64 + 1)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            let _ = out_tx.send(buf);
+        });
+        let (err_tx, err_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = (&mut stderr).take(4096).read_to_end(&mut buf);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            let _ = err_tx.send(buf);
+        });
+        // The grace period (up to 10 s, at most the limit itself) covers the converter's start-up and clean-up.
+        let deadline = Instant::now() + self.timeout + Duration::from_secs(10).min(self.timeout);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let Some(status) = status else {
+            return Err("docconv-timeout".into());
+        };
+        // SECURITY: the streams are waited for only until the deadline (at least 1 s), so a pipe held open by a
+        // leftover process cannot hang the caller (CWE-400).
+        let left = deadline
+            .saturating_duration_since(Instant::now())
+            .max(Duration::from_secs(1));
+        let Ok(out) = out_rx.recv_timeout(left) else {
+            return Err("docconv-timeout".into());
+        };
+        let err = err_rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+        if status.success() {
+            if out.len() > MAX_DOC_MARKDOWN_BYTES {
+                return Err("docconv-bad-output".into());
+            }
+            return String::from_utf8(out).map_err(|_| "docconv-bad-output".to_string());
+        }
+        // The converter writes `nexus-docconv: refused: CODE` on a refusal; anything else is a generic failure.
+        let text = String::from_utf8_lossy(&err);
+        let code = text
+            .lines()
+            .find_map(|l| l.strip_prefix("nexus-docconv: refused: "))
+            .map(|c| c.split_whitespace().next().unwrap_or(""))
+            .unwrap_or("");
+        Err(safe_code(code))
+    }
+}
+
+/// Splits `text` into heading-aware parts of about `max_chars` characters (clamped to 500..=12,000), at most
+/// `max_chunks` (clamped to 1..=1,024). Each part starts with a context line (`title › heading`) and a
+/// `Source: <source>` line, so a part still says where it came from when shown alone, and two documents' parts never
+/// share text (teach's duplicate rule then never merges two documents).
+///
+/// Rules (catdb's): a heading line starts a new part once the current one holds a quarter of `max_chars`; a part
+/// that would exceed `max_chars` is closed at a line boundary; one over-long line is cut at character boundaries.
+///
+/// Security: one linear pass, bounded output (CWE-400); the text is inert data.
+pub fn chunk_markdown(title: &str, source: &str, text: &str, max_chars: usize, max_chunks: usize) -> Vec<String> {
+    let cap = max_chunks.clamp(1, MAX_DOC_CHUNKS);
+    let max_chars = max_chars.clamp(MIN_CHUNK_CHARS, MAX_CHUNK_CHARS);
+    let title: String = title.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
+    let source: String = source.chars().filter(|c| !c.is_control()).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_chars = 0usize;
+    let mut heading = String::new();
+    let mut cur_heading = String::new();
+    let flush = |out: &mut Vec<String>, cur: &mut String, cur_chars: &mut usize, h: &str| {
+        if cur.trim().is_empty() {
+            cur.clear();
+            *cur_chars = 0;
+            return;
+        }
+        let ctx = match (title.is_empty(), h.is_empty()) {
+            (false, false) if h != title => format!("{title} › {h}\n"),
+            (false, _) => format!("{title}\n"),
+            (true, false) => format!("{h}\n"),
+            (true, true) => String::new(),
+        };
+        let src = if source.is_empty() {
+            String::new()
+        } else {
+            format!("Source: {source}\n")
+        };
+        out.push(format!("{ctx}{src}{}", cur.trim_end()));
+        cur.clear();
+        *cur_chars = 0;
+    };
+    for line in text.lines() {
+        if out.len() >= cap {
+            break;
+        }
+        if line.starts_with('#') {
+            if cur_chars >= max_chars / 4 {
+                flush(&mut out, &mut cur, &mut cur_chars, &cur_heading);
+            }
+            heading = line
+                .trim_start_matches('#')
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect();
+            if cur_chars == 0 {
+                cur_heading = heading.clone();
+            }
+        }
+        let n = line.chars().count();
+        if cur_chars + n + 1 > max_chars && cur_chars > 0 {
+            flush(&mut out, &mut cur, &mut cur_chars, &cur_heading);
+            cur_heading = heading.clone();
+        }
+        if n > max_chars {
+            // One huge line: cut it into pieces of `max_chars` characters.
+            let chars: Vec<char> = line.chars().collect();
+            for piece in chars.chunks(max_chars) {
+                if out.len() >= cap {
+                    break;
+                }
+                cur.extend(piece.iter());
+                cur_chars = piece.len();
+                flush(&mut out, &mut cur, &mut cur_chars, &cur_heading);
+            }
+            continue;
+        }
+        if cur_chars == 0 {
+            cur_heading = heading.clone();
+        }
+        cur.push_str(line);
+        cur.push('\n');
+        cur_chars += n + 1;
+    }
+    if out.len() < cap {
+        flush(&mut out, &mut cur, &mut cur_chars, &cur_heading);
+    }
+    out
+}
+
+/// What importing one document did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ImportReport {
+    pub topic: String,
+    /// The citation name (file name only).
+    pub source: String,
+    /// Document ids of the parts, in order (an id repeats when two parts had the same text).
+    pub doc_ids: Vec<u64>,
+    /// Parts written (0 when the topic already held every part: the same document imported again).
+    pub new: usize,
+    /// Parts the document was split into.
+    pub parts: usize,
+    /// True when the document had more parts than the cap (the rest was dropped).
+    pub truncated: bool,
+    /// Document bytes of the partitions rewritten (one rewrite per new part; edits file and sketches not counted):
+    /// the estimate a wear ledger is settled with.
+    pub bytes_written: u64,
+    pub ms: f64,
+}
+
+impl Store {
+    /// NXDB-38: teaches a document's Markdown to topic `topic` as heading-aware parts cited `name` and
+    /// `name#part-N` (`chunk_chars`: part size, clamped to 500..=12,000 characters).
+    ///
+    /// Importing the same document again writes nothing (teach's duplicate rule, per part).
+    ///
+    /// Errors: a refused topic, Markdown over 16 MiB or with NUL, a document without words, or any teach error (the
+    /// parts taught before it stay: each is a whole, committed edit).
+    pub fn import_document(
+        &mut self,
+        topic: &str,
+        name: &str,
+        markdown: &str,
+        chunk_chars: usize,
+    ) -> Result<ImportReport, String> {
+        let t0 = Instant::now();
+        if markdown.len() > MAX_DOC_MARKDOWN_BYTES || markdown.contains('\0') {
+            return Err("document text must be at most 16 MiB without NUL".into());
+        }
+        let name = citation_name(name);
+        let parts = chunk_markdown(&name, &name, markdown, chunk_chars, MAX_DOC_CHUNKS);
+        let truncated = parts.len() >= MAX_DOC_CHUNKS;
+        // SECURITY: one writer for the whole document (CWE-362).
+        let _lock = lock_once(&self.dir)?;
+        let mut out = ImportReport {
+            topic: topic.to_string(),
+            source: name.clone(),
+            doc_ids: Vec::new(),
+            new: 0,
+            parts: parts.len(),
+            truncated,
+            bytes_written: 0,
+            ms: 0.0,
+        };
+        for (i, text) in parts.iter().enumerate() {
+            let source = if i == 0 {
+                name.clone()
+            } else {
+                format!("{name}#part-{}", i + 1)
+            };
+            match self.teach_with_source(topic, text, None, Some(&source)) {
+                Ok(r) => {
+                    if r.duplicate_of.is_none() {
+                        out.new += 1;
+                        out.bytes_written += r.partition_doc_bytes;
+                    }
+                    out.doc_ids.push(r.id);
+                }
+                // A part without words (a rule line, a table border) is skipped, as catdb does.
+                Err(e) if e == "text has no words" => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if out.doc_ids.is_empty() {
+            return Err("the document has no text".into());
+        }
+        out.ms = t0.elapsed().as_secs_f64() * 1e3;
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_names_and_codes() {
+        assert_eq!(label_for_name("Report.PDF"), Some("pdf"));
+        assert_eq!(label_for_name("dir/notes.md"), Some("md"));
+        assert_eq!(label_for_name("a.exe"), None);
+        assert_eq!(label_for_name("noext"), None);
+        assert_eq!(citation_name("/home/someone/secret/plan\n.docx"), "plan.docx");
+        assert_eq!(citation_name("C:\\Users\\x\\a.pdf"), "a.pdf");
+        assert_eq!(citation_name("\u{7}"), "document");
+        assert_eq!(safe_code("docconv-needs-ocr:pages=1-3"), "docconv-needs-ocr:pages=1-3");
+        assert_eq!(safe_code("docconv-x <script>"), "docconv-failed");
+        assert_eq!(safe_code("secret text from the file"), "docconv-failed");
+        assert_eq!(safe_code(&format!("docconv-{}", "a".repeat(100))), "docconv-failed");
+    }
+
+    #[test]
+    fn chunker_matches_catdb_rules_and_stays_under_the_document_cap() {
+        let body = "word ".repeat(150); // 750 characters
+        let text = format!("# Intro\n{body}\n## Install\n{body}\n## Use\nshort\n");
+        let c = chunk_markdown("Guide", "", &text, 1000, MAX_DOC_CHUNKS);
+        assert_eq!(c.len(), 3, "{c:#?}");
+        assert!(c[0].starts_with("Guide › Intro\n# Intro"));
+        assert!(c[1].starts_with("Guide › Install\n## Install"));
+        assert!(c[2].starts_with("Guide › Use\n## Use\nshort"));
+        assert_eq!(
+            chunk_markdown("G", "", "# A\nshort\n## B\nalso short\n", 1000, 64).len(),
+            1
+        );
+        assert_eq!(
+            chunk_markdown("T", "https://e.org/a", "one line", 4000, 64),
+            vec!["T\nSource: https://e.org/a\none line".to_string()]
+        );
+        assert_eq!(chunk_markdown("", "", &"x".repeat(2500), 1000, 64).len(), 3);
+        assert!(chunk_markdown("T", "", "", 4000, 64).is_empty());
+        // Capped at 1,024 parts even when asked for more.
+        let huge = "line of text\n".repeat(60_000);
+        assert_eq!(chunk_markdown("D", "", &huge, 500, usize::MAX).len(), MAX_DOC_CHUNKS);
+        // Worst case bytes: 4-byte characters at the largest part size, longest title, heading and source.
+        let wide = "\u{1F600}".repeat(MAX_CHUNK_CHARS * 3);
+        let long = "\u{1F600}".repeat(600);
+        let src = "s".repeat(super::super::edit::MAX_SOURCE_BYTES);
+        for p in chunk_markdown(&long, &src, &format!("# {long}\n{wide}"), usize::MAX, 8) {
+            assert!(p.len() <= super::super::edit::MAX_TEXT_BYTES, "{}", p.len());
+        }
+    }
+
+    /// Mirrors catdb's `converted_markdown_is_taught_with_citable_sources` (nexus-engine crates/nexus-catdb/src/
+    /// docs.rs) on an NXDB store.
+    #[test]
+    fn converted_markdown_is_taught_with_citable_sources() {
+        use crate::compose::{compose, render, ComposeCfg};
+        let dir = super::super::research::tests::small_store("import");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let section = "The quarterly budget for travel is 4200 euros. ".repeat(40);
+        let md = format!("# Budget report\n\n## Travel\n\n{section}\n\n## Hardware\n\nNew laptops arrive in March.\n");
+        let t = st
+            .import_document("docs/finance", "/home/someone/report.docx", &md, 1000)
+            .unwrap();
+        assert_eq!((t.topic.as_str(), t.source.as_str()), ("docs/finance", "report.docx"));
+        assert!(t.doc_ids.len() >= 2, "{t:?}");
+        assert_eq!(t.new, t.doc_ids.len());
+        assert!(!t.truncated);
+        // Importing the same document again adds nothing.
+        let again = st.import_document("docs/finance", "report.docx", &md, 1000).unwrap();
+        assert_eq!(again.new, 0);
+        assert_eq!(again.doc_ids, t.doc_ids);
+        // Context for a question finds the part and cites the file (and part) it came from; no local path.
+        let c = compose(&st, "When do the new laptops arrive?", &ComposeCfg::default()).unwrap();
+        let s = render(&c);
+        assert!(s.contains("New laptops arrive in March"), "{s}");
+        assert!(s.contains("report.docx"), "{s}");
+        assert!(!s.contains("/home/someone"), "{s}");
+        // Nothing teachable: refused.
+        assert!(st.import_document("docs/finance", "empty.pdf", "  \n\n", 1000).is_err());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// A fake converter program (shell script) for the process tests.
+    #[cfg(unix)]
+    fn fake(tag: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("nxdb-docconv-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("nexus-docconv");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_converter_runs_isolated_with_fixed_args_and_safe_codes() {
+        let t = Duration::from_secs(1);
+        // Fixed argument vector, document on stdin, empty environment.
+        let ok = ExternalConverter::new(
+            fake(
+                "ok",
+                r#"printf '# Converted\nargs=%s|%s|%s|%s|%s home=%s\n' "$1" "$2" "$3" "$4" "$5" "$HOME"; cat"#,
+            ),
+            t,
+        );
+        let md = ok.convert(b"body bytes", "docx").unwrap();
+        assert!(
+            md.starts_with("# Converted\nargs=-|--format|docx|--timeout|1 home=\n"),
+            "{md}"
+        );
+        assert!(md.ends_with("body bytes"));
+        // The converter's refusal code passes; anything else (it may echo document text) becomes docconv-failed.
+        let refuse = ExternalConverter::new(
+            fake(
+                "refuse",
+                "echo 'nexus-docconv: refused: docconv-needs-ocr:pages=1-3' >&2; exit 2",
+            ),
+            t,
+        );
+        assert_eq!(refuse.convert(b"x", "pdf").unwrap_err(), "docconv-needs-ocr:pages=1-3");
+        let leak = ExternalConverter::new(
+            fake("leak", "echo 'nexus-docconv: refused: SECRET text' >&2; exit 2"),
+            t,
+        );
+        assert_eq!(leak.convert(b"x", "pdf").unwrap_err(), "docconv-failed");
+        // Killed at its limit (plus a grace period no longer than the limit).
+        let slow = ExternalConverter::new(fake("slow", "sleep 30"), t);
+        let t0 = Instant::now();
+        assert_eq!(slow.convert(b"x", "pdf").unwrap_err(), "docconv-timeout");
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        // A converter that exits but leaves a process holding its output open cannot hang the caller.
+        let bg = ExternalConverter::new(fake("bg", "echo '# x'; sleep 30 &"), t);
+        let t0 = Instant::now();
+        assert_eq!(bg.convert(b"x", "pdf").unwrap_err(), "docconv-timeout");
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        // Labels are an allow-list; empty and missing programs are refused.
+        assert_eq!(ok.convert(b"x", "exe").unwrap_err(), "docconv-unsupported-format");
+        assert_eq!(ok.convert(b"", "pdf").unwrap_err(), "docconv-empty-input");
+        assert_eq!(
+            ExternalConverter::new(PathBuf::from("/nonexistent/nexus-docconv"), t)
+                .convert(b"x", "pdf")
+                .unwrap_err(),
+            "docconv-unavailable"
+        );
+        // Location: an absolute operator path, never a relative one, never PATH.
+        let bin = ok.bin.clone();
+        assert_eq!(
+            ExternalConverter::locate(Some(bin.as_os_str()), None),
+            Some(bin.clone())
+        );
+        assert_eq!(
+            ExternalConverter::locate(Some(OsStr::new("nexus-docconv")), Some(&bin)),
+            None
+        );
+        assert_eq!(
+            ExternalConverter::locate(None, Some(&bin.parent().unwrap().join("nxdb"))),
+            Some(bin.clone())
+        );
+        for tag in ["ok", "refuse", "leak", "slow", "bg"] {
+            let _ = std::fs::remove_dir_all(
+                std::env::temp_dir().join(format!("nxdb-docconv-{tag}-{}", std::process::id())),
+            );
+        }
+    }
+}

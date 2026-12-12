@@ -62,7 +62,7 @@ fn mcp_over_stdio() {
         vec![1, 2, 3, 4, 5, 6]
     );
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
     assert_eq!(replies[2]["result"]["structuredContent"]["matches"][0]["id"], 2);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[3]["result"]["content"][0]["text"]

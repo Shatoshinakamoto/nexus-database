@@ -14,6 +14,7 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 | `ids.nxdbp` | document id index (id -> partition), bound to the router root; written by `store build` (since NXDB-35), `store index-ids`, `store compact` ([format](nxdb-store-edits.md)) |
 | `edits.nxdbp` (while edits are in force) | net teach / forget changes since the router was written; the commit point of each edit ([format](nxdb-store-edits.md)) |
 | `edit.lock` | advisory lock file, one editor at a time ([format](nxdb-store-edits.md)) |
+| `research.nxdbp` (optional) | NXDB-38 research cache: cached links and the documents learned from them ([format](nxdb-research-cache.md)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2
 router:
@@ -33,7 +34,7 @@ Every file is an ordinary partition ([nxdb-partition-format.md](nxdb-partition-f
 
 | Segment | Kind | Content |
 |---|---|---|
-| `docs/jsonl` | table | one JSON object per line: `{"id": <u64>, "text": "<document>"}` |
+| `docs/jsonl` | table | one JSON object per line: `{"id": <u64>, "text": "<document>"}`; since NXDB-38 a taught document may add `"source": "<citation>"` (a normalised link, `link#part-N`, or a file name with `#part-N`; 1 to 4,096 bytes, no control characters). Readers ignore an unknown key, so older binaries still read these lines (they just do not cite) |
 | `router/sketch` | meta | the shard's word-pair Bloom filter (below); attributes `scheme=nxdb-wordpair-bloom-v1`, `bits_per_item` |
 
 ## `router/sketch` bytes (`nxdb-wordpair-bloom-v1`)

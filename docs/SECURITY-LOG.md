@@ -1,5 +1,36 @@
 # Security log
 
+## 2026-12-12 — Research cache and document import with an isolated converter (NXDB-38)
+- **Type:** hardening (new input paths, built with their controls)
+- **CVE / CWE / advisory:** none; CWE-918 (no fetching), CWE-522 / CWE-200 (credentials in links, local paths),
+  CWE-20 / CWE-400 (caps), CWE-78 / CWE-426 / CWE-214 (converter process), CWE-209 / CWE-532 (refusal codes only),
+  CWE-345 (integrity), CWE-362 (one writer)
+- **Severity:** n/a (new feature)
+- **Affected:** crates/nxdb `store_research.rs`, `store_import.rs` (new), `store_edit.rs` (`teach_with_source`,
+  `lock_once`, `MAX_SOURCE_BYTES`), `store.rs` (`read_leaves_and_parts`, `DocLine.source`), `compose.rs` (`cite`),
+  `mcp.rs` (`nxdb_research_lookup`), `bin/nxdb.rs` (`store research-lookup / research-remember / import`)
+- **What changed:** links are normalised and refused when they carry credentials, a non-http(s) scheme, spaces,
+  control characters or more than 2,048 bytes; nothing is fetched. Titles, page text, topics, time-to-live, entry
+  count and file size are capped. The cache file and every page partition are chunk-verified; a page is returned
+  only when its partition has the expected root and its text the recorded SHA-256 (damage is an error). Remember
+  and import hold the edit lock across all their edits; the lock records the store folder so nested teaches do not
+  self-deadlock and a lock on one store never skips another. Documents are converted only by `nexus-docconv` (its
+  own isolated helper), started with a fixed argv, cleared environment, absolute or sibling path (never PATH),
+  capped streams drained past the cap, a kill at the time limit, and the caller no longer waits on pipes a leftover
+  process holds open (catdb's client joins its reader threads after the kill, so by reading its code such a process
+  delays catdb's answer until it exits; not run against catdb). Only sanitised
+  `docconv-*` codes leave a failure. Documents are cited by file name only. The MCP tool is read-only (no hit
+  counted). Citation sources are bounded (4,096 bytes, no control characters) and neutralised in `render`.
+- **Why it is secure now:** allow-lists and caps at every trust boundary (ASVS V5.1, CWE-20, CWE-400); integrity
+  checks fail closed (NIST SI-7); least privilege for the converter (NIST AC-6, SC-39); no secrets or paths stored
+  or passed on (CWE-522, CWE-214, CWE-200); serialised writers (CWE-362).
+- **Verification:** `cargo test -p nxdb --release` 112 unit + 2 process tests pass, including hostile links, a
+  flipped byte in a page partition and in research.nxdbp, a fake converter that echoes document text in its error
+  (becomes `docconv-failed`), one that sleeps past its limit and one that leaves a background process holding its
+  output (both `docconv-timeout` in under 10 s), relative `NEXUS_DOCCONV_BIN` ignored, environment cleared; clippy
+  `-D warnings` clean; 241k store compose answers unchanged (4,000 / 4,000). No new dependency (OSV status of the
+  pinned crates unchanged since 2026-12-12).
+
 ## 2026-12-12 — Topic depth checks and duplicate check that fails closed (NXDB-37)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20 (topic names), CWE-345 (damaged partition during the duplicate check)

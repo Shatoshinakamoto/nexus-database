@@ -2,6 +2,31 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-38: research cache and document import)
+
+### Added
+- Research cache (`store_research.rs`): `Store::research_lookup / research_remember / research_entries`,
+  `store::research_lookup_dir` (light path: no topic models), `normalize_url`, `url_key` (catdb's link rules and
+  key); file `research.nxdbp`; CLI `nxdb store research-lookup [--no-count]` and `nxdb store research-remember
+  --leaf --file [--title] [--ttl-days]`; MCP tool `nxdb_research_lookup` (read-only, seventh tool).
+- Document import (`store_import.rs`): `Store::import_document`, `ExternalConverter` (runs nexus-engine's
+  `nexus-docconv`), `chunk_markdown`, `label_for_name`, `citation_name`, `safe_code`; CLI `nxdb store import <dir>
+  <document> --leaf [--name] [--chunk-chars] [--timeout]`.
+- `Store::teach_with_source`: documents may carry a citation `source`; `compose` chunks carry `cite` and `render`
+  shows it beside the store location.
+- Tests mirroring catdb's contract tests (`research_cache_answers_without_a_second_fetch`,
+  `converted_markdown_is_taught_with_citable_sources`), plus shared / hand-taught text surviving a page change,
+  big pages in parts, damage refused, the light path, the converter process rules; 112 unit + 2 process tests.
+- `scripts/bench/nxdb38_bench.py` + docs/commands/nxdb38-bench.md; results docs/research/nxdb38-research-import.md
+  with data/nxdb38/bench.json. Plan rows NXDB-38b, 38c, 38d (catdb wins found by the run).
+
+### Changed
+- `store teach`, `forget`, `research-remember` and `import` default to `--sliced one-shot` (CLI teach 57 -> 31-42 ms
+  on the 241k store).
+- The edit lock records which store folder a thread holds (`lock_once`), so a teach inside a research remember or
+  an import does not wait for itself.
+- Partition lines may carry `"source"` (older binaries ignore it).
+
 ## 2026-12-12 (NXDB-37: teach parity with catdb)
 
 ### Added

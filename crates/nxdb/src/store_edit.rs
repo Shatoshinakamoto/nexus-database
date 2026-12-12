@@ -57,7 +57,7 @@ use crate::router::{self, bigram_bytes, tokens, valid_name, valid_topic, Index, 
 use crate::sliced::{self, SlicedUse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -76,6 +76,8 @@ pub const EDITS_FORMAT: &str = "nxdb-edits-v1";
 pub const IDS_FORMAT: &str = "nxdb-ids-v1";
 /// Largest document taught at once.
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// NXDB-38: longest document source (citation label: a link up to 2,048 bytes plus `#part-N`, or a file name).
+pub const MAX_SOURCE_BYTES: usize = 4096;
 /// Teach appends to a topic's smallest partition while its documents are under this size, else starts a new one.
 pub const MAX_APPEND_BYTES: u64 = 512 * 1024;
 /// Largest edits file read (fold them with `store compact` long before this).
@@ -94,8 +96,10 @@ const MAX_LOG_BYTES: u64 = 1 << 30;
 const LOG_GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 thread_local! {
-    /// True while this thread holds the edit lock (so `open` inside compact does not wait for itself).
-    static HOLDS_LOCK: Cell<bool> = const { Cell::new(false) };
+    /// The store folder whose edit lock this thread holds, if any (so `open` inside compact, and a teach inside a
+    /// research or import call, do not wait for themselves). NXDB-38: the folder is recorded, not just a flag, so a
+    /// lock held on one store never lets this thread skip locking another.
+    static HOLDS_LOCK: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 /// The held edit lock; released when dropped (the OS also releases it if the process dies).
@@ -105,7 +109,21 @@ pub(crate) struct EditLock {
 
 impl Drop for EditLock {
     fn drop(&mut self) {
-        HOLDS_LOCK.with(|h| h.set(false));
+        HOLDS_LOCK.with(|h| *h.borrow_mut() = None);
+    }
+}
+
+/// True when this thread already holds the edit lock of store folder `dir`.
+pub(crate) fn holds_lock(dir: &Path) -> bool {
+    HOLDS_LOCK.with(|h| h.borrow().as_deref() == Some(dir))
+}
+
+/// The edit lock of `dir`, or None when this thread already holds it (the outer holder releases it).
+pub(crate) fn lock_once(dir: &Path) -> Result<Option<EditLock>, String> {
+    if holds_lock(dir) {
+        Ok(None)
+    } else {
+        lock(dir).map(Some)
     }
 }
 
@@ -124,7 +142,7 @@ pub(crate) fn lock(dir: &Path) -> Result<EditLock, String> {
     loop {
         match f.try_lock() {
             Ok(()) => {
-                HOLDS_LOCK.with(|h| h.set(true));
+                HOLDS_LOCK.with(|h| *h.borrow_mut() = Some(dir.to_path_buf()));
                 return Ok(EditLock { _file: f });
             }
             Err(TryLockError::WouldBlock) if t0.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(5)),
@@ -146,14 +164,14 @@ fn sync_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// `name.next` beside `path`.
-fn next_of(path: &Path) -> PathBuf {
+pub(super) fn next_of(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".next");
     PathBuf::from(s)
 }
 
 /// Removes a leftover `.next` file (from an edit that crashed before its commit). Only called under the lock.
-fn clear_next(path: &Path) -> Result<(), String> {
+pub(super) fn clear_next(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(next_of(path)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -162,7 +180,7 @@ fn clear_next(path: &Path) -> Result<(), String> {
 }
 
 /// Moves `path.next` over `path` and syncs the folder.
-fn publish_next(path: &Path) -> Result<(), String> {
+pub(super) fn publish_next(path: &Path) -> Result<(), String> {
     // SECURITY: rename replaces the old file in one step (POSIX rename / MoveFileEx REPLACE_EXISTING), so a reader
     // sees either the old or the new partition, never a mix (CWE-367).
     std::fs::rename(next_of(path), path).map_err(|_| "cannot replace the file".to_string())?;
@@ -172,11 +190,7 @@ fn publish_next(path: &Path) -> Result<(), String> {
 /// NXDB-35: finishes an edit a crash interrupted after its commit: partition `name` must have `root`; if it does
 /// not but `name.next` does, the `.next` file is moved into place. Anything else is refused.
 pub(crate) fn roll_forward(dir: &Path, name: &str, root: &str) -> Result<(), String> {
-    let _lock = if HOLDS_LOCK.with(|h| h.get()) {
-        None
-    } else {
-        Some(lock(dir)?)
-    };
+    let _lock = lock_once(dir)?;
     let path = dir.join("parts").join(name);
     let root_of = |p: &Path| PartitionReader::open(p).ok().map(|r| r.manifest().root.clone());
     if root_of(&path).as_deref() == Some(root) {
@@ -740,9 +754,10 @@ impl Store {
         self.edits.as_ref().map_or(self.edits_folded, |e| e.generation)
     }
 
-    /// Takes the lock and checks that the store is still the one this handle opened.
-    fn begin_edit(&mut self) -> Result<EditLock, String> {
-        let l = lock(&self.dir)?;
+    /// Takes the lock (unless this thread already holds it: NXDB-38 research and import calls hold it across several
+    /// edits) and checks that the store is still the one this handle opened.
+    fn begin_edit(&mut self) -> Result<Option<EditLock>, String> {
+        let l = lock_once(&self.dir)?;
         let rr = PartitionReader::open(&self.dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
         let now_gen = match PartitionReader::open(&self.dir.join(EDITS_FILE)) {
             Ok(r) => r.manifest().attrs.get("generation").and_then(|g| g.parse::<u64>().ok()),
@@ -778,7 +793,7 @@ impl Store {
         self.files.get(p)?.file_name()?.to_str().map(str::to_string)
     }
 
-    fn file_index(&self, name: &str) -> Option<usize> {
+    pub(super) fn file_index(&self, name: &str) -> Option<usize> {
         self.files
             .iter()
             .position(|f| f.file_name().and_then(|n| n.to_str()) == Some(name))
@@ -819,10 +834,35 @@ impl Store {
     /// store changed by another writer, a partition of the topic that fails its check while looking for a duplicate,
     /// or any file error (then nothing was committed, or the edit is finished on the next open).
     pub fn teach(&mut self, leaf: &str, text: &str, id: Option<u64>) -> Result<EditReport, String> {
+        self.teach_with_source(leaf, text, id, None)
+    }
+
+    /// NXDB-38: [`Store::teach`] with the document's `source` (a normalised link, or a file name with `#part-N`),
+    /// stored in the document's line and shown by `compose` as its citation. A duplicate keeps its own source.
+    ///
+    /// Errors: as for `teach`, plus a source that is empty, over [`MAX_SOURCE_BYTES`] or holds control characters.
+    ///
+    /// Security: the source is untrusted text: allow-listed by length and character class here, and neutralised like
+    /// document text when `render` shows it (CWE-20, CWE-74).
+    pub fn teach_with_source(
+        &mut self,
+        leaf: &str,
+        text: &str,
+        id: Option<u64>,
+        source: Option<&str>,
+    ) -> Result<EditReport, String> {
         let t0 = Instant::now();
         check_leaf(leaf)?;
         if text.is_empty() || text.len() > MAX_TEXT_BYTES || text.contains('\0') {
             return Err("text must be 1 byte to 64 KiB without NUL".into());
+        }
+        if let Some(s) = source {
+            // SECURITY: a citation label is bounded and printable (CWE-20); it never names a file to open.
+            if s.trim().is_empty() || s.len() > MAX_SOURCE_BYTES || s.chars().any(char::is_control) {
+                return Err(format!(
+                    "source must be 1 to {MAX_SOURCE_BYTES} bytes without control characters"
+                ));
+            }
         }
         let toks = tokens(text);
         if toks.is_empty() {
@@ -896,7 +936,11 @@ impl Store {
                 (part_file(next), format!("{leaf}/n{next:06}"), Vec::new(), None)
             }
         };
-        jsonl.extend_from_slice(serde_json::json!({"id": id, "text": text}).to_string().as_bytes());
+        let line = match source {
+            Some(s) => serde_json::json!({"id": id, "text": text, "source": s.trim()}),
+            None => serde_json::json!({"id": id, "text": text}),
+        };
+        jsonl.extend_from_slice(line.to_string().as_bytes());
         jsonl.push(b'\n');
         let (root, bloom) = self.write_next(&name, &shard, leaf, &jsonl)?;
         e.generation += 1;
@@ -975,7 +1019,7 @@ impl Store {
                     self.index.partitions[p].name
                 ));
             };
-            if let Some((id, _)) = docs.iter().find(|(_, t)| t == text) {
+            if let Some((id, _, _)) = docs.iter().find(|(_, t, _)| t == text) {
                 return Ok(Some((*id, p)));
             }
         }

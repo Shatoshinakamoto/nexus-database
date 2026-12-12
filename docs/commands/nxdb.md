@@ -3,7 +3,7 @@
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
 `nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
-(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path, except the store editors (`store teach`, `forget`, `compact`, `index-ids`, `edit-bench`, NXDB-35), which replace store files copy-on-write under an edit lock; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
+(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path, except the store editors (`store teach`, `forget`, `compact`, `index-ids`, `edit-bench`, NXDB-35; `research-remember`, a counted `research-lookup` and `import`, NXDB-38), which replace store files copy-on-write under an edit lock; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -130,9 +130,23 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--leaf TOPIC` | string | required | 1 to 6 non-empty `/`-separated levels of letters, digits, `_` (NXDB-37; three before) | Topic; created if new |
 | | `--file FILE` | path or `-` | required | UTF-8, 1 byte..64 KiB, no NUL, at least one word | Document text (`-` = stdin; at most 64 KiB + 1 byte is read) |
 | | `--id N` | u64 | next free id | not already in the store, < 2^64 - 1 | Document id |
-| | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` (how the store is opened) |
+| | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` (how the store is opened). NXDB-38: `--sliced` defaults to `one-shot` for teach, forget, research-remember and import (one edit per process: the sliced sketch is read per lookup, not loaded; CLI teach 57 -> 31-42 ms on the 241k store) |
 | | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned charge 2 MiB + twice the edits file, settled to the rewritten partition + edits file |
 | `store forget <dir> <id>` | folder, u64 | path, int | required | an existing document id | NXDB-35: removes the document from its partition file (replaced at once) and its words from the topic counts; prints the same report as `teach` (`op` = `forget`). Same `--sketch-ram-mb`, `--sliced`, `--wear-ledger` flags |
+| `store research-lookup <dir> <link>` | folder, string | path, URL | required | http / https, <= 2,048 bytes, no user:password | NXDB-38: was this link read and learned? Prints `{status: fresh, url, title, topic, text, content_sha256, docs, fetched_at, expires_at, hits}`, `{status: stale, url, fetched_at}` or `{status: missing, url}` (link normalised as catdb does). Reads only the cache, the router's partition list and the page's partitions (4-8 ms on the 241k store); fresh adds one hit (rewrites `research.nxdbp` under the edit lock) ([feature](../features/research-cache.md)) |
+| | `--no-count` | switch | off | | Read-only: do not add a hit, write nothing |
+| `store research-remember <dir> <link>` | folder, string | path, URL | required | as above | NXDB-38: learns a page's text into a topic (one document up to 64 KiB, else heading-aware parts `link#part-N`; source = the normalised link) and caches the link; a changed page first forgets the documents the cache taught for it that no other link uses; the same page again writes no document and keeps the hits. Prints `{url, key, topic, docs, new, forgotten, truncated, fetched_at, expires_at, hits, bytes_written, ms}` |
+| | `--leaf TOPIC` | string | required | 1 to 6 levels, as for teach | Topic the page is taught to |
+| | `--file FILE` | path or `-` | required | UTF-8, 1 byte..256 KiB, no NUL | Page text (`-` = stdin) |
+| | `--title T` | string | empty | no control characters, <= 1,200 bytes | Page title (kept to 300 characters) |
+| | `--ttl-days N` | int | 0 | 0..3,650 | Days until the entry is stale (0 = never) |
+| | `--sketch-ram-mb`, `--sliced`, `--wear-ledger FILE`, `--enforce-wear` | | | | As for teach (planned charge per expected part, settled to `bytes_written` + edits file per edit) |
+| `store import <dir> <document>` | folder, file | paths | required | a regular file (no link or folder); `.md`, `.markdown`, `.txt` read as UTF-8 (<= 16 MiB), or a converter format (`doc docx docm odt pdf ppt pps pot pptx pptm ppsx ppsm rtf epub xlsx xlsm xlsb xls ods odp csv`, <= 32 MiB) | NXDB-38: converts the document with `nexus-docconv` (absolute `NEXUS_DOCCONV_BIN`, or next to `nxdb`; never PATH) and teaches it as heading-aware parts cited `name` / `name#part-N`; the same document again writes nothing. Prints `{topic, source, doc_ids, new, parts, truncated, bytes_written, ms}` ([feature](../features/document-import.md)) |
+| | `--leaf TOPIC` | string | required | 1 to 6 levels | Topic |
+| | `--name NAME` | string | the file name | control characters removed, folders stripped, <= 512 characters | Citation name |
+| | `--chunk-chars N` | int | 4,000 | 500..12,000 | Part size in characters |
+| | `--timeout S` | int | 120 | 1..600 | Converter wall-clock limit (killed after it, plus a grace of at most 10 s) |
+| | `--sketch-ram-mb`, `--sliced`, `--wear-ledger FILE`, `--enforce-wear` | | | | As for teach (planned charge per expected part) |
 | `store compact <dir>` | folder | path | required | | NXDB-35: folds the edits into `router.nxdbp` (attribute `edits_generation`) and `ids.nxdbp`, removes `edits.nxdbp`, rebuilds the sliced sketch if the store had one and edits were folded. NXDB-36: always writes the v2 router (word-major, partition list with roots), so it also upgrades a store built before NXDB-36 when there are no edits; prints `{compacted, generation, topics, documents, router_root, resliced, seconds}` (`compacted` false = nothing to do: a v2 router and no edits) |
 | | `--no-slice` | switch | off | | Do not rebuild the sliced sketch (delete it, or run `store slice` later) |
 | | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned 1.5 x (router + id index + sliced file), settled to their new sizes |
@@ -235,6 +249,10 @@ nxdb store slice-check ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
 nxdb store index-ids ~/stores/dbpedia   # once, for stores built before NXDB-35
 echo "Tomichi Creek joins the Gunnison River." | nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file - --id 900000001
 nxdb store forget ~/stores/dbpedia 900000001
+# NXDB-38: research cache and document import
+nxdb store research-lookup ~/stores/dbpedia 'https://example.org/launch?utm_source=feed'
+nxdb store research-remember ~/stores/dbpedia https://example.org/launch --leaf web/news --title 'Launch news' --file page.txt --ttl-days 30
+NEXUS_DOCCONV_BIN=/opt/nexus/bin/nexus-docconv nxdb store import ~/stores/dbpedia report.docx --leaf docs/finance
 nxdb store log ~/stores/dbpedia --last 5
 nxdb store compact ~/stores/dbpedia
 cp -r ~/stores/dbpedia /tmp/copy && nxdb store edit-bench /tmp/copy ~/rb-data/s200/corpus.jsonl --n 200

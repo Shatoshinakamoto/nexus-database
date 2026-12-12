@@ -1,0 +1,289 @@
+{
+ "seed": 38,
+ "document": {
+  "markdown_bytes": 205967,
+  "sections": 120,
+  "docx_bytes": 71609,
+  "pdf_bytes": 355056
+ },
+ "convert_only": {
+  "docx": {
+   "seconds": 0.021,
+   "ok": true,
+   "markdown_bytes": 205966
+  },
+  "pdf": {
+   "seconds": 0.157,
+   "ok": true,
+   "markdown_bytes": 206001
+  }
+ },
+ "import": {
+  "docx": {
+   "nxdb_first": {
+    "exit": 0,
+    "seconds": 0.943,
+    "rss_mib": 23.4,
+    "parts": 120,
+    "new": 120,
+    "teach_ms": 893.4
+   },
+   "catdb_first": {
+    "exit": 0,
+    "seconds": 0.589,
+    "rss_mib": 12.2,
+    "parts": 120,
+    "new": 120
+   },
+   "nxdb_again": {
+    "exit": 0,
+    "seconds": 0.251,
+    "rss_mib": 22.9,
+    "parts": 120,
+    "new": 0,
+    "teach_ms": 201.6
+   },
+   "catdb_again": {
+    "exit": 0,
+    "seconds": 0.034,
+    "rss_mib": 12.2,
+    "parts": 120,
+    "new": 0
+   }
+  },
+  "pdf": {
+   "nxdb_first": {
+    "exit": 0,
+    "seconds": 1.062,
+    "rss_mib": 24.0,
+    "parts": 120,
+    "new": 120,
+    "teach_ms": 873.5
+   },
+   "catdb_first": {
+    "exit": 0,
+    "seconds": 0.708,
+    "rss_mib": 18.9,
+    "parts": 120,
+    "new": 120
+   },
+   "nxdb_again": {
+    "exit": 0,
+    "seconds": 0.396,
+    "rss_mib": 23.2,
+    "parts": 120,
+    "new": 0,
+    "teach_ms": 207.3
+   },
+   "catdb_again": {
+    "exit": 0,
+    "seconds": 0.176,
+    "rss_mib": 18.9,
+    "parts": 120,
+    "new": 0
+   }
+  }
+ },
+ "document_recall": {
+  "question": {
+   "nxdb": {
+    "answer": 0,
+    "cited": 0,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0503,
+     "min": 0.0482,
+     "max": 0.0582
+    },
+    "questions": 40
+   },
+   "catdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0477,
+     "min": 0.0453,
+     "max": 0.9373
+    },
+    "questions": 40
+   }
+  },
+  "phrase": {
+   "nxdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0399,
+     "min": 0.0352,
+     "max": 0.0471
+    },
+    "questions": 40
+   },
+   "catdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0328,
+     "min": 0.0313,
+     "max": 0.0385
+    },
+    "questions": 40
+   }
+  }
+ },
+ "pages": {
+  "count": 60,
+  "bytes_p50": 14683.0,
+  "fact_paragraph_p50": 12.0
+ },
+ "research": {
+  "remember_seconds": {
+   "nxdb": {
+    "n": 60,
+    "p50": 0.0482,
+    "min": 0.0399,
+    "max": 0.0619
+   },
+   "catdb": {
+    "n": 60,
+    "p50": 0.0118,
+    "min": 0.0102,
+    "max": 0.0151
+   }
+  },
+  "remember_rss_mib": {
+   "nxdb": {
+    "n": 60,
+    "p50": 23.4648,
+    "min": 23.1211,
+    "max": 28.0156
+   },
+   "catdb": {
+    "n": 60,
+    "p50": 12.2148,
+    "min": 12.2148,
+    "max": 12.2148
+   }
+  },
+  "lookup_seconds": {
+   "nxdb": {
+    "n": 60,
+    "p50": 0.0078,
+    "min": 0.0065,
+    "max": 0.0372
+   },
+   "catdb": {
+    "n": 60,
+    "p50": 0.0038,
+    "min": 0.0031,
+    "max": 0.036
+   }
+  },
+  "fresh": {
+   "nxdb": 60,
+   "catdb": 60
+  }
+ },
+ "research_recall": {
+  "question": {
+   "nxdb": {
+    "answer": 0,
+    "cited": 0,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0779,
+     "min": 0.0746,
+     "max": 0.1114
+    },
+    "questions": 60
+   },
+   "catdb": {
+    "answer": 8,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0481,
+     "min": 0.0454,
+     "max": 0.0519
+    },
+    "questions": 60
+   }
+  },
+  "phrase": {
+   "nxdb": {
+    "answer": 21,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0455,
+     "min": 0.0378,
+     "max": 0.0511
+    },
+    "questions": 60
+   },
+   "catdb": {
+    "answer": 8,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0324,
+     "min": 0.0311,
+     "max": 0.0376
+    },
+    "questions": 60
+   }
+  }
+ },
+ "changed_pages": {
+  "nxdb_one_copy": 10,
+  "catdb_passages_before": 241242,
+  "catdb_passages_after": 241242,
+  "changed": 10
+ },
+ "_about": "NXDB-38 benchmark (scripts/bench/nxdb38_bench.py, seed 38) on copies of the NXDB-34 stores (241k DBpedia docs): NXDB main + NXDB-38 working tree vs nexus-catdb (built from nexus-engine main dbf8a4cc7), same nexus-docconv for both, cloud box, 2026-12-12 ~22:20Z. Synthetic documents and pages only (fixed word list); no document text in this file.",
+ "compose_identity_241k": {
+  "store": "nxdb37-fresh (NXDB-37 fresh build)",
+  "known": "2000/2000 identical vs NXDB-34 final",
+  "topical": "2000/2000 identical vs NXDB-34 final",
+  "cite_fields": 0,
+  "known_p50_ms": [
+   3.38,
+   3.23
+  ],
+  "topical_p50_ms": [
+   38.98,
+   36.46
+  ]
+ },
+ "cli_timing_smoke": {
+  "note": "same 241k copy, 3 runs each, ms",
+  "research_lookup_light_count": [
+   8.2,
+   8.5,
+   6.3
+  ],
+  "research_lookup_light_nocount": [
+   3.8,
+   5.9,
+   4.0
+  ],
+  "store_query_full_open": [
+   74.4,
+   62.2,
+   56.7
+  ],
+  "teach_auto_sketch": [
+   57.6,
+   56.2,
+   58.5
+  ],
+  "teach_one_shot": [
+   41.9,
+   39.9,
+   30.8
+  ]
+ }
+}

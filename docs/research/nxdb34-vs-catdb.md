@@ -107,8 +107,8 @@ copy, hashed per 64 KiB chunk under a Merkle root that can be signed (NXDB-10b).
 | MCP server | yes | yes, read-only (NXDB-19) |
 | Category depth | up to 6 levels | exactly 3 levels: **gap**, row NXDB-37 (*closed 2026-12-12: 1 to 6 levels*) |
 | Duplicate refusal on teach (same text, same category) | yes | no: **gap**, row NXDB-37 (*closed 2026-12-12: same text in one topic stored once, `duplicate_of`*) |
-| Office / PDF / e-book import (nexus-docconv) | yes | no: **gap**, row NXDB-38 |
-| Research cache (link -> what was read, expiry) | yes | no: **gap**, row NXDB-38 |
+| Office / PDF / e-book import (nexus-docconv) | yes | no: **gap**, row NXDB-38 (*closed 2026-12-12: `nxdb store import`, cited parts; catdb still faster on one-shot writes -> NXDB-38b, plain questions -> NXDB-38c*) |
+| Research cache (link -> what was read, expiry) | yes | no: **gap**, row NXDB-38 (*closed 2026-12-12: `research.nxdbp`, checked against partition roots; catdb faster on remember/lookup -> NXDB-38b*) |
 | Used by nexus-runtime chat (`nexus_catdb`, auto-bound) and the desktop | yes | no, CLI and MCP only: **gap**, rows NXDB-20, NXDB-39 |
 | Explain a routing decision, time travel, feedback votes (LRN-8/11) | yes | no: **gap**, row NXDB-40 |
 | `.dbrt` export, lessons, roles | yes (apps built on catdb) | no; they can move onto NXDB through NXDB-20 |

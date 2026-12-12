@@ -47,6 +47,7 @@ flowchart LR
 | `nxdb_partition_ls` | `file` (relative to `--partitions`, `.nxdbp`) | Format, root, chunk size, attributes, segment count, first 1,000 segments (name, kind, length) |
 | `nxdb_partition_verify` | `file`, optional `signature_file` (`.sig`) | `{ok, root, segments, bytes, signature}` after reading every chunk; with `signature_file`, the verified signer (public key, label, time) |
 | `nxdb_guards_list` | none | `{guards: [{id, lock, on}]}` (built-in guards, plus `--guards` file) |
+| `nxdb_research_lookup` | `store` (a configured name), `url` (<= 2,048 bytes) | NXDB-38, read-only (no hit counted): `fresh` (title, topic, learned text, document ids, times, hits), `stale` or `missing` for a link ([feature](research-cache.md)); `bad_url` for a refused link, `research_unavailable` for a damaged cache or page |
 | `nxdb_bound` | `model` (`deepseek-v3`, `twil-8b`), `machine` (`low-end-laptop`, `desktop-5900x`, `gpu-24gb`), `bytes_per_param` 0.05..8, `hit` 0..1, `tokens_per_pass` | The [physics bound](../research/nxdb-physics-bounds.md) |
 
 Every tool is announced with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
@@ -157,8 +158,10 @@ see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2
   of the folder, `no_trusted_keys`, signature check).
 - Process test (`crates/nxdb/tests/mcp_stdio.rs`): spawns `nxdb mcp`, sends seven messages over real pipes, checks six
   in-order replies, the traversal refusal, the `-32601`, and exactly one audit line holding only fixed strings.
+  Since NXDB-38 both tests expect seven tools; `tools_work_and_refuse_bad_input` also checks `nxdb_research_lookup`
+  (a normalised `missing` answer, no file written, `bad_url` for a `file:` link and for a link with credentials).
 - Independent client, 2026-12-12: the official MCP Python SDK 2.3.0 drove `nxdb mcp` on the 1,313-partition DBpedia
-  store: **11/11 checks passed** (initialize, tools/list with six read-only tools, store list, a store query through
+  store: **11/11 checks passed** (initialize, tools/list with six read-only tools, the count before NXDB-38, store list, a store query through
   the sketch path reading 17 partitions in 29 ms with 3 matches, five refusals, chunk verify, alive after refusals).
   Raw report: [data/nxdb19/conformance-official-sdk.json](../research/data/nxdb19/conformance-official-sdk.json).
   The first run of this check failed: `nxdb_store_list` returned a JSON array as `structuredContent`, which the SDK

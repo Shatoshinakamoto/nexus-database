@@ -13,6 +13,7 @@
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
 | [research/nxdb9c-guard-model.md](research/nxdb9c-guard-model.md) | NXDB-9c: native Qwen3Guard-Gen-0.6B on 4,158 public guard prompts, F1 within 1 point of its report, 1.7 s per prompt on CPU, why it does not feed the built-in guards |
+| [research/nxdb38-research-import.md](research/nxdb38-research-import.md) | NXDB-38: research cache and document import vs catdb: same contract tests pass; catdb still wins one-shot writes and plain questions (fix rows 38b-38d) |
 | [research/nxdb36-fast-open.md](research/nxdb36-fast-open.md) | NXDB-36: router v2 opens the 241k store in 0.056 s (was 0.51 s); one-shot question 46 ms vs catdb 104 ms, same answers |
 | [research/nxdb34-vs-catdb.md](research/nxdb34-vs-catdb.md) | NXDB-34: NXDB vs catdb on the same 240,942 documents and 4,000 questions: build, size, recall, precision, latency, edits, tamper test, capability gaps |
 | [research/nxdb5c-sliced-sketch.md](research/nxdb5c-sliced-sketch.md) | NXDB-5c: sliced sketch keeps the sketch path from disk (4.9 ms vs 380 ms per lookup over the RAM cap, identical candidates) and is 20x faster in RAM |
@@ -37,12 +38,15 @@
 | [features/wear-budget.md](features/wear-budget.md) | Per-drive daily write-wear budget and the bounded write probe (`nxdb wear`, `probe-write`) |
 | [features/partition-cache.md](features/partition-cache.md) | Shared partition cache for concurrent agents (`--cache-mb`, `nxdb store concurrency`) |
 | [features/composer.md](features/composer.md) | Focal context composer: route, rank, compress, budget, provenance (`nxdb compose`) |
+| [features/research-cache.md](features/research-cache.md) | Research cache: links already read and learned are not fetched again (`nxdb store research-lookup / research-remember`, MCP `nxdb_research_lookup`) |
+| [features/document-import.md](features/document-import.md) | Document import: office files, PDFs, e-books (via nexus-docconv) and Markdown taught as cited parts (`nxdb store import`) |
 | [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
 | [features/store-edits.md](features/store-edits.md) | Teach and forget one document in a store; compaction; crash recovery (`nxdb store teach / forget / compact`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
+| [files/nxdb-research-cache.md](files/nxdb-research-cache.md) | `research.nxdbp`: research cache entries (link, title, topic, document references, times, hits) |
 | [files/nxdb-store-edits.md](files/nxdb-store-edits.md) | Store edit files: `edits.nxdbp` (`nxdb-edits-v1`), `ids.nxdbp` (`nxdb-ids-v1`), `edit.lock`, `.next` files |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
@@ -51,6 +55,7 @@
 | [commands/concurrency-grid.md](commands/concurrency-grid.md) | Runs the NXDB-18 cache benchmark grid (`scripts/bench/concurrency_grid.sh`) |
 | [commands/guard-eval-scripts.md](commands/guard-eval-scripts.md) | NXDB-9c guard-model evaluation scripts (`scripts/guards/`: prepare sets, score, tokenizer parity) |
 | [commands/nxdb34-score.md](commands/nxdb34-score.md) | Scores the NXDB-34 NXDB vs catdb runs (`scripts/bench/nxdb34_score.py`) |
+| [commands/nxdb38-bench.md](commands/nxdb38-bench.md) | `scripts/bench/nxdb38_bench.py`: research cache and document import, NXDB vs catdb through their CLIs |
 | [commands/nxdb36-oneshot.md](commands/nxdb36-oneshot.md) | Times one-shot NXDB and catdb commands (`scripts/bench/nxdb36_oneshot.py`) |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
 | [commands/fetch-rows.md](commands/fetch-rows.md) | Fetches a spread sample of a public Hugging Face dataset for `nxdb safeguards data` |
