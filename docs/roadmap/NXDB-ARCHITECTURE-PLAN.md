@@ -89,8 +89,10 @@ per hard problem, so a laptop needs about an hour per problem at the bound above
 ### 1.3 The "math breakthrough" text
 
 Checked 2026-12-12 (and by the tools thread): the August 2026 zeta-zero bound is Lean-verified; Levent Alpöge's
-2026-11-20 claim proves GRH for Dirichlet L-functions in Lean, is Lean-checked by independent kernels, and is not
-yet peer reviewed (Clay still lists RH as open); the abc / Vojta / effective Roth announcement has Lean statements
+2026-11-20 proof covers RH and GRH for Dirichlet L-functions only (not Dedekind, Hecke or automorphic L-functions),
+passed several independent Lean kernels, and is not yet peer reviewed; incomplete human-readable expositions now exist
+(arXiv:2612.09198). Correction relayed by the tools thread on 2026-12-12 from primary sources (nexus-engine
+`docs/research/nti-items/03-math-results.md`); the abc / Vojta / effective Roth announcement has Lean statements
 with `sorry` placeholders, no proofs. None of it changes memory bandwidth, FLOPs or I/O complexity, so it is **not
 an input to this design**. What it does offer: the Lean corpus (~175k files, ~62 GB of proof data) is a good real
 dataset for a categorized, verifiable store (NXDB-21), and "machine-checked receipts" match NEXUS's proof-receipt

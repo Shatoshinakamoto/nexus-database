@@ -50,7 +50,9 @@ says where each one is used.
 Plan section 1.3 records the status of the claims:
 
 * The Aug 2026 zeta-zero bound is verified in Lean.
-* Alpöge's GRH-for-Dirichlet claim is Lean-checked but not peer reviewed. The Clay Institute still lists RH as open.
+* Alpöge's proof (2026-11-20) covers RH and GRH for Dirichlet L-functions only. It passed several independent Lean
+  kernels and is not peer reviewed. Incomplete human-readable expositions exist (arXiv:2612.09198). Source: the tools
+  thread's primary-source page, nexus-engine `docs/research/nti-items/03-math-results.md`.
 * The abc / Vojta announcement has Lean statements with `sorry` only, so it is unproven.
 
 None of them changes the complexity of any database operation: storage bandwidth, latency and FLOPs are the
