@@ -25,7 +25,7 @@ const USAGE: &str = "usage:
   nxdb probe <existing-file> [--max-mb N] [--max-reads N] [--max-secs N]
   nxdb plan <placement-input.json>
   nxdb bound --model <deepseek-v3|twil-8b|file.json> --machine <low-end-laptop|desktop-5900x|gpu-24gb|file.json>
-             [--bpp BYTES_PER_PARAM] [--hit 0..1] [--tokens N]
+             [--bpp BYTES_PER_PARAM] [--hit 0..1] [--tokens N] [--tokens-per-pass 1..64]
   nxdb guards check <guards.json>
   nxdb guards eval <guards.json> <guard-input.json>";
 
@@ -40,7 +40,10 @@ fn read_json_file(p: &str) -> Result<String, String> {
 
 /// Returns the value after `--name`, if present.
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(|s| s.as_str())
 }
 
 fn num<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>, String> {
@@ -61,7 +64,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
     match args.first().map(|s| s.as_str()) {
         Some("detect") => {
             let p = args.get(1).ok_or_else(|| usage("detect needs a path"))?;
-            print(&storage::detect_class(Path::new(p))).map_err(rt)
+            let prof = storage::detect_class(Path::new(p));
+            let traits = prof.fs_type.as_deref().map(storage::fs_traits);
+            print(&serde_json::json!({ "profile": prof, "fs_traits": traits })).map_err(rt)
         }
         Some("probe") => {
             let p = args.get(1).ok_or_else(|| usage("probe needs a file"))?;
@@ -93,18 +98,28 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let m = flag(args, "--model").ok_or_else(|| usage("bound needs --model"))?;
             let model = match feasibility::model_preset(m, bpp) {
                 Some(x) => x,
-                None => serde_json::from_str(&read_json_file(m).map_err(rt)?).map_err(|e| rt(format!("invalid model: {e}")))?,
+                None => serde_json::from_str(&read_json_file(m).map_err(rt)?)
+                    .map_err(|e| rt(format!("invalid model: {e}")))?,
             };
             let h = flag(args, "--machine").ok_or_else(|| usage("bound needs --machine"))?;
             let hw = match feasibility::machine_preset(h) {
                 Some(x) => x,
-                None => serde_json::from_str(&read_json_file(h).map_err(rt)?).map_err(|e| rt(format!("invalid machine: {e}")))?,
+                None => serde_json::from_str(&read_json_file(h).map_err(rt)?)
+                    .map_err(|e| rt(format!("invalid machine: {e}")))?,
             };
             let cache = match num::<f64>(args, "--hit").map_err(|e| usage(&e))? {
                 Some(x) => feasibility::CacheModel::Measured(x),
                 None => feasibility::CacheModel::Uniform,
             };
-            let b = feasibility::bound(&model, &hw, cache).map_err(rt)?;
+            // --tokens-per-pass: batch size / accepted speculative length /
+            // diffusion-LM tokens per step; range-checked inside bound_with.
+            let tpp = num::<f64>(args, "--tokens-per-pass")
+                .map_err(|e| usage(&e))?
+                .unwrap_or(1.0);
+            if !(tpp.is_finite() && (1.0..=feasibility::MAX_TOKENS_PER_PASS).contains(&tpp)) {
+                return Err(usage("--tokens-per-pass must be within 1..=64"));
+            }
+            let b = feasibility::bound_with(&model, &hw, cache, tpp).map_err(rt)?;
             match num::<f64>(args, "--tokens").map_err(|e| usage(&e))? {
                 Some(t) if t.is_finite() && t > 0.0 => print(&serde_json::json!({
                     "bound": b,

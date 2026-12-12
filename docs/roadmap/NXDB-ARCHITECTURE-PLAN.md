@@ -19,6 +19,10 @@ this repository, that:
 Companion pages: [physics bounds](../research/nxdb-physics-bounds.md),
 [TwIL-8B facts and conversion track](../research/twil-8b.md), [storage planner](../features/storage-planner.md),
 [safety guards](../features/safety-guards.md), [`nxdb` command](../commands/nxdb.md).
+**Second pass (2026-12-12):** twelve perspective pages in [research/perspectives/](../research/perspectives/01-ask-inventory.md)
+go through every ask again and record what the first pass missed (storage for compute, filesystems and writes, about
+thirty model families, formats, brain and nature, math and CS, guards, link groups, the LLM debate, TwIL-8B runs).
+Rows NXDB-22..33, NXDB-9c..9g and TWL-4b come from them.
 Earlier work this builds on lives in nexus-engine: `docs/roadmap/DBRT-ARCHITECTURE-PLAN.md` (DBA rows),
 `EMBODIED-INTELLIGENCE-DB-PLAN.md` (EMB), `DB-SELF-LEARNING-PLAN.md` (LRN), `features/catdb-context.md`,
 `features/site-learning.md`, `features/federation.md`, and the owner's prototypes in arena-nexus-engine `catdb/`,
@@ -70,6 +74,14 @@ to read about 11.5 GB of experts per token. What is achievable, and what NXDB is
    tok/s row above needs a *measured* 90% hit rate (NXDB-PC-3 measures it on the 671B files already on A:).
 3. **Many datasets queried at once**: retrieval queries over thousands of partitions on NVMe take milliseconds, and
    the storage planner keeps random reads off spinning disks.
+4. **Second-pass correction: more compute can be traded for storage than this section first said.** Activation
+   sparsity (Deja Vu, LLM in a flash, PowerInfer) lets a *dense* model read only the FFN rows likely to fire; memory
+   layers are weights that are looked up, not multiplied, so they can live on NVMe; KV pages and answer caches turn
+   repeated work into reads; and batching concurrent agents, speculation or diffusion decoding serve several tokens
+   per weight pass (`nxdb bound --tokens-per-pass`). None of these makes open-ended generation from a 671B model
+   instant on a laptop, and on a weak CPU an 8B model is already near the compute ceiling, so only fewer *active*
+   parameters help there. Details and rows: [03](../research/perspectives/03-storage-for-compute.md),
+   [05](../research/perspectives/05-model-families.md).
 
 Reasoning-heavy work (LiveCodeBench, competition maths) does not shrink this way: TwIL-8B reasons for ~19-33k tokens
 per hard problem, so a laptop needs about an hour per problem at the bound above, a 24 GB GPU about 3 minutes.
@@ -168,7 +180,8 @@ Done when: on a 1,000+ partition store, beam routing at equal recall reads fewer
 | Diffusion (UNet / DiT) | dense weights, LoRA/styles, latents | styles and LoRAs as partitions; latent caches | OGEC, SD 2.1 runtime | NXDB-16 |
 | Audio (ASR, TTS, codecs) | weights, voices, codec tokens | voices and language packs as partitions | OGEC TTS, EMB-7 voice | NXDB-16 |
 | Embedding / reranker | small weights | none needed; they are the router's eyes | native | used by Layer 3 |
-| JEPA-style predictive models ("jev" in the ask is read as JEPA; say if another model was meant) | encoder + predictor | latent caches as partitions | none | NXDB-17 (study) |
+| JEPA-style predictive models | encoder + predictor | latent caches as partitions | none | NXDB-17 (study) |
+| Decision models ("jev" in the ask = TypeSafe's Jev, checked in the second pass; [05](../research/perspectives/05-model-families.md) §1) | one forward pass, calibrated label probabilities | the label sets (categories, guard topics, actions) | none | NXDB-27 |
 | Agentic / cogentic / swarm, multi-concurrent | many small calls sharing knowledge | partition cache shared across concurrent requests; peers own partitions | swarm, mesh, coordinator workflows | NXDB-18 |
 
 ### 2.6 Layer 5: focal one-shot execution (NXDB-6..8)
@@ -261,10 +274,11 @@ top-p 0.95, up to 32k output tokens).
 | Id | Task | Where | Status |
 |---|---|---|---|
 | TWL-1 | Download verbose Q4_K_M GGUF, verify SHA-256 against the HF LFS id | cloud | done 2026-12-12 (`5646abbb...e64ef0` matches) |
-| TWL-2 | Native NEXUS load + generate, logit parity vs llama.cpp on fixed prompts | cloud CPU | see [twil-8b.md](../research/twil-8b.md) for the result |
-| TWL-3 | Pack into current `.dbrt` (`nexus-ollama dbrt-pack`), verify, logits bit-identical to the GGUF path | cloud | see twil-8b.md |
+| TWL-2 | Native NEXUS load + generate on CPU (llama.cpp comparison dropped: the owner counts it as a mock, and TWL-3 is stronger) | cloud CPU | done 2026-12-12: coherent, 1.46 tok/s on 4 vCPU |
+| TWL-3 | Pack into current `.dbrt` (`nexus-ollama dbrt-pack`), verify, logits bit-identical to the GGUF path | cloud | **done 2026-12-12: 2,408,448 logits, 0 differ** (nexus-engine run `2026-12-12_124348Z_twil-dbrt_3589a9e`) |
+| TWL-4b | NEXUS chat-template renderer adds the generation prefix (TwIL's `<think>\n` when thinking is on); without it TwIL answers with thinking off | nexus-engine | not started; blocks TWL-5 runs ([12](../research/perspectives/12-twil-8b-deep.md)) |
 | TWL-4 | Pack into the NXDB layout: dense core as one `extent` partition + empty memory partitions; logits bit-identical | cloud | not started (needs NXDB-10) |
-| TWL-5 | Eval harness: LCB v6 with the version/window recorded, vendor sampling settings, code executed in a sandbox (no network, CPU/time caps); HumanEval+ / MBPP+ sanity first | cloud harness, PC run | not started |
+| TWL-5 | Eval harness: LCB v6 with the version/window recorded, vendor sampling settings, code executed in a sandbox (no network, CPU/time caps); HumanEval+ / MBPP+ sanity first | cloud harness, PC run | harness done in nexus-engine `scripts/lcb` (LCB-0..2, smoke run 5/20 with Qwen2.5-Coder-1.5B); TwIL runs wait on TWL-4b |
 | TWL-6 | GPU runs of TWL-5 on the PC (all three paths: GGUF reference, `.dbrt`, NXDB), under the GPU safety rules (short submissions, cancellable, not the display GPU without the owner's yes) | PC | NXDB-PC-4 |
 | TWL-7 | Claude Opus 5.5 on the same LCB problems via the API, same sandbox and scoring; cost estimated and shown before the run | cloud, needs an Anthropic API key in the environment | not started |
 | TWL-8 | Improvement experiments, each kept only if it measurably helps: routed docs/API partitions as context, execute-and-repair with public tests, self-consistency voting, draft-model speculative decoding for speed | cloud + PC | not started |
@@ -298,6 +312,23 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-19 | MCP server `nxdb mcp` | not started | MCP conformance tests |
 | NXDB-20 | Bridge into nexus-engine: catdb / dbrt read NXDB partitions (opt-in feature) | not started | catdb tests pass with NXDB store |
 | NXDB-21 | Real large dataset: Lean / mathlib corpus as a categorized store, query benchmark | not started | Measured |
+| NXDB-9c | Guard-model detector: Qwen3Guard-0.6B on the native runtime, mapped to NXDB categories | not started | F1 on a public guard set + CPU latency |
+| NXDB-9d | Safeguard map: refusal rate per topic (harmful + over-refusal probes), signed report; TwIL-8B first | not started | Report |
+| NXDB-9e | Steering toggles for switchable topics only, per request, audited | not started | Over-refusal drop without harmful-refusal loss |
+| NXDB-9f | Card and data safeguard detectors (nexus-detect tags, dataset refusal share) | not started | Unit + real cards |
+| NXDB-9g | Expiring guard switches (`expires_at`), audited return to default | not started | Unit |
+| NXDB-22 | Activation-sparse FFN reads for dense models (predictor + row bundles) | not started (study first) | Bytes read per token at equal LCB / perplexity |
+| NXDB-23 | Memory-layer partitions (looked-up weights on NVMe) | study | Quality per byte vs a dense layer |
+| NXDB-24 | Learned index for partition lookup | study | Faster than B-tree / FTS5 lookup at equal recall |
+| NXDB-25 | Write-wear budget per drive (10 % of the TBW-derived daily budget by default) | not started | Unit + PC drive check |
+| NXDB-26 | Bounded write probe (sequential + fsync latency) | not started | Unit + cloud + PC |
+| NXDB-27 | Decision primitives (`choice`, `score`, `yes_no`) from one prefill, calibrated | not started | Expected calibration error + latency vs generation |
+| NXDB-28 | State snapshots for SSM / hybrid models, keyed by (model, document) hashes | not started | Bytes and resume time vs KV pages and re-reading |
+| NXDB-29 | Tokens per weight pass in `nxdb bound` | done 2026-12-12 | 3 unit tests |
+| NXDB-30 | Consolidation loop: episodic partition merged after confirmation, within the wear budget | not started | Interference test |
+| NXDB-31 | Bloom filter + Count-Min sketch per partition in the catalog | not started | Reads skipped vs bytes spent |
+| NXDB-32 | Prefix and template KV cache for agents and workflows | not started | Time to first token, cold vs warm |
+| NXDB-33 | Versioned documentation partitions (library, version) from the site-learning crawler | not started | Unit + real docs |
 
 PC checks (queued by the coordinator, A: drive, never the D: working tree):
 

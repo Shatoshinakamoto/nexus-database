@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (second pass)
+
+### Added
+- Twelve perspective pages (`docs/research/perspectives/01..12`) from a full second reading of the owner's prompt.
+- Plan rows NXDB-9c..9g, NXDB-22..33 and TWL-4b; plan section 1.2 point 4 (what can be traded for storage).
+- `nxdb bound --tokens-per-pass K` and `feasibility::bound_with` (NXDB-29), 3 tests.
+- `nxdb detect` records the filesystem type and prints its traits (`storage::fs_traits`), 1 test.
+
+### Changed
+- "jev" in the prompt is TypeSafe's Jev decision model, not JEPA (plan 2.5, NXDB-27).
+- TWL-2 and TWL-3 done: TwIL-8B runs natively; `.dbrt` logits bit-identical to the GGUF.
+
 ## 2026-12-12
 
 ### Added

@@ -67,13 +67,37 @@ impl DeviceClass {
     /// ~100 us; 7,200 rpm HDD ~150 MB/s and ~8,000 us (seek + half rotation).
     pub fn typical(self) -> TypicalFigures {
         match self {
-            DeviceClass::Ram => TypicalFigures { seq_read_mb_s: 20_000.0, random_read_us: 1.0, avoid_random: false },
-            DeviceClass::Nvme => TypicalFigures { seq_read_mb_s: 5_000.0, random_read_us: 80.0, avoid_random: false },
-            DeviceClass::Ssd => TypicalFigures { seq_read_mb_s: 500.0, random_read_us: 100.0, avoid_random: false },
-            DeviceClass::Hdd => TypicalFigures { seq_read_mb_s: 150.0, random_read_us: 8_000.0, avoid_random: true },
+            DeviceClass::Ram => TypicalFigures {
+                seq_read_mb_s: 20_000.0,
+                random_read_us: 1.0,
+                avoid_random: false,
+            },
+            DeviceClass::Nvme => TypicalFigures {
+                seq_read_mb_s: 5_000.0,
+                random_read_us: 80.0,
+                avoid_random: false,
+            },
+            DeviceClass::Ssd => TypicalFigures {
+                seq_read_mb_s: 500.0,
+                random_read_us: 100.0,
+                avoid_random: false,
+            },
+            DeviceClass::Hdd => TypicalFigures {
+                seq_read_mb_s: 150.0,
+                random_read_us: 8_000.0,
+                avoid_random: true,
+            },
             // Network/unknown: assume a slow SATA-class link and seek-like latency.
-            DeviceClass::Network => TypicalFigures { seq_read_mb_s: 100.0, random_read_us: 2_000.0, avoid_random: true },
-            DeviceClass::Unknown => TypicalFigures { seq_read_mb_s: 200.0, random_read_us: 1_000.0, avoid_random: true },
+            DeviceClass::Network => TypicalFigures {
+                seq_read_mb_s: 100.0,
+                random_read_us: 2_000.0,
+                avoid_random: true,
+            },
+            DeviceClass::Unknown => TypicalFigures {
+                seq_read_mb_s: 200.0,
+                random_read_us: 1_000.0,
+                avoid_random: true,
+            },
         }
     }
 }
@@ -101,6 +125,48 @@ pub struct DeviceProfile {
     pub source: FigureSource,
     /// Kernel block-device name when known (e.g. "nvme0n1"), for reports only.
     pub device: Option<String>,
+    /// Filesystem type from /proc/mounts when known (e.g. "ext4", "btrfs", "ntfs3").
+    #[serde(default)]
+    pub fs_type: Option<String>,
+}
+
+/// What a filesystem type means for NXDB partitions (write path, O_DIRECT, wear).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FsTraits {
+    /// Copy-on-write (btrfs, zfs, bcachefs, apfs): random in-place writes fragment files
+    /// and amplify writes; append-only partition files suit it best.
+    pub copy_on_write: bool,
+    /// Metadata journaling or CoW consistency; false for exFAT/FAT (power loss can
+    /// corrupt a partition being written, so NXDB writes there via temp file + rename only).
+    pub crash_consistent: bool,
+    /// Whether O_DIRECT is normally accepted (tmpfs and many FUSE mounts refuse it).
+    pub direct_io: bool,
+    /// Largest single file the filesystem allows, bytes (FAT32: 4 GiB - 1).
+    pub max_file_bytes: u64,
+    /// Short operator note.
+    pub note: String,
+}
+
+/// Traits of a filesystem type name (Linux /proc/mounts names, plus Windows names
+/// for profiles produced on the PC). Unknown types get the careful defaults.
+pub fn fs_traits(fs_type: &str) -> FsTraits {
+    let t = |cow, cc, dio, max, note: &str| FsTraits {
+        copy_on_write: cow,
+        crash_consistent: cc,
+        direct_io: dio,
+        max_file_bytes: max,
+        note: note.to_string(),
+    };
+    match fs_type {
+        "ext4" | "ext3" => t(false, true, true, 16 << 40, "journaling; in-place writes fine"),
+        "xfs" => t(false, true, true, u64::MAX >> 1, "journaling; good for large sequential partition files"),
+        "btrfs" | "zfs" | "bcachefs" | "apfs" => t(true, true, false, u64::MAX >> 1, "copy-on-write: write partitions append-only, seal, then read; set nodatacow only for scratch, never for sealed data"),
+        "ntfs" | "ntfs3" | "fuseblk" => t(false, true, true, 16 << 40, "NTFS journaling; avoid NTFS compression on partition files (slow random reads)"),
+        "exfat" | "vfat" | "msdos" => t(false, false, false, (4u64 << 30) - 1, "no journal (and FAT32 4 GiB file cap): removable media, read-mostly archives only"),
+        "tmpfs" | "ramfs" => t(false, false, false, u64::MAX >> 1, "RAM: lost on reboot; hot tier only"),
+        "f2fs" => t(false, true, true, 16 << 40, "flash-friendly log-structured fs; fine for SSDs"),
+        _ => t(false, false, false, 4u64 << 30, "unknown filesystem: careful defaults"),
+    }
 }
 
 impl DeviceProfile {
@@ -114,6 +180,7 @@ impl DeviceProfile {
             avoid_random: t.avoid_random,
             source: FigureSource::Typical,
             device: None,
+            fs_type: None,
         }
     }
 }
@@ -139,7 +206,9 @@ fn read_sys_attr(path: &Path) -> Option<String> {
 fn is_safe_dev_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Classifies a block device from its kernel name and rotational flag.
@@ -224,9 +293,16 @@ mod linux {
     }
 
     pub(super) fn detect(path: &Path) -> Option<DeviceProfile> {
-        if let Some(fs) = fs_type_for(path) {
-            if let Some(class) = classify_fs_type(&fs) {
-                return Some(DeviceProfile::typical(class));
+        let fs = fs_type_for(path);
+        let fs_clean = fs
+            .as_deref()
+            .filter(|f| f.len() <= 32 && f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_'))
+            .map(str::to_string);
+        if let Some(f) = &fs_clean {
+            if let Some(class) = classify_fs_type(f) {
+                let mut p = DeviceProfile::typical(class);
+                p.fs_type = fs_clean.clone();
+                return Some(p);
             }
         }
         let meta = std::fs::metadata(path).ok()?;
@@ -237,7 +313,11 @@ mod linux {
         let link = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
         let real = std::fs::canonicalize(&link).ok()?;
         // A partition (has a `partition` file) - its parent dir is the disk.
-        let disk_dir = if real.join("partition").exists() { real.parent()?.to_path_buf() } else { real };
+        let disk_dir = if real.join("partition").exists() {
+            real.parent()?.to_path_buf()
+        } else {
+            real
+        };
         let name = disk_dir.file_name()?.to_str()?.to_string();
         if !is_safe_dev_name(&name) {
             return None;
@@ -268,6 +348,7 @@ mod linux {
         let class = classify_block_device(&medium, rot.as_deref());
         let mut p = DeviceProfile::typical(class);
         p.device = Some(medium);
+        p.fs_type = fs_clean;
         Some(p)
     }
 }
@@ -384,7 +465,10 @@ pub fn probe_reads(path: &Path, limits: ProbeLimits) -> std::io::Result<ProbeRes
     let block = block - (block % 4096); // keep O_DIRECT alignment
     let len = std::fs::metadata(path)?.len();
     if len < block as u64 {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "file smaller than one probe block"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "file smaller than one probe block",
+        ));
     }
     let (mut f, mut direct) = open_for_probe(path)?;
     let start = Instant::now();
@@ -455,13 +539,21 @@ pub fn probe_reads(path: &Path, limits: ProbeLimits) -> std::io::Result<ProbeRes
 pub fn profile_from_probe(mut base: DeviceProfile, r: &ProbeResult) -> DeviceProfile {
     base.seq_read_mb_s = r.seq_read_mb_s;
     base.random_read_us = r.random_read_us_p50;
-    base.source = if r.direct_io { FigureSource::MeasuredDirect } else { FigureSource::MeasuredBuffered };
+    base.source = if r.direct_io {
+        FigureSource::MeasuredDirect
+    } else {
+        FigureSource::MeasuredBuffered
+    };
     // Uncached (O_DIRECT) numbers are the device's real behaviour, so they
     // replace the class guess: seek-like latency (> 1 ms at QD1) means random
     // reads hurt. Buffered numbers may be page-cache hits, so they can only
     // make the profile MORE careful, never less (fail safe).
     let seek_bound = r.random_read_us_p50 > 1_000.0;
-    base.avoid_random = if r.direct_io { seek_bound } else { base.avoid_random || seek_bound };
+    base.avoid_random = if r.direct_io {
+        seek_bound
+    } else {
+        base.avoid_random || seek_bound
+    };
     base
 }
 
@@ -489,10 +581,22 @@ mod tests {
     }
 
     #[test]
+    fn fs_traits_mark_cow_and_fat_limits() {
+        assert!(fs_traits("btrfs").copy_on_write);
+        assert!(!fs_traits("ext4").copy_on_write);
+        assert!(!fs_traits("exfat").crash_consistent);
+        assert_eq!(fs_traits("vfat").max_file_bytes, (4u64 << 30) - 1);
+        assert!(!fs_traits("something-new").crash_consistent, "unknown fails careful");
+    }
+
+    #[test]
     fn hdd_defaults_avoid_random() {
         assert!(DeviceClass::Hdd.typical().avoid_random);
         assert!(!DeviceClass::Nvme.typical().avoid_random);
-        assert!(DeviceClass::Unknown.typical().avoid_random, "unknown fails closed to careful");
+        assert!(
+            DeviceClass::Unknown.typical().avoid_random,
+            "unknown fails closed to careful"
+        );
     }
 
     #[test]
@@ -522,7 +626,10 @@ mod tests {
         assert!(probe_reads(&tiny, ProbeLimits::default()).is_err());
         let f = dir.join("f.bin");
         std::fs::write(&f, vec![7u8; 4 * 1024 * 1024]).unwrap();
-        let lim = ProbeLimits { max_random_reads: 32, ..Default::default() };
+        let lim = ProbeLimits {
+            max_random_reads: 32,
+            ..Default::default()
+        };
         let r = probe_reads(&f, lim).unwrap();
         assert!(r.bytes_read >= 4 * 1024 * 1024);
         assert_eq!(r.random_reads, 32);

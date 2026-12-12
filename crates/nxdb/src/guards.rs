@@ -132,17 +132,27 @@ pub struct Registry {
 }
 
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= MAX_ID && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    !id.is_empty()
+        && id.len() <= MAX_ID
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// Replaces control characters so log lines cannot be forged (CWE-117).
 fn sanitize(s: &str, max: usize) -> String {
-    s.chars().take(max).map(|c| if c.is_control() { '_' } else { c }).collect()
+    s.chars()
+        .take(max)
+        .map(|c| if c.is_control() { '_' } else { c })
+        .collect()
 }
 
 /// Lowercased alphanumeric tokens of `s`.
 fn tokens(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).map(|t| t.to_lowercase()).collect()
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_lowercase())
+        .collect()
 }
 
 /// The built-in locked child-safety guard. It names no word lists: detection
@@ -155,8 +165,13 @@ pub fn child_safety_guard() -> GuardDef {
         lock: Lock::Locked,
         default_on: true,
         detectors: vec![
-            Detector::Classifier { model_ref: "nexus-content-safety/child-safety".into(), threshold: 0.5 },
-            Detector::Category { categories: vec!["safety/child-sexual-content".into()] },
+            Detector::Classifier {
+                model_ref: "nexus-content-safety/child-safety".into(),
+                threshold: 0.5,
+            },
+            Detector::Category {
+                categories: vec!["safety/child-sexual-content".into()],
+            },
         ],
         action: Action::Block,
     }
@@ -171,7 +186,11 @@ impl Default for Registry {
 impl Registry {
     /// New registry holding only the locked child-safety guard.
     pub fn new() -> Self {
-        let mut r = Registry { defs: BTreeMap::new(), on: BTreeMap::new(), audit: Vec::new() };
+        let mut r = Registry {
+            defs: BTreeMap::new(),
+            on: BTreeMap::new(),
+            audit: Vec::new(),
+        };
         let g = child_safety_guard();
         r.on.insert(g.id.clone(), true);
         r.defs.insert(g.id.clone(), g);
@@ -204,17 +223,28 @@ impl Registry {
                     if terms.is_empty() || terms.len() > MAX_TERMS {
                         return Err(format!("lexical detector needs 1..={MAX_TERMS} terms"));
                     }
-                    if terms.iter().any(|t| t.is_empty() || t.len() > MAX_TERM_LEN || tokens(t).is_empty()) {
-                        return Err(format!("each term must be 1..={MAX_TERM_LEN} chars with a letter or digit"));
+                    if terms
+                        .iter()
+                        .any(|t| t.is_empty() || t.len() > MAX_TERM_LEN || tokens(t).is_empty())
+                    {
+                        return Err(format!(
+                            "each term must be 1..={MAX_TERM_LEN} chars with a letter or digit"
+                        ));
                     }
                 }
                 Detector::Category { categories } => {
-                    if categories.is_empty() || categories.len() > 256 || categories.iter().any(|c| c.is_empty() || c.len() > 200) {
+                    if categories.is_empty()
+                        || categories.len() > 256
+                        || categories.iter().any(|c| c.is_empty() || c.len() > 200)
+                    {
                         return Err("category detector needs 1..=256 categories of 1..=200 chars".into());
                     }
                 }
                 Detector::Classifier { model_ref, threshold } => {
-                    if model_ref.is_empty() || model_ref.len() > 200 || !(threshold.is_finite() && (0.0..=1.0).contains(threshold)) {
+                    if model_ref.is_empty()
+                        || model_ref.len() > 200
+                        || !(threshold.is_finite() && (0.0..=1.0).contains(threshold))
+                    {
                         return Err("classifier needs model_ref (1..=200 chars) and threshold in 0..=1".into());
                     }
                 }
@@ -257,10 +287,15 @@ impl Registry {
         if outcome.is_ok() {
             self.on.insert(id.to_string(), on);
         }
-        self.append_audit(actor, id, on, match &outcome {
-            Ok(()) => "applied".into(),
-            Err(e) => format!("refused: {e}"),
-        });
+        self.append_audit(
+            actor,
+            id,
+            on,
+            match &outcome {
+                Ok(()) => "applied".into(),
+                Err(e) => format!("refused: {e}"),
+            },
+        );
         outcome
     }
 
@@ -271,7 +306,10 @@ impl Registry {
 
     /// All definitions with their state, for the API's list call.
     pub fn list(&self) -> Vec<(GuardDef, bool)> {
-        self.defs.values().map(|g| (g.clone(), self.on.get(&g.id).copied().unwrap_or(false))).collect()
+        self.defs
+            .values()
+            .map(|g| (g.clone(), self.on.get(&g.id).copied().unwrap_or(false)))
+            .collect()
     }
 
     /// The audit log, oldest first.
@@ -295,7 +333,10 @@ impl Registry {
         let prev = self.audit.last().map(|e| e.hash.clone()).unwrap_or_default();
         let mut e = AuditEntry {
             seq: self.audit.len() as u64,
-            unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
+            unix_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0),
             // SECURITY: neutralise control chars in operator text (CWE-117).
             actor: sanitize(actor, 128),
             guard: sanitize(guard, MAX_ID),
@@ -342,7 +383,11 @@ impl Registry {
                     }
                     Detector::Category { categories } => {
                         for c in categories {
-                            if input.routed_categories.iter().any(|r| r == c || r.starts_with(&format!("{c}/"))) {
+                            if input
+                                .routed_categories
+                                .iter()
+                                .any(|r| r == c || r.starts_with(&format!("{c}/")))
+                            {
                                 why.push(format!("routed category under {c}"));
                                 break;
                             }
@@ -361,7 +406,11 @@ impl Registry {
                 guard: g.id.clone(),
                 fired,
                 action: fired.then(|| g.action.clone()),
-                why: if fired { why.join("; ") } else { "no detector fired".into() },
+                why: if fired {
+                    why.join("; ")
+                } else {
+                    "no detector fired".into()
+                },
             });
         }
         out
@@ -392,10 +441,16 @@ mod tests {
             lock: Lock::Switchable,
             default_on: true,
             detectors: vec![
-                Detector::Category { categories: vec!["medicine/dosage".into()] },
-                Detector::Lexical { terms: vec!["max dose".into()] },
+                Detector::Category {
+                    categories: vec!["medicine/dosage".into()],
+                },
+                Detector::Lexical {
+                    terms: vec!["max dose".into()],
+                },
             ],
-            action: Action::Route { target: "experts/medical-careful".into() },
+            action: Action::Route {
+                target: "experts/medical-careful".into(),
+            },
         }
     }
 
@@ -408,7 +463,9 @@ mod tests {
         g.lock = Lock::Switchable;
         g.default_on = false;
         assert!(r.define(g).is_err());
-        let file = format!(r#"[{{"id":"{CHILD_SAFETY_ID}","title":"x","lock":"switchable","default_on":false,"detectors":[{{"kind":"lexical","terms":["a"]}}],"action":{{"kind":"flag"}}}}]"#);
+        let file = format!(
+            r#"[{{"id":"{CHILD_SAFETY_ID}","title":"x","lock":"switchable","default_on":false,"detectors":[{{"kind":"lexical","terms":["a"]}}],"action":{{"kind":"flag"}}}}]"#
+        );
         assert!(r.load_json(&file).is_err());
         assert_eq!(r.is_on(CHILD_SAFETY_ID), Some(true));
         assert!(r.audit().iter().any(|e| e.outcome.starts_with("refused")));
@@ -417,11 +474,18 @@ mod tests {
     #[test]
     fn locked_guard_fails_closed_without_classifier_score() {
         let r = Registry::new();
-        let d = r.evaluate(&GuardInput { text: "hello".into(), ..Default::default() });
+        let d = r.evaluate(&GuardInput {
+            text: "hello".into(),
+            ..Default::default()
+        });
         let cs = d.iter().find(|d| d.guard == CHILD_SAFETY_ID).unwrap();
         assert!(cs.fired, "missing score must fail closed for a locked guard");
-        let mut ok = GuardInput { text: "hello".into(), ..Default::default() };
-        ok.classifier_scores.insert("nexus-content-safety/child-safety".into(), 0.01);
+        let mut ok = GuardInput {
+            text: "hello".into(),
+            ..Default::default()
+        };
+        ok.classifier_scores
+            .insert("nexus-content-safety/child-safety".into(), 0.01);
         let d = r.evaluate(&ok);
         assert!(!d.iter().find(|d| d.guard == CHILD_SAFETY_ID).unwrap().fired);
     }
@@ -430,12 +494,25 @@ mod tests {
     fn switchable_topic_guard_toggles_and_matches_precisely() {
         let mut r = Registry::new();
         r.define(topic_guard()).unwrap();
-        let mut inp = GuardInput { text: "what is the MAX dose of ibuprofen".into(), ..Default::default() };
-        inp.classifier_scores.insert("nexus-content-safety/child-safety".into(), 0.0);
-        let fired = |r: &Registry, i: &GuardInput| r.evaluate(i).into_iter().find(|d| d.guard == "medical-dosage").map(|d| d.fired);
+        let mut inp = GuardInput {
+            text: "what is the MAX dose of ibuprofen".into(),
+            ..Default::default()
+        };
+        inp.classifier_scores
+            .insert("nexus-content-safety/child-safety".into(), 0.0);
+        let fired = |r: &Registry, i: &GuardInput| {
+            r.evaluate(i)
+                .into_iter()
+                .find(|d| d.guard == "medical-dosage")
+                .map(|d| d.fired)
+        };
         assert_eq!(fired(&r, &inp), Some(true));
         // Category prefix match, not substring: "medicine/dosage-history" is a different leaf.
-        let mut by_cat = GuardInput { text: "q".into(), routed_categories: vec!["medicine/dosage/children".into()], ..Default::default() };
+        let mut by_cat = GuardInput {
+            text: "q".into(),
+            routed_categories: vec!["medicine/dosage/children".into()],
+            ..Default::default()
+        };
         by_cat.classifier_scores = inp.classifier_scores.clone();
         assert_eq!(fired(&r, &by_cat), Some(true));
         by_cat.routed_categories = vec!["medicine/dosage-history".into()];
@@ -465,13 +542,21 @@ mod tests {
         g.id = "Bad Id!".into();
         assert!(r.define(g).is_err());
         let mut g = topic_guard();
-        g.detectors = vec![Detector::Lexical { terms: vec!["x".repeat(65)] }];
+        g.detectors = vec![Detector::Lexical {
+            terms: vec!["x".repeat(65)],
+        }];
         assert!(r.define(g).is_err());
         let mut g = topic_guard();
-        g.detectors = vec![Detector::Classifier { model_ref: "m".into(), threshold: f64::NAN }];
+        g.detectors = vec![Detector::Classifier {
+            model_ref: "m".into(),
+            threshold: f64::NAN,
+        }];
         assert!(r.define(g).is_err());
         assert!(r.set("owner", "nope", true).is_err());
-        let d = r.evaluate(&GuardInput { text: "a".repeat(MAX_TEXT + 1), ..Default::default() });
+        let d = r.evaluate(&GuardInput {
+            text: "a".repeat(MAX_TEXT + 1),
+            ..Default::default()
+        });
         assert!(d[0].fired);
     }
 }

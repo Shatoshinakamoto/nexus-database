@@ -23,7 +23,10 @@ flowchart LR
 * **detect** (`storage::detect_class`): tmpfs/ramfs -> RAM; NFS/SMB/9p/virtiofs -> network; otherwise the block device
   under the path: `nvme*` -> NVMe, `queue/rotational` 1 -> HDD, 0 -> SSD; virtio/xen/nbd/rbd -> network (medium
   hidden). Device-mapper and md are followed to their first slave. Anything unreadable -> `unknown`, which uses the most
-  careful defaults.
+  careful defaults. The profile also records the **filesystem type** from `/proc/mounts` (sanitised to at most 32
+  characters of `[A-Za-z0-9._]`), and `nxdb detect` prints its traits (`storage::fs_traits`): copy-on-write,
+  crash-consistent metadata, O_DIRECT support, largest file (4 GiB on FAT32). Writers use these to choose their write
+  pattern; see [perspectives/04](../research/perspectives/04-filesystems-and-writes.md).
 * **probe** (`storage::probe_reads`): opens the file read-only with O_DIRECT when the filesystem allows it, reads up to
   a byte cap sequentially, then does up to N random block reads, all within a time cap. Buffered fallbacks are marked
   `measured_buffered`, because page-cache hits can inflate them.

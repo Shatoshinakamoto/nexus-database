@@ -67,6 +67,8 @@ pub struct Bound {
     pub routed_bytes_per_token: f64,
     pub ram_for_experts_bytes: f64,
     pub expert_hit_rate: f64,
+    /// Tokens served by one pass over the weights (1 = plain batch-1 decode).
+    pub tokens_per_pass: f64,
     pub compute_s: f64,
     pub ram_read_s: f64,
     pub storage_read_s: f64,
@@ -87,7 +89,31 @@ fn nonneg(x: f64) -> bool {
     x.is_finite() && x >= 0.0
 }
 
-/// Computes the per-token lower bound.
+/// Computes the per-token lower bound with one token per weight pass.
+///
+/// Same as [`bound_with`] with `tokens_per_pass = 1.0`.
+pub fn bound(m: &ModelShape, hw: &Machine, cache: CacheModel) -> Result<Bound, String> {
+    bound_with(m, hw, cache, 1.0)
+}
+
+/// Largest accepted `tokens_per_pass`. Batches, accepted speculative runs and
+/// parallel diffusion-LM steps beyond this are outside what the simple model
+/// below describes (attention and KV reads start to dominate).
+pub const MAX_TOKENS_PER_PASS: f64 = 64.0;
+
+/// Computes the per-token lower bound when one read of the weights serves
+/// `tokens_per_pass` tokens.
+///
+/// `tokens_per_pass` (1.0..=64.0) covers every proven way of getting more than
+/// one token out of one pass over the weights: batching concurrent requests
+/// (agents, swarm members), the mean accepted length of speculative decoding,
+/// multi-token prediction heads, and tokens committed per step by a diffusion
+/// language model. It divides the always-resident weight reads only:
+/// * compute is not divided (every token still costs 2 FLOPs per active
+///   parameter; speculative verification costs even more);
+/// * routed (MoE expert) bytes are not divided, because different tokens in a
+///   pass usually pick different experts. That is pessimistic for skewed
+///   routers; a measured trace (NXDB-PC-3) replaces it.
 ///
 /// Assumptions (stated so nobody reads more into the number than it holds):
 /// * decode, batch 1, one token at a time; prompt prefill not included;
@@ -98,8 +124,17 @@ fn nonneg(x: f64) -> bool {
 /// * routed bytes not in the RAM cache stream from storage at `storage_mb_s`.
 ///
 /// Errors: a message if any number is not finite / out of range.
-pub fn bound(m: &ModelShape, hw: &Machine, cache: CacheModel) -> Result<Bound, String> {
-    if !(pos(m.always_params) && nonneg(m.routed_active_params) && nonneg(m.routed_total_params) && pos(m.bytes_per_param)) {
+pub fn bound_with(m: &ModelShape, hw: &Machine, cache: CacheModel, tokens_per_pass: f64) -> Result<Bound, String> {
+    // SECURITY: range check before use; NaN/inf or huge values would make the
+    // report meaningless rather than unsafe, but the CLI takes this from a user (CWE-20).
+    if !(tokens_per_pass.is_finite() && (1.0..=MAX_TOKENS_PER_PASS).contains(&tokens_per_pass)) {
+        return Err(format!("tokens_per_pass must be within 1..={MAX_TOKENS_PER_PASS}"));
+    }
+    if !(pos(m.always_params)
+        && nonneg(m.routed_active_params)
+        && nonneg(m.routed_total_params)
+        && pos(m.bytes_per_param))
+    {
         return Err("model numbers must be finite; always_params and bytes_per_param > 0".into());
     }
     if m.routed_active_params > m.routed_total_params {
@@ -129,7 +164,8 @@ pub fn bound(m: &ModelShape, hw: &Machine, cache: CacheModel) -> Result<Bound, S
     };
     let active = m.always_params + m.routed_active_params;
     let compute_s = 2.0 * active / (hw.gflops * 1e9);
-    let ram_read_s = (always_bytes + routed_tok * hit) / (hw.mem_bw_gb_s * 1e9);
+    // One pass over the always-resident weights serves `tokens_per_pass` tokens.
+    let ram_read_s = (always_bytes / tokens_per_pass + routed_tok * hit) / (hw.mem_bw_gb_s * 1e9);
     let storage_read_s = routed_tok * (1.0 - hit) / (hw.storage_mb_s * 1e6);
     let mut best = compute_s.max(ram_read_s).max(storage_read_s);
     let mut sum = compute_s + ram_read_s + storage_read_s;
@@ -143,7 +179,7 @@ pub fn bound(m: &ModelShape, hw: &Machine, cache: CacheModel) -> Result<Bound, S
     .to_string();
     if !fits_always {
         // The always-needed weights alone stream from disk every token.
-        let extra = (always_bytes - hw.model_ram_bytes) / (hw.storage_mb_s * 1e6);
+        let extra = (always_bytes - hw.model_ram_bytes) / tokens_per_pass / (hw.storage_mb_s * 1e6);
         best += extra;
         sum += extra;
         bound_by = "does_not_fit".into();
@@ -155,9 +191,16 @@ pub fn bound(m: &ModelShape, hw: &Machine, cache: CacheModel) -> Result<Bound, S
         ));
     }
     if matches!(cache, CacheModel::Uniform) && m.routed_total_params > 0.0 {
-        notes.push("uniform expert routing assumed; real routers are skewed, so a measured hit rate is usually higher".into());
+        notes.push(
+            "uniform expert routing assumed; real routers are skewed, so a measured hit rate is usually higher".into(),
+        );
     }
-    notes.push("decode only, batch 1, attention cost over long context ignored: this is a lower bound on time".into());
+    if tokens_per_pass > 1.0 {
+        notes.push(format!(
+            "{tokens_per_pass} tokens per weight pass: always-resident reads divided, compute and routed expert reads not"
+        ));
+    }
+    notes.push("decode only, attention cost over long context ignored: this is a lower bound on time".into());
     Ok(Bound {
         model: m.name.clone(),
         machine: hw.name.clone(),
@@ -165,6 +208,7 @@ pub fn bound(m: &ModelShape, hw: &Machine, cache: CacheModel) -> Result<Bound, S
         routed_bytes_per_token: routed_tok,
         ram_for_experts_bytes: ram_left,
         expert_hit_rate: hit,
+        tokens_per_pass,
         compute_s,
         ram_read_s,
         storage_read_s,
@@ -267,7 +311,10 @@ mod tests {
         let hw = machine_preset("low-end-laptop").unwrap();
         let b = bound(&m, &hw, CacheModel::Uniform).unwrap();
         assert_eq!(b.bound_by, "memory");
-        assert!(b.best_case_tokens_per_s > 5.0 && b.best_case_tokens_per_s < 12.0, "{b:?}");
+        assert!(
+            b.best_case_tokens_per_s > 5.0 && b.best_case_tokens_per_s < 12.0,
+            "{b:?}"
+        );
     }
 
     #[test]
@@ -286,5 +333,42 @@ mod tests {
         assert!(bound(&m, &hw, CacheModel::Uniform).is_err());
         let m = model_preset("deepseek-v3", 0.5625).unwrap();
         assert!(bound(&m, &hw, CacheModel::Measured(1.5)).is_err());
+    }
+
+    #[test]
+    fn tokens_per_pass_moves_dense_model_to_compute_bound() {
+        // Batching 4 agents (or 4 accepted speculative tokens) divides the
+        // weight reads, so an 8B Q4 model on the laptop stops being memory
+        // bound and hits the compute ceiling instead: the gain is capped.
+        let m = model_preset("twil-8b", 0.5625).unwrap();
+        let hw = machine_preset("low-end-laptop").unwrap();
+        let one = bound(&m, &hw, CacheModel::Uniform).unwrap();
+        let four = bound_with(&m, &hw, CacheModel::Uniform, 4.0).unwrap();
+        assert_eq!(four.bound_by, "compute");
+        assert!(four.ram_read_s < one.ram_read_s / 3.9);
+        assert_eq!(four.compute_s, one.compute_s);
+        assert!(
+            four.best_case_tokens_per_s < 1.2 * one.best_case_tokens_per_s,
+            "{four:?}"
+        );
+    }
+
+    #[test]
+    fn tokens_per_pass_does_not_divide_routed_reads() {
+        let m = model_preset("deepseek-v3", 0.5625).unwrap();
+        let hw = machine_preset("desktop-5900x").unwrap();
+        let one = bound(&m, &hw, CacheModel::Uniform).unwrap();
+        let eight = bound_with(&m, &hw, CacheModel::Uniform, 8.0).unwrap();
+        assert_eq!(eight.storage_read_s, one.storage_read_s);
+        assert_eq!(eight.bound_by, "storage");
+    }
+
+    #[test]
+    fn tokens_per_pass_range_checked() {
+        let m = model_preset("twil-8b", 0.5625).unwrap();
+        let hw = machine_preset("low-end-laptop").unwrap();
+        for bad in [0.0, 0.5, 65.0, f64::NAN, f64::INFINITY] {
+            assert!(bound_with(&m, &hw, CacheModel::Uniform, bad).is_err(), "{bad}");
+        }
     }
 }

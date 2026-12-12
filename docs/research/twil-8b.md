@@ -35,4 +35,11 @@ LCB version).
 
 ## Results
 
-See the "Conversion runs" section below (filled in as runs finish).
+| Check | Result | Evidence (nexus-engine `HistoryTest/runs/`) |
+|---|---|---|
+| Native NEXUS CPU run (TWL-2) | coherent; 1.46 tokens/s on 4 vCPU; 15.2 s to first token | `2026-12-12_124403Z_twil-dbrt_3589a9e` |
+| `.dbrt` pack (TWL-3) | 9,344,401,408 bytes, 363 tensors, 2 min 01 s | same run |
+| `.dbrt` vs GGUF logits (TWL-3) | bit-identical: 2,408,448 logits, 0 differ | `2026-12-12_124348Z_twil-dbrt_3589a9e` |
+| Thinking prefix | **gap**: NEXUS renders no `<think>\n` generation prefix, so TwIL answers with thinking off (TWL-4b) | TWL-2 run output |
+
+Run costs, variants and the LiveCodeBench plan: [perspectives/12](perspectives/12-twil-8b-deep.md).

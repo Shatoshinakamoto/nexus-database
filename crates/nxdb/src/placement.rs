@@ -169,7 +169,10 @@ pub fn validate(input: &PlacementInput) -> Result<(), PlanError> {
         if !(t.profile.seq_read_mb_s.is_finite() && t.profile.seq_read_mb_s > 0.0)
             || !finite_nonneg(t.profile.random_read_us)
         {
-            return Err(PlanError(format!("tier {}: speeds must be finite and positive", t.name)));
+            return Err(PlanError(format!(
+                "tier {}: speeds must be finite and positive",
+                t.name
+            )));
         }
     }
     for p in &input.partitions {
@@ -282,13 +285,19 @@ pub fn plan(input: &PlacementInput) -> Result<PlacementPlan, PlanError> {
                 used[ti] += p.bytes;
                 busy_us[ti] += input.queries_per_sec * p.heat * cost;
                 out.expected_query_read_us += p.heat * cost;
-                out.assignments.push(Assignment { partition: p.id.clone(), tier: t.name.clone(), touch_us: cost, reason });
+                out.assignments.push(Assignment {
+                    partition: p.id.clone(),
+                    tier: t.name.clone(),
+                    touch_us: cost,
+                    reason,
+                });
             }
             None => out.unplaced.push(p.id.clone()),
         }
     }
     if !out.unplaced.is_empty() {
-        out.warnings.push(format!("{} partitions did not fit any tier", out.unplaced.len()));
+        out.warnings
+            .push(format!("{} partitions did not fit any tier", out.unplaced.len()));
     }
     out.tier_used_bytes = used;
     out.tier_load = busy_us.iter().map(|b| b / 1e6).collect();
@@ -301,16 +310,30 @@ mod tests {
     use crate::storage::{DeviceClass, DeviceProfile};
 
     fn tier(name: &str, c: DeviceClass, cap: u64) -> Tier {
-        Tier { name: name.into(), profile: DeviceProfile::typical(c), capacity_bytes: cap }
+        Tier {
+            name: name.into(),
+            profile: DeviceProfile::typical(c),
+            capacity_bytes: cap,
+        }
     }
     fn part(id: &str, bytes: u64, heat: f64, pat: AccessPattern) -> Partition {
-        Partition { id: id.into(), bytes, heat, bytes_per_touch: bytes.min(65_536), reads_per_touch: 4, pattern: pat }
+        Partition {
+            id: id.into(),
+            bytes,
+            heat,
+            bytes_per_touch: bytes.min(65_536),
+            reads_per_touch: 4,
+            pattern: pat,
+        }
     }
 
     #[test]
     fn hot_small_partitions_go_fast_cold_go_slow() {
         let input = PlacementInput {
-            tiers: vec![tier("hdd", DeviceClass::Hdd, 1 << 40), tier("nvme", DeviceClass::Nvme, 10 << 20)],
+            tiers: vec![
+                tier("hdd", DeviceClass::Hdd, 1 << 40),
+                tier("nvme", DeviceClass::Nvme, 10 << 20),
+            ],
             partitions: vec![
                 part("hot", 4 << 20, 0.9, AccessPattern::Random),
                 part("cold", 8 << 20, 0.01, AccessPattern::Sequential),
@@ -348,7 +371,10 @@ mod tests {
             parts.push(part(&format!("p{i}"), 1 << 20, 1.0, AccessPattern::Random));
         }
         let input = PlacementInput {
-            tiers: vec![tier("nvme", DeviceClass::Nvme, 1 << 30), tier("ssd", DeviceClass::Ssd, 1 << 30)],
+            tiers: vec![
+                tier("nvme", DeviceClass::Nvme, 1 << 30),
+                tier("ssd", DeviceClass::Ssd, 1 << 30),
+            ],
             partitions: parts,
             queries_per_sec: 100.0,
             max_tier_load: 0.08,
@@ -386,8 +412,22 @@ mod tests {
         let input = PlacementInput {
             tiers: vec![tier("nvme", DeviceClass::Nvme, u64::MAX)],
             partitions: vec![
-                Partition { id: "a".into(), bytes: u64::MAX, heat: 0.1, bytes_per_touch: 1, reads_per_touch: 1, pattern: AccessPattern::Sequential },
-                Partition { id: "b".into(), bytes: u64::MAX, heat: 0.1, bytes_per_touch: 1, reads_per_touch: 1, pattern: AccessPattern::Sequential },
+                Partition {
+                    id: "a".into(),
+                    bytes: u64::MAX,
+                    heat: 0.1,
+                    bytes_per_touch: 1,
+                    reads_per_touch: 1,
+                    pattern: AccessPattern::Sequential,
+                },
+                Partition {
+                    id: "b".into(),
+                    bytes: u64::MAX,
+                    heat: 0.1,
+                    bytes_per_touch: 1,
+                    reads_per_touch: 1,
+                    pattern: AccessPattern::Sequential,
+                },
             ],
             queries_per_sec: 0.0,
             max_tier_load: 0.5,

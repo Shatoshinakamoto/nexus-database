@@ -5,6 +5,18 @@
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
+| [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
+| [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |
+| [research/perspectives/03-storage-for-compute.md](research/perspectives/03-storage-for-compute.md) | What compute can honestly be traded for storage |
+| [research/perspectives/04-filesystems-and-writes.md](research/perspectives/04-filesystems-and-writes.md) | Filesystem types, write behaviour, wear budgets |
+| [research/perspectives/05-model-families.md](research/perspectives/05-model-families.md) | About thirty model families; "jev" = TypeSafe's Jev; tokens per weight pass |
+| [research/perspectives/06-formats.md](research/perspectives/06-formats.md) | Adapters, datasets, indexes and caches |
+| [research/perspectives/07-brain-and-nature.md](research/perspectives/07-brain-and-nature.md) | Brain, nervous system and nature designs with tests |
+| [research/perspectives/08-math-and-cs.md](research/perspectives/08-math-and-cs.md) | Cost models, sketches, distribution, information theory, the math news |
+| [research/perspectives/09-safety-guards.md](research/perspectives/09-safety-guards.md) | Guard training, safeguard detection, topic toggles, guard models |
+| [research/perspectives/10-link-groups.md](research/perspectives/10-link-groups.md) | Every link group seen from the database |
+| [research/perspectives/11-debate-lessons.md](research/perspectives/11-debate-lessons.md) | Design rules taken from the LLM debate |
+| [research/perspectives/12-twil-8b-deep.md](research/perspectives/12-twil-8b-deep.md) | TwIL-8B runs, parity, thinking gap, run costs |
 | [features/storage-planner.md](features/storage-planner.md) | Drive detection, read probe, tier placement with strain guard |
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
