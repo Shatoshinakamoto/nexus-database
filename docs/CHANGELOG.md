@@ -2,6 +2,26 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: MCP server)
+
+### Added
+- `mcp.rs` (NXDB-19): `nxdb mcp`, a read-only MCP server (JSON-RPC 2.0 over stdio, protocol `2025-06-18`) with six
+  tools: `nxdb_store_list`, `nxdb_store_query`, `nxdb_partition_ls`, `nxdb_partition_verify` (with optional signature
+  check), `nxdb_guards_list`, `nxdb_bound`. Server-side schema checks, path containment, bounded output, audit lines
+  on stderr for refusals; 2 unit tests and a process test over real pipes (`tests/mcp_stdio.rs`).
+- `scripts/mcp/conformance_client.py`: independent check with the official MCP Python SDK; 11/11 on the
+  1,313-partition DBpedia store (raw report in `research/data/nxdb19/`).
+- Docs: `features/mcp-server.md`, `commands/mcp-conformance-client.md`, `nxdb mcp` rows on the command page.
+
+### Fixed
+- Before the first commit: `nxdb_store_list` and `nxdb_guards_list` returned arrays as `structuredContent`; MCP
+  requires an object and the official SDK refused the result. They now return `{"stores": [...]}` and
+  `{"guards": [...]}`, and any non-object result is wrapped.
+
+### Changed
+- Plan: NXDB-19 done; NXDB-31 marked partly done (Bloom sketches per partition exist since NXDB-5/5b; Count-Min not
+  built).
+
 ## 2026-12-12 (build: routed store)
 
 ### Added

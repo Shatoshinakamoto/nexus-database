@@ -1,0 +1,86 @@
+{
+  "format": "nxdb-mcp-conformance-v1",
+  "client": {
+    "mcp_sdk": "2.3.0",
+    "python": "3.13.18"
+  },
+  "passed": 11,
+  "total": 11,
+  "checks": [
+    {
+      "check": "initialize",
+      "pass": true,
+      "protocol_version": "2025-06-18",
+      "server": "nxdb",
+      "ms": 537.42
+    },
+    {
+      "check": "tools/list",
+      "pass": true,
+      "tools": [
+        "nxdb_bound",
+        "nxdb_guards_list",
+        "nxdb_partition_ls",
+        "nxdb_partition_verify",
+        "nxdb_store_list",
+        "nxdb_store_query"
+      ],
+      "all_read_only": true
+    },
+    {
+      "check": "nxdb_store_list",
+      "pass": true,
+      "is_error": false
+    },
+    {
+      "check": "nxdb_store_query",
+      "pass": true,
+      "is_error": false,
+      "path": "sketch",
+      "partitions_read": 17,
+      "matches": 3,
+      "ms": 24.51
+    },
+    {
+      "check": "refuse:unknown_store",
+      "pass": true,
+      "is_error": true,
+      "error": "bad_arguments"
+    },
+    {
+      "check": "refuse:unknown_argument",
+      "pass": true,
+      "is_error": true,
+      "error": "bad_arguments"
+    },
+    {
+      "check": "refuse:k_out_of_range",
+      "pass": true,
+      "is_error": true,
+      "error": "bad_arguments"
+    },
+    {
+      "check": "refuse:path_traversal",
+      "pass": true,
+      "is_error": true,
+      "error": "bad_file_name"
+    },
+    {
+      "check": "refuse:absolute_path",
+      "pass": true,
+      "is_error": true,
+      "error": "bad_file_name"
+    },
+    {
+      "check": "nxdb_partition_verify",
+      "pass": true,
+      "is_error": false,
+      "segments": 2,
+      "ms": 0.71
+    },
+    {
+      "check": "alive_after_refusals",
+      "pass": true
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+# MCP server (`nxdb mcp`, NXDB-19)
+
+## 1. Overview
+
+`nxdb mcp` lets any MCP client (Claude Code, the NEXUS CLI, P2P-AI-IDE, NEXUS Desktop, or any other agent that
+speaks the [Model Context Protocol](https://modelcontextprotocol.io)) use NXDB as a tool. An agent can search a routed
+store, describe and verify partition files and their signatures, list the safety guards, and compute the physics
+bound for a model on a machine. Every tool is **read-only**: nothing an agent sends can write, delete or run anything.
+
+It is layer 6 of the [architecture plan](../roadmap/NXDB-ARCHITECTURE-PLAN.md) (row NXDB-19). Write tools
+(`teach`, `forget`, guard toggles) are not part of this server; they need an owner-only path and come with NXDB-9b.
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+  C[MCP client / model] -- "JSON-RPC 2.0, one line per message (stdin)" --> S[nxdb mcp]
+  S -- "replies (stdout)" --> C
+  S -- "audit lines (stderr)" --> L[operator log]
+  S --> ST[(stores named by --store)]
+  S --> P[(partition folder --partitions)]
+  S --> K[trusted keys --trust / --trust-file]
+  S --> G[guard registry, child-safety locked]
+```
+
+- **Transport:** stdio, one JSON-RPC 2.0 message per line, lines up to 4 MiB. Requests get one reply each, in order;
+  notifications (no `id`) get none. Methods: `initialize`, `ping`, `tools/list`, `tools/call`; anything else gets
+  `-32601`. A line that is not a JSON object gets `-32700`; a request without `"jsonrpc": "2.0"` or a line over
+  4 MiB gets `-32600` (the rest of the long line is skipped in 64 KiB pieces).
+- **Protocol version:** the server answers `initialize` with `2025-06-18`, the version nexus-engine's MCP servers use.
+  A client that asked for another handshake version decides whether to continue (the MCP rules); the official Python
+  SDK 2.3.0 offers `2025-11-25` and accepts `2025-06-18`. The stateless `2026-07-28` protocol (`server/discover`) is
+  not spoken: such a client gets `-32601` and falls back to the handshake.
+- **Start-up:** every store named by `--store` is opened before the first message is read (all router state is
+  chunk-verified, see [store layout](../files/nxdb-store-layout.md)); about 0.5 s for the 1,313-partition DBpedia
+  store.
+- **Results:** a tool result carries the JSON both as `structuredContent` (always a JSON object; lists are wrapped as
+  `{"stores": [...]}` / `{"guards": [...]}`) and as one text item, with `isError: false`. A refusal is a tool result
+  with `isError: true` and the text `{"error": "<code>"}`.
+
+### Tools
+
+| Tool | Arguments (all others refused) | Returns |
+|---|---|---|
+| `nxdb_store_list` | none | `{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}` |
+| `nxdb_store_query` | `store` (one of the configured names), `query` (<= 4,096 bytes), `k` 1..100 (20), `max_sketch` 1..1,000 (64), `limit` 1..50 (10), `read_topics` (false) | Same report as `nxdb store query`: path (`sketch`, `topics`, `sketch+topics`), read order, partitions and bytes read, route / read / modelled ms, matches with 200-character snippets |
+| `nxdb_partition_ls` | `file` (relative to `--partitions`, `.nxdbp`) | Format, root, chunk size, attributes, segment count, first 1,000 segments (name, kind, length) |
+| `nxdb_partition_verify` | `file`, optional `signature_file` (`.sig`) | `{ok, root, segments, bytes, signature}` after reading every chunk; with `signature_file`, the verified signer (public key, label, time) |
+| `nxdb_guards_list` | none | `{guards: [{id, lock, on}]}` (built-in guards, plus `--guards` file) |
+| `nxdb_bound` | `model` (`deepseek-v3`, `twil-8b`), `machine` (`low-end-laptop`, `desktop-5900x`, `gpu-24gb`), `bytes_per_param` 0.05..8, `hit` 0..1, `tokens_per_pass` | The [physics bound](../research/nxdb-physics-bounds.md) |
+
+Every tool is announced with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
+`openWorldHint: false`.
+
+Error codes: `bad_arguments` (schema check failed: unknown or missing key, wrong type, out of range, too long, not in
+the enum), `unknown_tool`, `unknown_store`, `bad_file_name`, `outside_folder` (a symlink leads out of the folder), `not_found`,
+`no_partition_folder`, `bad_partition`,
+`integrity_failed`, `no_trusted_keys`, `root_mismatch`, the [signature codes](../files/nxdb-partition-signature.md),
+`unknown_model`, `unknown_machine`, `internal`.
+
+## 3. How it is secure
+
+**Threat model.** The client is driven by a model, and the model's context can hold prompt-injection text (from a
+web page, a document, or the snippets this server returns). So every argument is untrusted. Assets: files on the
+operator's machine, the stores' contents beyond what a query returns, the operator's keys, and the server's
+availability. The operator who starts the process is trusted.
+
+| Control | How | Standard |
+|---|---|---|
+| Least agency | No tool writes, deletes or executes; the tool list is fixed at build time | OWASP LLM06 (excessive agency), NIST AC-6 |
+| Deny by default for resources | Stores, the partition folder and trusted keys come only from command-line flags; a model can only name them | NIST AC-3, CISA Secure by Design |
+| Path containment | `file` / `signature_file`: at most 8 `/`-separated parts, each 1..128 of `[A-Za-z0-9._-]`, not `.` or `..`, allowed extension required; then canonicalised (symlinks resolved) and refused unless still inside the canonical folder and a regular file | CWE-22, CWE-59 |
+| Schema validation server-side | Every argument is checked against the tool's own schema; unknown keys refused | CWE-20, OWASP ASVS V5.1 |
+| Bounded work and output | 4 MiB lines, 4,096-byte queries, k <= 100, at most 50 matches of 200 characters, 1,000 segments listed, 64 stores | CWE-400, NIST SC-5 |
+| No internals in errors | Fixed codes only; no paths, file contents or stack traces | CWE-209 |
+| Signatures deny by default | `signature_file` with no trusted keys is refused (`no_trusted_keys`); the signed root must equal the recomputed root | CWE-347, NIST SI-7 |
+| Integrity of data served | Store router state and partition chunks are read only through the chunk-verified reader | NIST SI-7 |
+| Audit trail | Each refused call writes one JSON line to stderr: `ts_ms`, `event: nxdb_mcp_tool_refused`, the tool (our own name or `unknown`) and the code; never arguments, paths or query text | NIST AU-2, AU-3; CWE-117, CWE-532 |
+| Guards stay locked | `nxdb_guards_list` only reads; the locked `child-safety` guard (D10) cannot be changed through MCP | Plan D10 |
+| Protocol hygiene | stdout carries only protocol messages; notifications get no reply; unknown methods `-32601` | MCP 2025-06-18 |
+
+Snippets returned by `nxdb_store_query` are stored data, and the tool description says so; clients should still treat
+them as untrusted text.
+
+## 4. How to use it
+
+1. Build a store (see [router](router.md)) and, if you want signature checks, get the publisher's public key.
+2. Start the server from your MCP client's configuration. Example for a client that reads an `mcpServers` JSON map
+   (paths are placeholders):
+
+   ```json
+   {
+     "mcpServers": {
+       "nxdb": {
+         "command": "/opt/nxdb/bin/nxdb",
+         "args": ["mcp", "--store", "dbpedia=/data/stores/dbpedia",
+                  "--partitions", "/data/stores/dbpedia",
+                  "--trust-file", "/etc/nxdb/trusted-keys.txt"]
+       }
+     }
+   }
+   ```
+
+3. Ask the agent, for example: "Use nxdb_store_query on dbpedia for 'is a football club based in'".
+
+By hand, one request per line:
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"sh","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nxdb_store_query","arguments":{"store":"dbpedia","query":"is a football club based in","limit":3}}}' \
+  | nxdb mcp --store dbpedia=/data/stores/dbpedia
+```
+
+All flags are on the [command page](../commands/nxdb.md).
+
+## 5. Dependencies
+
+No new dependency. The server uses `serde_json` =1.0.157 (already pinned) and the crate's own modules. The
+independent conformance check uses the official MCP Python SDK in a throwaway virtualenv (test-only, never shipped);
+see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2026-12-12: `mcp` 2.3.0, `anyio`
+4.16.0, `httpx` 0.29.0, `pydantic` 2.14.4, `pydantic-core` 2.50.5: no known advisories.
+
+## 6. Limitations and known risks
+
+- stdio only. There is no HTTP transport, so there is no network exposure, and no remote clients either.
+- Read-only. `teach`, `forget` and guard toggles need an owner-only path (NXDB-9b) and are not offered.
+- Guard evaluation is not a tool yet: locked guards fail closed without classifier scores, which an MCP caller cannot
+  be trusted to supply. NXDB-9c adds the classifier, after which `nxdb_guards_eval` can run on the server side.
+- Stores are opened at start; a store rebuilt on disk needs a server restart.
+- Matches are snippets of stored documents. If a store holds injected instructions, the client model sees them as
+  text; keep untrusted corpora in their own store and tell the client what each store holds.
+- One request at a time (the stdio model). A slow `nxdb_partition_verify` on a multi-GB partition (8.9 s for the
+  TwIL-8B partition) delays the next reply.
+
+## 7. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Client says the server closed at start | A `--store` folder failed to open (missing, not an `nxdb-store-v1` folder, or a chunk failed its hash). Run `nxdb store query <dir> test` to see the error |
+| `bad_arguments` | An argument is missing, unknown, out of range or too long; compare with `tools/list` |
+| `bad_file_name` / `outside_folder` | Absolute path, `..`, a disallowed character or a wrong extension; `outside_folder` when a symlink leads out of the folder |
+| `no_partition_folder` | Start the server with `--partitions DIR` |
+| `no_trusted_keys` | Start with `--trust HEX` or `--trust-file F` to check signatures |
+| `-32601` on `server/discover` | The client tried the `2026-07-28` protocol; it should fall back to `initialize` |
+| Nothing on stdout, lines on stderr | stderr carries only the audit lines; replies always go to stdout |
+
+## 8. Test evidence
+
+- Unit tests (`crates/nxdb/src/mcp.rs`): `protocol_conformance` (initialize, notifications get no reply, ping,
+  unknown method, bad jsonrpc, oversized and malformed lines) and `tools_work_and_refuse_bad_input` (every tool,
+  structuredContent always an object, unknown keys, ranges, enum, traversal, absolute paths, a symlink that leads out
+  of the folder, `no_trusted_keys`, signature check).
+- Process test (`crates/nxdb/tests/mcp_stdio.rs`): spawns `nxdb mcp`, sends seven messages over real pipes, checks six
+  in-order replies, the traversal refusal, the `-32601`, and exactly one audit line holding only fixed strings.
+- Independent client, 2026-12-12: the official MCP Python SDK 2.3.0 drove `nxdb mcp` on the 1,313-partition DBpedia
+  store: **11/11 checks passed** (initialize, tools/list with six read-only tools, store list, a store query through
+  the sketch path reading 17 partitions in 29 ms with 3 matches, five refusals, chunk verify, alive after refusals).
+  Raw report: [data/nxdb19/conformance-official-sdk.json](../research/data/nxdb19/conformance-official-sdk.json).
+  The first run of this check failed: `nxdb_store_list` returned a JSON array as `structuredContent`, which the SDK
+  rightly rejects (the spec requires an object). Fixed before the first commit; a unit test now checks that every
+  result is an object.

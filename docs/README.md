@@ -23,10 +23,12 @@
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |
 | [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
 | [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
+| [features/mcp-server.md](features/mcp-server.md) | `nxdb mcp`: read-only MCP tools for agents (store search, partition verify, guards, bounds) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
+| [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |
 | [files/placement-input.md](files/placement-input.md) | `nxdb plan` input format |
 | [files/nxdb-partition-format.md](files/nxdb-partition-format.md) | `nxdb-partition-v1` byte layout, manifest keys, hashes, GGUF attributes |

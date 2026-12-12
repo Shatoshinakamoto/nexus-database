@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Read-only MCP server for agents
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-59, CWE-117, CWE-209, CWE-347, CWE-400, CWE-532; OWASP LLM06
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `mcp.rs`, `bin/nxdb.rs` (`mcp`), `tests/mcp_stdio.rs`; `scripts/mcp/conformance_client.py`
+  (test-only)
+- **What changed:** new MCP server whose caller is a model (untrusted input that may carry prompt injection). Only
+  read-only tools; stores, partition folder and trusted keys fixed by the operator's flags; every argument checked
+  server-side against the tool's schema (unknown keys, types, ranges, enums, lengths); file names allow-listed per
+  component, canonicalised and re-checked inside the folder (symlinks out refused); 4 MiB lines, 4,096-byte queries,
+  at most 50 matches of 200 characters; fixed error codes; signature checks refused with no trusted keys; one JSON
+  audit line per refusal on stderr with only fixed strings (no arguments, paths or query text).
+- **Why it is secure now:** least agency and least privilege (OWASP LLM06, NIST AC-6, AC-3), input validation
+  (SI-10, ASVS V5.1), resource limits (SC-5), audit of denials (AU-2, AU-3) without log injection or data leaks.
+- **Verification:** unit tests `protocol_conformance`, `tools_work_and_refuse_bad_input` (traversal, absolute path,
+  symlink escape, unknown key, out-of-range, `no_trusted_keys`); process test over pipes (one audit line, no `..` in
+  it); official MCP Python SDK 2.3.0 client 11/11 including five refusals (`research/data/nxdb19/`); crate tests
+  51/51; clippy clean; gitleaks clean. Test-only Python packages checked on OSV 2026-12-12 (mcp 2.3.0, anyio 4.16.0,
+  httpx 0.29.0, pydantic 2.14.4, pydantic-core 2.50.5): no advisories. No new Rust dependency.
+
 ## 2026-12-12 — Routed store reads router state only through verified partitions
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-125, CWE-345, CWE-367, CWE-400

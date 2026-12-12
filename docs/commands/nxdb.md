@@ -60,12 +60,21 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store batch <dir> <queries.jsonl>` | folder, file | paths | required | `{id, query, target_doc}` lines, <= 64 MiB / 100,000 lines | Runs known-item queries through `store query`; prints found rate, path counts, misses (at the 64-match limit / topic path unread, first 20 ids), mean partitions and bytes read, mean route / read ms, p50 / p95 ms, open seconds |
 | | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
 | | `--k`, `--max-sketch`, `--read-topics`, `--sketch-ram-mb` | | | | As for `store query` |
+| `mcp` | | | | | MCP server over stdio for agents, read-only tools only ([feature](../features/mcp-server.md)); runs until stdin closes |
+| | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
+| | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
+| | `--trust HEX` | string, repeatable | none | 64 lowercase hex | Public key trusted for `signature_file` checks |
+| | `--trust-file F` | path | none | [trust file](../files/nxdb-partition-signature.md) | More trusted keys; with no keys at all, signature checks are refused |
+| | `--guards F` | path | none | [guards file](../files/guards-json.md) | Extra guards listed by `nxdb_guards_list`; cannot unlock `child-safety` |
+| | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap per store, as for `store query` |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
 root alone does not prove who made a partition: use `sign` and `verify --sig` with keys you trust (no `--sig` means
 no origin check). The key folder holds a private key: keep it on your own machine, never in a shared folder or git. `gguf import` of a large model writes a
-second copy of it: check free space first (`nxdb detect`). No write subcommand overwrites an existing file. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input.
+second copy of it: check free space first (`nxdb detect`). No write subcommand overwrites an existing file. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input. `mcp` exposes only what its flags name: every
+tool is read-only, file names are confined to `--partitions` (symlinks that lead out are refused), and refusals are
+logged to stderr as JSON lines without arguments. Do not point `--partitions` at a folder holding keys or secrets.
 
 **Environment variables:** none. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
 2 usage error. **Output:** pretty JSON on stdout; one-line `nxdb: ...` errors on stderr.
@@ -108,4 +117,6 @@ nxdb store build ~/rb-data/s200/corpus.jsonl ~/stores/dbpedia
 nxdb store query ~/stores/dbpedia "running of the Kentucky Derby. The race took place on" --limit 3
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
 nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia
+# MCP server for agents (read-only), with signature checks against a trust file
+nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --partitions "$HOME/stores/dbpedia" --trust-file "$HOME/.config/nxdb/trusted-keys.txt"
 ```

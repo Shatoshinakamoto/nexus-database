@@ -5,8 +5,8 @@
 //          list / verify / read partition files (NXDB-10) and split / join
 //          GGUF models through partitions (TWL-4), report decision calibration
 //          (NXDB-27), benchmark the branching router (NXDB-5), sign / check
-//          partition signatures (NXDB-10b) and build / query routed stores
-//          (NXDB-5b).
+//          partition signatures (NXDB-10b), build / query routed stores
+//          (NXDB-5b) and serve all read-only views over MCP (NXDB-19).
 //          See docs/commands/nxdb.md for every flag.
 // Inputs:  argv (operator), JSON files named on the command line.
 // Outputs: JSON on stdout; one-line errors on stderr; exit 0 ok, 1 runtime
@@ -26,7 +26,7 @@
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{decision, feasibility, gguf, guards, placement, router, sign, storage, store};
+use nxdb::{decision, feasibility, gguf, guards, mcp, placement, router, sign, storage, store};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -52,6 +52,7 @@ const USAGE: &str = "usage:
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
+  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N]
   nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N]";
@@ -419,6 +420,36 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
             };
             print(&rep).map_err(rt)
+        }
+        Some("mcp") => {
+            // The operator fixes every resource here; the model can only name them (deny by default).
+            let ram = match num::<u64>(args, "--sketch-ram-mb").map_err(|e| usage(&e))? {
+                None => store::DEFAULT_SKETCH_RAM_MB,
+                Some(v) if v <= 1 << 20 => v,
+                Some(_) => return Err(usage("--sketch-ram-mb must be in 0..=1048576")),
+            };
+            let specs = flags_all(args, "--store");
+            if specs.len() > 64 {
+                return Err(usage("at most 64 --store flags"));
+            }
+            let mut stores = std::collections::BTreeMap::new();
+            for spec in specs {
+                let (name, dir) = spec.split_once('=').ok_or_else(|| usage("--store needs NAME=DIR"))?;
+                if !mcp::valid_store_name(name) {
+                    return Err(usage("store names: 1..32 of a-z, 0-9, _ and -"));
+                }
+                stores.insert(name.to_string(), store::Store::open(Path::new(dir), ram).map_err(rt)?);
+            }
+            let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
+            if let Some(tf) = flag(args, "--trust-file") {
+                trusted.extend(sign::read_trust_file(Path::new(tf)).map_err(|e| rt(e.to_string()))?);
+            }
+            let mut reg = guards::Registry::new();
+            if let Some(g) = flag(args, "--guards") {
+                reg.load_json(&read_json_file(g).map_err(rt)?).map_err(rt)?;
+            }
+            let srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg).map_err(rt)?;
+            mcp::serve(&srv, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| rt(e.to_string()))
         }
         Some("store") => {
             // Bounded numeric flags (CWE-20, CWE-400).

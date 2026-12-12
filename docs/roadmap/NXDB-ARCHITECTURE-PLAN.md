@@ -217,6 +217,11 @@ are stored as `tool` segments, so routing can pick a tool the same way it picks 
 already shipped in `nexus-catdb mcp` and `nexus-embodb mcp` (read-only unless `--allow-write`). The NTI thread owns
 which external tools become native.
 
+Built 2026-12-12 (read-only part): `nxdb mcp` with `nxdb_store_list`, `nxdb_store_query`, `nxdb_partition_ls`,
+`nxdb_partition_verify`, `nxdb_guards_list`, `nxdb_bound` ([feature page](../features/mcp-server.md)). Tool names use
+`_` instead of `.` so they also pass stricter client name rules (the Claude API allows only `[a-zA-Z0-9_-]`, 1..64). `teach` / `forget` / `guards.set` stay unbuilt until the
+owner-only write path (NXDB-9b) exists.
+
 ### 2.8 Layer 7: safety guards outside the weights (built: NXDB-9)
 
 Why outside: "uncensored" models are made by editing weights (abliteration, fine-tuning away refusals). That edit is
@@ -322,7 +327,7 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-11 | MoE placement from measured expert hit rates | not started | PC 671B trace (NXDB-PC-3) |
 | NXDB-12..17 | Family executors and studies (SSM, ternary, ONNX, graph/spatial, diffusion/audio, JEPA study) | not started | Per row |
 | NXDB-18 | Shared partition cache for concurrent / swarm requests | not started | Throughput at N concurrent agents |
-| NXDB-19 | MCP server `nxdb mcp` | not started | MCP conformance tests |
+| NXDB-19 | MCP server `nxdb mcp` | **done 2026-12-12**: `mcp.rs`, six read-only tools (store list / query, partition ls / verify with signatures, guards list, physics bound), schema checks, path containment, audit lines; official MCP Python SDK 2.3.0 client 11/11 on the 1,313-partition store ([feature](../features/mcp-server.md)). Write tools wait on NXDB-9b; guard eval on NXDB-9c | MCP conformance tests |
 | NXDB-20 | Bridge into nexus-engine: catdb / dbrt read NXDB partitions (opt-in feature) | not started | catdb tests pass with NXDB store |
 | NXDB-21 | Real large dataset: Lean / mathlib corpus as a categorized store, query benchmark | not started | Measured |
 | NXDB-9c | Guard-model detector: Qwen3Guard-0.6B on the native runtime, mapped to NXDB categories | not started | F1 on a public guard set + CPU latency |
@@ -340,7 +345,7 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-28 | State snapshots for SSM / hybrid models, keyed by (model, document) hashes | not started | Bytes and resume time vs KV pages and re-reading |
 | NXDB-29 | Tokens per weight pass in `nxdb bound` | done 2026-12-12 | 3 unit tests |
 | NXDB-30 | Consolidation loop: episodic partition merged after confirmation, within the wear budget | not started | Interference test |
-| NXDB-31 | Bloom filter + Count-Min sketch per partition in the catalog | not started | Reads skipped vs bytes spent |
+| NXDB-31 | Bloom filter + Count-Min sketch per partition in the catalog | **partly done**: per-partition word-pair Bloom sketches stored and used since NXDB-5/5b (4 bits per pair = 11.9 % of store size, exact lookups read 1.8 of 1,313 partitions); Count-Min not built | Reads skipped vs bytes spent |
 | NXDB-32 | Prefix and template KV cache for agents and workflows | not started | Time to first token, cold vs warm |
 | NXDB-33 | Versioned documentation partitions (library, version) from the site-learning crawler | not started | Unit + real docs |
 
