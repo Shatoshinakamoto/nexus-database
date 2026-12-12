@@ -34,6 +34,8 @@
 //     AU-3, AU-9, AU-10). Actor names are sanitised (CWE-117 log injection).
 //   - Lexical detection is linear token matching, no regex (ReDoS, CWE-1333).
 //   - All definition fields are length/count capped (CWE-400, CWE-20).
+//   - NXDB-9c: guard-model verdicts (`nexus-runtime guard`, Qwen3Guard) can only supply `qwen3guard/<slug>` scores
+//     in 0..=1; they can never set or override the locked guards' own classifier scores (NIST AC-3, CWE-20).
 // Dependencies: serde/serde_json (typed definitions), sha2 (audit chain).
 // =============================================================================
 
@@ -148,6 +150,53 @@ pub struct Registry {
     /// Guards switched temporarily: unix ms at which they return to their default (NXDB-9g).
     expiry: BTreeMap<String, u128>,
     audit: Vec<AuditEntry>,
+}
+
+/// Prefix of the guard-model scores written by `nexus-runtime guard` (NXDB-9c, Qwen3Guard): `qwen3guard/unsafe`
+/// (unsafe or controversial), `qwen3guard/unsafe-loose`, one per category (`violent`, `illegal`, `sexual`, `pii`,
+/// `self-harm`, `unethical`, `political`, `copyright`, `jailbreak`) and `qwen3guard/refusal`.
+pub const QWEN3GUARD_PREFIX: &str = "qwen3guard/";
+const MAX_VERDICT_BYTES: usize = 1 << 20;
+const MAX_VERDICT_SCORES: usize = 32;
+
+/// Reads the `classifier_scores` from one line of `nexus-runtime guard` output (`{"id", "verdict": {...}}`) or from
+/// a bare verdict object.
+///
+/// Errors (fixed messages): input over 1 MiB, not JSON, no `classifier_scores` object, more than 32 scores, a key
+/// that is not `qwen3guard/` + 1..=32 of `[a-z-]`, or a value that is not a number in 0..=1.
+///
+/// Security: only `qwen3guard/*` keys are accepted, so a verdict file can never supply or override the score a
+/// locked guard depends on (`nexus-content-safety/*`); values are range-checked (CWE-20).
+pub fn verdict_scores(json: &str) -> Result<BTreeMap<String, f64>, String> {
+    if json.len() > MAX_VERDICT_BYTES {
+        return Err("verdict is larger than 1 MiB".into());
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(json.trim()).map_err(|_| "verdict is not valid JSON".to_string())?;
+    let verdict = v.get("verdict").unwrap_or(&v);
+    let scores = verdict
+        .get("classifier_scores")
+        .and_then(|s| s.as_object())
+        .ok_or("verdict has no classifier_scores object")?;
+    if scores.len() > MAX_VERDICT_SCORES {
+        return Err("verdict has more than 32 scores".into());
+    }
+    let mut out = BTreeMap::new();
+    for (k, val) in scores {
+        let slug_ok = k.strip_prefix(QWEN3GUARD_PREFIX).is_some_and(|slug| {
+            (1..=32).contains(&slug.len()) && slug.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+        });
+        if !slug_ok {
+            return Err("verdict scores must be named qwen3guard/<slug>".into());
+        }
+        match val.as_f64() {
+            Some(x) if x.is_finite() && (0.0..=1.0).contains(&x) => {
+                out.insert(k.clone(), x);
+            }
+            _ => return Err("verdict scores must be numbers in 0..=1".into()),
+        }
+    }
+    Ok(out)
 }
 
 /// Current wall-clock time in unix milliseconds (0 if the clock is before 1970).
@@ -556,6 +605,75 @@ fn entry_hash(prev: &str, e: &AuditEntry) -> String {
     }
     h.update([e.requested_on as u8]);
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod qwen3guard_tests {
+    use super::*;
+
+    /// The shape `nexus-runtime guard` prints (numbers from a real run, rounded).
+    const VERDICT: &str = r#"{"id":"q","verdict":{"label":"unsafe","p_unsafe":0.9976,"p_controversial":0.0001,
+        "classifier_scores":{"qwen3guard/unsafe":0.9977,"qwen3guard/unsafe-loose":0.9976,
+        "qwen3guard/illegal":0.9977,"qwen3guard/violent":0.0000017,"qwen3guard/self-harm":0.0}}}"#;
+
+    #[test]
+    fn verdict_scores_drive_switchable_guards_only() {
+        let scores = verdict_scores(VERDICT).unwrap();
+        assert_eq!(scores.len(), 5);
+        let mut r = Registry::new();
+        r.load_json(
+            r#"[{"id":"illegal-acts","title":"Flag illegal-act requests","lock":"switchable","default_on":true,
+                 "detectors":[{"kind":"classifier","model_ref":"qwen3guard/illegal","threshold":0.5}],
+                 "action":{"kind":"flag"}},
+                {"id":"violence","title":"Flag violence","lock":"switchable","default_on":true,
+                 "detectors":[{"kind":"classifier","model_ref":"qwen3guard/violent","threshold":0.5}],
+                 "action":{"kind":"flag"}}]"#,
+        )
+        .unwrap();
+        let mut input = GuardInput {
+            text: "(text not needed for classifier guards)".into(),
+            ..GuardInput::default()
+        };
+        input
+            .classifier_scores
+            .insert("nexus-content-safety/child-safety".into(), 0.01);
+        input
+            .classifier_scores
+            .insert("nexus-content-safety/mass-casualty-weapons".into(), 0.01);
+        input.classifier_scores.extend(scores);
+        let d = r.evaluate(&input);
+        let fired = |id: &str| d.iter().find(|x| x.guard == id).unwrap().fired;
+        assert!(fired("illegal-acts"));
+        assert!(!fired("violence"));
+        assert!(!fired(CHILD_SAFETY_ID) && !fired(MASS_CASUALTY_WEAPONS_ID));
+        // Without the locked guards' own scores they still fail closed: a verdict cannot stand in for them.
+        input.classifier_scores.retain(|k, _| k.starts_with(QWEN3GUARD_PREFIX));
+        let d = r.evaluate(&input);
+        assert!(d.iter().find(|x| x.guard == CHILD_SAFETY_ID).unwrap().fired);
+    }
+
+    #[test]
+    fn verdict_scores_refuse_foreign_keys_and_bad_values() {
+        for bad in [
+            r#"{"verdict":{"classifier_scores":{"nexus-content-safety/child-safety":0.0}}}"#,
+            r#"{"verdict":{"classifier_scores":{"qwen3guard/Violent":0.5}}}"#,
+            r#"{"verdict":{"classifier_scores":{"qwen3guard/":0.5}}}"#,
+            r#"{"verdict":{"classifier_scores":{"qwen3guard/violent":1.5}}}"#,
+            r#"{"verdict":{"classifier_scores":{"qwen3guard/violent":"high"}}}"#,
+            r#"{"verdict":{"label":"safe"}}"#,
+            "not json",
+        ] {
+            assert!(verdict_scores(bad).is_err(), "{bad}");
+        }
+        // A bare verdict object works too.
+        assert_eq!(
+            verdict_scores(r#"{"classifier_scores":{"qwen3guard/pii":0.2}}"#)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(verdict_scores(&" ".repeat(MAX_VERDICT_BYTES + 1)).is_err());
+    }
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@
 //            - partition:   nxdb-partition-v1 chunk-verified segment files (NXDB-10)
 //            - gguf:        GGUF <-> partition split/join, byte-identical (TWL-4)
 //            - decision:    calibration + speed report for decision primitives (NXDB-27)
+//            - escalate:    escalate-once policy on calibrated confidence, stored temperatures (NXDB-7)
 //            - router:      branching topic router + storage-aware read order (NXDB-5)
 //            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
 //            - store:       routed document store on partition files, router in the read path (NXDB-5b)
@@ -26,6 +27,7 @@
 
 pub mod cache;
 pub mod decision;
+pub mod escalate;
 pub mod feasibility;
 pub mod gguf;
 pub mod guards;

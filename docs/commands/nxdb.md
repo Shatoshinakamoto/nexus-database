@@ -2,8 +2,8 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|route-bench|route-calib|store|mcp|wear> ...`. **Privileges:** normal user; no root needed
-(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
+`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|route-bench|route-calib|store|mcp|wear> ...`. **Privileges:** normal user; no root needed
+(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -33,7 +33,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--tokens N` | float | none | > 0 | Also print best-case seconds for N tokens |
 | | `--tokens-per-pass K` | float | 1 | 1..64 | Tokens served by one read of the weights: concurrent batch size, mean accepted speculative length, or diffusion-LM tokens per step. Divides always-resident weight reads only; compute and MoE expert reads are not divided. Output `best_case_tokens_per_s` is then the aggregate over all K streams |
 | `guards check <guards.json>` | file | path | required | files/guards-json.md | Loads the file over the built-in locked guard, prints ids, lock, state |
-| `guards eval <guards.json> <input.json>` | files | paths | required | GuardInput JSON | Prints one decision per guard that is on |
+| `guards eval <guards.json> <input.json> [--verdict FILE]` | files | paths | required | GuardInput JSON | Prints one decision per guard that is on |
+| | `--verdict FILE` | path | none | first non-empty line of `nexus-runtime guard` output (or a bare verdict), <= 1 MiB | NXDB-9c: merges the verdict's `qwen3guard/*` scores into `classifier_scores`. Any other key, a value outside 0..=1 or more than 32 scores is refused, so a verdict can never supply a locked guard's score ([feature](../features/safety-guards.md)) |
 | `pack <new.nxdbp>` | output path | path | required | must not exist | Writes a partition from files ([features/partitions.md](../features/partitions.md)) |
 | | `--seg KIND NAME FILE` | 3 words, repeatable | at least one | KIND: `extent postings vectors graph spatial table cache tool meta`; NAME: [format rules](../files/nxdb-partition-format.md) | Adds FILE as segment NAME |
 | | `--chunk-kb N` | int | 1024 | power of two, 64..65,536 | Chunk size in KiB |
@@ -57,6 +58,18 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--chunk-kb N` | int | automatic (1 MiB, larger for files over ~200 GB) | power of two, 64..65,536 | Chunk size in KiB |
 | `gguf export <part> <new.gguf>` | files | paths | required | output must not exist | Joins a GGUF split back; keeps the file only if its SHA-256 equals the source's |
 | `decide-eval <out.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | Prints accuracy, ECE (10 bins), Brier, NLL, mean label mass, decision and generation timings, agreement, and a temperature fitted on the first half with the second half before/after ([research page](../research/nxdb27-decision-primitives.md)) |
+| `escalate fit <decide.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | NXDB-7: fits one temperature per (model, kind) by NLL on the answered decisions (>= 20 per kind) and adds or replaces it in the temperatures file ([feature](../features/escalation.md)) |
+| | `--model NAME` | string | required | 1..128 of `[A-Za-z0-9._:/-]` | Model the decisions came from |
+| | `--temps FILE` | path | required | [nxdb-temperatures-v1](../files/nxdb-temperatures.md), <= 1 MiB; created when missing | Written atomically (temp file 0600, fsync, rename) |
+| | `--kind K` | word | every kind in the file | `choice`, `score`, `yes_no` | Fit only this kind |
+| `escalate eval <decide.jsonl> [more ...]` | files | paths | required | 1..16 files, <= 64 MiB each | Per kind: temperature fitted on the first half, second halves pooled; escalation precision / recall / kept accuracy at fixed rates and thresholds, raw vs tempered, 95 % paired-bootstrap interval, AUROC ([results](../research/nxdb7-escalation.md)) |
+| | `--rates R,R,..` | numbers | `0.1,0.2,0.3,0.4` | <= 32 values in (0, 1) | Escalation budgets |
+| | `--thresholds T,T,..` | numbers | `0.5,0.6,0.7,0.8,0.9` | <= 32 values in (0, 1) | Confidence thresholds |
+| `escalate decide <decide.jsonl>` | file | path | required | <= 64 MiB | Applies the policy: per record `chosen`, `confidence`, `temperature`, `step` (`accept`, `escalate`, `uncertain`) |
+| | `--model NAME` | string | required | as above | Selects the stored temperatures |
+| | `--threshold T` | number | required | (0, 1) | Accept at or above it |
+| | `--temps FILE` / `--raw` | path / switch | one required | | Stored temperatures, or raw confidence (knowingly uncalibrated). With `--temps`, a kind without a stored temperature gets an `error` line instead of a step (fail closed) |
+| | `--attempt N` | int | 0 | 0, 1 | 1 = these answers already come from the escalated model: below the threshold they are `uncertain`, never escalated again |
 | `route-bench` | `--dir DIR` | path | required | folder written by [prepare-dbpedia](prepare-dbpedia.md) (corpus <= 4 GiB / 1,000,000 lines; query files <= 64 MiB / 100,000 lines; 64 KiB per line) | Read-only. Builds the router index and runs every router (all, gate top-2, flat top-k, beam, sketch, beam+sketch, hybrid) on the known-item, short known-item and topical queries; prints recall, partitions and MB read, modelled NVMe / HDD / mixed read time, time-to-hit by probability vs probability / cost, router CPU time ([feature](../features/router.md), [results](../research/nxdb5-router-bench.md)) |
 | | `--sketch-bits N` | int | 4 | 1..32 | Bloom filter bits per word pair; more bits = fewer false positives, more RAM |
 | | `--store DIR` | path | none | store folder from `store build` | Route with the index loaded from the store's partition files instead of building it from the corpus (parity check, NXDB-5b) |
@@ -120,6 +133,8 @@ nxdb bound --model deepseek-v3 --machine desktop-5900x --hit 0.9 --tokens 32768
 nxdb bound --model twil-8b --machine low-end-laptop --tokens-per-pass 4
 nxdb bound --model twil-8b --machine gpu-24gb --bpp 2.0
 nxdb guards eval examples/guards-sample.json examples/guard-input-sample.json
+# NXDB-9c: switchable guards read a Qwen3Guard verdict made by nexus-runtime guard (nexus-engine)
+nxdb guards eval examples/guards-sample.json examples/guard-input-sample.json --verdict verdict.jsonl
 # partitions: pack two files, check them, read 64 bytes
 nxdb pack notes.nxdbp --seg table docs/readme README.md --seg extent blob/a data.bin
 nxdb verify notes.nxdbp
@@ -135,6 +150,10 @@ nxdb gguf export model.nxdbp model-copy.gguf
 # score decision primitives measured by the runtime
 nexus-runtime decide model.gguf --items arc-easy.jsonl --compare-generate 8 > out.jsonl
 nxdb decide-eval out.jsonl
+# NXDB-7: measure the escalation policy, store temperatures, apply it
+nxdb escalate eval arc.decide.jsonl boolq.decide.jsonl
+nxdb escalate fit arc.decide.jsonl --model qwen2.5-0.5b --temps temps.json
+nxdb escalate decide new.decide.jsonl --model qwen2.5-0.5b --temps temps.json --threshold 0.8
 # router benchmark on the prepared DBpedia store (about 1 minute, 4 cores)
 python3 -I scripts/bench/prepare_dbpedia.py --raw ~/rb-data/raw --out ~/rb-data/s200
 nxdb route-bench --dir ~/rb-data/s200

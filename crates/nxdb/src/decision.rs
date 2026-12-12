@@ -32,6 +32,9 @@ pub struct DecisionPart {
     #[serde(default)]
     pub label_mass: Option<f64>,
     pub total_ms: f64,
+    /// `choice`, `score` or `yes_no` (NXDB-7 groups temperatures by it; older records may lack it).
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 /// The optional generation part (when the runtime ran `--compare-generate`).
@@ -89,8 +92,8 @@ fn finite_prob(p: f64) -> bool {
     p.is_finite() && (0.0..=1.0 + 1e-9).contains(&p)
 }
 
-/// Checks one record; returns false when it must not be used.
-fn valid(r: &Record) -> bool {
+/// Checks one record; returns false when it must not be used (NXDB-7 uses it too).
+pub fn is_valid(r: &Record) -> bool {
     let d = &r.result;
     let k = d.probs.len();
     (2..=MAX_OPTIONS).contains(&k)
@@ -198,7 +201,7 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 
 /// Builds the report from parsed records (invalid ones are counted and skipped).
 pub fn evaluate(records: &[Record]) -> Report {
-    let good: Vec<&Record> = records.iter().take(MAX_RECORDS).filter(|r| valid(r)).collect();
+    let good: Vec<&Record> = records.iter().take(MAX_RECORDS).filter(|r| is_valid(r)).collect();
     let invalid = records.len().min(MAX_RECORDS) - good.len();
     let answered: Vec<&Record> = good.iter().copied().filter(|r| r.answer.is_some()).collect();
     let rows: Vec<(Vec<f64>, usize)> = answered
@@ -290,6 +293,7 @@ mod tests {
                 chosen,
                 label_mass: Some(0.9),
                 total_ms: 10.0,
+                kind: None,
             },
             generate: gen.map(|c| GeneratePart {
                 choice: Some(c),

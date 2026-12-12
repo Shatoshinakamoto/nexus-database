@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-12 — Escalation policy, temperatures file, guard-model scores
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-117, CWE-367, CWE-400, CWE-682, CWE-835
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `escalate.rs`, `decision.rs` (`kind`, `is_valid`), `guards.rs` (`verdict_scores`),
+  `bin/nxdb.rs` (`escalate`, `guards eval --verdict`)
+- **What changed:** the escalation policy escalates at most once per request and treats a non-finite confidence as 0;
+  `escalate decide` refuses a (model, kind) without a stored temperature unless `--raw` is given (fail closed). The
+  temperatures file is capped (1 MiB, 1,024 entries), strictly typed (unknown fields refused), allow-listed and
+  range-checked, and written through a create_new temp file (0600), fsync and rename. `verdict_scores` accepts only
+  `qwen3guard/<slug>` keys with values in 0..=1 (at most 32, 1 MiB), so a guard-model verdict can never supply or
+  override the score a locked guard (child safety, mass-casualty weapons) depends on; those still fail closed.
+- **Why it is secure now:** bounded behaviour and fail-closed defaults (NIST SI-17, SC-5), input validation (SI-10),
+  integrity of written configuration (CWE-367), locked guards unchanged (AC-3, owner decision D10).
+- **Verification:** 69 crate unit tests + 2 process tests pass (4 new escalation tests, 2 new verdict tests);
+  clippy `-D warnings` clean; `nxdb escalate eval` on the NXDB-27 decisions (`research/data/nxdb7/`); gitleaks clean.
+  No new dependency.
+
 ## 2026-12-12 — Shared partition cache for concurrent agents
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-345, CWE-362, CWE-400, CWE-755, CWE-770, CWE-833

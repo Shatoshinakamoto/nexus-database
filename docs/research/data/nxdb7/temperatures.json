@@ -1,0 +1,21 @@
+{
+  "format": "nxdb-temperatures-v1",
+  "entries": [
+    {
+      "model": "qwen2.5-0.5b-instruct-q8_0",
+      "kind": "choice",
+      "temperature": 1.439507904785834,
+      "fitted_on": 200,
+      "nll_raw": 0.9114852046681804,
+      "nll_tempered": 0.8715542675014862
+    },
+    {
+      "model": "qwen2.5-0.5b-instruct-q8_0",
+      "kind": "yes_no",
+      "temperature": 2.3349968057457433,
+      "fitted_on": 200,
+      "nll_raw": 0.678331668276873,
+      "nll_tempered": 0.5744157616056819
+    }
+  ]
+}

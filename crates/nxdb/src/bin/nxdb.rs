@@ -33,7 +33,9 @@
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{decision, feasibility, gguf, guards, mcp, placement, router, sign, storage, store, wear, write_probe};
+use nxdb::{
+    decision, escalate, feasibility, gguf, guards, mcp, placement, router, sign, storage, store, wear, write_probe,
+};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -47,7 +49,7 @@ const USAGE: &str = "usage:
   nxdb bound --model <deepseek-v3|twil-8b|file.json> --machine <low-end-laptop|desktop-5900x|gpu-24gb|file.json>
              [--bpp BYTES_PER_PARAM] [--hit 0..1] [--tokens N] [--tokens-per-pass 1..64]
   nxdb guards check <guards.json>
-  nxdb guards eval <guards.json> <guard-input.json>
+  nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
   nxdb ls <part.nxdbp> [--chunks]
   nxdb verify <part.nxdbp> [--sig FILE (--trust HEX ... | --trust-file FILE)]
@@ -58,6 +60,9 @@ const USAGE: &str = "usage:
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
+  nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
+  nxdb escalate eval <decide-output.jsonl> [more.jsonl ...] [--rates R,R,..] [--thresholds T,T,..]
+  nxdb escalate decide <decide-output.jsonl> --model NAME --threshold T (--temps FILE | --raw) [--attempt 0|1]
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N]
@@ -211,6 +216,130 @@ fn store_bytes(dir: &Path) -> u64 {
             .unwrap_or(0)
     };
     sum(dir).saturating_add(sum(&dir.join("parts")))
+}
+
+/// Parses a comma-separated list of numbers (at most 32).
+fn num_list(v: &str) -> Result<Vec<f64>, String> {
+    let out: Result<Vec<f64>, _> = v.split(',').take(33).map(|x| x.trim().parse::<f64>()).collect();
+    out.map_err(|_| "expected comma-separated numbers".to_string())
+}
+
+/// `nxdb escalate fit | eval | decide` (NXDB-7). Decision files are `nexus-runtime decide` output, capped at 64 MiB
+/// each; at most 16 files for eval.
+fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
+    let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
+    let rt = |m: String| (1u8, m);
+    // Positional decision files: every argument after the action up to the first flag.
+    let files: Vec<&str> = args
+        .iter()
+        .skip(2)
+        .take_while(|a| !a.starts_with("--"))
+        .map(|s| s.as_str())
+        .collect();
+    if files.is_empty() || files.len() > 16 {
+        return Err(usage("escalate needs 1..=16 decision files"));
+    }
+    let mut records = Vec::new();
+    let mut unparsed = 0usize;
+    for f in &files {
+        let (r, bad) = decision::parse_jsonl(&read_json_file(f).map_err(rt)?);
+        records.extend(r);
+        unparsed += bad;
+    }
+    let model = || -> Result<&str, (u8, String)> {
+        let m = flag(args, "--model").ok_or_else(|| usage("--model is required"))?;
+        // SECURITY: the name is echoed and stored, so it is allow-listed (CWE-117).
+        if !escalate::valid_model_name(m) {
+            return Err(usage("--model must be 1..=128 of [A-Za-z0-9._:/-]"));
+        }
+        Ok(m)
+    };
+    match args.get(1).map(|s| s.as_str()) {
+        Some("fit") => {
+            if files.len() != 1 {
+                return Err(usage("escalate fit takes one decision file"));
+            }
+            let m = model()?;
+            let path = Path::new(flag(args, "--temps").ok_or_else(|| usage("--temps is required"))?);
+            let mut temps = if path.exists() {
+                escalate::Temperatures::load(path).map_err(rt)?
+            } else {
+                escalate::Temperatures::default()
+            };
+            let kinds: Vec<String> = match flag(args, "--kind") {
+                Some(k) => vec![k.to_string()],
+                None => {
+                    let mut v: Vec<String> = records
+                        .iter()
+                        .map(|r| escalate::kind_of(r).to_string())
+                        .filter(|k| escalate::KINDS.contains(&k.as_str()))
+                        .collect();
+                    v.sort();
+                    v.dedup();
+                    v
+                }
+            };
+            if kinds.is_empty() {
+                return Err(rt("no records with a known decision kind".into()));
+            }
+            let mut fitted = Vec::new();
+            for k in &kinds {
+                let e = escalate::fit_entry(m, k, &records).map_err(rt)?;
+                temps.upsert(e.clone()).map_err(rt)?;
+                fitted.push(e);
+            }
+            temps.save(path).map_err(rt)?;
+            print(&serde_json::json!({"fitted": fitted, "unparsed_lines": unparsed})).map_err(rt)
+        }
+        Some("eval") => {
+            let rates = num_list(flag(args, "--rates").unwrap_or("0.1,0.2,0.3,0.4")).map_err(|e| usage(&e))?;
+            let thr = num_list(flag(args, "--thresholds").unwrap_or("0.5,0.6,0.7,0.8,0.9")).map_err(|e| usage(&e))?;
+            let rep = escalate::escalation_eval(&records, &rates, &thr).map_err(|e| usage(&e))?;
+            print(&serde_json::json!({"report": rep, "records": records.len(), "unparsed_lines": unparsed})).map_err(rt)
+        }
+        Some("decide") => {
+            if files.len() != 1 {
+                return Err(usage("escalate decide takes one decision file"));
+            }
+            let m = model()?;
+            let t = num::<f64>(args, "--threshold")
+                .map_err(|e| usage(&e))?
+                .ok_or_else(|| usage("--threshold is required"))?;
+            let policy = escalate::Policy::new(t).map_err(|e| usage(&e))?;
+            let attempt = num::<u8>(args, "--attempt").map_err(|e| usage(&e))?.unwrap_or(0);
+            if attempt > escalate::MAX_ESCALATIONS {
+                return Err(usage("--attempt must be 0 or 1"));
+            }
+            let raw = args.iter().any(|a| a == "--raw");
+            let temps = match (flag(args, "--temps"), raw) {
+                (Some(p), false) => Some(escalate::Temperatures::load(Path::new(p)).map_err(rt)?),
+                (None, true) => None,
+                _ => return Err(usage("give exactly one of --temps FILE or --raw")),
+            };
+            let mut out = Vec::new();
+            for r in records.iter().filter(|r| decision::is_valid(r)) {
+                let kind = escalate::kind_of(r);
+                // SECURITY: without a stored temperature the decision is refused unless --raw was asked for, so an
+                // over-confident raw probability never passes the threshold silently (fail closed).
+                let temp = match &temps {
+                    Some(ts) => ts.get(m, kind),
+                    None => Some(1.0),
+                };
+                let line = match temp {
+                    Some(tv) => {
+                        let (chosen, conf) = escalate::confidence(&r.result.logprobs, tv);
+                        serde_json::json!({"id": r.id, "kind": kind, "chosen": chosen, "confidence": conf,
+                            "temperature": if raw { None } else { Some(tv) }, "step": policy.step(conf, attempt)})
+                    }
+                    None => serde_json::json!({"id": r.id, "kind": kind,
+                        "error": "no stored temperature for this model and kind; run escalate fit or pass --raw"}),
+                };
+                out.push(line);
+            }
+            print(&serde_json::json!({"decisions": out, "unparsed_lines": unparsed})).map_err(rt)
+        }
+        _ => Err(usage("escalate needs fit, eval or decide")),
+    }
 }
 
 fn run(args: &[String]) -> Result<(), (u8, String)> {
@@ -405,8 +534,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 Some("eval") => {
                     let ip = args.get(3).ok_or_else(|| usage("guards eval needs an input file"))?;
-                    let input: guards::GuardInput = serde_json::from_str(&read_json_file(ip).map_err(rt)?)
+                    let mut input: guards::GuardInput = serde_json::from_str(&read_json_file(ip).map_err(rt)?)
                         .map_err(|e| rt(format!("invalid input: {e}")))?;
+                    // NXDB-9c: scores from a `nexus-runtime guard` verdict (first non-empty line); only
+                    // `qwen3guard/*` keys are accepted, so a verdict never stands in for a locked guard's score.
+                    if let Some(vf) = flag(args, "--verdict") {
+                        let text = read_json_file(vf).map_err(rt)?;
+                        let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                        input
+                            .classifier_scores
+                            .extend(guards::verdict_scores(line).map_err(rt)?);
+                    }
                     print(&reg.evaluate(&input)).map_err(rt)
                 }
                 _ => Err(usage("guards needs check or eval")),
@@ -616,6 +754,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let rep = decision::evaluate(&records);
             print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
         }
+        Some("escalate") => escalate_cmd(args),
         Some("route-calib") => {
             // NXDB-27b experiment: temperature-scaled adaptive top-p vs flat top-k at equal reads (read-only).
             let dir = flag(args, "--dir").ok_or_else(|| usage("route-calib needs --dir"))?;

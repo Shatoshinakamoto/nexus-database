@@ -2,6 +2,24 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: escalation policy, NXDB-7; guard-model scores in the registry, NXDB-9c part 1)
+
+### Added
+- `escalate.rs`: escalate-once policy (`Policy`, `Step` accept / escalate / uncertain, at most one escalation),
+  stored temperatures per (model, decision kind) in an `nxdb-temperatures-v1` file (`Temperatures` load / save
+  atomically / upsert), `fit_entry`, and `escalation_eval` (precision, recall, kept accuracy at fixed rates and
+  thresholds, raw vs tempered, paired bootstrap, AUROC). 4 tests.
+- CLI: `nxdb escalate fit | eval | decide`.
+- `guards::verdict_scores` and `nxdb guards eval --verdict FILE`: switchable guards read `qwen3guard/*` scores from a
+  `nexus-runtime guard` verdict (nexus-engine); 2 tests. Locked guards never accept them.
+- Docs: `features/escalation.md`, `files/nxdb-temperatures.md`, `research/nxdb7-escalation.md` with raw data in
+  `research/data/nxdb7/`.
+
+### Changed
+- `decision::DecisionPart` reads the record's `kind`; `decision::is_valid` is public (used by NXDB-7).
+- Plan: NXDB-7 done (confidence-based escalation catches wrong answers at 1.8-2x random; a stored temperature does
+  not rank better at a fixed budget but makes thresholds honest: kept accuracy 90.5 % at 0.9 vs 86.3 % raw).
+
 ## 2026-12-12 (build: shared partition cache, NXDB-18)
 
 ### Added
