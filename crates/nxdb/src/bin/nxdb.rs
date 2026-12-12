@@ -34,8 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    compose, decision, escalate, feasibility, gguf, guards, mcp, placement, router, sign, sliced, storage, store, wear,
-    write_probe,
+    compose, decision, escalate, feasibility, gguf, guards, mcp, placement, router, safeguards, sign, sliced, storage,
+    store, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -82,6 +82,8 @@ const USAGE: &str = "usage:
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
+  nxdb safeguards card <README.md> [--template FILE] [--repo ORG/NAME]
+  nxdb safeguards data <rows.jsonl> --field PATH [--after MARKER] [--category-field PATH] [--limit N]
   pack, gguf import/export, store build, store slice and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
@@ -264,6 +266,64 @@ fn store_bytes(dir: &Path) -> u64 {
 fn num_list(v: &str) -> Result<Vec<f64>, String> {
     let out: Result<Vec<f64>, _> = v.split(',').take(33).map(|x| x.trim().parse::<f64>()).collect();
     out.map_err(|_| "expected comma-separated numbers".to_string())
+}
+
+/// `nxdb safeguards card | data` (NXDB-9f): static safeguard signals of a model card / chat template, and the
+/// refusal share of a dataset sample. Read-only; inputs are untrusted text with caps (safeguards.rs); dataset text is
+/// never printed, only counts.
+fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
+    let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
+    let rt = |m: String| (1u8, m);
+    // SECURITY: capped text read (CWE-400): at most cap + 1 bytes are read from the open handle, so a file that
+    // grows after a size check cannot exhaust memory (no TOCTOU); the error names the argument, not file contents
+    // (CWE-209).
+    let read_capped = |p: &str, cap: usize, what: &str| -> Result<String, (u8, String)> {
+        use std::io::Read;
+        let f = std::fs::File::open(p).map_err(|_| rt(format!("cannot read the {what}")))?;
+        let mut bytes = Vec::new();
+        f.take(cap as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| rt(format!("cannot read the {what}")))?;
+        if bytes.len() > cap {
+            return Err(rt(format!("the {what} is larger than {} KiB", cap >> 10)));
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    match args.get(1).map(String::as_str) {
+        Some("card") => {
+            let p = args
+                .get(2)
+                .ok_or_else(|| usage("safeguards card needs a model card file"))?;
+            let card = read_capped(p, safeguards::MAX_CARD_BYTES, "model card")?;
+            let tpl = match flag(args, "--template") {
+                Some(t) => Some(read_capped(t, safeguards::MAX_TEMPLATE_BYTES, "chat template")?),
+                None => None,
+            };
+            let r = safeguards::card_report(&card, tpl.as_deref(), flag(args, "--repo")).map_err(|e| usage(&e))?;
+            print(&r).map_err(rt)
+        }
+        Some("data") => {
+            let p = args
+                .get(2)
+                .ok_or_else(|| usage("safeguards data needs a JSON-lines file"))?;
+            let field = flag(args, "--field").ok_or_else(|| usage("safeguards data needs --field PATH"))?;
+            let limit = match num::<usize>(args, "--limit").map_err(|e| usage(&e))? {
+                None => safeguards::MAX_ROWS,
+                Some(n) if (1..=safeguards::MAX_ROWS).contains(&n) => n,
+                Some(_) => return Err(usage("--limit must be in 1..=1000000")),
+            };
+            let opts = safeguards::DataOpts {
+                field: field.to_string(),
+                after: flag(args, "--after").map(str::to_string),
+                category_field: flag(args, "--category-field").map(str::to_string),
+                limit,
+            };
+            let f = std::fs::File::open(p).map_err(|_| rt("cannot read the rows file".into()))?;
+            let r = safeguards::data_report(std::io::BufReader::new(f), &opts).map_err(|e| usage(&e))?;
+            print(&r).map_err(rt)
+        }
+        _ => Err(usage("safeguards needs card or data")),
+    }
 }
 
 /// `nxdb escalate fit | eval | decide` (NXDB-7). Decision files are `nexus-runtime decide` output, capped at 64 MiB
@@ -816,6 +876,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
         }
         Some("escalate") => escalate_cmd(args),
+        Some("safeguards") => safeguards_cmd(args),
         Some(cmd @ ("compose" | "compose-batch")) => {
             // NXDB-6: read-only; question text is untrusted and only used for routing and ranking.
             let dir = args.get(1).ok_or_else(|| usage("compose needs a store folder"))?;

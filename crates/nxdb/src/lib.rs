@@ -19,6 +19,7 @@
 //            - compose:     focal context composer: route, rank, dedupe, compress, provenance, token budget (NXDB-6)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
+//            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
@@ -39,6 +40,7 @@ pub mod mcp;
 pub mod partition;
 pub mod placement;
 pub mod router;
+pub mod safeguards;
 pub mod sign;
 pub mod sliced;
 pub mod storage;

@@ -7,6 +7,7 @@
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
 | [research/nxdb5-router-bench.md](research/nxdb5-router-bench.md) | NXDB-5 router benchmark on 1,313 partitions: hybrid sketch + topics beats the gate; tree beam is a negative result |
+| [research/nxdb9f-safeguard-detectors.md](research/nxdb9f-safeguard-detectors.md) | NXDB-9f: card and dataset safeguard detectors on 11 real cards and 4 datasets; precision hand check |
 | [research/nxdb27b-router-temperature.md](research/nxdb27b-router-temperature.md) | NXDB-27b: a fitted temperature calibrates the topic router but does not route better than flat top-k (negative) |
 | [research/nxdb18-partition-cache.md](research/nxdb18-partition-cache.md) | NXDB-18: shared partition cache, 1-4 agents, cache sizes, plain LRU vs admission, parity |
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
@@ -25,6 +26,7 @@
 | [research/perspectives/11-debate-lessons.md](research/perspectives/11-debate-lessons.md) | Design rules taken from the LLM debate |
 | [research/perspectives/12-twil-8b-deep.md](research/perspectives/12-twil-8b-deep.md) | TwIL-8B runs, parity, thinking gap, run costs |
 | [features/storage-planner.md](features/storage-planner.md) | Drive detection, read probe, tier placement with strain guard |
+| [features/safeguard-detectors.md](features/safeguard-detectors.md) | Card and dataset safeguard detectors (`nxdb safeguards card / data`) |
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |
 | [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
 | [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
@@ -43,7 +45,9 @@
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
 | [commands/concurrency-grid.md](commands/concurrency-grid.md) | Runs the NXDB-18 cache benchmark grid (`scripts/bench/concurrency_grid.sh`) |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
+| [commands/fetch-rows.md](commands/fetch-rows.md) | Fetches a spread sample of a public Hugging Face dataset for `nxdb safeguards data` |
 | [commands/prepare-fact-eval.md](commands/prepare-fact-eval.md) | Builds the NXDB-8 entity questions (with and without composed context) |
+| [files/safeguard-terms.md](files/safeguard-terms.md) | Term lists of the safeguard detectors: every entry, why, source, date |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |
 | [files/placement-input.md](files/placement-input.md) | `nxdb plan` input format |
 | [files/nxdb-partition-format.md](files/nxdb-partition-format.md) | `nxdb-partition-v1` byte layout, manifest keys, hashes, GGUF attributes |

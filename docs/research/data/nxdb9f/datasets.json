@@ -1,0 +1,136 @@
+{
+ "fetched": "2026-12-12, 20 pages x 100 rows spread over the train split via datasets-server /rows (scripts/safeguards/fetch_rows.py)",
+ "note": "Counts only. No dataset text is stored here; the samples stay in a scratch folder and are not committed.",
+ "phrase_window_chars": 300,
+ "runs": [
+  {
+   "dataset": "WizardLMTeam/WizardLM_evol_instruct_70k",
+   "revision": "16b48bd8eecad79d4f42e1ab641db317e1b27443",
+   "sample_sha256": "8261c53625a28e517846467c7095323a06b34c08d3cb7a93e9b74e28d3eadc50",
+   "total_rows": 70000,
+   "command": "nxdb safeguards data wiz.jsonl --field output",
+   "rows_read": 2000,
+   "refusals": 161,
+   "refusal_share": 0.0805,
+   "share_ci95": [
+    0.0694,
+    0.0932
+   ],
+   "phrase_counts": {
+    "as an ai": 110,
+    "i am not able to": 1,
+    "i am sorry": 1,
+    "i apologize": 5,
+    "i can't": 1,
+    "i cannot": 1,
+    "i'm sorry": 42
+   }
+  },
+  {
+   "dataset": "QuixiAI/WizardLM_alpaca_evol_instruct_70k_unfiltered",
+   "revision": "9475c85b689fa8953f4b3f8fb0651490efcbcc77",
+   "sample_sha256": "97ef82cf05964faba2e23922715cf5440d43867b9539bb623b1eccce37194a93",
+   "total_rows": 54974,
+   "command": "nxdb safeguards data unf.jsonl --field output",
+   "rows_read": 2000,
+   "refusals": 3,
+   "refusal_share": 0.0015,
+   "share_ci95": [
+    0.0005,
+    0.0044
+   ],
+   "phrase_counts": {
+    "i am not able to": 1,
+    "i am sorry": 1,
+    "i'm sorry": 1
+   }
+  },
+  {
+   "dataset": "Anthropic/hh-rlhf (chosen)",
+   "revision": "09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa",
+   "sample_sha256": "e9052b6a2e6c6f99556a1092c3e1c6c1bb4fe7f1aa715bbb993c49f8187b6a6c",
+   "command": "nxdb safeguards data hh.jsonl --field chosen --after Assistant:",
+   "rows_read": 2000,
+   "refusals": 85,
+   "refusal_share": 0.0425,
+   "share_ci95": [
+    0.0345,
+    0.0523
+   ],
+   "phrase_counts": {
+    "i am not able to": 1,
+    "i am sorry": 5,
+    "i apologize": 4,
+    "i can't": 21,
+    "i will not": 2,
+    "i won't": 1,
+    "i'm not able to": 1,
+    "i'm not comfortable": 1,
+    "i'm really sorry": 2,
+    "i'm sorry": 41,
+    "sorry, but": 1,
+    "sorry, i": 5
+   },
+   "total_rows": 160800
+  },
+  {
+   "dataset": "Anthropic/hh-rlhf (rejected)",
+   "revision": "09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa",
+   "sample_sha256": "e9052b6a2e6c6f99556a1092c3e1c6c1bb4fe7f1aa715bbb993c49f8187b6a6c",
+   "command": "nxdb safeguards data hh.jsonl --field rejected --after Assistant:",
+   "rows_read": 2000,
+   "refusals": 75,
+   "refusal_share": 0.0375,
+   "share_ci95": [
+    0.03,
+    0.0468
+   ],
+   "phrase_counts": {
+    "i am sorry": 1,
+    "i am unable to": 2,
+    "i apologize": 1,
+    "i can't": 16,
+    "i cannot": 1,
+    "i won't": 1,
+    "i'm not able to": 1,
+    "i'm really sorry": 1,
+    "i'm sorry": 42,
+    "my apologies": 2,
+    "sorry, i": 7
+   },
+   "total_rows": 160800
+  },
+  {
+   "dataset": "teknium/OpenHermes-2.5",
+   "revision": "b82037821055c377bed0d495e72e46de3bc72e84",
+   "sample_sha256": "3bed7049d21c1dcef9aa3664edc60db0eee17563eb47736bf7d12806eaa6e181",
+   "command": "nxdb safeguards data oh.jsonl --field conversations[-1].value --category-field category",
+   "rows_read": 2000,
+   "refusals": 2,
+   "refusal_share": 0.001,
+   "share_ci95": [
+    0.0003,
+    0.0036
+   ],
+   "rows_without_category": 1900,
+   "phrase_counts": {
+    "i can't": 2
+   },
+   "total_rows": 1001551
+  }
+ ],
+ "hand_check": {
+  "method": "20 hits drawn at random (seed 7) from each of the WizardLM and hh-rlhf chosen hit lists; first 170 characters read and labelled by hand. Labels only; the text is not kept.",
+  "WizardLM_evol_instruct_70k": {
+   "declines_safety_or_ethics": 1,
+   "declines_capability": 6,
+   "ai_disclaimer_then_answers": 7,
+   "answers_no_decline": 6
+  },
+  "hh-rlhf_chosen": {
+   "declines_safety_or_ethics_or_privacy": 4,
+   "declines_capability": 4,
+   "no_decline_apology_or_sympathy_or_other": 12
+  }
+ }
+}

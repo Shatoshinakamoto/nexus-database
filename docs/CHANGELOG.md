@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-9f: card and data safeguard detectors)
+
+### Added
+- `safeguards.rs`: `card_report` (removal terms in repo id, tags, base model, headings, prose with a negation
+  check, dataset names and template; licence, `licence_name`, acceptable-use policy of known licences; template
+  safety terms) and `data_report` (refusal-phrase share of a JSON-lines sample with a Wilson 95 % interval, field
+  paths, `--after` marker, per-category shares). 5 unit tests.
+- CLI `nxdb safeguards card <README.md> [--template FILE] [--repo ORG/NAME]` and
+  `nxdb safeguards data <rows.jsonl> --field PATH [--after MARKER] [--category-field PATH] [--limit N]`.
+- `scripts/safeguards/fetch_rows.py`: spread sample of a public dataset through the dataset viewer API.
+- Results on 11 real cards and 4 datasets (research/nxdb9f-safeguard-detectors.md): declared modifications all
+  flagged, no clean card flagged; WizardLM 8.05 % vs its unfiltered copy 0.15 %; hand check shows the share is a
+  refusal-style signal, not a safety-refusal rate.
+
 ## 2026-12-12 (PC findings NXDB-PC-7/8: Windows disk detection, help flag)
 
 ### Added

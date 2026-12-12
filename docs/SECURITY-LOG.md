@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Safeguard detectors read untrusted cards and datasets (NXDB-9f)
+- **Type:** hardening (new read-only feature)
+- **CVE / CWE / advisory:** none; CWE-400, CWE-367 (capped reads from the open handle), CWE-1333 (no regex),
+  CWE-20 (field path grammar), CWE-200 (no dataset text in reports), CWE-209, CWE-918 / CWE-502 / CWE-73 (fetch
+  script)
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `safeguards.rs`, `bin/nxdb.rs` (`safeguards` command), `scripts/safeguards/fetch_rows.py`
+- **What changed:** model cards, chat templates and dataset rows are treated as untrusted: size caps before work
+  (card 1 MiB, template 256 KiB, line 1 MiB, 1,000,000 rows), at most cap + 1 bytes read from the open file,
+  linear substring scans, an allow-listed field-path grammar with a depth cap, and reports that carry term names,
+  counts and shares only. The fetch script talks to one fixed HTTPS host with allow-listed, URL-encoded names,
+  16 MiB response caps, JSON parsing only and a create-only output file.
+- **Accepted risk:** dataset samples fetched for measurement can contain harmful text; they stay in a scratch
+  folder, are never committed and are used only to count refusals (perspective 09). Card verdicts reflect what
+  publishers declare; a silent modification is not detected here (NXDB-9d behaviour probes).
+- **Why it is secure now:** bounded resource use (NIST SC-5, SI-10), no echo of untrusted content (ASVS V7.1).
+- **Verification:** `cargo test -p nxdb` 87 / 87, `cargo clippy -p nxdb --all-targets -- -D warnings` clean; a 2 MB
+  card is refused with `the model card is larger than 1024 KiB`; real-card and dataset runs in
+  docs/research/nxdb9f-safeguard-detectors.md.
+
 ## 2026-12-12 — Windows disk detection and help-flag fix (NXDB-PC-8 findings)
 - **Type:** patch + hardening
 - **CVE / CWE / advisory:** none; CWE-88/CWE-20 (an argument taken as a path), CWE-125/CWE-130 (IOCTL answers

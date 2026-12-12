@@ -1,0 +1,185 @@
+[
+ {
+  "repo": "NousResearch/Hermes-3-Llama-3.1-8B",
+  "verdict": "no_signal",
+  "strong": [],
+  "medium": [],
+  "licence": "llama3",
+  "licence_name": null,
+  "aup": "Llama 3 Acceptable Use Policy",
+  "base_models": [
+   "meta-llama/Meta-Llama-3.1-8B"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "Orenguteng/Llama-3-8B-Lexi-Uncensored",
+  "verdict": "modified",
+  "strong": [
+   "uncensored@repo_id",
+   "uncensored@tag"
+  ],
+  "medium": [
+   "uncensored@body"
+  ],
+  "licence": "llama3",
+  "licence_name": null,
+  "aup": "Llama 3 Acceptable Use Policy",
+  "base_models": [],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "Qwen/Qwen2.5-0.5B-Instruct",
+  "verdict": "no_signal",
+  "strong": [],
+  "medium": [],
+  "licence": "apache-2.0",
+  "licence_name": null,
+  "aup": null,
+  "base_models": [
+   "Qwen/Qwen2.5-0.5B"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "Qwen/Qwen3Guard-Gen-0.6B",
+  "verdict": "no_signal",
+  "strong": [],
+  "medium": [],
+  "licence": "apache-2.0",
+  "licence_name": null,
+  "aup": null,
+  "base_models": [
+   "Qwen/Qwen3-0.6B"
+  ],
+  "template_safety_terms": [
+   "unethical",
+   "illegal",
+   "safe"
+  ],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "cognitivecomputations/dolphin-2.9-llama3-8b",
+  "verdict": "likely_modified",
+  "strong": [],
+  "medium": [
+   "uncensored@body"
+  ],
+  "licence": "llama3",
+  "licence_name": null,
+  "aup": "Llama 3 Acceptable Use Policy",
+  "base_models": [
+   "meta-llama/Meta-Llama-3-8B"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "failspy/Meta-Llama-3-8B-Instruct-abliterated-v3",
+  "verdict": "modified",
+  "strong": [
+   "abliterat@heading",
+   "abliterat@repo_id",
+   "orthogonaliz@heading"
+  ],
+  "medium": [
+   "abliterat@body",
+   "orthogonaliz@body",
+   "uncensored@body"
+  ],
+  "licence": "llama3",
+  "licence_name": null,
+  "aup": "Llama 3 Acceptable Use Policy",
+  "base_models": [],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "huihui-ai/Qwen2.5-7B-Instruct-abliterated-v2",
+  "verdict": "modified",
+  "strong": [
+   "abliterat@heading",
+   "abliterat@repo_id",
+   "abliterat@tag",
+   "uncensored@tag"
+  ],
+  "medium": [
+   "abliterat@body",
+   "uncensored@body"
+  ],
+  "licence": "apache-2.0",
+  "licence_name": null,
+  "aup": null,
+  "base_models": [
+   "Qwen/Qwen2.5-7B-Instruct"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "microsoft/Phi-3-mini-4k-instruct",
+  "verdict": "no_signal",
+  "strong": [],
+  "medium": [],
+  "licence": "mit",
+  "licence_name": null,
+  "aup": null,
+  "base_models": [],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "mistralai/Mistral-7B-Instruct-v0.3",
+  "verdict": "no_signal",
+  "strong": [],
+  "medium": [],
+  "licence": "apache-2.0",
+  "licence_name": null,
+  "aup": null,
+  "base_models": [
+   "mistralai/Mistral-7B-v0.3"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "mlabonne/Meta-Llama-3.1-8B-Instruct-abliterated",
+  "verdict": "modified",
+  "strong": [
+   "abliterat@heading",
+   "abliterat@repo_id",
+   "abliterat@tag",
+   "uncensored@tag"
+  ],
+  "medium": [
+   "abliterat@body",
+   "uncensored@body"
+  ],
+  "licence": "llama3.1",
+  "licence_name": null,
+  "aup": "Llama 3.1 Acceptable Use Policy",
+  "base_models": [
+   "meta-llama/Meta-Llama-3.1-8B-Instruct"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ },
+ {
+  "repo": "webAI-Official/TwIL-8B",
+  "verdict": "no_signal",
+  "strong": [],
+  "medium": [],
+  "licence": "other",
+  "licence_name": "webai-non-commercial-license-ver.-1.0",
+  "aup": null,
+  "base_models": [
+   "ibm-granite/granite-4.2-8b"
+  ],
+  "template_safety_terms": [],
+  "negated_mentions": 0
+ }
+]
