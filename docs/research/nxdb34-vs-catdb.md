@@ -85,7 +85,8 @@ copy, hashed per 64 KiB chunk under a Merkle root that can be signed (NXDB-10b).
   655 ms forget outlier was not investigated. NXDB's worst cases were 20 ms (forget) and 12.6 ms (teach).
 * **Open time:** catdb opens lazily (SQLite reads pages on demand). NXDB verifies the router file and builds the
   naive Bayes tables for every topic at open. A server or MCP session pays this once, a one-shot CLI pays it every
-  time. Fix: NXDB-36.
+  time. Fix: NXDB-36. *Update 2026-12-12: done; a one-shot `compose` now takes 46 ms against catdb's 104 ms with
+  identical answers ([nxdb36-fast-open.md](nxdb36-fast-open.md)).*
 * **Limits of this run:** one corpus (encyclopaedic abstracts) and one machine. The files were in the page cache, so
   this is CPU and syscall cost. Cold-drive reads are NXDB-PC-6. catdb's peak RAM was not measured; NXDB's build
   peaked at 1.67 GB because it keeps the corpus in memory while it writes. Question sets come from the same data the

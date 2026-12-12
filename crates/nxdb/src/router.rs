@@ -28,6 +28,7 @@
 // =============================================================================
 
 use crate::storage::DeviceClass;
+use crate::words::WordTable;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
@@ -151,26 +152,78 @@ fn bigram(a: &str, b: &str) -> Vec<u8> {
     v
 }
 
-/// Multinomial naive Bayes over a set of classes.
+/// One level of the topic tree as a multinomial naive-Bayes model over classes that are sets of leaves (NXDB-36:
+/// scored straight from the word-major table). A class's word counts are the sums of its leaves' counts and its
+/// prior is ln(max(documents, 1) / all documents), exactly as the v1 hash-map models were built.
 #[derive(Debug, Clone, Default)]
-struct Nb {
+struct Level {
+    /// Member leaves per class.
+    classes: Vec<Vec<usize>>,
+    /// (leaf, class) for every member leaf, sorted by leaf: maps a posting to its class.
+    of_leaf: Vec<(u32, u32)>,
     log_prior: Vec<f64>,
-    counts: Vec<HashMap<u32, u32>>,
-    totals: Vec<f64>,
+    /// Word occurrences per class (sum of its leaves' totals).
+    totals: Vec<u64>,
 }
 
-impl Nb {
-    fn log_scores(&self, q: &[u32], vocab: f64) -> Vec<f64> {
-        (0..self.log_prior.len())
-            .map(|c| {
-                let denom = (self.totals[c] + ALPHA * vocab).ln();
-                self.log_prior[c]
-                    + q.iter()
-                        .map(|t| ((*self.counts[c].get(t).unwrap_or(&0) as f64) + ALPHA).ln() - denom)
-                        .sum::<f64>()
-            })
-            .collect()
+impl Level {
+    fn new(classes: Vec<Vec<usize>>) -> Level {
+        let mut of_leaf: Vec<(u32, u32)> = classes
+            .iter()
+            .enumerate()
+            .flat_map(|(c, ls)| ls.iter().map(move |l| (*l as u32, c as u32)))
+            .collect();
+        of_leaf.sort_unstable();
+        let k = classes.len();
+        Level {
+            classes,
+            of_leaf,
+            log_prior: vec![0.0; k],
+            totals: vec![0; k],
+        }
     }
+
+    /// Recomputes priors and word totals from per-leaf documents and word totals (`all_docs` = all documents, at
+    /// least 1). Integer sums, so the result does not depend on the order of edits.
+    fn refresh(&mut self, leaf_docs: &[u64], leaf_total: &[u64], all_docs: f64) {
+        // Saturating sums: counts come from files (hostile values must not wrap or panic; CWE-190).
+        for (c, ls) in self.classes.iter().enumerate() {
+            let docs = ls.iter().fold(0u64, |a, l| a.saturating_add(leaf_docs[*l]));
+            self.log_prior[c] = (docs.max(1) as f64 / all_docs).ln();
+            self.totals[c] = ls.iter().fold(0u64, |a, l| a.saturating_add(leaf_total[*l]));
+        }
+    }
+
+    /// Log joint per class: prior + the sum, over the query's known words in query order, of
+    /// ln(count + alpha) - ln(total + alpha * vocab). Same integers and the same f64 operations in the same order as
+    /// the v1 model, so the scores are bit-identical (test `scores_match_the_v1_model`).
+    fn log_scores(&self, q: &QueryWords, vocab: f64) -> Vec<f64> {
+        let k = self.classes.len();
+        let denom: Vec<f64> = self.totals.iter().map(|t| (*t as f64 + ALPHA * vocab).ln()).collect();
+        // -0.0 is the start value of std's f64 `sum`; with the same start and order the sums are the same bits.
+        let mut acc = vec![-0.0f64; k];
+        let mut cnt = vec![0u64; k];
+        for &i in &q.order {
+            cnt.iter_mut().for_each(|c| *c = 0);
+            for &(l, c) in &q.posts[i] {
+                if let Ok(j) = self.of_leaf.binary_search_by_key(&l, |x| x.0) {
+                    let ci = self.of_leaf[j].1 as usize;
+                    cnt[ci] = cnt[ci].saturating_add(c as u64);
+                }
+            }
+            for ci in 0..k {
+                acc[ci] += (cnt[ci] as f64 + ALPHA).ln() - denom[ci];
+            }
+        }
+        (0..k).map(|c| self.log_prior[c] + acc[c]).collect()
+    }
+}
+
+/// The known words of one query: postings of each distinct word, and the query order (repeats count again, as in
+/// v1).
+struct QueryWords {
+    posts: Vec<Vec<(u32, u32)>>,
+    order: Vec<usize>,
 }
 
 /// Softmax of log scores.
@@ -222,27 +275,32 @@ pub struct TopicCounts {
     pub leaf_counts: Vec<Vec<(u32, u32)>>,
 }
 
-/// The routing index: vocabulary, flat leaf model, tree models, partitions.
+/// The routing index: word-major topic counts, the topic tree models over them, partitions.
 pub struct Index {
-    vocab: HashMap<String, u32>,
+    /// Word -> (leaf, count) postings as stored in the router file (NXDB-36; v1 routers are transposed into it).
+    words: WordTable,
+    /// Words changed since the table was written (teach / forget, edits in force): their complete current
+    /// postings. An empty list means every occurrence was forgotten (the word is unknown again).
+    overlay: HashMap<String, Vec<(u32, u32)>>,
     pub leaves: Vec<String>,
-    flat: Nb,
+    /// Flat model: one class per leaf.
+    flat: Level,
     /// Level 1 model over level-1 names.
     l1_names: Vec<String>,
-    l1: Nb,
+    l1: Level,
     /// For each level-1 index: its level-2 children (names) and model.
-    l2: Vec<(Vec<String>, Nb)>,
+    l2: Vec<(Vec<String>, Level)>,
     /// For each level-2 name: its leaves (indices into `leaves`) and model.
-    l3: HashMap<String, (Vec<usize>, Nb)>,
+    l3: HashMap<String, (Vec<usize>, Level)>,
     pub partitions: Vec<PartitionInfo>,
     pub by_leaf: Vec<Vec<usize>>,
     /// Sliced sketch used when the per-partition sketches are not in RAM (NXDB-5c).
     sliced: Option<crate::sliced::SlicedSketch>,
     /// Documents per leaf (NXDB-35: kept so teach / forget can update the priors exactly).
     leaf_docs: Vec<u64>,
-    /// Occurrences of each word id over all leaves; a word at 0 (all its documents forgotten) is treated as unknown.
-    word_total: Vec<u64>,
-    /// Words with a non-zero total: the vocabulary size used for smoothing (equals `vocab.len()` for a built store).
+    /// Word occurrences per leaf (the flat model's class totals).
+    leaf_total: Vec<u64>,
+    /// Words with a non-zero total: the vocabulary size used for smoothing.
     live_words: usize,
 }
 
@@ -360,11 +418,16 @@ pub(crate) const MAX_SKETCH_BITS: u64 = 1 << 34;
 const TOPICS_MAGIC: &[u8; 8] = b"NXDBTOP1";
 /// Caps for decoding topic counts from a file.
 const MAX_VOCAB: usize = 16 << 20;
-const MAX_LEAVES: usize = 1 << 20;
+pub(crate) const MAX_LEAVES: usize = 1 << 20;
 const MAX_WORD_BYTES: usize = 64 * 1024;
 
 impl Bloom {
     /// Serialises the filter (scheme `nxdb-wordpair-bloom-v1`).
+    /// Length of `to_bytes` output.
+    pub fn encoded_len(&self) -> u64 {
+        20 + self.bits.len() as u64 * 8
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(20 + self.bits.len() * 8);
         v.extend_from_slice(SKETCH_MAGIC);
@@ -505,6 +568,28 @@ impl TopicCounts {
     }
 }
 
+/// NXDB-36: the word-major table of v1 (leaf-major) topic counts. Words without any count are left out; a word
+/// listed twice, or a word id out of range, refuses the counts (CWE-20).
+pub(crate) fn table_of(counts: &TopicCounts) -> Result<WordTable, String> {
+    let nv = counts.vocab.len();
+    let mut per: Vec<Vec<(u32, u32)>> = vec![Vec::new(); nv];
+    for (leaf, lc) in counts.leaf_counts.iter().enumerate() {
+        for (t, c) in lc {
+            if *c > 0 {
+                per.get_mut(*t as usize)
+                    .ok_or("topic counts are not valid")?
+                    .push((leaf as u32, *c));
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..nv).collect();
+    order.sort_unstable_by(|a, b| counts.vocab[*a].cmp(&counts.vocab[*b]));
+    WordTable::from_sorted(
+        order.iter().map(|&i| (counts.vocab[i].as_bytes(), &per[i][..])),
+        counts.leaves.len(),
+    )
+}
+
 impl Index {
     /// Builds the index from a corpus JSONL file (`{l1, l2, l3, shard, text}` per line), default sketch size.
     pub fn build(corpus: &Path) -> Result<Index, String> {
@@ -539,64 +624,61 @@ impl Index {
         Index::from_counts(counts, partitions)
     }
 
-    /// Builds the index from saved topic counts and partition descriptions (what a store keeps in its files).
-    ///
-    /// Errors when a partition names a leaf that does not exist or there are fewer than two topics.
+    /// Builds the index from v1 topic counts (leaf-major) and partition descriptions: the counts are transposed
+    /// into the word-major table first (NXDB-36). Errors when a partition names a leaf that does not exist, there
+    /// are fewer than two topics, or a word is listed twice.
     pub fn from_counts(counts: TopicCounts, parts: Vec<PartitionInfo>) -> Result<Index, String> {
-        let TopicCounts {
-            vocab: vocab_list,
-            leaves,
-            leaf_docs,
-            leaf_counts,
-        } = counts;
+        if counts.leaf_docs.len() != counts.leaves.len() || counts.leaf_counts.len() != counts.leaves.len() {
+            return Err("topic counts are inconsistent".into());
+        }
+        let table = table_of(&counts)?;
+        Index::from_table(counts.leaves, counts.leaf_docs, table, parts)
+    }
+
+    /// Builds the index from a word-major table (what a v2 router file holds, NXDB-36): no per-word parsing, only
+    /// the topic tree (from the leaf names) and the priors are computed.
+    pub(crate) fn from_table(
+        leaves: Vec<String>,
+        leaf_docs: Vec<u64>,
+        mut words: WordTable,
+        parts: Vec<PartitionInfo>,
+    ) -> Result<Index, String> {
         if leaves.len() < 2 {
             return Err("corpus needs at least two topics".into());
         }
-        if leaf_docs.len() != leaves.len() || leaf_counts.len() != leaves.len() {
+        if leaf_docs.len() != leaves.len() || words.leaf_total.len() != leaves.len() {
             return Err("topic counts are inconsistent".into());
         }
-        let mut word_total = vec![0u64; vocab_list.len()];
-        for lc in &leaf_counts {
-            for (t, c) in lc {
-                if let Some(w) = word_total.get_mut(*t as usize) {
-                    *w += *c as u64;
-                }
-            }
+        let leaf_total = std::mem::take(&mut words.leaf_total);
+        let live_words = words.words as usize;
+        let mut ix = Index {
+            words,
+            overlay: HashMap::new(),
+            leaves,
+            flat: Level::default(),
+            l1_names: Vec::new(),
+            l1: Level::default(),
+            l2: Vec::new(),
+            l3: HashMap::new(),
+            partitions: Vec::with_capacity(parts.len()),
+            by_leaf: Vec::new(),
+            sliced: None,
+            leaf_docs,
+            leaf_total,
+            live_words,
+        };
+        ix.rebuild_tree();
+        for p in parts {
+            ix.push_partition(p)?;
         }
-        let live_words = word_total.iter().filter(|c| **c > 0).count();
-        let vocab: HashMap<String, u32> = vocab_list.into_iter().enumerate().map(|(i, w)| (w, i as u32)).collect();
-        let total_docs: u64 = leaf_docs.iter().sum::<u64>().max(1);
-        let nb_of = |members: &[usize]| -> Nb {
-            // A class here is a set of leaves (a subtree); counts are summed over its leaves.
-            let mut counts: HashMap<u32, u32> = HashMap::new();
-            let mut docs = 0u64;
-            for &l in members {
-                docs += leaf_docs[l];
-                for (t, c) in &leaf_counts[l] {
-                    let e = counts.entry(*t).or_insert(0);
-                    *e = e.saturating_add(*c);
-                }
-            }
-            let total = counts.values().map(|c| *c as f64).sum();
-            Nb {
-                log_prior: vec![(docs.max(1) as f64 / total_docs as f64).ln()],
-                counts: vec![counts],
-                totals: vec![total],
-            }
-        };
-        let merge = |models: Vec<Nb>| -> Nb {
-            let mut m = Nb::default();
-            for x in models {
-                m.log_prior.extend(x.log_prior);
-                m.counts.extend(x.counts);
-                m.totals.extend(x.totals);
-            }
-            m
-        };
-        let flat = merge((0..leaves.len()).map(|l| nb_of(&[l])).collect());
-        // Tree: level-1 -> level-2 -> leaves.
+        Ok(ix)
+    }
+
+    /// Builds the tree levels from the leaf names (level-1 and level-2 names sorted, leaves in index order: the v1
+    /// order) and refreshes priors and totals.
+    fn rebuild_tree(&mut self) {
         let mut tree: BTreeMap<String, BTreeMap<String, Vec<usize>>> = BTreeMap::new();
-        for (i, name) in leaves.iter().enumerate() {
+        for (i, name) in self.leaves.iter().enumerate() {
             let mut it = name.splitn(3, '/');
             let (a, b) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
             tree.entry(a.to_string())
@@ -605,59 +687,77 @@ impl Index {
                 .or_default()
                 .push(i);
         }
-        let l1_names: Vec<String> = tree.keys().cloned().collect();
-        let l1 = merge(
+        self.flat = Level::new((0..self.leaves.len()).map(|l| vec![l]).collect());
+        self.l1_names = tree.keys().cloned().collect();
+        self.l1 = Level::new(
             tree.values()
-                .map(|kids| nb_of(&kids.values().flatten().copied().collect::<Vec<_>>()))
+                .map(|kids| kids.values().flatten().copied().collect())
                 .collect(),
         );
-        let mut l2 = Vec::new();
-        let mut l3 = HashMap::new();
+        self.l2.clear();
+        self.l3.clear();
         for kids in tree.values() {
             let names: Vec<String> = kids.keys().cloned().collect();
-            l2.push((names, merge(kids.values().map(|ls| nb_of(ls)).collect())));
+            self.l2.push((names, Level::new(kids.values().cloned().collect())));
             for (n2, ls) in kids {
-                l3.insert(
+                self.l3.insert(
                     n2.clone(),
-                    (ls.clone(), merge(ls.iter().map(|l| nb_of(&[*l])).collect())),
+                    (ls.clone(), Level::new(ls.iter().map(|l| vec![*l]).collect())),
                 );
             }
         }
-        let mut by_leaf = vec![Vec::new(); leaves.len()];
-        let mut partitions = Vec::with_capacity(parts.len());
-        for (i, p) in parts.into_iter().enumerate() {
-            if p.leaf >= leaves.len() {
-                return Err("partition names an unknown topic".into());
-            }
-            by_leaf[p.leaf].push(i);
-            partitions.push(p);
-        }
-        Ok(Index {
-            vocab,
-            leaves,
-            flat,
-            l1_names,
-            l1,
-            l2,
-            l3,
-            partitions,
-            by_leaf,
-            sliced: None,
-            leaf_docs,
-            word_total,
-            live_words,
-        })
+        self.by_leaf.resize(self.leaves.len(), Vec::new());
+        self.refresh_models();
     }
 
-    /// Query words known to the router. A word whose documents were all forgotten (total 0) counts as unknown, so
-    /// teach + forget leaves every score exactly as before (NXDB-35).
-    fn query_ids(&self, q: &str) -> Vec<u32> {
-        tokens(q)
-            .iter()
-            .take(MAX_QUERY_TOKENS)
-            .filter_map(|t| self.vocab.get(t).copied())
-            .filter(|id| self.word_total.get(*id as usize).is_some_and(|c| *c > 0))
-            .collect()
+    /// Recomputes every level's priors and totals from `leaf_docs` / `leaf_total` (after edits).
+    pub(crate) fn refresh_models(&mut self) {
+        let all = self.total_docs().max(1) as f64;
+        let (d, t) = (&self.leaf_docs, &self.leaf_total);
+        self.flat.refresh(d, t, all);
+        self.l1.refresh(d, t, all);
+        for (_, lv) in &mut self.l2 {
+            lv.refresh(d, t, all);
+        }
+        for (_, lv) in self.l3.values_mut() {
+            lv.refresh(d, t, all);
+        }
+    }
+
+    /// Current postings of `word` (overlay first, then the table); None when the word is unknown or all its
+    /// occurrences were forgotten.
+    fn postings(&self, word: &str) -> Option<Vec<(u32, u32)>> {
+        match self.overlay.get(word) {
+            Some(p) => (!p.is_empty()).then(|| p.clone()),
+            None => self.words.get(word),
+        }
+    }
+
+    /// Query words known to the router (at most MAX_QUERY_TOKENS tokens considered). A word whose documents were
+    /// all forgotten counts as unknown, so teach + forget leaves every score exactly as before (NXDB-35).
+    fn query_words(&self, q: &str) -> QueryWords {
+        let mut seen: HashMap<String, Option<usize>> = HashMap::new();
+        let mut out = QueryWords {
+            posts: Vec::new(),
+            order: Vec::new(),
+        };
+        for t in tokens(q).into_iter().take(MAX_QUERY_TOKENS) {
+            let slot = match seen.get(&t) {
+                Some(s) => *s,
+                None => {
+                    let s = self.postings(&t).map(|p| {
+                        out.posts.push(p);
+                        out.posts.len() - 1
+                    });
+                    seen.insert(t, s);
+                    s
+                }
+            };
+            if let Some(i) = slot {
+                out.order.push(i);
+            }
+        }
+        out
     }
 
     /// Index of a leaf topic by name.
@@ -665,10 +765,78 @@ impl Index {
         self.leaves.iter().position(|l| l == name)
     }
 
-    /// NXDB-35: adds (`sign` = 1) or removes (`sign` = -1) one document's words to / from leaf `leaf` in every
-    /// topic model (flat, level 1, level 2, level 3) and recomputes the priors, giving exactly the state
-    /// `from_counts` would build from the edited counts. Removing more than is there is refused before anything
-    /// changes (the caller's counts and the store disagree: CWE-682).
+    /// Documents per leaf topic.
+    pub fn leaf_docs(&self) -> &[u64] {
+        &self.leaf_docs
+    }
+
+    /// All documents the topic models count.
+    pub fn total_docs(&self) -> u64 {
+        self.leaf_docs.iter().fold(0u64, |a, d| a.saturating_add(*d))
+    }
+
+    /// (words in the table, (leaf, word) pairs in the table, words changed since it was written, table bytes in
+    /// RAM).
+    pub fn word_stats(&self) -> (u64, u64, usize, usize) {
+        (
+            self.words.words,
+            self.words.pairs,
+            self.overlay.len(),
+            self.words.bytes(),
+        )
+    }
+
+    /// NXDB-35 / 36: adds `delta` to `word`'s count in `leaf` (copy-on-write into the overlay). A count that would
+    /// go below zero or above u32 is refused before anything changes (CWE-682, CWE-190).
+    pub(crate) fn shift_word(&mut self, leaf: usize, word: &str, delta: i64) -> Result<(), String> {
+        let bad = || "document words are not in this topic's counts".to_string();
+        if leaf >= self.leaves.len() {
+            return Err("unknown topic".into());
+        }
+        let mut post = match self.overlay.get(word) {
+            Some(p) => p.clone(),
+            None => self.words.get(word).unwrap_or_default(),
+        };
+        let before: u64 = post.iter().map(|x| x.1 as u64).sum();
+        let l = leaf as u32;
+        match post.binary_search_by_key(&l, |x| x.0) {
+            Ok(i) => {
+                let now = u32::try_from(post[i].1 as i128 + delta as i128).map_err(|_| bad())?;
+                if now == 0 {
+                    post.remove(i);
+                } else {
+                    post[i].1 = now;
+                }
+            }
+            Err(i) => {
+                let now = u32::try_from(delta).map_err(|_| bad())?;
+                if now > 0 {
+                    post.insert(i, (l, now));
+                }
+            }
+        }
+        let total = u64::try_from(self.leaf_total[leaf] as i128 + delta as i128).map_err(|_| bad())?;
+        let after: u64 = post.iter().map(|x| x.1 as u64).sum();
+        if before == 0 && after > 0 {
+            self.live_words += 1;
+        } else if before > 0 && after == 0 {
+            self.live_words -= 1;
+        }
+        self.leaf_total[leaf] = total;
+        self.overlay.insert(word.to_string(), post);
+        Ok(())
+    }
+
+    /// NXDB-35: adds `delta` documents to `leaf` (call `refresh_models` after a batch). Below zero is refused.
+    pub(crate) fn shift_docs(&mut self, leaf: usize, delta: i64) -> Result<(), String> {
+        let d = self.leaf_docs.get_mut(leaf).ok_or("unknown topic")?;
+        *d = u64::try_from(*d as i128 + delta as i128).map_err(|_| "topic has no documents to remove".to_string())?;
+        Ok(())
+    }
+
+    /// NXDB-35: adds (`sign` = 1) or removes (`sign` = -1) one document's words to / from leaf `leaf` and
+    /// recomputes the priors, giving exactly the state a rebuild from the edited counts would give. Removing more
+    /// than is there is refused before anything changes (the caller's counts and the store disagree: CWE-682).
     pub fn apply_doc(&mut self, leaf: usize, toks: &[String], sign: i64) -> Result<(), String> {
         if leaf >= self.leaves.len() || !(sign == 1 || sign == -1) {
             return Err("unknown topic".into());
@@ -678,28 +846,6 @@ impl Index {
             let e = doc.entry(t.as_str()).or_insert(0);
             *e = e.saturating_add(1);
         }
-        let n: u64 = doc.values().map(|c| *c as u64).sum();
-        let (a, b) = {
-            let mut it = self.leaves[leaf].splitn(3, '/');
-            let a = it.next().unwrap_or("").to_string();
-            let b = format!("{a}/{}", it.next().unwrap_or(""));
-            (a, b)
-        };
-        let i1 = self
-            .l1_names
-            .iter()
-            .position(|x| *x == a)
-            .ok_or("topic tree is inconsistent")?;
-        let i2 = self.l2[i1]
-            .0
-            .iter()
-            .position(|x| *x == b)
-            .ok_or("topic tree is inconsistent")?;
-        let i3 = self
-            .l3
-            .get(&b)
-            .and_then(|(ls, _)| ls.iter().position(|l| *l == leaf))
-            .ok_or("topic tree is inconsistent")?;
         if sign < 0 {
             // Check first, change after: a forget never leaves the models half-updated.
             if self.leaf_docs[leaf] == 0 {
@@ -707,10 +853,8 @@ impl Index {
             }
             for (w, c) in &doc {
                 let have = self
-                    .vocab
-                    .get(*w)
-                    .and_then(|id| self.flat.counts[leaf].get(id))
-                    .copied()
+                    .postings(w)
+                    .and_then(|p| p.binary_search_by_key(&(leaf as u32), |x| x.0).ok().map(|i| p[i].1))
                     .unwrap_or(0);
                 if have < *c {
                     return Err("document words are not in this topic's counts".into());
@@ -718,137 +862,44 @@ impl Index {
             }
         }
         for (w, c) in &doc {
-            let id = match self.vocab.get(*w) {
-                Some(id) => *id,
-                None => {
-                    let id = self.word_total.len() as u32;
-                    self.vocab.insert(w.to_string(), id);
-                    self.word_total.push(0);
-                    id
-                }
-            };
-            let before = self.word_total[id as usize];
-            let after = if sign > 0 {
-                before + *c as u64
-            } else {
-                before - *c as u64
-            };
-            self.word_total[id as usize] = after;
-            if before == 0 && after > 0 {
-                self.live_words += 1;
-            } else if before > 0 && after == 0 {
-                self.live_words -= 1;
-            }
-            let models: [(&mut Nb, usize); 4] = [
-                (&mut self.flat, leaf),
-                (&mut self.l1, i1),
-                (&mut self.l2[i1].1, i2),
-                (&mut self.l3.get_mut(&b).ok_or("topic tree is inconsistent")?.1, i3),
-            ];
-            for (m, class) in models {
-                let e = m.counts[class].entry(id).or_insert(0);
-                if sign > 0 {
-                    *e = e.saturating_add(*c);
-                } else {
-                    *e -= *c;
-                    if *e == 0 {
-                        m.counts[class].remove(&id);
-                    }
-                }
-            }
+            self.shift_word(leaf, w, sign * *c as i64)?;
         }
-        for (m, class) in [
-            (&mut self.flat, leaf),
-            (&mut self.l1, i1),
-            (&mut self.l2[i1].1, i2),
-            (&mut self.l3.get_mut(&b).ok_or("topic tree is inconsistent")?.1, i3),
-        ] {
-            // Totals are sums of integer counts, exact in f64 below 2^53, so the order of edits does not matter.
-            if sign > 0 {
-                m.totals[class] += n as f64;
-            } else {
-                m.totals[class] -= n as f64;
-            }
-        }
-        if sign > 0 {
-            self.leaf_docs[leaf] += 1;
-        } else {
-            self.leaf_docs[leaf] -= 1;
-        }
-        self.recompute_priors();
+        self.shift_docs(leaf, sign)?;
+        self.refresh_models();
         Ok(())
     }
 
-    /// Priors from `leaf_docs`, with the same formula as `from_counts` (every model divides by all documents).
-    fn recompute_priors(&mut self) {
-        let total = self.leaf_docs.iter().sum::<u64>().max(1) as f64;
-        let ln = |d: u64| (d.max(1) as f64 / total).ln();
-        let docs = &self.leaf_docs;
-        let sum = |ls: &[usize]| ls.iter().map(|l| docs[*l]).sum::<u64>();
-        self.flat.log_prior = docs.iter().map(|d| ln(*d)).collect();
-        for (i, (names, m)) in self.l2.iter_mut().enumerate() {
-            let mut group = 0u64;
-            for (j, n2) in names.iter().enumerate() {
-                let (ls, m3) = self.l3.get_mut(n2).expect("tree built from the same names");
-                let s = sum(ls);
-                group += s;
-                m.log_prior[j] = ln(s);
-                m3.log_prior = ls.iter().map(|l| ln(docs[*l])).collect();
+    /// NXDB-36: the word table with every edit folded in (words at 0 dropped), for writing a compacted router.
+    pub(crate) fn merged_table(&self) -> Result<WordTable, String> {
+        let mut items: Vec<(String, Vec<(u32, u32)>)> =
+            Vec::with_capacity(self.words.words as usize + self.overlay.len());
+        self.words.for_each(|w, p| {
+            if !self.overlay.contains_key(w) {
+                items.push((w.to_string(), p));
             }
-            self.l1.log_prior[i] = ln(group);
+        });
+        for (w, p) in &self.overlay {
+            if !p.is_empty() {
+                items.push((w.clone(), p.clone()));
+            }
         }
+        // str order is byte order: the order the table requires.
+        items.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        WordTable::from_sorted(items.iter().map(|(w, p)| (w.as_bytes(), &p[..])), self.leaves.len())
     }
 
-    /// NXDB-35: the topic counts this index was built from, with every edit applied (words at 0 dropped and ids
-    /// renumbered), for writing a compacted router or adding a new topic.
-    pub fn to_counts(&self) -> TopicCounts {
-        let mut words: Vec<(&String, u32)> = self
-            .vocab
-            .iter()
-            .filter(|(_, id)| self.word_total[**id as usize] > 0)
-            .map(|(w, id)| (w, *id))
-            .collect();
-        words.sort_by_key(|(_, id)| *id);
-        let remap: HashMap<u32, u32> = words
-            .iter()
-            .enumerate()
-            .map(|(new, (_, old))| (*old, new as u32))
-            .collect();
-        let leaf_counts = self
-            .flat
-            .counts
-            .iter()
-            .map(|m| {
-                let mut v: Vec<(u32, u32)> = m
-                    .iter()
-                    .filter_map(|(id, c)| remap.get(id).map(|n| (*n, *c)))
-                    .filter(|(_, c)| *c > 0)
-                    .collect();
-                v.sort_unstable();
-                v
-            })
-            .collect();
-        TopicCounts {
-            vocab: words.into_iter().map(|(w, _)| w.clone()).collect(),
-            leaves: self.leaves.clone(),
-            leaf_docs: self.leaf_docs.clone(),
-            leaf_counts,
-        }
-    }
-
-    /// NXDB-35: adds an empty leaf topic (rebuilds the models; partitions and the sliced sketch are kept).
+    /// NXDB-35: adds an empty leaf topic (the tree is rebuilt from the names; partitions and sketches are kept).
     pub fn add_leaf(&mut self, name: &str) -> Result<usize, String> {
         if let Some(i) = self.leaf_index(name) {
             return Ok(i);
         }
-        let mut tc = self.to_counts();
-        tc.leaves.push(name.to_string());
-        tc.leaf_docs.push(0);
-        tc.leaf_counts.push(Vec::new());
-        let parts = std::mem::take(&mut self.partitions);
-        let sliced = self.sliced.take();
-        *self = Index::from_counts(tc, parts)?;
-        self.sliced = sliced;
+        if !valid_name(name) || self.leaves.len() >= MAX_LEAVES {
+            return Err("topic not allowed".into());
+        }
+        self.leaves.push(name.to_string());
+        self.leaf_docs.push(0);
+        self.leaf_total.push(0);
+        self.rebuild_tree();
         Ok(self.leaves.len() - 1)
     }
 
@@ -870,20 +921,20 @@ impl Index {
 
     /// Flat leaf log scores (unnormalised naive-Bayes log joint), for temperature scaling (NXDB-27b).
     pub fn leaf_log_scores(&self, q: &str) -> Vec<f64> {
-        self.flat.log_scores(&self.query_ids(q), self.live_words as f64)
+        self.flat.log_scores(&self.query_words(q), self.live_words as f64)
     }
 
     /// Beam over the tree: returns (leaf, path probability) for every leaf whose path probability stays within
     /// `ratio` of the best path at every level.
     pub fn beam(&self, q: &str, ratio: f64) -> Vec<(usize, f64)> {
-        let ids = self.query_ids(q);
+        let qw = self.query_words(q);
         let v = self.live_words as f64;
-        let p1 = posterior(&self.l1.log_scores(&ids, v));
+        let p1 = posterior(&self.l1.log_scores(&qw, v));
         let best1 = p1.iter().copied().fold(0.0, f64::max);
         let mut paths2 = Vec::new();
         for (i, p) in p1.iter().enumerate().filter(|(_, p)| **p >= ratio * best1) {
             let (names, m) = &self.l2[i];
-            let p2 = posterior(&m.log_scores(&ids, v));
+            let p2 = posterior(&m.log_scores(&qw, v));
             for (j, pj) in p2.iter().enumerate() {
                 paths2.push((names[j].clone(), p * pj));
             }
@@ -892,7 +943,7 @@ impl Index {
         let mut out = Vec::new();
         for (n2, p) in paths2.into_iter().filter(|x| x.1 >= ratio * best2) {
             let (ls, m) = &self.l3[&n2];
-            let p3 = posterior(&m.log_scores(&ids, v));
+            let p3 = posterior(&m.log_scores(&qw, v));
             for (k, pk) in p3.iter().enumerate() {
                 out.push((ls[k], p * pk));
             }
@@ -1676,6 +1727,121 @@ mod tests {
         )
         .unwrap();
         assert!(Index::build(&d.join("bad.jsonl")).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The v1 model (hash maps per class, as `from_counts` built it before NXDB-36), kept as the reference: log
+    /// joint per class for classes that are sets of leaves.
+    fn v1_scores(tc: &TopicCounts, classes: &[Vec<usize>], q: &str) -> Vec<f64> {
+        let mut word_total = vec![0u64; tc.vocab.len()];
+        for lc in &tc.leaf_counts {
+            for (t, c) in lc {
+                word_total[*t as usize] += *c as u64;
+            }
+        }
+        let live = word_total.iter().filter(|c| **c > 0).count() as f64;
+        let vocab: HashMap<&str, u32> = tc
+            .vocab
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (w.as_str(), i as u32))
+            .collect();
+        let ids: Vec<u32> = tokens(q)
+            .iter()
+            .take(MAX_QUERY_TOKENS)
+            .filter_map(|t| vocab.get(t.as_str()).copied())
+            .filter(|id| word_total[*id as usize] > 0)
+            .collect();
+        let total_docs: u64 = tc.leaf_docs.iter().sum::<u64>().max(1);
+        classes
+            .iter()
+            .map(|members| {
+                let mut counts: HashMap<u32, u32> = HashMap::new();
+                let mut docs = 0u64;
+                for &l in members {
+                    docs += tc.leaf_docs[l];
+                    for (t, c) in &tc.leaf_counts[l] {
+                        *counts.entry(*t).or_insert(0) += *c;
+                    }
+                }
+                let total: f64 = counts.values().map(|c| *c as f64).sum();
+                let denom = (total + ALPHA * live).ln();
+                (docs.max(1) as f64 / total_docs as f64).ln()
+                    + ids
+                        .iter()
+                        .map(|t| ((*counts.get(t).unwrap_or(&0) as f64) + ALPHA).ln() - denom)
+                        .sum::<f64>()
+            })
+            .collect()
+    }
+
+    fn bits(v: &[f64]) -> Vec<u64> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    #[test]
+    fn scores_match_the_v1_model() {
+        // NXDB-36: the word-major index must give bit-identical scores to the v1 hash-map models, also after
+        // teach / forget (apply_doc) and after a round trip through the router file bytes.
+        let d = std::env::temp_dir().join(format!("nxdb-router-v1ref-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        tiny(&d);
+        let tc = scan_corpus(&d.join("corpus.jsonl"), |_, _, _| {}).unwrap();
+        let flat: Vec<Vec<usize>> = (0..tc.leaves.len()).map(|l| vec![l]).collect();
+        let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, l) in tc.leaves.iter().enumerate() {
+            groups.entry(l.split('/').next().unwrap()).or_default().push(i);
+        }
+        let l1: Vec<Vec<usize>> = groups.into_values().collect();
+        let queries = [
+            "apple orchard",
+            "river river sea unknownword delta",
+            "",
+            "zzz",
+            "mountain apple banana water heat",
+        ];
+        let ix = Index::from_counts(tc.clone(), Vec::new()).unwrap();
+        let t = table_of(&tc).unwrap();
+        let t2 = WordTable::load(&t.index_bytes(), t.data_bytes().to_vec(), tc.leaves.len()).unwrap();
+        let ix2 = Index::from_table(tc.leaves.clone(), tc.leaf_docs.clone(), t2, Vec::new()).unwrap();
+        for q in queries {
+            let want = bits(&v1_scores(&tc, &flat, q));
+            assert_eq!(bits(&ix.leaf_log_scores(q)), want, "{q}");
+            assert_eq!(bits(&ix2.leaf_log_scores(q)), want, "{q}");
+            assert_eq!(
+                bits(&ix.l1.log_scores(&ix.query_words(q), ix.live_words as f64)),
+                bits(&v1_scores(&tc, &l1, q)),
+                "{q}"
+            );
+        }
+        // Teach a document with a new word, then forget it: scores match the v1 model of the edited counts, then
+        // the original scores exactly.
+        let doc = tokens("apple orchard newword newword");
+        let leaf = ix.leaf_index("A/X/x2").unwrap();
+        let mut ed = Index::from_counts(tc.clone(), Vec::new()).unwrap();
+        ed.apply_doc(leaf, &doc, 1).unwrap();
+        let mut corpus = std::fs::read_to_string(d.join("corpus.jsonl")).unwrap();
+        corpus.push_str(
+            &serde_json::json!({"l1": "A", "l2": "X", "l3": "x2", "shard": "A/X/x2/s009", "text": "apple orchard newword newword"})
+                .to_string(),
+        );
+        corpus.push('\n');
+        std::fs::write(d.join("taught.jsonl"), corpus).unwrap();
+        let tc2 = scan_corpus(&d.join("taught.jsonl"), |_, _, _| {}).unwrap();
+        for q in queries.iter().chain(&["newword apple"]) {
+            assert_eq!(bits(&ed.leaf_log_scores(q)), bits(&v1_scores(&tc2, &flat, q)), "{q}");
+        }
+        let merged = ed.merged_table().unwrap();
+        assert_eq!(merged.words, t.words + 1);
+        ed.apply_doc(leaf, &doc, -1).unwrap();
+        for q in queries.iter().chain(&["newword apple"]) {
+            assert_eq!(bits(&ed.leaf_log_scores(q)), bits(&ix.leaf_log_scores(q)), "{q}");
+        }
+        // Forgetting what is not there is refused and changes nothing.
+        assert!(ed.apply_doc(leaf, &tokens("never seen words"), -1).is_err());
+        assert_eq!(bits(&ed.leaf_log_scores("apple")), bits(&ix.leaf_log_scores("apple")));
+        assert_eq!(ed.merged_table().unwrap().data_bytes(), t.data_bytes());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

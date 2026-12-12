@@ -35,9 +35,14 @@ flowchart LR
   merges a group into the next larger size while that costs no bytes or while there are more than `--max-groups`
   groups, then for each group fills an m x members bit matrix (a smaller filter is replicated: row r takes its bit
   r mod m_p, exact because sizes are powers of two) and writes it as a segment. One group at a time is in RAM.
-* **Open** (`Store::open_with`, `--sliced auto|off|ram|disk`): in `auto` (default) a present sliced file is
-  preferred; its rows go to RAM if they fit `--sketch-ram-mb`, else they stay on disk unless the per-partition filters
-  fit (then those are used). A stale or invalid file is not used and the reason is reported (`sliced` field).
+* **Open** (`Store::open_with`, `--sliced auto|one-shot|off|ram|disk`): in `auto` (default for batches, servers and
+  MCP) a present sliced file is preferred; its rows go to RAM if they fit `--sketch-ram-mb`, else they stay on disk
+  unless the per-partition filters fit (then those are used). `one-shot` (NXDB-36; default for `nxdb compose` with
+  one question and `nxdb store query`) decides the same way but always reads the rows from disk: a process that
+  answers one question never earns back the 25 ms it takes to load all 19 MB of rows (0.5 ms to open from disk on
+  the bench store; one-shot `compose` 46 ms vs 65 ms in `auto`,
+  [research](../research/nxdb36-fast-open.md)). A stale or invalid file is not used and the reason is reported
+  (`sliced` field).
 * **Query** (`Index::sketch_pass`): for each word pair and group, the k row numbers are computed with the same
   hashes as the filters (`router::bloom_index`); the rows are ANDed (RAM slice or `PartitionReader::read_range`,
   which verifies the 64 KiB chunk); set bits name the partitions that pass. One pass per query
@@ -76,6 +81,8 @@ nxdb store slice-check ~/rb-store ~/rb-data/s200/queries-known-eval.jsonl
 rm ~/rb-store/sketch-sliced.nxdbp && nxdb store slice ~/rb-store --max-groups 1
 # force a mode (fails if the file is missing or unusable): ram | disk | off
 nxdb store batch ~/rb-store queries.jsonl --sliced disk
+# one-question commands default to one-shot (rows from disk); ask for auto to load the rows into RAM
+nxdb compose ~/rb-store "rivers of colorado" --sliced auto
 ```
 
 The store reports its state in `store batch` (`sliced`, `sliced_rows_per_query`, `sliced_read_errors`) and in the

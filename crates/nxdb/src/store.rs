@@ -7,8 +7,15 @@
 //          cost order, and returns exact matches with what was read and how long it took.
 //
 //          Layout of a store folder (new folder only):
-//            router.nxdbp        segment `router/topics` (meta): TopicCounts::encode bytes;
-//                                attrs: store_format=nxdb-store-v1, sketch_bits, partitions
+//            router.nxdbp        v2 (NXDB-36, written by build and compact): segments (meta) `router/leaves`
+//                                (JSON: format, topic names, documents per topic), `router/word-index` and
+//                                `router/words` (words.rs: word-major counts, read without parsing),
+//                                `router/parts` (JSON: per partition file, shard, topic, document bytes, sketch
+//                                bytes, Merkle root: a store opens without opening its partitions, and a
+//                                partition whose root is not the listed one is never served);
+//                                v1 (older stores, still opened): segment `router/topics`, TopicCounts::encode bytes;
+//                                attrs: store_format=nxdb-store-v1, router_format=nxdb-router-v2 (absent in v1),
+//                                sketch_bits, partitions, edits_generation (after a compaction)
 //            parts/p000000.nxdbp segments `docs/jsonl` (table): one `{"id", "text"}` per line;
 //                                `router/sketch` (meta): Bloom::to_bytes, scheme nxdb-wordpair-bloom-v1;
 //                                attrs: shard, leaf
@@ -36,6 +43,11 @@
 //   - NXDB-35: teach / forget one document (store_edit.rs) replace one partition copy-on-write and record the
 //     net change in `edits.nxdbp`; `open` applies it, checks every edited partition's root against it, and finishes
 //     an edit a crash interrupted (or refuses the store). See store_edit.rs for the edit controls.
+//   - NXDB-36: the v2 router lists every partition with the Merkle root it must have; every partition read checks
+//     the file's root against it, so a whole file swapped for another valid partition is refused, not served
+//     (NIST SI-7, CWE-345). A partition file in `parts/` that neither the router nor the edits list makes open
+//     fail (no planted partitions). The word table is fully validated (words.rs) and topic totals saturate
+//     (CWE-20, CWE-190, CWE-400).
 // Dependencies: partition.rs, router.rs, storage.rs, cache.rs; serde_json (pinned). No new dependency.
 // =============================================================================
 
@@ -55,8 +67,9 @@ use crate::router::{
 };
 use crate::sliced::{SlicedSketch, SlicedUse};
 use crate::storage::{self, DeviceClass};
+use crate::words::WordTable;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -66,8 +79,14 @@ pub const STORE_FORMAT: &str = "nxdb-store-v1";
 pub const SKETCH_SCHEME: &str = "nxdb-wordpair-bloom-v1";
 /// Most partitions in one store.
 pub const MAX_PARTITIONS: usize = 1_000_000;
-/// Largest `router/topics` segment read.
+/// Largest `router/topics` (v1) or `router/words` (v2) segment read.
 pub const MAX_TOPICS_BYTES: u64 = 1 << 30;
+/// Router format label (attribute `router_format` of router.nxdbp; a router without it is v1) (NXDB-36).
+pub const ROUTER_FORMAT: &str = "nxdb-router-v2";
+/// Largest `router/leaves` segment read.
+const MAX_LEAVES_BYTES: u64 = 256 << 20;
+/// Largest `router/word-index` segment read.
+const MAX_WORD_INDEX_BYTES: u64 = 256 << 20;
 /// Largest `router/sketch` segment read.
 pub const MAX_SKETCH_BYTES: u64 = 256 << 20;
 /// Largest `docs/jsonl` segment read by a query.
@@ -126,9 +145,16 @@ pub(crate) fn check_store(dir: &Path) -> Result<(), String> {
 
 /// Loads every partition's sketch into `index` (a second pass, used when a preferred sliced sketch cannot be used).
 /// Each sketch is chunk-verified as on the first pass.
-fn load_sketches(files: &[PathBuf], index: &mut Index) -> Result<(), String> {
+fn load_sketches(files: &[PathBuf], metas: &[PartMeta], index: &mut Index) -> Result<(), String> {
     for (i, f) in files.iter().enumerate() {
-        let mut r = PartitionReader::open(f).map_err(|e| e.to_string())?;
+        // A missing file, or one whose root is not the expected one, gets no sketch: it passes every sketch test
+        // (recall kept) and is reported unreadable when a query selects it (NXDB-36).
+        let Ok(mut r) = PartitionReader::open(f) else {
+            continue;
+        };
+        if r.manifest().root != metas[i].root {
+            continue;
+        }
         index.partitions[i].sketch = Some(router::Bloom::from_bytes(&read_segment(
             &mut r,
             "router/sketch",
@@ -180,28 +206,39 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
     let mut written = 0u64;
     let n = shards.len();
     let mut ids: Vec<(u64, u32)> = Vec::with_capacity(docs as usize);
+    let leaf_ix: HashMap<&str, u32> = counts
+        .leaves
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.as_str(), i as u32))
+        .collect();
+    let mut records = Vec::with_capacity(n);
     for (i, (shard, (leaf, jsonl, grams, doc_ids))) in shards.into_iter().enumerate() {
         let path = parts_dir.join(part_file(i));
-        write_part(&path, &shard, &leaf, &jsonl, &grams, sketch_bits)?;
+        let (root, bloom) = write_part(&path, &shard, &leaf, &jsonl, &grams, sketch_bits)?;
         written += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         ids.extend(doc_ids.into_iter().map(|d| (d, i as u32)));
+        records.push(PartRecord {
+            file: part_file(i),
+            leaf: *leaf_ix.get(leaf.as_str()).ok_or("topic of a shard is missing")?,
+            shard,
+            bytes: jsonl.len() as u64,
+            sketch_bytes: bloom.encoded_len(),
+            root,
+        });
     }
-    let topics = counts.encode();
+    // NXDB-36: the router is written word-major (v2) so opening the store reads bytes instead of parsing counts.
+    let table = router::table_of(&counts)?;
     let rpath = out.join("router.nxdbp");
-    let mut w = PartitionWriter::create(&rpath, 1 << 20, 16 * 1024 + (topics.len() as u64 >> 20) * 80 + 4096)
-        .map_err(|e| e.to_string())?;
-    w.set_attr("store_format", STORE_FORMAT);
-    w.set_attr("sketch_bits", &sketch_bits.to_string());
-    w.set_attr("partitions", &n.to_string());
-    w.add_segment(
-        "router/topics",
-        SegmentKind::Meta,
-        BTreeMap::new(),
-        &mut &topics[..],
-        topics.len() as u64,
-    )
-    .map_err(|e| e.to_string())?;
-    let router_root = w.finish().map_err(|e| e.to_string())?.root;
+    let router_root = write_router(
+        &rpath,
+        &counts.leaves,
+        &counts.leaf_docs,
+        &table,
+        sketch_bits,
+        &records,
+        None,
+    )?;
     written += std::fs::metadata(&rpath).map(|m| m.len()).unwrap_or(0);
     // NXDB-35: the document id index teach / forget use (a duplicate id refuses the build).
     written += edit::write_ids(out, &mut ids, &router_root, n)?;
@@ -254,6 +291,171 @@ pub(crate) fn write_part(
     Ok((w.finish().map_err(|e| e.to_string())?.root, bloom))
 }
 
+/// Format label of `router/parts` (NXDB-36).
+const PARTS_FORMAT: &str = "nxdb-router-parts-v1";
+/// Largest `router/parts` segment read.
+const MAX_PARTS_BYTES: u64 = 512 << 20;
+
+/// One partition as the v2 router lists it (NXDB-36).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PartRecord {
+    /// File name in `parts/` (allow-listed pattern).
+    pub file: String,
+    pub shard: String,
+    /// Index into the router's topics.
+    pub leaf: u32,
+    /// `docs/jsonl` segment bytes.
+    pub bytes: u64,
+    /// `router/sketch` segment bytes.
+    pub sketch_bytes: u64,
+    /// Merkle root the file must have.
+    pub root: String,
+}
+
+/// `router/parts` of a v2 router.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouterParts {
+    format: String,
+    parts: Vec<PartRecord>,
+}
+
+/// What the store knows of each partition besides the router view: the Merkle root it must have (from the router
+/// list, the committed edits, or, for a v1 router, the file as found at open) and its sketch segment size.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PartMeta {
+    pub root: String,
+    pub sketch_bytes: u64,
+}
+
+/// `router/leaves` of a v2 router (NXDB-36): topic names and documents per topic.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouterLeaves {
+    format: String,
+    leaves: Vec<String>,
+    docs: Vec<u64>,
+}
+
+/// Writes a v2 router file at `path` (a new file; the caller publishes it): `router/leaves`, `router/word-index`,
+/// `router/words`, 64 KiB chunks. Returns its Merkle root. Used by `build` and `compact` (NXDB-36).
+pub(crate) fn write_router(
+    path: &Path,
+    leaves: &[String],
+    docs: &[u64],
+    table: &WordTable,
+    sketch_bits: u32,
+    parts: &[PartRecord],
+    edits_generation: Option<u64>,
+) -> Result<String, String> {
+    let lj = serde_json::to_vec(&RouterLeaves {
+        format: ROUTER_FORMAT.into(),
+        leaves: leaves.to_vec(),
+        docs: docs.to_vec(),
+    })
+    .map_err(|_| "cannot encode the router".to_string())?;
+    let pj = serde_json::to_vec(&RouterParts {
+        format: PARTS_FORMAT.into(),
+        parts: parts.to_vec(),
+    })
+    .map_err(|_| "cannot encode the router".to_string())?;
+    let wi = table.index_bytes();
+    let wd = table.data_bytes();
+    let total = (lj.len() + pj.len() + wi.len() + wd.len()) as u64;
+    let mut w =
+        PartitionWriter::create(path, CHUNK, 16 * 1024 + (total / CHUNK + 4) * 80).map_err(|e| e.to_string())?;
+    w.set_attr("store_format", STORE_FORMAT);
+    w.set_attr("router_format", ROUTER_FORMAT);
+    w.set_attr("sketch_bits", &sketch_bits.to_string());
+    w.set_attr("partitions", &parts.len().to_string());
+    if let Some(g) = edits_generation.filter(|g| *g > 0) {
+        w.set_attr("edits_generation", &g.to_string());
+    }
+    for (name, bytes) in [
+        ("router/leaves", &lj[..]),
+        ("router/parts", &pj[..]),
+        ("router/word-index", &wi[..]),
+        ("router/words", wd),
+    ] {
+        w.add_segment(
+            name,
+            SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &bytes[..],
+            bytes.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(w.finish().map_err(|e| e.to_string())?.root)
+}
+
+/// Router state read at open: the index (no partitions yet), the router format, and the v2 partition list.
+type RouterState = (Index, &'static str, Option<Vec<PartRecord>>);
+
+/// Reads the topic models of an open router file into an index without partitions: v2 loads the word table as
+/// bytes (validated in one pass, no per-word allocation), v1 decodes the topic counts and transposes them.
+///
+/// Security: segment reads are capped and chunk-verified; topic names are allow-listed and unique; the word table
+/// is fully validated by `WordTable::load` before any lookup (CWE-20, CWE-400); an unknown router format is refused,
+/// never guessed (fail closed).
+fn read_router(rr: &mut PartitionReader) -> Result<RouterState, String> {
+    match rr.manifest().attrs.get("router_format").map(String::as_str) {
+        None => {
+            let counts = TopicCounts::decode(&read_segment(rr, "router/topics", MAX_TOPICS_BYTES)?)?;
+            Ok((Index::from_counts(counts, Vec::new())?, "nxdb-router-v1", None))
+        }
+        Some(ROUTER_FORMAT) => {
+            let l: RouterLeaves = serde_json::from_slice(&read_segment(rr, "router/leaves", MAX_LEAVES_BYTES)?)
+                .map_err(|_| "router topics are not valid JSON of the expected shape".to_string())?;
+            let mut seen = HashSet::new();
+            // SECURITY: allow-listed, unique topic names; one document count per topic (CWE-20).
+            if l.format != ROUTER_FORMAT
+                || l.leaves.len() != l.docs.len()
+                || l.leaves.len() > router::MAX_LEAVES
+                || l.leaves
+                    .iter()
+                    .any(|n| !router::valid_name(n) || !seen.insert(n.as_str()))
+            {
+                return Err("router topics are not valid".into());
+            }
+            let rp: RouterParts = serde_json::from_slice(&read_segment(rr, "router/parts", MAX_PARTS_BYTES)?)
+                .map_err(|_| "router partition list is not valid JSON of the expected shape".to_string())?;
+            let attr_parts = rr
+                .manifest()
+                .attrs
+                .get("partitions")
+                .and_then(|p| p.parse::<usize>().ok());
+            // SECURITY: allow-listed file names in strictly increasing order (unique, CWE-22), shards under their
+            // own topic, topics in range, 64-hex roots, and the count the router attribute states (CWE-20).
+            let ok = rp.format == PARTS_FORMAT
+                && rp.parts.len() <= MAX_PARTITIONS
+                && attr_parts == Some(rp.parts.len())
+                && rp.parts.windows(2).all(|w| w[0].file < w[1].file)
+                && rp.parts.iter().all(|p| {
+                    is_part_file(&p.file)
+                        && (p.leaf as usize) < l.leaves.len()
+                        && router::valid_name(&p.shard)
+                        && p.shard.starts_with(&format!("{}/", l.leaves[p.leaf as usize]))
+                        && p.root.len() == 64
+                        && p.root.bytes().all(|b| b.is_ascii_hexdigit())
+                });
+            if !ok {
+                return Err("router partition list is not valid".into());
+            }
+            let index = read_segment(rr, "router/word-index", MAX_WORD_INDEX_BYTES)?;
+            let data = read_segment(rr, "router/words", MAX_TOPICS_BYTES)?;
+            let table = WordTable::load(&index, data, l.leaves.len())?;
+            Ok((
+                Index::from_table(l.leaves, l.docs, table, Vec::new())?,
+                ROUTER_FORMAT,
+                Some(rp.parts),
+            ))
+        }
+        Some(_) => Err("unknown router format (written by a newer nxdb?)".into()),
+    }
+}
+
 /// Reads a whole segment with a cap, verifying every chunk.
 fn read_segment(r: &mut PartitionReader, name: &str, cap: u64) -> Result<Vec<u8>, String> {
     let len = r
@@ -275,6 +477,8 @@ pub struct Store {
     pub index: Index,
     /// Partition file per index partition.
     files: Vec<PathBuf>,
+    /// Expected root and sketch size per index partition (NXDB-36).
+    metas: Vec<PartMeta>,
     /// Drive class of the store folder (used for read order and cost).
     pub class: DeviceClass,
     pub open_seconds: f64,
@@ -294,6 +498,8 @@ pub struct Store {
     ids: Option<edit::IdIndex>,
     /// Router attribute `edits_generation`: the last edits generation folded in by `compact` (0 = never).
     edits_folded: u64,
+    /// `nxdb-router-v2` (word-major, NXDB-36) or `nxdb-router-v1` (an older store; `compact` upgrades it).
+    pub router_format: &'static str,
 }
 
 /// One exact match.
@@ -359,30 +565,73 @@ impl Store {
             .attrs
             .get("edits_generation")
             .and_then(|g| g.parse::<u64>().ok());
-        let mut counts = TopicCounts::decode(&read_segment(&mut rr, "router/topics", MAX_TOPICS_BYTES)?)?;
-        // NXDB-35: apply the edits in force (net word and document counts per topic) before the models are built.
+        let (mut index, router_format, listed) = read_router(&mut rr)?;
+        // NXDB-35: apply the edits in force (net word and document counts per topic).
         let edits = edit::Edits::load_for(dir, &router_root, folded)?;
         if let Some(e) = &edits {
-            e.apply_to(&mut counts)?;
+            e.apply_to(&mut index)?;
         }
-        let leaf_of: HashMap<String, usize> = counts.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
-        let names = list_parts(dir)?;
+        let leaf_of: HashMap<String, usize> = index.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
+        let on_disk = list_parts(dir)?;
+        // NXDB-36: with a v2 router the store's partitions are the router's list plus those the committed edits
+        // added, in file-name order (a missing listed file keeps its position and is reported unreadable when read).
+        let names: Vec<String> = match &listed {
+            None => on_disk,
+            Some(list) => {
+                let mut set: std::collections::BTreeSet<String> = list.iter().map(|p| p.file.clone()).collect();
+                if let Some(e) = &edits {
+                    set.extend(e.parts.keys().cloned());
+                }
+                // SECURITY: a partition file that neither the router nor the committed edits name is not part of
+                // this store's state and is refused, not silently served (NIST SI-7, CWE-345).
+                if let Some(n) = on_disk.iter().find(|n| !set.contains(*n)) {
+                    return Err(format!(
+                        "{n} is not part of this store (not in the router or the edits)"
+                    ));
+                }
+                if set.len() > MAX_PARTITIONS {
+                    return Err("too many partitions".into());
+                }
+                set.into_iter().collect()
+            }
+        };
+        let listed_by: HashMap<&str, &PartRecord> = listed.iter().flatten().map(|p| (p.file.as_str(), p)).collect();
         let cap = sketch_ram_mb.saturating_mul(1 << 20);
-        let mut parts = Vec::with_capacity(names.len());
         let mut files = Vec::with_capacity(names.len());
+        let mut metas = Vec::with_capacity(names.len());
         let mut sketch_bytes = 0u64;
         // NXDB-5c: in Auto mode a sliced sketch file is preferred (same candidates; on the DBpedia bench its sketch
         // pass took 13 us vs 244 us for 1,313 per-partition filters, at +7 % RAM), so the per-partition sketches
         // are loaded only when there is no sliced file or it cannot be used. Forced sliced modes never load them.
-        let prefer_sliced = sliced_use == SlicedUse::Auto && dir.join(crate::sliced::SLICED_FILE).exists();
-        let mut keep = sliced_use == SlicedUse::Off || (sliced_use == SlicedUse::Auto && !prefer_sliced);
+        // NXDB-36: OneShot decides like Auto but reads a usable sliced file from disk (no RAM load).
+        let auto_like = matches!(sliced_use, SlicedUse::Auto | SlicedUse::OneShot);
+        let prefer_sliced = auto_like && dir.join(crate::sliced::SLICED_FILE).exists();
+        let mut keep = sliced_use == SlicedUse::Off || (auto_like && !prefer_sliced);
         // Partitions changed since the sliced sketch / base router (NXDB-35) and the sketches that override them.
         let mut base_roots: Vec<(String, String)> = Vec::new();
         let mut overrides: Vec<(usize, router::Bloom)> = Vec::new();
         for n in names {
             let path = dir.join("parts").join(&n);
-            let mut r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
             let pe = edits.as_ref().and_then(|e| e.parts.get(&n));
+            if let (None, Some(rec)) = (pe, listed_by.get(n.as_str())) {
+                // NXDB-36: everything the router needs is in its list, so the file is not opened here; its root is
+                // checked when a query reads it.
+                base_roots.push((n.clone(), rec.root.clone()));
+                sketch_bytes = sketch_bytes.saturating_add(rec.sketch_bytes);
+                index.push_partition(PartitionInfo {
+                    name: rec.shard.clone(),
+                    leaf: rec.leaf as usize,
+                    bytes: rec.bytes,
+                    sketch: None,
+                })?;
+                metas.push(PartMeta {
+                    root: rec.root.clone(),
+                    sketch_bytes: rec.sketch_bytes,
+                });
+                files.push(path);
+                continue;
+            }
+            let mut r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
             if let Some(pe) = pe {
                 if r.manifest().root != pe.root {
                     // SECURITY: an edited partition must have exactly the root the committed edit recorded; a
@@ -415,46 +664,39 @@ impl Store {
             if seg.attrs.get("scheme").map(String::as_str) != Some(SKETCH_SCHEME) {
                 return Err(format!("{n}: unknown sketch scheme"));
             }
-            sketch_bytes = sketch_bytes.saturating_add(seg.length);
-            // Over the RAM cap: stop loading sketches (the files are still verified when read later).
-            keep &= sketch_bytes <= cap;
-            let sketch = if keep {
-                Some(router::Bloom::from_bytes(&read_segment(
-                    &mut r,
-                    "router/sketch",
-                    MAX_SKETCH_BYTES,
-                )?)?)
-            } else {
-                None
-            };
+            let seg_len = seg.length;
+            sketch_bytes = sketch_bytes.saturating_add(seg_len);
             if pe.is_some() {
-                let own = match &sketch {
-                    Some(b) => b.clone(),
-                    None => router::Bloom::from_bytes(&read_segment(&mut r, "router/sketch", MAX_SKETCH_BYTES)?)?,
-                };
-                overrides.push((parts.len(), own));
+                // Edited partitions override their (stale) sliced rows with their own sketch.
+                let own = router::Bloom::from_bytes(&read_segment(&mut r, "router/sketch", MAX_SKETCH_BYTES)?)?;
+                overrides.push((index.partitions.len(), own));
             }
-            parts.push(PartitionInfo {
+            index.push_partition(PartitionInfo {
                 name: shard,
                 leaf,
                 bytes,
-                sketch,
+                sketch: None,
+            })?;
+            metas.push(PartMeta {
+                root: r.manifest().root.clone(),
+                sketch_bytes: seg_len,
             });
             files.push(path);
         }
-        let mut index = Index::from_counts(counts, parts)?;
-        if !keep {
-            index.drop_sketches();
+        // Per-partition sketches in RAM only under the cap (the files are still verified when read later).
+        keep &= sketch_bytes <= cap;
+        if keep {
+            load_sketches(&files, &metas, &mut index)?;
         }
         // Would the per-partition sketches fit the RAM cap?
         let fits = sketch_bytes <= cap;
         let sliced = match sliced_use {
             SlicedUse::Off => if keep { "unused" } else { "off" }.to_string(),
-            SlicedUse::Auto if !prefer_sliced => if keep { "unused" } else { "none" }.to_string(),
+            SlicedUse::Auto | SlicedUse::OneShot if !prefer_sliced => if keep { "unused" } else { "none" }.to_string(),
             mode => {
                 let ram_cap = match mode {
                     SlicedUse::Ram => u64::MAX,
-                    SlicedUse::Disk => 0,
+                    SlicedUse::Disk | SlicedUse::OneShot => 0,
                     _ => cap,
                 };
                 // NXDB-35: the sliced file describes the partitions as they were before any edit (base roots);
@@ -467,21 +709,21 @@ impl Store {
                         index.set_sliced(Some(s));
                         st.to_string()
                     }
-                    Ok(other) if mode == SlicedUse::Auto => {
+                    Ok(other) if auto_like => {
                         let why = if other.is_some() {
                             "sliced rows do not fit the RAM cap"
                         } else {
                             "no file"
                         };
-                        load_sketches(&files, &mut index)?;
+                        load_sketches(&files, &metas, &mut index)?;
                         keep = true;
                         format!("unused: {why}")
                     }
-                    Err(e) if mode == SlicedUse::Auto => {
+                    Err(e) if auto_like => {
                         // SECURITY: a stale or invalid sliced file is never trusted (NIST SI-7); fall back to the
                         // per-partition sketches when they fit, else to topics (recall kept, CWE-636 avoided).
                         if fits {
-                            load_sketches(&files, &mut index)?;
+                            load_sketches(&files, &metas, &mut index)?;
                             keep = true;
                             format!("unused: {e}")
                         } else {
@@ -503,6 +745,7 @@ impl Store {
             class: storage::detect_class(dir).class,
             index,
             files,
+            metas,
             open_seconds: t0.elapsed().as_secs_f64(),
             cache: None,
             sketch_bytes,
@@ -513,6 +756,7 @@ impl Store {
             edits,
             ids: None,
             edits_folded: folded.unwrap_or(0),
+            router_format,
         })
     }
 
@@ -598,7 +842,7 @@ impl Store {
             }
             // SECURITY: both paths read only through the chunk-verified reader, so the cache holds verified data.
             let raw = || -> Option<Vec<u8>> {
-                let mut r = PartitionReader::open(&self.files[p]).ok()?;
+                let mut r = self.open_part(p)?;
                 read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).ok()
             };
             // No cache, or the cache's admission rule declined this partition: stream the lines and build snippets
@@ -662,12 +906,22 @@ impl Store {
         }
     }
 
+    /// Opens partition `p` for reading: None when the file is missing or unreadable, or its Merkle root is not the
+    /// root this store expects for it (router list, committed edits, or as found at open for a v1 router).
+    ///
+    /// Security: a partition swapped for another valid file, or rewritten outside teach / forget, is never served
+    /// (NXDB-36; NIST SI-7, CWE-345); the query reports it in `partitions_unreadable`.
+    fn open_part(&self, p: usize) -> Option<PartitionReader> {
+        let r = PartitionReader::open(self.files.get(p)?).ok()?;
+        (r.manifest().root == self.metas.get(p)?.root).then_some(r)
+    }
+
     /// NXDB-6: reads one partition's documents with their full text through the chunk-verified reader. Returns the
     /// documents (`{id, text}` lines; other lines skipped), the segment's byte size and the partition's Merkle root
     /// (hex, for provenance), or None when the file is unreadable or fails verification. The composer needs the full
     /// text, which the NXDB-18 cache does not keep, so this path does not use the cache.
     pub(crate) fn read_docs(&self, p: usize) -> Option<PartDocs> {
-        let mut r = PartitionReader::open(self.files.get(p)?).ok()?;
+        let mut r = self.open_part(p)?;
         let root = r.manifest().root.clone();
         let data = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).ok()?;
         let docs = data
@@ -997,6 +1251,123 @@ mod tests {
     }
 
     #[test]
+    fn router_list_roots_swaps_strays_and_missing_files() {
+        // NXDB-36: the v2 router lists every partition with its root, so the store opens without opening them; a
+        // file swapped for another valid partition is reported unreadable (never served), a stray file is refused,
+        // and a missing listed file keeps its position and is reported.
+        let d = tmp("list");
+        build(&corpus(&d), &d.join("store"), 4).unwrap();
+        let st = Store::open(&d.join("store"), 64).unwrap();
+        assert_eq!(st.router_format, ROUTER_FORMAT);
+        let pos = |st: &Store, n: &str| st.index.partitions.iter().position(|p| p.name == n).unwrap();
+        let (z1, z2) = (pos(&st, "B/Z/z1/s000"), pos(&st, "B/Z/z2/s000"));
+        let (f1, f2) = (st.files[z1].clone(), st.files[z2].clone());
+        let original = std::fs::read(&f2).unwrap();
+        std::fs::copy(&f1, &f2).unwrap();
+        for st in [
+            Store::open(&d.join("store"), 64).unwrap(),
+            Store::open(&d.join("store"), 0).unwrap(),
+        ] {
+            let r = st.query("desert sand dune", 64, 3, 10, true);
+            assert!(r.matches.is_empty(), "{r:?}");
+            assert!(r.partitions_unreadable.contains(&"B/Z/z2/s000".to_string()), "{r:?}");
+            assert_eq!(st.query("mountain river valley", 64, 2, 10, true).matches[0].id, 105);
+        }
+        // The handle opened before the swap also refuses it at read time.
+        assert!(st.query("desert sand dune", 64, 3, 10, true).matches.is_empty());
+        std::fs::write(&f2, &original).unwrap();
+        assert_eq!(
+            Store::open(&d.join("store"), 64)
+                .unwrap()
+                .query("desert sand dune", 64, 3, 10, true)
+                .matches[0]
+                .id,
+            106
+        );
+        // A stray partition file is refused.
+        std::fs::copy(&f1, d.join("store/parts/p000099.nxdbp")).unwrap();
+        let e = Store::open(&d.join("store"), 64).err().unwrap();
+        assert!(e.contains("not part of this store"), "{e}");
+        std::fs::remove_file(d.join("store/parts/p000099.nxdbp")).unwrap();
+        // A missing listed file: the store opens, positions stay, the partition is reported unreadable.
+        std::fs::remove_file(&f2).unwrap();
+        let st3 = Store::open(&d.join("store"), 64).unwrap();
+        assert_eq!(pos(&st3, "B/Z/z2/s000"), z2);
+        let r = st3.query("desert sand dune", 64, 3, 10, true);
+        assert!(r.partitions_unreadable.contains(&"B/Z/z2/s000".to_string()), "{r:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn v1_router_opens_the_same_and_compact_upgrades_it() {
+        // NXDB-36: a store whose router is v1 (leaf-major topic counts, no partition list: stores built before
+        // NXDB-36) opens with bit-identical scores and the same answers; `compact` rewrites it as v2.
+        let d = tmp("v1");
+        let c = corpus(&d);
+        build(&c, &d.join("v2"), 4).unwrap();
+        build(&c, &d.join("v1"), 4).unwrap();
+        let dir = d.join("v1");
+        let counts = router::scan_corpus(&c, |_, _, _| {}).unwrap();
+        let topics = counts.encode();
+        std::fs::remove_file(dir.join("router.nxdbp")).unwrap();
+        let mut w = PartitionWriter::create(&dir.join("router.nxdbp"), 1 << 20, 64 * 1024).unwrap();
+        w.set_attr("store_format", STORE_FORMAT);
+        w.set_attr("sketch_bits", "4");
+        w.set_attr("partitions", "6");
+        w.add_segment(
+            "router/topics",
+            SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &topics[..],
+            topics.len() as u64,
+        )
+        .unwrap();
+        w.finish().unwrap();
+        std::fs::remove_file(dir.join("ids.nxdbp")).unwrap();
+        index_ids(&dir).unwrap();
+        let (a, b) = (Store::open(&dir, 64).unwrap(), Store::open(&d.join("v2"), 64).unwrap());
+        assert_eq!((a.router_format, b.router_format), ("nxdb-router-v1", ROUTER_FORMAT));
+        let qs = [
+            "mountain river valley",
+            "apple orchard",
+            "sweet apple from an orchard",
+            "dry desert",
+            "zzz",
+        ];
+        let same = |x: &Store, y: &Store| {
+            for q in qs {
+                let bits = |s: &Store| {
+                    s.index
+                        .leaf_log_scores(q)
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(bits(x), bits(y), "{q}");
+                let (rx, ry) = (x.query(q, 64, 2, 10, true), y.query(q, 64, 2, 10, true));
+                assert_eq!((rx.path, rx.order, rx.matches), (ry.path, ry.order, ry.matches), "{q}");
+            }
+        };
+        same(&a, &b);
+        drop(a);
+        let rep = compact(&dir, false).unwrap();
+        assert!(rep.compacted && rep.documents == 7, "{rep:?}");
+        let mut up = Store::open(&dir, 64).unwrap();
+        assert_eq!(up.router_format, ROUTER_FORMAT);
+        same(&up, &b);
+        assert!(
+            !compact(&dir, false).unwrap().compacted,
+            "a v2 router without edits has nothing to fold"
+        );
+        // The upgraded store still takes edits (its id index was rewritten for the new router).
+        up.teach("B/Z/z2", "frozen tundra ice plain", Some(500)).unwrap();
+        assert_eq!(up.query("frozen tundra ice", 64, 2, 10, true).matches[0].id, 500);
+        up.forget(500).unwrap();
+        same(&up, &b);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn build_open_query_and_parity() {
         let d = tmp("ok");
         let c = corpus(&d);
@@ -1141,6 +1512,7 @@ mod tests {
         build(&c, &sd, 4).unwrap();
         // Auto with no sliced file: sketches over the cap fall back to topics as before.
         assert_eq!(Store::open(&sd, 0).unwrap().sliced, "none");
+        assert_eq!(Store::open_with(&sd, 0, SlicedUse::OneShot).unwrap().sliced, "none");
         assert!(Store::open_with(&sd, 0, SlicedUse::Disk).err().is_some());
         let qs = [
             "mountain river valley",
@@ -1170,8 +1542,12 @@ mod tests {
             assert_eq!(auto64.sliced, "ram");
             assert!(!auto64.sketches_in_ram);
             assert!(ram.index.sketches_ready() && disk.index.sketches_ready());
+            // NXDB-36: one-shot reads the sliced rows from disk even when they would fit in RAM.
+            let one = Store::open_with(&sd, 64, SlicedUse::OneShot).unwrap();
+            assert_eq!(one.sliced, "disk");
             for q in qs {
                 let want = per.index.sketch_pass(q, None);
+                assert_eq!(one.index.sketch_pass(q, None), want, "{q}");
                 assert_eq!(ram.index.sketch_pass(q, None), want, "{q}");
                 assert_eq!(disk.index.sketch_pass(q, None), want, "{q}");
                 assert_eq!(
@@ -1210,6 +1586,12 @@ mod tests {
             fb.sliced.starts_with("unused: stale") && fb.sketches_in_ram,
             "{}",
             fb.sliced
+        );
+        let fb1 = Store::open_with(&d2.join("store"), 64, SlicedUse::OneShot).unwrap();
+        assert!(
+            fb1.sliced.starts_with("unused: stale") && fb1.sketches_in_ram,
+            "{}",
+            fb1.sliced
         );
         assert!(fb
             .query("oasis palm", 64, 2, 10, false)

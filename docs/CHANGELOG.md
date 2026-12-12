@@ -2,6 +2,38 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-36: open in milliseconds, router v2)
+
+### Added
+- Router v2 (`router_format=nxdb-router-v2`): topic counts stored per word in sorted blocks with a block index
+  (`crates/nxdb/src/words.rs`, segments `router/word-index` + `router/words`), topic names and document counts in
+  `router/leaves`, and every partition's file, shard, topic, sizes and expected Merkle root in `router/parts`.
+  Written by `store build` and `store compact`; a fresh build and a compact upgrade give a byte-identical router.
+- `--sliced one-shot`: decide like `auto`, read the sliced rows from disk. Default for `nxdb compose` with one
+  question and for `store query`.
+- Parallel chunk verification in `PartitionReader::read_range` for ranges of 8 or more chunks (up to 8 threads),
+  parallel word-table checks (up to 4 threads).
+- `scripts/bench/nxdb36_oneshot.py` and docs/research/nxdb36-fast-open.md with data/nxdb36/: one-shot `compose`
+  46 ms vs catdb 104 ms (was 587 ms); route-bench, route-calib and 4,000 composed contexts identical to before.
+- Command pages docs/commands/nxdb36-oneshot.md and docs/commands/nxdb34-score.md (the NXDB-34 scorer had none).
+- Tests: `scores_match_the_v1_model`, `words::tests`, `router_list_roots_swaps_strays_and_missing_files`,
+  `v1_router_opens_the_same_and_compact_upgrades_it`, `long_ranges_are_checked_in_parallel_with_the_same_result`.
+
+### Changed
+- `Store::open` reads only `router.nxdbp` (and `edits.nxdbp`): partitions are opened when a question reads them.
+  In-process open 0.51 s -> 0.056 s, router 21.9 MB -> 9.7 MB, one-shot peak RAM 191 MiB -> 16 to 27 MiB on the
+  241k-document bench store.
+- Edits apply to the word table as an overlay of changed words; edit-bench open 0.67 s -> 0.048 s, compact of 402
+  edits 1.7 s -> 0.57 s.
+- `store compact` upgrades a v1 store to the v2 router even without edits (`compacted` false now means a v2 router
+  and no edits).
+- `router.rs`: per-level models (`Level`) computed from word postings; `Index::from_table`; `to_counts` removed
+  (replaced by `merged_table`).
+
+### Fixed
+- A whole partition file swapped for another valid partition was served; it is now refused by its expected root.
+- A stray partition file in `parts/` was picked up at open; it now makes open fail.
+
 ## 2026-12-12 (NXDB-34: head-to-head with catdb, fixes from it)
 
 ### Added

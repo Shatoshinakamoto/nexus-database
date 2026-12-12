@@ -42,7 +42,8 @@ Code: `crates/nxdb/src/router.rs`.
 | `RouterCfg` | `All`, `FlatTopK`, `GateTopK` (DBA-1), `Beam`, `SketchAll`, `BeamSketch`, `Hybrid` |
 | `read_cost(class, bytes)` | one positioning + sequential transfer from `DeviceClass::typical()` |
 | `bench(dir, bits)` / `bench_index` | runs every router on prepared queries; `nxdb route-bench` prints the report |
-| `scan_corpus`, `TopicCounts::{encode, decode}`, `Bloom::{to_bytes, from_bytes}`, `Index::from_counts` | the router state as bytes, so it can live in partition files |
+| `scan_corpus`, `TopicCounts::{encode, decode}`, `Bloom::{to_bytes, from_bytes}`, `Index::from_counts` | the router state as bytes, so it can live in partition files (v1 layout, still read) |
+| `words.rs` `WordTable`, `Index::from_table`, `Level` | NXDB-36 router v2: topic counts stored per word (sorted blocks + block index), loaded as bytes and checked in one pass; each tree level is a naive Bayes model computed from the word postings with the same integers and order as v1, so scores are bit-identical |
 | `store.rs`: `build`, `Store::open`, `Store::query`, `batch` | the routed store on partition files (NXDB-5b) |
 
 ## 3. How it is secure
@@ -61,6 +62,8 @@ makes many partitions pass the sketch.
 | `route-bench` is read-only; `--sketch-bits` allow-listed to 1..32 | `bin/nxdb.rs` | NIST AC-6 |
 | Store: router state read only through the partition reader (Merkle root, per-chunk SHA-256); sketch and topic decoders check every length before allocating; segment reads capped (topics 1 GiB, sketch 256 MiB, documents 1 GiB); at most 1,000,000 partitions | `store.rs`, `router.rs` | NIST SI-7, CWE-345, CWE-20, CWE-400 |
 | Store: partition files found only by the name pattern `p` + 6 digits + `.nxdbp` inside `parts/`, never by names from file contents | `store.rs` | CWE-22 |
+| Store (NXDB-36): the v2 router lists every partition's expected Merkle root; each partition read checks it, so a whole file swapped for another valid partition is refused and reported in `partitions_unreadable`; a partition file the router and edits do not list makes open fail | `store.rs` | NIST SI-7, CWE-345 |
+| Store (NXDB-36): the word table is validated block by block before use (bounds, sort order, UTF-8, topic numbers in range, counts >= 1, size caps); topic totals saturate; an unknown `router_format` is refused | `words.rs`, `store.rs`, `router.rs` | CWE-20, CWE-125, CWE-190, CWE-400 |
 | Store: `build` creates a new folder (fails if it exists); every file via temp + no-clobber publish | `store.rs` | CWE-367 |
 | Store: sketch RAM cap; over it the router falls back to topics (fail-safe, reported) | `store.rs` | CWE-400 |
 | CLI numbers bounded (`--k` 1..1000, `--max-sketch` 1..100,000, `--limit` 1..10,000, `--sketch-ram-mb` 0..1,048,576); query text <= 64 KiB | `bin/nxdb.rs` | CWE-20, CWE-400 |
@@ -95,8 +98,13 @@ nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl       
 nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia                    # parity with the corpus router
 ```
 
-`Store::open` reads the topic counts and every partition's sketch through the partition reader (chunk-verified),
-so a changed sketch is refused, not trusted. If all sketches together exceed `--sketch-ram-mb` (default 1,024), they
+`Store::open` reads the router through the partition reader (chunk-verified). Since NXDB-36 the router holds the
+word table and the list of partitions with their roots and sizes, so open reads one file (0.056 s in process on
+the 241k-document bench store, was 0.51 s; a one-shot `compose` takes 46 ms against catdb's 104 ms,
+[research](../research/nxdb36-fast-open.md)); partition files are opened when a question reads them, and their
+root must match. Stores built before NXDB-36 still open (converted at open, about 0.68 s); `nxdb store compact`
+upgrades them once. Sketches are read through the partition reader too, so a changed sketch is refused, not
+trusted. If all sketches together exceed `--sketch-ram-mb` (default 1,024), they
 are dropped; with a sliced sketch file (`nxdb store slice`, NXDB-5c, [feature](sliced-sketch.md)) the sketch path
 keeps working from disk (4.9 ms p50 per lookup, identical candidates), and without one the router uses topics only:
 nothing is missed, but reads grow (about 140x slower in the measurement). When a sliced file exists it is also
@@ -149,3 +157,8 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 * Store tests in `store.rs`: build / open / query, routing parity with the corpus index, RAM cap fallback, a changed
   sketch byte refused at open, name pattern, sketch and topic encodings round trip and refuse garbage (crate 48/48).
 * Store at scale: 40/40 router rows identical from files; live batch results in the research page.
+* NXDB-36 (router v2): `router::tests::scores_match_the_v1_model` (bit-identical scores to the v1 model, also after
+  a round trip and teach + forget), `words::tests` (hostile tables refused, multi-thread checks),
+  `store::tests::{router_list_roots_swaps_strays_and_missing_files, v1_router_opens_the_same_and_compact_upgrades_it}`;
+  at scale 0 differences in `route-bench` and `route-calib` and 4,000/4,000 identical composed contexts
+  ([research](../research/nxdb36-fast-open.md)).

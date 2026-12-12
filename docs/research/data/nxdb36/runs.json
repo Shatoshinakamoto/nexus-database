@@ -1,0 +1,273 @@
+{
+ "date": "2026-12-12",
+ "machine": "cloud container, 4 cores (SHA-NI), ext4 virtual disk; store files in the OS page cache",
+ "store": "DBpedia bench corpus, 240,942 documents, 219 topics, 1,313 partitions, 4-bit sketches, sliced sketch",
+ "router_bytes": {
+  "v1_router_topics": 21903110,
+  "v2_router_words": 9724872
+ },
+ "store_bytes_total": {
+  "before_v1_fresh_build": 249770178,
+  "v2_fresh_build": 237591940,
+  "v2_by_compact_upgrade": 237592294,
+  "note": "all three include ids.nxdbp and sketch-sliced.nxdbp; compact adds a 354-byte edits-log.jsonl"
+ },
+ "fresh_build_v2": {
+  "build": {
+   "partitions": 1313,
+   "topics": 219,
+   "documents": 240942,
+   "sketch_bits": 4,
+   "bytes_written": 218086788,
+   "seconds": 16.737253603
+  },
+  "build_proc": {
+   "wall_s": 16.9,
+   "peak_rss_mib": 1671.7,
+   "exit": 0
+  },
+  "slice_proc": {
+   "wall_s": 0.33,
+   "peak_rss_mib": 21.2,
+   "exit": 0
+  },
+  "router_identical_to_compact_upgrade": true,
+  "note": "router.nxdbp from a fresh build is byte-identical to the one compact writes when it upgrades the v1 store"
+ },
+ "build_before_nxdb34": {
+  "build": {
+   "partitions": 1313,
+   "topics": 219,
+   "documents": 240942,
+   "sketch_bits": 4,
+   "bytes_written": 230265026,
+   "seconds": 19.795718063
+  },
+  "build_proc": {
+   "wall_s": 19.99,
+   "peak_rss_mib": 1671.4,
+   "exit": 0
+  }
+ },
+ "open_in_process_route_bench_build_s": {
+  "before_v1_code_v1_store": 0.513225272,
+  "v2_code_v2_store": 0.055808052,
+  "v2_code_v1_store": 0.683211304
+ },
+ "open_profile_ms_v2_one_question": {
+  "router_words_and_leaves": 16,
+  "parts_list": 1.5,
+  "sliced_rows_into_ram_auto": 25,
+  "sliced_from_disk_one_shot": 0.5,
+  "question_known_to_topical": "8-10",
+  "note": "before: from_counts (leaf-major counts -> per-level models) alone took about 400 ms"
+ },
+ "parity": {
+  "route_bench_differences_v1_vs_v2": 0,
+  "route_calib_differences_v1_vs_v2": 0,
+  "route_bench_differences_v1_vs_v2_code_on_v1_store": 0,
+  "compose_known_identical_lines": "2000/2000",
+  "compose_topical_identical_lines": "2000/2000",
+  "fields_compared": [
+   "id",
+   "bytes_read",
+   "partitions_read",
+   "partitions_unreadable",
+   "path",
+   "render",
+   "sources",
+   "tokens"
+  ],
+  "compose_p50_ms": {
+   "known": [
+    3.38,
+    3.06
+   ],
+   "topical": [
+    38.98,
+    35.17
+   ]
+  },
+  "known_hit": {
+   "before": "1982/2000",
+   "v2": "1982/2000",
+   "after_402_edits_and_compact": "1982/2000"
+  }
+ },
+ "one_shot_wall": {
+  "nxdb_one_shot": {
+   "known": {
+    "median_s": 0.0317,
+    "min_s": 0.0269,
+    "max_s": 0.0477,
+    "runs": 35
+   },
+   "topical": {
+    "median_s": 0.0667,
+    "min_s": 0.0462,
+    "max_s": 0.1055,
+    "runs": 35
+   },
+   "all": {
+    "median_s": 0.0463,
+    "runs": 70
+   }
+  },
+  "nxdb_auto_ram": {
+   "known": {
+    "median_s": 0.0547,
+    "min_s": 0.0491,
+    "max_s": 0.0646,
+    "runs": 35
+   },
+   "topical": {
+    "median_s": 0.088,
+    "min_s": 0.0647,
+    "max_s": 0.1186,
+    "runs": 35
+   },
+   "all": {
+    "median_s": 0.0646,
+    "runs": 70
+   }
+  },
+  "catdb_context_k4": {
+   "known": {
+    "median_s": 0.0874,
+    "min_s": 0.0492,
+    "max_s": 0.1793,
+    "runs": 35
+   },
+   "topical": {
+    "median_s": 0.2021,
+    "min_s": 0.0957,
+    "max_s": 2.0387,
+    "runs": 35
+   },
+   "all": {
+    "median_s": 0.104,
+    "runs": 70
+   }
+  },
+  "nxdb_before": {
+   "known": {
+    "median_s": 0.5642,
+    "min_s": 0.5329,
+    "max_s": 0.6964,
+    "runs": 35
+   },
+   "topical": {
+    "median_s": 0.6045,
+    "min_s": 0.5654,
+    "max_s": 0.886,
+    "runs": 35
+   },
+   "all": {
+    "median_s": 0.5867,
+    "runs": 70
+   }
+  }
+ },
+ "one_shot_peak_rss": {
+  "nxdb_one_shot": {
+   "peak_rss_mib_max": 26.7,
+   "peak_rss_mib_min": 16.3,
+   "runs": 10
+  },
+  "nxdb_auto_ram": {
+   "peak_rss_mib_max": 45.6,
+   "peak_rss_mib_min": 44.6,
+   "runs": 10
+  },
+  "nxdb_before": {
+   "peak_rss_mib_max": 191.6,
+   "peak_rss_mib_min": 191.2,
+   "runs": 10
+  },
+  "catdb_context_k4": {
+   "peak_rss_mib_max": 10.2,
+   "peak_rss_mib_min": 8.9,
+   "runs": 10
+  }
+ },
+ "edit_bench_n200": {
+  "after": {
+   "result": {
+    "edited": 200,
+    "forget_ms_p50": 7.442494,
+    "forget_ms_p95": 10.727342,
+    "forget_ms_max": 13.461562,
+    "teach_ms_p50": 5.05864,
+    "teach_ms_p95": 8.391176,
+    "teach_ms_max": 37.563119,
+    "probe_same_documents": true,
+    "teach_forget_exact": true,
+    "generation": 402,
+    "edits_file_bytes": 98004,
+    "open_seconds": 0.047874505,
+    "sliced": "ram"
+   },
+   "proc": {
+    "wall_s": 2.92,
+    "peak_rss_mib": 47.7,
+    "exit": 0
+   }
+  },
+  "before": {
+   "result": {
+    "edited": 200,
+    "forget_ms_p50": 7.8567849999999995,
+    "forget_ms_p95": 11.107066,
+    "forget_ms_max": 19.999284,
+    "teach_ms_p50": 5.36907,
+    "teach_ms_p95": 7.974831999999999,
+    "teach_ms_max": 12.583797,
+    "probe_same_documents": true,
+    "teach_forget_exact": true,
+    "generation": 402,
+    "edits_file_bytes": 98004,
+    "open_seconds": 0.669007916,
+    "sliced": "ram"
+   },
+   "proc": {
+    "wall_s": 4.05,
+    "peak_rss_mib": 230.0,
+    "exit": 0
+   }
+  }
+ },
+ "compact_after_402_edits": {
+  "after": {
+   "result": {
+    "compacted": true,
+    "generation": 402,
+    "topics": 219,
+    "documents": 240942,
+    "router_root": "08618fcda57cd1dd83f56c25cde6ba8786374bb8cb6872f0284a293f8e3619fe",
+    "resliced": true,
+    "seconds": 0.565686939
+   },
+   "proc": {
+    "wall_s": 0.57,
+    "peak_rss_mib": 99.3,
+    "exit": 0
+   }
+  },
+  "before": {
+   "result": {
+    "compacted": true,
+    "generation": 402,
+    "topics": 219,
+    "documents": 240942,
+    "router_root": "b281e4c7b7387d2ded0ef552d4778d617a68295477e29a7da3491bc5328c4503",
+    "resliced": true,
+    "seconds": 1.697103531
+   },
+   "proc": {
+    "wall_s": 1.79,
+    "peak_rss_mib": 235.5,
+    "exit": 0
+   }
+  }
+ }
+}

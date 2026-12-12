@@ -49,12 +49,12 @@ use super::{
     is_part_file, list_parts, part_file, read_segment, write_part, DocLine, Store, MAX_DOCS_BYTES, STORE_FORMAT,
 };
 use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
-use crate::router::{self, bigram_bytes, tokens, valid_name, PartitionInfo, TopicCounts};
+use crate::router::{self, bigram_bytes, tokens, valid_name, Index, PartitionInfo};
 use crate::sliced::{self, SlicedUse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -494,10 +494,9 @@ impl Edits {
         Ok(Some(e))
     }
 
-    /// Applies the net edits to topic counts read from router.nxdbp (open path). New topics (also those of
+    /// Applies the net edits to the topic models read from router.nxdbp (open path). New topics (also those of
     /// partitions teach created) are appended in name order; a count that would go below zero refuses the store.
-    pub(crate) fn apply_to(&self, c: &mut TopicCounts) -> Result<(), String> {
-        let mut leaf_ix: HashMap<String, usize> = c.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
+    pub(crate) fn apply_to(&self, ix: &mut Index) -> Result<(), String> {
         let names: BTreeSet<&String> = self
             .leaf_docs
             .keys()
@@ -505,36 +504,20 @@ impl Edits {
             .chain(self.parts.values().map(|p| &p.leaf))
             .collect();
         for n in names {
-            if !leaf_ix.contains_key(n) {
-                leaf_ix.insert(n.clone(), c.leaves.len());
-                c.leaves.push(n.clone());
-                c.leaf_docs.push(0);
-                c.leaf_counts.push(Vec::new());
-            }
+            ix.add_leaf(n)?;
         }
         let bad = || format!("{EDITS_FILE} removes more than the router holds; the store is inconsistent");
         for (l, d) in &self.leaf_docs {
-            let i = leaf_ix[l];
-            c.leaf_docs[i] = u64::try_from(c.leaf_docs[i] as i128 + *d as i128).map_err(|_| bad())?;
+            let i = ix.leaf_index(l).ok_or_else(bad)?;
+            ix.shift_docs(i, *d).map_err(|_| bad())?;
         }
-        let mut vocab: HashMap<String, u32> = c.vocab.iter().enumerate().map(|(i, w)| (w.clone(), i as u32)).collect();
         for (l, ws) in &self.words {
-            let i = leaf_ix[l];
-            let mut m: BTreeMap<u32, u32> = c.leaf_counts[i].iter().copied().collect();
+            let i = ix.leaf_index(l).ok_or_else(bad)?;
             for (w, d) in ws {
-                let id = *vocab.entry(w.clone()).or_insert_with(|| {
-                    c.vocab.push(w.clone());
-                    (c.vocab.len() - 1) as u32
-                });
-                let now = u32::try_from(*m.get(&id).unwrap_or(&0) as i64 + d).map_err(|_| bad())?;
-                if now == 0 {
-                    m.remove(&id);
-                } else {
-                    m.insert(id, now);
-                }
+                ix.shift_word(i, w, *d).map_err(|_| bad())?;
             }
-            c.leaf_counts[i] = m.into_iter().collect();
         }
+        ix.refresh_models();
         Ok(())
     }
 
@@ -798,8 +781,13 @@ impl Store {
     }
 
     /// Updates the in-memory partition after its file was replaced.
-    fn after_write(&mut self, p: usize, bytes: u64, bloom: router::Bloom, sketches_ready: bool) {
+    fn after_write(&mut self, p: usize, bytes: u64, root: &str, bloom: router::Bloom, sketches_ready: bool) {
         self.index.partitions[p].bytes = bytes;
+        // NXDB-36: the root reads must now find (the edit recorded it as committed).
+        self.metas[p] = super::PartMeta {
+            root: root.to_string(),
+            sketch_bytes: bloom.encoded_len(),
+        };
         // Keep the sketch path exact: per-partition sketches in RAM get the new one; with a sliced sketch the new
         // one overrides the partition's stale rows (router.rs `sketch_pass`). Topics-only stores keep none.
         if sketches_ready {
@@ -912,10 +900,11 @@ impl Store {
                     sketch: None,
                 })?;
                 self.files.push(path);
+                self.metas.push(super::PartMeta::default());
                 p
             }
         };
-        self.after_write(p, jsonl.len() as u64, bloom, ready);
+        self.after_write(p, jsonl.len() as u64, &root, bloom, ready);
         let generation = e.generation;
         self.edits = Some(e);
         Ok(EditReport {
@@ -987,7 +976,7 @@ impl Store {
         let ready = self.index.sketches_ready();
         let l = self.index.partitions[p].leaf;
         self.index.apply_doc(l, &toks, -1)?;
-        self.after_write(p, kept.len() as u64, bloom, ready);
+        self.after_write(p, kept.len() as u64, &root, bloom, ready);
         let generation = e.generation;
         self.edits = Some(e);
         Ok(EditReport {
@@ -1028,7 +1017,11 @@ pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
     let t0 = Instant::now();
     let _lock = lock(dir)?;
     let st = Store::open_with(dir, 0, SlicedUse::Off)?;
-    let Some(e) = st.edits.clone() else {
+    // NXDB-36: a v1 router is rewritten as v2 (word-major) even when there are no edits: the upgrade path to the
+    // fast open. A v2 router without edits has nothing to fold.
+    let upgrade = st.router_format != super::ROUTER_FORMAT;
+    let e = st.edits.clone();
+    if e.is_none() && !upgrade {
         return Ok(CompactReport {
             compacted: false,
             generation: st.edits_folded,
@@ -1038,59 +1031,79 @@ pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
             resliced: false,
             seconds: t0.elapsed().as_secs_f64(),
         });
-    };
-    // Merged id index (needs the base index of the current router).
-    let base = IdIndex::load(dir, &st.router_root)?;
-    let mut ids: Vec<(u64, u32)> = base
-        .ids
-        .into_iter()
-        .filter(|(id, _)| !e.ids_removed.contains(id))
-        .collect();
-    for (id, name) in &e.ids_added {
-        let p = st
-            .file_index(name)
-            .ok_or("an edit names a partition that is not in the store")?;
-        ids.push((*id, p as u32));
     }
-    let tc = st.index.to_counts();
-    let documents: u64 = tc.leaf_docs.iter().sum();
-    let topics_bytes = tc.encode();
+    let generation = e.as_ref().map_or(st.edits_folded, |e| e.generation);
+    // Merged id index (needs the base index of the current router). A store built before NXDB-35 may have none:
+    // an upgrade without edits then leaves it absent (`index-ids` writes it later).
+    let ids_file = dir.join(IDS_FILE).exists();
+    let mut ids: Option<Vec<(u64, u32)>> = None;
+    if ids_file || e.is_some() {
+        let base = IdIndex::load(dir, &st.router_root)?;
+        let mut v: Vec<(u64, u32)> = base
+            .ids
+            .into_iter()
+            .filter(|(id, _)| e.as_ref().is_none_or(|e| !e.ids_removed.contains(id)))
+            .collect();
+        for (id, name) in e.iter().flat_map(|e| e.ids_added.iter()) {
+            let p = st
+                .file_index(name)
+                .ok_or("an edit names a partition that is not in the store")?;
+            v.push((*id, p as u32));
+        }
+        ids = Some(v);
+    }
+    let table = st.index.merged_table()?;
+    let documents = st.index.total_docs();
+    // NXDB-36: the partition list with the roots this store expects (never the roots of files as found: a file
+    // changed outside teach / forget stays unreadable after a compaction instead of being adopted).
+    let mut records = Vec::with_capacity(st.files.len());
+    for (i, f) in st.files.iter().enumerate() {
+        let file = f
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| is_part_file(n))
+            .ok_or("partition file name not allowed")?;
+        let part = &st.index.partitions[i];
+        records.push(super::PartRecord {
+            file: file.to_string(),
+            shard: part.name.clone(),
+            leaf: part.leaf as u32,
+            bytes: part.bytes,
+            sketch_bytes: st.metas[i].sketch_bytes,
+            root: st.metas[i].root.clone(),
+        });
+    }
     let rpath = dir.join("router.nxdbp");
     clear_next(&rpath)?;
-    let mut w = PartitionWriter::create(
+    let new_root = super::write_router(
         &next_of(&rpath),
-        1 << 20,
-        16 * 1024 + (topics_bytes.len() as u64 >> 20) * 80 + 4096,
-    )
-    .map_err(|e| e.to_string())?;
-    w.set_attr("store_format", STORE_FORMAT);
-    w.set_attr("sketch_bits", &st.sketch_bits.to_string());
-    w.set_attr("partitions", &st.files.len().to_string());
-    w.set_attr("edits_generation", &e.generation.to_string());
-    w.add_segment(
-        "router/topics",
-        SegmentKind::Meta,
-        BTreeMap::new(),
-        &mut &topics_bytes[..],
-        topics_bytes.len() as u64,
-    )
-    .map_err(|e| e.to_string())?;
-    let new_root = w.finish().map_err(|e| e.to_string())?.root;
-    log_append(dir, "compact", e.generation, None, None, None, &new_root, None, 0)?;
+        &st.index.leaves,
+        st.index.leaf_docs(),
+        &table,
+        st.sketch_bits,
+        &records,
+        Some(generation),
+    )?;
+    log_append(dir, "compact", generation, None, None, None, &new_root, None, 0)?;
     publish_next(&rpath)?; // commit
-    write_ids(dir, &mut ids, &new_root, st.files.len())?;
-    std::fs::remove_file(dir.join(EDITS_FILE)).map_err(|_| "cannot remove the folded edits file".to_string())?;
+    if let Some(mut v) = ids {
+        write_ids(dir, &mut v, &new_root, st.files.len())?;
+    }
+    if e.is_some() {
+        std::fs::remove_file(dir.join(EDITS_FILE)).map_err(|_| "cannot remove the folded edits file".to_string())?;
+    }
     sync_dir(dir)?;
     let sliced_path = dir.join(sliced::SLICED_FILE);
-    let resliced = reslice && sliced_path.exists();
+    // The sliced sketch is bound to partition roots, not to the router: only edits make it stale.
+    let resliced = reslice && e.is_some() && sliced_path.exists();
     if resliced {
         std::fs::remove_file(&sliced_path).map_err(|_| "cannot remove the old sliced sketch".to_string())?;
         sliced::build(dir, sliced::DEFAULT_MAX_GROUPS)?;
     }
     Ok(CompactReport {
         compacted: true,
-        generation: e.generation,
-        topics: tc.leaves.len(),
+        generation,
+        topics: st.index.leaves.len(),
         documents,
         router_root: new_root,
         resliced,
@@ -1190,7 +1203,7 @@ pub fn edit_bench(
         return Err("n must be 1..=10000".into());
     }
     let mut st = Store::open_with(dir, sketch_ram_mb, sliced_use)?;
-    let total: u64 = st.index.to_counts().leaf_docs.iter().sum();
+    let total: u64 = st.index.total_docs();
     let step = (total as usize / n).max(1);
     let f = File::open(corpus).map_err(|_| "cannot read the corpus".to_string())?;
     let r = std::io::BufReader::new(std::io::Read::take(f, 4 << 30));

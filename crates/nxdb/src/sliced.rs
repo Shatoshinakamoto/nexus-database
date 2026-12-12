@@ -80,16 +80,21 @@ pub enum SlicedUse {
     Ram,
     /// Always, rows read from disk per query (per-partition sketches are not loaded).
     Disk,
+    /// Like `Auto`, but a usable sliced file is read from disk per query instead of being loaded into RAM: for a
+    /// process that answers one question, which would never get back the time spent loading every row (NXDB-36:
+    /// default of the CLI `compose` and `store query`). Falls back exactly like `Auto`.
+    OneShot,
 }
 
 impl SlicedUse {
-    /// Parses `auto`, `off`, `ram` or `disk`.
+    /// Parses `auto`, `off`, `ram`, `disk` or `one-shot`.
     pub fn parse(s: &str) -> Option<SlicedUse> {
         match s {
             "auto" => Some(SlicedUse::Auto),
             "off" => Some(SlicedUse::Off),
             "ram" => Some(SlicedUse::Ram),
             "disk" => Some(SlicedUse::Disk),
+            "one-shot" => Some(SlicedUse::OneShot),
             _ => None,
         }
     }

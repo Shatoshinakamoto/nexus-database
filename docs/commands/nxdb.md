@@ -78,7 +78,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--sketch-stop N` | int | 16 (1 before NXDB-34) | 1..64 | The sketch scan stops once N documents hold the exact phrase (higher finds the target when the phrase repeats: 99.1 % at 16 vs 94.8 % at 1 on 2,000 known items; p95 6.8 -> 14.7 ms) |
 | | `--render` | switch | off | | Print a prompt-ready block (data header, `[n] source`, neutralised text) instead of JSON |
 | | `--sketch-ram-mb N` | int | 1024 | | Sketch RAM cap when opening the store |
-| | `--sliced MODE` | word | auto | auto, off, ram, disk | Sliced sketch use, as for `store query` |
+| | `--sliced MODE` | word | one-shot (`compose`), auto (`compose-batch`) | auto, one-shot, off, ram, disk | Sliced sketch use, as for `store query`. A single question defaults to `one-shot` (NXDB-36: rows read from disk, 46 ms per one-shot command on the bench store vs 65 ms with `auto`); a batch keeps `auto` so the rows load once |
 | `compose-batch <store-dir> <questions.jsonl>` | folder, file | paths | required | one `{"id", "question"}` per line (unknown keys refused; id 1..128 of `[A-Za-z0-9._:-]`); 64 MiB / 100,000 lines / 64 KiB per line | Same flags as `compose` (no `--render`); prints one JSON line per question: `{id, render, path, tokens, partitions_read, partitions_unreadable, bytes_read, sources, compose_ms}` or `{id, error}`. Used by the NXDB-8 evaluation |
 | `compose-bench` | `--store DIR`, `--dir DIR` | paths | required | store + folder from [prepare-dbpedia](prepare-dbpedia.md) | Read-only: nine composer configurations on topical and known-item questions; hit rate, leaf precision, chunks, tokens, partitions, KB read, mean / p95 ms ([results](../research/nxdb6-composer.md)) |
 | | `--queries N` | int | 200 | 1..100000 | First N questions of each set |
@@ -108,7 +108,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--limit N` | int | 10 | 1..10,000 | Most matches printed |
 | | `--read-topics` | switch | off | | Also read and match on the topic path |
 | | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap; over it, the per-partition sketches are dropped and the sliced sketch (if built) or topics are used |
-| | `--sliced MODE` | word | auto | auto, off, ram, disk | NXDB-5c ([feature](../features/sliced-sketch.md)). `auto`: use `sketch-sliced.nxdbp` when present and current (in RAM if it fits the cap, else from disk when the per-partition sketches do not fit either); `off`: never (topics over the cap, as before); `ram` / `disk`: always, rows in RAM / read per query, and fail if the file is missing, stale or invalid |
+| | `--sliced MODE` | word | one-shot (`store query`), auto (all other commands) | auto, one-shot, off, ram, disk | NXDB-5c ([feature](../features/sliced-sketch.md)). `auto`: use `sketch-sliced.nxdbp` when present and current (in RAM if it fits the cap, else from disk when the per-partition sketches do not fit either); `one-shot` (NXDB-36): decide like `auto` but read the rows from disk even when they fit, for commands that answer one question; `off`: never (topics over the cap, as before); `ram` / `disk`: always, rows in RAM / read per query, and fail if the file is missing, stale or invalid |
 | | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache in MiB (NXDB-18, [feature](../features/partition-cache.md)); keeps verified, parsed partitions so later reads skip the file. A single `store query` gains nothing from it; it is there so the same flag works everywhere |
 | `store batch <dir> <queries.jsonl>` | folder, file | paths | required | `{id, query, target_doc}` lines, <= 64 MiB / 100,000 lines | Runs known-item queries through `store query`; prints found rate, path counts, `unreadable_reads` (partition reads that failed verification), misses (at the 64-match limit / topic path unread, first 20 ids), mean partitions and bytes read, mean route / read ms, p50 / p95 ms, open seconds |
 | | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
@@ -133,7 +133,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` (how the store is opened) |
 | | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned charge 2 MiB + twice the edits file, settled to the rewritten partition + edits file |
 | `store forget <dir> <id>` | folder, u64 | path, int | required | an existing document id | NXDB-35: removes the document from its partition file (replaced at once) and its words from the topic counts; prints the same report as `teach` (`op` = `forget`). Same `--sketch-ram-mb`, `--sliced`, `--wear-ledger` flags |
-| `store compact <dir>` | folder | path | required | | NXDB-35: folds the edits into `router.nxdbp` (attribute `edits_generation`) and `ids.nxdbp`, removes `edits.nxdbp`, rebuilds the sliced sketch if the store had one; prints `{compacted, generation, topics, documents, router_root, resliced, seconds}` (`compacted` false = nothing to fold) |
+| `store compact <dir>` | folder | path | required | | NXDB-35: folds the edits into `router.nxdbp` (attribute `edits_generation`) and `ids.nxdbp`, removes `edits.nxdbp`, rebuilds the sliced sketch if the store had one and edits were folded. NXDB-36: always writes the v2 router (word-major, partition list with roots), so it also upgrades a store built before NXDB-36 when there are no edits; prints `{compacted, generation, topics, documents, router_root, resliced, seconds}` (`compacted` false = nothing to do: a v2 router and no edits) |
 | | `--no-slice` | switch | off | | Do not rebuild the sliced sketch (delete it, or run `store slice` later) |
 | | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned 1.5 x (router + id index + sliced file), settled to their new sizes |
 | `store index-ids <dir>` | folder | path | required | no edits in force | NXDB-35: writes `ids.nxdbp` for a store built before NXDB-35 (reads every partition, verified); prints `{documents, partitions, bytes, seconds}` |
@@ -149,7 +149,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--trust-file F` | path | none | [trust file](../files/nxdb-partition-signature.md) | More trusted keys; with no keys at all, signature checks are refused |
 | | `--guards F` | path | none | [guards file](../files/guards-json.md) | Extra guards listed by `nxdb_guards_list`; cannot unlock `child-safety` |
 | | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap per store, as for `store query` |
-| | `--sliced MODE` | word | auto | auto, off, ram, disk | Sliced sketch use per store, as for `store query`; `nxdb_store_list` reports it as `sliced_sketch` |
+| | `--sliced MODE` | word | auto | auto, one-shot, off, ram, disk | Sliced sketch use per store, as for `store query`; `nxdb_store_list` reports it as `sliced_sketch` |
 | | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache per store for the whole session (NXDB-18): repeated `nxdb_store_query` calls reuse verified, parsed partitions. RAM use is up to N MiB per `--store` |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
@@ -239,4 +239,7 @@ nxdb store log ~/stores/dbpedia --last 5
 nxdb store compact ~/stores/dbpedia
 cp -r ~/stores/dbpedia /tmp/copy && nxdb store edit-bench /tmp/copy ~/rb-data/s200/corpus.jsonl --n 200
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sketch-ram-mb 0
+# NXDB-36: upgrade a store built before NXDB-36 to the v2 router once (opens in ms afterwards)
+nxdb store compact ~/stores/old-store
+nxdb compose ~/stores/dbpedia "rivers of colorado" --sliced auto   # load sliced rows into RAM instead of one-shot
 ```

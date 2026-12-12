@@ -1,4 +1,4 @@
-# Routed store folder layout (`nxdb-store-v1`, NXDB-5b)
+# Routed store folder layout (`nxdb-store-v1`, NXDB-5b; router v2 since NXDB-36)
 
 **What:** a folder holding documents and the router state as NXDB partition files. **Written by:** `nxdb store
 build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store batch`, `nxdb route-bench --store`
@@ -8,15 +8,25 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 
 | Path | What |
 |---|---|
-| `router.nxdbp` | partition with one segment `router/topics` (kind `meta`); attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions`, and after a compaction `edits_generation` (the last edit folded in) |
+| `router.nxdbp` | the router. **v2** (NXDB-36, written by `store build` and `store compact`): segments `router/leaves`, `router/word-index`, `router/words`, `router/parts` (all kind `meta`, below) and attribute `router_format=nxdb-router-v2`. **v1** (stores built before NXDB-36, still opened): one segment `router/topics`. Both: attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions`, and after a compaction `edits_generation` (the last edit folded in) |
 | `parts/p000000.nxdbp` ... | one partition per shard (numbered in shard-name order); attributes `shard` (e.g. `Place/Stream/River/s000`, or `<topic>/nNNNNNN` for a partition `store teach` created) and `leaf` (its topic) |
 | `sketch-sliced.nxdbp` (optional) | the sliced sketch written by `nxdb store slice` (NXDB-5c): every partition's sketch as rows, bound to this store state ([format](nxdb-sliced-sketch.md)) |
 | `ids.nxdbp` | document id index (id -> partition), bound to the router root; written by `store build` (since NXDB-35), `store index-ids`, `store compact` ([format](nxdb-store-edits.md)) |
 | `edits.nxdbp` (while edits are in force) | net teach / forget changes since the router was written; the commit point of each edit ([format](nxdb-store-edits.md)) |
 | `edit.lock` | advisory lock file, one editor at a time ([format](nxdb-store-edits.md)) |
 
-Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are opened; anything else is ignored. Every file is
-an ordinary partition ([nxdb-partition-format.md](nxdb-partition-format.md)): chunk SHA-256s and a Merkle root, so
+Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2
+router:
+
+* open reads only `router.nxdbp` (and `edits.nxdbp` when edits are in force): a partition file is opened when a
+  question reads it, and its Merkle root must equal the root the router (or the committed edits) lists for it, or it
+  is refused and named in `partitions_unreadable`. A whole file swapped for another valid partition is caught this
+  way.
+* a `pNNNNNN.nxdbp` file that neither the router nor the edits file lists makes open fail (`not listed by the
+  router`): a planted partition is never picked up.
+* a listed file that is missing keeps its place and is reported unreadable when a question needs it.
+
+Every file is an ordinary partition ([nxdb-partition-format.md](nxdb-partition-format.md)): chunk SHA-256s and a Merkle root, so
 `nxdb verify`, `nxdb ls` and `nxdb sign` work on each of them.
 
 ## Segments inside a shard partition
@@ -33,7 +43,38 @@ Little-endian: magic `NXDBWPB1` (8 bytes), bit count `m` (u64, a power of two, 6
 Hashes: FNV-1a 64 with seeds 1 and 2, double hashing `h1 + i * h2 mod m` for i in 0..k. Readers refuse a wrong
 magic, out-of-range `m` or `k`, or a length that is not exactly `20 + m / 8` bytes.
 
-## `router/topics` bytes
+## `router/leaves` (v2)
+
+JSON (at most 256 MiB, unknown fields refused): `{"format": "nxdb-router-v2", "leaves": ["<topic>", ...],
+"docs": [<documents per topic>, ...]}`. Names are allow-listed and unique; the two lists have the same length (at
+most 1 Mi topics). Topic numbers in the other segments are positions in this list.
+
+## `router/word-index` and `router/words` (v2, `crates/nxdb/src/words.rs`)
+
+The topic counts, stored per word instead of per topic, so open reads them as they are:
+
+* `router/words`: entries sorted by word bytes, no duplicates. Each entry: varint word length, the word (UTF-8, at
+  most 64 KiB), varint n (number of topics holding the word, 1..1 Mi), then n pairs of varint topic delta (the first
+  is the topic number itself, later ones the gap to the previous, so topics are strictly increasing) and varint count
+  (at least 1). Varints are LEB128, at most 10 bytes, no overflow.
+* `router/word-index`: magic `NXDBWRD2`, u32 block count, u64 length of `router/words`, then for every block of 64
+  entries (the last may be shorter) its u64 byte offset in `router/words` and its first word (u16 length + bytes).
+  Offsets start at 0 and strictly increase.
+
+At open every block is checked (on up to 4 threads): bounds, UTF-8, sort order across blocks, the first word equal
+to the index entry, exactly 64 entries except in the last block, topic numbers below the topic count, counts at
+least 1, at most 16 Mi words. Any failure refuses the store (`router word table is not valid: ...`). Per-topic word
+totals are summed with saturation.
+
+## `router/parts` (v2)
+
+JSON (at most 512 MiB, unknown fields refused): `{"format": "nxdb-router-parts-v1", "parts": [{"file":
+"p000000.nxdbp", "shard": "Place/Stream/River/s000", "leaf": <topic number>, "bytes": <docs segment bytes>,
+"sketch_bytes": <sketch segment bytes>, "root": "<64 hex Merkle root>"}, ...]}`. File names follow the allow-listed
+pattern and strictly increase; `leaf` is in range; the shard name starts with its topic's name; the root is 64
+hex characters; the number of entries equals the `partitions` attribute.
+
+## `router/topics` bytes (v1)
 
 Little-endian: magic `NXDBTOP1`; word count (u32, at most 16 Mi); leaf count (u32, at most 1 Mi); each word as u16
 length + UTF-8 bytes (at most 64 KiB); then per leaf: name (u16 length + bytes, allow-listed characters), document
@@ -42,12 +83,17 @@ count (u64), pair count (u32), pairs of (word id u32, count u32) with strictly i
 ## Edits (NXDB-35)
 
 `store teach` and `store forget` replace one partition file copy-on-write and record the net change in
-`edits.nxdbp`; `open` applies it to the topic counts and checks every edited partition's root
-([features/store-edits.md](../features/store-edits.md)). `store compact` folds the edits into `router.nxdbp`.
+`edits.nxdbp`; `open` applies it to the word table (as an overlay of changed words) and checks every edited
+partition's root ([features/store-edits.md](../features/store-edits.md)). `store compact` folds the edits into a new
+v2 `router.nxdbp`; on a v1 store it also upgrades the router when there are no edits.
 
 ## Changing the format
 
-A new layout gets a new `store_format` value and a new magic; readers refuse values they do not know. Do not edit
+A new layout gets a new `store_format` value and a new magic; readers refuse values they do not know. The v2 router
+is marked by `router_format`; a reader that sees a value it does not know refuses the store. Binaries older than
+NXDB-36 cannot open a v2 store: they stop with `missing segment router/topics` (nothing is misread). New binaries
+open v1 stores by converting the counts at open (slower: 0.68 s on the bench store); `nxdb store compact` writes the
+v2 router once. Do not edit
 files by hand: any byte change breaks the chunk hash and the store refuses to open.
 
 ## Risks of misuse

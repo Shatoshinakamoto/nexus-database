@@ -15,7 +15,8 @@ naive Bayes topic model plus word-pair sketches.
 * **Exact:** topic counts are integers, so teaching a document and forgetting it leaves every routing score
   bit-identical, and the partition it touched is rewritten to the same bytes and Merkle root.
 * **compact** folds the edits into `router.nxdbp` and the id index, so a store with many edits opens as fast as a
-  freshly built one.
+  freshly built one. Since NXDB-36 it also upgrades a store built before NXDB-36 to the v2 router (word-major,
+  with the partition list and roots) even when there are no edits; on a v2 store without edits it does nothing.
 * **Audited:** every teach, forget and compaction is appended to a hash-chained log (`edits-log.jsonl`) with a UTC
   time, the document id, topic, partition, new root and the text's SHA-256 (never the text); `nxdb store log`
   verifies the chain (NXDB-35b).
@@ -53,17 +54,21 @@ flowchart TB
 * **The id index** (`ids.nxdbp`) maps every document id of the router's state to its partition: forget finds a
   document by reading one partition, not the store. It is bound to the router root; stores built before NXDB-35
   get one with `nxdb store index-ids`.
-* **Routing stays exact during edits:** the open index updates the flat and tree topic models with integer
-  counts (`router.rs` `apply_doc`); a word whose count reaches zero stops counting toward the vocabulary size used
+* **Routing stays exact during edits:** the open index applies the edits to the word table as an overlay of the
+  changed words and refreshes the flat and tree topic models with integer counts (`router.rs` `apply_doc`,
+  `shift_word`, `refresh_models`; NXDB-36); a word whose count reaches zero stops counting toward the vocabulary size used
   for smoothing (`live_words`), so the scores equal those of a store built from the edited corpus. Each edited
   partition gets a new sketch; with a sliced sketch file (NXDB-5c) the edited partitions' own sketches override
   their stale rows, and new partitions are tested with their own sketch.
-* **Compaction** writes a new router with the folded counts and attribute `edits_generation`, then the id index,
-  removes the edits file and rebuilds the sliced sketch if there was one (`--no-slice` skips that). A store with
+* **Compaction** writes a new v2 router with the folded word table, the partition list with every partition's
+  expected root (the roots the store expects, never those of files as found), and attribute `edits_generation`,
+  then the id index, removes the edits file and rebuilds the sliced sketch if there was one and edits were folded
+  (`--no-slice` skips that). A store with
   edits in force refuses `store slice` and `store index-ids` until it is compacted.
 
 Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `compact`, `index_ids`,
-`edit_bench`, `Edits`, `IdIndex`), `router.rs` (`apply_doc`, `add_leaf`, `push_partition`, `to_counts`),
+`edit_bench`, `Edits`, `IdIndex`), `router.rs` (`apply_doc`, `shift_word`, `add_leaf`, `push_partition`,
+`merged_table`),
 `store.rs` (`open_with` applies edits and rolls forward), `cache.rs` (`invalidate`).
 
 ## 3. How it is secure
@@ -122,7 +127,9 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 
 * Each edit rewrites one partition (on the DBpedia bench about 140 KiB) and the whole edits file, so the edits
   file and the edit time grow with the number of edits since the last compaction; run `store compact` from time
-  to time. Measured numbers: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).
+  to time. Measured numbers: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
+  (NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
+  1.7 s ([research/nxdb36-fast-open.md](../research/nxdb36-fast-open.md)).
 * Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
   handle refuses to edit.
 * While edits are in force the sliced sketch is not rebuilt; edited and new partitions are tested with their own

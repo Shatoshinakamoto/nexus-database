@@ -42,7 +42,9 @@ partition is a member of exactly one group.
 ## Checks on open (all before rows are read or trusted)
 
 * format, scheme, `parts` equal to the store's partition count, and `parts_digest` equal to the digest of the
-  store's current partition files and roots; otherwise the file is **stale** and not used;
+  store's current partition files and roots; otherwise the file is **stale** and not used. With a v2 router
+  (NXDB-36) the roots are the ones the router lists, so this check opens no partition file; each partition read
+  still checks its file's root against the same list;
 * group count 1..64; per group: `m`, `k`, `members`, `words` in range and consistent, rows segment length exactly
   `m x words x 8` (checked multiplication), total of all groups at most 4 GiB;
 * member lists ascending, in range, covering every partition exactly once;

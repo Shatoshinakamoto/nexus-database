@@ -1,0 +1,659 @@
+{
+  "partitions": 1313,
+  "topics": 219,
+  "level1": 9,
+  "store_mb": 157.793626,
+  "sketch_ram_mb": 19.398656,
+  "build_s": 0.513225272,
+  "sketch_bits": 4,
+  "known_gate": 0.9838898593974644,
+  "topical_gate": 0.9999989876573653,
+  "known": [
+    {
+      "cfg": {
+        "router": "all"
+      },
+      "queries": 2000,
+      "recall": 1.0,
+      "mean_partitions": 1313.0,
+      "mean_mb": 157.79362599999885,
+      "read_s_nvme": 0.1365987252000003,
+      "read_s_hdd": 11.555957506666468,
+      "read_s_mixed": 8.146958723133165,
+      "hit_s_mixed_by_p": 4.1564274869282976,
+      "hit_s_mixed_by_p_per_cost": 3.0650605343448705,
+      "router_us": 0.5674779999999994
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 1
+      },
+      "queries": 2000,
+      "recall": 0.645,
+      "mean_partitions": 9.316,
+      "mean_mb": 1.2784549185000036,
+      "read_s_nvme": 0.0010009709837000013,
+      "read_s_hdd": 0.0830510327900002,
+      "read_s_mixed": 0.05901670553946708,
+      "hit_s_mixed_by_p": 0.03053636797906972,
+      "hit_s_mixed_by_p_per_cost": 0.025330125378397957,
+      "router_us": 229.14601849999983
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 2
+      },
+      "queries": 2000,
+      "recall": 0.7505,
+      "mean_partitions": 18.8595,
+      "mean_mb": 2.6496948270000047,
+      "read_s_nvme": 0.0020386989653999933,
+      "read_s_hdd": 0.16854063218000023,
+      "read_s_mixed": 0.11994883682066672,
+      "hit_s_mixed_by_p": 0.03896416153515438,
+      "hit_s_mixed_by_p_per_cost": 0.030965031636775407,
+      "router_us": 224.26361000000023
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 3
+      },
+      "queries": 2000,
+      "recall": 0.785,
+      "mean_partitions": 28.434,
+      "mean_mb": 4.026606277499981,
+      "read_s_nvme": 0.0030800412555000082,
+      "read_s_hdd": 0.25431604185000034,
+      "read_s_mixed": 0.18080851747550009,
+      "hit_s_mixed_by_p": 0.04420151379728242,
+      "hit_s_mixed_by_p_per_cost": 0.03540973179702753,
+      "router_us": 217.82972750000016
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 5
+      },
+      "queries": 2000,
+      "recall": 0.8425,
+      "mean_partitions": 47.515,
+      "mean_mb": 6.768118998499986,
+      "read_s_nvme": 0.005154823799699994,
+      "read_s_hdd": 0.4252407933233321,
+      "read_s_mixed": 0.3024770161800662,
+      "hit_s_mixed_by_p": 0.05787792230666661,
+      "hit_s_mixed_by_p_per_cost": 0.045812122718259116,
+      "router_us": 217.9104065000003
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 10
+      },
+      "queries": 2000,
+      "recall": 0.8805,
+      "mean_partitions": 94.763,
+      "mean_mb": 13.490687670000028,
+      "read_s_nvme": 0.010279177534000001,
+      "read_s_hdd": 0.8480419178000013,
+      "read_s_mixed": 0.6022096602175323,
+      "hit_s_mixed_by_p": 0.07389167258031419,
+      "hit_s_mixed_by_p_per_cost": 0.05795326097448416,
+      "router_us": 222.26468499999996
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 20
+      },
+      "queries": 2000,
+      "recall": 0.923,
+      "mean_partitions": 187.462,
+      "mean_mb": 26.653548741000012,
+      "read_s_nvme": 0.020327669748199977,
+      "read_s_hdd": 1.6773863249400003,
+      "read_s_mixed": 1.1881867856008699,
+      "hit_s_mixed_by_p": 0.11105380147526156,
+      "hit_s_mixed_by_p_per_cost": 0.08613840670606718,
+      "router_us": 232.87714750000058
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.3
+      },
+      "queries": 2000,
+      "recall": 0.6685,
+      "mean_partitions": 13.8775,
+      "mean_mb": 1.9319657010000046,
+      "read_s_nvme": 0.0014965931401999999,
+      "read_s_hdd": 0.1238997713399998,
+      "read_s_mixed": 0.0879381925691332,
+      "hit_s_mixed_by_p": 0.038528874191024735,
+      "hit_s_mixed_by_p_per_cost": 0.030429775512241308,
+      "router_us": 55.172139500000014
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.1
+      },
+      "queries": 2000,
+      "recall": 0.731,
+      "mean_partitions": 20.459,
+      "mean_mb": 2.879980226000002,
+      "read_s_nvme": 0.002212716045200001,
+      "read_s_hdd": 0.1828718681733337,
+      "read_s_mixed": 0.12995848594466664,
+      "hit_s_mixed_by_p": 0.0473736561464661,
+      "hit_s_mixed_by_p_per_cost": 0.03564731674117639,
+      "router_us": 64.81202299999995
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.03
+      },
+      "queries": 2000,
+      "recall": 0.789,
+      "mean_partitions": 31.747,
+      "mean_mb": 4.516840039000008,
+      "read_s_nvme": 0.003443128007799997,
+      "read_s_hdd": 0.28408826692666767,
+      "read_s_mixed": 0.2025161938676999,
+      "hit_s_mixed_by_p": 0.06260105599366284,
+      "hit_s_mixed_by_p_per_cost": 0.04608239009197293,
+      "router_us": 70.17545750000006
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.01
+      },
+      "queries": 2000,
+      "recall": 0.8345,
+      "mean_partitions": 45.103,
+      "mean_mb": 6.411249309000009,
+      "read_s_nvme": 0.004890489861800002,
+      "read_s_hdd": 0.4035656620600003,
+      "read_s_mixed": 0.2883057462424998,
+      "hit_s_mixed_by_p": 0.07839613625368484,
+      "hit_s_mixed_by_p_per_cost": 0.05703379525656082,
+      "router_us": 82.89066449999993
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.001
+      },
+      "queries": 2000,
+      "recall": 0.8895,
+      "mean_partitions": 87.8495,
+      "mean_mb": 12.389068318499982,
+      "read_s_nvme": 0.009505773663699998,
+      "read_s_hdd": 0.7853897887900003,
+      "read_s_mixed": 0.5614012327473002,
+      "hit_s_mixed_by_p": 0.11113401118913221,
+      "hit_s_mixed_by_p_per_cost": 0.08302587513505719,
+      "router_us": 111.26094550000003
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 1e-6
+      },
+      "queries": 2000,
+      "recall": 0.9785,
+      "mean_partitions": 341.1645,
+      "mean_mb": 46.19108072450011,
+      "read_s_nvme": 0.036531376144900034,
+      "read_s_hdd": 3.0372565381633345,
+      "read_s_mixed": 2.1639191919271648,
+      "hit_s_mixed_by_p": 0.26120577720589366,
+      "hit_s_mixed_by_p_per_cost": 0.20250946874839051,
+      "router_us": 193.56512650000028
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 1e-12
+      },
+      "queries": 2000,
+      "recall": 0.9995,
+      "mean_partitions": 1005.8025,
+      "mean_mb": 126.08538446599987,
+      "read_s_nvme": 0.10568127689319978,
+      "read_s_hdd": 8.886989229773326,
+      "read_s_mixed": 6.302443430220631,
+      "hit_s_mixed_by_p": 0.3364845780758377,
+      "hit_s_mixed_by_p_per_cost": 0.26883689595697896,
+      "router_us": 343.11214999999993
+    },
+    {
+      "cfg": {
+        "router": "gate_top_k",
+        "k": 2,
+        "gate": 0.9838898593974644
+      },
+      "queries": 2000,
+      "recall": 0.978,
+      "mean_partitions": 796.609,
+      "mean_mb": 95.83201962899933,
+      "read_s_nvme": 0.08289512392580115,
+      "read_s_hdd": 7.011752130860107,
+      "read_s_mixed": 4.943831745304979,
+      "hit_s_mixed_by_p": 0.32559510626336036,
+      "hit_s_mixed_by_p_per_cost": 0.2609115346349017,
+      "router_us": 262.3120544999997
+    },
+    {
+      "cfg": {
+        "router": "sketch_all"
+      },
+      "queries": 2000,
+      "recall": 1.0,
+      "mean_partitions": 1.808,
+      "mean_mb": 0.22600001200000014,
+      "read_s_nvme": 0.0001898400023999995,
+      "read_s_hdd": 0.015970666746666674,
+      "read_s_mixed": 0.011341452106166654,
+      "hit_s_mixed_by_p": 0.00892426699443332,
+      "hit_s_mixed_by_p_per_cost": 0.008249352968299995,
+      "router_us": 8.229798000000004
+    },
+    {
+      "cfg": {
+        "router": "beam_sketch",
+        "ratio": 0.1
+      },
+      "queries": 2000,
+      "recall": 0.987,
+      "mean_partitions": 1.671,
+      "mean_mb": 0.20685855950000015,
+      "read_s_nvme": 0.00017505171189999969,
+      "read_s_hdd": 0.014747057063333329,
+      "read_s_mixed": 0.010486932439399995,
+      "hit_s_mixed_by_p": 0.008298845418304614,
+      "hit_s_mixed_by_p_per_cost": 0.00785061004576156,
+      "router_us": 65.50511650000004
+    },
+    {
+      "cfg": {
+        "router": "beam_sketch",
+        "ratio": 0.01
+      },
+      "queries": 2000,
+      "recall": 0.9885,
+      "mean_partitions": 1.6995,
+      "mean_mb": 0.2116720090000001,
+      "read_s_nvme": 0.0001782944017999996,
+      "read_s_hdd": 0.015007146726666665,
+      "read_s_mixed": 0.010657925829699995,
+      "hit_s_mixed_by_p": 0.008365718810554704,
+      "hit_s_mixed_by_p_per_cost": 0.0079495598702411,
+      "router_us": 80.16348349999986
+    },
+    {
+      "cfg": {
+        "router": "hybrid",
+        "max_sketch": 64,
+        "k": 20
+      },
+      "queries": 2000,
+      "recall": 1.0,
+      "mean_partitions": 1.808,
+      "mean_mb": 0.22600001200000014,
+      "read_s_nvme": 0.0001898400023999995,
+      "read_s_hdd": 0.015970666746666674,
+      "read_s_mixed": 0.011341452106166654,
+      "hit_s_mixed_by_p": 0.008717036540299991,
+      "hit_s_mixed_by_p_per_cost": 0.008277163445399992,
+      "router_us": 196.81754350000003
+    }
+  ],
+  "known_short": [
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 3
+      },
+      "queries": 2000,
+      "recall": 0.6055,
+      "mean_partitions": 28.569,
+      "mean_mb": 4.003645819499992,
+      "read_s_nvme": 0.0030862491639000074,
+      "read_s_hdd": 0.2552429721300001,
+      "read_s_mixed": 0.1816163840905002,
+      "hit_s_mixed_by_p": 0.053419614701128576,
+      "hit_s_mixed_by_p_per_cost": 0.041344349611285414,
+      "router_us": 85.03039800000008
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.001
+      },
+      "queries": 2000,
+      "recall": 0.9415,
+      "mean_partitions": 426.503,
+      "mean_mb": 56.326468713000004,
+      "read_s_nvme": 0.04538553374259987,
+      "read_s_hdd": 3.787533791419992,
+      "read_s_mixed": 2.697250450078861,
+      "hit_s_mixed_by_p": 0.469005161338608,
+      "hit_s_mixed_by_p_per_cost": 0.34863803471729504,
+      "router_us": 110.51963000000012
+    },
+    {
+      "cfg": {
+        "router": "sketch_all"
+      },
+      "queries": 2000,
+      "recall": 1.0,
+      "mean_partitions": 33.37,
+      "mean_mb": 4.364522453500007,
+      "read_s_nvme": 0.003542504490699999,
+      "read_s_hdd": 0.2960568163566668,
+      "read_s_mixed": 0.2104616153166003,
+      "hit_s_mixed_by_p": 0.10963775980566666,
+      "hit_s_mixed_by_p_per_cost": 0.07477427219463324,
+      "router_us": 4.955452500000002
+    },
+    {
+      "cfg": {
+        "router": "beam_sketch",
+        "ratio": 0.01
+      },
+      "queries": 2000,
+      "recall": 0.904,
+      "mean_partitions": 20.011,
+      "mean_mb": 2.7676383099999993,
+      "read_s_nvme": 0.002154407662000005,
+      "read_s_hdd": 0.17853892206666647,
+      "read_s_mixed": 0.1279137676196665,
+      "hit_s_mixed_by_p": 0.04671973782699115,
+      "hit_s_mixed_by_p_per_cost": 0.036285551829977905,
+      "router_us": 82.36610200000005
+    },
+    {
+      "cfg": {
+        "router": "hybrid",
+        "max_sketch": 64,
+        "k": 20
+      },
+      "queries": 2000,
+      "recall": 0.974,
+      "mean_partitions": 27.7375,
+      "mean_mb": 3.8888168400000005,
+      "read_s_nvme": 0.002996763368000003,
+      "read_s_hdd": 0.24782544559999994,
+      "read_s_mixed": 0.1767065238116002,
+      "hit_s_mixed_by_p": 0.049367080466221784,
+      "hit_s_mixed_by_p_per_cost": 0.038872626591752245,
+      "router_us": 97.52833600000002
+    }
+  ],
+  "topical": [
+    {
+      "cfg": {
+        "router": "all"
+      },
+      "queries": 2000,
+      "recall": 1.0,
+      "mean_partitions": 1313.0,
+      "mean_mb": 157.79362599999885,
+      "read_s_nvme": 0.1365987252000003,
+      "read_s_hdd": 11.555957506666468,
+      "read_s_mixed": 8.146958723133165,
+      "hit_s_mixed_by_p": 4.179221074385885,
+      "hit_s_mixed_by_p_per_cost": 4.792398660929871,
+      "router_us": 0.6017924999999988
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 1
+      },
+      "queries": 2000,
+      "recall": 0.76,
+      "mean_partitions": 9.2555,
+      "mean_mb": 1.2558713320000015,
+      "read_s_nvme": 0.0009916142663999978,
+      "read_s_hdd": 0.08241647554666676,
+      "read_s_mixed": 0.05892233023496697,
+      "hit_s_mixed_by_p": 0.05746517692701769,
+      "hit_s_mixed_by_p_per_cost": 0.05746517692701769,
+      "router_us": 1703.3782769999966
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 2
+      },
+      "queries": 2000,
+      "recall": 0.8515,
+      "mean_partitions": 18.7415,
+      "mean_mb": 2.644335608000005,
+      "read_s_nvme": 0.0020281871215999934,
+      "read_s_hdd": 0.16756090405333396,
+      "read_s_mixed": 0.1193445518652333,
+      "hit_s_mixed_by_p": 0.06281872323848132,
+      "hit_s_mixed_by_p_per_cost": 0.0627980810559016,
+      "router_us": 1767.885079500001
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 3
+      },
+      "queries": 2000,
+      "recall": 0.8825,
+      "mean_partitions": 28.331,
+      "mean_mb": 4.0476334379999885,
+      "read_s_nvme": 0.003076006687600005,
+      "read_s_hdd": 0.25363222292000054,
+      "read_s_mixed": 0.18071070114999987,
+      "hit_s_mixed_by_p": 0.0665364820985838,
+      "hit_s_mixed_by_p_per_cost": 0.06653241432407961,
+      "router_us": 1674.342852500003
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 5
+      },
+      "queries": 2000,
+      "recall": 0.91,
+      "mean_partitions": 47.582,
+      "mean_mb": 6.820635649,
+      "read_s_nvme": 0.0051706871298000156,
+      "read_s_hdd": 0.42612690432666606,
+      "read_s_mixed": 0.30175729521403355,
+      "hit_s_mixed_by_p": 0.07184444849542151,
+      "hit_s_mixed_by_p_per_cost": 0.07186099503556805,
+      "router_us": 1663.4989640000028
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 10
+      },
+      "queries": 2000,
+      "recall": 0.9365,
+      "mean_partitions": 94.966,
+      "mean_mb": 13.589111615499995,
+      "read_s_nvme": 0.010315102323099994,
+      "read_s_hdd": 0.8503220774366652,
+      "read_s_mixed": 0.6027732639964671,
+      "hit_s_mixed_by_p": 0.08279545620711874,
+      "hit_s_mixed_by_p_per_cost": 0.08284260940153057,
+      "router_us": 1620.5301100000022
+    },
+    {
+      "cfg": {
+        "router": "flat_top_k",
+        "k": 20
+      },
+      "queries": 2000,
+      "recall": 0.959,
+      "mean_partitions": 188.3425,
+      "mean_mb": 27.122505088499974,
+      "read_s_nvme": 0.020491901017699973,
+      "read_s_hdd": 1.6875567005900014,
+      "read_s_mixed": 1.1915604805924,
+      "hit_s_mixed_by_p": 0.1013223364311434,
+      "hit_s_mixed_by_p_per_cost": 0.10125130394268322,
+      "router_us": 1674.985214500002
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.3
+      },
+      "queries": 2000,
+      "recall": 0.745,
+      "mean_partitions": 9.778,
+      "mean_mb": 1.3169469149999997,
+      "read_s_nvme": 0.0010456293829999986,
+      "read_s_hdd": 0.08700364609999978,
+      "read_s_mixed": 0.06190257742123351,
+      "hit_s_mixed_by_p": 0.058204926397628774,
+      "hit_s_mixed_by_p_per_cost": 0.05819940670729317,
+      "router_us": 380.0647420000012
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.1
+      },
+      "queries": 2000,
+      "recall": 0.758,
+      "mean_partitions": 10.3875,
+      "mean_mb": 1.400511444499999,
+      "read_s_nvme": 0.0011111022889,
+      "read_s_hdd": 0.09243674296333307,
+      "read_s_mixed": 0.06575066574060004,
+      "hit_s_mixed_by_p": 0.059267461471196305,
+      "hit_s_mixed_by_p_per_cost": 0.05927300062370287,
+      "router_us": 347.3681049999998
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.03
+      },
+      "queries": 2000,
+      "recall": 0.77,
+      "mean_partitions": 11.171,
+      "mean_mb": 1.5103656745,
+      "read_s_nvme": 0.0011957531348999995,
+      "read_s_hdd": 0.09943710449666633,
+      "read_s_mixed": 0.07067363958833323,
+      "hit_s_mixed_by_p": 0.06042488353818198,
+      "hit_s_mixed_by_p_per_cost": 0.06045274707458889,
+      "router_us": 354.9505619999995
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.01
+      },
+      "queries": 2000,
+      "recall": 0.7815,
+      "mean_partitions": 11.968,
+      "mean_mb": 1.6169479145000005,
+      "read_s_nvme": 0.0012808295828999998,
+      "read_s_hdd": 0.10652365276333314,
+      "read_s_mixed": 0.0756061623185666,
+      "hit_s_mixed_by_p": 0.06157210227182786,
+      "hit_s_mixed_by_p_per_cost": 0.061580519999147106,
+      "router_us": 396.54757749999965
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 0.001
+      },
+      "queries": 2000,
+      "recall": 0.7985,
+      "mean_partitions": 14.271,
+      "mean_mb": 1.935140893000003,
+      "read_s_nvme": 0.001528708178600002,
+      "read_s_hdd": 0.1270689392866664,
+      "read_s_mixed": 0.09018507558386646,
+      "hit_s_mixed_by_p": 0.06384622820521825,
+      "hit_s_mixed_by_p_per_cost": 0.06384049482041336,
+      "router_us": 375.2050180000002
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 1e-6
+      },
+      "queries": 2000,
+      "recall": 0.835,
+      "mean_partitions": 24.929,
+      "mean_mb": 3.3906391625000074,
+      "read_s_nvme": 0.002672447832500005,
+      "read_s_hdd": 0.22203626108333366,
+      "read_s_mixed": 0.15739643131440018,
+      "hit_s_mixed_by_p": 0.07126833641852316,
+      "hit_s_mixed_by_p_per_cost": 0.07118053447892232,
+      "router_us": 424.45317000000017
+    },
+    {
+      "cfg": {
+        "router": "beam",
+        "ratio": 1e-12
+      },
+      "queries": 2000,
+      "recall": 0.89,
+      "mean_partitions": 75.2805,
+      "mean_mb": 10.172391885999993,
+      "read_s_nvme": 0.008056918377200009,
+      "read_s_hdd": 0.670059945906668,
+      "read_s_mixed": 0.476144881663767,
+      "hit_s_mixed_by_p": 0.08906540064580529,
+      "hit_s_mixed_by_p_per_cost": 0.08821439303734091,
+      "router_us": 469.07803599999926
+    },
+    {
+      "cfg": {
+        "router": "gate_top_k",
+        "k": 2,
+        "gate": 0.9999989876573653
+      },
+      "queries": 2000,
+      "recall": 0.9505,
+      "mean_partitions": 447.3385,
+      "mean_mb": 54.03695248849963,
+      "read_s_nvme": 0.04659447049770045,
+      "read_s_hdd": 3.9389543499232818,
+      "read_s_mixed": 2.7784350037615613,
+      "hit_s_mixed_by_p": 0.1729765580806593,
+      "hit_s_mixed_by_p_per_cost": 0.1716471703831317,
+      "router_us": 1693.6338404999965
+    },
+    {
+      "cfg": {
+        "router": "hybrid",
+        "max_sketch": 64,
+        "k": 20
+      },
+      "queries": 2000,
+      "recall": 0.957,
+      "mean_partitions": 187.8855,
+      "mean_mb": 27.06054928299997,
+      "read_s_nvme": 0.02044294985659998,
+      "read_s_hdd": 1.6834876618866679,
+      "read_s_mixed": 1.1886235660284998,
+      "hit_s_mixed_by_p": 0.10137750590118408,
+      "hit_s_mixed_by_p_per_cost": 0.10130632496447217,
+      "router_us": 1771.9074615000009
+    }
+  ],
+  "skipped_queries": 0
+}

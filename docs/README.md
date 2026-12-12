@@ -12,6 +12,7 @@
 | [research/nxdb18-partition-cache.md](research/nxdb18-partition-cache.md) | NXDB-18: shared partition cache, 1-4 agents, cache sizes, plain LRU vs admission, parity |
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
+| [research/nxdb36-fast-open.md](research/nxdb36-fast-open.md) | NXDB-36: router v2 opens the 241k store in 0.056 s (was 0.51 s); one-shot question 46 ms vs catdb 104 ms, same answers |
 | [research/nxdb34-vs-catdb.md](research/nxdb34-vs-catdb.md) | NXDB-34: NXDB vs catdb on the same 240,942 documents and 4,000 questions: build, size, recall, precision, latency, edits, tamper test, capability gaps |
 | [research/nxdb5c-sliced-sketch.md](research/nxdb5c-sliced-sketch.md) | NXDB-5c: sliced sketch keeps the sketch path from disk (4.9 ms vs 380 ms per lookup over the RAM cap, identical candidates) and is 20x faster in RAM |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
@@ -47,6 +48,8 @@
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
 | [commands/concurrency-grid.md](commands/concurrency-grid.md) | Runs the NXDB-18 cache benchmark grid (`scripts/bench/concurrency_grid.sh`) |
+| [commands/nxdb34-score.md](commands/nxdb34-score.md) | Scores the NXDB-34 NXDB vs catdb runs (`scripts/bench/nxdb34_score.py`) |
+| [commands/nxdb36-oneshot.md](commands/nxdb36-oneshot.md) | Times one-shot NXDB and catdb commands (`scripts/bench/nxdb36_oneshot.py`) |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
 | [commands/fetch-rows.md](commands/fetch-rows.md) | Fetches a spread sample of a public Hugging Face dataset for `nxdb safeguards data` |
 | [commands/prepare-fact-eval.md](commands/prepare-fact-eval.md) | Builds the NXDB-8 entity questions (with and without composed context) |

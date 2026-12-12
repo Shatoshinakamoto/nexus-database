@@ -1,0 +1,74 @@
+{
+ "nxdb_one_shot": {
+  "known": {
+   "median_s": 0.0317,
+   "min_s": 0.0269,
+   "max_s": 0.0477,
+   "runs": 35
+  },
+  "topical": {
+   "median_s": 0.0667,
+   "min_s": 0.0462,
+   "max_s": 0.1055,
+   "runs": 35
+  },
+  "all": {
+   "median_s": 0.0463,
+   "runs": 70
+  }
+ },
+ "nxdb_auto_ram": {
+  "known": {
+   "median_s": 0.0547,
+   "min_s": 0.0491,
+   "max_s": 0.0646,
+   "runs": 35
+  },
+  "topical": {
+   "median_s": 0.088,
+   "min_s": 0.0647,
+   "max_s": 0.1186,
+   "runs": 35
+  },
+  "all": {
+   "median_s": 0.0646,
+   "runs": 70
+  }
+ },
+ "catdb_context_k4": {
+  "known": {
+   "median_s": 0.0874,
+   "min_s": 0.0492,
+   "max_s": 0.1793,
+   "runs": 35
+  },
+  "topical": {
+   "median_s": 0.2021,
+   "min_s": 0.0957,
+   "max_s": 2.0387,
+   "runs": 35
+  },
+  "all": {
+   "median_s": 0.104,
+   "runs": 70
+  }
+ },
+ "nxdb_before": {
+  "known": {
+   "median_s": 0.5642,
+   "min_s": 0.5329,
+   "max_s": 0.6964,
+   "runs": 35
+  },
+  "topical": {
+   "median_s": 0.6045,
+   "min_s": 0.5654,
+   "max_s": 0.886,
+   "runs": 35
+  },
+  "all": {
+   "median_s": 0.5867,
+   "runs": 70
+  }
+ }
+}

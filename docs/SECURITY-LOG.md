@@ -1,5 +1,33 @@
 # Security log
 
+## 2026-12-12 — Expected partition roots, stray-file refusal and checked word table (NXDB-36)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-345 (whole-file substitution), CWE-20 / CWE-125 / CWE-400 (new decoder),
+  CWE-190 (sums)
+- **Severity:** medium before the fix for stores from others (a partition file replaced by another valid
+  partition, for example copied from a different store, was served as genuine; a changed byte was already caught)
+- **Affected:** crates/nxdb `store.rs` (`open_with`, `open_part`, `read_router`, `write_router`), `words.rs` (new),
+  `router.rs` (`from_table`, `shift_word`, totals), `store_edit.rs` (`compact`, `Edits::apply_to`),
+  `partition.rs` (`read_range_par`)
+- **What changed:** the v2 router lists every partition with the Merkle root it must have; every partition read
+  compares the file's root with it, and a mismatch is refused and reported in `partitions_unreadable`. A
+  `pNNNNNN.nxdbp` file that neither the router nor the committed edits list makes open fail. The word table is
+  validated block by block before any lookup (offsets, bounds, UTF-8, strict sort order, topic numbers, counts,
+  size caps), and the partition list is allow-listed (file pattern, strictly increasing, shard under its topic,
+  64-hex roots, count equal to the router attribute). Topic totals saturate; edit arithmetic uses i128 and checks
+  before changing state. `compact` writes the roots the store expects, never those of files as found. An unknown
+  `router_format` is refused. Parallel chunk verification keeps the same checks and reports the same first bad
+  chunk.
+- **Why it is secure now:** a signed or checked router now pins the content of every partition (NIST SI-7,
+  SI-7 (1)), and planted files are not trusted (CWE-345); hostile router bytes cannot cause out-of-bounds reads,
+  overflow or unbounded work (CWE-20, CWE-125, CWE-190, CWE-400).
+- **Accepted risk:** a v1 store (built before NXDB-36) still learns each partition's root from the file at open, as
+  before; run `nxdb store compact` once to pin them. Older binaries cannot read a v2 store and stop with an error.
+- **Verification:** `cargo test -p nxdb` 101 + 2 pass (swap of a whole partition refused and reported, stray file
+  refuses open, missing file keeps its place, hostile word tables refused, v1 store opens bit-identical and compact
+  upgrades it); clippy `-D warnings` clean; on the 241k store route-bench / route-calib 0 differences and 4,000/4,000
+  identical composed contexts (docs/research/nxdb36-fast-open.md).
+
 ## 2026-12-12 — Damaged partitions reported on the query path (NXDB-34 finding)
 - **Type:** patch
 - **CVE / CWE / advisory:** none; CWE-390 / CWE-754 (error condition detected but not reported)

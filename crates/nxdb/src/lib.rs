@@ -51,4 +51,5 @@ mod winacl;
 /// Windows physical-disk detection for storage::detect_class (NXDB-PC-8 findings).
 #[cfg(windows)]
 pub mod windisk;
+pub mod words;
 pub mod write_probe;

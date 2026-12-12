@@ -51,6 +51,9 @@ pub const MAX_CHUNK: u64 = 64 << 20;
 pub const DEFAULT_CHUNK: u64 = 1 << 20;
 /// Fixed header: magic (8) + version (4) + flags (4) + manifest length (8).
 const HEADER_BYTES: u64 = 24;
+/// Ranges of at least this many chunks are checked on several threads (NXDB-36), with at most this many threads.
+const PAR_MIN_CHUNKS: u64 = 8;
+const PAR_MAX_THREADS: usize = 8;
 
 /// What a segment holds. An allow-list: unknown kinds are refused on read (CWE-1284).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord)]
@@ -517,6 +520,11 @@ impl PartitionReader {
         }
         let first = offset / cb;
         let last = (end - 1) / cb;
+        // NXDB-36: a long range is read in one call and its chunks are checked on several threads (same checks,
+        // same result; opening a store reads ~10-20 MiB router / sketch segments this way).
+        if last - first + 1 >= PAR_MIN_CHUNKS {
+            return self.read_range_par(&seg, offset, end, first, last);
+        }
         let mut buf = vec![0u8; cb as usize];
         for ci in first..=last {
             let c_start = ci * cb;
@@ -533,6 +541,54 @@ impl PartitionReader {
             out.extend_from_slice(&buf[from as usize..to as usize]);
         }
         Ok(out)
+    }
+
+    /// `read_range` for ranges of at least PAR_MIN_CHUNKS chunks: one read of the covering chunks, then every chunk
+    /// hash checked on up to PAR_MAX_THREADS threads before any byte is returned.
+    ///
+    /// Security: identical guarantees to the sequential path: every returned byte belongs to a chunk whose SHA-256
+    /// matched the manifest; the first mismatching chunk is named (NIST SI-7, CWE-345). The buffer is at most the
+    /// requested length plus two chunks (the caller's `max_len` was already checked; CWE-400).
+    fn read_range_par(&mut self, seg: &SegmentEntry, offset: u64, end: u64, first: u64, last: u64) -> Result<Vec<u8>> {
+        let cb = self.manifest.chunk_bytes;
+        let span_start = first * cb;
+        let span_end = ((last + 1) * cb).min(seg.length);
+        let mut buf = vec![0u8; (span_end - span_start) as usize];
+        self.file.seek(SeekFrom::Start(seg.offset + span_start))?;
+        self.file.read_exact(&mut buf)?;
+        let n = (last - first + 1) as usize;
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |t| t.get())
+            .clamp(1, PAR_MAX_THREADS)
+            .min(n / 4)
+            .max(1);
+        let per = n.div_ceil(threads);
+        let check = |from: usize, to: usize| -> Option<u64> {
+            (from..to).find_map(|i| {
+                let ci = first + i as u64;
+                let a = i * cb as usize;
+                let b = (a + cb as usize).min(buf.len());
+                (hex(&leaf_hash(&buf[a..b])) != seg.chunks[ci as usize]).then_some(ci)
+            })
+        };
+        let bad = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..threads)
+                .map(|t| {
+                    let (a, b) = (t * per, ((t + 1) * per).min(n));
+                    s.spawn(move || check(a, b))
+                })
+                .collect();
+            hs.into_iter().filter_map(|h| h.join().unwrap_or(Some(u64::MAX))).min()
+        });
+        if let Some(ci) = bad {
+            return Err(PartitionError::Integrity(format!(
+                "segment chunk {ci} does not match its hash"
+            )));
+        }
+        let from = (offset - span_start) as usize;
+        buf.truncate((end - span_start) as usize);
+        buf.drain(..from);
+        Ok(buf)
     }
 
     /// Streams a whole segment to `out`, verifying every chunk. Returns the bytes written.
@@ -714,6 +770,49 @@ mod tests {
             Err(PartitionError::Integrity(_))
         ));
         assert!(r.verify_all().is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn long_ranges_are_checked_in_parallel_with_the_same_result() {
+        // NXDB-36: ranges of 8+ chunks take the parallel path; it must return the same bytes and catch the same
+        // changed chunk as the sequential path.
+        let d = tmpdir("par");
+        let p = d.join("x.nxdbp");
+        let a: Vec<u8> = (0..(40 * MIN_CHUNK as u32 + 123)).map(|i| (i % 249) as u8).collect();
+        let mut w = PartitionWriter::create(&p, MIN_CHUNK, 1 << 20).unwrap();
+        w.add_segment(
+            "big",
+            SegmentKind::Extent,
+            BTreeMap::new(),
+            &mut a.as_slice(),
+            a.len() as u64,
+        )
+        .unwrap();
+        w.finish().unwrap();
+        let mut r = PartitionReader::open(&p).unwrap();
+        let cb = MIN_CHUNK as usize;
+        for (off, len) in [
+            (0, a.len()),
+            (cb - 7, 9 * cb),
+            (3 * cb, 8 * cb),
+            (5, a.len() - 5),
+            (cb * 30 + 1, 10 * cb),
+        ] {
+            let got = r.read_range("big", off as u64, len as u64, 1 << 30).unwrap();
+            assert_eq!(got, a[off..off + len], "{off} {len}");
+        }
+        let seg_off = r.segment("big").unwrap().offset as usize;
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[seg_off + 13 * cb + 99] ^= 0x01;
+        std::fs::write(&p, &bytes).unwrap();
+        let mut r = PartitionReader::open(&p).unwrap();
+        match r.read_range("big", 0, a.len() as u64, 1 << 30) {
+            Err(PartitionError::Integrity(m)) => assert!(m.contains("chunk 13 "), "{m}"),
+            other => panic!("changed chunk not caught: {:?}", other.map(|v| v.len())),
+        }
+        // A long range that avoids the changed chunk still reads.
+        assert!(r.read_range("big", 14 * cb as u64, 10 * cb as u64, 1 << 30).is_ok());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

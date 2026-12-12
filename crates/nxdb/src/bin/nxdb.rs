@@ -63,7 +63,7 @@ const USAGE: &str = "usage:
   nxdb decide-eval <decide-output.jsonl>
   nxdb compose <store-dir> <question> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render] [--sketch-ram-mb N]
-               [--sliced auto|off|ram|disk]
+               [--sliced auto|off|ram|disk|one-shot]
   nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
@@ -84,7 +84,8 @@ const USAGE: &str = "usage:
   nxdb store index-ids <store-dir>
   nxdb store log <store-dir> [--last N]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
-  --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk
+  --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk |
+                 one-shot (as auto, but sliced rows are read per query, not loaded: default of compose and store query)
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
@@ -104,12 +105,22 @@ fn chunk_flag(args: &[String]) -> Result<Option<u64>, String> {
     }
 }
 
-/// Parses `--sliced` (NXDB-5c): auto (default), off, ram or disk (allow-list).
+/// Parses `--sliced` (NXDB-5c): auto (default), off, ram, disk or one-shot (allow-list).
 fn sliced_flag(args: &[String]) -> Result<sliced::SlicedUse, (u8, String)> {
+    sliced_flag_or(args, sliced::SlicedUse::Auto)
+}
+
+/// `sliced_flag` with another default: one-question commands default to `one-shot` (NXDB-36: a process that
+/// answers one question reads the few sliced rows it needs instead of loading all of them).
+fn sliced_flag_or(args: &[String], default: sliced::SlicedUse) -> Result<sliced::SlicedUse, (u8, String)> {
     match flag(args, "--sliced") {
-        None => Ok(sliced::SlicedUse::Auto),
-        Some(v) => sliced::SlicedUse::parse(v)
-            .ok_or_else(|| (2u8, format!("--sliced must be auto, off, ram or disk\n{USAGE}"))),
+        None => Ok(default),
+        Some(v) => sliced::SlicedUse::parse(v).ok_or_else(|| {
+            (
+                2u8,
+                format!("--sliced must be auto, off, ram, disk or one-shot\n{USAGE}"),
+            )
+        }),
     }
 }
 
@@ -932,7 +943,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let ram = num::<u64>(args, "--sketch-ram-mb")
                 .map_err(|e| usage(&e))?
                 .unwrap_or(store::DEFAULT_SKETCH_RAM_MB);
-            let st = store::Store::open_with(Path::new(dir), ram, sliced_flag(args)?).map_err(rt)?;
+            // One question: one-shot sliced use by default; a batch amortises the RAM load (auto).
+            let mode = if cmd == "compose" {
+                sliced_flag_or(args, sliced::SlicedUse::OneShot)?
+            } else {
+                sliced_flag(args)?
+            };
+            let st = store::Store::open_with(Path::new(dir), ram, mode).map_err(rt)?;
             if cmd == "compose-batch" {
                 // One `{"id", "question"}` per line (64 MiB / 100,000 lines / 64 KiB per line); one JSON line out
                 // per question: the rendered context, its sources and costs, or an error.
@@ -1091,7 +1108,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         return Err(usage("query text longer than 64 KiB"));
                     }
                     let limit = bounded("--limit", 10, 1, 10_000)? as usize;
-                    let mut st = store::Store::open_with(Path::new(d), ram, sliced_flag(args)?).map_err(rt)?;
+                    let mode = sliced_flag_or(args, sliced::SlicedUse::OneShot)?;
+                    let mut st = store::Store::open_with(Path::new(d), ram, mode).map_err(rt)?;
                     st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
                     print(&st.query(q, max_sketch, k, limit, read_topics)).map_err(rt)
