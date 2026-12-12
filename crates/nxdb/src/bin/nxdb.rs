@@ -3,7 +3,8 @@
 // Purpose: `nxdb` command line: detect / probe storage, plan tier placement,
 //          compute physics bounds, check and evaluate guard files, write /
 //          list / verify / read partition files (NXDB-10) and split / join
-//          GGUF models through partitions (TWL-4).
+//          GGUF models through partitions (TWL-4), report decision calibration
+//          (NXDB-27) and benchmark the branching router (NXDB-5).
 //          See docs/commands/nxdb.md for every flag.
 // Inputs:  argv (operator), JSON files named on the command line.
 // Outputs: JSON on stdout; one-line errors on stderr; exit 0 ok, 1 runtime
@@ -20,7 +21,7 @@
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{decision, feasibility, gguf, guards, placement, storage};
+use nxdb::{decision, feasibility, gguf, guards, placement, router, storage};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -42,7 +43,8 @@ const USAGE: &str = "usage:
   nxdb gguf info <model.gguf> [--tensors]
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
-  nxdb decide-eval <decide-output.jsonl>";
+  nxdb decide-eval <decide-output.jsonl>
+  nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32]";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
 const MAX_CAT_RANGE: u64 = 256 << 20;
@@ -331,6 +333,18 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let (records, bad_lines) = decision::parse_jsonl(&read_json_file(p).map_err(rt)?);
             let rep = decision::evaluate(&records);
             print(&serde_json::json!({"report": rep, "unparsed_lines": bad_lines})).map_err(rt)
+        }
+        Some("route-bench") => {
+            // Read-only benchmark over a folder made by scripts/bench/prepare_dbpedia.py.
+            let d = flag(args, "--dir").ok_or_else(|| usage("route-bench needs --dir"))?;
+            // SECURITY: allow-listed range; bigger sketches only cost RAM, but keep it bounded (CWE-400).
+            let bits = match num::<u32>(args, "--sketch-bits").map_err(|e| usage(&e))? {
+                None => router::DEFAULT_SKETCH_BITS,
+                Some(b) if (1..=32).contains(&b) => b,
+                Some(_) => return Err(usage("--sketch-bits must be in 1..=32")),
+            };
+            let rep = router::bench(Path::new(d), bits).map_err(rt)?;
+            print(&rep).map_err(rt)
         }
         _ => Err(usage("unknown command")),
     }

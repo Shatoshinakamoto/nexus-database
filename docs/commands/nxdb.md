@@ -2,7 +2,7 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|cat|gguf|decide-eval> ...`. **Privileges:** normal user; no root needed
+`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|cat|gguf|decide-eval|route-bench> ...`. **Privileges:** normal user; no root needed
 (O_DIRECT works without root). Only `pack`, `cat --out` and `gguf import/export` write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
@@ -38,6 +38,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--chunk-kb N` | int | automatic (1 MiB, larger for files over ~200 GB) | power of two, 64..65,536 | Chunk size in KiB |
 | `gguf export <part> <new.gguf>` | files | paths | required | output must not exist | Joins a GGUF split back; keeps the file only if its SHA-256 equals the source's |
 | `decide-eval <out.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | Prints accuracy, ECE (10 bins), Brier, NLL, mean label mass, decision and generation timings, agreement, and a temperature fitted on the first half with the second half before/after ([research page](../research/nxdb27-decision-primitives.md)) |
+| `route-bench` | `--dir DIR` | path | required | folder written by [prepare-dbpedia](prepare-dbpedia.md) (corpus <= 4 GiB / 1,000,000 lines; query files <= 64 MiB / 100,000 lines; 64 KiB per line) | Read-only. Builds the router index and runs every router (all, gate top-2, flat top-k, beam, sketch, beam+sketch, hybrid) on the known-item, short known-item and topical queries; prints recall, partitions and MB read, modelled NVMe / HDD / mixed read time, time-to-hit by probability vs probability / cost, router CPU time ([feature](../features/router.md), [results](../research/nxdb5-router-bench.md)) |
+| | `--sketch-bits N` | int | 4 | 1..32 | Bloom filter bits per word pair; more bits = fewer false positives, more RAM |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
@@ -72,4 +74,8 @@ nxdb gguf export model.nxdbp model-copy.gguf
 # score decision primitives measured by the runtime
 nexus-runtime decide model.gguf --items arc-easy.jsonl --compare-generate 8 > out.jsonl
 nxdb decide-eval out.jsonl
+# router benchmark on the prepared DBpedia store (about 1 minute, 4 cores)
+python3 -I scripts/bench/prepare_dbpedia.py --raw ~/rb-data/raw --out ~/rb-data/s200
+nxdb route-bench --dir ~/rb-data/s200
+nxdb route-bench --dir ~/rb-data/s200 --sketch-bits 10 > bench-10bits.json
 ```

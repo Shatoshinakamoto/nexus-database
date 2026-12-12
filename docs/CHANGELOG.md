@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: router)
+
+### Added
+- `router.rs` (NXDB-5): partition router with flat topic top-k, the DBA-1 gate, a tree beam, per-partition word-pair
+  Bloom sketches, a hybrid (sketch, else top-20 topics) and read order by probability / read cost; 3 tests.
+- `nxdb route-bench --dir D [--sketch-bits N]` and `scripts/bench/prepare_dbpedia.py` (DBpedia store, 1,313
+  partitions, known-item and topical queries, reproducible hashes).
+- Research page `research/nxdb5-router-bench.md` with the results and raw outputs in `research/data/nxdb5/`; feature
+  page `features/router.md`; command page `commands/prepare-dbpedia.md`.
+
+### Changed
+- Plan: NXDB-5 done (hybrid wins, tree beam is a negative result); new rows NXDB-5b (sketch inside partitions, live
+  read path) and NXDB-PC-6 (read orders on the owner's real drives).
+
 ## 2026-12-12 (build: decision primitives)
 
 ### Added

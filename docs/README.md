@@ -6,6 +6,7 @@
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
+| [research/nxdb5-router-bench.md](research/nxdb5-router-bench.md) | NXDB-5 router benchmark on 1,313 partitions: hybrid sketch + topics beats the gate; tree beam is a negative result |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
 | [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |
 | [research/perspectives/03-storage-for-compute.md](research/perspectives/03-storage-for-compute.md) | What compute can honestly be traded for storage |
@@ -21,7 +22,9 @@
 | [features/storage-planner.md](features/storage-planner.md) | Drive detection, read probe, tier placement with strain guard |
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |
 | [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
+| [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
+| [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |
 | [files/placement-input.md](files/placement-input.md) | `nxdb plan` input format |
 | [files/nxdb-partition-format.md](files/nxdb-partition-format.md) | `nxdb-partition-v1` byte layout, manifest keys, hashes, GGUF attributes |

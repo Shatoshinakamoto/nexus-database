@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-12 — Router and benchmark inputs treated as untrusted
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-117, CWE-209, CWE-367, CWE-400, CWE-682
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `router.rs`, `bin/nxdb.rs` (`route-bench`), `scripts/bench/prepare_dbpedia.py`
+- **What changed:** corpus and query JSONL are streamed with caps (corpus 4 GiB / 1,000,000 lines, queries 64 MiB /
+  100,000 lines, 64 KiB per line, 4,096 tokens per query); topic and shard names allow-listed (alphanumerics, `_`,
+  `/`; a `../` name is refused by a test); `--sketch-bits` allow-listed to 1..32; the prep script parses CSV with
+  `csv` only, caps fields and rows, allow-lists labels, refuses bad flag ranges and writes only new files (mode `x`).
+- **Accepted risk:** the Bloom filters use a non-cryptographic hash (FNV). Crafted text can only add false positives
+  (extra reads), never hide a partition; the hybrid reads at most 64 sketch matches before falling back to topics.
+- **Why it is secure now:** input validation and resource caps (NIST SI-10, SC-5; OWASP ASVS V5.1); fail-safe
+  behaviour of the filter (no false negatives).
+- **Verification:** 3 router unit tests (hostile name refused, hybrid paths, Bloom bounds at 2/4/10 bits); crate
+  42/42; `cargo clippy --all-targets` clean; prep script rejects `--known 0` with exit 2 and reproduces identical
+  output hashes on a second run.
+
 ## 2026-12-12 — Decision report reads runtime output as untrusted
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-400, CWE-682

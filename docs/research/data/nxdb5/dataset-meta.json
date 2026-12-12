@@ -1,0 +1,19 @@
+{
+  "seed": 0,
+  "shard_docs": 200,
+  "inputs": {
+    "DBPEDIA_train.csv": "7de9a39d091339d24ba0104c5c9701fae9808002b68882d2e5a7d28072ce9ff8",
+    "DBPEDIA_val.csv": "7855379e809a27938c8e010589420e52100fddfb9d33663c68dea873b91faaca",
+    "DBPEDIA_test.csv": "8e26d4c21c691bf1d485215915d1f1a73fb9555ab944df79829d01d2887ed2c6"
+  },
+  "outputs": {
+    "corpus.jsonl": "ae18b034b37fb54784c585f195f41d85c29509298caa4f8d74b38bb42a082119",
+    "queries-known-cal.jsonl": "8c05c663f03d5de334228a8e1287fc2c9569c09f6d26d1d53e25256c44c513f2",
+    "queries-known-eval.jsonl": "697786ea5fdf3113061b3f701f21d941add3217267511715d52ff9b6ed17d64c",
+    "queries-topical-cal.jsonl": "ec1ab0f3b02e68fa37d0b775b762d6547c3f0bf39b88ddd3e35ab575010617ed",
+    "queries-topical-eval.jsonl": "bfcd0b89ad403da2ea9cc1f89b855ad5616d19b410d8b4c3ceff54ecd6f0b982"
+  },
+  "docs": 240942,
+  "leaves": 219,
+  "shards": 1313
+}

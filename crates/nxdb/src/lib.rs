@@ -10,6 +10,7 @@
 //            - partition:   nxdb-partition-v1 chunk-verified segment files (NXDB-10)
 //            - gguf:        GGUF <-> partition split/join, byte-identical (TWL-4)
 //            - decision:    calibration + speed report for decision primitives (NXDB-27)
+//            - router:      branching topic router + storage-aware read order (NXDB-5)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
 //           except the page-aligned probe buffer in storage.rs (documented).
@@ -22,4 +23,5 @@ pub mod gguf;
 pub mod guards;
 pub mod partition;
 pub mod placement;
+pub mod router;
 pub mod storage;

@@ -155,7 +155,7 @@ Sealed archives (DBA-4) carry SHA-256 per extent and a chained manifest; a re-at
 SQLite (already in catdb and SQLite-NX): partition map, licences per source (LIC rows; TwIL is non-commercial), teach /
 forget journal, lessons (LRN), provenance and bitemporal claims, guard audit chain. No new engine.
 
-### 2.4 Layer 3: the branching ("lightning") router (NXDB-5, Speculative until measured)
+### 2.4 Layer 3: the branching ("lightning") router (NXDB-5, measured 2026-12-12)
 
 The owner's lightning and nervous-system picture maps onto known, measurable algorithms:
 
@@ -168,6 +168,14 @@ The owner's lightning and nervous-system picture maps onto known, measurable alg
 
 Done when: on a 1,000+ partition store, beam routing at equal recall reads fewer bytes and is faster than gate+top-2
 (DBA-1) on both NVMe and HDD profiles. If not, it is recorded as a negative result.
+
+**Result (2026-12-12, [research/nxdb5-router-bench.md](../research/nxdb5-router-bench.md), 1,313 DBpedia
+partitions):** the tree beam alone is a **negative result** (no better than a flat top-k over all topics; it never
+reaches the gate's recall on topic questions). What wins is a **hybrid**: a per-partition word-pair sketch (4 bits per
+pair, 12 % of the text size in RAM) reads 1.8 partitions per exact lookup at 100 % recall (gate: 797 at 97.8 %), and
+new wording falls back to a ranked top-20 of topics (95.7 % reading 188; gate: 95.05 % reading 447). Reading in
+probability / cost order finds the target 21 to 31 % sooner on mixed NVMe/HDD stores. The gate loses because naive
+Bayes is over-confident: a 95 %-precision gate sits at 0.984 / 0.999999, so most queries read everything.
 
 ### 2.5 Layer 4: family executors
 
@@ -301,7 +309,8 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-2 | Storage class detection + bounded O_DIRECT read probe (`nxdb detect`, `nxdb probe`) | done 2026-12-12 (Linux) | 5 unit tests + cloud measurement |
 | NXDB-3 | Tier placement planner with strain guard (`nxdb plan`) | done 2026-12-12 | 5 unit tests + sample plan |
 | NXDB-4 | Batched async reads (io_uring / IoRing) behind the planner | not started | Measured gain on NVMe and HDD |
-| NXDB-5 | Branching router (beam, storage-aware cost) | not started | Beats DBA-1 gate+top-2 at equal recall |
+| NXDB-5 | Branching router (beam, storage-aware cost) | **done 2026-12-12**: `router.rs` + `nxdb route-bench`; hybrid (sketch, else top-20 topics) beats the gate 440x (exact) and 2.4x (topical) at equal or better recall; tree beam is a negative result; probability / cost order 21-31 % sooner ([research](../research/nxdb5-router-bench.md)) | Beats DBA-1 gate+top-2 at equal recall |
+| NXDB-5b | Store each partition's word-pair sketch in a `meta` segment, load sketches at open, hybrid router in the live read path, sketch RAM cap with spill to NVMe | not started | Same recall as the benchmark when sketches come from partition files; RAM cap test |
 | NXDB-6 | Focal composer: context budget, compression slot, provenance | not started | Unit + eval |
 | NXDB-7 | Escalation policy (verify, escalate once) | not started | Eval |
 | NXDB-8 | Focal vs larger-model eval on a fact-heavy set | not started | Measured |
@@ -343,6 +352,7 @@ PC checks (queued by the coordinator, A: drive, never the D: working tree):
 | NXDB-PC-3 | Expert hit-rate trace on the 671B `.nxm` files on A:, then `nxdb bound --hit <measured>` |
 | NXDB-PC-4 | TwIL-8B GPU runs (TWL-6) under the GPU safety rules |
 | NXDB-PC-5 | TwIL-8B CPU runs (TWL-9) on the 5900X |
+| NXDB-PC-6 | Router read orders on real drives: `nxdb probe` the owner's NVMe and HDD (small caps), then replay the NXDB-5 benchmark's read orders with the measured figures instead of the typical ones; light CPU, needs the DBpedia files on A: |
 
 ---
 
