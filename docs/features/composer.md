@@ -53,6 +53,13 @@ flowchart LR
   in order, joined with ` ... `. A model-based compressor (LLMLingua-class, NTI) can replace it later.
 * **Budget**: chunks are added best first while they fit (estimate: characters / 4); at most `--chunks` chunks; only
   the top 4 x `--chunks` ranked documents are considered.
+  * NXDB-38d: a document that holds the question (or the run found) as written but does not fit, such as a long
+    research page, is cut to its best sentences (`compose::trim`) instead of dropped.
+  * A sentence scores the BM25 weights of its question words, plus a bonus for holding the question or run and for
+    being first. The best sentences are kept, in document order, within half of the budget.
+  * Other long documents are still dropped, because cutting them too cost topical hits.
+  * Research pages: 60 / 60 answers in the context, against 0 / 60 before and catdb's 8 / 60
+    ([research/nxdb38d-long-documents.md](../research/nxdb38d-long-documents.md)).
 * **Provenance**: each chunk carries `source` (`nxdb:<shard>#<doc id>`), the partition's Merkle root, its score,
   whether it matched exactly and whether it was compressed.
 * `--render` prints a prompt-ready block: a header saying the context is data, then `[n] source` and the text.
@@ -66,6 +73,7 @@ Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` in `store.rs`, `router::s
 | Indirect prompt injection from stored text (closing a chat template, fake system turns) | `render` labels the block as data and breaks up `<|`, `|>`, `<think>`, `</think>`, `[INST]`, `[/INST]`, `<s>`, `</s>`; control characters replaced. The runtime must still encode retrieved text as plain text | OWASP LLM01, CWE-74, CWE-150 |
 | Tampered partitions | text comes only through the chunk-verified reader; provenance carries the partition root for re-verification | NIST SI-7, CWE-345 |
 | Huge questions or settings | question <= 64 KiB, no NUL; budget 64..32,768, partitions 1..256, chunks 1..256, per-leaf 1..64, k and max-sketch 1..1,000, span-reads 0..64 | CWE-20, CWE-400 |
+| Cutting long documents (NXDB-38d) | at most 4,096 sentences of one document are scored; the cut uses at most half of the budget | CWE-400 |
 | Run search cost (NXDB-38c) | only the first 32 tokens are scanned (at most 31 sketch passes); at most 16 runs tried and `--span-reads` partitions read; nothing is computed when the question's words cannot reach the least weight | CWE-400 |
 | Unbounded ranking work | only the top 4 x chunks ranked documents are considered for the budget | CWE-400 |
 | Hash misuse | SHA-256 for exact duplicates; FNV-1a for near-duplicate statistics only, never for a security decision | NIST SC-13 |
@@ -111,11 +119,15 @@ None added (serde, serde_json, sha2 already pinned).
 | `question must be at most 64 KiB without NUL` | shorten the question |
 | empty `chunks` | the budget is smaller than every candidate: raise `--budget` or keep compression on |
 | `path` is `sketch+topics` | the word pairs were found but not the exact phrase; the context comes from topics |
-| `path` is `span` but the answer is missing | the run was found; the document may be cut by the budget (long pages: row NXDB-38d) or the run names something else. Quote the name as written, or raise `--budget` |
+| `path` is `span` but the answer is missing | the run was found but names something else, or the answer shares no word with the question (a cut keeps sentences that share question words). Quote the name as written, or raise `--budget` |
+| `dropped_budget` > 0 | a document did not fit what was left: exact documents are cut to fit (NXDB-38d), others dropped. Raise `--budget`, or keep compression on |
 | a plain question still takes `topics` | no run of its words is stored as written (spelling, word order), or every run has more than `--max-sketch` partitions; try `--span-reads 64` or the name alone |
 
 ## 8. Test evidence
 
+* NXDB-38d (2026-12-12): unit tests `compose::tests::trim_keeps_the_answering_sentences_in_order_within_the_cap` and
+  `compose::tests::a_long_exact_document_is_cut_to_its_answer_instead_of_dropped`; 116 crate unit tests pass.
+  Measured: [research/nxdb38d-long-documents.md](../research/nxdb38d-long-documents.md).
 * NXDB-38c (2026-12-12): unit tests `compose::tests::plain_questions_find_the_named_document_by_a_rare_run`
   (span path, off switch, sketch path unchanged, old settings get the default) and
   `router::tests::spans_find_the_rare_run_of_a_plain_question`; 114 crate unit tests pass. Measured:

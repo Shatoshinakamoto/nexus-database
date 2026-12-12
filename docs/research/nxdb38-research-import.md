@@ -1,5 +1,12 @@
 # NXDB-38: research cache and document import, measured against catdb
 
+> **Update 2026-12-12 (later the same day).** The two recall gaps found here are closed:
+> * Plain questions: handbook 0 / 40 -> 40 / 40 ([NXDB-38c](nxdb38c-plain-questions.md)).
+> * Pages: 0 / 60 -> 60 / 60 answers cited, and phrases 21 / 60 -> 60 / 60 ([NXDB-38d](nxdb38d-long-documents.md));
+>   catdb has 8 / 60.
+>
+> catdb still wins the one-shot write and lookup times (NXDB-38b).
+
 Plan row NXDB-38 ([plan](../roadmap/NXDB-ARCHITECTURE-PLAN.md)). Raw numbers:
 [data/nxdb38/bench.json](data/nxdb38/bench.json). Benchmark script:
 [scripts/bench/nxdb38_bench.py](../../scripts/bench/nxdb38_bench.py) ([command page](../commands/nxdb38-bench.md)).

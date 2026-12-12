@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-12 — Bounded cutting of long documents (NXDB-38d)
+- **Type:** hardening (new text processing, built with its limits)
+- **CVE / CWE / advisory:** none; CWE-400
+- **Severity:** n/a (new feature)
+- **Affected:** crates/nxdb `compose.rs` (`trim`, `MAX_TRIM_SENTENCES`, `TRIM_BUDGET_SHARE`, `is_stopword`),
+  `router.rs` (run weights)
+- **What changed:** a retrieved document that does not fit the budget may now be cut to its best sentences. At most
+  4,096 sentences of one document are scored, and the result uses at most half of the budget. Only the
+  chunk-verified text is used. The cut text goes through the same `clean` / `neutralise` steps as before, so stored
+  text still cannot close a chat template (OWASP LLM01, CWE-74).
+- **Why it is secure now:** the work per document is bounded (CWE-400, NIST SC-5), no new input path and no new
+  dependency.
+- **Verification:** `cargo test -p nxdb --release` (116 unit + 2 process tests), `cargo clippy --release -p nxdb
+  --all-targets -- -D warnings` clean.
+
 ## 2026-12-12 — Bounded run search for plain questions (NXDB-38c)
 - **Type:** hardening (new query work, built with its limits)
 - **CVE / CWE / advisory:** none; CWE-400 (bounded work per question), CWE-20 (setting range), CWE-345 (integrity

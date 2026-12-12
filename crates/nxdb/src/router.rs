@@ -52,7 +52,8 @@ const SHORT_QUERY_WORDS: usize = 4;
 /// NXDB-38c: question tokens scanned for runs (`Index::spans`); a longer input is a passage, not a lookup.
 pub const MAX_SPAN_TOKENS: usize = 32;
 /// NXDB-38c: words that make a question a question ("what is", "tell me about", "can you describe") instead of
-/// naming what it is about. They give a run no weight (they still count for the topic models and for BM25).
+/// naming what it is about. They give a run no weight, nor do the composer's stop words (they still count for the
+/// topic models and for BM25).
 pub const QUESTION_WORDS: &[&str] = &[
     "a",
     "about",
@@ -1159,7 +1160,11 @@ impl Index {
         }
         let weight = |w: &str| -> f64 {
             match &leaves[w] {
-                Some(ls) if !QUESTION_WORDS.contains(&w) => (live / ls.len() as f64).ln().max(0.0),
+                // Question words and stop words name nothing; in a store with few topics "at" or "of" would
+                // otherwise weigh as much as a name.
+                Some(ls) if !QUESTION_WORDS.contains(&w) && !crate::compose::is_stopword(w) => {
+                    (live / ls.len() as f64).ln().max(0.0)
+                }
                 _ => 0.0,
             }
         };

@@ -65,7 +65,7 @@ The NXDB-38 bench was rerun on fresh copies of both stores:
 |---|---|---|
 | Handbook, plain question (40) | **40 / 40** (was 0 / 0) | 40 / 40 |
 | Handbook, phrase (40) | 40 / 40 | 40 / 40 |
-| Pages, plain question (60) | 0 / 0 | 8 / 60 |
+| Pages, plain question (60) | 0 / 0 (60 / 60 after NXDB-38d) | 8 / 60 |
 | Pages, phrase (60) | 21 / 60 | 8 / 60 |
 
 The pages still miss, and the router is no longer the reason. The run is found (`path` = `span`), but the page
@@ -85,6 +85,7 @@ All on the same 1,000 plain questions and the 2,000 topical questions.
 | Share >= 0.5 or 0.7, read topics too after a run | 930 | 1,774 | no: plain p50 3.3 -> 17 ms and 8.4 partitions for +2 hits |
 | Span reads 8 / 16 / **32** / 64 (with a fix: a run's other partitions are read even when a document already read holds it) | 937 / 967 / **978** / 978 | | 32: same hits as 64, p95 43 ms vs 45 |
 | Least run weight 0.0001 / **0.05** / 0.3 / ln 2 | 978 / **976** / 973 / 960 | | 0.05: drops "about it" in "tell me about it" (no reads), keeps names of common words ("Horizon") |
+| Stop words weigh nothing too (added with NXDB-38d; in a 2-topic store "at" weighed as much as a name) | 976 | 1,773 | yes: same numbers |
 
 ## Limits
 

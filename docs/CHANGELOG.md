@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-38d: long documents cut to their answer)
+
+### Added
+- `compose::trim`: a document that holds the question (or the NXDB-38c run) as written but does not fit the budget is
+  cut to its best sentences instead of dropped. Sentences are scored by BM25 weights plus run and lead bonuses, kept
+  in document order, within half of the budget. Research pages (NXDB-38 bench): 0 / 60 -> 60 / 60 answers cited for
+  plain questions and 21 / 60 -> 60 / 60 for phrases (catdb 8 / 60). DBpedia hit rates are unchanged.
+- Tests `trim_keeps_the_answering_sentences_in_order_within_the_cap`,
+  `a_long_exact_document_is_cut_to_its_answer_instead_of_dropped`; 116 unit + 2 process tests.
+- docs/research/nxdb38d-long-documents.md with data/nxdb38d/results.json.
+
+### Changed
+- Run weights (NXDB-38c) ignore the composer's stop words as well as question words (`compose::is_stopword`). In a
+  store with few topics, "at" or "of" had weighed as much as a name. DBpedia numbers are unchanged.
+
 ## 2026-12-12 (NXDB-38c: plain questions about stored text)
 
 ### Added

@@ -1,0 +1,334 @@
+{
+ "_about": "NXDB-38d long documents cut to their answer (docs/research/nxdb38d-long-documents.md). Numbers only. NXDB-38 bench (synthetic handbook + 60 pages of ~18 KB, seed 38) on fresh copies of the 240,942-doc DBpedia stores; DBpedia sets as in NXDB-38c. nexus-database 1fd49a0 + NXDB-38d working tree, 2026-12-12 ~23:20-23:50Z, cloud box. catdb: nexus-catdb CLI from nexus-engine main dbf8a4cc7.",
+ "nxdb38_bench": {
+  "seed": 38,
+  "document": {
+   "markdown_bytes": 205967,
+   "sections": 120,
+   "docx_bytes": 71609,
+   "pdf_bytes": 355056
+  },
+  "convert_only": {
+   "docx": {
+    "seconds": 0.029,
+    "ok": true,
+    "markdown_bytes": 205966
+   },
+   "pdf": {
+    "seconds": 0.161,
+    "ok": true,
+    "markdown_bytes": 206001
+   }
+  },
+  "import": {
+   "docx": {
+    "nxdb_first": {
+     "exit": 0,
+     "seconds": 0.939,
+     "rss_mib": 23.3,
+     "parts": 120,
+     "new": 120,
+     "teach_ms": 882.3
+    },
+    "catdb_first": {
+     "exit": 0,
+     "seconds": 0.852,
+     "rss_mib": 12.2,
+     "parts": 120,
+     "new": 120
+    },
+    "nxdb_again": {
+     "exit": 0,
+     "seconds": 0.236,
+     "rss_mib": 23.1,
+     "parts": 120,
+     "new": 0,
+     "teach_ms": 190.6
+    },
+    "catdb_again": {
+     "exit": 0,
+     "seconds": 0.035,
+     "rss_mib": 12.2,
+     "parts": 120,
+     "new": 0
+    }
+   },
+   "pdf": {
+    "nxdb_first": {
+     "exit": 0,
+     "seconds": 1.04,
+     "rss_mib": 24.5,
+     "parts": 120,
+     "new": 120,
+     "teach_ms": 853.8
+    },
+    "catdb_first": {
+     "exit": 0,
+     "seconds": 0.753,
+     "rss_mib": 19.1,
+     "parts": 120,
+     "new": 120
+    },
+    "nxdb_again": {
+     "exit": 0,
+     "seconds": 0.397,
+     "rss_mib": 23.2,
+     "parts": 120,
+     "new": 0,
+     "teach_ms": 199.5
+    },
+    "catdb_again": {
+     "exit": 0,
+     "seconds": 0.176,
+     "rss_mib": 19.0,
+     "parts": 120,
+     "new": 0
+    }
+   }
+  },
+  "document_recall": {
+   "question": {
+    "nxdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0505,
+      "min": 0.0423,
+      "max": 0.0804
+     },
+     "questions": 40
+    },
+    "catdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0506,
+      "min": 0.0487,
+      "max": 0.0693
+     },
+     "questions": 40
+    }
+   },
+   "phrase": {
+    "nxdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0438,
+      "min": 0.0355,
+      "max": 0.0504
+     },
+     "questions": 40
+    },
+    "catdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0341,
+      "min": 0.0327,
+      "max": 0.0403
+     },
+     "questions": 40
+    }
+   }
+  },
+  "pages": {
+   "count": 60,
+   "bytes_p50": 14683.0,
+   "fact_paragraph_p50": 12.0
+  },
+  "research": {
+   "remember_seconds": {
+    "nxdb": {
+     "n": 60,
+     "p50": 0.0489,
+     "min": 0.0391,
+     "max": 0.0652
+    },
+    "catdb": {
+     "n": 60,
+     "p50": 0.0123,
+     "min": 0.0109,
+     "max": 0.0147
+    }
+   },
+   "remember_rss_mib": {
+    "nxdb": {
+     "n": 60,
+     "p50": 23.4082,
+     "min": 23.082,
+     "max": 27.9609
+    },
+    "catdb": {
+     "n": 60,
+     "p50": 12.25,
+     "min": 12.25,
+     "max": 12.25
+    }
+   },
+   "lookup_seconds": {
+    "nxdb": {
+     "n": 60,
+     "p50": 0.0079,
+     "min": 0.0065,
+     "max": 0.0098
+    },
+    "catdb": {
+     "n": 60,
+     "p50": 0.0038,
+     "min": 0.0032,
+     "max": 0.0055
+    }
+   },
+   "fresh": {
+    "nxdb": 60,
+    "catdb": 60
+   }
+  },
+  "research_recall": {
+   "question": {
+    "nxdb": {
+     "answer": 60,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0639,
+      "min": 0.0526,
+      "max": 0.0693
+     },
+     "questions": 60
+    },
+    "catdb": {
+     "answer": 8,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.051,
+      "min": 0.0484,
+      "max": 0.057
+     },
+     "questions": 60
+    }
+   },
+   "phrase": {
+    "nxdb": {
+     "answer": 60,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0587,
+      "min": 0.0394,
+      "max": 0.0725
+     },
+     "questions": 60
+    },
+    "catdb": {
+     "answer": 8,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0334,
+      "min": 0.0305,
+      "max": 0.5034
+     },
+     "questions": 60
+    }
+   }
+  },
+  "changed_pages": {
+   "nxdb_one_copy": 10,
+   "catdb_passages_before": 241242,
+   "catdb_passages_after": 241242,
+   "changed": 10
+  }
+ },
+ "dbpedia_final": {
+  "nxdb-plain": {
+   "questions": 1000,
+   "hit": 976,
+   "hit_rate": 0.976,
+   "hit_ci95": [
+    0.9645370942812993,
+    0.9838198315831997
+   ],
+   "ms_p50": 3.949989,
+   "ms_p95": 44.414572,
+   "partitions_read_mean": 3.829,
+   "context_chars_mean": 5013.718,
+   "paths": {
+    "span": 985,
+    "topics": 5,
+    "sketch+topics": 10
+   }
+  },
+  "nxdb-name": {
+   "questions": 1000,
+   "hit": 981,
+   "hit_rate": 0.981,
+   "hit_ci95": [
+    0.9705155439877599,
+    0.9878031142912823
+   ],
+   "ms_p50": 9.582785,
+   "ms_p95": 86.276201,
+   "partitions_read_mean": 12.082,
+   "context_chars_mean": 5008.327,
+   "paths": {
+    "sketch": 903,
+    "span": 82,
+    "topics": 15
+   }
+  },
+  "nxdb-known": {
+   "questions": 2000,
+   "hit": 1982,
+   "hit_rate": 0.991,
+   "hit_ci95": [
+    0.9858179592485349,
+    0.9942995002916332
+   ],
+   "ms_p50": 3.439526,
+   "ms_p95": 15.460211999999999,
+   "partitions_read_mean": 1.702,
+   "context_chars_mean": 4805.4905,
+   "paths": {
+    "sketch": 2000
+   }
+  },
+  "nxdb-topical": {
+   "questions": 2000,
+   "hit": 1773,
+   "hit_rate": 0.8865,
+   "hit_ci95": [
+    0.8718508630057046,
+    0.899667259422554
+   ],
+   "ms_p50": 38.844364999999996,
+   "ms_p95": 67.063085,
+   "partitions_read_mean": 7.9065,
+   "leaf_precision_mean": 0.7259325414867647,
+   "context_chars_mean": 4536.37,
+   "paths": {
+    "topics": 1952,
+    "span": 45,
+    "sketch+topics": 3
+   }
+  }
+ },
+ "contexts_identical_vs_nxdb38c": {
+  "known": "1980/2000",
+  "topical": "1998/2000",
+  "plain": "994/1000",
+  "name": "993/1000"
+ },
+ "trim_rule_choice_topical_hits": {
+  "before (NXDB-38c)": 1773,
+  "cut every long document, half the budget": 1767,
+  "cut every long document, quarter of the budget": 1769,
+  "cut only documents that hold the question or run, half the budget (kept)": 1773
+ }
+}

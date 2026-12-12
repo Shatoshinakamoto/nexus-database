@@ -43,6 +43,8 @@ pub const MAX_CHUNKS: usize = 256;
 pub const MAX_QUESTION_BYTES: usize = 64 * 1024;
 /// Shingle Jaccard similarity at or above which two documents count as near duplicates.
 const NEAR_DUP_JACCARD: f64 = 0.8;
+/// NXDB-38d: sentences of one document considered when cutting it to the budget.
+const MAX_TRIM_SENTENCES: usize = 4096;
 /// Score added to documents that contain the question's words in order (they rank above any BM25 score).
 const EXACT_BONUS: f64 = 1e6;
 /// NXDB-38c: partitions read at most to find a run of the question's words (`ComposeCfg::span_reads`). Measured on
@@ -56,6 +58,13 @@ pub const MIN_SPAN_SHARE: f64 = 0.7;
 pub const MAX_SPAN_READS: usize = 64;
 /// NXDB-38c: runs tried at most, rarest first.
 const MAX_SPANS: usize = 16;
+/// NXDB-38d: a document longer than what is left of the budget is cut to its best sentences, using at most this share
+/// of the whole budget (the rest stays for other documents).
+const TRIM_BUDGET_SHARE: f64 = 0.5;
+/// NXDB-38d: sentence score added for holding the question (or the run that was found) as written.
+const TRIM_RUN_BONUS: f64 = 1e3;
+/// NXDB-38d: sentence score added to a document's first sentence (it usually says what the document is about).
+const TRIM_LEAD_BONUS: f64 = 1.0;
 /// Stop filling when fewer tokens than this remain.
 const MIN_CHUNK_TOKENS: usize = 16;
 const BM25_K1: f64 = 1.2;
@@ -225,6 +234,11 @@ pub fn est_tokens(s: &str) -> usize {
     s.chars().count().div_ceil(4).max(1)
 }
 
+/// True for a word of the small English stop-word list (NXDB-38c: such words give a run of words no weight).
+pub(crate) fn is_stopword(w: &str) -> bool {
+    STOPWORDS.contains(&w)
+}
+
 /// The question's distinct content words (stop words and one-letter words removed), at most 64.
 pub fn content_terms(q: &str) -> Vec<String> {
     let stop: HashSet<&str> = STOPWORDS.iter().copied().collect();
@@ -274,6 +288,54 @@ pub fn extract(text: &str, terms: &HashSet<&str>) -> (String, bool) {
     } else {
         (keep.join(" ... "), true)
     }
+}
+
+/// NXDB-38d: cuts a document that does not fit to its best sentences, in document order, within `max_tokens`
+/// (same estimate as the budget: characters / 4, separators included). A sentence scores the sum of `weights` over
+/// its distinct words, plus `TRIM_RUN_BONUS` when it holds `run` as written and `TRIM_LEAD_BONUS` for the first
+/// sentence; sentences scoring 0 are never kept. None when not even one scoring sentence fits.
+///
+/// Security: works on at most `MAX_TRIM_SENTENCES` sentences, so a document of many tiny sentences cannot make the
+/// ranking expensive (CWE-400).
+pub fn trim(text: &str, weights: &HashMap<&str, f64>, run: &[String], max_tokens: usize) -> Option<String> {
+    const SEP: &str = " ... ";
+    let ss: Vec<&str> = sentences(text).into_iter().take(MAX_TRIM_SENTENCES).collect();
+    let mut scored: Vec<(f64, usize, usize)> = ss
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let toks = tokens(s);
+            let mut seen = HashSet::new();
+            let mut sc: f64 = toks
+                .iter()
+                .filter(|t| seen.insert(t.as_str()))
+                .map(|t| weights.get(t.as_str()).copied().unwrap_or(0.0))
+                .sum();
+            if !run.is_empty() && toks.windows(run.len()).any(|w| w == run) {
+                sc += TRIM_RUN_BONUS;
+            }
+            if i == 0 && sc > 0.0 {
+                sc += TRIM_LEAD_BONUS;
+            }
+            (sc, i, s.chars().count())
+        })
+        .filter(|x| x.0 > 0.0)
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let max_chars = max_tokens.saturating_mul(4);
+    let (mut keep, mut chars) = (Vec::new(), 0usize);
+    for (_, i, n) in scored {
+        let add = n + if keep.is_empty() { 0 } else { SEP.len() };
+        if chars + add <= max_chars {
+            chars += add;
+            keep.push(i);
+        }
+    }
+    if keep.is_empty() {
+        return None;
+    }
+    keep.sort_unstable();
+    Some(keep.iter().map(|&i| ss[i]).collect::<Vec<_>>().join(SEP))
 }
 
 /// Replaces control characters (except newline and tab) with spaces (CWE-150).
@@ -445,6 +507,8 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
     // phrase of its answer): look for its rarest run of words as written, within `span_reads` partition reads.
     // Runs are tried rarest first; documents already read are checked before anything new is read.
     let mut span_words = 0;
+    // The words the exact documents hold as written: the whole question, or the run found (NXDB-38c).
+    let mut exact_run: &[String] = &want;
     if !found_exact && cfg.span_reads > 0 {
         // A run that names little of what the question is about (a rare name inside a long passage) would replace
         // the topic path with documents that only share that name: measured, it cost topical hits (NXDB-38c).
@@ -475,6 +539,7 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
                 }
                 if rd.found_exact {
                     span_words = run.len();
+                    exact_run = run;
                     break;
                 }
                 if left == 0 {
@@ -525,6 +590,11 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
         })
         .collect();
     let avgdl = (cands.iter().map(|c| c.toks.len()).sum::<usize>() as f64 / n.max(1.0)).max(1.0);
+    // NXDB-38d: the BM25 word weights, reused to pick the sentences of a document that has to be cut.
+    let idf: HashMap<&str, f64> = df
+        .iter()
+        .map(|(t, d)| (*t, (1.0 + (n - *d as f64 + 0.5) / (*d as f64 + 0.5)).ln()))
+        .collect();
     let score = |c: &Cand| -> f64 {
         let base = match cfg.scoring {
             Scoring::ReadOrder => -(c.pos as f64),
@@ -565,16 +635,35 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
             }
             kept_shingles.push(sh);
         }
-        let (text, compressed) = if cfg.compress {
+        let (text, mut compressed) = if cfg.compress {
             extract(&c.text, &term_set)
         } else {
             (c.text.trim().to_string(), false)
         };
-        let text = clean(&text);
-        let t = est_tokens(&text);
+        let mut text = clean(&text);
+        let mut t = est_tokens(&text);
         if t > remaining {
-            over += 1;
-            continue;
+            // NXDB-38d: a long document that holds the question (or the run found) as written, such as a research
+            // page, is cut to the sentences that answer instead of being dropped, within half of the budget so the
+            // next documents still get room. Other long documents are dropped as before: cutting them too cost
+            // 4-6 topical hits of 2,000 (docs/research/nxdb38d-long-documents.md). Without compression the caller
+            // asked for whole documents: dropped as before.
+            let cap = remaining.min((cfg.budget_tokens as f64 * TRIM_BUDGET_SHARE) as usize);
+            match (cfg.compress && c.exact, trim(&c.text, &idf, exact_run, cap)) {
+                (true, Some(cut)) => {
+                    text = clean(&cut);
+                    t = est_tokens(&text);
+                    compressed = true;
+                }
+                _ => {
+                    over += 1;
+                    continue;
+                }
+            }
+            if t > remaining {
+                over += 1;
+                continue;
+            }
         }
         remaining -= t;
         let shard = store.index.partitions[c.part].name.clone();
@@ -980,6 +1069,94 @@ mod tests {
         v.as_object_mut().unwrap().remove("span_reads");
         let old: ComposeCfg = serde_json::from_value(v).unwrap();
         assert_eq!(old.span_reads, DEFAULT_SPAN_READS);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn trim_keeps_the_answering_sentences_in_order_within_the_cap() {
+        let text = "Lead sentence about pumps. Filler words here. The zq7 valve opens at 300 kilopascals. \
+                    More filler. The pump is quiet.";
+        let w: HashMap<&str, f64> = [("zq7", 4.0), ("pump", 0.5), ("pumps", 0.5)].into_iter().collect();
+        let run: Vec<String> = tokens("zq7 valve");
+        // Everything that scores fits: lead (pumps + lead bonus), the answer, "the pump"; fillers never kept.
+        let all = trim(text, &w, &run, 1000).unwrap();
+        assert_eq!(
+            all,
+            "Lead sentence about pumps. ... The zq7 valve opens at 300 kilopascals. ... The pump is quiet."
+        );
+        // Tight cap: the answer first (run bonus), the rest only if it fits.
+        let cut = trim(text, &w, &run, 12).unwrap();
+        assert_eq!(cut, "The zq7 valve opens at 300 kilopascals.");
+        assert!(est_tokens(&cut) <= 12);
+        // Nothing fits, or nothing scores: None (the caller drops the document as before).
+        assert!(trim(text, &w, &run, 2).is_none());
+        assert!(trim("No match at all.", &w, &[], 100).is_none());
+    }
+
+    #[test]
+    fn a_long_exact_document_is_cut_to_its_answer_instead_of_dropped() {
+        let d = std::env::temp_dir().join(format!("nxdb-compose-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // About 3,000 tokens of filler sharing the question's common words, the answer near the end.
+        let mut long = String::new();
+        for i in 0..400 {
+            long.push_str(&format!("The station valve number {i} was checked again. "));
+        }
+        long.push_str("The kelmar valve opens at 470 kilopascals. ");
+        for i in 0..40 {
+            long.push_str(&format!("The station valve list {i} was noted. "));
+        }
+        let corpus = serde_json::json!({"id": 1, "l1": "W", "l2": "E", "l3": "pages", "shard": "W/E/pages/s000",
+            "text": long})
+        .to_string()
+            + "\n"
+            // A second topic: a store needs at least two.
+            + &serde_json::json!({"id": 2, "l1": "R", "l2": "S", "l3": "rivers", "shard": "R/S/rivers/s000",
+                "text": "The river flows to the sea."})
+            .to_string()
+            + "\n";
+        std::fs::write(d.join("corpus.jsonl"), corpus).unwrap();
+        crate::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        let st = Store::open(&d.join("store"), 64).unwrap();
+        let cfg = ComposeCfg {
+            budget_tokens: 256,
+            ..Default::default()
+        };
+        let q = "At what pressure does the kelmar valve open?";
+        let c = compose(&st, q, &cfg).unwrap();
+        assert_eq!(
+            c.chunks.len(),
+            1,
+            "{} {} {} {:?}",
+            c.path,
+            c.dropped_budget,
+            c.docs_scored,
+            c.chunks.iter().map(|x| x.doc).collect::<Vec<_>>()
+        );
+        let ch = &c.chunks[0];
+        assert!(
+            ch.exact && ch.compressed && ch.text.contains("470 kilopascals"),
+            "{} {} {} {} {}",
+            c.path,
+            c.span_words,
+            c.dropped_budget,
+            c.docs_scored,
+            ch.text
+        );
+        // At most half of the budget for a cut document.
+        assert!(ch.tokens <= 128 && c.tokens <= 256);
+        // Whole documents asked for: dropped as before.
+        let whole = compose(
+            &st,
+            q,
+            &ComposeCfg {
+                compress: false,
+                ..cfg.clone()
+            },
+        )
+        .unwrap();
+        assert!(whole.chunks.is_empty() && whole.dropped_budget == 1);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
