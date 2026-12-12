@@ -34,7 +34,7 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    compose, decision, escalate, feasibility, gguf, guards, mcp, placement, router, sign, storage, store, wear,
+    compose, decision, escalate, feasibility, gguf, guards, mcp, placement, router, sign, sliced, storage, store, wear,
     write_probe,
 };
 use std::path::{Path, PathBuf};
@@ -63,6 +63,7 @@ const USAGE: &str = "usage:
   nxdb decide-eval <decide-output.jsonl>
   nxdb compose <store-dir> <question> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render] [--sketch-ram-mb N]
+               [--sliced auto|off|ram|disk]
   nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
@@ -70,15 +71,18 @@ const USAGE: &str = "usage:
   nxdb escalate decide <decide-output.jsonl> --model NAME --threshold T (--temps FILE | --raw) [--attempt 0|1]
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
-  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N]
+  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
-  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N]
-  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N]
-  nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N]
+  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
+  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
+  nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
+  nxdb store slice <store-dir> [--max-groups 1..64]
+  nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
+  --sliced MODE: auto (default: sliced sketch only when sketches pass the RAM cap) | off | ram | disk
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
-  pack, gguf import/export, store build and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
+  pack, gguf import/export, store build, store slice and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
 const MAX_CAT_RANGE: u64 = 256 << 20;
@@ -89,6 +93,15 @@ fn chunk_flag(args: &[String]) -> Result<Option<u64>, String> {
         None => Ok(None),
         Some(k) if k.is_power_of_two() && (64..=65_536).contains(&k) => Ok(Some(k * 1024)),
         Some(_) => Err("--chunk-kb must be a power of two in 64..=65536".into()),
+    }
+}
+
+/// Parses `--sliced` (NXDB-5c): auto (default), off, ram or disk (allow-list).
+fn sliced_flag(args: &[String]) -> Result<sliced::SlicedUse, (u8, String)> {
+    match flag(args, "--sliced") {
+        None => Ok(sliced::SlicedUse::Auto),
+        Some(v) => sliced::SlicedUse::parse(v)
+            .ok_or_else(|| (2u8, format!("--sliced must be auto, off, ram or disk\n{USAGE}"))),
     }
 }
 
@@ -788,7 +801,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let ram = num::<u64>(args, "--sketch-ram-mb")
                 .map_err(|e| usage(&e))?
                 .unwrap_or(store::DEFAULT_SKETCH_RAM_MB);
-            let st = store::Store::open(Path::new(dir), ram).map_err(rt)?;
+            let st = store::Store::open_with(Path::new(dir), ram, sliced_flag(args)?).map_err(rt)?;
             if cmd == "compose-batch" {
                 // One `{"id", "question"}` per line (64 MiB / 100,000 lines / 64 KiB per line); one JSON line out
                 // per question: the rendered context, its sources and costs, or an error.
@@ -894,7 +907,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 if !mcp::valid_store_name(name) {
                     return Err(usage("store names: 1..32 of a-z, 0-9, _ and -"));
                 }
-                let mut st = store::Store::open(Path::new(dir), ram).map_err(rt)?;
+                let mut st = store::Store::open_with(Path::new(dir), ram, sliced_flag(args)?).map_err(rt)?;
                 st.set_cache_mb(cache_mb);
                 stores.insert(name.to_string(), st);
             }
@@ -946,7 +959,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         return Err(usage("query text longer than 64 KiB"));
                     }
                     let limit = bounded("--limit", 10, 1, 10_000)? as usize;
-                    let mut st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let mut st = store::Store::open_with(Path::new(d), ram, sliced_flag(args)?).map_err(rt)?;
                     st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
                     print(&st.query(q, max_sketch, k, limit, read_topics)).map_err(rt)
@@ -955,7 +968,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let d = args.get(2).ok_or_else(|| usage("store batch needs a store folder"))?;
                     let qf = args.get(3).ok_or_else(|| usage("store batch needs a queries file"))?;
                     let lq = bounded("--limit-queries", 100_000, 1, 100_000)? as usize;
-                    let mut st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let mut st = store::Store::open_with(Path::new(d), ram, sliced_flag(args)?).map_err(rt)?;
                     st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
                     print(&store::batch(&st, Path::new(qf), max_sketch, k, lq, read_topics).map_err(rt)?).map_err(rt)
@@ -977,7 +990,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         Some(z) if z.is_finite() && (0.0..=3.0).contains(&z) => z,
                         Some(_) => return Err(usage("--zipf must be in 0..=3")),
                     };
-                    let mut st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let mut st = store::Store::open_with(Path::new(d), ram, sliced_flag(args)?).map_err(rt)?;
                     st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
                     let r = store::concurrency(
@@ -995,7 +1008,37 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     .map_err(rt)?;
                     print(&r).map_err(rt)
                 }
-                _ => Err(usage("store needs build, query, batch or concurrency")),
+                Some("slice") => {
+                    // NXDB-5c: writes <store>/sketch-sliced.nxdbp (new file only) from the verified sketches.
+                    let d = args.get(2).ok_or_else(|| usage("store slice needs a store folder"))?;
+                    let mg = bounded(
+                        "--max-groups",
+                        sliced::DEFAULT_MAX_GROUPS as u64,
+                        1,
+                        sliced::MAX_GROUPS as u64,
+                    )?;
+                    // Planned: sketches were 8 % of the DBpedia store; a quarter of the folder leaves room, and the
+                    // charge is settled to the real file size.
+                    let dest = Path::new(d).join(sliced::SLICED_FILE);
+                    let charge = wear_begin(args, &dest, store_bytes(Path::new(d)) / 4 + (16 << 20))?;
+                    let rep = sliced::build(Path::new(d), mg as usize).map_err(rt)?;
+                    wear_end(charge, file_len(&dest));
+                    print(&rep).map_err(rt)
+                }
+                Some("slice-check") => {
+                    // NXDB-5c parity + latency: per-partition sketches vs sliced (RAM, disk). Read-only.
+                    let d = args
+                        .get(2)
+                        .ok_or_else(|| usage("store slice-check needs a store folder"))?;
+                    let qf = args
+                        .get(3)
+                        .ok_or_else(|| usage("store slice-check needs a queries file"))?;
+                    let lq = bounded("--limit-queries", 100_000, 1, 100_000)? as usize;
+                    print(&sliced::check(Path::new(d), Path::new(qf), lq).map_err(rt)?).map_err(rt)
+                }
+                _ => Err(usage(
+                    "store needs build, query, batch, concurrency, slice or slice-check",
+                )),
             }
         }
         _ => Err(usage("unknown command")),

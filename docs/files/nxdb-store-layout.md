@@ -10,6 +10,7 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 |---|---|
 | `router.nxdbp` | partition with one segment `router/topics` (kind `meta`); attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions` |
 | `parts/p000000.nxdbp` ... | one partition per shard (numbered in shard-name order); attributes `shard` (e.g. `Place/Stream/River/s000`) and `leaf` (its topic) |
+| `sketch-sliced.nxdbp` (optional) | the sliced sketch written by `nxdb store slice` (NXDB-5c): every partition's sketch as rows, bound to this store state ([format](nxdb-sliced-sketch.md)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are opened; anything else is ignored. Every file is
 an ordinary partition ([nxdb-partition-format.md](nxdb-partition-format.md)): chunk SHA-256s and a Merkle root, so

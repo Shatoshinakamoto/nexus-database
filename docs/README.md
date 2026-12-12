@@ -11,6 +11,7 @@
 | [research/nxdb18-partition-cache.md](research/nxdb18-partition-cache.md) | NXDB-18: shared partition cache, 1-4 agents, cache sizes, plain LRU vs admission, parity |
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
+| [research/nxdb5c-sliced-sketch.md](research/nxdb5c-sliced-sketch.md) | NXDB-5c: sliced sketch keeps the sketch path from disk (4.9 ms vs 380 ms per lookup over the RAM cap, identical candidates) and is 20x faster in RAM |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
 | [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |
 | [research/perspectives/03-storage-for-compute.md](research/perspectives/03-storage-for-compute.md) | What compute can honestly be traded for storage |
@@ -31,9 +32,11 @@
 | [features/wear-budget.md](features/wear-budget.md) | Per-drive daily write-wear budget and the bounded write probe (`nxdb wear`, `probe-write`) |
 | [features/partition-cache.md](features/partition-cache.md) | Shared partition cache for concurrent agents (`--cache-mb`, `nxdb store concurrency`) |
 | [features/composer.md](features/composer.md) | Focal context composer: route, rank, compress, budget, provenance (`nxdb compose`) |
+| [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
+| [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |

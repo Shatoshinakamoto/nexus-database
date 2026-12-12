@@ -25,7 +25,9 @@
 //   - Partition files are found by an allow-listed name pattern (`p` + 6 digits + `.nxdbp`), never by a name taken
 //     from file contents, so a store cannot point the reader outside its folder (CWE-22).
 //   - Sketch RAM cap: over the cap, sketches are dropped and the router uses topics only (recall kept, reads grow);
-//     the report says so (CWE-400, fail-safe).
+//     the report says so (CWE-400, fail-safe). NXDB-5c: when a sliced sketch file (sliced.rs) exists and matches
+//     the store state, the sketch path keeps working from it (rows in RAM if they fit the cap, else read per query,
+//     every chunk verified); a stale or invalid sliced file is not used and the report says why.
 //   - build writes only into a folder it creates (create_dir fails if it exists), every file through the partition
 //     writer's temp + no-clobber publish (CWE-367).
 //   - NXDB-18: an optional shared cache (cache.rs) keeps verified, parsed partitions under a byte cap; concurrent
@@ -39,6 +41,7 @@ use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use crate::router::{
     self, bigram_bytes, read_cost, scan_corpus, sketch_of, tokens, Index, PartitionInfo, RouterCfg, TopicCounts,
 };
+use crate::sliced::{SlicedSketch, SlicedUse};
 use crate::storage::{self, DeviceClass};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -57,6 +60,8 @@ pub const MAX_TOPICS_BYTES: u64 = 1 << 30;
 pub const MAX_SKETCH_BYTES: u64 = 256 << 20;
 /// Largest `docs/jsonl` segment read by a query.
 pub const MAX_DOCS_BYTES: u64 = 1 << 30;
+/// Largest sketch RAM cap accepted (MiB).
+pub const MAX_SKETCH_RAM_MB: u64 = 1 << 20;
 /// Default sketch RAM cap.
 pub const DEFAULT_SKETCH_RAM_MB: u64 = 1024;
 /// Chunk size for store partitions (small partitions; 64 KiB keeps verification granular).
@@ -82,6 +87,45 @@ fn part_file(i: usize) -> String {
 }
 
 /// True for names `build` writes: `p` + 6 digits + `.nxdbp`.
+/// Partition file names of a store, sorted (store order). Only allow-listed names directly inside `parts/`.
+pub(crate) fn list_parts(dir: &Path) -> Result<Vec<String>, String> {
+    // SECURITY: only allow-listed file names directly inside parts/ (CWE-22); sorted for a stable order.
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("parts"))
+        .map_err(|_| "cannot read parts folder".to_string())?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_part_file(n))
+        .collect();
+    if names.len() > MAX_PARTITIONS {
+        return Err("too many partitions".into());
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Checks that `dir` holds an nxdb store (router file with the store format attribute).
+pub(crate) fn check_store(dir: &Path) -> Result<(), String> {
+    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
+        return Err("not an nxdb store".into());
+    }
+    Ok(())
+}
+
+/// Loads every partition's sketch into `index` (a second pass, used when a preferred sliced sketch cannot be used).
+/// Each sketch is chunk-verified as on the first pass.
+fn load_sketches(files: &[PathBuf], index: &mut Index) -> Result<(), String> {
+    for (i, f) in files.iter().enumerate() {
+        let mut r = PartitionReader::open(f).map_err(|e| e.to_string())?;
+        index.partitions[i].sketch = Some(router::Bloom::from_bytes(&read_segment(
+            &mut r,
+            "router/sketch",
+            MAX_SKETCH_BYTES,
+        )?)?);
+    }
+    Ok(())
+}
+
 fn is_part_file(name: &str) -> bool {
     name.len() == 13
         && name.starts_with('p')
@@ -205,6 +249,9 @@ pub struct Store {
     /// Sketch bytes found in the files (kept in RAM only when under the cap).
     pub sketch_bytes: u64,
     pub sketches_in_ram: bool,
+    /// Sliced sketch state (NXDB-5c): `unused` (per-partition sketches in RAM), `off`, `none` (no file), `ram`,
+    /// `disk`, or `not used: <reason>` (stale or invalid file).
+    pub sliced: String,
     /// Shared parsed-partition cache (NXDB-18); None = read and parse on every query.
     cache: Option<PartCache>,
 }
@@ -242,8 +289,15 @@ pub struct QueryReport {
 
 impl Store {
     /// Opens a store folder: router state from router.nxdbp, one sketch per partition file, all chunk-verified.
-    /// Sketches are kept in RAM only if their total is at most `sketch_ram_mb` MiB.
+    /// Sketches are kept in RAM only if their total is at most `sketch_ram_mb` MiB; over the cap a matching sliced
+    /// sketch file is used when present (`SlicedUse::Auto`).
     pub fn open(dir: &Path, sketch_ram_mb: u64) -> Result<Store, String> {
+        Self::open_with(dir, sketch_ram_mb, SlicedUse::Auto)
+    }
+
+    /// `open` with an explicit sliced-sketch choice (NXDB-5c). `Ram` and `Disk` skip the per-partition sketches and
+    /// fail if the sliced file is missing or unusable (the operator asked for it); `Auto` falls back to topics.
+    pub fn open_with(dir: &Path, sketch_ram_mb: u64, sliced_use: SlicedUse) -> Result<Store, String> {
         let t0 = Instant::now();
         let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
         if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
@@ -251,25 +305,21 @@ impl Store {
         }
         let counts = TopicCounts::decode(&read_segment(&mut rr, "router/topics", MAX_TOPICS_BYTES)?)?;
         let leaf_of: HashMap<String, usize> = counts.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
-        // SECURITY: only allow-listed file names directly inside parts/ (CWE-22); sorted for a stable order.
-        let mut names: Vec<String> = std::fs::read_dir(dir.join("parts"))
-            .map_err(|_| "cannot read parts folder".to_string())?
-            .filter_map(|e| e.ok())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| is_part_file(n))
-            .collect();
-        if names.len() > MAX_PARTITIONS {
-            return Err("too many partitions".into());
-        }
-        names.sort();
+        let names = list_parts(dir)?;
         let cap = sketch_ram_mb.saturating_mul(1 << 20);
         let mut parts = Vec::with_capacity(names.len());
         let mut files = Vec::with_capacity(names.len());
+        let mut names_roots = Vec::with_capacity(names.len());
         let mut sketch_bytes = 0u64;
-        let mut keep = true;
+        // NXDB-5c: in Auto mode a sliced sketch file is preferred (same candidates; on the DBpedia bench its sketch
+        // pass took 13 us vs 244 us for 1,313 per-partition filters, at +7 % RAM), so the per-partition sketches
+        // are loaded only when there is no sliced file or it cannot be used. Forced sliced modes never load them.
+        let prefer_sliced = sliced_use == SlicedUse::Auto && dir.join(crate::sliced::SLICED_FILE).exists();
+        let mut keep = sliced_use == SlicedUse::Off || (sliced_use == SlicedUse::Auto && !prefer_sliced);
         for n in names {
             let path = dir.join("parts").join(&n);
             let mut r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
+            names_roots.push((n.clone(), r.manifest().root.clone()));
             let attrs = &r.manifest().attrs;
             let shard = attrs.get("shard").cloned().ok_or_else(|| format!("{n}: no shard"))?;
             let leaf = attrs
@@ -309,6 +359,51 @@ impl Store {
         if !keep {
             index.drop_sketches();
         }
+        // Would the per-partition sketches fit the RAM cap?
+        let fits = sketch_bytes <= cap;
+        let sliced = match sliced_use {
+            SlicedUse::Off => if keep { "unused" } else { "off" }.to_string(),
+            SlicedUse::Auto if !prefer_sliced => if keep { "unused" } else { "none" }.to_string(),
+            mode => {
+                let ram_cap = match mode {
+                    SlicedUse::Ram => u64::MAX,
+                    SlicedUse::Disk => 0,
+                    _ => cap,
+                };
+                match SlicedSketch::open(dir, &names_roots, ram_cap) {
+                    // Auto takes the sliced sketch in RAM, or from disk when the per-partition sketches do not fit
+                    // either; forced modes take it as asked.
+                    Ok(Some(s)) if s.in_ram() || mode != SlicedUse::Auto || !fits => {
+                        let st = if s.in_ram() { "ram" } else { "disk" };
+                        index.set_sliced(Some(s));
+                        st.to_string()
+                    }
+                    Ok(other) if mode == SlicedUse::Auto => {
+                        let why = if other.is_some() {
+                            "sliced rows do not fit the RAM cap"
+                        } else {
+                            "no file"
+                        };
+                        load_sketches(&files, &mut index)?;
+                        keep = true;
+                        format!("unused: {why}")
+                    }
+                    Err(e) if mode == SlicedUse::Auto => {
+                        // SECURITY: a stale or invalid sliced file is never trusted (NIST SI-7); fall back to the
+                        // per-partition sketches when they fit, else to topics (recall kept, CWE-636 avoided).
+                        if fits {
+                            load_sketches(&files, &mut index)?;
+                            keep = true;
+                            format!("unused: {e}")
+                        } else {
+                            format!("not used: {e}")
+                        }
+                    }
+                    Ok(_) => return Err(format!("no {} in the store folder", crate::sliced::SLICED_FILE)),
+                    Err(e) => return Err(format!("sliced sketch: {e}")),
+                }
+            }
+        };
         Ok(Store {
             dir: dir.to_path_buf(),
             class: storage::detect_class(dir).class,
@@ -318,6 +413,7 @@ impl Store {
             cache: None,
             sketch_bytes,
             sketches_in_ram: keep,
+            sliced,
         })
     }
 
@@ -333,11 +429,8 @@ impl Store {
     /// read when `read_topics` is set (the composer, NXDB-6, decides what to read there). At most `limit` matches.
     pub fn query(&self, q: &str, max_sketch: usize, k: usize, limit: usize, read_topics: bool) -> QueryReport {
         let t0 = Instant::now();
-        let mut sel = router::select(&self.index, &RouterCfg::Hybrid { max_sketch, k }, q);
-        let sketch_path = self.index.sketches_ready() && {
-            let n = self.index.sketch_pass(q, None).len();
-            n >= 1 && n <= max_sketch
-        };
+        // One sketch pass decides both the selection and the path (NXDB-5c: a pass may read sliced rows).
+        let (mut sel, sketch_path) = router::select_hybrid(&self.index, q, max_sketch, k);
         self.order_by_p_per_cost(&mut sel);
         let mut route_ms = t0.elapsed().as_secs_f64() * 1e3;
         let want = tokens(q);
@@ -476,14 +569,6 @@ impl Store {
         Some((docs, data.len() as u64, root))
     }
 
-    /// True when the hybrid router takes the sketch path for `q` (1..=max_sketch partitions hold its word pairs).
-    pub(crate) fn sketch_path(&self, q: &str, max_sketch: usize) -> bool {
-        self.index.sketches_ready() && {
-            let n = self.index.sketch_pass(q, None).len();
-            n >= 1 && n <= max_sketch
-        }
-    }
-
     /// Turns the shared partition cache on with `mb` MiB (0 turns it off and drops it).
     pub fn set_cache_mb(&mut self, mb: u64) {
         self.cache = (mb > 0).then(|| PartCache::new((mb.min(1 << 20) as usize) << 20, self.files.len()));
@@ -541,6 +626,11 @@ pub struct BatchReport {
     pub open_seconds: f64,
     pub sketch_mb: f64,
     pub sketches_in_ram: bool,
+    /// Sliced sketch state (NXDB-5c), as `Store::sliced`.
+    pub sliced: String,
+    /// Sliced rows read from disk per query (disk mode), and rows that failed their check.
+    pub sliced_rows_per_query: f64,
+    pub sliced_read_errors: u64,
     pub drive_class: DeviceClass,
 }
 
@@ -563,6 +653,7 @@ pub fn batch(
 ) -> Result<BatchReport, String> {
     let qs: Vec<KnownLine> = router::read_lines(queries)?;
     let qs = &qs[..qs.len().min(limit_queries)];
+    let rows0 = store.index.sliced().map_or(0, |s| s.rows_read());
     let mut totals = Vec::with_capacity(qs.len());
     let (mut found, mut sk, mut parts, mut bytes, mut rms, mut dms) = (0usize, 0usize, 0.0, 0.0, 0.0, 0.0);
     let (mut at_limit, mut unread, mut missed_ids) = (0usize, 0usize, Vec::new());
@@ -608,6 +699,9 @@ pub fn batch(
         open_seconds: store.open_seconds,
         sketch_mb: store.sketch_bytes as f64 / 1e6,
         sketches_in_ram: store.sketches_in_ram,
+        sliced: store.sliced.clone(),
+        sliced_rows_per_query: store.index.sliced().map_or(0.0, |s| (s.rows_read() - rows0) as f64 / n),
+        sliced_read_errors: store.index.sliced().map_or(0, |s| s.read_errors()),
         drive_class: store.class,
     })
 }
@@ -892,6 +986,106 @@ mod tests {
         // Only `p` + 6 digits + `.nxdbp` names are opened.
         assert!(!is_part_file("../evil.nxdbp") && !is_part_file("p00000.nxdbp") && is_part_file("p000000.nxdbp"));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn sliced_sketch_parity_stale_and_tamper() {
+        // NXDB-5c: the sliced sketch gives the same candidates and answers as the per-partition sketches, in RAM
+        // and from disk; a file from another store state is refused; a changed row is caught and recall kept.
+        let d = tmp("sliced");
+        let c = corpus(&d);
+        let sd = d.join("store");
+        build(&c, &sd, 4).unwrap();
+        // Auto with no sliced file: sketches over the cap fall back to topics as before.
+        assert_eq!(Store::open(&sd, 0).unwrap().sliced, "none");
+        assert!(Store::open_with(&sd, 0, SlicedUse::Disk).err().is_some());
+        let qs = [
+            "mountain river valley",
+            "red apple fruit",
+            "apple fruit",
+            "river flows into",
+            "no such words here",
+            "banana",
+            "",
+        ];
+        for max_groups in [1, 4, 64] {
+            let _ = std::fs::remove_file(sd.join(crate::sliced::SLICED_FILE));
+            let rep = crate::sliced::build(&sd, max_groups).unwrap();
+            assert_eq!(rep.partitions, 6);
+            assert!(crate::sliced::build(&sd, max_groups).is_err(), "no overwrite");
+            let per = Store::open_with(&sd, 64, SlicedUse::Off).unwrap();
+            assert_eq!(per.sliced, "unused");
+            let ram = Store::open_with(&sd, 0, SlicedUse::Ram).unwrap();
+            let disk = Store::open_with(&sd, 0, SlicedUse::Disk).unwrap();
+            let auto = Store::open(&sd, 0).unwrap();
+            assert_eq!(
+                (ram.sliced.as_str(), disk.sliced.as_str(), auto.sliced.as_str()),
+                ("ram", "disk", "disk")
+            );
+            // Auto prefers the sliced sketch in RAM when it fits the cap.
+            let auto64 = Store::open(&sd, 64).unwrap();
+            assert_eq!(auto64.sliced, "ram");
+            assert!(!auto64.sketches_in_ram);
+            assert!(ram.index.sketches_ready() && disk.index.sketches_ready());
+            for q in qs {
+                let want = per.index.sketch_pass(q, None);
+                assert_eq!(ram.index.sketch_pass(q, None), want, "{q}");
+                assert_eq!(disk.index.sketch_pass(q, None), want, "{q}");
+                assert_eq!(
+                    disk.index.sketch_pass(q, Some(&[1, 4, 5])),
+                    per.index.sketch_pass(q, Some(&[1, 4, 5]))
+                );
+                let (a, b) = (per.query(q, 64, 2, 10, false), disk.query(q, 64, 2, 10, false));
+                assert_eq!((a.path, a.matches), (b.path, b.matches), "{q}");
+            }
+            assert!(disk.index.sliced().unwrap().rows_read() > 0);
+        }
+        // A sliced file from another store state is refused (stale), never trusted.
+        let d2 = tmp("sliced2");
+        let mut text = std::fs::read_to_string(&c).unwrap();
+        text.push_str(
+            &serde_json::json!({"id": 999, "l1": "B", "l2": "Z", "l3": "z2", "shard": "B/Z/z2/s000", "text": "oasis palm"})
+                .to_string(),
+        );
+        text.push('\n');
+        std::fs::write(d2.join("corpus.jsonl"), text).unwrap();
+        build(&d2.join("corpus.jsonl"), &d2.join("store"), 4).unwrap();
+        std::fs::copy(
+            sd.join(crate::sliced::SLICED_FILE),
+            d2.join("store").join(crate::sliced::SLICED_FILE),
+        )
+        .unwrap();
+        let e = Store::open_with(&d2.join("store"), 0, SlicedUse::Disk).err().unwrap();
+        assert!(e.contains("stale"), "{e}");
+        assert!(Store::open(&d2.join("store"), 0)
+            .unwrap()
+            .sliced
+            .starts_with("not used: stale"));
+        // With room for the per-partition sketches, Auto loads those instead.
+        let fb = Store::open(&d2.join("store"), 64).unwrap();
+        assert!(
+            fb.sliced.starts_with("unused: stale") && fb.sketches_in_ram,
+            "{}",
+            fb.sliced
+        );
+        assert!(fb
+            .query("oasis palm", 64, 2, 10, false)
+            .matches
+            .iter()
+            .any(|m| m.id == 999));
+        // A changed row: RAM mode refuses at open; disk mode counts the error and keeps every partition.
+        let f = sd.join(crate::sliced::SLICED_FILE);
+        let mut bytes = std::fs::read(&f).unwrap();
+        let n = bytes.len();
+        bytes[n - 1] ^= 0x01;
+        std::fs::write(&f, &bytes).unwrap();
+        assert!(Store::open_with(&sd, 0, SlicedUse::Ram).err().is_some());
+        let disk = Store::open_with(&sd, 0, SlicedUse::Disk).unwrap();
+        let r = disk.query("mountain river valley", 64, 2, 10, false);
+        assert!(r.matches.iter().any(|m| m.id == 105));
+        assert!(disk.index.sliced().unwrap().read_errors() > 0);
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::remove_dir_all(&d2).unwrap();
     }
 
     #[test]

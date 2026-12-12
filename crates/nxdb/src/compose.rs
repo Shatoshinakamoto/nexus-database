@@ -362,19 +362,8 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
     }
     let t0 = Instant::now();
     let want = tokens(q);
-    let sketch = store.sketch_path(q, cfg.max_sketch);
-    let mut sketch_sel: Vec<(usize, f64)> = if sketch {
-        router::select(
-            &store.index,
-            &RouterCfg::Hybrid {
-                max_sketch: cfg.max_sketch,
-                k: cfg.k,
-            },
-            q,
-        )
-    } else {
-        Vec::new()
-    };
+    let (sel, sketch) = router::select_hybrid(&store.index, q, cfg.max_sketch, cfg.k);
+    let mut sketch_sel: Vec<(usize, f64)> = if sketch { sel } else { Vec::new() };
     store.order_by_p_per_cost(&mut sketch_sel);
     let mut topic_sel = router::select(&store.index, &RouterCfg::FlatTopK { k: cfg.k }, q);
     store.order_by_p_per_cost(&mut topic_sel);

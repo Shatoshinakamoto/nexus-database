@@ -1,0 +1,26 @@
+{
+  "queries": 2000,
+  "identical": 2000,
+  "differing_ids": [],
+  "mean_candidates": 1.808,
+  "per_partition_ram": {
+    "mean_us": 260.21736000000016,
+    "p50_us": 238.93800000000002,
+    "p95_us": 416.39599999999996
+  },
+  "sliced_ram": {
+    "mean_us": 12.935014999999998,
+    "p50_us": 11.498999999999999,
+    "p95_us": 18.29
+  },
+  "sliced_disk": {
+    "mean_us": 2561.635751499995,
+    "p50_us": 2455.0750000000003,
+    "p95_us": 3515.1420000000003
+  },
+  "disk_rows_per_query": 43.311,
+  "disk_read_errors": 0,
+  "groups": 3,
+  "sliced_mb": 19.398656,
+  "per_partition_sketch_mb": 18.06464
+}

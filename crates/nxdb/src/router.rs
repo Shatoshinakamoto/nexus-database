@@ -97,8 +97,23 @@ impl Bloom {
         }
     }
     fn idx(&self, item: &[u8]) -> impl Iterator<Item = u64> + '_ {
-        let (h1, h2) = (fnv(item, 1), fnv(item, 2) | 1);
-        (0..self.k as u64).map(move |i| h1.wrapping_add(i.wrapping_mul(h2)) & (self.m - 1))
+        bloom_index(item, self.k, self.m)
+    }
+    /// Bit count (a power of two).
+    pub fn m(&self) -> u64 {
+        self.m
+    }
+    /// Hash count.
+    pub fn k(&self) -> u32 {
+        self.k
+    }
+    /// Bit `i` (`i < m`; panics otherwise, callers mask with `m - 1`).
+    pub fn bit(&self, i: u64) -> bool {
+        self.bits[(i / 64) as usize] & (1 << (i % 64)) != 0
+    }
+    /// The filter's words (bit i = word i / 64, bit i % 64), for the sliced sketch (NXDB-5c).
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.bits
     }
     pub fn insert(&mut self, item: &[u8]) {
         let ix: Vec<u64> = self.idx(item).collect();
@@ -113,6 +128,14 @@ impl Bloom {
     pub fn bytes(&self) -> usize {
         self.bits.len() * 8
     }
+}
+
+/// The k bit indices of `item` in a filter of `m` bits (a power of two): double hashing h1 + i * h2 mod m. Shared by
+/// `Bloom` and the sliced sketch (NXDB-5c), so both always agree; for m' dividing m, index mod m' is the index a
+/// filter of m' bits uses, which is what makes replicated rows exact.
+pub(crate) fn bloom_index(item: &[u8], k: u32, m: u64) -> impl Iterator<Item = u64> {
+    let (h1, h2) = (fnv(item, 1), fnv(item, 2) | 1);
+    (0..k as u64).map(move |i| h1.wrapping_add(i.wrapping_mul(h2)) & (m - 1))
 }
 
 /// Sketch item for the word pair (a, b): the two words joined by one space.
@@ -213,6 +236,8 @@ pub struct Index {
     l3: HashMap<String, (Vec<usize>, Nb)>,
     pub partitions: Vec<PartitionInfo>,
     pub by_leaf: Vec<Vec<usize>>,
+    /// Sliced sketch used when the per-partition sketches are not in RAM (NXDB-5c).
+    sliced: Option<crate::sliced::SlicedSketch>,
 }
 
 /// One corpus line (`{id, l1, l2, l3, shard, text}`; `id` optional).
@@ -322,9 +347,9 @@ pub fn scan_corpus(
 }
 
 /// Binary form of a sketch: magic, bit count m (u64 LE), hash count k (u32 LE), then m/64 words (u64 LE).
-const SKETCH_MAGIC: &[u8; 8] = b"NXDBWPB1";
+pub(crate) const SKETCH_MAGIC: &[u8; 8] = b"NXDBWPB1";
 /// Largest sketch accepted from a file: 2^34 bits (2 GiB).
-const MAX_SKETCH_BITS: u64 = 1 << 34;
+pub(crate) const MAX_SKETCH_BITS: u64 = 1 << 34;
 /// Binary form of topic counts (see `TopicCounts::encode`).
 const TOPICS_MAGIC: &[u8; 8] = b"NXDBTOP1";
 /// Caps for decoding topic counts from a file.
@@ -602,6 +627,7 @@ impl Index {
             l3,
             partitions,
             by_leaf,
+            sliced: None,
         })
     }
 
@@ -668,6 +694,17 @@ impl Index {
                 &all
             }
         };
+        // NXDB-5c: no per-partition sketches in RAM but a sliced sketch: read only the rows the word pairs hash to.
+        if let (Some(s), false) = (&self.sliced, self.partitions.iter().all(|p| p.sketch.is_some())) {
+            return match s.pass(&grams) {
+                Some(pass) => match among {
+                    None => pass,
+                    Some(_) => cand.iter().copied().filter(|p| pass.binary_search(p).is_ok()).collect(),
+                },
+                // A row failed its check: keep every candidate (recall is never lost to an unreadable sketch).
+                None => cand.to_vec(),
+            };
+        }
         cand.iter()
             .copied()
             // A partition without a sketch in RAM passes (recall is never lost to a missing sketch).
@@ -680,15 +717,32 @@ impl Index {
 
     /// RAM used by all sketches, bytes.
     pub fn sketch_bytes(&self) -> usize {
+        let sliced = self
+            .sliced
+            .as_ref()
+            .filter(|s| s.in_ram())
+            .map_or(0, |s| s.bytes() as usize);
         self.partitions
             .iter()
             .map(|p| p.sketch.as_ref().map_or(0, |s| s.bytes()))
-            .sum()
+            .sum::<usize>()
+            + sliced
     }
 
-    /// True when every partition's sketch is in RAM (the hybrid router's sketch path needs all of them).
+    /// True when the hybrid router's sketch path can run: every partition's sketch is in RAM, or a sliced sketch
+    /// (RAM or disk) covers them all (NXDB-5c).
     pub fn sketches_ready(&self) -> bool {
-        self.partitions.iter().all(|p| p.sketch.is_some())
+        self.sliced.is_some() || self.partitions.iter().all(|p| p.sketch.is_some())
+    }
+
+    /// Sets (or clears) the sliced sketch (NXDB-5c; store.rs opens it).
+    pub fn set_sliced(&mut self, s: Option<crate::sliced::SlicedSketch>) {
+        self.sliced = s;
+    }
+
+    /// The sliced sketch, when one is set.
+    pub fn sliced(&self) -> Option<&crate::sliced::SlicedSketch> {
+        self.sliced.as_ref()
     }
 
     /// Drops every sketch from RAM (used when they would exceed a RAM cap).
@@ -883,19 +937,35 @@ pub fn select(index: &Index, cfg: &RouterCfg, q: &str) -> Vec<(usize, f64)> {
             }
             leaves_to_parts(out)
         }
-        RouterCfg::Hybrid { max_sketch, k } => {
-            let post = index.leaf_posterior(q);
-            // Without all sketches in RAM the sketch path cannot rule partitions out: topics only.
-            if !index.sketches_ready() {
-                return leaves_to_parts(top_k(&post, *k));
-            }
-            let pass = index.sketch_pass(q, None);
-            if !pass.is_empty() && pass.len() <= *max_sketch {
-                pass.into_iter().map(|p| (p, post[index.partitions[p].leaf])).collect()
-            } else {
-                leaves_to_parts(top_k(&post, *k))
-            }
-        }
+        RouterCfg::Hybrid { max_sketch, k } => select_hybrid(index, q, *max_sketch, *k).0,
+    }
+}
+
+/// The hybrid router: the partitions whose sketch holds every word pair of `q` when there are 1..=max_sketch of
+/// them (second value true: the sketch path), else the flat top-k topics. One sketch pass per call (a sliced sketch
+/// on disk reads rows per pass, so callers that need the path use this instead of a second pass).
+pub fn select_hybrid(index: &Index, q: &str, max_sketch: usize, k: usize) -> (Vec<(usize, f64)>, bool) {
+    let post = index.leaf_posterior(q);
+    let topics = |post: &[f64]| -> Vec<(usize, f64)> {
+        let mut v: Vec<(usize, f64)> = post.iter().copied().enumerate().collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1));
+        v.truncate(k);
+        v.into_iter()
+            .flat_map(|(l, p)| index.by_leaf[l].iter().map(move |&x| (x, p)))
+            .collect()
+    };
+    // Without sketches (per-partition in RAM or sliced) the sketch path cannot rule partitions out: topics only.
+    if !index.sketches_ready() {
+        return (topics(&post), false);
+    }
+    let pass = index.sketch_pass(q, None);
+    if !pass.is_empty() && pass.len() <= max_sketch {
+        (
+            pass.into_iter().map(|p| (p, post[index.partitions[p].leaf])).collect(),
+            true,
+        )
+    } else {
+        (topics(&post), false)
     }
 }
 

@@ -42,7 +42,7 @@ flowchart LR
   whether it matched exactly and whether it was compressed.
 * `--render` prints a prompt-ready block: a header saying the context is data, then `[n] source` and the text.
 
-Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` / `sketch_path` in `store.rs`, CLI in `bin/nxdb.rs`.
+Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` in `store.rs`, `router::select_hybrid` (one sketch pass for selection and path), CLI in `bin/nxdb.rs`.
 
 ## 3. How it is secure
 

@@ -244,7 +244,7 @@ impl Server {
                 .iter()
                 .map(|(n, st)| {
                     json!({"name": n, "partitions": st.index.partitions.len(), "topics": st.index.leaves.len(),
-                           "sketch_mb": st.sketch_bytes as f64 / 1e6, "sketches_in_ram": st.sketches_in_ram,
+                           "sketch_mb": st.sketch_bytes as f64 / 1e6, "sketches_in_ram": st.sketches_in_ram, "sliced_sketch": st.sliced,
                            "drive_class": st.class})
                 })
                 .collect::<Vec<_>>()})),

@@ -2,6 +2,33 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: sliced sketch, NXDB-5c)
+
+### Added
+- `sliced.rs`: the per-partition word-pair filters as a bit-sliced file `<store>/sketch-sliced.nxdbp`
+  (`nxdb-sliced-bloom-v1`): grouped by filter size, smaller filters replicated (exact), bound to the store state by a
+  digest of every partition's name and Merkle root. `SlicedSketch::open` (rows in RAM or read per query, every chunk
+  verified), `pass`, `build`, `check`. 3 unit tests + 1 store test (parity RAM/disk for 1/4/64 groups, stale file
+  refused, tampered row caught).
+- CLI: `nxdb store slice <store> [--max-groups 1..64]`, `nxdb store slice-check <store> <queries.jsonl>`, and
+  `--sliced auto|off|ram|disk` on `store query|batch|concurrency`, `compose`, `compose-batch` and `mcp`.
+- `Store::open_with`, `Store::sliced` (state), `BatchReport.sliced`, `sliced_rows_per_query`, `sliced_read_errors`;
+  MCP `nxdb_store_list` gives `sliced_sketch`.
+- `router::select_hybrid` (selection plus path from one sketch pass), `router::bloom_index` (shared hashing),
+  `Bloom::m`, `Bloom::k`, `Bloom::bit`.
+- Docs: `features/sliced-sketch.md`, `files/nxdb-sliced-sketch.md`, `research/nxdb5c-sliced-sketch.md`, raw data in
+  `research/data/nxdb5c/`.
+
+### Changed
+- Over the sketch RAM cap, a store with a sliced file keeps the sketch path from disk (DBpedia bench: 4.9 ms p50 per
+  known-item lookup, 100 % found, 1.7 partitions read; before: topics only, 380 ms, 92.2 %, 186 partitions).
+- `--sliced auto` (default) prefers a present, current sliced file in RAM over the per-partition filters (sketch pass
+  13 us vs about 255 us, +7 % RAM).
+- `Store::query` and the composer make one sketch pass per query instead of two.
+
+### Removed
+- `Store::sketch_path` (crate-internal), replaced by `router::select_hybrid`.
+
 ## 2026-12-12 (change: composer sketch scan, compose-batch; NXDB-8 preparation)
 
 ### Added

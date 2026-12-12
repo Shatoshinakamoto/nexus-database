@@ -23,7 +23,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--endurance-tb N` | float | none | 0.001..1,000,000; needs `--over-years` | Rated endurance from the datasheet (TBW, or HDD workload TB/year x years) |
 | | `--over-years Y` | float | none | 0.1..50; needs `--endurance-tb` | Years the endurance covers (usually the warranty) |
 | | `--share-pct P` | float | 10 | 0.1..100 | NXDB's share of the rated daily endurance |
-| `pack`, `gguf import`, `gguf export`, `store build`, `probe-write` | `--wear-ledger FILE` | path | none | ledger file | Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging |
+| `pack`, `gguf import`, `gguf export`, `store build`, `store slice`, `probe-write` | `--wear-ledger FILE` | path | none | ledger file | Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging |
 | | `--enforce-wear` | switch | off | with `--wear-ledger` | Refuse the job (nothing written, nothing charged) when it would pass the day's budget; without it the job runs and warns |
 | `plan <input.json>` | file | path | required | <= 64 MiB, see files/placement-input.md | Prints the PlacementPlan |
 | `bound` | `--model X` | preset or JSON file | required | `deepseek-v3`, `twil-8b`, or a ModelShape file | Model shape |
@@ -70,6 +70,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--sketch-stop N` | int | 1 | 1..64 | The sketch scan stops once N documents hold the exact phrase (higher finds more same-name entities, reads more) |
 | | `--render` | switch | off | | Print a prompt-ready block (data header, `[n] source`, neutralised text) instead of JSON |
 | | `--sketch-ram-mb N` | int | 1024 | | Sketch RAM cap when opening the store |
+| | `--sliced MODE` | word | auto | auto, off, ram, disk | Sliced sketch use, as for `store query` |
 | `compose-batch <store-dir> <questions.jsonl>` | folder, file | paths | required | one `{"id", "question"}` per line (unknown keys refused; id 1..128 of `[A-Za-z0-9._:-]`); 64 MiB / 100,000 lines / 64 KiB per line | Same flags as `compose` (no `--render`); prints one JSON line per question: `{id, render, path, tokens, partitions_read, bytes_read, sources, compose_ms}` or `{id, error}`. Used by the NXDB-8 evaluation |
 | `compose-bench` | `--store DIR`, `--dir DIR` | paths | required | store + folder from [prepare-dbpedia](prepare-dbpedia.md) | Read-only: nine composer configurations on topical and known-item questions; hit rate, leaf precision, chunks, tokens, partitions, KB read, mean / p95 ms ([results](../research/nxdb6-composer.md)) |
 | | `--queries N` | int | 200 | 1..100000 | First N questions of each set |
@@ -98,11 +99,12 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--max-sketch N` | int | 64 | 1..100,000 | Most sketch matches before the router switches to topics |
 | | `--limit N` | int | 10 | 1..10,000 | Most matches printed |
 | | `--read-topics` | switch | off | | Also read and match on the topic path |
-| | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap; over it, sketches are dropped and topics are used |
+| | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap; over it, the per-partition sketches are dropped and the sliced sketch (if built) or topics are used |
+| | `--sliced MODE` | word | auto | auto, off, ram, disk | NXDB-5c ([feature](../features/sliced-sketch.md)). `auto`: use `sketch-sliced.nxdbp` when present and current (in RAM if it fits the cap, else from disk when the per-partition sketches do not fit either); `off`: never (topics over the cap, as before); `ram` / `disk`: always, rows in RAM / read per query, and fail if the file is missing, stale or invalid |
 | | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache in MiB (NXDB-18, [feature](../features/partition-cache.md)); keeps verified, parsed partitions so later reads skip the file. A single `store query` gains nothing from it; it is there so the same flag works everywhere |
 | `store batch <dir> <queries.jsonl>` | folder, file | paths | required | `{id, query, target_doc}` lines, <= 64 MiB / 100,000 lines | Runs known-item queries through `store query`; prints found rate, path counts, misses (at the 64-match limit / topic path unread, first 20 ids), mean partitions and bytes read, mean route / read ms, p50 / p95 ms, open seconds |
 | | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
-| | `--k`, `--max-sketch`, `--read-topics`, `--sketch-ram-mb`, `--cache-mb` | | | | As for `store query`; with `--cache-mb` the queries share one cache, so the report shows the warm-cache speed (matches are identical) |
+| | `--k`, `--max-sketch`, `--read-topics`, `--sketch-ram-mb`, `--cache-mb`, `--sliced` | | | | As for `store query`; with `--cache-mb` the queries share one cache, so the report shows the warm-cache speed (matches are identical). The report also gives `sliced` (state), `sliced_rows_per_query` (disk mode) and `sliced_read_errors` |
 | `store concurrency <dir> <queries.jsonl>` | folder, file | paths | required | `{query, ...}` lines (known or topical query files), <= 64 MiB / 100,000 lines | Read-only NXDB-18 benchmark: `--threads` agents share one opened store (and its cache), each asking `--per-thread` queries drawn from the first `--pool` queries with Zipf popularity; prints queries per second, p50 / p95 ms, mean partitions read, share served by the cache and the cache counters ([results](../research/nxdb18-partition-cache.md)) |
 | | `--threads N` | int | 4 | 1..64 | Concurrent agents (OS threads) |
 | | `--per-thread N` | int | 100 | 1..100,000 | Queries each agent asks |
@@ -110,7 +112,12 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--zipf S` | float | 1.0 | 0..3 | Popularity skew; 0 = uniform |
 | | `--seed N` | int | 1 | u64 | Query draw seed (xorshift; not for secrets) |
 | | `--cache-mb N` | int | 0 | 0..1,048,576 | Shared cache size; 0 = off |
-| | `--read-topics`, `--k`, `--max-sketch` | | | | As for `store query` |
+| | `--read-topics`, `--k`, `--max-sketch`, `--sliced` | | | | As for `store query` |
+| `store slice <dir>` | folder | path | required | an `nxdb-store-v1` folder without `sketch-sliced.nxdbp` | NXDB-5c: writes `<dir>/sketch-sliced.nxdbp` ([format](../files/nxdb-sliced-sketch.md)) from the store's verified per-partition sketches; prints the groups (m, k, members, bytes), total bytes, source sketch bytes, file bytes and seconds. Never overwrites: delete the old file to rebuild. RAM: about twice the largest group; refuses a sliced form over 4 GiB |
+| | `--max-groups N` | int | 4 | 1..64 | Merge filter-size groups until at most N remain (merges that cost no bytes always happen). Fewer groups = fewer row reads per query from disk, more bytes (DBpedia: 1 group 44 MB / 28 rows, default 19.4 MB / 43 rows) |
+| | `--wear-ledger FILE`, `--enforce-wear` | | | | As for `store build` (planned charge a quarter of the store folder, settled to the real file size) |
+| `store slice-check <dir> <queries.jsonl>` | folder, file | paths | required | `{query, ...}` lines, <= 64 MiB / 100,000 lines | Read-only: runs every query's sketch pass with the per-partition sketches in RAM, the sliced sketch in RAM and from disk; prints identical / differing counts (first 20 ids), mean candidates, mean / p50 / p95 microseconds per mode, disk rows per query, read errors. Needs the per-partition sketches to fit 1 TiB |
+| | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
 | `mcp` | | | | | MCP server over stdio for agents, read-only tools only ([feature](../features/mcp-server.md)); runs until stdin closes |
 | | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
 | | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
@@ -118,6 +125,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--trust-file F` | path | none | [trust file](../files/nxdb-partition-signature.md) | More trusted keys; with no keys at all, signature checks are refused |
 | | `--guards F` | path | none | [guards file](../files/guards-json.md) | Extra guards listed by `nxdb_guards_list`; cannot unlock `child-safety` |
 | | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap per store, as for `store query` |
+| | `--sliced MODE` | word | auto | auto, off, ram, disk | Sliced sketch use per store, as for `store query`; `nxdb_store_list` reports it as `sliced_sketch` |
 | | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache per store for the whole session (NXDB-18): repeated `nxdb_store_query` calls reuse verified, parsed partitions. RAM use is up to N MiB per `--store` |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
@@ -196,4 +204,8 @@ nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --cach
 nxdb store concurrency ~/stores/dbpedia ~/rb-data/s200/queries-topical-eval.jsonl --threads 4 --per-thread 30 --read-topics
 nxdb store concurrency ~/stores/dbpedia ~/rb-data/s200/queries-topical-eval.jsonl --threads 4 --per-thread 30 --read-topics --cache-mb 1024
 nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --cache-mb 512
+# sliced sketch (NXDB-5c): build once, check parity, then lookups keep the sketch path even with no sketch RAM
+nxdb store slice ~/stores/dbpedia
+nxdb store slice-check ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
+nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sketch-ram-mb 0
 ```

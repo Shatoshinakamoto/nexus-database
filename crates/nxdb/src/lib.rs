@@ -13,6 +13,7 @@
 //            - escalate:    escalate-once policy on calibrated confidence, stored temperatures (NXDB-7)
 //            - router:      branching topic router + storage-aware read order (NXDB-5)
 //            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
+//            - sliced:      sliced word-pair sketch: sketch path from disk when sketches pass the RAM cap (NXDB-5c)
 //            - store:       routed document store on partition files, router in the read path (NXDB-5b)
 //            - cache:       shared parsed-partition cache: single-flight loads, byte cap, use-count admission (NXDB-18)
 //            - compose:     focal context composer: route, rank, dedupe, compress, provenance, token budget (NXDB-6)
@@ -38,6 +39,7 @@ pub mod partition;
 pub mod placement;
 pub mod router;
 pub mod sign;
+pub mod sliced;
 pub mod storage;
 pub mod store;
 pub mod wear;

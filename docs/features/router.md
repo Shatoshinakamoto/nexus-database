@@ -97,8 +97,10 @@ nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia                  
 
 `Store::open` reads the topic counts and every partition's sketch through the partition reader (chunk-verified),
 so a changed sketch is refused, not trusted. If all sketches together exceed `--sketch-ram-mb` (default 1,024), they
-are dropped and the router uses topics only: nothing is missed, but reads grow (about 140x slower in the
-measurement). When the sketch path reads its partitions and no document holds the phrase, the query falls back to
+are dropped; with a sliced sketch file (`nxdb store slice`, NXDB-5c, [feature](sliced-sketch.md)) the sketch path
+keeps working from disk (4.9 ms p50 per lookup, identical candidates), and without one the router uses topics only:
+nothing is missed, but reads grow (about 140x slower in the measurement). When a sliced file exists it is also
+preferred in RAM (one sketch pass 13 us instead of about 255 us). When the sketch path reads its partitions and no document holds the phrase, the query falls back to
 the topic router (`path: sketch+topics`).
 Signed stores: sign `router.nxdbp` and each partition with `nxdb sign` and check with `nxdb verify --sig` before
 opening; the store does not check signatures itself yet.
@@ -115,8 +117,9 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 ## 6. Limitations and known risks
 
 * Read times in the benchmark are modelled, not measured (PC check NXDB-PC-6 replays them on real drives).
-* Sketch RAM is about 12 % of the text size at 4 bits. Over the RAM cap the store drops all sketches (topics only);
-  spilling sketches to NVMe is not built (NXDB-5c).
+* Sketch RAM is about 12 % of the text size at 4 bits. Over the RAM cap the store drops the per-partition sketches;
+  build a sliced sketch (NXDB-5c, [feature](sliced-sketch.md)) to keep the sketch path from disk, else it routes by
+  topics only.
 * `store build` holds the corpus in RAM while grouping shards (about the corpus size; corpus capped at 4 GiB).
 * The store does not check signatures itself; run `nxdb verify --sig` on its files first when they come from others.
 * Exact matching is by whole words in order (lower-cased, punctuation ignored); ranking inside topic partitions is

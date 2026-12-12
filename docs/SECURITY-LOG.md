@@ -1,5 +1,28 @@
 # Security log
 
+## 2026-12-12 — Sliced sketch file (NXDB-5c)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-190, CWE-345, CWE-367, CWE-400, CWE-636 (avoided)
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `sliced.rs` (new), `store.rs` (`open_with`, `list_parts`, `check_store`,
+  `load_sketches`), `router.rs` (`Index` sliced field, `sketch_pass`, `select_hybrid`, `bloom_index`), `compose.rs`,
+  `mcp.rs` (`sliced_sketch` field), `bin/nxdb.rs` (`store slice`, `store slice-check`, `--sliced`)
+- **What changed:** a new derived file per store holds every partition's Bloom filter as rows so the router can test
+  them from disk. Every byte is read through the chunk-verified partition reader. The file names the exact store
+  state it was built from (SHA-256 over every partition file name and Merkle root); a stale or foreign file is
+  refused. Sizes (groups, m, k, words, member lists, segment lengths with checked multiplication, 4 GiB total) are
+  validated before rows are read. A row that fails its hash check makes the query keep every partition (recall
+  kept, error counted), never drop them. Build writes a new file only (temp + no-clobber publish); the file name is
+  fixed; `--max-groups`, `--limit-queries` and `--sliced` are bounded or allow-listed.
+- **Why it is secure now:** integrity of routing data (NIST SI-7), input validation and resource limits (SI-10,
+  SC-5), fail-safe behaviour that cannot lose results (CWE-636 avoided), no overwrite or path tricks (CWE-367,
+  CWE-22).
+- **Verification:** `store::tests::sliced_sketch_parity_stale_and_tamper` (parity in RAM and disk for 1/4/64 groups,
+  stale file refused in forced mode and reported in auto mode, tampered row refused in RAM mode and counted with
+  recall kept in disk mode), 3 `sliced` unit tests; 79 unit + 2 process tests pass; clippy `-D warnings` clean;
+  `slice-check` on the 1,313-partition bench store: 4,000 of 4,000 queries identical, 0 read errors
+  (`research/data/nxdb5c/`). No new dependency.
+
 ## 2026-12-12 — Focal context composer
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-74, CWE-150, CWE-345, CWE-400; OWASP LLM01 (indirect prompt injection)

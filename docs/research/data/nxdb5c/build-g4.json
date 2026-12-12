@@ -1,0 +1,29 @@
+{
+  "file": "sketch-sliced.nxdbp",
+  "partitions": 1313,
+  "sizes_before_merge": 8,
+  "groups": [
+    {
+      "m": 65536,
+      "k": 3,
+      "members": 447,
+      "bytes": 3670016
+    },
+    {
+      "m": 131072,
+      "k": 3,
+      "members": 821,
+      "bytes": 13631488
+    },
+    {
+      "m": 262144,
+      "k": 3,
+      "members": 45,
+      "bytes": 2097152
+    }
+  ],
+  "sliced_bytes": 19398656,
+  "source_sketch_bytes": 18090900,
+  "file_bytes": 19505152,
+  "seconds": 0.383329119
+}

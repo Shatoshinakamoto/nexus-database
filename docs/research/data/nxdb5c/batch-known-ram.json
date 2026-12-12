@@ -1,0 +1,21 @@
+{
+  "queries": 500,
+  "found": 1.0,
+  "sketch_path": 500,
+  "missed_at_limit": 0,
+  "missed_topics_unread": 0,
+  "missed_ids": [],
+  "mean_partitions_read": 1.722,
+  "mean_bytes_read": 213003.468,
+  "mean_route_ms": 0.3299259360000001,
+  "mean_read_ms": 3.0762069159999994,
+  "p50_total_ms": 2.30355,
+  "p95_total_ms": 10.63005,
+  "open_seconds": 0.479893317,
+  "sketch_mb": 18.0909,
+  "sketches_in_ram": false,
+  "sliced": "ram",
+  "sliced_rows_per_query": 0.0,
+  "sliced_read_errors": 0,
+  "drive_class": "network"
+}
