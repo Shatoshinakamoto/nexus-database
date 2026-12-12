@@ -2,8 +2,8 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|route-bench> ...`. **Privileges:** normal user; no root needed
-(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign` and `key` (first use) write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
+`nxdb <detect|probe|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|route-bench|store> ...`. **Privileges:** normal user; no root needed
+(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -48,6 +48,18 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `decide-eval <out.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | Prints accuracy, ECE (10 bins), Brier, NLL, mean label mass, decision and generation timings, agreement, and a temperature fitted on the first half with the second half before/after ([research page](../research/nxdb27-decision-primitives.md)) |
 | `route-bench` | `--dir DIR` | path | required | folder written by [prepare-dbpedia](prepare-dbpedia.md) (corpus <= 4 GiB / 1,000,000 lines; query files <= 64 MiB / 100,000 lines; 64 KiB per line) | Read-only. Builds the router index and runs every router (all, gate top-2, flat top-k, beam, sketch, beam+sketch, hybrid) on the known-item, short known-item and topical queries; prints recall, partitions and MB read, modelled NVMe / HDD / mixed read time, time-to-hit by probability vs probability / cost, router CPU time ([feature](../features/router.md), [results](../research/nxdb5-router-bench.md)) |
 | | `--sketch-bits N` | int | 4 | 1..32 | Bloom filter bits per word pair; more bits = fewer false positives, more RAM |
+| | `--store DIR` | path | none | store folder from `store build` | Route with the index loaded from the store's partition files instead of building it from the corpus (parity check, NXDB-5b) |
+| `store build <corpus.jsonl> <new-dir>` | files | paths | required | corpus <= 4 GiB / 1,000,000 lines; folder must not exist | Writes one partition per shard (`docs/jsonl` + `router/sketch`) and `router.nxdbp` (topic counts) ([layout](../files/nxdb-store-layout.md)); prints partitions, topics, documents, bytes, seconds |
+| | `--sketch-bits N` | int | 4 | 1..32 | Sketch size per word pair |
+| `store query <dir> <text>` | folder, text | path, string | required | text <= 64 KiB | Opens the store (all router state chunk-verified), routes with the hybrid router, reads in probability / cost order, prints path (`sketch` or `topics`), read order, partitions and bytes read, measured and modelled ms, exact matches |
+| | `--k N` | int | 20 | 1..1000 | Topics read on the topic path |
+| | `--max-sketch N` | int | 64 | 1..100,000 | Most sketch matches before the router switches to topics |
+| | `--limit N` | int | 10 | 1..10,000 | Most matches printed |
+| | `--read-topics` | switch | off | | Also read and match on the topic path |
+| | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap; over it, sketches are dropped and topics are used |
+| `store batch <dir> <queries.jsonl>` | folder, file | paths | required | `{id, query, target_doc}` lines, <= 64 MiB / 100,000 lines | Runs known-item queries through `store query`; prints found rate, path counts, misses (at the 64-match limit / topic path unread, first 20 ids), mean partitions and bytes read, mean route / read ms, p50 / p95 ms, open seconds |
+| | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
+| | `--k`, `--max-sketch`, `--read-topics`, `--sketch-ram-mb` | | | | As for `store query` |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
@@ -91,4 +103,9 @@ nxdb decide-eval out.jsonl
 python3 -I scripts/bench/prepare_dbpedia.py --raw ~/rb-data/raw --out ~/rb-data/s200
 nxdb route-bench --dir ~/rb-data/s200
 nxdb route-bench --dir ~/rb-data/s200 --sketch-bits 10 > bench-10bits.json
+# routed store on partition files: build, ask, measure, check parity
+nxdb store build ~/rb-data/s200/corpus.jsonl ~/stores/dbpedia
+nxdb store query ~/stores/dbpedia "running of the Kentucky Derby. The race took place on" --limit 3
+nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
+nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia
 ```

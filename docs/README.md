@@ -24,6 +24,7 @@
 | [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
 | [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
+| [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |

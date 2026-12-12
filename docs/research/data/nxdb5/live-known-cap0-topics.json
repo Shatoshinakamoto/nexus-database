@@ -1,0 +1,30 @@
+{
+  "queries": 200,
+  "found": 0.945,
+  "sketch_path": 0,
+  "missed_at_limit": 0,
+  "missed_topics_unread": 0,
+  "missed_ids": [
+    "k166853",
+    "k93561",
+    "k132315",
+    "k212951",
+    "k132219",
+    "k62272",
+    "k21573",
+    "k91647",
+    "k153059",
+    "k163296",
+    "k44139"
+  ],
+  "mean_partitions_read": 185.69,
+  "mean_bytes_read": 26363496.245,
+  "mean_route_ms": 0.47733162500000015,
+  "mean_read_ms": 383.82836386999986,
+  "p50_total_ms": 391.23288299999996,
+  "p95_total_ms": 445.92020299999996,
+  "open_seconds": 0.444096731,
+  "sketch_mb": 18.0909,
+  "sketches_in_ram": false,
+  "drive_class": "network"
+}

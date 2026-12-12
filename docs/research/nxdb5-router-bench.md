@@ -138,10 +138,53 @@ hybrid 0.44 ms (known) and 2.0 ms (topical). All small next to one HDD positioni
   order. Gate top-2 stays only as the catdb compatibility rule.
 * The tree beam stays available (`RouterCfg::Beam`) for stores where a flat scan over all topics is too slow (tens of
   thousands of topics); this benchmark does not justify it at 219 topics.
-* Next rows: **NXDB-5b** store the sketch inside each partition (a `meta` segment) and use the hybrid in the real
-  read path, with the sketch RAM capped (spill to NVMe past the cap); **NXDB-PC-6** replay the read orders on the
+* **NXDB-5b (done, section below):** sketches stored inside each partition and the hybrid in a real read path; over
+  the RAM cap the store drops sketches and routes by topics (spilling sketches to NVMe is not built: NXDB-5c).
+  **NXDB-PC-6** replay the read orders on the
   owner's real NVMe and HDD with `nxdb probe` figures instead of the typical figures; NXDB-27b's temperature scaling
   could make a gate usable again and is worth one re-run once it lands.
+
+## Live store on partition files (NXDB-5b, 2026-12-12)
+
+The router state now lives **inside** NXDB partition files: `nxdb store build` wrote the same corpus as 1,313
+partition files (one per shard: a `docs/jsonl` segment and a `router/sketch` segment) plus `router.nxdbp` (topic
+counts), 227 MB in 15.5 s. `Store::open` reads every sketch and the topic counts back through the partition reader
+(each 64 KiB chunk SHA-256-checked) in **0.44 to 0.72 s**.
+
+**Parity.** `nxdb route-bench --store` routes with the index loaded from those files. All 40 router rows (known,
+short, topical) give the **same recall and the same partitions read** as the index built from the corpus, and the
+calibrated gates are identical ([raw](data/nxdb5/route-bench-4bits-from-store.json)). Only the bytes per partition
+differ slightly (the JSONL document segment is 4 % larger than the plain text).
+
+**Real reads.** `nxdb store batch` runs known-item queries through the live path: hybrid routing, verified reads of
+the chosen partitions in probability / cost order, and an exact word-sequence match inside each document. Cloud
+container disk (ext4 on a virtual disk that `nxdb detect` classes as `network`), page cache dropped before the cold
+run:
+
+| Run | Queries | Target document found | Path | Partitions read | KB read | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|
+| exact, 10 words, cold cache | 2,000 | 99.8 % | sketch 2,000 | 1.78 | 222 | 2.8 | 12.3 |
+| exact, 10 words, warm | 2,000 | 99.8 % | sketch 2,000 | 1.78 | 222 | 2.7 | 11.7 |
+| short, 4 words, warm | 2,000 | 86.95 % | sketch 1,801 / topics 199 | 7.8 | 1,027 | 5.0 | 68.0 |
+| exact, sketches dropped (RAM cap 0), topics read | 200 | 94.5 % | topics 200 | 185.7 | 26,363 | 391.2 | 445.9 |
+
+Store open took 0.44 to 0.69 s in these runs. A first run of the same batches before the `sketch+topics` fallback
+was added gave the same found rates and reads (p50 2.4 to 2.5 ms exact, 336 ms with sketches dropped); timings on
+this shared cloud disk vary by about 15 % between runs.
+
+Raw: [cold](data/nxdb5/live-known-cold.json), [warm](data/nxdb5/live-known-warm.json),
+[short](data/nxdb5/live-known-short.json), [cap 0](data/nxdb5/live-known-cap0-topics.json).
+
+* The 4 exact misses are not routing misses: each phrase is boilerplate found in more documents than the 64 matches
+  a batch query collects (for example "artistic gymnast, representing his nation at international competitions. He
+  competed" is in 221 documents), so the target was not among the first 64 listed.
+* Short queries: 199 of 2,000 took the topic path (more than 64 partitions passed the sketch, or none did), and the
+  batch does not read topic-path partitions by default (that is the composer's job, NXDB-6); 62 more are the same
+  64-match limit. The router's own recall on these queries is 97.4 % (table above).
+* Sketches are worth **about 140x** in real time here: p50 2.7 ms vs 391 ms per exact lookup when the RAM cap drops
+  them and the router has to read the top-20 topics.
+* When every word pair of a query is in some partition but no document holds the phrase (for example "rivers of
+  colorado"), the store reads those partitions, finds nothing, and falls back to the topic router (`sketch+topics`).
 
 ## Limitations
 

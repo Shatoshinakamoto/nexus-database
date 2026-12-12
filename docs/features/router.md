@@ -41,7 +41,9 @@ Code: `crates/nxdb/src/router.rs`.
 | `sketch_pass(q, among)` | partitions whose filter holds every word pair of `q` |
 | `RouterCfg` | `All`, `FlatTopK`, `GateTopK` (DBA-1), `Beam`, `SketchAll`, `BeamSketch`, `Hybrid` |
 | `read_cost(class, bytes)` | one positioning + sequential transfer from `DeviceClass::typical()` |
-| `bench(dir, bits)` | runs every router on prepared queries; `nxdb route-bench` prints the report |
+| `bench(dir, bits)` / `bench_index` | runs every router on prepared queries; `nxdb route-bench` prints the report |
+| `scan_corpus`, `TopicCounts::{encode, decode}`, `Bloom::{to_bytes, from_bytes}`, `Index::from_counts` | the router state as bytes, so it can live in partition files |
+| `store.rs`: `build`, `Store::open`, `Store::query`, `batch` | the routed store on partition files (NXDB-5b) |
 
 ## 3. How it is secure
 
@@ -57,6 +59,11 @@ makes many partitions pass the sketch.
 | Scores computed in log space, softmax with max subtraction | `router.rs` | CWE-682 |
 | The Bloom filter has no false negatives; its hash (FNV) is not cryptographic, so crafted text can only cause false positives: extra reads, never a missed or wrong partition. The hybrid's 64-partition cap bounds that cost | `router.rs` | CWE-400 (accepted, bounded) |
 | `route-bench` is read-only; `--sketch-bits` allow-listed to 1..32 | `bin/nxdb.rs` | NIST AC-6 |
+| Store: router state read only through the partition reader (Merkle root, per-chunk SHA-256); sketch and topic decoders check every length before allocating; segment reads capped (topics 1 GiB, sketch 256 MiB, documents 1 GiB); at most 1,000,000 partitions | `store.rs`, `router.rs` | NIST SI-7, CWE-345, CWE-20, CWE-400 |
+| Store: partition files found only by the name pattern `p` + 6 digits + `.nxdbp` inside `parts/`, never by names from file contents | `store.rs` | CWE-22 |
+| Store: `build` creates a new folder (fails if it exists); every file via temp + no-clobber publish | `store.rs` | CWE-367 |
+| Store: sketch RAM cap; over it the router falls back to topics (fail-safe, reported) | `store.rs` | CWE-400 |
+| CLI numbers bounded (`--k` 1..1000, `--max-sketch` 1..100,000, `--limit` 1..10,000, `--sketch-ram-mb` 0..1,048,576); query text <= 64 KiB | `bin/nxdb.rs` | CWE-20, CWE-400 |
 
 ## 4. How to use it
 
@@ -76,8 +83,25 @@ let hybrid = RouterCfg::Hybrid { max_sketch: 64, k: 20 };
 let passing = ix.sketch_pass("tomichi creek which takes a westward course", None);
 ```
 
-The router is not yet in a live read path: NXDB-5b stores each sketch inside its partition and calls the hybrid
-before reading.
+### Routed store (NXDB-5b)
+
+A store keeps everything the router needs inside NXDB partition files ([files/nxdb-store-layout.md](../files/nxdb-store-layout.md)):
+
+```sh
+nxdb store build ~/rb-data/s200/corpus.jsonl ~/stores/dbpedia          # 1,313 partition files + router.nxdbp
+nxdb store query ~/stores/dbpedia "Tomichi Creek which takes a westward course"   # exact lookup, prints matches
+nxdb store query ~/stores/dbpedia "rivers of colorado" --read-topics --limit 5     # topic path, read top topics
+nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl         # recall + timings
+nxdb route-bench --dir ~/rb-data/s200 --store ~/stores/dbpedia                    # parity with the corpus router
+```
+
+`Store::open` reads the topic counts and every partition's sketch through the partition reader (chunk-verified),
+so a changed sketch is refused, not trusted. If all sketches together exceed `--sketch-ram-mb` (default 1,024), they
+are dropped and the router uses topics only: nothing is missed, but reads grow (about 140x slower in the
+measurement). When the sketch path reads its partitions and no document holds the phrase, the query falls back to
+the topic router (`path: sketch+topics`).
+Signed stores: sign `router.nxdbp` and each partition with `nxdb sign` and check with `nxdb verify --sig` before
+opening; the store does not check signatures itself yet.
 
 ## 5. Dependencies
 
@@ -87,7 +111,12 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 ## 6. Limitations and known risks
 
 * Read times in the benchmark are modelled, not measured (PC check NXDB-PC-6 replays them on real drives).
-* Sketch RAM is about 12 % of the text size at 4 bits; large stores need NXDB-5b's spill-to-NVMe.
+* Sketch RAM is about 12 % of the text size at 4 bits. Over the RAM cap the store drops all sketches (topics only);
+  spilling sketches to NVMe is not built (NXDB-5c).
+* `store build` holds the corpus in RAM while grouping shards (about the corpus size; corpus capped at 4 GiB).
+* The store does not check signatures itself; run `nxdb verify --sig` on its files first when they come from others.
+* Exact matching is by whole words in order (lower-cased, punctuation ignored); ranking inside topic partitions is
+  the composer's job (NXDB-6), not the store's.
 * Word-level naive Bayes topics only; an embedding router is not tested yet. New wording reaches 76 % recall at top-1
   and 96 % at top-20 on this data.
 * Exact sketches miss paraphrases by design; the topic fallback covers them.
@@ -107,3 +136,6 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 * Unit tests in `router.rs`: routing, sketch and hybrid paths on a tiny store, hostile names refused, reading-order
   expectation, Bloom false-negative and false-positive bounds at 2, 4 and 10 bits (crate 42/42, clippy clean).
 * Benchmark outputs: [research/data/nxdb5/](../research/data/nxdb5/) with the dataset hashes.
+* Store tests in `store.rs`: build / open / query, routing parity with the corpus index, RAM cap fallback, a changed
+  sketch byte refused at open, name pattern, sketch and topic encodings round trip and refuse garbage (crate 48/48).
+* Store at scale: 40/40 router rows identical from files; live batch results in the research page.

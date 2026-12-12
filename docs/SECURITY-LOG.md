@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-12 — Routed store reads router state only through verified partitions
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-125, CWE-345, CWE-367, CWE-400
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `store.rs`, `router.rs` (encodings), `bin/nxdb.rs` (`store`, `route-bench --store`)
+- **What changed:** sketches and topic counts are stored in partition segments and read back only through
+  `PartitionReader` (Merkle root + per-chunk SHA-256); their decoders check magic, ranges and every length before
+  allocating (sketch m 64..2^34 bits, k 1..32, exact length; topics: counts capped, words <= 64 KiB UTF-8, names
+  allow-listed, ids in range and increasing, no trailing bytes); segment reads capped; partition files found only by
+  the `p` + 6 digits + `.nxdbp` pattern; `store build` creates a new folder and writes via temp + no-clobber publish;
+  sketch RAM cap with a topics-only fallback; CLI numbers bounded, query text <= 64 KiB.
+- **Why it is secure now:** integrity of routing data (NIST SI-7), input validation and resource limits (SI-10,
+  SC-5; OWASP ASVS V5.1), fail-safe fallback.
+- **Verification:** 3 store tests (one flipped sketch byte -> open refused; RAM cap 0 -> topics path still finds the
+  document; encodings refuse truncation, trailing bytes and k = 0); crate 48/48; clippy clean; 1,313-partition store
+  routes identically to the corpus index on all 40 benchmark rows.
+
 ## 2026-12-12 — Signed partitions (origin, not only integrity)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-59, CWE-180, CWE-209, CWE-345, CWE-347, CWE-354, CWE-367, CWE-400, CWE-522,

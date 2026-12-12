@@ -2,6 +2,24 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: routed store)
+
+### Added
+- `store.rs` (NXDB-5b): routed document store on partition files (`nxdb-store-v1`): one partition per shard with a
+  `docs/jsonl` and a `router/sketch` segment, `router.nxdbp` with the topic counts; `Store::open` loads the router
+  state through the chunk-verified reader; hybrid routing, reads in probability / cost order, exact matches; sketch
+  RAM cap with topic fallback; 3 tests.
+- Router state as bytes: `scan_corpus`, `TopicCounts::{encode, decode}`, `Bloom::{to_bytes, from_bytes}`,
+  `Index::from_counts`, `bench_index`.
+- CLI: `nxdb store build | query | batch`, `nxdb route-bench --store`.
+- Docs: `files/nxdb-store-layout.md`; router feature and research pages (live results: 40/40 router rows identical
+  from files, exact lookups p50 2.7 ms reading 1.8 files, 391 ms without sketches); raw outputs.
+
+### Changed
+- `router::PartitionInfo` (was `Partition`) holds an optional sketch; a missing sketch passes every test (recall kept)
+  and makes the hybrid use topics. Benchmark results unchanged (checked row by row).
+- Plan: NXDB-5b done; new row NXDB-5c (sketch spill to NVMe).
+
 ## 2026-12-12 (build: signed partitions)
 
 ### Added

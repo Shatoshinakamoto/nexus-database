@@ -12,6 +12,7 @@
 //            - decision:    calibration + speed report for decision primitives (NXDB-27)
 //            - router:      branching topic router + storage-aware read order (NXDB-5)
 //            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
+//            - store:       routed document store on partition files, router in the read path (NXDB-5b)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
 //           except the page-aligned probe buffer in storage.rs and the Win32
@@ -28,5 +29,6 @@ pub mod placement;
 pub mod router;
 pub mod sign;
 pub mod storage;
+pub mod store;
 #[cfg(windows)]
 mod winacl;

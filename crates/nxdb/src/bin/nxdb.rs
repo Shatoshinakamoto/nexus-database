@@ -4,15 +4,17 @@
 //          compute physics bounds, check and evaluate guard files, write /
 //          list / verify / read partition files (NXDB-10) and split / join
 //          GGUF models through partitions (TWL-4), report decision calibration
-//          (NXDB-27), benchmark the branching router (NXDB-5) and sign / check
-//          partition signatures (NXDB-10b).
+//          (NXDB-27), benchmark the branching router (NXDB-5), sign / check
+//          partition signatures (NXDB-10b) and build / query routed stores
+//          (NXDB-5b).
 //          See docs/commands/nxdb.md for every flag.
 // Inputs:  argv (operator), JSON files named on the command line.
 // Outputs: JSON on stdout; one-line errors on stderr; exit 0 ok, 1 runtime
 //          error, 2 usage error.
 // Security controls:
 //   - No shell, no network (NIST AC-6). Files are only written by pack,
-//     cat --out, gguf import/export, sign and key (first use), always to a
+//     cat --out, gguf import/export, sign, key (first use) and store build
+//     (into a folder it creates), always to a
 //     NEW path: an existing file is never overwritten (CWE-367, temp file +
 //     no-clobber publish). `key` and `sign` never print the private key.
 //   - Signatures are deny-by-default: `verify --sig` needs trusted keys.
@@ -24,7 +26,7 @@
 // =============================================================================
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
-use nxdb::{decision, feasibility, gguf, guards, placement, router, sign, storage};
+use nxdb::{decision, feasibility, gguf, guards, placement, router, sign, storage, store};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -49,7 +51,10 @@ const USAGE: &str = "usage:
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
-  nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32]";
+  nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
+  nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
+  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N]
+  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N]";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
 const MAX_CAT_RANGE: u64 = 256 << 20;
@@ -405,8 +410,59 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some(b) if (1..=32).contains(&b) => b,
                 Some(_) => return Err(usage("--sketch-bits must be in 1..=32")),
             };
-            let rep = router::bench(Path::new(d), bits).map_err(rt)?;
+            // --store: route with the index loaded from a store's partition files (NXDB-5b parity check).
+            let rep = match flag(args, "--store") {
+                None => router::bench(Path::new(d), bits).map_err(rt)?,
+                Some(sd) => {
+                    let st = store::Store::open(Path::new(sd), store::DEFAULT_SKETCH_RAM_MB).map_err(rt)?;
+                    router::bench_index(&st.index, Path::new(d), bits, st.open_seconds).map_err(rt)?
+                }
+            };
             print(&rep).map_err(rt)
+        }
+        Some("store") => {
+            // Bounded numeric flags (CWE-20, CWE-400).
+            let bounded = |name: &str, default: u64, lo: u64, hi: u64| -> Result<u64, (u8, String)> {
+                match num::<u64>(args, name).map_err(|e| usage(&e))? {
+                    None => Ok(default),
+                    Some(v) if (lo..=hi).contains(&v) => Ok(v),
+                    Some(_) => Err(usage(&format!("{name} must be in {lo}..={hi}"))),
+                }
+            };
+            let k = bounded("--k", 20, 1, 1000)? as usize;
+            let max_sketch = bounded("--max-sketch", 64, 1, 100_000)? as usize;
+            let ram = bounded("--sketch-ram-mb", store::DEFAULT_SKETCH_RAM_MB, 0, 1 << 20)?;
+            match args.get(1).map(String::as_str) {
+                Some("build") => {
+                    let c = args.get(2).ok_or_else(|| usage("store build needs a corpus file"))?;
+                    let o = args
+                        .get(3)
+                        .ok_or_else(|| usage("store build needs a new store folder"))?;
+                    let bits = bounded("--sketch-bits", router::DEFAULT_SKETCH_BITS as u64, 1, 32)? as u32;
+                    print(&store::build(Path::new(c), Path::new(o), bits).map_err(rt)?).map_err(rt)
+                }
+                Some("query") => {
+                    let d = args.get(2).ok_or_else(|| usage("store query needs a store folder"))?;
+                    let q = args.get(3).ok_or_else(|| usage("store query needs the query text"))?;
+                    // SECURITY: query text capped like router queries (CWE-400).
+                    if q.len() > 64 * 1024 {
+                        return Err(usage("query text longer than 64 KiB"));
+                    }
+                    let limit = bounded("--limit", 10, 1, 10_000)? as usize;
+                    let st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let read_topics = args.iter().any(|a| a == "--read-topics");
+                    print(&st.query(q, max_sketch, k, limit, read_topics)).map_err(rt)
+                }
+                Some("batch") => {
+                    let d = args.get(2).ok_or_else(|| usage("store batch needs a store folder"))?;
+                    let qf = args.get(3).ok_or_else(|| usage("store batch needs a queries file"))?;
+                    let lq = bounded("--limit-queries", 100_000, 1, 100_000)? as usize;
+                    let st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let read_topics = args.iter().any(|a| a == "--read-topics");
+                    print(&store::batch(&st, Path::new(qf), max_sketch, k, lq, read_topics).map_err(rt)?).map_err(rt)
+                }
+                _ => Err(usage("store needs build, query or batch")),
+            }
         }
         _ => Err(usage("unknown command")),
     }

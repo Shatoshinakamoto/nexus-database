@@ -112,6 +112,11 @@ impl Bloom {
     }
 }
 
+/// Sketch item for the word pair (a, b): the two words joined by one space.
+pub fn bigram_bytes(a: &str, b: &str) -> Vec<u8> {
+    bigram(a, b)
+}
+
 fn bigram(a: &str, b: &str) -> Vec<u8> {
     let mut v = Vec::with_capacity(a.len() + b.len() + 1);
     v.extend_from_slice(a.as_bytes());
@@ -149,13 +154,39 @@ fn posterior(ls: &[f64]) -> Vec<f64> {
     ls.iter().map(|x| (x - m).exp() / z).collect()
 }
 
-/// One partition of the store.
+/// One partition of the store, as the router sees it.
 #[derive(Debug, Clone)]
-pub struct Partition {
+pub struct PartitionInfo {
     pub name: String,
+    /// Index into `Index::leaves`.
     pub leaf: usize,
+    /// Bytes a read of this partition costs.
     pub bytes: u64,
-    pub sketch: Bloom,
+    /// Word-pair sketch; None when it is not in RAM (then every sketch test passes, so nothing is missed, and the
+    /// hybrid router uses topics instead).
+    pub sketch: Option<Bloom>,
+}
+
+/// Bloom filter holding every word pair of a partition.
+pub fn sketch_of(grams: &[Vec<u8>], sketch_bits: u32) -> Bloom {
+    let mut b = Bloom::with_bits(grams.len(), sketch_bits);
+    for g in grams {
+        b.insert(g);
+    }
+    b
+}
+
+/// Topic statistics: what the topic models are built from, and what a store saves in its `router/topics` segment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TopicCounts {
+    /// Word list; a word's position is its id.
+    pub vocab: Vec<String>,
+    /// Leaf topic names (`l1/l2/l3`).
+    pub leaves: Vec<String>,
+    /// Documents per leaf.
+    pub leaf_docs: Vec<u64>,
+    /// Per leaf: (word id, count), sorted by word id.
+    pub leaf_counts: Vec<Vec<(u32, u32)>>,
 }
 
 /// The routing index: vocabulary, flat leaf model, tree models, partitions.
@@ -170,17 +201,20 @@ pub struct Index {
     l2: Vec<(Vec<String>, Nb)>,
     /// For each level-2 name: its leaves (indices into `leaves`) and model.
     l3: HashMap<String, (Vec<usize>, Nb)>,
-    pub partitions: Vec<Partition>,
+    pub partitions: Vec<PartitionInfo>,
     pub by_leaf: Vec<Vec<usize>>,
 }
 
+/// One corpus line (`{id, l1, l2, l3, shard, text}`; `id` optional).
 #[derive(Deserialize)]
-struct CorpusLine {
-    l1: String,
-    l2: String,
-    l3: String,
-    shard: String,
-    text: String,
+pub struct CorpusLine {
+    #[serde(default)]
+    pub id: Option<u64>,
+    pub l1: String,
+    pub l2: String,
+    pub l3: String,
+    pub shard: String,
+    pub text: String,
 }
 
 /// Reads a JSONL file line by line with caps, calling `f` on each parsed line.
@@ -211,6 +245,225 @@ fn read_jsonl<T: for<'de> Deserialize<'de>>(
     Ok(())
 }
 
+/// Reads a query-sized JSONL file (64 MiB / 100,000 lines / 64 KiB per line) into typed rows.
+pub fn read_lines<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Vec<T>, String> {
+    let mut v = Vec::new();
+    read_jsonl::<T>(path, MAX_QUERY_FILE, MAX_QUERY_LINES, |x| v.push(x))?;
+    Ok(v)
+}
+
+/// Streams a corpus JSONL file (caps as `read_jsonl`), validates names, counts words per leaf topic, and calls
+/// `per_doc(line, leaf name, words)` for every document (partition-level work: sketches, document files).
+///
+/// Security: topic and shard names are allow-listed and a shard must sit under its own topic (CWE-22, CWE-117).
+pub fn scan_corpus(
+    corpus: &Path,
+    mut per_doc: impl FnMut(&CorpusLine, &str, &[String]),
+) -> Result<TopicCounts, String> {
+    let mut vocab: HashMap<String, u32> = HashMap::new();
+    let mut leaf_ix: BTreeMap<String, usize> = BTreeMap::new();
+    let mut tc = TopicCounts::default();
+    let mut counts: Vec<HashMap<u32, u32>> = Vec::new();
+    let mut bad = None;
+    read_jsonl::<CorpusLine>(corpus, MAX_CORPUS_BYTES, MAX_CORPUS_LINES, |d| {
+        if bad.is_some() {
+            return;
+        }
+        let leaf = format!("{}/{}/{}", d.l1, d.l2, d.l3);
+        if !valid_name(&leaf) || !valid_name(&d.shard) || !d.shard.starts_with(&format!("{leaf}/")) {
+            bad = Some("topic or shard name not allowed");
+            return;
+        }
+        let li = *leaf_ix.entry(leaf.clone()).or_insert_with(|| {
+            tc.leaves.push(leaf.clone());
+            counts.push(HashMap::new());
+            tc.leaf_docs.push(0);
+            tc.leaves.len() - 1
+        });
+        tc.leaf_docs[li] += 1;
+        let toks = tokens(&d.text);
+        for t in &toks {
+            let id = match vocab.get(t) {
+                Some(id) => *id,
+                None => {
+                    let id = tc.vocab.len() as u32;
+                    vocab.insert(t.clone(), id);
+                    tc.vocab.push(t.clone());
+                    id
+                }
+            };
+            let e = counts[li].entry(id).or_insert(0);
+            *e = e.saturating_add(1);
+        }
+        per_doc(&d, &leaf, &toks);
+    })?;
+    if let Some(b) = bad {
+        return Err(b.into());
+    }
+    tc.leaf_counts = counts
+        .into_iter()
+        .map(|m| {
+            let mut v: Vec<(u32, u32)> = m.into_iter().collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+    Ok(tc)
+}
+
+/// Binary form of a sketch: magic, bit count m (u64 LE), hash count k (u32 LE), then m/64 words (u64 LE).
+const SKETCH_MAGIC: &[u8; 8] = b"NXDBWPB1";
+/// Largest sketch accepted from a file: 2^34 bits (2 GiB).
+const MAX_SKETCH_BITS: u64 = 1 << 34;
+/// Binary form of topic counts (see `TopicCounts::encode`).
+const TOPICS_MAGIC: &[u8; 8] = b"NXDBTOP1";
+/// Caps for decoding topic counts from a file.
+const MAX_VOCAB: usize = 16 << 20;
+const MAX_LEAVES: usize = 1 << 20;
+const MAX_WORD_BYTES: usize = 64 * 1024;
+
+impl Bloom {
+    /// Serialises the filter (scheme `nxdb-wordpair-bloom-v1`).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(20 + self.bits.len() * 8);
+        v.extend_from_slice(SKETCH_MAGIC);
+        v.extend_from_slice(&self.m.to_le_bytes());
+        v.extend_from_slice(&self.k.to_le_bytes());
+        for w in &self.bits {
+            v.extend_from_slice(&w.to_le_bytes());
+        }
+        v
+    }
+
+    /// Parses a filter written by `to_bytes`.
+    ///
+    /// Security: untrusted bytes: magic, m a power of two in 64..=2^34, k in 1..=32 and an exact length are checked
+    /// before anything is allocated (CWE-20, CWE-400).
+    pub fn from_bytes(b: &[u8]) -> Result<Bloom, String> {
+        let bad = || "sketch is not valid".to_string();
+        if b.len() < 20 || &b[..8] != SKETCH_MAGIC {
+            return Err(bad());
+        }
+        let m = u64::from_le_bytes(b[8..16].try_into().map_err(|_| bad())?);
+        let k = u32::from_le_bytes(b[16..20].try_into().map_err(|_| bad())?);
+        if !m.is_power_of_two() || !(64..=MAX_SKETCH_BITS).contains(&m) || !(1..=32).contains(&k) {
+            return Err(bad());
+        }
+        if (b.len() - 20) as u64 != m / 8 {
+            return Err(bad());
+        }
+        let bits = b[20..]
+            .chunks_exact(8)
+            .map(|c| u64::from_le_bytes(c.try_into().expect("8 bytes")))
+            .collect();
+        Ok(Bloom { bits, m, k })
+    }
+}
+
+impl TopicCounts {
+    /// Binary form: magic, u32 word count, u32 leaf count, words (u16 length + UTF-8), then per leaf: name (u16 length
+    /// + bytes), documents (u64), pair count (u32), pairs (u32 word id, u32 count). Little-endian throughout.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(TOPICS_MAGIC);
+        v.extend_from_slice(&(self.vocab.len() as u32).to_le_bytes());
+        v.extend_from_slice(&(self.leaves.len() as u32).to_le_bytes());
+        for w in &self.vocab {
+            // Words come from lines capped at 64 KiB, so their length fits in u16 except a 64 KiB word, which
+            // is truncated by the cap in `decode` anyway; clamp so encoding never wraps.
+            let b = &w.as_bytes()[..w.len().min(u16::MAX as usize)];
+            v.extend_from_slice(&(b.len() as u16).to_le_bytes());
+            v.extend_from_slice(b);
+        }
+        for (i, l) in self.leaves.iter().enumerate() {
+            v.extend_from_slice(&(l.len() as u16).to_le_bytes());
+            v.extend_from_slice(l.as_bytes());
+            v.extend_from_slice(&self.leaf_docs[i].to_le_bytes());
+            v.extend_from_slice(&(self.leaf_counts[i].len() as u32).to_le_bytes());
+            for (t, c) in &self.leaf_counts[i] {
+                v.extend_from_slice(&t.to_le_bytes());
+                v.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        v
+    }
+
+    /// Parses `encode` output.
+    ///
+    /// Security: untrusted bytes: every length is checked against the remaining input before use, counts are capped,
+    /// words must be UTF-8, leaf names allow-listed, word ids in range and strictly increasing, and no trailing bytes
+    /// (CWE-20, CWE-125, CWE-400).
+    pub fn decode(b: &[u8]) -> Result<TopicCounts, String> {
+        struct Cur<'a>(&'a [u8]);
+        impl<'a> Cur<'a> {
+            fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+                if self.0.len() < n {
+                    return Err("topic counts are truncated".into());
+                }
+                let (a, r) = self.0.split_at(n);
+                self.0 = r;
+                Ok(a)
+            }
+            fn u16(&mut self) -> Result<u16, String> {
+                Ok(u16::from_le_bytes(self.take(2)?.try_into().expect("2")))
+            }
+            fn u32(&mut self) -> Result<u32, String> {
+                Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("4")))
+            }
+            fn u64(&mut self) -> Result<u64, String> {
+                Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("8")))
+            }
+        }
+        let mut c = Cur(b);
+        if c.take(8)? != TOPICS_MAGIC {
+            return Err("not topic counts".into());
+        }
+        let nv = c.u32()? as usize;
+        let nl = c.u32()? as usize;
+        if nv > MAX_VOCAB || nl > MAX_LEAVES {
+            return Err("topic counts exceed caps".into());
+        }
+        let mut tc = TopicCounts::default();
+        for _ in 0..nv {
+            let n = c.u16()? as usize;
+            if n > MAX_WORD_BYTES {
+                return Err("word too long".into());
+            }
+            let w = std::str::from_utf8(c.take(n)?).map_err(|_| "word is not UTF-8".to_string())?;
+            tc.vocab.push(w.to_string());
+        }
+        for _ in 0..nl {
+            let n = c.u16()? as usize;
+            let name = std::str::from_utf8(c.take(n)?).map_err(|_| "leaf name is not UTF-8".to_string())?;
+            if !valid_name(name) {
+                return Err("leaf name not allowed".into());
+            }
+            tc.leaves.push(name.to_string());
+            tc.leaf_docs.push(c.u64()?);
+            let np = c.u32()? as usize;
+            // Each pair needs 8 bytes: refuse counts the input cannot hold before allocating.
+            if np > nv || np.saturating_mul(8) > c.0.len() {
+                return Err("topic counts are truncated".into());
+            }
+            let mut pairs = Vec::with_capacity(np);
+            let mut last: Option<u32> = None;
+            for _ in 0..np {
+                let (t, n) = (c.u32()?, c.u32()?);
+                if t as usize >= nv || last.is_some_and(|l| t <= l) {
+                    return Err("topic counts are not valid".into());
+                }
+                last = Some(t);
+                pairs.push((t, n));
+            }
+            tc.leaf_counts.push(pairs);
+        }
+        if !c.0.is_empty() {
+            return Err("trailing bytes after topic counts".into());
+        }
+        Ok(tc)
+    }
+}
+
 impl Index {
     /// Builds the index from a corpus JSONL file (`{l1, l2, l3, shard, text}` per line), default sketch size.
     pub fn build(corpus: &Path) -> Result<Index, String> {
@@ -219,38 +472,12 @@ impl Index {
 
     /// Builds the index with sketches of `sketch_bits` bits per word pair (1..=32).
     pub fn build_with(corpus: &Path, sketch_bits: u32) -> Result<Index, String> {
-        let mut vocab: HashMap<String, u32> = HashMap::new();
-        let mut leaf_ix: BTreeMap<String, usize> = BTreeMap::new();
-        let mut leaves: Vec<String> = Vec::new();
-        let mut leaf_counts: Vec<HashMap<u32, u32>> = Vec::new();
-        let mut leaf_docs: Vec<u64> = Vec::new();
+        // Per partition: (name, leaf name, text bytes, word pairs).
         let mut part_ix: HashMap<String, usize> = HashMap::new();
-        let mut parts: Vec<(String, usize, u64, Vec<Vec<u8>>)> = Vec::new();
-        let mut bad = None;
-        read_jsonl::<CorpusLine>(corpus, MAX_CORPUS_BYTES, MAX_CORPUS_LINES, |d| {
-            if bad.is_some() {
-                return;
-            }
-            let leaf = format!("{}/{}/{}", d.l1, d.l2, d.l3);
-            if !valid_name(&leaf) || !valid_name(&d.shard) || !d.shard.starts_with(&format!("{leaf}/")) {
-                bad = Some("topic or shard name not allowed");
-                return;
-            }
-            let li = *leaf_ix.entry(leaf.clone()).or_insert_with(|| {
-                leaves.push(leaf.clone());
-                leaf_counts.push(HashMap::new());
-                leaf_docs.push(0);
-                leaves.len() - 1
-            });
-            leaf_docs[li] += 1;
-            let toks = tokens(&d.text);
-            for t in &toks {
-                let n = vocab.len() as u32;
-                let id = *vocab.entry(t.clone()).or_insert(n);
-                *leaf_counts[li].entry(id).or_insert(0) += 1;
-            }
+        let mut parts: Vec<(String, String, u64, Vec<Vec<u8>>)> = Vec::new();
+        let counts = scan_corpus(corpus, |d, leaf, toks| {
             let pi = *part_ix.entry(d.shard.clone()).or_insert_with(|| {
-                parts.push((d.shard.clone(), li, 0, Vec::new()));
+                parts.push((d.shard.clone(), leaf.to_string(), 0, Vec::new()));
                 parts.len() - 1
             });
             parts[pi].2 += d.text.len() as u64;
@@ -258,13 +485,37 @@ impl Index {
                 parts[pi].3.push(bigram(&w[0], &w[1]));
             }
         })?;
-        if let Some(b) = bad {
-            return Err(b.into());
-        }
+        let leaf_of: HashMap<&str, usize> = counts.leaves.iter().enumerate().map(|(i, l)| (l.as_str(), i)).collect();
+        let partitions = parts
+            .into_iter()
+            .map(|(name, leaf, bytes, grams)| PartitionInfo {
+                name,
+                leaf: leaf_of[leaf.as_str()],
+                bytes,
+                sketch: Some(sketch_of(&grams, sketch_bits)),
+            })
+            .collect();
+        Index::from_counts(counts, partitions)
+    }
+
+    /// Builds the index from saved topic counts and partition descriptions (what a store keeps in its files).
+    ///
+    /// Errors when a partition names a leaf that does not exist or there are fewer than two topics.
+    pub fn from_counts(counts: TopicCounts, parts: Vec<PartitionInfo>) -> Result<Index, String> {
+        let TopicCounts {
+            vocab: vocab_list,
+            leaves,
+            leaf_docs,
+            leaf_counts,
+        } = counts;
         if leaves.len() < 2 {
             return Err("corpus needs at least two topics".into());
         }
-        let total_docs: u64 = leaf_docs.iter().sum();
+        if leaf_docs.len() != leaves.len() || leaf_counts.len() != leaves.len() {
+            return Err("topic counts are inconsistent".into());
+        }
+        let vocab: HashMap<String, u32> = vocab_list.into_iter().enumerate().map(|(i, w)| (w, i as u32)).collect();
+        let total_docs: u64 = leaf_docs.iter().sum::<u64>().max(1);
         let nb_of = |members: &[usize]| -> Nb {
             // A class here is a set of leaves (a subtree); counts are summed over its leaves.
             let mut counts: HashMap<u32, u32> = HashMap::new();
@@ -272,12 +523,13 @@ impl Index {
             for &l in members {
                 docs += leaf_docs[l];
                 for (t, c) in &leaf_counts[l] {
-                    *counts.entry(*t).or_insert(0) += c;
+                    let e = counts.entry(*t).or_insert(0);
+                    *e = e.saturating_add(*c);
                 }
             }
             let total = counts.values().map(|c| *c as f64).sum();
             Nb {
-                log_prior: vec![(docs as f64 / total_docs as f64).ln()],
+                log_prior: vec![(docs.max(1) as f64 / total_docs as f64).ln()],
                 counts: vec![counts],
                 totals: vec![total],
             }
@@ -322,23 +574,14 @@ impl Index {
             }
         }
         let mut by_leaf = vec![Vec::new(); leaves.len()];
-        let partitions: Vec<Partition> = parts
-            .into_iter()
-            .enumerate()
-            .map(|(i, (name, leaf, bytes, grams))| {
-                let mut sketch = Bloom::with_bits(grams.len(), sketch_bits);
-                for g in &grams {
-                    sketch.insert(g);
-                }
-                by_leaf[leaf].push(i);
-                Partition {
-                    name,
-                    leaf,
-                    bytes,
-                    sketch,
-                }
-            })
-            .collect();
+        let mut partitions = Vec::with_capacity(parts.len());
+        for (i, p) in parts.into_iter().enumerate() {
+            if p.leaf >= leaves.len() {
+                return Err("partition names an unknown topic".into());
+            }
+            by_leaf[p.leaf].push(i);
+            partitions.push(p);
+        }
         Ok(Index {
             vocab,
             leaves,
@@ -412,13 +655,32 @@ impl Index {
         };
         cand.iter()
             .copied()
-            .filter(|&p| grams.iter().all(|g| self.partitions[p].sketch.contains(g)))
+            // A partition without a sketch in RAM passes (recall is never lost to a missing sketch).
+            .filter(|&p| match &self.partitions[p].sketch {
+                Some(s) => grams.iter().all(|g| s.contains(g)),
+                None => true,
+            })
             .collect()
     }
 
     /// RAM used by all sketches, bytes.
     pub fn sketch_bytes(&self) -> usize {
-        self.partitions.iter().map(|p| p.sketch.bytes()).sum()
+        self.partitions
+            .iter()
+            .map(|p| p.sketch.as_ref().map_or(0, |s| s.bytes()))
+            .sum()
+    }
+
+    /// True when every partition's sketch is in RAM (the hybrid router's sketch path needs all of them).
+    pub fn sketches_ready(&self) -> bool {
+        self.partitions.iter().all(|p| p.sketch.is_some())
+    }
+
+    /// Drops every sketch from RAM (used when they would exceed a RAM cap).
+    pub fn drop_sketches(&mut self) {
+        for p in &mut self.partitions {
+            p.sketch = None;
+        }
     }
 
     pub fn l1_count(&self) -> usize {
@@ -545,7 +807,7 @@ pub enum RouterCfg {
 }
 
 /// Selected partitions with a probability weight each (used for ordering).
-fn select(index: &Index, cfg: &RouterCfg, q: &str) -> Vec<(usize, f64)> {
+pub fn select(index: &Index, cfg: &RouterCfg, q: &str) -> Vec<(usize, f64)> {
     let all = || (0..index.partitions.len()).map(|p| (p, 1.0)).collect::<Vec<_>>();
     let leaves_to_parts = |ls: Vec<(usize, f64)>| -> Vec<(usize, f64)> {
         ls.into_iter()
@@ -586,6 +848,10 @@ fn select(index: &Index, cfg: &RouterCfg, q: &str) -> Vec<(usize, f64)> {
         }
         RouterCfg::Hybrid { max_sketch, k } => {
             let post = index.leaf_posterior(q);
+            // Without all sketches in RAM the sketch path cannot rule partitions out: topics only.
+            if !index.sketches_ready() {
+                return leaves_to_parts(top_k(&post, *k));
+            }
             let pass = index.sketch_pass(q, None);
             if !pass.is_empty() && pass.len() <= *max_sketch {
                 pass.into_iter().map(|p| (p, post[index.partitions[p].leaf])).collect()
@@ -732,13 +998,18 @@ pub struct BenchReport {
 pub fn bench(dir: &Path, sketch_bits: u32) -> Result<BenchReport, String> {
     let t0 = Instant::now();
     let index = Index::build_with(&dir.join("corpus.jsonl"), sketch_bits)?;
-    let build_s = t0.elapsed().as_secs_f64();
-    let (kc, s1) = load_queries(&index, &dir.join("queries-known-cal.jsonl"))?;
-    let (ke, s2) = load_queries(&index, &dir.join("queries-known-eval.jsonl"))?;
-    let (tc, s3) = load_queries(&index, &dir.join("queries-topical-cal.jsonl"))?;
-    let (te, s4) = load_queries(&index, &dir.join("queries-topical-eval.jsonl"))?;
-    let known_gate = calibrate_gate(&index, &kc, 2, 0.95);
-    let topical_gate = calibrate_gate(&index, &tc, 2, 0.95);
+    bench_index(&index, dir, sketch_bits, t0.elapsed().as_secs_f64())
+}
+
+/// Same as `bench` with an index built elsewhere (for example opened from a store's partition files, NXDB-5b), so
+/// the two can be compared line by line. `build_s` is reported as given.
+pub fn bench_index(index: &Index, dir: &Path, sketch_bits: u32, build_s: f64) -> Result<BenchReport, String> {
+    let (kc, s1) = load_queries(index, &dir.join("queries-known-cal.jsonl"))?;
+    let (ke, s2) = load_queries(index, &dir.join("queries-known-eval.jsonl"))?;
+    let (tc, s3) = load_queries(index, &dir.join("queries-topical-cal.jsonl"))?;
+    let (te, s4) = load_queries(index, &dir.join("queries-topical-eval.jsonl"))?;
+    let known_gate = calibrate_gate(index, &kc, 2, 0.95);
+    let topical_gate = calibrate_gate(index, &tc, 2, 0.95);
     // Ratios down to 1e-12 because naive Bayes posteriors are very peaked: small ratios are needed before the
     // beam reaches the recall of the gate (the "equal recall" comparison in the plan).
     let ratios = [0.3, 0.1, 0.03, 0.01, 0.001, 1e-6, 1e-12];
@@ -756,7 +1027,7 @@ pub fn bench(dir: &Path, sketch_bits: u32) -> Result<BenchReport, String> {
     });
     let hybrid = RouterCfg::Hybrid { max_sketch: 64, k: 20 };
     known_cfgs.push(hybrid.clone());
-    let known = known_cfgs.iter().map(|c| run_router(&index, c, &ke)).collect();
+    let known = known_cfgs.iter().map(|c| run_router(index, c, &ke)).collect();
     let short: Vec<Query> = ke
         .iter()
         .map(|q| Query {
@@ -777,9 +1048,9 @@ pub fn bench(dir: &Path, sketch_bits: u32) -> Result<BenchReport, String> {
         RouterCfg::BeamSketch { ratio: 0.01 },
         hybrid.clone(),
     ];
-    let known_short = short_cfgs.iter().map(|c| run_router(&index, c, &short)).collect();
+    let known_short = short_cfgs.iter().map(|c| run_router(index, c, &short)).collect();
     topical_cfgs.push(hybrid);
-    let topical = topical_cfgs.iter().map(|c| run_router(&index, c, &te)).collect();
+    let topical = topical_cfgs.iter().map(|c| run_router(index, c, &te)).collect();
     Ok(BenchReport {
         partitions: index.partitions.len(),
         topics: index.leaves.len(),

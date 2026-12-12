@@ -1,0 +1,654 @@
+// =============================================================================
+// File: crates/nxdb/src/store.rs
+// Purpose: A routed document store on partition files (plan row NXDB-5b): the NXDB-5 router in the live read path.
+//          `build` turns a corpus JSONL file into one partition file per shard plus a router file; `Store::open`
+//          loads the router state FROM THOSE FILES (every byte chunk-verified); `query` routes a question with the
+//          hybrid router (word-pair sketch, else top-k topics), reads the chosen partitions in probability / read
+//          cost order, and returns exact matches with what was read and how long it took.
+//
+//          Layout of a store folder (new folder only):
+//            router.nxdbp        segment `router/topics` (meta): TopicCounts::encode bytes;
+//                                attrs: store_format=nxdb-store-v1, sketch_bits, partitions
+//            parts/p000000.nxdbp segments `docs/jsonl` (table): one `{"id", "text"}` per line;
+//                                `router/sketch` (meta): Bloom::to_bytes, scheme nxdb-wordpair-bloom-v1;
+//                                attrs: shard, leaf
+//
+// Inputs:  corpus JSONL (operator file, untrusted content: router.rs caps), store folders (untrusted files: the
+//          partition reader verifies every chunk; sketches and topic counts are decoded with caps), query text.
+// Outputs: new store folders; query reports (JSON-serialisable).
+// Security controls:
+//   - Every byte the router uses comes through PartitionReader (manifest caps, Merkle root, per-chunk SHA-256), so a
+//     swapped or corrupted sketch is detected, not trusted (NIST SI-7, CWE-345). Signatures (sign.rs) can be checked
+//     on the same files before opening.
+//   - Decoders for sketches and topic counts check lengths before allocating (CWE-20, CWE-400); segment reads are
+//     capped (MAX_TOPICS_BYTES, MAX_SKETCH_BYTES, MAX_DOCS_BYTES); partition count capped (MAX_PARTITIONS).
+//   - Partition files are found by an allow-listed name pattern (`p` + 6 digits + `.nxdbp`), never by a name taken
+//     from file contents, so a store cannot point the reader outside its folder (CWE-22).
+//   - Sketch RAM cap: over the cap, sketches are dropped and the router uses topics only (recall kept, reads grow);
+//     the report says so (CWE-400, fail-safe).
+//   - build writes only into a folder it creates (create_dir fails if it exists), every file through the partition
+//     writer's temp + no-clobber publish (CWE-367).
+// Dependencies: partition.rs, router.rs, storage.rs; serde_json (pinned). No new dependency.
+// =============================================================================
+
+use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use crate::router::{
+    self, bigram_bytes, read_cost, scan_corpus, sketch_of, tokens, Index, PartitionInfo, RouterCfg, TopicCounts,
+};
+use crate::storage::{self, DeviceClass};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Store format label (attribute `store_format` of router.nxdbp).
+pub const STORE_FORMAT: &str = "nxdb-store-v1";
+/// Sketch scheme label (attribute `scheme` of each `router/sketch` segment).
+pub const SKETCH_SCHEME: &str = "nxdb-wordpair-bloom-v1";
+/// Most partitions in one store.
+pub const MAX_PARTITIONS: usize = 1_000_000;
+/// Largest `router/topics` segment read.
+pub const MAX_TOPICS_BYTES: u64 = 1 << 30;
+/// Largest `router/sketch` segment read.
+pub const MAX_SKETCH_BYTES: u64 = 256 << 20;
+/// Largest `docs/jsonl` segment read by a query.
+pub const MAX_DOCS_BYTES: u64 = 1 << 30;
+/// Default sketch RAM cap.
+pub const DEFAULT_SKETCH_RAM_MB: u64 = 1024;
+/// Chunk size for store partitions (small partitions; 64 KiB keeps verification granular).
+const CHUNK: u64 = 64 * 1024;
+
+/// What `build` made.
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildReport {
+    pub partitions: usize,
+    pub topics: usize,
+    pub documents: u64,
+    pub sketch_bits: u32,
+    pub bytes_written: u64,
+    pub seconds: f64,
+}
+
+/// One shard while building: (leaf name, JSONL bytes, word pairs).
+type ShardBuf = (String, Vec<u8>, Vec<Vec<u8>>);
+
+/// Name of partition file number `i`.
+fn part_file(i: usize) -> String {
+    format!("p{i:06}.nxdbp")
+}
+
+/// True for names `build` writes: `p` + 6 digits + `.nxdbp`.
+fn is_part_file(name: &str) -> bool {
+    name.len() == 13
+        && name.starts_with('p')
+        && name.ends_with(".nxdbp")
+        && name[1..7].bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Builds a store folder at `out` (must not exist) from a corpus JSONL file.
+///
+/// Memory: documents are grouped per shard in RAM before writing (about the corpus size; the corpus is capped at
+/// 4 GiB by router.rs). Errors are one line without file contents.
+pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport, String> {
+    let t0 = Instant::now();
+    // SECURITY: create_dir (not create_dir_all) fails when `out` exists, so an existing folder is never written
+    // into (CWE-367).
+    std::fs::create_dir(out).map_err(|_| "cannot create the store folder (it must not exist)".to_string())?;
+    let parts_dir = out.join("parts");
+    std::fs::create_dir(&parts_dir).map_err(|_| "cannot create parts folder".to_string())?;
+    let mut shards: BTreeMap<String, ShardBuf> = BTreeMap::new();
+    let mut docs = 0u64;
+    let mut next_id = 0u64;
+    let counts = scan_corpus(corpus, |d, leaf, toks| {
+        let e = shards
+            .entry(d.shard.clone())
+            .or_insert_with(|| (leaf.to_string(), Vec::new(), Vec::new()));
+        let id = d.id.unwrap_or(next_id);
+        next_id = id.saturating_add(1);
+        let line = serde_json::json!({"id": id, "text": d.text}).to_string();
+        e.1.extend_from_slice(line.as_bytes());
+        e.1.push(b'\n');
+        for w in toks.windows(2) {
+            e.2.push(bigram_bytes(&w[0], &w[1]));
+        }
+        docs += 1;
+    })?;
+    if shards.len() > MAX_PARTITIONS {
+        return Err("too many partitions".into());
+    }
+    let mut written = 0u64;
+    let n = shards.len();
+    for (i, (shard, (leaf, jsonl, grams))) in shards.into_iter().enumerate() {
+        let sketch = sketch_of(&grams, sketch_bits).to_bytes();
+        let path = parts_dir.join(part_file(i));
+        let reserve = 16 * 1024 + (jsonl.len() as u64 / CHUNK + sketch.len() as u64 / CHUNK + 2) * 80;
+        let mut w = PartitionWriter::create(&path, CHUNK, reserve).map_err(|e| e.to_string())?;
+        w.set_attr("shard", &shard);
+        w.set_attr("leaf", &leaf);
+        w.add_segment(
+            "docs/jsonl",
+            SegmentKind::Table,
+            BTreeMap::new(),
+            &mut &jsonl[..],
+            jsonl.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
+        let mut sattrs = BTreeMap::new();
+        sattrs.insert("scheme".to_string(), SKETCH_SCHEME.to_string());
+        sattrs.insert("bits_per_item".to_string(), sketch_bits.to_string());
+        w.add_segment(
+            "router/sketch",
+            SegmentKind::Meta,
+            sattrs,
+            &mut &sketch[..],
+            sketch.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+        written += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    }
+    let topics = counts.encode();
+    let rpath = out.join("router.nxdbp");
+    let mut w = PartitionWriter::create(&rpath, 1 << 20, 16 * 1024 + (topics.len() as u64 >> 20) * 80 + 4096)
+        .map_err(|e| e.to_string())?;
+    w.set_attr("store_format", STORE_FORMAT);
+    w.set_attr("sketch_bits", &sketch_bits.to_string());
+    w.set_attr("partitions", &n.to_string());
+    w.add_segment(
+        "router/topics",
+        SegmentKind::Meta,
+        BTreeMap::new(),
+        &mut &topics[..],
+        topics.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    written += std::fs::metadata(&rpath).map(|m| m.len()).unwrap_or(0);
+    Ok(BuildReport {
+        partitions: n,
+        topics: counts.leaves.len(),
+        documents: docs,
+        sketch_bits,
+        bytes_written: written,
+        seconds: t0.elapsed().as_secs_f64(),
+    })
+}
+
+/// Reads a whole segment with a cap, verifying every chunk.
+fn read_segment(r: &mut PartitionReader, name: &str, cap: u64) -> Result<Vec<u8>, String> {
+    let len = r
+        .segment(name)
+        .map(|s| s.length)
+        .ok_or_else(|| format!("missing segment {name}"))?;
+    if len > cap {
+        return Err(format!("segment {name} is larger than its cap"));
+    }
+    r.read_range(name, 0, len, cap).map_err(|e| e.to_string())
+}
+
+/// An opened store.
+pub struct Store {
+    dir: PathBuf,
+    pub index: Index,
+    /// Partition file per index partition.
+    files: Vec<PathBuf>,
+    /// Drive class of the store folder (used for read order and cost).
+    pub class: DeviceClass,
+    pub open_seconds: f64,
+    /// Sketch bytes found in the files (kept in RAM only when under the cap).
+    pub sketch_bytes: u64,
+    pub sketches_in_ram: bool,
+}
+
+/// One exact match.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Match {
+    pub id: u64,
+    pub shard: String,
+    /// First 200 characters of the document.
+    pub snippet: String,
+}
+
+/// What one query did.
+#[derive(Debug, Clone, Serialize)]
+pub struct QueryReport {
+    /// `sketch` (exact word pairs), `topics`, or `sketch+topics` (sketch partitions read, no exact match, then topics).
+    pub path: String,
+    /// Partitions in read order (shard names), at most 64 listed.
+    pub order: Vec<String>,
+    pub partitions_selected: usize,
+    pub partitions_read: usize,
+    pub bytes_read: u64,
+    /// Measured wall time of routing and of reading + matching.
+    pub route_ms: f64,
+    pub read_ms: f64,
+    /// Modelled read time of the selection on the store's drive class (for comparison with the benchmark).
+    pub modelled_read_ms: f64,
+    pub matches: Vec<Match>,
+}
+
+#[derive(Deserialize)]
+struct DocLine {
+    id: u64,
+    text: String,
+}
+
+impl Store {
+    /// Opens a store folder: router state from router.nxdbp, one sketch per partition file, all chunk-verified.
+    /// Sketches are kept in RAM only if their total is at most `sketch_ram_mb` MiB.
+    pub fn open(dir: &Path, sketch_ram_mb: u64) -> Result<Store, String> {
+        let t0 = Instant::now();
+        let mut rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+        if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
+            return Err("not an nxdb store".into());
+        }
+        let counts = TopicCounts::decode(&read_segment(&mut rr, "router/topics", MAX_TOPICS_BYTES)?)?;
+        let leaf_of: HashMap<String, usize> = counts.leaves.iter().enumerate().map(|(i, l)| (l.clone(), i)).collect();
+        // SECURITY: only allow-listed file names directly inside parts/ (CWE-22); sorted for a stable order.
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("parts"))
+            .map_err(|_| "cannot read parts folder".to_string())?
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| is_part_file(n))
+            .collect();
+        if names.len() > MAX_PARTITIONS {
+            return Err("too many partitions".into());
+        }
+        names.sort();
+        let cap = sketch_ram_mb.saturating_mul(1 << 20);
+        let mut parts = Vec::with_capacity(names.len());
+        let mut files = Vec::with_capacity(names.len());
+        let mut sketch_bytes = 0u64;
+        let mut keep = true;
+        for n in names {
+            let path = dir.join("parts").join(&n);
+            let mut r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
+            let attrs = &r.manifest().attrs;
+            let shard = attrs.get("shard").cloned().ok_or_else(|| format!("{n}: no shard"))?;
+            let leaf = attrs
+                .get("leaf")
+                .and_then(|l| leaf_of.get(l))
+                .copied()
+                .ok_or_else(|| format!("{n}: unknown topic"))?;
+            let bytes = r
+                .segment("docs/jsonl")
+                .map(|s| s.length)
+                .ok_or_else(|| format!("{n}: no documents"))?;
+            let seg = r.segment("router/sketch").ok_or_else(|| format!("{n}: no sketch"))?;
+            if seg.attrs.get("scheme").map(String::as_str) != Some(SKETCH_SCHEME) {
+                return Err(format!("{n}: unknown sketch scheme"));
+            }
+            sketch_bytes = sketch_bytes.saturating_add(seg.length);
+            // Over the RAM cap: stop loading sketches (the files are still verified when read later).
+            keep &= sketch_bytes <= cap;
+            let sketch = if keep {
+                Some(router::Bloom::from_bytes(&read_segment(
+                    &mut r,
+                    "router/sketch",
+                    MAX_SKETCH_BYTES,
+                )?)?)
+            } else {
+                None
+            };
+            parts.push(PartitionInfo {
+                name: shard,
+                leaf,
+                bytes,
+                sketch,
+            });
+            files.push(path);
+        }
+        let mut index = Index::from_counts(counts, parts)?;
+        if !keep {
+            index.drop_sketches();
+        }
+        Ok(Store {
+            dir: dir.to_path_buf(),
+            class: storage::detect_class(dir).class,
+            index,
+            files,
+            open_seconds: t0.elapsed().as_secs_f64(),
+            sketch_bytes,
+            sketches_in_ram: keep,
+        })
+    }
+
+    /// Store folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Routes `q` with the hybrid router, reads the selection in probability / cost order and returns exact
+    /// matches (documents containing the query's words in order). On the sketch path every selected partition is
+    /// read; if none of them holds the words in this order (the word pairs were there, the phrase was not), the
+    /// query falls back to the topic router (`path` = `sketch+topics`). Topic-path partitions are listed but only
+    /// read when `read_topics` is set (the composer, NXDB-6, decides what to read there). At most `limit` matches.
+    pub fn query(&self, q: &str, max_sketch: usize, k: usize, limit: usize, read_topics: bool) -> QueryReport {
+        let t0 = Instant::now();
+        let mut sel = router::select(&self.index, &RouterCfg::Hybrid { max_sketch, k }, q);
+        let sketch_path = self.index.sketches_ready() && {
+            let n = self.index.sketch_pass(q, None).len();
+            n >= 1 && n <= max_sketch
+        };
+        self.order_by_p_per_cost(&mut sel);
+        let mut route_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let want = tokens(q);
+        let t1 = Instant::now();
+        let mut acc = ReadAcc::default();
+        if sketch_path || read_topics {
+            self.read_and_match(&sel, &want, limit, &mut acc);
+        }
+        let mut path = if sketch_path { "sketch" } else { "topics" };
+        if sketch_path && acc.matches.is_empty() {
+            // Fallback: same as the topic path, minus partitions already read.
+            let t2 = Instant::now();
+            let done: std::collections::HashSet<usize> = sel.iter().map(|x| x.0).collect();
+            let mut tsel: Vec<(usize, f64)> = router::select(&self.index, &RouterCfg::FlatTopK { k }, q)
+                .into_iter()
+                .filter(|x| !done.contains(&x.0))
+                .collect();
+            self.order_by_p_per_cost(&mut tsel);
+            route_ms += t2.elapsed().as_secs_f64() * 1e3;
+            if read_topics {
+                self.read_and_match(&tsel, &want, limit, &mut acc);
+            }
+            sel.extend(tsel);
+            path = "sketch+topics";
+        }
+        let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
+        QueryReport {
+            path: path.to_string(),
+            order: sel
+                .iter()
+                .take(64)
+                .map(|(p, _)| self.index.partitions[*p].name.clone())
+                .collect(),
+            partitions_selected: sel.len(),
+            partitions_read: acc.read,
+            bytes_read: acc.bytes,
+            route_ms,
+            read_ms: t1.elapsed().as_secs_f64() * 1e3,
+            modelled_read_ms: sel.iter().map(|(p, _)| cost(*p)).sum::<f64>() * 1e3,
+            matches: acc.matches,
+        }
+    }
+
+    /// Sorts by probability / read cost, highest first (all partitions share one drive class here, so this is
+    /// probability / size; with a placement plan the class differs per partition).
+    fn order_by_p_per_cost(&self, sel: &mut [(usize, f64)]) {
+        let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
+        sel.sort_by(|a, b| (b.1 / cost(b.0)).total_cmp(&(a.1 / cost(a.0))).then(a.0.cmp(&b.0)));
+    }
+
+    /// Reads partitions in the given order (chunk-verified) until `limit` matches; unreadable partitions are skipped.
+    fn read_and_match(&self, sel: &[(usize, f64)], want: &[String], limit: usize, acc: &mut ReadAcc) {
+        for &(p, _) in sel {
+            if acc.matches.len() >= limit {
+                break;
+            }
+            let Ok(mut r) = PartitionReader::open(&self.files[p]) else {
+                continue;
+            };
+            let Ok(data) = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES) else {
+                continue;
+            };
+            acc.read += 1;
+            acc.bytes += data.len() as u64;
+            for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+                let Ok(d) = serde_json::from_slice::<DocLine>(line) else {
+                    continue;
+                };
+                if contains_seq(&tokens(&d.text), want) {
+                    acc.matches.push(Match {
+                        id: d.id,
+                        shard: self.index.partitions[p].name.clone(),
+                        snippet: d.text.chars().take(200).collect(),
+                    });
+                    if acc.matches.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a query read so far.
+#[derive(Default)]
+struct ReadAcc {
+    read: usize,
+    bytes: u64,
+    matches: Vec<Match>,
+}
+
+/// True when `needle` appears in `hay` as consecutive words (an empty needle matches nothing).
+fn contains_seq(hay: &[String], needle: &[String]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Matches collected per batch query: enough to include the target when a phrase repeats in a few documents.
+const MATCH_LIMIT: usize = 64;
+
+/// Summary of a batch of known-item queries run through the live path.
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchReport {
+    pub queries: usize,
+    /// Share of queries whose target document was among the matches.
+    pub found: f64,
+    pub sketch_path: usize,
+    /// Misses where the match list was full (the phrase is in more documents than the limit) and the target was not
+    /// among the first ones listed; and where the topic path was taken without reading.
+    pub missed_at_limit: usize,
+    pub missed_topics_unread: usize,
+    /// First 20 missed query ids, for follow-up.
+    pub missed_ids: Vec<String>,
+    pub mean_partitions_read: f64,
+    pub mean_bytes_read: f64,
+    pub mean_route_ms: f64,
+    pub mean_read_ms: f64,
+    pub p50_total_ms: f64,
+    pub p95_total_ms: f64,
+    pub open_seconds: f64,
+    pub sketch_mb: f64,
+    pub sketches_in_ram: bool,
+    pub drive_class: DeviceClass,
+}
+
+#[derive(Deserialize)]
+struct KnownLine {
+    #[serde(default)]
+    id: String,
+    query: String,
+    target_doc: u64,
+}
+
+/// Runs known-item queries (`{query, target_doc}` JSONL, capped like router.rs query files) through `query`.
+pub fn batch(
+    store: &Store,
+    queries: &Path,
+    max_sketch: usize,
+    k: usize,
+    limit_queries: usize,
+    read_topics: bool,
+) -> Result<BatchReport, String> {
+    let qs: Vec<KnownLine> = router::read_lines(queries)?;
+    let qs = &qs[..qs.len().min(limit_queries)];
+    let mut totals = Vec::with_capacity(qs.len());
+    let (mut found, mut sk, mut parts, mut bytes, mut rms, mut dms) = (0usize, 0usize, 0.0, 0.0, 0.0, 0.0);
+    let (mut at_limit, mut unread, mut missed_ids) = (0usize, 0usize, Vec::new());
+    for q in qs {
+        let r = store.query(&q.query, max_sketch, k, MATCH_LIMIT, read_topics);
+        let hit = r.matches.iter().any(|m| m.id == q.target_doc);
+        found += hit as usize;
+        if !hit {
+            at_limit += (r.matches.len() >= MATCH_LIMIT) as usize;
+            unread += (r.partitions_read == 0) as usize;
+            if missed_ids.len() < 20 {
+                missed_ids.push(q.id.chars().take(64).collect());
+            }
+        }
+        sk += (r.path == "sketch") as usize;
+        parts += r.partitions_read as f64;
+        bytes += r.bytes_read as f64;
+        rms += r.route_ms;
+        dms += r.read_ms;
+        totals.push(r.route_ms + r.read_ms);
+    }
+    totals.sort_by(f64::total_cmp);
+    let n = qs.len().max(1) as f64;
+    let pct = |p: f64| {
+        totals
+            .get(((totals.len() as f64 - 1.0) * p).round() as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
+    Ok(BatchReport {
+        queries: qs.len(),
+        found: found as f64 / n,
+        sketch_path: sk,
+        missed_at_limit: at_limit,
+        missed_topics_unread: unread,
+        missed_ids,
+        mean_partitions_read: parts / n,
+        mean_bytes_read: bytes / n,
+        mean_route_ms: rms / n,
+        mean_read_ms: dms / n,
+        p50_total_ms: pct(0.5),
+        p95_total_ms: pct(0.95),
+        open_seconds: store.open_seconds,
+        sketch_mb: store.sketch_bytes as f64 / 1e6,
+        sketches_in_ram: store.sketches_in_ram,
+        drive_class: store.class,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn corpus(dir: &Path) -> PathBuf {
+        let docs = [
+            ("A", "X", "x1", "s000", "red apple fruit sweet orchard"),
+            ("A", "X", "x1", "s001", "green apple fruit sour orchard"),
+            ("A", "X", "x2", "s000", "banana yellow fruit tropical"),
+            ("A", "Y", "y1", "s000", "carrot root vegetable orange"),
+            ("B", "Z", "z1", "s000", "river flows into the sea delta"),
+            ("B", "Z", "z1", "s000", "mountain river valley stream water"),
+            ("B", "Z", "z2", "s000", "desert sand dune dry heat"),
+        ];
+        let mut s = String::new();
+        for (i, (a, b, c, sh, t)) in docs.iter().enumerate() {
+            let shard = format!("{a}/{b}/{c}/{sh}");
+            s.push_str(
+                &serde_json::json!({"id": 100 + i, "l1": a, "l2": b, "l3": c, "shard": shard, "text": t}).to_string(),
+            );
+            s.push('\n');
+        }
+        let p = dir.join("corpus.jsonl");
+        std::fs::write(&p, s).unwrap();
+        p
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-store-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn build_open_query_and_parity() {
+        let d = tmp("ok");
+        let c = corpus(&d);
+        let rep = build(&c, &d.join("store"), 4).unwrap();
+        assert_eq!((rep.partitions, rep.topics, rep.documents), (6, 5, 7));
+        // An existing folder is refused.
+        assert!(build(&c, &d.join("store"), 4).is_err());
+        let st = Store::open(&d.join("store"), 64).unwrap();
+        assert!(st.sketches_in_ram);
+        // Same routing as an index built straight from the corpus.
+        let direct = Index::build_with(&c, 4).unwrap();
+        for q in [
+            "mountain river valley",
+            "apple orchard",
+            "sweet apple from an orchard",
+            "dry desert",
+        ] {
+            for cfg in [
+                RouterCfg::Hybrid { max_sketch: 64, k: 2 },
+                RouterCfg::FlatTopK { k: 2 },
+                RouterCfg::SketchAll,
+            ] {
+                let names = |ix: &Index| {
+                    let mut v: Vec<String> = router::select(ix, &cfg, q)
+                        .iter()
+                        .map(|(p, _)| ix.partitions[*p].name.clone())
+                        .collect();
+                    v.sort();
+                    v
+                };
+                assert_eq!(names(&st.index), names(&direct), "{q} {cfg:?}");
+            }
+        }
+        // Exact lookup through the files.
+        let r = st.query("mountain river valley", 64, 2, 10, false);
+        assert_eq!(r.path, "sketch");
+        assert_eq!(r.matches.len(), 1);
+        assert_eq!(r.matches[0].id, 105);
+        assert_eq!(r.partitions_read, 1);
+        // Every word pair is in shard z1 ("mountain river" in one document, "river flows" and "flows into" in
+        // another), but no document holds the phrase: the sketch path finds nothing and falls back to topics.
+        let f = st.query("mountain river flows into", 64, 2, 10, false);
+        assert_eq!(f.path, "sketch+topics", "{f:?}");
+        assert!(f.matches.is_empty());
+        // New wording: topic path, nothing read unless asked.
+        let t = st.query("sweet apple from an orchard", 64, 1, 10, false);
+        assert_eq!(t.path, "topics");
+        assert_eq!(t.partitions_read, 0);
+        assert!(t.order.iter().all(|s| s.starts_with("A/X/x1/")), "{:?}", t.order);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn ram_cap_and_tampering() {
+        let d = tmp("cap");
+        let c = corpus(&d);
+        build(&c, &d.join("store"), 4).unwrap();
+        // RAM cap 0: sketches dropped, topics path, still finds the document when topics are read.
+        let st = Store::open(&d.join("store"), 0).unwrap();
+        assert!(!st.sketches_in_ram);
+        let r = st.query("mountain river valley", 64, 2, 10, true);
+        assert_eq!(r.path, "topics");
+        assert!(r.matches.iter().any(|m| m.id == 105));
+        // A partition whose sketch bytes were changed on disk is refused at open (chunk hash).
+        let p = d.join("store/parts").join(part_file(0));
+        let mut bytes = std::fs::read(&p).unwrap();
+        let n = bytes.len();
+        bytes[n - 1] ^= 0xff;
+        std::fs::write(&p, &bytes).unwrap();
+        assert!(Store::open(&d.join("store"), 64).is_err());
+        // Only `p` + 6 digits + `.nxdbp` names are opened.
+        assert!(!is_part_file("../evil.nxdbp") && !is_part_file("p00000.nxdbp") && is_part_file("p000000.nxdbp"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn encodings_round_trip_and_refuse_garbage() {
+        let d = tmp("enc");
+        let c = corpus(&d);
+        let tc = scan_corpus(&c, |_, _, _| {}).unwrap();
+        assert_eq!(TopicCounts::decode(&tc.encode()).unwrap(), tc);
+        let mut bad = tc.encode();
+        bad.push(0);
+        assert!(TopicCounts::decode(&bad).is_err());
+        assert!(TopicCounts::decode(&tc.encode()[..20]).is_err());
+        let b = sketch_of(&[b"a b".to_vec(), b"c d".to_vec()], 4);
+        let rt = router::Bloom::from_bytes(&b.to_bytes()).unwrap();
+        assert!(rt.contains(b"a b") && rt.contains(b"c d"));
+        let mut bb = b.to_bytes();
+        bb[16] = 0; // k = 0
+        assert!(router::Bloom::from_bytes(&bb).is_err());
+        assert!(router::Bloom::from_bytes(&b.to_bytes()[..24]).is_err()); // truncated bit words
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
