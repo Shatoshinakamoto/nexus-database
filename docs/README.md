@@ -8,6 +8,7 @@
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
 | [research/nxdb5-router-bench.md](research/nxdb5-router-bench.md) | NXDB-5 router benchmark on 1,313 partitions: hybrid sketch + topics beats the gate; tree beam is a negative result |
 | [research/nxdb27b-router-temperature.md](research/nxdb27b-router-temperature.md) | NXDB-27b: a fitted temperature calibrates the topic router but does not route better than flat top-k (negative) |
+| [research/nxdb18-partition-cache.md](research/nxdb18-partition-cache.md) | NXDB-18: shared partition cache, 1-4 agents, cache sizes, plain LRU vs admission, parity |
 | [research/perspectives/01-ask-inventory.md](research/perspectives/01-ask-inventory.md) | Second pass: every ask in the prompt and where it is answered |
 | [research/perspectives/02-nexus-engine-capability-map.md](research/perspectives/02-nexus-engine-capability-map.md) | All nexus-engine features and their role in NXDB |
 | [research/perspectives/03-storage-for-compute.md](research/perspectives/03-storage-for-compute.md) | What compute can honestly be traded for storage |
@@ -26,11 +27,13 @@
 | [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
 | [features/mcp-server.md](features/mcp-server.md) | `nxdb mcp`: read-only MCP tools for agents (store search, partition verify, guards, bounds) |
 | [features/wear-budget.md](features/wear-budget.md) | Per-drive daily write-wear budget and the bounded write probe (`nxdb wear`, `probe-write`) |
+| [features/partition-cache.md](features/partition-cache.md) | Shared partition cache for concurrent agents (`--cache-mb`, `nxdb store concurrency`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
+| [commands/concurrency-grid.md](commands/concurrency-grid.md) | Runs the NXDB-18 cache benchmark grid (`scripts/bench/concurrency_grid.sh`) |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |
 | [files/placement-input.md](files/placement-input.md) | `nxdb plan` input format |

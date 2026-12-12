@@ -13,6 +13,7 @@
 //            - router:      branching topic router + storage-aware read order (NXDB-5)
 //            - sign:        Ed25519 signatures over partition roots (NXDB-10b)
 //            - store:       routed document store on partition files, router in the read path (NXDB-5b)
+//            - cache:       shared parsed-partition cache: single-flight loads, byte cap, use-count admission (NXDB-18)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
@@ -23,6 +24,7 @@
 // Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 
+pub mod cache;
 pub mod decision;
 pub mod feasibility;
 pub mod gguf;

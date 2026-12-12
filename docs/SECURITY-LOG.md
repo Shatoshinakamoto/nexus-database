@@ -1,5 +1,24 @@
 # Security log
 
+## 2026-12-12 — Shared partition cache for concurrent agents
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-345, CWE-362, CWE-400, CWE-755, CWE-770, CWE-833
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb `cache.rs`, `store.rs` (`read_and_match`, `set_cache_mb`, `concurrency`), `bin/nxdb.rs`
+  (`--cache-mb`, `store concurrency`); `scripts/bench/concurrency_grid.sh` (benchmark only)
+- **What changed:** an opt-in in-memory cache shared by all agents of one process. It is filled only through the
+  chunk-verified partition reader, holds immutable values behind `Arc`, and is bounded by a byte cap (`--cache-mb`
+  0..1,048,576; entries over the cap are never kept; per-partition use counters capped at 2^24 entries). A panicking
+  loader releases waiting agents through a drop guard; a poisoned lock is recovered instead of propagating panics;
+  evicted entries are freed outside the lock. Admission by use count only changes which partitions are cached, never
+  what a query returns. Nothing is written to disk.
+- **Why it is secure now:** integrity of shared data (NIST SI-7), no cross-agent tampering (SC-4), resource limits
+  (SC-5, CWE-400/770), no deadlock or panic cascade between agents (CWE-833, CWE-755).
+- **Verification:** 5 cache unit tests (token rules, LRU and cap, single flight with 8 threads and a panicking loader,
+  admission under a scan, ageing) and `store::tests::cache_gives_the_same_matches` (no cache, roomy cache, tight
+  bypassing cache: identical results); `store batch` parity on 2,000 + 300 queries vs the pre-NXDB-18 binary
+  (`research/data/nxdb18/parity/`); crate tests 63 + 2 pass; clippy clean; gitleaks clean. No new dependency.
+
 ## 2026-12-12 — Write-wear budget and bounded write probe
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-22, CWE-59, CWE-190, CWE-362, CWE-367, CWE-400, CWE-459

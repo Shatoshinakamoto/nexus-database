@@ -1,0 +1,23 @@
+{
+  "queries": 2000,
+  "found": 0.998,
+  "sketch_path": 2000,
+  "missed_at_limit": 4,
+  "missed_topics_unread": 0,
+  "missed_ids": [
+    "k80251",
+    "k84033",
+    "k128213",
+    "k49589"
+  ],
+  "mean_partitions_read": 1.7765,
+  "mean_bytes_read": 222434.5965,
+  "mean_route_ms": 0.6573864265000007,
+  "mean_read_ms": 3.7021525329999987,
+  "p50_total_ms": 3.012715,
+  "p95_total_ms": 12.965879,
+  "open_seconds": 0.518655511,
+  "sketch_mb": 18.0909,
+  "sketches_in_ram": true,
+  "drive_class": "network"
+}

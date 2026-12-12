@@ -2,6 +2,25 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (build: shared partition cache, NXDB-18)
+
+### Added
+- `cache.rs`: shared cache of verified, parsed partitions for concurrent agents. Byte cap with LRU eviction,
+  single-flight loading (one read per partition when several agents want it at once), TinyLFU-style admission (once
+  full, only partitions used more often than the eviction victim are parsed and kept; others are streamed uncached),
+  counters (`CacheStats`). 5 tests.
+- `Store::set_cache_mb`, `Store::cache_stats`, `QueryReport::partitions_from_cache`; `store::concurrency` benchmark;
+  store test `cache_gives_the_same_matches`.
+- CLI: `--cache-mb N` on `store query`, `store batch` and `mcp`; new `nxdb store concurrency` (read-only benchmark).
+- Script `scripts/bench/concurrency_grid.sh` and its command page; feature page `features/partition-cache.md`;
+  research page `research/nxdb18-partition-cache.md` with raw reports in `research/data/nxdb18/`.
+
+### Changed
+- Plan: NXDB-18 done (4 agents: 3.1x known-item, 8.1x topical throughput at 1024 MiB; identical answers). NXDB-PC-6
+  gains a cold-drive cache run. Wear-budget docs: the partition cache is RAM-only and writes nothing.
+- The store keeps its original streaming read path when no cache is set (parsing everything for reuse costs 12-16 %
+  when nothing is reused).
+
 ## 2026-12-12 (study: router temperature, NXDB-27b)
 
 ### Added

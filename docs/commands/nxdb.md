@@ -70,9 +70,18 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--limit N` | int | 10 | 1..10,000 | Most matches printed |
 | | `--read-topics` | switch | off | | Also read and match on the topic path |
 | | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap; over it, sketches are dropped and topics are used |
+| | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache in MiB (NXDB-18, [feature](../features/partition-cache.md)); keeps verified, parsed partitions so later reads skip the file. A single `store query` gains nothing from it; it is there so the same flag works everywhere |
 | `store batch <dir> <queries.jsonl>` | folder, file | paths | required | `{id, query, target_doc}` lines, <= 64 MiB / 100,000 lines | Runs known-item queries through `store query`; prints found rate, path counts, misses (at the 64-match limit / topic path unread, first 20 ids), mean partitions and bytes read, mean route / read ms, p50 / p95 ms, open seconds |
 | | `--limit-queries N` | int | 100,000 | 1..100,000 | Only the first N queries |
-| | `--k`, `--max-sketch`, `--read-topics`, `--sketch-ram-mb` | | | | As for `store query` |
+| | `--k`, `--max-sketch`, `--read-topics`, `--sketch-ram-mb`, `--cache-mb` | | | | As for `store query`; with `--cache-mb` the queries share one cache, so the report shows the warm-cache speed (matches are identical) |
+| `store concurrency <dir> <queries.jsonl>` | folder, file | paths | required | `{query, ...}` lines (known or topical query files), <= 64 MiB / 100,000 lines | Read-only NXDB-18 benchmark: `--threads` agents share one opened store (and its cache), each asking `--per-thread` queries drawn from the first `--pool` queries with Zipf popularity; prints queries per second, p50 / p95 ms, mean partitions read, share served by the cache and the cache counters ([results](../research/nxdb18-partition-cache.md)) |
+| | `--threads N` | int | 4 | 1..64 | Concurrent agents (OS threads) |
+| | `--per-thread N` | int | 100 | 1..100,000 | Queries each agent asks |
+| | `--pool N` | int | 500 | 1..100,000 | Queries drawn from (the first N of the file) |
+| | `--zipf S` | float | 1.0 | 0..3 | Popularity skew; 0 = uniform |
+| | `--seed N` | int | 1 | u64 | Query draw seed (xorshift; not for secrets) |
+| | `--cache-mb N` | int | 0 | 0..1,048,576 | Shared cache size; 0 = off |
+| | `--read-topics`, `--k`, `--max-sketch` | | | | As for `store query` |
 | `mcp` | | | | | MCP server over stdio for agents, read-only tools only ([feature](../features/mcp-server.md)); runs until stdin closes |
 | | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
 | | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
@@ -80,6 +89,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--trust-file F` | path | none | [trust file](../files/nxdb-partition-signature.md) | More trusted keys; with no keys at all, signature checks are refused |
 | | `--guards F` | path | none | [guards file](../files/guards-json.md) | Extra guards listed by `nxdb_guards_list`; cannot unlock `child-safety` |
 | | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap per store, as for `store query` |
+| | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache per store for the whole session (NXDB-18): repeated `nxdb_store_query` calls reuse verified, parsed partitions. RAM use is up to N MiB per `--store` |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
@@ -90,7 +100,8 @@ tool is read-only, file names are confined to `--partitions` (symlinks that lead
 logged to stderr as JSON lines without arguments. Do not point `--partitions` at a folder holding keys or secrets. `probe-write` writes
 up to 65 MiB to the drive (wear) and refuses any existing path, so it can never overwrite or follow a symlink; run
 it only on drives you mean to measure. `--wear-ledger` without `--enforce-wear` only warns; background writers
-(caches, later rows) always enforce.
+(caches, later rows) always enforce. `--cache-mb` uses up to that much RAM per store (per `--store` for `mcp`); the
+cache holds only chunk-verified data and never writes to disk.
 
 **Environment variables:** none. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
 2 usage error. **Output:** pretty JSON on stdout; one-line `nxdb: ...` errors on stderr.
@@ -142,4 +153,9 @@ nxdb gguf import model.gguf /data/model.nxdbp --wear-ledger "$HOME/.local/state/
 nxdb probe-write /data/nxdb-probe.tmp --max-mib 64 --appends 256
 # MCP server for agents (read-only), with signature checks against a trust file
 nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --partitions "$HOME/stores/dbpedia" --trust-file "$HOME/.config/nxdb/trusted-keys.txt"
+# shared partition cache (NXDB-18): a batch with a warm cache, 4 agents with and without it, a cached MCP session
+nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --cache-mb 256
+nxdb store concurrency ~/stores/dbpedia ~/rb-data/s200/queries-topical-eval.jsonl --threads 4 --per-thread 30 --read-topics
+nxdb store concurrency ~/stores/dbpedia ~/rb-data/s200/queries-topical-eval.jsonl --threads 4 --per-thread 30 --read-topics --cache-mb 1024
+nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --cache-mb 512
 ```

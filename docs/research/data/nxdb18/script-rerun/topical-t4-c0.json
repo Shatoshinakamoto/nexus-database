@@ -1,0 +1,17 @@
+{
+  "threads": 4,
+  "queries_per_thread": 30,
+  "cache_mb": 0,
+  "read_topics": true,
+  "zipf_s": 1.0,
+  "pool": 500,
+  "total_queries": 120,
+  "wall_s": 13.465234899,
+  "qps": 8.911838590273076,
+  "p50_ms": 438.32688199999996,
+  "p95_ms": 492.495574,
+  "mean_partitions_read": 188.34166666666667,
+  "cache_share": 0.0,
+  "cache": null,
+  "open_seconds": 0.474943016
+}

@@ -1,0 +1,27 @@
+{
+  "threads": 4,
+  "queries_per_thread": 30,
+  "cache_mb": 64,
+  "read_topics": true,
+  "zipf_s": 0.0,
+  "pool": 2000,
+  "total_queries": 120,
+  "wall_s": 7.348488881,
+  "qps": 16.329887946114727,
+  "p50_ms": 218.873357,
+  "p95_ms": 402.999031,
+  "mean_partitions_read": 188.24166666666667,
+  "cache_share": 0.5204302979326221,
+  "cache": {
+    "hits": 11756,
+    "misses": 1367,
+    "waits": 31,
+    "evictions": 1050,
+    "too_large": 0,
+    "bypassed": 9466,
+    "entries": 317,
+    "resident_bytes": 66936488,
+    "cap_bytes": 67108864
+  },
+  "open_seconds": 0.480975936
+}

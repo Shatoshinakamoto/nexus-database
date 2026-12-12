@@ -60,10 +60,11 @@ const USAGE: &str = "usage:
   nxdb decide-eval <decide-output.jsonl>
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
-  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N]
+  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
-  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N]
-  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N]
+  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N]
+  nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N]
+  nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N]
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
@@ -655,6 +656,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some(v) if v <= 1 << 20 => v,
                 Some(_) => return Err(usage("--sketch-ram-mb must be in 0..=1048576")),
             };
+            // NXDB-18: optional shared partition cache per store (MiB, 0 = off), kept for the whole session so
+            // repeated tool calls reuse verified, parsed partitions.
+            let cache_mb = match num::<u64>(args, "--cache-mb").map_err(|e| usage(&e))? {
+                None => 0,
+                Some(v) if v <= 1 << 20 => v,
+                Some(_) => return Err(usage("--cache-mb must be in 0..=1048576")),
+            };
             let specs = flags_all(args, "--store");
             if specs.len() > 64 {
                 return Err(usage("at most 64 --store flags"));
@@ -665,7 +673,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 if !mcp::valid_store_name(name) {
                     return Err(usage("store names: 1..32 of a-z, 0-9, _ and -"));
                 }
-                stores.insert(name.to_string(), store::Store::open(Path::new(dir), ram).map_err(rt)?);
+                let mut st = store::Store::open(Path::new(dir), ram).map_err(rt)?;
+                st.set_cache_mb(cache_mb);
+                stores.insert(name.to_string(), st);
             }
             let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
             if let Some(tf) = flag(args, "--trust-file") {
@@ -690,6 +700,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let k = bounded("--k", 20, 1, 1000)? as usize;
             let max_sketch = bounded("--max-sketch", 64, 1, 100_000)? as usize;
             let ram = bounded("--sketch-ram-mb", store::DEFAULT_SKETCH_RAM_MB, 0, 1 << 20)?;
+            // NXDB-18 shared partition cache (MiB of parsed partitions; 0 = off).
+            let cache_mb = bounded("--cache-mb", 0, 0, 1 << 20)?;
             match args.get(1).map(String::as_str) {
                 Some("build") => {
                     let c = args.get(2).ok_or_else(|| usage("store build needs a corpus file"))?;
@@ -713,7 +725,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         return Err(usage("query text longer than 64 KiB"));
                     }
                     let limit = bounded("--limit", 10, 1, 10_000)? as usize;
-                    let st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let mut st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
                     print(&st.query(q, max_sketch, k, limit, read_topics)).map_err(rt)
                 }
@@ -721,11 +734,47 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let d = args.get(2).ok_or_else(|| usage("store batch needs a store folder"))?;
                     let qf = args.get(3).ok_or_else(|| usage("store batch needs a queries file"))?;
                     let lq = bounded("--limit-queries", 100_000, 1, 100_000)? as usize;
-                    let st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    let mut st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
                     print(&store::batch(&st, Path::new(qf), max_sketch, k, lq, read_topics).map_err(rt)?).map_err(rt)
                 }
-                _ => Err(usage("store needs build, query or batch")),
+                Some("concurrency") => {
+                    // NXDB-18 benchmark: N agents on one store, shared cache on or off (read-only).
+                    let d = args
+                        .get(2)
+                        .ok_or_else(|| usage("store concurrency needs a store folder"))?;
+                    let qf = args
+                        .get(3)
+                        .ok_or_else(|| usage("store concurrency needs a queries file"))?;
+                    let threads = bounded("--threads", 4, 1, 64)? as usize;
+                    let per = bounded("--per-thread", 100, 1, 100_000)? as usize;
+                    let pool = bounded("--pool", 500, 1, 100_000)? as usize;
+                    let seed = bounded("--seed", 1, 0, u64::MAX)?;
+                    let zipf = match num::<f64>(args, "--zipf").map_err(|e| usage(&e))? {
+                        None => 1.0,
+                        Some(z) if z.is_finite() && (0.0..=3.0).contains(&z) => z,
+                        Some(_) => return Err(usage("--zipf must be in 0..=3")),
+                    };
+                    let mut st = store::Store::open(Path::new(d), ram).map_err(rt)?;
+                    st.set_cache_mb(cache_mb);
+                    let read_topics = args.iter().any(|a| a == "--read-topics");
+                    let r = store::concurrency(
+                        &st,
+                        Path::new(qf),
+                        threads,
+                        per,
+                        pool,
+                        zipf,
+                        seed,
+                        read_topics,
+                        max_sketch,
+                        k,
+                    )
+                    .map_err(rt)?;
+                    print(&r).map_err(rt)
+                }
+                _ => Err(usage("store needs build, query, batch or concurrency")),
             }
         }
         _ => Err(usage("unknown command")),

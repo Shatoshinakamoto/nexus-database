@@ -103,6 +103,10 @@ the topic router (`path: sketch+topics`).
 Signed stores: sign `router.nxdbp` and each partition with `nxdb sign` and check with `nxdb verify --sig` before
 opening; the store does not check signatures itself yet.
 
+Many agents on one store: `--cache-mb N` turns on the shared partition cache (NXDB-18), which keeps verified, parsed
+partitions in RAM for every thread. With 4 agents it measured 3.1x the throughput for exact lookups and 8.1x for
+topical scans, with identical answers ([feature](partition-cache.md)).
+
 ## 5. Dependencies
 
 No new dependency: `serde =1.0.230`, `serde_json =1.0.157` (already pinned; OSV checked clean 2026-12-12) and the

@@ -7,8 +7,9 @@ caches and compaction. Flash drives wear out by the bytes written to them, and h
 rating. Two pieces keep NXDB's writes visible and small:
 
 - **Wear budget (NXDB-25).** Each drive gets a daily byte budget for NXDB: by default **10 %** of what its rated
-  endurance allows per day. A ledger file counts what NXDB wrote per drive per UTC day. Background writers (caches,
-  compaction: NXDB-18/32/30) are refused once the day's budget is used. Jobs you start yourself are counted, and they
+  endurance allows per day. A ledger file counts what NXDB wrote per drive per UTC day. Background writers (disk
+  caches, compaction: NXDB-32/30) are refused once the day's budget is used. The NXDB-18 partition cache lives in
+  RAM and writes nothing. Jobs you start yourself are counted, and they
   warn when they go over. They are refused only with `--enforce-wear`.
 - **Write probe (NXDB-26).** `nxdb probe-write` measures how fast a drive takes writes on a scratch file you name.
   It reports buffered and durable sequential MB/s, and the latency of one small append made durable with fdatasync
@@ -113,7 +114,7 @@ No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-
 - NXDB counts the bytes it hands to the filesystem. The drive also writes filesystem metadata and journal data, and
   its own write amplification, so real flash wear is higher. The 10 % share leaves room for that.
 - The ledger only sees NXDB jobs that are given `--wear-ledger`. Background writers will pass it by default when
-  they are built (NXDB-18/30/32).
+  they are built (NXDB-30/32; the NXDB-18 partition cache is RAM-only).
 - A 16 MiB probe fits inside a drive's fast write cache (SLC cache on NVMe), so it reports burst speed, not
   sustained speed. Use `--max-mib 64` for a slightly longer look; sustained speed needs a long write and costs wear.
 - On a virtual disk (cloud `vda`) the probe measures the host's storage stack, not a physical drive.

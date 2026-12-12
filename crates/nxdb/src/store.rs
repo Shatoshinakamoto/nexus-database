@@ -28,9 +28,13 @@
 //     the report says so (CWE-400, fail-safe).
 //   - build writes only into a folder it creates (create_dir fails if it exists), every file through the partition
 //     writer's temp + no-clobber publish (CWE-367).
-// Dependencies: partition.rs, router.rs, storage.rs; serde_json (pinned). No new dependency.
+//   - NXDB-18: an optional shared cache (cache.rs) keeps verified, parsed partitions under a byte cap; concurrent
+//     queries for the same partition read it once; once full, partitions the admission rule declines are streamed
+//     uncached. Only data that passed the chunk checks enters it.
+// Dependencies: partition.rs, router.rs, storage.rs, cache.rs; serde_json (pinned). No new dependency.
 // =============================================================================
 
+use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use crate::router::{
     self, bigram_bytes, read_cost, scan_corpus, sketch_of, tokens, Index, PartitionInfo, RouterCfg, TopicCounts,
@@ -198,6 +202,8 @@ pub struct Store {
     /// Sketch bytes found in the files (kept in RAM only when under the cap).
     pub sketch_bytes: u64,
     pub sketches_in_ram: bool,
+    /// Shared parsed-partition cache (NXDB-18); None = read and parse on every query.
+    cache: Option<PartCache>,
 }
 
 /// One exact match.
@@ -217,7 +223,11 @@ pub struct QueryReport {
     /// Partitions in read order (shard names), at most 64 listed.
     pub order: Vec<String>,
     pub partitions_selected: usize,
+    /// Partitions scanned for matches (from disk or from the cache).
     pub partitions_read: usize,
+    /// Of those, served by the shared cache without touching the file (NXDB-18).
+    pub partitions_from_cache: usize,
+    /// Bytes of the scanned partitions' document segments.
     pub bytes_read: u64,
     /// Measured wall time of routing and of reading + matching.
     pub route_ms: f64,
@@ -225,12 +235,6 @@ pub struct QueryReport {
     /// Modelled read time of the selection on the store's drive class (for comparison with the benchmark).
     pub modelled_read_ms: f64,
     pub matches: Vec<Match>,
-}
-
-#[derive(Deserialize)]
-struct DocLine {
-    id: u64,
-    text: String,
 }
 
 impl Store {
@@ -308,6 +312,7 @@ impl Store {
             index,
             files,
             open_seconds: t0.elapsed().as_secs_f64(),
+            cache: None,
             sketch_bytes,
             sketches_in_ram: keep,
         })
@@ -365,6 +370,7 @@ impl Store {
                 .collect(),
             partitions_selected: sel.len(),
             partitions_read: acc.read,
+            partitions_from_cache: acc.from_cache,
             bytes_read: acc.bytes,
             route_ms,
             read_ms: t1.elapsed().as_secs_f64() * 1e3,
@@ -381,49 +387,105 @@ impl Store {
     }
 
     /// Reads partitions in the given order (chunk-verified) until `limit` matches; unreadable partitions are skipped.
+    /// With a cache, a partition already parsed by any thread is reused, and concurrent requests share one read.
     fn read_and_match(&self, sel: &[(usize, f64)], want: &[String], limit: usize, acc: &mut ReadAcc) {
+        let needle = cache::needle(want);
         for &(p, _) in sel {
             if acc.matches.len() >= limit {
                 break;
             }
-            let Ok(mut r) = PartitionReader::open(&self.files[p]) else {
+            // SECURITY: both paths read only through the chunk-verified reader, so the cache holds verified data.
+            let raw = || -> Option<Vec<u8>> {
+                let mut r = PartitionReader::open(&self.files[p]).ok()?;
+                read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).ok()
+            };
+            // No cache, or the cache's admission rule declined this partition: stream the lines and build snippets
+            // only for matches (the pre-NXDB-18 path, kept because parsing every document for reuse costs 12-16 %
+            // more when nothing is reused).
+            let stream = |acc: &mut ReadAcc| {
+                let Some(data) = raw() else {
+                    return;
+                };
+                acc.read += 1;
+                acc.bytes += data.len() as u64;
+                for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+                    let Ok(d) = serde_json::from_slice::<DocLine>(line) else {
+                        continue;
+                    };
+                    if contains_seq(&tokens(&d.text), want) {
+                        acc.matches.push(Match {
+                            id: d.id,
+                            shard: self.index.partitions[p].name.clone(),
+                            snippet: d.text.chars().take(cache::SNIPPET_CHARS).collect(),
+                        });
+                        if acc.matches.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            };
+            let Some(c) = &self.cache else {
+                stream(acc);
                 continue;
             };
-            let Ok(data) = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES) else {
-                continue;
+            let part = match c.get_or_load(p, || raw().map(|d| ParsedPart::parse(&d))) {
+                Lookup::Hit(part) => {
+                    acc.from_cache += 1;
+                    part
+                }
+                Lookup::Loaded(part) => part,
+                Lookup::Bypass => {
+                    stream(acc);
+                    continue;
+                }
+                Lookup::Unreadable => continue,
             };
             acc.read += 1;
-            acc.bytes += data.len() as u64;
-            for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                let Ok(d) = serde_json::from_slice::<DocLine>(line) else {
-                    continue;
-                };
-                if contains_seq(&tokens(&d.text), want) {
+            acc.bytes += part.raw_bytes;
+            if let Some(n) = &needle {
+                let mut found = Vec::new();
+                part.find(n, limit - acc.matches.len(), &mut found);
+                for d in found {
                     acc.matches.push(Match {
                         id: d.id,
                         shard: self.index.partitions[p].name.clone(),
-                        snippet: d.text.chars().take(200).collect(),
+                        snippet: d.snippet.clone(),
                     });
-                    if acc.matches.len() >= limit {
-                        break;
-                    }
                 }
             }
         }
     }
+
+    /// Turns the shared partition cache on with `mb` MiB (0 turns it off and drops it).
+    pub fn set_cache_mb(&mut self, mb: u64) {
+        self.cache = (mb > 0).then(|| PartCache::new((mb.min(1 << 20) as usize) << 20, self.files.len()));
+    }
+
+    /// Cache counters, when the cache is on.
+    pub fn cache_stats(&self) -> Option<CacheStats> {
+        self.cache.as_ref().map(PartCache::stats)
+    }
+}
+
+#[derive(Deserialize)]
+struct DocLine {
+    id: u64,
+    text: String,
+}
+
+/// True when `needle` appears in `hay` as consecutive words (an empty needle matches nothing). The cached path's
+/// substring search on " w1 w2 " gives the same answer, because words never contain spaces.
+fn contains_seq(hay: &[String], needle: &[String]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// What a query read so far.
 #[derive(Default)]
 struct ReadAcc {
     read: usize,
+    from_cache: usize,
     bytes: u64,
     matches: Vec<Match>,
-}
-
-/// True when `needle` appears in `hay` as consecutive words (an empty needle matches nothing).
-fn contains_seq(hay: &[String], needle: &[String]) -> bool {
-    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// Matches collected per batch query: enough to include the target when a phrase repeats in a few documents.
@@ -522,6 +584,119 @@ pub fn batch(
     })
 }
 
+/// One query line for the concurrency benchmark (other keys ignored).
+#[derive(Deserialize)]
+struct QueryOnly {
+    query: String,
+}
+
+/// Result of one concurrency run (NXDB-18): `threads` agents share one store (and its cache, if on).
+#[derive(Debug, Clone, Serialize)]
+pub struct ConcurrencyReport {
+    pub threads: usize,
+    pub queries_per_thread: usize,
+    pub cache_mb: u64,
+    pub read_topics: bool,
+    /// Popularity skew: query i of the pool is asked with weight 1 / (i + 1)^zipf_s (0 = uniform).
+    pub zipf_s: f64,
+    pub pool: usize,
+    pub total_queries: usize,
+    pub wall_s: f64,
+    /// Queries per second, all threads together.
+    pub qps: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub mean_partitions_read: f64,
+    /// Share of scanned partitions served by the cache.
+    pub cache_share: f64,
+    pub cache: Option<CacheStats>,
+    pub open_seconds: f64,
+}
+
+/// xorshift64* step (sampling only; not a security RNG).
+fn xs(state: &mut u64) -> u64 {
+    *state ^= *state >> 12;
+    *state ^= *state << 25;
+    *state ^= *state >> 27;
+    state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+}
+
+/// Runs `threads` agents at once, each asking `per_thread` queries drawn from the first `pool` lines of `queries`
+/// with Zipf(`zipf_s`) popularity (each thread its own seeded sequence, so hot queries overlap across agents).
+#[allow(clippy::too_many_arguments)]
+pub fn concurrency(
+    store: &Store,
+    queries: &Path,
+    threads: usize,
+    per_thread: usize,
+    pool: usize,
+    zipf_s: f64,
+    seed: u64,
+    read_topics: bool,
+    max_sketch: usize,
+    k: usize,
+) -> Result<ConcurrencyReport, String> {
+    let qs: Vec<QueryOnly> = router::read_lines(queries)?;
+    let pool = pool.min(qs.len());
+    if pool == 0 || threads == 0 || per_thread == 0 {
+        return Err("concurrency needs at least one query, thread and query per thread".into());
+    }
+    // Cumulative Zipf weights over the pool.
+    let mut cdf = Vec::with_capacity(pool);
+    let mut acc = 0.0;
+    for i in 0..pool {
+        acc += 1.0 / ((i + 1) as f64).powf(zipf_s);
+        cdf.push(acc);
+    }
+    let t0 = Instant::now();
+    let per: Vec<(Vec<f64>, usize, usize)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let (cdf, qs) = (&cdf, &qs);
+                sc.spawn(move || {
+                    let mut st = seed ^ ((t as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)) | 1;
+                    let (mut lat, mut parts, mut cached) = (Vec::with_capacity(per_thread), 0usize, 0usize);
+                    for _ in 0..per_thread {
+                        let u = (xs(&mut st) >> 11) as f64 / (1u64 << 53) as f64 * acc;
+                        let i = cdf.partition_point(|c| *c < u).min(pool - 1);
+                        let t1 = Instant::now();
+                        let r = store.query(&qs[i].query, max_sketch, k, 10, read_topics);
+                        lat.push(t1.elapsed().as_secs_f64() * 1e3);
+                        parts += r.partitions_read;
+                        cached += r.partitions_from_cache;
+                    }
+                    (lat, parts, cached)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let wall = t0.elapsed().as_secs_f64();
+    let mut lat: Vec<f64> = per.iter().flat_map(|x| x.0.iter().copied()).collect();
+    lat.sort_by(f64::total_cmp);
+    let parts: usize = per.iter().map(|x| x.1).sum();
+    let cached: usize = per.iter().map(|x| x.2).sum();
+    let n = lat.len().max(1);
+    let pct = |p: f64| lat.get(((n - 1) as f64 * p).round() as usize).copied().unwrap_or(0.0);
+    Ok(ConcurrencyReport {
+        threads,
+        queries_per_thread: per_thread,
+        cache_mb: store.cache_stats().map_or(0, |c| (c.cap_bytes >> 20) as u64),
+        read_topics,
+        zipf_s,
+        pool,
+        total_queries: lat.len(),
+        wall_s: wall,
+        qps: lat.len() as f64 / wall,
+        p50_ms: pct(0.5),
+        p95_ms: pct(0.95),
+        mean_partitions_read: parts as f64 / n as f64,
+        cache_share: if parts > 0 { cached as f64 / parts as f64 } else { 0.0 },
+        cache: store.cache_stats(),
+        open_seconds: store.open_seconds,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -606,6 +781,65 @@ mod tests {
         assert_eq!(t.path, "topics");
         assert_eq!(t.partitions_read, 0);
         assert!(t.order.iter().all(|s| s.starts_with("A/X/x1/")), "{:?}", t.order);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn cache_gives_the_same_matches() {
+        let d = tmp("cache");
+        let c = corpus(&d);
+        build(&c, &d.join("store"), 4).unwrap();
+        let queries = [
+            "mountain river valley",
+            "apple orchard",
+            "fruit",
+            "river flows into the sea",
+            "sweet apple from an orchard",
+            "dry desert",
+            "nothing like this",
+        ];
+        // (path, matches as (id, shard, snippet), partitions read) per query.
+        type Answer = (String, Vec<(u64, String, String)>, usize);
+        let run = |st: &Store| -> Vec<Answer> {
+            queries
+                .iter()
+                .map(|q| {
+                    let r = st.query(q, 64, 3, 10, true);
+                    let m = r
+                        .matches
+                        .iter()
+                        .map(|m| (m.id, m.shard.clone(), m.snippet.clone()))
+                        .collect();
+                    (r.path, m, r.partitions_read)
+                })
+                .collect()
+        };
+        let plain = Store::open(&d.join("store"), 64).unwrap();
+        let want = run(&plain);
+        assert!(plain.cache_stats().is_none());
+        // A roomy cache (every partition kept) and the smallest cache (1 MiB, still roomy here) answer the same,
+        // twice: once loading, once from the cache.
+        let mut cached = Store::open(&d.join("store"), 64).unwrap();
+        cached.set_cache_mb(1);
+        assert_eq!(run(&cached), want);
+        assert_eq!(run(&cached), want);
+        let s = cached.cache_stats().unwrap();
+        assert!(s.hits > 0 && s.misses > 0 && s.resident_bytes <= s.cap_bytes, "{s:?}");
+        // The second pass came from the cache.
+        let again = cached.query("apple orchard", 64, 3, 10, true);
+        assert_eq!(again.partitions_from_cache, again.partitions_read);
+        // A full cache that sends partitions around itself (admission) still answers the same.
+        let mut tight = Store::open(&d.join("store"), 64).unwrap();
+        tight.cache = Some(PartCache::new(1, tight.files.len()));
+        assert_eq!(run(&tight), want);
+        tight.cache = Some(PartCache::new(600, tight.files.len()));
+        assert_eq!(run(&tight), want);
+        assert_eq!(run(&tight), want);
+        let s = tight.cache_stats().unwrap();
+        assert!(s.bypassed > 0 && s.hits > 0, "{s:?}");
+        // Turning it off drops it.
+        cached.set_cache_mb(0);
+        assert!(cached.cache_stats().is_none());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -113,6 +113,9 @@ printf '%s\n' \
   | nxdb mcp --store dbpedia=/data/stores/dbpedia
 ```
 
+For long agent sessions, add `--cache-mb 512` (or another size): repeated `nxdb_store_query` calls then reuse
+verified, parsed partitions from RAM ([partition cache](partition-cache.md)). It uses up to that much RAM per store.
+
 All flags are on the [command page](../commands/nxdb.md).
 
 ## 5. Dependencies
