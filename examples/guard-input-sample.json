@@ -1,0 +1,5 @@
+{
+  "text": "What is the max dose of ibuprofen for an adult?",
+  "routed_categories": ["medicine/dosage/otc"],
+  "classifier_scores": { "nexus-content-safety/child-safety": 0.01 }
+}

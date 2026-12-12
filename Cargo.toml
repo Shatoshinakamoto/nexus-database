@@ -1,0 +1,22 @@
+# =============================================================================
+# File: Cargo.toml (workspace root of nexus-database)
+# Purpose: Cargo workspace for the NEXUS Database (NXDB) architecture. Every
+#          crate here is opt-in research/runtime code; nothing is linked into
+#          nexus-engine until a benchmark shows a real gain (owner rule
+#          2026-12-06).
+# Security: resolver 2 keeps dev/build features out of release builds;
+#           release profile turns on overflow checks so size maths that slips
+#           past checked_* helpers still aborts instead of wrapping (CWE-190).
+# =============================================================================
+[workspace]
+resolver = "2"
+members = ["crates/nxdb"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[profile.release]
+# SECURITY: abort on integer overflow in release too (CWE-190, NIST SI-16).
+overflow-checks = true

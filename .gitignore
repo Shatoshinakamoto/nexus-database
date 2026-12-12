@@ -1,0 +1,14 @@
+# Build output and caches never go into git (size + reproducibility).
+/target/
+**/*.rs.bk
+# SECURITY: never commit secrets, keys, or model weights (licence + size).
+.env
+*.key
+*.pem
+*.gguf
+*.safetensors
+*.dbrt
+*.nxm
+*.nexus
+# Local probe scratch files written by `nxdb probe --scratch`.
+nxdb-probe-*.bin

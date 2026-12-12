@@ -1,0 +1,532 @@
+// =============================================================================
+// File: crates/nxdb/src/storage.rs
+// Purpose: Storage-class detection and bounded read probes for the NXDB
+//          storage-aware router (plan row NXDB-2). The router needs to know,
+//          per partition file, whether it sits on NVMe, SATA SSD, HDD or a
+//          network/unknown mount, and how fast that device really reads
+//          (sequential MB/s, random-read latency), so it can place hot
+//          partitions on fast tiers and avoid random reads on spinning disks.
+// Inputs:  a filesystem path chosen by the local operator (CLI argument).
+// Outputs: `DeviceProfile` (class + measured or typical numbers).
+// Trust boundaries: the path is operator input; /sys files are kernel data.
+// Security controls:
+//   - Read-only: probes open files read-only and never write, truncate or
+//     delete (NIST AC-6 least privilege). Scratch-file creation lives in the
+//     CLI behind an explicit flag, not here.
+//   - Bounded work: every probe has a byte cap and a wall-clock cap so a slow
+//     or failing disk cannot hang the caller (CWE-400, NIST SC-5) - this is
+//     the "reduce strain" rule from the drive safeguards (DRV rows).
+//   - /sys reads are size-capped and parsed with allow-listed characters
+//     (CWE-20); device names are checked before being joined into a path
+//     (CWE-22).
+// Dependencies: std only.
+// =============================================================================
+
+use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// Broad storage class of the device that holds a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceClass {
+    /// RAM-backed filesystem (tmpfs / ramfs).
+    Ram,
+    /// NVMe solid-state drive.
+    Nvme,
+    /// SATA/SAS solid-state drive (non-rotational, not NVMe).
+    Ssd,
+    /// Rotational hard disk.
+    Hdd,
+    /// Network or virtual block device whose medium is not visible to us.
+    Network,
+    /// Could not tell (non-Linux host, container overlay, permissions).
+    Unknown,
+}
+
+/// Typical, *not measured*, figures for a device class. Used only when no
+/// probe was run. Sources: vendor datasheets and common review figures for
+/// 2024-2026 consumer drives; they are planning defaults, not promises.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TypicalFigures {
+    /// Sequential read throughput, MB/s (10^6 bytes per second).
+    pub seq_read_mb_s: f64,
+    /// Latency of one small random read, microseconds (queue depth 1).
+    pub random_read_us: f64,
+    /// Whether random reads should be avoided (seek-bound media).
+    pub avoid_random: bool,
+}
+
+impl DeviceClass {
+    /// Planning defaults for this class (see `TypicalFigures`).
+    ///
+    /// The numbers are deliberately conservative mid-range values:
+    /// PCIe 4.0 NVMe ~5,000 MB/s and ~80 us QD1 4K; SATA SSD ~500 MB/s and
+    /// ~100 us; 7,200 rpm HDD ~150 MB/s and ~8,000 us (seek + half rotation).
+    pub fn typical(self) -> TypicalFigures {
+        match self {
+            DeviceClass::Ram => TypicalFigures { seq_read_mb_s: 20_000.0, random_read_us: 1.0, avoid_random: false },
+            DeviceClass::Nvme => TypicalFigures { seq_read_mb_s: 5_000.0, random_read_us: 80.0, avoid_random: false },
+            DeviceClass::Ssd => TypicalFigures { seq_read_mb_s: 500.0, random_read_us: 100.0, avoid_random: false },
+            DeviceClass::Hdd => TypicalFigures { seq_read_mb_s: 150.0, random_read_us: 8_000.0, avoid_random: true },
+            // Network/unknown: assume a slow SATA-class link and seek-like latency.
+            DeviceClass::Network => TypicalFigures { seq_read_mb_s: 100.0, random_read_us: 2_000.0, avoid_random: true },
+            DeviceClass::Unknown => TypicalFigures { seq_read_mb_s: 200.0, random_read_us: 1_000.0, avoid_random: true },
+        }
+    }
+}
+
+/// Where the numbers in a `DeviceProfile` came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FigureSource {
+    /// Class defaults from `DeviceClass::typical`.
+    Typical,
+    /// Measured by `probe_reads` with uncached (O_DIRECT) reads.
+    MeasuredDirect,
+    /// Measured with buffered reads; may include page-cache hits, so it is an
+    /// upper bound on device speed, not the device speed.
+    MeasuredBuffered,
+}
+
+/// Everything the planner needs to know about one storage tier.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceProfile {
+    pub class: DeviceClass,
+    pub seq_read_mb_s: f64,
+    pub random_read_us: f64,
+    pub avoid_random: bool,
+    pub source: FigureSource,
+    /// Kernel block-device name when known (e.g. "nvme0n1"), for reports only.
+    pub device: Option<String>,
+}
+
+impl DeviceProfile {
+    /// Profile built from class defaults only.
+    pub fn typical(class: DeviceClass) -> Self {
+        let t = class.typical();
+        DeviceProfile {
+            class,
+            seq_read_mb_s: t.seq_read_mb_s,
+            random_read_us: t.random_read_us,
+            avoid_random: t.avoid_random,
+            source: FigureSource::Typical,
+            device: None,
+        }
+    }
+}
+
+/// Max bytes read from any single /sys attribute file.
+const SYSFS_READ_CAP: u64 = 256;
+
+/// Reads a small sysfs attribute, trimmed. Returns None on any error.
+///
+/// Security: size-capped read (CWE-400); content is treated as data only.
+fn read_sys_attr(path: &Path) -> Option<String> {
+    let f = File::open(path).ok()?;
+    let mut s = String::new();
+    // SECURITY: cap the read so a hostile/odd file cannot exhaust memory.
+    f.take(SYSFS_READ_CAP).read_to_string(&mut s).ok()?;
+    Some(s.trim().to_string())
+}
+
+/// Accepts only kernel-style block device names (letters, digits, '-', '_').
+///
+/// Security: allow-list before the name is joined into a /sys path, so a
+/// crafted symlink target cannot walk out of /sys/block (CWE-22).
+fn is_safe_dev_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Classifies a block device from its kernel name and rotational flag.
+///
+/// Pure function so it is unit-testable without real hardware.
+///
+/// * `name` - kernel device name, e.g. "nvme0n1", "sda", "vda", "dm-0".
+/// * `rotational` - contents of `queue/rotational` ("1" or "0") if readable.
+pub fn classify_block_device(name: &str, rotational: Option<&str>) -> DeviceClass {
+    if name.starts_with("nvme") {
+        return DeviceClass::Nvme;
+    }
+    if name.starts_with("zram") || name.starts_with("ram") {
+        return DeviceClass::Ram;
+    }
+    // Virtio, Xen and network block devices hide the real medium.
+    if name.starts_with("vd") || name.starts_with("xvd") || name.starts_with("nbd") || name.starts_with("rbd") {
+        return DeviceClass::Network;
+    }
+    match rotational {
+        Some("1") => DeviceClass::Hdd,
+        Some("0") => DeviceClass::Ssd,
+        _ => DeviceClass::Unknown,
+    }
+}
+
+/// Classifies a filesystem type name from /proc/mounts.
+pub fn classify_fs_type(fs_type: &str) -> Option<DeviceClass> {
+    match fs_type {
+        "tmpfs" | "ramfs" => Some(DeviceClass::Ram),
+        "nfs" | "nfs4" | "cifs" | "smb3" | "sshfs" | "fuse.sshfs" | "9p" | "virtiofs" | "ceph" => {
+            Some(DeviceClass::Network)
+        }
+        _ => None,
+    }
+}
+
+/// Detects the device class of the storage that holds `path`.
+///
+/// Linux: walks st_dev -> /sys/dev/block/MAJ:MIN -> whole-disk device and
+/// reads `queue/rotational`; network/RAM filesystems are found via
+/// /proc/mounts. Other platforms return `Unknown` (Windows detection is a
+/// PC check, NXDB-PC-1).
+///
+/// Errors: none; anything unreadable yields `Unknown` (fail closed to the
+/// slowest-safe assumptions, which avoid random reads).
+pub fn detect_class(path: &Path) -> DeviceProfile {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(p) = linux::detect(path) {
+            return p;
+        }
+    }
+    let _ = path;
+    DeviceProfile::typical(DeviceClass::Unknown)
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
+
+    /// Longest-prefix match of `path` against /proc/mounts mount points.
+    fn fs_type_for(path: &Path) -> Option<String> {
+        let canon = std::fs::canonicalize(path).ok()?;
+        let mounts = std::fs::read_to_string("/proc/mounts").ok()?;
+        let mut best: Option<(usize, String)> = None;
+        for line in mounts.lines().take(10_000) {
+            let mut it = line.split_whitespace();
+            let (_src, mnt, fstype) = (it.next()?, it.next()?, it.next()?);
+            // /proc/mounts escapes spaces as \040; good enough for prefix match.
+            let mnt = mnt.replace("\\040", " ");
+            if canon.starts_with(&mnt) {
+                let len = mnt.len();
+                if best.as_ref().map_or(true, |(l, _)| len > *l) {
+                    best = Some((len, fstype.to_string()));
+                }
+            }
+        }
+        best.map(|(_, t)| t)
+    }
+
+    pub(super) fn detect(path: &Path) -> Option<DeviceProfile> {
+        if let Some(fs) = fs_type_for(path) {
+            if let Some(class) = classify_fs_type(&fs) {
+                return Some(DeviceProfile::typical(class));
+            }
+        }
+        let meta = std::fs::metadata(path).ok()?;
+        let dev = meta.dev();
+        // glibc encoding of dev_t major/minor.
+        let major = ((dev >> 32) & 0xffff_f000) | ((dev >> 8) & 0x0000_0fff);
+        let minor = ((dev >> 12) & 0xffff_ff00) | (dev & 0x0000_00ff);
+        let link = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
+        let real = std::fs::canonicalize(&link).ok()?;
+        // A partition (has a `partition` file) - its parent dir is the disk.
+        let disk_dir = if real.join("partition").exists() { real.parent()?.to_path_buf() } else { real };
+        let name = disk_dir.file_name()?.to_str()?.to_string();
+        if !is_safe_dev_name(&name) {
+            return None;
+        }
+        // Device-mapper / md: look at the first slave to find the medium.
+        let mut medium = name.clone();
+        if name.starts_with("dm-") || name.starts_with("md") {
+            if let Ok(rd) = std::fs::read_dir(disk_dir.join("slaves")) {
+                if let Some(Ok(e)) = rd.into_iter().next() {
+                    if let Some(s) = e.file_name().to_str() {
+                        if is_safe_dev_name(s) {
+                            medium = s.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        // SECURITY: `medium` passed the allow-list, so this stays under /sys/block.
+        let rot = read_sys_attr(&PathBuf::from(format!("/sys/block/{medium}/queue/rotational")));
+        let base = medium.trim_end_matches(|c: char| c.is_ascii_digit() || c == 'p');
+        let rot = rot.or_else(|| {
+            if is_safe_dev_name(base) {
+                read_sys_attr(&PathBuf::from(format!("/sys/block/{base}/queue/rotational")))
+            } else {
+                None
+            }
+        });
+        let class = classify_block_device(&medium, rot.as_deref());
+        let mut p = DeviceProfile::typical(class);
+        p.device = Some(medium);
+        Some(p)
+    }
+}
+
+/// Limits for one read probe.
+#[derive(Debug, Clone, Copy)]
+pub struct ProbeLimits {
+    /// Max bytes read by the sequential pass.
+    pub max_seq_bytes: u64,
+    /// Max number of random reads.
+    pub max_random_reads: u32,
+    /// Size of each random read (bytes). 4096 matches a page / NVMe LBA.
+    pub random_read_bytes: usize,
+    /// Wall-clock cap for the whole probe.
+    pub max_time: Duration,
+}
+
+impl Default for ProbeLimits {
+    fn default() -> Self {
+        ProbeLimits {
+            max_seq_bytes: 256 * 1024 * 1024,
+            max_random_reads: 512,
+            random_read_bytes: 4096,
+            max_time: Duration::from_secs(10),
+        }
+    }
+}
+
+/// Result of `probe_reads`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeResult {
+    pub seq_read_mb_s: f64,
+    pub random_read_us_p50: f64,
+    pub random_read_us_p95: f64,
+    pub bytes_read: u64,
+    pub random_reads: u32,
+    pub direct_io: bool,
+    pub elapsed_ms: f64,
+}
+
+/// Page-aligned heap buffer (O_DIRECT needs aligned memory).
+struct AlignedBuf {
+    ptr: *mut u8,
+    layout: std::alloc::Layout,
+}
+
+impl AlignedBuf {
+    fn new(len: usize) -> Option<Self> {
+        let layout = std::alloc::Layout::from_size_align(len, 4096).ok()?;
+        // SAFETY: layout has non-zero size (callers pass >= 4096).
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(AlignedBuf { ptr, layout })
+        }
+    }
+    fn as_mut(&mut self) -> &mut [u8] {
+        // SAFETY: ptr is a live allocation of layout.size() bytes owned by self.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.layout.size()) }
+    }
+}
+
+impl Drop for AlignedBuf {
+    fn drop(&mut self) {
+        // SAFETY: allocated in `new` with the same layout.
+        unsafe { std::alloc::dealloc(self.ptr, self.layout) }
+    }
+}
+
+/// Opens `path` read-only, preferring O_DIRECT on Linux so the page cache
+/// does not inflate the numbers. Returns (file, used_direct).
+fn open_for_probe(path: &Path) -> std::io::Result<(File, bool)> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_DIRECT value on Linux x86_64 / aarch64 generic ABI.
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+        const O_DIRECT: i32 = 0o40000;
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        const O_DIRECT: i32 = 0o200000;
+        if let Ok(f) = std::fs::OpenOptions::new().read(true).custom_flags(O_DIRECT).open(path) {
+            return Ok((f, true));
+        }
+    }
+    // SECURITY: read-only open; never create or truncate (NIST AC-6).
+    Ok((File::open(path)?, false))
+}
+
+/// Deterministic xorshift for random offsets (not for security: this only
+/// spreads probe reads over the file).
+fn xorshift(state: &mut u64) -> u64 {
+    let mut x = *state;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *state = x;
+    x
+}
+
+/// Measures sequential throughput and random small-read latency on an
+/// existing file, within `limits`.
+///
+/// * `path` - an existing, readable file on the device to measure. Bigger
+///   than RAM gives the most honest numbers when O_DIRECT is unavailable.
+///
+/// Errors: I/O errors opening or reading the file; files smaller than one
+/// random-read block are refused.
+///
+/// Security: read-only, byte- and time-capped (CWE-400); the file content is
+/// never interpreted.
+pub fn probe_reads(path: &Path, limits: ProbeLimits) -> std::io::Result<ProbeResult> {
+    let block = limits.random_read_bytes.max(4096);
+    let block = block - (block % 4096); // keep O_DIRECT alignment
+    let len = std::fs::metadata(path)?.len();
+    if len < block as u64 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "file smaller than one probe block"));
+    }
+    let (mut f, mut direct) = open_for_probe(path)?;
+    let start = Instant::now();
+    let chunk = 1024 * 1024;
+    let mut buf = AlignedBuf::new(chunk).ok_or_else(|| std::io::Error::other("alloc failed"))?;
+
+    // --- sequential pass ---
+    let seq_cap = limits.max_seq_bytes.min(len - (len % 4096));
+    let mut seq_bytes: u64 = 0;
+    let seq_start = Instant::now();
+    while seq_bytes < seq_cap && start.elapsed() < limits.max_time / 2 {
+        let n = match f.read(buf.as_mut()) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if direct && e.raw_os_error() == Some(22) => {
+                // EINVAL: filesystem refuses O_DIRECT; fall back to buffered.
+                let (nf, _) = (File::open(path)?, false);
+                f = nf;
+                direct = false;
+                f.seek(SeekFrom::Start(seq_bytes))?;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        seq_bytes += n as u64;
+    }
+    let seq_secs = seq_start.elapsed().as_secs_f64().max(1e-9);
+
+    // --- random pass ---
+    let mut rbuf = AlignedBuf::new(block).ok_or_else(|| std::io::Error::other("alloc failed"))?;
+    let blocks = (len / block as u64).max(1);
+    let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ len;
+    let mut lat = Vec::with_capacity(limits.max_random_reads as usize);
+    while (lat.len() as u32) < limits.max_random_reads && start.elapsed() < limits.max_time {
+        let off = (xorshift(&mut state) % blocks) * block as u64;
+        let t = Instant::now();
+        f.seek(SeekFrom::Start(off))?;
+        let mut got = 0;
+        while got < block {
+            match f.read(&mut rbuf.as_mut()[got..]) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(e) => return Err(e),
+            }
+        }
+        lat.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    lat.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pct = |p: f64| -> f64 {
+        if lat.is_empty() {
+            return 0.0;
+        }
+        let i = ((lat.len() as f64 - 1.0) * p).round() as usize;
+        lat[i.min(lat.len() - 1)]
+    };
+    Ok(ProbeResult {
+        seq_read_mb_s: seq_bytes as f64 / seq_secs / 1e6,
+        random_read_us_p50: pct(0.5),
+        random_read_us_p95: pct(0.95),
+        bytes_read: seq_bytes + (lat.len() as u64 * block as u64),
+        random_reads: lat.len() as u32,
+        direct_io: direct,
+        elapsed_ms: start.elapsed().as_secs_f64() * 1e3,
+    })
+}
+
+/// Combines a detected class with a probe result into a measured profile.
+pub fn profile_from_probe(mut base: DeviceProfile, r: &ProbeResult) -> DeviceProfile {
+    base.seq_read_mb_s = r.seq_read_mb_s;
+    base.random_read_us = r.random_read_us_p50;
+    base.source = if r.direct_io { FigureSource::MeasuredDirect } else { FigureSource::MeasuredBuffered };
+    // Uncached (O_DIRECT) numbers are the device's real behaviour, so they
+    // replace the class guess: seek-like latency (> 1 ms at QD1) means random
+    // reads hurt. Buffered numbers may be page-cache hits, so they can only
+    // make the profile MORE careful, never less (fail safe).
+    let seek_bound = r.random_read_us_p50 > 1_000.0;
+    base.avoid_random = if r.direct_io { seek_bound } else { base.avoid_random || seek_bound };
+    base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_common_names() {
+        assert_eq!(classify_block_device("nvme0n1", Some("0")), DeviceClass::Nvme);
+        assert_eq!(classify_block_device("sda", Some("1")), DeviceClass::Hdd);
+        assert_eq!(classify_block_device("sdb", Some("0")), DeviceClass::Ssd);
+        assert_eq!(classify_block_device("vda", Some("1")), DeviceClass::Network);
+        assert_eq!(classify_block_device("sdc", None), DeviceClass::Unknown);
+        assert_eq!(classify_block_device("zram0", Some("0")), DeviceClass::Ram);
+    }
+
+    #[test]
+    fn rejects_unsafe_dev_names() {
+        assert!(is_safe_dev_name("nvme0n1"));
+        assert!(is_safe_dev_name("dm-0"));
+        assert!(!is_safe_dev_name("../etc"));
+        assert!(!is_safe_dev_name("a/b"));
+        assert!(!is_safe_dev_name(""));
+    }
+
+    #[test]
+    fn hdd_defaults_avoid_random() {
+        assert!(DeviceClass::Hdd.typical().avoid_random);
+        assert!(!DeviceClass::Nvme.typical().avoid_random);
+        assert!(DeviceClass::Unknown.typical().avoid_random, "unknown fails closed to careful");
+    }
+
+    #[test]
+    fn direct_probe_overrides_class_guess_buffered_only_tightens() {
+        let r = |us: f64, direct: bool| ProbeResult {
+            seq_read_mb_s: 1000.0,
+            random_read_us_p50: us,
+            random_read_us_p95: us,
+            bytes_read: 1,
+            random_reads: 1,
+            direct_io: direct,
+            elapsed_ms: 1.0,
+        };
+        let net = DeviceProfile::typical(DeviceClass::Network);
+        assert!(!profile_from_probe(net.clone(), &r(40.0, true)).avoid_random);
+        assert!(profile_from_probe(net, &r(40.0, false)).avoid_random);
+        let nvme = DeviceProfile::typical(DeviceClass::Nvme);
+        assert!(profile_from_probe(nvme, &r(5_000.0, false)).avoid_random);
+    }
+
+    #[test]
+    fn probe_refuses_tiny_file_and_measures_small_file() {
+        let dir = std::env::temp_dir().join(format!("nxdb-probe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tiny = dir.join("tiny.bin");
+        std::fs::write(&tiny, b"abc").unwrap();
+        assert!(probe_reads(&tiny, ProbeLimits::default()).is_err());
+        let f = dir.join("f.bin");
+        std::fs::write(&f, vec![7u8; 4 * 1024 * 1024]).unwrap();
+        let lim = ProbeLimits { max_random_reads: 32, ..Default::default() };
+        let r = probe_reads(&f, lim).unwrap();
+        assert!(r.bytes_read >= 4 * 1024 * 1024);
+        assert_eq!(r.random_reads, 32);
+        assert!(r.seq_read_mb_s > 0.0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

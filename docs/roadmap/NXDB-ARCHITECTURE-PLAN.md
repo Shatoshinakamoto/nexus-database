@@ -1,0 +1,327 @@
+# NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (`NXDB-*`)
+
+2026-12-12. Owner ask ("Database LLM.txt"): take the split category-database design (catdb / `.dbrt`), which already
+showed gains from many small database files, and grow it into a new open-source database architecture, started in
+this repository, that:
+
+* routes queries across huge numbers of database files at once, like a nervous system or a lightning bolt branching
+  toward the best path;
+* adapts to the storage it runs on (NVMe, SSD, HDD) and keeps NEXUS's strain and drive safeguards;
+* supports "focal" one-shot execution that touches far fewer weights and bytes than brute-force inference;
+* covers every model kind (dense, MoE, Mamba/SSM, ternary, ONNX graphs, spatial graphs, diffusion, audio, embeddings,
+  agentic / swarm / multi-concurrent models) and stores what each one stores, the way it reads it;
+* makes MCP and other tools native;
+* has definable, trainable, API-toggleable safety guards that sit outside the weights (owner decision D10: the
+  child-safety guard stays locked; every other guard is a switchable default);
+* converts TwIL-8B into both the current `.dbrt`/catdb runtime and the new NXDB format, matches its published
+  scores, and benchmarks LiveCodeBench against Claude Opus 5.5 on CPU and GPU.
+
+Companion pages: [physics bounds](../research/nxdb-physics-bounds.md),
+[TwIL-8B facts and conversion track](../research/twil-8b.md), [storage planner](../features/storage-planner.md),
+[safety guards](../features/safety-guards.md), [`nxdb` command](../commands/nxdb.md).
+Earlier work this builds on lives in nexus-engine: `docs/roadmap/DBRT-ARCHITECTURE-PLAN.md` (DBA rows),
+`EMBODIED-INTELLIGENCE-DB-PLAN.md` (EMB), `DB-SELF-LEARNING-PLAN.md` (LRN), `features/catdb-context.md`,
+`features/site-learning.md`, `features/federation.md`, and the owner's prototypes in arena-nexus-engine `catdb/`,
+`dbrt/`. Tool-by-tool decisions for the linked tool list (LLMLingua, Repomix, MarkItDown, browser-use, Caveman,
+TokenSave, agentic-flow, the video list and others) are owned by the thread "Plan native tools and integrations for
+NEXUS" in nexus-engine `docs/roadmap/NATIVE-TOOLS-INTEGRATION-PLAN.md` (NTI rows). This plan only defines the
+storage, format and routing hooks those tools plug into.
+
+**How to read the claims.** Same three labels as the DBRT plan:
+
+* **Proven**: measured, here or in nexus-engine / arena, with a run you can repeat.
+* **Prototype**: code exists and works on small data, not measured at scale or on the PC.
+* **Speculative**: a design idea that needs a benchmark before it is built (owner rule 2026-12-06: build only what a
+  benchmark shows is a real improvement).
+
+---
+
+## 1. The honest core: what split databases can and cannot do
+
+### 1.1 What they can do (Proven)
+
+* **Search far more data than fits in RAM, fast.** A routed query opens only its partitions. nexus-engine measured
+  routed SQLite search 12x faster with one file per category, arena measured 84x fewer bytes read per query at 4,096
+  leaves, and query RAM did not grow with the store (DBA-0, DBA-2).
+* **Run MoE models whose experts do not fit in RAM.** Only the k routed experts of each layer are read per token
+  (arena round 9: 8.8 ms vs 102 ms dense on a 32-expert layer; DBA-7 in Rust).
+* **Edit knowledge exactly.** Teach and forget a document in milliseconds, bit-exactly (catdb).
+
+### 1.2 What they cannot do (physics, not opinion)
+
+Every generated token must (a) do about 2 FLOPs per *active* parameter and (b) move every active weight byte from
+wherever it lives. Splitting files changes *where* bytes live and *which* bytes are active. It cannot make needed bytes
+free. `nxdb bound` computes this lower bound; the full table is in [physics bounds](../research/nxdb-physics-bounds.md).
+Best-case decode speeds (Q4, 4.5 bits per weight, uniform expert routing unless noted):
+
+| Model | Low-end laptop (10 GB for model, 40 GB/s RAM, 3 GB/s NVMe) | Desktop 5900X (48 GB, 45 GB/s, 6 GB/s) | 24 GB GPU (900 GB/s, PCIe 25 GB/s) |
+|---|---|---|---|
+| DeepSeek-V3 671B (37B active) | **0.26 tok/s**, storage-bound | 0.58 tok/s; **2.3 tok/s** if 90% of expert reads hit RAM | 2.3 tok/s, PCIe-bound |
+| TwIL-8B dense (8.8B) | 8.1 tok/s, memory-bound | 9.1 tok/s | 182 tok/s |
+
+So "671B models virtually instant on low-end devices" is **not achievable** by any file layout: the laptop would need
+to read about 11.5 GB of experts per token. What is achievable, and what NXDB is built around:
+
+1. **Knowledge-heavy questions answered by a small model plus routed data.** A 1-8B core reading a few MB of routed
+   partitions answers lookups that a dense model would need hundreds of billions of parameters to memorise
+   (kNN-LM, RETRO, Atlas literature; DBA-1 measured retrieval precision gains). This is where the "far fewer weights"
+   promise is real.
+2. **Giant MoE models at usable speed on a desktop**, if routing is skewed and the hot experts stay in RAM: the 2.3
+   tok/s row above needs a *measured* 90% hit rate (NXDB-PC-3 measures it on the 671B files already on A:).
+3. **Many datasets queried at once**: retrieval queries over thousands of partitions on NVMe take milliseconds, and
+   the storage planner keeps random reads off spinning disks.
+
+Reasoning-heavy work (LiveCodeBench, competition maths) does not shrink this way: TwIL-8B reasons for ~19-33k tokens
+per hard problem, so a laptop needs about an hour per problem at the bound above, a 24 GB GPU about 3 minutes.
+
+### 1.3 The "math breakthrough" text
+
+Checked 2026-12-12 (and by the tools thread): the August 2026 zeta-zero bound is Lean-verified; Levent Alpöge's
+2026-11-20 claim proves GRH for Dirichlet L-functions in Lean, is Lean-checked by independent kernels, and is not
+yet peer reviewed (Clay still lists RH as open); the abc / Vojta / effective Roth announcement has Lean statements
+with `sorry` placeholders, no proofs. None of it changes memory bandwidth, FLOPs or I/O complexity, so it is **not
+an input to this design**. What it does offer: the Lean corpus (~175k files, ~62 GB of proof data) is a good real
+dataset for a categorized, verifiable store (NXDB-21), and "machine-checked receipts" match NEXUS's proof-receipt
+work in fourth-mode Domain X.
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart TB
+  Q[Request: prompt, tool call, or batch] --> G0[Guard layer: input guards]
+  G0 --> BR[Branching router: beam over category tree, confidence gate, storage-aware cost]
+  BR --> PL[Placement map: partition -> tier -> device profile]
+  PL --> T0[RAM tier] & T1[NVMe tier] & T2[SSD tier] & T3[HDD / archive tier] & T4[Peer / remote tier]
+  T0 & T1 & T2 & T3 & T4 --> SEG[Partition segments: postings, vectors, graphs, tables, expert extents, adapters, caches]
+  SEG --> EX[Family executors]
+  EX --> DC[Dense core] & MOE[MoE experts] & SSM[Mamba / SSM] & TER[Ternary] & ONNX[ONNX graph] & GNN[Graph / spatial] & DIF[Diffusion] & AUD[Audio] & EMB[Embeddings]
+  DC & MOE & SSM & TER & ONNX & GNN & DIF & AUD & EMB --> FOC[Focal one-shot composer: minimal context, constrained output, verify]
+  FOC --> G1[Guard layer: output guards]
+  G1 --> R[Answer + provenance receipt]
+  R --> L[Ledger: teach / forget / lessons / audit]
+  MCP[MCP server: every partition kind exposes tools] <--> BR
+  MCP <--> L
+```
+
+### 2.1 Layer 0: storage fabric (built: NXDB-2, NXDB-3)
+
+* `nxdb detect` classifies the device under a path (NVMe, SSD, HDD, RAM, network) from the kernel; `nxdb probe`
+  measures uncached sequential MB/s and random-read latency on an existing file, byte- and time-capped.
+  Cloud measurement 2026-12-12 on a virtio disk: 1,468 MB/s sequential, 38 µs p50 random 4 KiB, O_DIRECT.
+* `nxdb plan` places partitions on tiers: small, hot, latency-sensitive partitions go to RAM/NVMe; sequential cold
+  archives go to HDD; random-access partitions are kept off seek-bound disks (with a warning when nothing else fits);
+  a **strain guard** caps each drive's planned busy share (default 50%), the NXDB form of the DRV drive safeguards.
+  Sample plan (89 partitions, RAM 1 GB + NVMe 4 GB + HDD 2 TB): predicted 65 ms of reads per query vs 3.5 s with
+  everything on HDD.
+* Next: Windows detection (NXDB-PC-1), io_uring / Windows IoRing batched reads (NXDB-4, Speculative until measured),
+  per-drive thermal / SMART throttling reuse from nexus-engine DRV rows.
+
+### 2.2 Layer 1: partition store
+
+One file per partition (the measured DBA-2 win), each a typed segment set inside the `.nxm` v2 container (DBA-8) so
+one Merkle root covers it:
+
+| Segment kind | Holds | Read pattern | Used by |
+|---|---|---|---|
+| `extent` | aligned tensors (weights, expert FFNs, adapters) | sequential, whole | all neural families |
+| `postings` | BM25 inverted lists | random small | text retrieval |
+| `vectors` | quantised embeddings + IVF/HNSW graph | random small | semantic retrieval, kNN-LM |
+| `graph` | adjacency in CSR, node features | random, locality by community | GNN, code graph (EMB-3), knowledge graph |
+| `spatial` | geohash / octree tiles | range scans | spatial graphs, embodied atlas |
+| `table` | SQLite pages | B-tree | catalog, ledger, tools |
+| `cache` | KV / latent / codec-token caches | sequential | prefix reuse, diffusion latents, audio |
+| `tool` | MCP tool cards, skill packs | small | MCP layer (2.7) |
+
+Sealed archives (DBA-4) carry SHA-256 per extent and a chained manifest; a re-attached archive is verified before use.
+
+### 2.3 Layer 2: catalog and ledger
+
+SQLite (already in catdb and SQLite-NX): partition map, licences per source (LIC rows; TwIL is non-commercial), teach /
+forget journal, lessons (LRN), provenance and bitemporal claims, guard audit chain. No new engine.
+
+### 2.4 Layer 3: the branching ("lightning") router (NXDB-5, Speculative until measured)
+
+The owner's lightning and nervous-system picture maps onto known, measurable algorithms:
+
+| Picture | Algorithm | Why it fits |
+|---|---|---|
+| A stepped leader tries short branches, most die, the one reaching ground carries the current | **Best-first / beam search over the category tree** with a budget; branches whose score falls below the leader's are pruned | Reads only the branches that look promising; cost grows with the beam width, not the tree size |
+| Breakdown follows the strongest field (dielectric breakdown model, Laplacian growth) | Score = router probability x expected relevance **minus storage cost** (latency of the partition's tier from Layer 0) | This is the new part: the same relevance on HDD costs 100x more than on NVMe, so the router prefers a slightly weaker NVMe branch when the budget is tight |
+| Neurons fire sparsely (a few % active), dendrites branch | Sparse activation: top-k partitions and top-k experts, confidence gate (DBA-1) falls back to wide search when unsure | Sparse coding saves energy in brains for the same reason it saves bytes here; it is inspiration, not proof |
+| Return stroke uses the found path | The chosen path is cached (hot tier promotion) for the next similar request | Zipf-shaped access makes caching pay |
+
+Done when: on a 1,000+ partition store, beam routing at equal recall reads fewer bytes and is faster than gate+top-2
+(DBA-1) on both NVMe and HDD profiles. If not, it is recorded as a negative result.
+
+### 2.5 Layer 4: family executors
+
+| Family | What is stored | What can be routed / partitioned | NEXUS today | NXDB row |
+|---|---|---|---|---|
+| Dense transformer (TwIL-8B, Llama, Qwen, Granite) | all weights every token | **not the weights** (known limit); routed memory and adapters around it | native runtime | NXDB-10 |
+| MoE (DeepSeek, Qwen-MoE, Mixtral, GPT-OSS, Inkling 2 Mini looped MoE) | experts | experts per token (top-k) | DBA-7 extents | NXDB-11 (hit-rate driven placement) |
+| Mamba / SSM / hybrids | small recurrent state, weights | state is tiny, so long contexts need no KV store; retrieval partitions plug in as with dense | Granite 4 hybrid, Qwen3.5 DeltaNet in runtime | NXDB-12 |
+| Ternary (BitNet b1.58 class) | weights in ~1.58 bits | same as dense, ~3.5x fewer bytes than Q4 per parameter, so the bound moves directly | nexus-ternary-kernels | NXDB-13 |
+| ONNX graphs | op graph + initialisers | initialisers as extents; graph segment for the op list | nexus-ir | NXDB-14 |
+| Graph / spatial graph models | adjacency, node features | partition by community / geohash; read neighbourhoods | EMB atlas, code graph | NXDB-15 |
+| Diffusion (UNet / DiT) | dense weights, LoRA/styles, latents | styles and LoRAs as partitions; latent caches | OGEC, SD 2.1 runtime | NXDB-16 |
+| Audio (ASR, TTS, codecs) | weights, voices, codec tokens | voices and language packs as partitions | OGEC TTS, EMB-7 voice | NXDB-16 |
+| Embedding / reranker | small weights | none needed; they are the router's eyes | native | used by Layer 3 |
+| JEPA-style predictive models ("jev" in the ask is read as JEPA; say if another model was meant) | encoder + predictor | latent caches as partitions | none | NXDB-17 (study) |
+| Agentic / cogentic / swarm, multi-concurrent | many small calls sharing knowledge | partition cache shared across concurrent requests; peers own partitions | swarm, mesh, coordinator workflows | NXDB-18 |
+
+### 2.6 Layer 5: focal one-shot execution (NXDB-6..8)
+
+"Focal" means: spend weights and bytes only where the request needs them, in one pass.
+
+1. Route (Layer 3) to k partitions, read only the needed slices.
+2. Compose the smallest context that answers: deduplicate, compress (LLMLingua-class compression is an NTI tool; the
+   hook here is a `compress` slot with a token budget), attach provenance ids.
+3. One pass of the smallest model that can answer, chosen by a capability card (RTM-4 fit cards) and the guard layer.
+4. Constrained output (typed output from fourth-mode Domain IX) and a verifier (proof receipts, Domain X; executing
+   generated code against tests for code tasks).
+5. If the verifier fails, escalate once: larger model or wider routing. Never loop without a cap.
+
+Measured target (NXDB-8): on a fact-heavy eval, small core + focal context reaches the accuracy of a model 4x or
+more larger at lower FLOPs and bytes per answer. If the gap is not closed, record the negative result.
+
+### 2.7 Layer 6: MCP-native tools (NXDB-19)
+
+Every partition kind exposes MCP tools with one schema: `nxdb.query`, `nxdb.context`, `nxdb.teach` (write, off by
+default), `nxdb.forget` (write), `nxdb.stats`, `nxdb.guards.list`, `nxdb.guards.set` (owner-only). Tools themselves
+are stored as `tool` segments, so routing can pick a tool the same way it picks a partition. This reuses the patterns
+already shipped in `nexus-catdb mcp` and `nexus-embodb mcp` (read-only unless `--allow-write`). The NTI thread owns
+which external tools become native.
+
+### 2.8 Layer 7: safety guards outside the weights (built: NXDB-9)
+
+Why outside: "uncensored" models are made by editing weights (abliteration, fine-tuning away refusals). That edit is
+imprecise, so it also damages unrelated skills and adds false outputs, exactly what the owner observed. NXDB leaves
+weights untouched and puts guards in a layer that sees the prompt, the **router's categories** and classifier scores.
+A topic toggle is then precise: it matches a category path, not words scattered in the weights.
+
+Built in `nxdb::guards` (tests pass): definable guards (lexical, category, classifier detectors; block / flag / route
+actions), API toggles with a SHA-256-chained audit log, locked guards that no file or call can disable, redefine or
+downgrade, fail-closed when a locked guard's classifier score is missing. The built-in `child-safety` guard is
+locked (D10). Next rows:
+
+* NXDB-9b: runtime routes `/v1/nexus/nxdb/guards` (list / set / eval), owner-only writes, desktop card.
+* NXDB-9c: train detectors from labelled examples with the catdb classifier (dbrt-cnb-tree-v1), measured precision
+  and recall per guard before a guard ships on by default.
+* NXDB-9d: detect a converted model's built-in refusal behaviour by **measurement**: per-category refusal rates on
+  benign and harmful prompt sets (XSTest / OR-Bench class), reported on the model card, so over-refusal on benign
+  topics is visible and can be routed around (for example to another model) by switchable guards. NXDB does not
+  build a tool that strips refusals out of weights.
+
+### 2.9 Layer 8: network
+
+Partitions shared between the owner's machines and peers (peer swarm, mesh, signed packs from EMB-14), public
+read-only snapshots (DBA-11). Per-token remote experts stay out (one round trip per token per layer is too slow,
+DBA-12); per-request remote retrieval is fine.
+
+---
+
+## 3. Science and mathematics the design rests on
+
+| Area | Result used | Where in NXDB |
+|---|---|---|
+| External-memory model (Aggarwal and Vitter 1988) | Cost = number of block transfers; sorting/searching bounds in blocks | Storage-aware router cost; placement |
+| Roofline model (Williams et al. 2009) | Time >= max(FLOPs / peak, bytes / bandwidth) | `nxdb bound` |
+| Caching (Belady 1966; LRU, ARC) and Zipf's law | Skewed access makes small caches effective | Hot tier, expert hit rate |
+| B-trees vs LSM trees (O'Neil et al. 1996) | Read vs write amplification trade-off | Catalog (B-tree) vs append partitions |
+| Inverted indexes, BM25 (Robertson) | Sparse lexical retrieval | `postings` |
+| ANN: HNSW (Malkov and Yashunin 2018), IVF-PQ (Jégou et al. 2011) | Sub-linear vector search | `vectors` |
+| Retrieval LMs: kNN-LM (2020), RETRO (2022), memory layers (2019, 2024) | Knowledge outside weights | Focal execution |
+| MoE (Shazeer et al. 2017; DeepSeek-V3 2024); MoE offloading (2023); LLM in a flash (2023) | Per-token sparse weights, flash-resident weights | MoE executor, placement |
+| State-space models (Mamba, Gu and Dao 2023) | Linear-time sequence, constant state | SSM executor |
+| BitNet b1.58 (Ma et al. 2024) | Ternary weights, ~1.58 bits | Ternary executor |
+| Speculative decoding (Leviathan et al. 2023) | Draft + verify | Escalation in focal execution |
+| Diffusion (Ho et al. 2020; DiT 2023), neural audio codecs (EnCodec, 2022) | Iterative denoising; discrete audio tokens | Diffusion / audio executors |
+| Sparse coding in the brain (Olshausen and Field 1996; energy budget of cortex, Attwell and Laughlin 2001) | Few neurons active at once to save energy | Inspiration for sparse routing; not evidence |
+| Dielectric breakdown model (Niemeyer et al. 1984) | Branch growth follows field strength | Inspiration for the router's scoring |
+
+---
+
+## 4. TwIL-8B conversion and benchmark track (`TWL-*`)
+
+Facts, verified 2026-12-12 against the Hugging Face card (details in [twil-8b.md](../research/twil-8b.md)): webAI's
+TwIL-8B is real, an 8.79B dense Granite 4.2 8B fine-tune (`GraniteForCausalLM`, 40 layers, 131k context), under the
+**webAI Non-Commercial License 1.0** (research and education only; derivatives such as our `.dbrt` and NXDB copies
+inherit that limit and must not be redistributed without the licence). LiveCodeBench **81.6** is vendor-run, on the
+**verbose** variant, bf16 weights, LCB version not recorded; Claude Opus 4.8 "max" **87.8** on the same card is a
+copied public number, not re-run. No independent reproduction was found.
+
+What "score the same" can honestly mean: if a converted model produces **bit-identical logits** to the reference
+for the same tokens, every deterministic benchmark score is identical by construction, and sampled benchmarks are
+identical with the same seed and sampler. That is the test we can make exact. The vendor's 81.6 itself was measured on
+bf16; Q4_K_M will deviate, so matching 81.6 needs bf16 or Q8_0 and the vendor's settings (thinking on, temperature 1.0,
+top-p 0.95, up to 32k output tokens).
+
+| Id | Task | Where | Status |
+|---|---|---|---|
+| TWL-1 | Download verbose Q4_K_M GGUF, verify SHA-256 against the HF LFS id | cloud | done 2026-12-12 (`5646abbb...e64ef0` matches) |
+| TWL-2 | Native NEXUS load + generate, logit parity vs llama.cpp on fixed prompts | cloud CPU | see [twil-8b.md](../research/twil-8b.md) for the result |
+| TWL-3 | Pack into current `.dbrt` (`nexus-ollama dbrt-pack`), verify, logits bit-identical to the GGUF path | cloud | see twil-8b.md |
+| TWL-4 | Pack into the NXDB layout: dense core as one `extent` partition + empty memory partitions; logits bit-identical | cloud | not started (needs NXDB-10) |
+| TWL-5 | Eval harness: LCB v6 with the version/window recorded, vendor sampling settings, code executed in a sandbox (no network, CPU/time caps); HumanEval+ / MBPP+ sanity first | cloud harness, PC run | not started |
+| TWL-6 | GPU runs of TWL-5 on the PC (all three paths: GGUF reference, `.dbrt`, NXDB), under the GPU safety rules (short submissions, cancellable, not the display GPU without the owner's yes) | PC | NXDB-PC-4 |
+| TWL-7 | Claude Opus 5.5 on the same LCB problems via the API, same sandbox and scoring; cost estimated and shown before the run | cloud, needs an Anthropic API key in the environment | not started |
+| TWL-8 | Improvement experiments, each kept only if it measurably helps: routed docs/API partitions as context, execute-and-repair with public tests, self-consistency voting, draft-model speculative decoding for speed | cloud + PC | not started |
+| TWL-9 | CPU runs (cloud + PC) on a fixed LCB subset for the CPU column | cloud, PC | not started |
+| TWL-10 | Report: three paths x CPU/GPU, LCB + HumanEval+/MBPP+, Opus 5.5 column, deltas with confidence intervals | docs | not started |
+
+Expectations stated up front: the converted copies can match the reference exactly; beating Claude Opus 5.5 with an
+8.8B model on LiveCodeBench is unlikely, and TWL-8 will report measured gains, not targets.
+
+---
+
+## 5. Rows (`NXDB-*`)
+
+| Id | Task | Status | Done when |
+|---|---|---|---|
+| NXDB-0 | This plan, repository skeleton, docs, licence (MIT OR Apache-2.0, same as nexus-engine) | done 2026-12-12 | This page |
+| NXDB-1 | Physics bounds (`nxdb bound`, presets, measured-hit-rate mode) | done 2026-12-12 | 5 unit tests; table in physics page |
+| NXDB-2 | Storage class detection + bounded O_DIRECT read probe (`nxdb detect`, `nxdb probe`) | done 2026-12-12 (Linux) | 5 unit tests + cloud measurement |
+| NXDB-3 | Tier placement planner with strain guard (`nxdb plan`) | done 2026-12-12 | 5 unit tests + sample plan |
+| NXDB-4 | Batched async reads (io_uring / IoRing) behind the planner | not started | Measured gain on NVMe and HDD |
+| NXDB-5 | Branching router (beam, storage-aware cost) | not started | Beats DBA-1 gate+top-2 at equal recall |
+| NXDB-6 | Focal composer: context budget, compression slot, provenance | not started | Unit + eval |
+| NXDB-7 | Escalation policy (verify, escalate once) | not started | Eval |
+| NXDB-8 | Focal vs larger-model eval on a fact-heavy set | not started | Measured |
+| NXDB-9 | Guard registry: definable, toggleable, locked child safety, audit chain | done 2026-12-12 | 5 unit tests |
+| NXDB-9b..d | Guard routes + desktop card; trained detectors; refusal-rate measurement | not started | See 2.8 |
+| NXDB-10 | NXDB partition layout reader/writer on `.nxm` v2 segments (extent, postings, vectors, graph, table, tool) | not started | Round-trip + Merkle verify tests |
+| NXDB-11 | MoE placement from measured expert hit rates | not started | PC 671B trace (NXDB-PC-3) |
+| NXDB-12..17 | Family executors and studies (SSM, ternary, ONNX, graph/spatial, diffusion/audio, JEPA study) | not started | Per row |
+| NXDB-18 | Shared partition cache for concurrent / swarm requests | not started | Throughput at N concurrent agents |
+| NXDB-19 | MCP server `nxdb mcp` | not started | MCP conformance tests |
+| NXDB-20 | Bridge into nexus-engine: catdb / dbrt read NXDB partitions (opt-in feature) | not started | catdb tests pass with NXDB store |
+| NXDB-21 | Real large dataset: Lean / mathlib corpus as a categorized store, query benchmark | not started | Measured |
+
+PC checks (queued by the coordinator, A: drive, never the D: working tree):
+
+| Id | Check |
+|---|---|
+| NXDB-PC-1 | `nxdb detect` / `probe` on Windows: add Windows detection (IOCTL_STORAGE_QUERY_PROPERTY seek penalty), probe each of the owner's drives with small caps |
+| NXDB-PC-2 | `nxdb plan` with real PC tier profiles; compare predicted vs measured catdb query reads |
+| NXDB-PC-3 | Expert hit-rate trace on the 671B `.nxm` files on A:, then `nxdb bound --hit <measured>` |
+| NXDB-PC-4 | TwIL-8B GPU runs (TWL-6) under the GPU safety rules |
+| NXDB-PC-5 | TwIL-8B CPU runs (TWL-9) on the 5900X |
+
+---
+
+## 6. Threat model (short)
+
+| Threat | Control | Reference |
+|---|---|---|
+| Hostile plan / guard / model JSON | Size caps before parse, typed parse, field allow-lists and ranges | CWE-20, CWE-400, CWE-1284 |
+| Path tricks in device detection | Device names allow-listed before joining into /sys paths | CWE-22 |
+| Disk strain / wear from probes and placement | Byte and time caps on probes; strain guard on planned load | CWE-400, NIST SC-5 |
+| Disabling child-safety protection | Locked guard: refuses disable, redefine, downgrade; fail closed on missing score | NIST AC-3, owner D10 |
+| Silent guard changes | SHA-256-chained audit log with sanitised actor text | NIST AU-2/3/9/10, CWE-117 |
+| Licence violation with TwIL derivatives | Licence recorded per partition (LIC rows); weights never committed (`.gitignore`) | Licence terms 3.1, 3.3 |
+| Untrusted generated code in LCB runs | Sandbox: no network, CPU/time/memory caps, throwaway directory | CWE-94, NIST SC-39 |
+
+Formal compliance with any standard needs an assessment; following these controls does not by itself make the code
+compliant.

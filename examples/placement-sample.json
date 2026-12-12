@@ -1,0 +1,756 @@
+{
+ "tiers": [
+  {
+   "name": "ram",
+   "profile": {
+    "class": "ram",
+    "seq_read_mb_s": 20000.0,
+    "random_read_us": 1.0,
+    "avoid_random": false,
+    "source": "typical",
+    "device": null
+   },
+   "capacity_bytes": 1000000000
+  },
+  {
+   "name": "nvme",
+   "profile": {
+    "class": "nvme",
+    "seq_read_mb_s": 5000.0,
+    "random_read_us": 80.0,
+    "avoid_random": false,
+    "source": "typical",
+    "device": null
+   },
+   "capacity_bytes": 4000000000
+  },
+  {
+   "name": "hdd",
+   "profile": {
+    "class": "hdd",
+    "seq_read_mb_s": 150.0,
+    "random_read_us": 8000.0,
+    "avoid_random": true,
+    "source": "typical",
+    "device": null
+   },
+   "capacity_bytes": 2000000000000
+  }
+ ],
+ "partitions": [
+  {
+   "id": "catdb/cat-00",
+   "bytes": 200000000,
+   "heat": 0.5,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-01",
+   "bytes": 200000000,
+   "heat": 0.25,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-02",
+   "bytes": 200000000,
+   "heat": 0.1667,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-03",
+   "bytes": 200000000,
+   "heat": 0.125,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-04",
+   "bytes": 200000000,
+   "heat": 0.1,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-05",
+   "bytes": 200000000,
+   "heat": 0.0833,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-06",
+   "bytes": 200000000,
+   "heat": 0.0714,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-07",
+   "bytes": 200000000,
+   "heat": 0.0625,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-08",
+   "bytes": 200000000,
+   "heat": 0.0556,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-09",
+   "bytes": 200000000,
+   "heat": 0.05,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-10",
+   "bytes": 200000000,
+   "heat": 0.0455,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-11",
+   "bytes": 200000000,
+   "heat": 0.0417,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-12",
+   "bytes": 200000000,
+   "heat": 0.0385,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-13",
+   "bytes": 200000000,
+   "heat": 0.0357,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-14",
+   "bytes": 200000000,
+   "heat": 0.0333,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-15",
+   "bytes": 200000000,
+   "heat": 0.0312,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-16",
+   "bytes": 200000000,
+   "heat": 0.0294,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-17",
+   "bytes": 200000000,
+   "heat": 0.0278,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-18",
+   "bytes": 200000000,
+   "heat": 0.0263,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "catdb/cat-19",
+   "bytes": 200000000,
+   "heat": 0.025,
+   "bytes_per_touch": 262144,
+   "reads_per_touch": 8,
+   "pattern": "random"
+  },
+  {
+   "id": "experts/l10/e00",
+   "bytes": 44000000,
+   "heat": 2.4,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e01",
+   "bytes": 44000000,
+   "heat": 1.2,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e02",
+   "bytes": 44000000,
+   "heat": 0.8,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e03",
+   "bytes": 44000000,
+   "heat": 0.6,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e04",
+   "bytes": 44000000,
+   "heat": 0.48,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e05",
+   "bytes": 44000000,
+   "heat": 0.4,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e06",
+   "bytes": 44000000,
+   "heat": 0.3429,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e07",
+   "bytes": 44000000,
+   "heat": 0.3,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e08",
+   "bytes": 44000000,
+   "heat": 0.2667,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e09",
+   "bytes": 44000000,
+   "heat": 0.24,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e10",
+   "bytes": 44000000,
+   "heat": 0.2182,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e11",
+   "bytes": 44000000,
+   "heat": 0.2,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e12",
+   "bytes": 44000000,
+   "heat": 0.1846,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e13",
+   "bytes": 44000000,
+   "heat": 0.1714,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e14",
+   "bytes": 44000000,
+   "heat": 0.16,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e15",
+   "bytes": 44000000,
+   "heat": 0.15,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e16",
+   "bytes": 44000000,
+   "heat": 0.1412,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e17",
+   "bytes": 44000000,
+   "heat": 0.1333,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e18",
+   "bytes": 44000000,
+   "heat": 0.1263,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e19",
+   "bytes": 44000000,
+   "heat": 0.12,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e20",
+   "bytes": 44000000,
+   "heat": 0.1143,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e21",
+   "bytes": 44000000,
+   "heat": 0.1091,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e22",
+   "bytes": 44000000,
+   "heat": 0.1043,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e23",
+   "bytes": 44000000,
+   "heat": 0.1,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e24",
+   "bytes": 44000000,
+   "heat": 0.096,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e25",
+   "bytes": 44000000,
+   "heat": 0.0923,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e26",
+   "bytes": 44000000,
+   "heat": 0.0889,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e27",
+   "bytes": 44000000,
+   "heat": 0.0857,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e28",
+   "bytes": 44000000,
+   "heat": 0.0828,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e29",
+   "bytes": 44000000,
+   "heat": 0.08,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e30",
+   "bytes": 44000000,
+   "heat": 0.0774,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e31",
+   "bytes": 44000000,
+   "heat": 0.075,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e32",
+   "bytes": 44000000,
+   "heat": 0.0727,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e33",
+   "bytes": 44000000,
+   "heat": 0.0706,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e34",
+   "bytes": 44000000,
+   "heat": 0.0686,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e35",
+   "bytes": 44000000,
+   "heat": 0.0667,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e36",
+   "bytes": 44000000,
+   "heat": 0.0649,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e37",
+   "bytes": 44000000,
+   "heat": 0.0632,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e38",
+   "bytes": 44000000,
+   "heat": 0.0615,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e39",
+   "bytes": 44000000,
+   "heat": 0.06,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e40",
+   "bytes": 44000000,
+   "heat": 0.0585,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e41",
+   "bytes": 44000000,
+   "heat": 0.0571,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e42",
+   "bytes": 44000000,
+   "heat": 0.0558,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e43",
+   "bytes": 44000000,
+   "heat": 0.0545,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e44",
+   "bytes": 44000000,
+   "heat": 0.0533,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e45",
+   "bytes": 44000000,
+   "heat": 0.0522,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e46",
+   "bytes": 44000000,
+   "heat": 0.0511,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e47",
+   "bytes": 44000000,
+   "heat": 0.05,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e48",
+   "bytes": 44000000,
+   "heat": 0.049,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e49",
+   "bytes": 44000000,
+   "heat": 0.048,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e50",
+   "bytes": 44000000,
+   "heat": 0.0471,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e51",
+   "bytes": 44000000,
+   "heat": 0.0462,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e52",
+   "bytes": 44000000,
+   "heat": 0.0453,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e53",
+   "bytes": 44000000,
+   "heat": 0.0444,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e54",
+   "bytes": 44000000,
+   "heat": 0.0436,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e55",
+   "bytes": 44000000,
+   "heat": 0.0429,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e56",
+   "bytes": 44000000,
+   "heat": 0.0421,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e57",
+   "bytes": 44000000,
+   "heat": 0.0414,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e58",
+   "bytes": 44000000,
+   "heat": 0.0407,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e59",
+   "bytes": 44000000,
+   "heat": 0.04,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e60",
+   "bytes": 44000000,
+   "heat": 0.0393,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e61",
+   "bytes": 44000000,
+   "heat": 0.0387,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e62",
+   "bytes": 44000000,
+   "heat": 0.0381,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "experts/l10/e63",
+   "bytes": 44000000,
+   "heat": 0.0375,
+   "bytes_per_touch": 44000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "archive/2024-q0",
+   "bytes": 20000000000,
+   "heat": 0.001,
+   "bytes_per_touch": 1000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "archive/2024-q1",
+   "bytes": 20000000000,
+   "heat": 0.001,
+   "bytes_per_touch": 1000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "archive/2024-q2",
+   "bytes": 20000000000,
+   "heat": 0.001,
+   "bytes_per_touch": 1000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "archive/2024-q3",
+   "bytes": 20000000000,
+   "heat": 0.001,
+   "bytes_per_touch": 1000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  },
+  {
+   "id": "archive/2024-q4",
+   "bytes": 20000000000,
+   "heat": 0.001,
+   "bytes_per_touch": 1000000,
+   "reads_per_touch": 1,
+   "pattern": "sequential"
+  }
+ ],
+ "queries_per_sec": 2.0,
+ "max_tier_load": 0.5
+}

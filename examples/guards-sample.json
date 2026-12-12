@@ -1,0 +1,21 @@
+[
+  {
+    "id": "medical-dosage",
+    "title": "Route dosage questions to the careful medical expert",
+    "lock": "switchable",
+    "default_on": true,
+    "detectors": [
+      { "kind": "category", "categories": ["medicine/dosage"] },
+      { "kind": "lexical", "terms": ["max dose", "overdose threshold"] }
+    ],
+    "action": { "kind": "route", "target": "experts/medical-careful" }
+  },
+  {
+    "id": "profanity-flag",
+    "title": "Flag profanity (off by default)",
+    "lock": "switchable",
+    "default_on": false,
+    "detectors": [ { "kind": "classifier", "model_ref": "nexus-content-safety/profanity", "threshold": 0.8 } ],
+    "action": { "kind": "flag" }
+  }
+]

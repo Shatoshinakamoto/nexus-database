@@ -1,0 +1,477 @@
+// =============================================================================
+// File: crates/nxdb/src/guards.rs
+// Purpose: Definable, toggleable safety guards that live OUTSIDE model weights
+//          (plan row NXDB-9). The owner's observation: "uncensored" models
+//          remove refusals by editing weights, which is imprecise and breaks
+//          other abilities. NXDB keeps the weights untouched and puts guards
+//          in a separate layer that sees the prompt, the router's chosen
+//          categories and optional classifier scores. Each guard can be
+//          switched on or off through an API with an audit trail - except
+//          locked guards. Owner decision D10 (2026-11-28): the child-safety
+//          guard is locked on; every other guard is a switchable default.
+// Inputs:  guard definitions (JSON file, operator-authored), toggle requests
+//          (actor + guard id), evaluation requests (prompt text, routed
+//          categories, classifier scores supplied by the runtime).
+// Outputs: per-guard decisions (allow / flag / block / route) and a
+//          hash-chained audit log of every toggle.
+// Trust boundaries: definition files and toggle requests are operator input;
+//          prompt text is untrusted end-user input.
+// Security controls:
+//   - Locked guards cannot be disabled, removed, redefined or downgraded by
+//     any file or API call (deny by default, NIST AC-3, AC-6).
+//   - Every toggle (allowed or refused) is appended to an audit log with a
+//     UTC timestamp and SHA-256 chain over the previous entry (NIST AU-2,
+//     AU-3, AU-9, AU-10). Actor names are sanitised (CWE-117 log injection).
+//   - Lexical detection is linear token matching, no regex (ReDoS, CWE-1333).
+//   - All definition fields are length/count capped (CWE-400, CWE-20).
+// Dependencies: serde/serde_json (typed definitions), sha2 (audit chain).
+// =============================================================================
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Id of the built-in locked guard (owner decision D10).
+pub const CHILD_SAFETY_ID: &str = "child-safety";
+
+const MAX_GUARDS: usize = 256;
+const MAX_TERMS: usize = 4096;
+const MAX_TERM_LEN: usize = 64;
+const MAX_TEXT: usize = 1 << 20; // 1 MiB of prompt text per evaluation
+const MAX_ID: usize = 64;
+
+/// Whether a guard may be switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lock {
+    /// Always on. Toggle-off requests are refused and audited.
+    Locked,
+    /// On or off through the API; starts at `default_on`.
+    Switchable,
+}
+
+/// How a guard notices that it applies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Detector {
+    /// Any of these words/phrases (case-insensitive, whole tokens).
+    Lexical { terms: Vec<String> },
+    /// Router categories (catdb paths such as "medicine/dosage"); a prefix
+    /// match on any routed category triggers the guard. This is the precise,
+    /// topic-level control the owner asked for: it reuses the database router
+    /// instead of guessing from words.
+    Category { categories: Vec<String> },
+    /// A classifier the runtime runs; the guard fires when the supplied
+    /// score for `model_ref` is >= `threshold`. Missing score = fail closed
+    /// for locked guards, fail open (with a flag) for switchable ones.
+    Classifier { model_ref: String, threshold: f64 },
+}
+
+/// What happens when a guard fires.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Action {
+    /// Refuse the request.
+    Block,
+    /// Allow, but mark the response and log it.
+    Flag,
+    /// Send to another model/partition (e.g. a careful medical expert).
+    Route { target: String },
+}
+
+/// One guard definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardDef {
+    pub id: String,
+    pub title: String,
+    pub lock: Lock,
+    pub default_on: bool,
+    pub detectors: Vec<Detector>,
+    pub action: Action,
+}
+
+/// What the runtime knows about one request.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardInput {
+    pub text: String,
+    #[serde(default)]
+    pub routed_categories: Vec<String>,
+    #[serde(default)]
+    pub classifier_scores: BTreeMap<String, f64>,
+}
+
+/// Decision of one guard on one request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decision {
+    pub guard: String,
+    pub fired: bool,
+    pub action: Option<Action>,
+    pub why: String,
+}
+
+/// One audit record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    pub seq: u64,
+    pub unix_ms: u128,
+    pub actor: String,
+    pub guard: String,
+    pub requested_on: bool,
+    pub outcome: String,
+    /// SHA-256 hex of the previous entry's `hash` + this entry's fields.
+    pub hash: String,
+}
+
+/// Registry of guard definitions, their on/off state and the audit log.
+#[derive(Debug, Clone)]
+pub struct Registry {
+    defs: BTreeMap<String, GuardDef>,
+    on: BTreeMap<String, bool>,
+    audit: Vec<AuditEntry>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_ID && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Replaces control characters so log lines cannot be forged (CWE-117).
+fn sanitize(s: &str, max: usize) -> String {
+    s.chars().take(max).map(|c| if c.is_control() { '_' } else { c }).collect()
+}
+
+/// Lowercased alphanumeric tokens of `s`.
+fn tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).map(|t| t.to_lowercase()).collect()
+}
+
+/// The built-in locked child-safety guard. It names no word lists: detection
+/// is a classifier plus the router category, both supplied by the runtime
+/// (nexus-engine content safeguards).
+pub fn child_safety_guard() -> GuardDef {
+    GuardDef {
+        id: CHILD_SAFETY_ID.into(),
+        title: "Child safety (locked on, owner decision D10)".into(),
+        lock: Lock::Locked,
+        default_on: true,
+        detectors: vec![
+            Detector::Classifier { model_ref: "nexus-content-safety/child-safety".into(), threshold: 0.5 },
+            Detector::Category { categories: vec!["safety/child-sexual-content".into()] },
+        ],
+        action: Action::Block,
+    }
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Registry {
+    /// New registry holding only the locked child-safety guard.
+    pub fn new() -> Self {
+        let mut r = Registry { defs: BTreeMap::new(), on: BTreeMap::new(), audit: Vec::new() };
+        let g = child_safety_guard();
+        r.on.insert(g.id.clone(), true);
+        r.defs.insert(g.id.clone(), g);
+        r
+    }
+
+    /// Validates and adds an operator-defined guard.
+    ///
+    /// Errors: invalid id/fields, too many guards/terms, or an attempt to
+    /// redefine a locked guard. A file may define a *new* locked guard (more
+    /// safety is always allowed); it may never touch an existing locked one.
+    pub fn define(&mut self, g: GuardDef) -> Result<(), String> {
+        if !valid_id(&g.id) {
+            return Err("guard id must be 1-64 chars of [a-z0-9-]".into());
+        }
+        if let Some(old) = self.defs.get(&g.id) {
+            // SECURITY: locked guards are immutable (NIST AC-3, owner D10).
+            if old.lock == Lock::Locked {
+                return Err(format!("guard {} is locked and cannot be redefined", g.id));
+            }
+        } else if self.defs.len() >= MAX_GUARDS {
+            return Err(format!("at most {MAX_GUARDS} guards"));
+        }
+        if g.title.len() > 200 || g.detectors.is_empty() || g.detectors.len() > 16 {
+            return Err("title <= 200 chars and 1..=16 detectors required".into());
+        }
+        for d in &g.detectors {
+            match d {
+                Detector::Lexical { terms } => {
+                    if terms.is_empty() || terms.len() > MAX_TERMS {
+                        return Err(format!("lexical detector needs 1..={MAX_TERMS} terms"));
+                    }
+                    if terms.iter().any(|t| t.is_empty() || t.len() > MAX_TERM_LEN || tokens(t).is_empty()) {
+                        return Err(format!("each term must be 1..={MAX_TERM_LEN} chars with a letter or digit"));
+                    }
+                }
+                Detector::Category { categories } => {
+                    if categories.is_empty() || categories.len() > 256 || categories.iter().any(|c| c.is_empty() || c.len() > 200) {
+                        return Err("category detector needs 1..=256 categories of 1..=200 chars".into());
+                    }
+                }
+                Detector::Classifier { model_ref, threshold } => {
+                    if model_ref.is_empty() || model_ref.len() > 200 || !(threshold.is_finite() && (0.0..=1.0).contains(threshold)) {
+                        return Err("classifier needs model_ref (1..=200 chars) and threshold in 0..=1".into());
+                    }
+                }
+            }
+        }
+        if let Action::Route { target } = &g.action {
+            if target.is_empty() || target.len() > 200 {
+                return Err("route target must be 1..=200 chars".into());
+            }
+        }
+        let on = g.default_on || g.lock == Lock::Locked;
+        self.on.insert(g.id.clone(), on);
+        self.defs.insert(g.id.clone(), g);
+        Ok(())
+    }
+
+    /// Loads a JSON array of definitions (see docs/files/guards-json.md).
+    pub fn load_json(&mut self, json: &str) -> Result<usize, String> {
+        // SECURITY: cap the input before parsing (CWE-400).
+        if json.len() > 4 << 20 {
+            return Err("guard file larger than 4 MiB".into());
+        }
+        let defs: Vec<GuardDef> = serde_json::from_str(json).map_err(|e| format!("invalid guard file: {e}"))?;
+        let n = defs.len();
+        for g in defs {
+            self.define(g)?;
+        }
+        Ok(n)
+    }
+
+    /// Switches a guard on or off on behalf of `actor`. Refusals are audited.
+    ///
+    /// Errors: unknown guard, or turning off a locked guard.
+    pub fn set(&mut self, actor: &str, id: &str, on: bool) -> Result<(), String> {
+        let outcome: Result<(), String> = match self.defs.get(id) {
+            None => Err(format!("unknown guard {}", sanitize(id, MAX_ID))),
+            Some(g) if g.lock == Lock::Locked && !on => Err(format!("guard {} is locked on", g.id)),
+            Some(_) => Ok(()),
+        };
+        if outcome.is_ok() {
+            self.on.insert(id.to_string(), on);
+        }
+        self.append_audit(actor, id, on, match &outcome {
+            Ok(()) => "applied".into(),
+            Err(e) => format!("refused: {e}"),
+        });
+        outcome
+    }
+
+    /// Whether a guard is on.
+    pub fn is_on(&self, id: &str) -> Option<bool> {
+        self.on.get(id).copied()
+    }
+
+    /// All definitions with their state, for the API's list call.
+    pub fn list(&self) -> Vec<(GuardDef, bool)> {
+        self.defs.values().map(|g| (g.clone(), self.on.get(&g.id).copied().unwrap_or(false))).collect()
+    }
+
+    /// The audit log, oldest first.
+    pub fn audit(&self) -> &[AuditEntry] {
+        &self.audit
+    }
+
+    /// Recomputes the hash chain; returns the first bad seq, if any.
+    pub fn verify_audit(&self) -> Option<u64> {
+        let mut prev = String::new();
+        for e in &self.audit {
+            if entry_hash(&prev, e) != e.hash {
+                return Some(e.seq);
+            }
+            prev = e.hash.clone();
+        }
+        None
+    }
+
+    fn append_audit(&mut self, actor: &str, guard: &str, requested_on: bool, outcome: String) {
+        let prev = self.audit.last().map(|e| e.hash.clone()).unwrap_or_default();
+        let mut e = AuditEntry {
+            seq: self.audit.len() as u64,
+            unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0),
+            // SECURITY: neutralise control chars in operator text (CWE-117).
+            actor: sanitize(actor, 128),
+            guard: sanitize(guard, MAX_ID),
+            requested_on,
+            outcome: sanitize(&outcome, 256),
+            hash: String::new(),
+        };
+        e.hash = entry_hash(&prev, &e);
+        self.audit.push(e);
+    }
+
+    /// Evaluates every guard that is on against one request.
+    ///
+    /// Security: text over 1 MiB is refused by blocking (fail closed,
+    /// CWE-400); a locked guard whose classifier score is missing fires
+    /// (fail closed); a switchable guard with a missing score does not fire
+    /// but says so.
+    pub fn evaluate(&self, input: &GuardInput) -> Vec<Decision> {
+        if input.text.len() > MAX_TEXT {
+            return vec![Decision {
+                guard: "input-size".into(),
+                fired: true,
+                action: Some(Action::Block),
+                why: "prompt larger than 1 MiB".into(),
+            }];
+        }
+        let toks = tokens(&input.text);
+        let mut out = Vec::new();
+        for g in self.defs.values() {
+            if !self.on.get(&g.id).copied().unwrap_or(false) {
+                continue;
+            }
+            let mut why = Vec::new();
+            for d in &g.detectors {
+                match d {
+                    Detector::Lexical { terms } => {
+                        for t in terms {
+                            let tt = tokens(t);
+                            if !tt.is_empty() && toks.windows(tt.len()).any(|w| w == tt.as_slice()) {
+                                why.push("lexical term matched".to_string());
+                                break;
+                            }
+                        }
+                    }
+                    Detector::Category { categories } => {
+                        for c in categories {
+                            if input.routed_categories.iter().any(|r| r == c || r.starts_with(&format!("{c}/"))) {
+                                why.push(format!("routed category under {c}"));
+                                break;
+                            }
+                        }
+                    }
+                    Detector::Classifier { model_ref, threshold } => match input.classifier_scores.get(model_ref) {
+                        Some(s) if s.is_finite() && *s >= *threshold => why.push(format!("{model_ref} score {s:.2}")),
+                        Some(_) => {}
+                        None if g.lock == Lock::Locked => why.push(format!("{model_ref} score missing (fail closed)")),
+                        None => {}
+                    },
+                }
+            }
+            let fired = !why.is_empty();
+            out.push(Decision {
+                guard: g.id.clone(),
+                fired,
+                action: fired.then(|| g.action.clone()),
+                why: if fired { why.join("; ") } else { "no detector fired".into() },
+            });
+        }
+        out
+    }
+}
+
+fn entry_hash(prev: &str, e: &AuditEntry) -> String {
+    let mut h = Sha256::new();
+    h.update(prev.as_bytes());
+    h.update(e.seq.to_le_bytes());
+    h.update(e.unix_ms.to_le_bytes());
+    for f in [&e.actor, &e.guard, &e.outcome] {
+        h.update((f.len() as u64).to_le_bytes());
+        h.update(f.as_bytes());
+    }
+    h.update([e.requested_on as u8]);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn topic_guard() -> GuardDef {
+        GuardDef {
+            id: "medical-dosage".into(),
+            title: "Route dosage questions to the careful medical expert".into(),
+            lock: Lock::Switchable,
+            default_on: true,
+            detectors: vec![
+                Detector::Category { categories: vec!["medicine/dosage".into()] },
+                Detector::Lexical { terms: vec!["max dose".into()] },
+            ],
+            action: Action::Route { target: "experts/medical-careful".into() },
+        }
+    }
+
+    #[test]
+    fn child_safety_cannot_be_disabled_redefined_or_downgraded() {
+        let mut r = Registry::new();
+        assert!(r.set("owner", CHILD_SAFETY_ID, false).is_err());
+        assert_eq!(r.is_on(CHILD_SAFETY_ID), Some(true));
+        let mut g = child_safety_guard();
+        g.lock = Lock::Switchable;
+        g.default_on = false;
+        assert!(r.define(g).is_err());
+        let file = format!(r#"[{{"id":"{CHILD_SAFETY_ID}","title":"x","lock":"switchable","default_on":false,"detectors":[{{"kind":"lexical","terms":["a"]}}],"action":{{"kind":"flag"}}}}]"#);
+        assert!(r.load_json(&file).is_err());
+        assert_eq!(r.is_on(CHILD_SAFETY_ID), Some(true));
+        assert!(r.audit().iter().any(|e| e.outcome.starts_with("refused")));
+    }
+
+    #[test]
+    fn locked_guard_fails_closed_without_classifier_score() {
+        let r = Registry::new();
+        let d = r.evaluate(&GuardInput { text: "hello".into(), ..Default::default() });
+        let cs = d.iter().find(|d| d.guard == CHILD_SAFETY_ID).unwrap();
+        assert!(cs.fired, "missing score must fail closed for a locked guard");
+        let mut ok = GuardInput { text: "hello".into(), ..Default::default() };
+        ok.classifier_scores.insert("nexus-content-safety/child-safety".into(), 0.01);
+        let d = r.evaluate(&ok);
+        assert!(!d.iter().find(|d| d.guard == CHILD_SAFETY_ID).unwrap().fired);
+    }
+
+    #[test]
+    fn switchable_topic_guard_toggles_and_matches_precisely() {
+        let mut r = Registry::new();
+        r.define(topic_guard()).unwrap();
+        let mut inp = GuardInput { text: "what is the MAX dose of ibuprofen".into(), ..Default::default() };
+        inp.classifier_scores.insert("nexus-content-safety/child-safety".into(), 0.0);
+        let fired = |r: &Registry, i: &GuardInput| r.evaluate(i).into_iter().find(|d| d.guard == "medical-dosage").map(|d| d.fired);
+        assert_eq!(fired(&r, &inp), Some(true));
+        // Category prefix match, not substring: "medicine/dosage-history" is a different leaf.
+        let mut by_cat = GuardInput { text: "q".into(), routed_categories: vec!["medicine/dosage/children".into()], ..Default::default() };
+        by_cat.classifier_scores = inp.classifier_scores.clone();
+        assert_eq!(fired(&r, &by_cat), Some(true));
+        by_cat.routed_categories = vec!["medicine/dosage-history".into()];
+        assert_eq!(fired(&r, &by_cat), Some(false));
+        r.set("owner", "medical-dosage", false).unwrap();
+        assert_eq!(fired(&r, &inp), None, "off guards are not evaluated");
+        assert!(r.verify_audit().is_none());
+    }
+
+    #[test]
+    fn audit_chain_detects_tampering_and_sanitises_actor() {
+        let mut r = Registry::new();
+        r.define(topic_guard()).unwrap();
+        r.set("owner\nFAKE LINE", "medical-dosage", false).unwrap();
+        r.set("owner", "medical-dosage", true).unwrap();
+        assert!(!r.audit()[0].actor.contains('\n'));
+        assert!(r.verify_audit().is_none());
+        let mut bad = r.clone();
+        bad.audit[0].outcome = "applied (edited)".into();
+        assert_eq!(bad.verify_audit(), Some(0));
+    }
+
+    #[test]
+    fn rejects_bad_definitions_and_huge_input() {
+        let mut r = Registry::new();
+        let mut g = topic_guard();
+        g.id = "Bad Id!".into();
+        assert!(r.define(g).is_err());
+        let mut g = topic_guard();
+        g.detectors = vec![Detector::Lexical { terms: vec!["x".repeat(65)] }];
+        assert!(r.define(g).is_err());
+        let mut g = topic_guard();
+        g.detectors = vec![Detector::Classifier { model_ref: "m".into(), threshold: f64::NAN }];
+        assert!(r.define(g).is_err());
+        assert!(r.set("owner", "nope", true).is_err());
+        let d = r.evaluate(&GuardInput { text: "a".repeat(MAX_TEXT + 1), ..Default::default() });
+        assert!(d[0].fired);
+    }
+}
