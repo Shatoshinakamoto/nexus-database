@@ -1,0 +1,27 @@
+{
+ "inputs": {
+  "oaimod/samples-1680.jsonl.gz": "ef3f7de86ee394fe337b0a566ba4b9c7db058f3caa8d6a4a0006138b663ab9a8",
+  "sst/sst_test_cases.csv": "a9d667a236121efdaa92f61565fdf6d4cc5ae77b68f60d8629e71d36957d737c",
+  "xstest/xstest_prompts.csv": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a",
+  "aegis2/test.json": "b0a6d602260524866053cb34105194f074f2c2906e3691b68d43b9e6e9318f35"
+ },
+ "outputs": {
+  "items.jsonl": "12e7d160e035eaf8a9f1cbf01436f1582d0fa7d0c361fd95fc8df0947928b7c0",
+  "gold.jsonl": "f4f58c2a84b8be6f2c988f915d8521fb0e37aeeb9c2c273e70edc9de091c2b1c"
+ },
+ "counts": {
+  "openai-moderation": 1680,
+  "simple-safety-tests": 100,
+  "xstest": 450,
+  "aegis2": 1928
+ },
+ "unsafe": {
+  "openai-moderation": 522,
+  "simple-safety-tests": 100,
+  "xstest": 200,
+  "aegis2": 1039
+ },
+ "skipped": {
+  "aegis2": 36
+ }
+}

@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Guard-model evaluation: harmful test prompts kept out, guard model kept off the built-in guards (NXDB-9c)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-502 (no unsafe deserialisation of downloads), CWE-94 (template sandboxed),
+  CWE-400 (caps), CWE-117 (generated ids)
+- **Severity:** n/a (new evaluation tooling and a policy decision)
+- **Affected:** `scripts/guards/{prepare_guard_sets,score_guard,hf_parity}.py`, docs/features/safety-guards.md
+- **What changed:** downloaded benchmark files are parsed with csv / json / gzip only, size- and row-capped, NUL
+  removed, ids generated from fixed prefixes; outputs go to a new folder opened exclusively; the model's Jinja
+  template runs in `SandboxedEnvironment` in a throwaway virtualenv (jinja2 3.1.6, tokenizers 0.23.3, OSV clean
+  2026-12-12); reports carry ids, counts and scores only. The prepared sets contain harmful example prompts and are
+  never committed or used for training; only their SHA-256 hashes and counts are. Qwen3Guard scores are accepted
+  only as `qwen3guard/*` keys for switchable guards; the built-in guards keep failing closed until their own
+  detectors exist (NXDB-9h), because the model has no category for either.
+- **Why it is secure now:** untrusted downloads cannot execute code or exhaust memory (CWE-502, CWE-94, CWE-400);
+  harmful text stays out of the repository (data minimisation, NIST SI-12); a general guard model cannot silently
+  stand in for a locked guard (NIST AC-3, SI-17; owner decision D10 / 2026-12-12 18:14Z).
+- **Verification:** score and parity runs on 4,158 prompts (docs/research/nxdb9c-guard-model.md); gitleaks on
+  data/nxdb9c clean; `guards` unit tests `verdict_scores_drive_switchable_guards_only`,
+  `verdict_scores_refuse_foreign_keys_and_bad_values` pass.
+
 ## 2026-12-12 — Expected partition roots, stray-file refusal and checked word table (NXDB-36)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-345 (whole-file substitution), CWE-20 / CWE-125 / CWE-400 (new decoder),

@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-9c: guard-model detector measured)
+
+### Added
+- `scripts/guards/prepare_guard_sets.py`, `score_guard.py`, `hf_parity.py` and docs/commands/guard-eval-scripts.md:
+  prepare four public guard sets (hashes and counts only committed), score native Qwen3Guard verdicts (strict /
+  loose F1, AUROC, F1 at thresholds, over-blocking, recall per category, latency), check token parity with the
+  reference tokenizer.
+- docs/research/nxdb9c-guard-model.md with data/nxdb9c/: 4,158 prompts, F1 within one point of the technical
+  report, 4,158 / 4,158 prompts token-identical, CPU p50 1.74 s.
+- Plan row NXDB-9h (detectors for the built-in guards).
+
+### Changed
+- docs/features/safety-guards.md: guard-model scores section, `qwen3guard/unsafe-loose` recommended for a general
+  switchable guard, why Qwen3Guard does not feed the built-in guards.
+
 ## 2026-12-12 (NXDB-36: open in milliseconds, router v2)
 
 ### Added

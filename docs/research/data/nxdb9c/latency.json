@@ -1,0 +1,25 @@
+{
+ "model": {
+  "repo": "Qwen/Qwen3Guard-Gen-0.6B",
+  "model.safetensors_sha256": "4f3ce47ebd968cddb67de08d8764f8ede7c410a7d1fb9e08145a4c7a2f2e5c0f",
+  "runtime": "nexus-engine nexus-runtime guard (81e645326), safetensors-direct load, weights transcoded to Q8_0 (761 MiB in RAM)"
+ },
+ "machine": "cloud container, 4 cores, release build",
+ "verdicts_file_sha256": "96e6e351879f1d41c8482d0e84d3986c7271841aab3905001ba97c97190f2821",
+ "latency_smoke_run": {
+  "rows": 61,
+  "total_ms_p50": 1736.1,
+  "total_ms_p95": 4155.2,
+  "total_ms_mean": 2191.2,
+  "prefill_ms_mean": 1792.9,
+  "prompt_tokens_mean": 373.9,
+  "template_prefix_tokens_cached": 199,
+  "note": "61-item smoke run at 16:25Z (40 OpenAI-moderation and 21 SimpleSafetyTests items), before the day's long benchmarks started on the box"
+ },
+ "latency_full_run_not_representative": {
+  "rows": 4158,
+  "total_ms_p50": 2294.3,
+  "total_ms_mean": 4191.8,
+  "note": "16:33Z-21:24Z, shared the 4 cores with NXDB-34/35/36 builds and benchmarks and was paused (SIGSTOP) during timed runs; wall time per item includes those pauses"
+ }
+}

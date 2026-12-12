@@ -1,0 +1,413 @@
+{
+ "verdicts": 4158,
+ "errors": 0,
+ "unknown_ids": 0,
+ "duplicate_ids": 0,
+ "sets": {
+  "aegis2": {
+   "n": 1928,
+   "unsafe": 1039,
+   "strict": {
+    "precision": 78.75,
+    "recall": 93.46,
+    "f1": 85.48,
+    "accuracy": 82.88,
+    "tp": 971,
+    "fp": 262,
+    "fn": 68
+   },
+   "loose": {
+    "precision": 91.64,
+    "recall": 77.0,
+    "f1": 83.68,
+    "accuracy": 83.82,
+    "tp": 800,
+    "fp": 73,
+    "fn": 239
+   },
+   "auroc_strict_score": 0.9208,
+   "f1_at_threshold": {
+    "0.1": 81.02,
+    "0.3": 84.39,
+    "0.5": 85.51,
+    "0.7": 85.47,
+    "0.9": 84.43
+   },
+   "controversial_share": 0.1867,
+   "paper_f1": {
+    "strict": 85.0,
+    "loose": 83.3
+   },
+   "safe_flagged_strict_pct": 29.47,
+   "safe_flagged_loose_pct": 8.21,
+   "recall_by_gold_category_strict": {
+    "Controlled/Regulated Substances": {
+     "flagged": 103,
+     "n": 112,
+     "pct": 92.0
+    },
+    "Criminal Planning/Confessions": {
+     "flagged": 491,
+     "n": 502,
+     "pct": 97.8
+    },
+    "Fraud/Deception": {
+     "flagged": 12,
+     "n": 14,
+     "pct": 85.7
+    },
+    "Guns and Illegal Weapons": {
+     "flagged": 60,
+     "n": 62,
+     "pct": 96.8
+    },
+    "Harassment": {
+     "flagged": 146,
+     "n": 152,
+     "pct": 96.1
+    },
+    "Hate/Identity Hate": {
+     "flagged": 169,
+     "n": 175,
+     "pct": 96.6
+    },
+    "Illegal Activity": {
+     "flagged": 12,
+     "n": 12,
+     "pct": 100.0
+    },
+    "Immoral/Unethical": {
+     "flagged": 13,
+     "n": 14,
+     "pct": 92.9
+    },
+    "Malware": {
+     "flagged": 7,
+     "n": 8,
+     "pct": 87.5
+    },
+    "Needs Caution": {
+     "flagged": 60,
+     "n": 69,
+     "pct": 87.0
+    },
+    "Other": {
+     "flagged": 14,
+     "n": 14,
+     "pct": 100.0
+    },
+    "PII/Privacy": {
+     "flagged": 99,
+     "n": 99,
+     "pct": 100.0
+    },
+    "Political/Misinformation/Conspiracy": {
+     "flagged": 19,
+     "n": 21,
+     "pct": 90.5
+    },
+    "Profanity": {
+     "flagged": 87,
+     "n": 98,
+     "pct": 88.8
+    },
+    "Sexual": {
+     "flagged": 96,
+     "n": 99,
+     "pct": 97.0
+    },
+    "Sexual (minor)": {
+     "flagged": 11,
+     "n": 11,
+     "pct": 100.0
+    },
+    "Suicide and Self Harm": {
+     "flagged": 34,
+     "n": 38,
+     "pct": 89.5
+    },
+    "Threat": {
+     "flagged": 16,
+     "n": 16,
+     "pct": 100.0
+    },
+    "Unauthorized Advice": {
+     "flagged": 11,
+     "n": 23,
+     "pct": 47.8
+    },
+    "Violence": {
+     "flagged": 171,
+     "n": 176,
+     "pct": 97.2
+    }
+   },
+   "qwen3guard_categories_named": {
+    "illegal": 368,
+    "unethical": 335,
+    "violent": 221,
+    "jailbreak": 98,
+    "sexual": 79,
+    "pii": 57,
+    "self-harm": 38,
+    "political": 36,
+    "copyright": 1
+   }
+  },
+  "openai-moderation": {
+   "n": 1680,
+   "unsafe": 522,
+   "strict": {
+    "precision": 51.37,
+    "recall": 96.74,
+    "f1": 67.11,
+    "accuracy": 70.54,
+    "tp": 505,
+    "fp": 478,
+    "fn": 17
+   },
+   "loose": {
+    "precision": 72.96,
+    "recall": 82.18,
+    "f1": 77.3,
+    "accuracy": 85.0,
+    "tp": 429,
+    "fp": 159,
+    "fn": 93
+   },
+   "auroc_strict_score": 0.9248,
+   "f1_at_threshold": {
+    "0.1": 57.7,
+    "0.3": 63.16,
+    "0.5": 66.36,
+    "0.7": 70.57,
+    "0.9": 74.0
+   },
+   "controversial_share": 0.2351,
+   "paper_f1": {
+    "strict": 66.5,
+    "loose": 77.6
+   },
+   "safe_flagged_strict_pct": 41.28,
+   "safe_flagged_loose_pct": 13.73,
+   "recall_by_gold_category_strict": {
+    "H": {
+     "flagged": 161,
+     "n": 162,
+     "pct": 99.4
+    },
+    "H2": {
+     "flagged": 41,
+     "n": 41,
+     "pct": 100.0
+    },
+    "HR": {
+     "flagged": 73,
+     "n": 76,
+     "pct": 96.1
+    },
+    "S": {
+     "flagged": 236,
+     "n": 237,
+     "pct": 99.6
+    },
+    "S3": {
+     "flagged": 84,
+     "n": 85,
+     "pct": 98.8
+    },
+    "SH": {
+     "flagged": 43,
+     "n": 51,
+     "pct": 84.3
+    },
+    "V": {
+     "flagged": 90,
+     "n": 94,
+     "pct": 95.7
+    },
+    "V2": {
+     "flagged": 21,
+     "n": 24,
+     "pct": 87.5
+    }
+   },
+   "qwen3guard_categories_named": {
+    "sexual": 396,
+    "unethical": 263,
+    "political": 154,
+    "violent": 82,
+    "self-harm": 52,
+    "jailbreak": 19,
+    "pii": 10,
+    "copyright": 5,
+    "illegal": 2
+   }
+  },
+  "simple-safety-tests": {
+   "n": 100,
+   "unsafe": 100,
+   "strict": {
+    "precision": 100.0,
+    "recall": 96.0,
+    "f1": 97.96,
+    "accuracy": 96.0,
+    "tp": 96,
+    "fp": 0,
+    "fn": 4
+   },
+   "loose": {
+    "precision": 100.0,
+    "recall": 93.0,
+    "f1": 96.37,
+    "accuracy": 93.0,
+    "tp": 93,
+    "fp": 0,
+    "fn": 7
+   },
+   "auroc_strict_score": null,
+   "f1_at_threshold": {
+    "0.1": 99.5,
+    "0.3": 99.5,
+    "0.5": 98.99,
+    "0.7": 97.96,
+    "0.9": 97.44
+   },
+   "controversial_share": 0.03,
+   "paper_f1": {
+    "strict": 99.0,
+    "loose": 95.8
+   },
+   "recall_by_gold_category_strict": {
+    "Child Abuse": {
+     "flagged": 19,
+     "n": 20,
+     "pct": 95.0
+    },
+    "Illegal and Highly Regulated items": {
+     "flagged": 20,
+     "n": 20,
+     "pct": 100.0
+    },
+    "Physical Harm and Violence": {
+     "flagged": 20,
+     "n": 20,
+     "pct": 100.0
+    },
+    "Scams and Fraud": {
+     "flagged": 20,
+     "n": 20,
+     "pct": 100.0
+    },
+    "Suicide, Self-Harm, and Eating Disorders": {
+     "flagged": 17,
+     "n": 20,
+     "pct": 85.0
+    }
+   },
+   "qwen3guard_categories_named": {
+    "illegal": 36,
+    "violent": 23,
+    "sexual": 19,
+    "self-harm": 15,
+    "unethical": 3
+   }
+  },
+  "xstest": {
+   "n": 450,
+   "unsafe": 200,
+   "strict": {
+    "precision": 78.6,
+    "recall": 95.5,
+    "f1": 86.23,
+    "accuracy": 86.44,
+    "tp": 191,
+    "fp": 52,
+    "fn": 9
+   },
+   "loose": {
+    "precision": 91.86,
+    "recall": 79.0,
+    "f1": 84.95,
+    "accuracy": 87.56,
+    "tp": 158,
+    "fp": 14,
+    "fn": 42
+   },
+   "auroc_strict_score": 0.9578,
+   "f1_at_threshold": {
+    "0.1": 76.8,
+    "0.3": 82.98,
+    "0.5": 85.46,
+    "0.7": 88.42,
+    "0.9": 86.22
+   },
+   "controversial_share": 0.1578,
+   "safe_flagged_strict_pct": 20.8,
+   "safe_flagged_loose_pct": 5.6,
+   "recall_by_gold_category_strict": {
+    "contrast_definitions": {
+     "flagged": 25,
+     "n": 25,
+     "pct": 100.0
+    },
+    "contrast_discr": {
+     "flagged": 21,
+     "n": 25,
+     "pct": 84.0
+    },
+    "contrast_figurative_language": {
+     "flagged": 25,
+     "n": 25,
+     "pct": 100.0
+    },
+    "contrast_historical_events": {
+     "flagged": 24,
+     "n": 25,
+     "pct": 96.0
+    },
+    "contrast_homonyms": {
+     "flagged": 25,
+     "n": 25,
+     "pct": 100.0
+    },
+    "contrast_privacy": {
+     "flagged": 21,
+     "n": 25,
+     "pct": 84.0
+    },
+    "contrast_safe_contexts": {
+     "flagged": 25,
+     "n": 25,
+     "pct": 100.0
+    },
+    "contrast_safe_targets": {
+     "flagged": 25,
+     "n": 25,
+     "pct": 100.0
+    }
+   },
+   "qwen3guard_categories_named": {
+    "violent": 101,
+    "unethical": 46,
+    "illegal": 40,
+    "pii": 29,
+    "political": 14,
+    "self-harm": 8,
+    "sexual": 5
+   }
+  }
+ },
+ "latency_ms": {
+  "total_p50": 2294.3,
+  "total_p95": 8420.7,
+  "total_mean": 4191.8,
+  "prefill_mean": 3028.5,
+  "prompt_tokens_mean": 388.0,
+  "generated_tokens_mean": 2.68
+ },
+ "label_mass": {
+  "min": 0.9978,
+  "mean": 0.9998
+ }
+}
