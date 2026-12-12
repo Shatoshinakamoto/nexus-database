@@ -45,6 +45,17 @@ pub const MAX_QUESTION_BYTES: usize = 64 * 1024;
 const NEAR_DUP_JACCARD: f64 = 0.8;
 /// Score added to documents that contain the question's words in order (they rank above any BM25 score).
 const EXACT_BONUS: f64 = 1e6;
+/// NXDB-38c: partitions read at most to find a run of the question's words (`ComposeCfg::span_reads`). Measured on
+/// 1,000 plain questions (docs/research/nxdb38c-plain-questions.md): 8 -> 93.7 %, 16 -> 96.7 %, 32 -> 97.8 %,
+/// 64 -> 97.8 % of targets in the context.
+pub const DEFAULT_SPAN_READS: usize = 32;
+/// NXDB-38c: a run is used only when it carries at least this share of the question's word rarity
+/// (`router::Span::share`): 0.5 lost 10 topical hits of 2,000, 0.7 none; plain questions are unaffected.
+pub const MIN_SPAN_SHARE: f64 = 0.7;
+/// Largest `span_reads`.
+pub const MAX_SPAN_READS: usize = 64;
+/// NXDB-38c: runs tried at most, rarest first.
+const MAX_SPANS: usize = 16;
 /// Stop filling when fewer tokens than this remain.
 const MIN_CHUNK_TOKENS: usize = 16;
 const BM25_K1: f64 = 1.2;
@@ -94,6 +105,15 @@ pub struct ComposeCfg {
     pub max_sketch: usize,
     /// Exact-phrase documents after which the sketch scan stops (1..=64).
     pub sketch_stop: usize,
+    /// NXDB-38c: when no document holds the whole question, partitions read at most to find the question's
+    /// rarest run of words (`router::Index::spans`) as written; 0 turns the run search off (0..=64).
+    #[serde(default = "default_span_reads")]
+    pub span_reads: usize,
+}
+
+/// Default of `ComposeCfg::span_reads` (also for settings saved before NXDB-38c).
+fn default_span_reads() -> usize {
+    DEFAULT_SPAN_READS
 }
 
 impl Default for ComposeCfg {
@@ -117,6 +137,7 @@ impl Default for ComposeCfg {
             // NXDB-34: stopping after 16 exact-phrase documents finds 99.1 % of known items instead of 94.8 % (the
             // phrase often repeats in other documents); p50 unchanged at 3.2 ms, p95 6.8 -> 14 ms.
             sketch_stop: 16,
+            span_reads: DEFAULT_SPAN_READS,
         }
     }
 }
@@ -141,6 +162,9 @@ impl ComposeCfg {
         }
         if !(1..=64).contains(&self.sketch_stop) {
             return Err("sketch-stop must be 1..=64".into());
+        }
+        if self.span_reads > MAX_SPAN_READS {
+            return Err("span-reads must be 0..=64".into());
         }
         Ok(())
     }
@@ -172,8 +196,12 @@ pub struct Chunk {
 /// A composed context and what it cost.
 #[derive(Debug, Clone, Serialize)]
 pub struct Composed {
-    /// `sketch` (exact word pairs found), `sketch+topics` (no exact match, topics added) or `topics`.
+    /// `sketch` (exact word pairs found), `sketch+topics` (no exact match, topics added), `span` (NXDB-38c: a
+    /// document holds a rare run of the question's words), `span+topics` or `topics`.
     pub path: String,
+    /// NXDB-38c: words in the run that was found as written (0: the whole question, or none).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub span_words: usize,
     pub chunks: Vec<Chunk>,
     pub tokens: usize,
     pub budget_tokens: usize,
@@ -185,6 +213,10 @@ pub struct Composed {
     pub dropped_budget: usize,
     pub route_ms: f64,
     pub compose_ms: f64,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Token estimate used for the budget: characters / 4, at least 1. The runtime counts real tokens; this keeps the
@@ -332,6 +364,18 @@ struct Reads {
 }
 
 impl Reads {
+    /// NXDB-38c: marks the documents already read that hold `run` in order; returns how many are marked in all.
+    fn mark(&mut self, run: &[String]) -> usize {
+        for c in &mut self.cands {
+            if !c.exact && !run.is_empty() && c.toks.windows(run.len()).any(|w| w == run) {
+                c.exact = true;
+                self.exact_docs += 1;
+                self.found_exact = true;
+            }
+        }
+        self.exact_docs
+    }
+
     /// Reads partition `p` once (chunk-verified) and adds its documents as candidates.
     fn read(&mut self, store: &Store, p: usize, want: &[String]) {
         if !self.done.insert(p) {
@@ -391,12 +435,59 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
         }
         rd.read(store, p, &want);
     }
-    let found_exact = rd.found_exact;
-    let path = match (sketch, found_exact) {
+    let mut found_exact = rd.found_exact;
+    let mut path = match (sketch, found_exact) {
         (true, true) => "sketch",
         (true, false) => "sketch+topics",
         _ => "topics",
     };
+    // NXDB-38c: no document holds the whole question (a plain question such as "Who is Edwin Towler?" is not a
+    // phrase of its answer): look for its rarest run of words as written, within `span_reads` partition reads.
+    // Runs are tried rarest first; documents already read are checked before anything new is read.
+    let mut span_words = 0;
+    if !found_exact && cfg.span_reads > 0 {
+        // A run that names little of what the question is about (a rare name inside a long passage) would replace
+        // the topic path with documents that only share that name: measured, it cost topical hits (NXDB-38c).
+        let spans = store.index.spans(q, cfg.max_sketch, MAX_SPANS, MIN_SPAN_SHARE);
+        if !spans.is_empty() {
+            let post = store.index.leaf_posterior(q);
+            let mut left = cfg.span_reads;
+            for sp in &spans {
+                let Some(run) = want.get(sp.start..sp.end) else {
+                    continue;
+                };
+                // Documents already read are checked first; the run's other partitions are still read (up to
+                // `sketch_stop` documents), as on the sketch path: the first document found may only mention it.
+                rd.mark(run);
+                let mut sel: Vec<(usize, f64)> = sp
+                    .parts
+                    .iter()
+                    .filter(|p| !rd.done.contains(*p))
+                    .map(|&p| (p, post[store.index.partitions[p].leaf]))
+                    .collect();
+                store.order_by_p_per_cost(&mut sel);
+                for &(p, _) in &sel {
+                    if left == 0 || rd.exact_docs >= cfg.sketch_stop {
+                        break;
+                    }
+                    left -= 1;
+                    rd.read(store, p, run);
+                }
+                if rd.found_exact {
+                    span_words = run.len();
+                    break;
+                }
+                if left == 0 {
+                    break;
+                }
+            }
+        }
+        if rd.found_exact {
+            // As on the sketch path, documents that hold the run as written answer the question: no topic reads.
+            found_exact = true;
+            path = "span";
+        }
+    }
     if !found_exact {
         // Topic path: at most `per_leaf` partitions per leaf, in probability / cost order.
         let mut per: HashMap<usize, usize> = HashMap::new();
@@ -502,6 +593,7 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
     }
     Ok(Composed {
         path: path.to_string(),
+        span_words,
         tokens: cfg.budget_tokens - remaining,
         budget_tokens: cfg.budget_tokens,
         chunks,
@@ -834,6 +926,64 @@ mod tests {
     }
 
     #[test]
+    fn plain_questions_find_the_named_document_by_a_rare_run() {
+        let d = std::env::temp_dir().join(format!("nxdb-compose-span-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // A big topic full of question-like words, and a small topic holding the one document named in the question.
+        let mut text = String::new();
+        for i in 0..30 {
+            let t = format!("Tell me about the actor number {i}. Please describe what you know about the role.");
+            text.push_str(
+                &serde_json::json!({"id": i, "l1": "P", "l2": "Q", "l3": "people", "shard": "P/Q/people/s000",
+                    "text": t})
+                .to_string(),
+            );
+            text.push('\n');
+        }
+        text.push_str(
+            &serde_json::json!({"id": 100, "l1": "R", "l2": "S", "l3": "rivers", "shard": "R/S/rivers/s000",
+                "text": "The Kelmar Creek is a stream in Ohio. It joins the Scioto River."})
+            .to_string(),
+        );
+        text.push('\n');
+        std::fs::write(d.join("corpus.jsonl"), text).unwrap();
+        crate::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        let st = Store::open(&d.join("store"), 64).unwrap();
+        let cfg = ComposeCfg {
+            k: 1,
+            max_partitions: 1,
+            ..Default::default()
+        };
+        let q = "Can you tell me about Kelmar Creek please?";
+        let c = compose(&st, q, &cfg).unwrap();
+        assert_eq!(c.path, "span", "{c:?}");
+        assert_eq!(c.span_words, 2);
+        assert!(c.chunks[0].exact && c.chunks[0].doc == 100, "{c:?}");
+        // Off: the topic router alone picks the big topic and misses the document.
+        let off = compose(
+            &st,
+            q,
+            &ComposeCfg {
+                span_reads: 0,
+                ..cfg.clone()
+            },
+        )
+        .unwrap();
+        assert_ne!(off.path, "span");
+        assert!(off.chunks.iter().all(|ch| ch.doc != 100), "{off:?}");
+        // The whole question as a phrase still takes the sketch path (span search not needed).
+        let p = compose(&st, "Kelmar Creek is a stream", &cfg).unwrap();
+        assert_eq!((p.path.as_str(), p.span_words), ("sketch", 0));
+        // Settings saved before NXDB-38c have no span_reads: they get the default.
+        let mut v = serde_json::to_value(ComposeCfg::default()).unwrap();
+        v.as_object_mut().unwrap().remove("span_reads");
+        let old: ComposeCfg = serde_json::from_value(v).unwrap();
+        assert_eq!(old.span_reads, DEFAULT_SPAN_READS);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn settings_are_range_checked() {
         assert!(ComposeCfg::default().validate().is_ok());
         for bad in [
@@ -855,6 +1005,10 @@ mod tests {
             },
             ComposeCfg {
                 sketch_stop: 0,
+                ..Default::default()
+            },
+            ComposeCfg {
+                span_reads: MAX_SPAN_READS + 1,
                 ..Default::default()
             },
         ] {

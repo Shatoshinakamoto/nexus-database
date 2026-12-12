@@ -49,6 +49,87 @@ const ALPHA: f64 = 0.5;
 pub const DEFAULT_SKETCH_BITS: u32 = 4;
 /// Words kept for the short known-item query set (three word pairs).
 const SHORT_QUERY_WORDS: usize = 4;
+/// NXDB-38c: question tokens scanned for runs (`Index::spans`); a longer input is a passage, not a lookup.
+pub const MAX_SPAN_TOKENS: usize = 32;
+/// NXDB-38c: words that make a question a question ("what is", "tell me about", "can you describe") instead of
+/// naming what it is about. They give a run no weight (they still count for the topic models and for BM25).
+pub const QUESTION_WORDS: &[&str] = &[
+    "a",
+    "about",
+    "an",
+    "and",
+    "are",
+    "brief",
+    "can",
+    "could",
+    "describe",
+    "description",
+    "detail",
+    "details",
+    "did",
+    "do",
+    "does",
+    "explain",
+    "find",
+    "for",
+    "give",
+    "how",
+    "i",
+    "in",
+    "info",
+    "is",
+    "know",
+    "me",
+    "of",
+    "on",
+    "overview",
+    "please",
+    "short",
+    "should",
+    "show",
+    "summarise",
+    "summarize",
+    "summary",
+    "tell",
+    "the",
+    "to",
+    "us",
+    "was",
+    "we",
+    "were",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "will",
+    "would",
+    "you",
+    "your",
+];
+
+/// NXDB-38c: least weight of a run: its words must narrow the topics a little ("it" is in about 95 % of the bench
+/// topics, so "about it" in "tell me about it" is no run worth reading). Measured on 1,000 plain questions: 0.0001
+/// -> 978, 0.05 -> 976, 0.3 -> 973, ln 2 -> 960 found (names made of common words, "Horizon", need a low floor).
+pub const MIN_SPAN_WEIGHT: f64 = 0.05;
+
+/// NXDB-38c: a run of a question's words that some partition may hold as written (`Index::spans`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Span {
+    /// Token range `start..end` of `tokens(q)`.
+    pub start: usize,
+    pub end: usize,
+    /// Partitions (ascending) that may hold the run.
+    pub parts: Vec<usize>,
+    /// Sum over the run's distinct non-question words of ln(live topics / topics holding the word).
+    pub weight: f64,
+    /// `weight` / the same sum over all of the question's distinct words (0..=1): how much of what the question is
+    /// about the run names.
+    pub share: f64,
+}
 
 /// Lower-cased alphanumeric words.
 pub fn tokens(s: &str) -> Vec<String> {
@@ -997,6 +1078,12 @@ impl Index {
             .take(MAX_QUERY_TOKENS)
             .map(|w| bigram(&w[0], &w[1]))
             .collect();
+        self.sketch_pass_items(&grams, among)
+    }
+
+    /// Partitions whose sketch holds every item of `grams` (word pairs made by `bigram_bytes`); all candidates when
+    /// `grams` is empty.
+    pub fn sketch_pass_items(&self, grams: &[Vec<u8>], among: Option<&[usize]>) -> Vec<usize> {
         let all: Vec<usize>;
         let cand = match among {
             Some(a) => a,
@@ -1010,7 +1097,7 @@ impl Index {
         // overrides their (stale) sliced rows; new partitions are not in the sliced file at all.
         if let (Some(s), false) = (&self.sliced, self.partitions.iter().all(|p| p.sketch.is_some())) {
             if self.partitions.iter().any(|p| p.sketch.is_some()) {
-                let pass = s.pass(&grams);
+                let pass = s.pass(grams);
                 return cand
                     .iter()
                     .copied()
@@ -1020,7 +1107,7 @@ impl Index {
                     })
                     .collect();
             }
-            return match s.pass(&grams) {
+            return match s.pass(grams) {
                 Some(pass) => match among {
                     None => pass,
                     Some(_) => cand.iter().copied().filter(|p| pass.binary_search(p).is_ok()).collect(),
@@ -1037,6 +1124,145 @@ impl Index {
                 None => true,
             })
             .collect()
+    }
+
+    /// NXDB-38c: runs of `q`'s words that some partition may hold as written, rarest first.
+    ///
+    /// A plain question ("Who is Edwin Towler?") is not a phrase of any document, so the sketch path (every word
+    /// pair of the whole question) finds nothing, while one of its runs ("edwin towler") is a phrase of the
+    /// document that answers it. A run of two or more words keeps the partitions whose sketch holds each of its
+    /// word pairs AND whose topic's word counts hold each of its words; the counts are exact, so this also removes
+    /// sketch false positives from other topics. A single word is a run too, over the partitions of the topics
+    /// that hold it. Weight = sum over the run's distinct words of ln(live topics / topics holding the word);
+    /// question words (`QUESTION_WORDS`) weigh nothing. Runs under `MIN_SPAN_WEIGHT`, with no partition, or with more than
+    /// `max_parts` partitions are dropped, and so are runs whose `share` is under `min_share`; the same word sequence
+    /// is kept once. Order: weight, then length, then
+    /// fewer partitions, then position; at most `max_spans` runs. Only the first `MAX_SPAN_TOKENS` tokens are
+    /// scanned (CWE-400: a long passage costs at most 31 sketch passes here).
+    pub fn spans(&self, q: &str, max_parts: usize, max_spans: usize, min_share: f64) -> Vec<Span> {
+        let t: Vec<String> = tokens(q).into_iter().take(MAX_SPAN_TOKENS).collect();
+        let np = self.partitions.len();
+        if t.is_empty() || np == 0 || max_spans == 0 || max_parts == 0 {
+            return Vec::new();
+        }
+        let nw = np.div_ceil(64);
+        let live = self.leaf_docs.iter().filter(|d| **d > 0).count().max(1) as f64;
+        // Leaves holding each distinct word (ascending; None: no stored document has the word).
+        let all: Vec<String> = tokens(q).into_iter().take(MAX_QUERY_TOKENS).collect();
+        let mut leaves: HashMap<&str, Option<Vec<u32>>> = HashMap::new();
+        for w in &all {
+            leaves.entry(w.as_str()).or_insert_with(|| {
+                self.postings(w)
+                    .map(|p| p.iter().filter(|x| x.1 > 0).map(|x| x.0).collect::<Vec<u32>>())
+                    .filter(|l| !l.is_empty())
+            });
+        }
+        let weight = |w: &str| -> f64 {
+            match &leaves[w] {
+                Some(ls) if !QUESTION_WORDS.contains(&w) => (live / ls.len() as f64).ln().max(0.0),
+                _ => 0.0,
+            }
+        };
+        // Partition mask of a set of leaves.
+        let mask_of = |ls: &[u32]| -> Vec<u64> {
+            let mut m = vec![0u64; nw];
+            for &l in ls {
+                for &p in self.by_leaf.get(l as usize).map_or(&[][..], |v| &v[..]) {
+                    m[p / 64] |= 1u64 << (p % 64);
+                }
+            }
+            m
+        };
+        let total: f64 = leaves.keys().map(|w| weight(w)).sum();
+        // No run can reach the least weight: skip the sketch passes (each may read sliced rows from disk).
+        if total < MIN_SPAN_WEIGHT {
+            return Vec::new();
+        }
+        // Per word pair: partitions passing its sketch, in a topic holding both words (None: a word is unknown).
+        let mut pair_mask: Vec<Option<Vec<u64>>> = Vec::with_capacity(t.len().saturating_sub(1));
+        for w in t.windows(2) {
+            let (Some(a), Some(b)) = (&leaves[w[0].as_str()], &leaves[w[1].as_str()]) else {
+                pair_mask.push(None);
+                continue;
+            };
+            let both: Vec<u32> = a.iter().copied().filter(|l| b.binary_search(l).is_ok()).collect();
+            if both.is_empty() {
+                pair_mask.push(None);
+                continue;
+            }
+            let mut m = mask_of(&both);
+            let mut pass = vec![0u64; nw];
+            for p in self.sketch_pass_items(&[bigram(&w[0], &w[1])], None) {
+                pass[p / 64] |= 1u64 << (p % 64);
+            }
+            m.iter_mut().zip(&pass).for_each(|(x, y)| *x &= *y);
+            pair_mask.push(Some(m));
+        }
+        let count = |m: &[u64]| m.iter().map(|x| x.count_ones() as usize).sum::<usize>();
+        let list = |m: &[u64]| -> Vec<usize> {
+            let mut v = Vec::new();
+            for (i, &w) in m.iter().enumerate() {
+                let mut x = w;
+                while x != 0 {
+                    v.push(i * 64 + x.trailing_zeros() as usize);
+                    x &= x - 1;
+                }
+            }
+            v
+        };
+        let mut seen: std::collections::HashSet<&[String]> = std::collections::HashSet::new();
+        let mut out: Vec<Span> = Vec::new();
+        let mut push = |start: usize, end: usize, m: &[u64], out: &mut Vec<Span>| {
+            let n = count(m);
+            if n == 0 || n > max_parts || !seen.insert(&t[start..end]) {
+                return;
+            }
+            let mut ws: Vec<&str> = t[start..end].iter().map(|x| x.as_str()).collect();
+            ws.sort_unstable();
+            ws.dedup();
+            let w: f64 = ws.iter().map(|x| weight(x)).sum();
+            if w >= MIN_SPAN_WEIGHT && w / total >= min_share {
+                out.push(Span {
+                    start,
+                    end,
+                    parts: list(m),
+                    weight: w,
+                    share: (w / total).min(1.0),
+                });
+            }
+        };
+        // Every run of consecutive pairs starting at pair i, extended while some partition still holds it all.
+        for (i, first) in pair_mask.iter().enumerate() {
+            let Some(first) = first else { continue };
+            let mut cur = first.clone();
+            for (j, next) in pair_mask.iter().enumerate().skip(i) {
+                if j > i {
+                    match next {
+                        Some(m) => cur.iter_mut().zip(m).for_each(|(x, y)| *x &= *y),
+                        None => break,
+                    }
+                }
+                if count(&cur) == 0 {
+                    break;
+                }
+                push(i, j + 2, &cur, &mut out);
+            }
+        }
+        for i in 0..t.len() {
+            if let Some(ls) = &leaves[t[i].as_str()] {
+                let m = mask_of(ls);
+                push(i, i + 1, &m, &mut out);
+            }
+        }
+        out.sort_by(|a, b| {
+            b.weight
+                .total_cmp(&a.weight)
+                .then((b.end - b.start).cmp(&(a.end - a.start)))
+                .then(a.parts.len().cmp(&b.parts.len()))
+                .then(a.start.cmp(&b.start))
+        });
+        out.truncate(max_spans);
+        out
     }
 
     /// RAM used by all sketches, bytes.
@@ -1717,6 +1943,46 @@ mod tests {
             s.push('\n');
         }
         std::fs::write(dir.join("corpus.jsonl"), s).unwrap();
+    }
+
+    #[test]
+    fn spans_find_the_rare_run_of_a_plain_question() {
+        let d = std::env::temp_dir().join(format!("nxdb-router-spans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        tiny(&d);
+        let ix = Index::build(&d.join("corpus.jsonl")).unwrap();
+        // "mountain river valley" is a phrase of one document; the question around it is not.
+        let q = "Tell me about the mountain river valley please";
+        assert!(
+            ix.sketch_pass(q, None)
+                .iter()
+                .all(|p| !ix.partitions[*p].name.starts_with("B/Z/z1"))
+                || ix.sketch_pass(q, None).is_empty()
+        );
+        let sp = ix.spans(q, 64, 8, 0.0);
+        assert!(!sp.is_empty());
+        let t = tokens(q);
+        let best = &sp[0];
+        // The rarest, then longest run: the three content words ("the mountain" is in no document).
+        assert_eq!(t[best.start..best.end].join(" "), "mountain river valley", "{sp:?}");
+        assert!(
+            best.parts.iter().all(|p| ix.partitions[*p].name.starts_with("B/Z/z1")),
+            "{sp:?}"
+        );
+        assert!((best.share - 1.0).abs() < 1e-9 && best.weight > 0.0);
+        // Order: weight never rises down the list.
+        assert!(sp.windows(2).all(|w| w[0].weight >= w[1].weight));
+        // Runs made of question words only, or crossing an unknown word, are never returned.
+        assert!(ix.spans("tell me about it please", 64, 8, 0.0).is_empty());
+        let sp2 = ix.spans("mountain zzunknown river", 64, 8, 0.0);
+        assert!(sp2.iter().all(|s| s.end - s.start == 1), "{sp2:?}");
+        // A run naming a small part of a long question has a small share; the partition cap drops wide runs.
+        let long = "mountain river valley banana yellow tropical carrot root vegetable desert sand dune";
+        assert!(ix.spans(long, 64, 32, 0.0).iter().all(|s| s.share < 0.7));
+        assert!(ix.spans(long, 64, 32, 0.7).is_empty());
+        assert!(ix.spans(q, 0, 8, 0.0).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

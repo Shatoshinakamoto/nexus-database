@@ -16,8 +16,10 @@ flowchart LR
   Q[question] --> R{word pairs may be in<br/>1..max-sketch partitions?}
   R -->|yes| S[read them in order until sketch-stop exact documents]
   S --> X{exact phrase found?}
-  X -->|no| T
-  R -->|no| T[read top topics, one partition per topic, up to --partitions]
+  X -->|no| SP
+  R -->|no| SP{rarest run of the question's words<br/>found as written? NXDB-38c}
+  SP -->|no| T[read top topics, per-leaf partitions per topic, up to --partitions]
+  SP -->|yes| K
   X -->|yes| K
   T --> K[rank: exact phrase first, then BM25 on content words]
   K --> D[optional dedupe: SHA-256 exact, 3-word shingle Jaccard >= 0.8]
@@ -33,6 +35,17 @@ flowchart LR
   finds 99.1 % of known items instead of 94.8 %, and 2 per topic lifts topic precision from 65 % to 72 % at the same
   hit rate ([research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md)). The early stop matters for short questions such as names, which pass many sketches through
   Bloom false positives.
+* **Runs (NXDB-38c)**: when no document holds the whole question, the composer looks for the question's rarest run
+  of words as written (`router::Index::spans`). Take "Who is Edwin Towler?": the whole question is in no document,
+  but the run "edwin towler" is.
+  * A run's partitions pass the sketch for each of its word pairs, and their topic holds each of its words.
+  * Runs are weighed by word rarity across topics, and question words ("what", "tell", "about", ...) weigh nothing.
+  * A run must carry at least 70 % of the question's weight, so a rare name inside a long passage does not take
+    over.
+  * Runs are tried rarest first, within `--span-reads` (32) partition reads. The documents holding the first run
+    found rank first (`path` = `span`), and no topic partitions are read.
+  * Measured on 1,000 plain DBpedia questions: 97.6 % of targets found (10.2 % before, catdb 41.2 %). Known and
+    topical results are not lower ([research/nxdb38c-plain-questions.md](../research/nxdb38c-plain-questions.md)).
 * **Rank**: documents with the exact phrase first, then BM25 (k1 = 1.2, b = 0.75) on the question's content words
   (stop words removed), with document frequencies from the documents read. `--scoring read-order` keeps file order
   (the plain store read, for comparison).
@@ -52,7 +65,8 @@ Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` in `store.rs`, `router::s
 |---|---|---|
 | Indirect prompt injection from stored text (closing a chat template, fake system turns) | `render` labels the block as data and breaks up `<|`, `|>`, `<think>`, `</think>`, `[INST]`, `[/INST]`, `<s>`, `</s>`; control characters replaced. The runtime must still encode retrieved text as plain text | OWASP LLM01, CWE-74, CWE-150 |
 | Tampered partitions | text comes only through the chunk-verified reader; provenance carries the partition root for re-verification | NIST SI-7, CWE-345 |
-| Huge questions or settings | question <= 64 KiB, no NUL; budget 64..32,768, partitions 1..256, chunks 1..256, per-leaf 1..64, k and max-sketch 1..1,000 | CWE-20, CWE-400 |
+| Huge questions or settings | question <= 64 KiB, no NUL; budget 64..32,768, partitions 1..256, chunks 1..256, per-leaf 1..64, k and max-sketch 1..1,000, span-reads 0..64 | CWE-20, CWE-400 |
+| Run search cost (NXDB-38c) | only the first 32 tokens are scanned (at most 31 sketch passes); at most 16 runs tried and `--span-reads` partitions read; nothing is computed when the question's words cannot reach the least weight | CWE-400 |
 | Unbounded ranking work | only the top 4 x chunks ranked documents are considered for the budget | CWE-400 |
 | Hash misuse | SHA-256 for exact duplicates; FNV-1a for near-duplicate statistics only, never for a security decision | NIST SC-13 |
 
@@ -97,8 +111,15 @@ None added (serde, serde_json, sha2 already pinned).
 | `question must be at most 64 KiB without NUL` | shorten the question |
 | empty `chunks` | the budget is smaller than every candidate: raise `--budget` or keep compression on |
 | `path` is `sketch+topics` | the word pairs were found but not the exact phrase; the context comes from topics |
+| `path` is `span` but the answer is missing | the run was found; the document may be cut by the budget (long pages: row NXDB-38d) or the run names something else. Quote the name as written, or raise `--budget` |
+| a plain question still takes `topics` | no run of its words is stored as written (spelling, word order), or every run has more than `--max-sketch` partitions; try `--span-reads 64` or the name alone |
 
 ## 8. Test evidence
+
+* NXDB-38c (2026-12-12): unit tests `compose::tests::plain_questions_find_the_named_document_by_a_rare_run`
+  (span path, off switch, sketch path unchanged, old settings get the default) and
+  `router::tests::spans_find_the_rare_run_of_a_plain_question`; 114 crate unit tests pass. Measured:
+  [research/nxdb38c-plain-questions.md](../research/nxdb38c-plain-questions.md).
 
 * Unit tests in `compose.rs` (6): sentence split and extraction, content terms, neutralising markers, near
   duplicates, settings ranges, and an end-to-end store test (exact path, duplicate dropped with dedupe and kept

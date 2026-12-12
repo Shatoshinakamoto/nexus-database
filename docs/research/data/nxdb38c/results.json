@@ -1,0 +1,730 @@
+{
+ "_about": "NXDB-38c plain questions (docs/research/nxdb38c-plain-questions.md). Numbers only: no question or document text. Store: 240,942-doc DBpedia bench store (router v2, sliced sketch), nexus-database 8d45b2e + NXDB-38c working tree, 2026-12-12 ~23:00-23:40Z, cloud box (4 cores). catdb: nexus-engine nxdb34_catdb example (k=12, 4,500 chars) on the NXDB-34 full.catdb.",
+ "question_set_meta": {
+  "corpus_sha256": "ae18b034b37fb54784c585f195f41d85c29509298caa4f8d74b38bb42a082119",
+  "seed": 38,
+  "items": 1000,
+  "skipped": 112,
+  "templates": [
+   "What is {name}?",
+   "Who is {name}?",
+   "Tell me about {name}.",
+   "What do you know about {name}?",
+   "Give me a short summary of {name}.",
+   "Can you describe {name} for me?"
+  ],
+  "outputs": {
+   "queries-plain.jsonl": "7a9393ce47e85cfd487153054197b7976ff31e69a35ee92c46b5e38525bcf702",
+   "queries-name.jsonl": "2aa789b5bf2ca4e1f753d9c1b726eed235918c9b2c1d7ab9146d99f194f21254",
+   "q-plain.jsonl": "397b4f5fdd3b95c061cc9d3389282c3f286949bb6c7a2b5411bbcf4b13ea543f",
+   "q-name.jsonl": "7d3f73e08352e617f1467348f4ac47634aedefce5daaf1fc91191324835c7369"
+  }
+ },
+ "final": {
+  "nxdb-plain": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 976,
+   "hit_rate": 0.976,
+   "hit_ci95": [
+    0.9645370942812993,
+    0.9838198315831997
+   ],
+   "ms_p50": 3.691748,
+   "ms_p95": 44.065028999999996,
+   "partitions_read_mean": 3.829,
+   "kb_read_mean": 481.026275390625,
+   "paths": {
+    "span": 985,
+    "topics": 5,
+    "sketch+topics": 10
+   },
+   "context_chars_mean": 5013.852
+  },
+  "nxdb-name": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 981,
+   "hit_rate": 0.981,
+   "hit_ci95": [
+    0.9705155439877599,
+    0.9878031142912823
+   ],
+   "ms_p50": 9.234413,
+   "ms_p95": 86.94855199999999,
+   "partitions_read_mean": 12.082,
+   "kb_read_mean": 1405.70086328125,
+   "paths": {
+    "sketch": 903,
+    "span": 82,
+    "topics": 15
+   },
+   "context_chars_mean": 5008.426
+  },
+  "base-plain": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 102,
+   "hit_rate": 0.102,
+   "hit_ci95": [
+    0.084739135060214,
+    0.12230696474215846
+   ],
+   "ms_p50": 17.246660000000002,
+   "ms_p95": 22.254501,
+   "partitions_read_mean": 8.222,
+   "kb_read_mean": 896.915775390625,
+   "paths": {
+    "topics": 884,
+    "sketch+topics": 116
+   },
+   "context_chars_mean": 4822.579
+  },
+  "base-name": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 917,
+   "hit_rate": 0.917,
+   "hit_ci95": [
+    0.8982635047050146,
+    0.9325449786678767
+   ],
+   "ms_p50": 7.5674779999999995,
+   "ms_p95": 86.83048000000001,
+   "partitions_read_mean": 11.86,
+   "kb_read_mean": 1337.5280537109375,
+   "paths": {
+    "sketch": 903,
+    "topics": 97
+   },
+   "context_chars_mean": 5005.367
+  },
+  "catdb-plain": {
+   "system": "catdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 412,
+   "hit_rate": 0.412,
+   "hit_ci95": [
+    0.3818873110459585,
+    0.44278619845808354
+   ],
+   "ms_p50": 36.144776,
+   "ms_p95": 82.485981,
+   "context_chars_mean": 4336.458
+  },
+  "catdb-name": {
+   "system": "catdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 584,
+   "hit_rate": 0.584,
+   "hit_ci95": [
+    0.5531860719507685,
+    0.6141710326135549
+   ],
+   "ms_p50": 18.551954,
+   "ms_p95": 63.511312000000004,
+   "context_chars_mean": 4072.227
+  },
+  "nxdb-known": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 2000,
+   "hit": 1982,
+   "hit_rate": 0.991,
+   "hit_ci95": [
+    0.9858179592485349,
+    0.9942995002916332
+   ],
+   "ms_p50": 3.161988,
+   "ms_p95": 14.704312,
+   "partitions_read_mean": 1.702,
+   "kb_read_mean": 208.74141845703124,
+   "paths": {
+    "sketch": 2000
+   },
+   "context_chars_mean": 4805.393
+  },
+  "nxdb-topical": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1773,
+   "hit_rate": 0.8865,
+   "hit_ci95": [
+    0.8718508630057046,
+    0.899667259422554
+   ],
+   "ms_p50": 36.578285,
+   "ms_p95": 62.98206100000001,
+   "partitions_read_mean": 7.9065,
+   "kb_read_mean": 797.6255708007812,
+   "leaf_precision_mean": 0.7259325414867647,
+   "paths": {
+    "topics": 1952,
+    "span": 45,
+    "sketch+topics": 3
+   },
+   "context_chars_mean": 4536.3515
+  },
+  "base-known": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 2000,
+   "hit": 1982,
+   "hit_rate": 0.991,
+   "hit_ci95": [
+    0.9858179592485349,
+    0.9942995002916332
+   ],
+   "ms_p50": 3.228005,
+   "ms_p95": 15.015028,
+   "partitions_read_mean": 1.702,
+   "kb_read_mean": 208.74141845703124,
+   "paths": {
+    "sketch": 2000
+   },
+   "context_chars_mean": 4805.393
+  },
+  "base-topical": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1769,
+   "hit_rate": 0.8845,
+   "hit_ci95": [
+    0.8697490308381459,
+    0.8977767597793582
+   ],
+   "ms_p50": 36.463053,
+   "ms_p95": 62.663751000000005,
+   "partitions_read_mean": 8.0,
+   "kb_read_mean": 804.2194150390625,
+   "leaf_precision_mean": 0.7209906362426356,
+   "paths": {
+    "topics": 1995,
+    "sketch+topics": 5
+   },
+   "context_chars_mean": 4536.4155
+  }
+ },
+ "identical_contexts_vs_before": {
+  "known": "2000/2000",
+  "topical": "1913/2000 (45 take the span path, 42 read span partitions without a match)"
+ },
+ "first_cut_no_share_rule_8_reads": {
+  "plain": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 928,
+   "hit_rate": 0.928,
+   "hit_ci95": [
+    0.9102882162639245,
+    0.9424360784209613
+   ],
+   "ms_p50": 3.6721340000000002,
+   "ms_p95": 25.570038,
+   "partitions_read_mean": 2.895,
+   "kb_read_mean": 362.165025390625,
+   "paths": {
+    "span": 960,
+    "topics": 26,
+    "sketch+topics": 14
+   },
+   "context_chars_mean": 5017.697
+  },
+  "name": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 965,
+   "hit_rate": 0.965,
+   "hit_ci95": [
+    0.951713377505,
+    0.9747277370475045
+   ],
+   "ms_p50": 9.146079,
+   "ms_p95": 88.666049,
+   "partitions_read_mean": 11.731,
+   "kb_read_mean": 1359.5261982421875,
+   "paths": {
+    "sketch": 903,
+    "span": 70,
+    "topics": 27
+   },
+   "context_chars_mean": 5007.324
+  },
+  "known-base": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 2000,
+   "hit": 1982,
+   "hit_rate": 0.991,
+   "hit_ci95": [
+    0.9858179592485349,
+    0.9942995002916332
+   ],
+   "ms_p50": 3.228005,
+   "ms_p95": 15.015028,
+   "partitions_read_mean": 1.702,
+   "kb_read_mean": 208.74141845703124,
+   "paths": {
+    "sketch": 2000
+   },
+   "context_chars_mean": 4805.393
+  },
+  "known-v1": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 2000,
+   "hit": 1982,
+   "hit_rate": 0.991,
+   "hit_ci95": [
+    0.9858179592485349,
+    0.9942995002916332
+   ],
+   "ms_p50": 3.152913,
+   "ms_p95": 14.321999,
+   "partitions_read_mean": 1.702,
+   "kb_read_mean": 208.74141845703124,
+   "paths": {
+    "sketch": 2000
+   },
+   "context_chars_mean": 4805.393
+  },
+  "topical-base": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1769,
+   "hit_rate": 0.8845,
+   "hit_ci95": [
+    0.8697490308381459,
+    0.8977767597793582
+   ],
+   "ms_p50": 36.463053,
+   "ms_p95": 62.663751000000005,
+   "partitions_read_mean": 8.0,
+   "kb_read_mean": 804.2194150390625,
+   "leaf_precision_mean": 0.7209906362426356,
+   "paths": {
+    "topics": 1995,
+    "sketch+topics": 5
+   },
+   "context_chars_mean": 4536.4155
+  },
+  "topical-v1": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1484,
+   "hit_rate": 0.742,
+   "hit_ci95": [
+    0.7223734260923689,
+    0.7606987230088953
+   ],
+   "ms_p50": 25.063339,
+   "ms_p95": 73.47952500000001,
+   "partitions_read_mean": 4.948,
+   "kb_read_mean": 598.6324692382813,
+   "leaf_precision_mean": 0.6926626292704356,
+   "paths": {
+    "span": 1363,
+    "topics": 635,
+    "sketch+topics": 2
+   },
+   "context_chars_mean": 4557.7575
+  },
+  "catdb-topical": {
+   "system": "catdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1467,
+   "hit_rate": 0.7335,
+   "hit_ci95": [
+    0.7136889898874705,
+    0.752415749018088
+   ],
+   "ms_p50": 186.215524,
+   "ms_p95": 241.901189,
+   "leaf_precision_mean": 0.7335,
+   "context_chars_mean": 4358.043
+  }
+ },
+ "grid_skip_topics_vs_share": {
+  "p-0-0.5": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 928,
+   "hit_rate": 0.928,
+   "hit_ci95": [
+    0.9102882162639245,
+    0.9424360784209613
+   ],
+   "ms_p50": 3.7358119999999997,
+   "ms_p95": 25.277449,
+   "partitions_read_mean": 2.894,
+   "kb_read_mean": 361.9052861328125,
+   "paths": {
+    "span": 960,
+    "topics": 26,
+    "sketch+topics": 14
+   },
+   "context_chars_mean": 5017.747
+  },
+  "t-0-0.5": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1759,
+   "hit_rate": 0.8795,
+   "hit_ci95": [
+    0.8645002179579931,
+    0.8930447431326255
+   ],
+   "ms_p50": 37.223068999999995,
+   "ms_p95": 63.73154,
+   "partitions_read_mean": 7.657,
+   "kb_read_mean": 780.593220703125,
+   "leaf_precision_mean": 0.7291010276230478,
+   "paths": {
+    "topics": 1857,
+    "span": 140,
+    "sketch+topics": 3
+   },
+   "context_chars_mean": 4539.3345
+  },
+  "p-0-0.7": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 928,
+   "hit_rate": 0.928,
+   "hit_ci95": [
+    0.9102882162639245,
+    0.9424360784209613
+   ],
+   "ms_p50": 3.328643,
+   "ms_p95": 23.243036,
+   "partitions_read_mean": 2.894,
+   "kb_read_mean": 361.9052861328125,
+   "paths": {
+    "span": 960,
+    "topics": 26,
+    "sketch+topics": 14
+   },
+   "context_chars_mean": 5017.747
+  },
+  "t-0-0.7": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1773,
+   "hit_rate": 0.8865,
+   "hit_ci95": [
+    0.8718508630057046,
+    0.899667259422554
+   ],
+   "ms_p50": 36.830920000000006,
+   "ms_p95": 63.656749,
+   "partitions_read_mean": 7.8925,
+   "kb_read_mean": 796.3226606445312,
+   "leaf_precision_mean": 0.7259325414867647,
+   "paths": {
+    "topics": 1954,
+    "span": 43,
+    "sketch+topics": 3
+   },
+   "context_chars_mean": 4536.144
+  },
+  "p-1-0.5": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 930,
+   "hit_rate": 0.93,
+   "hit_ci95": [
+    0.9124853516968214,
+    0.9442236359538818
+   ],
+   "ms_p50": 17.316533,
+   "ms_p95": 24.889237,
+   "partitions_read_mean": 8.399,
+   "kb_read_mean": 933.7599296875,
+   "paths": {
+    "span": 960,
+    "topics": 26,
+    "sketch+topics": 14
+   },
+   "context_chars_mean": 4838.694
+  },
+  "t-1-0.5": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1774,
+   "hit_rate": 0.887,
+   "hit_ci95": [
+    0.8723765328696426,
+    0.9001396725113046
+   ],
+   "ms_p50": 37.092024,
+   "ms_p95": 63.063621,
+   "partitions_read_mean": 8.0,
+   "kb_read_mean": 810.1156669921875,
+   "leaf_precision_mean": 0.7290369756195114,
+   "paths": {
+    "topics": 1857,
+    "span": 140,
+    "sketch+topics": 3
+   },
+   "context_chars_mean": 4539.003
+  },
+  "p-1-0.7": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 930,
+   "hit_rate": 0.93,
+   "hit_ci95": [
+    0.9124853516968214,
+    0.9442236359538818
+   ],
+   "ms_p50": 17.039575000000003,
+   "ms_p95": 24.072392,
+   "partitions_read_mean": 8.399,
+   "kb_read_mean": 933.7599296875,
+   "paths": {
+    "span": 960,
+    "topics": 26,
+    "sketch+topics": 14
+   },
+   "context_chars_mean": 4838.694
+  },
+  "t-1-0.7": {
+   "system": "nxdb",
+   "set": "topical",
+   "questions": 2000,
+   "hit": 1774,
+   "hit_rate": 0.887,
+   "hit_ci95": [
+    0.8723765328696426,
+    0.9001396725113046
+   ],
+   "ms_p50": 36.481359,
+   "ms_p95": 63.12451299999999,
+   "partitions_read_mean": 8.0,
+   "kb_read_mean": 805.510640625,
+   "leaf_precision_mean": 0.7249966732685822,
+   "paths": {
+    "topics": 1954,
+    "span": 43,
+    "sketch+topics": 3
+   },
+   "context_chars_mean": 4536.1075
+  }
+ },
+ "span_reads_sweep_plain": {
+  "sr8": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 937,
+   "hit_rate": 0.937,
+   "hit_ci95": [
+    0.9202050761487913,
+    0.9504503368822722
+   ],
+   "ms_p50": 3.828404,
+   "ms_p95": 26.860774,
+   "partitions_read_mean": 3.013,
+   "kb_read_mean": 377.304935546875,
+   "paths": {
+    "span": 960,
+    "topics": 26,
+    "sketch+topics": 14
+   },
+   "context_chars_mean": 5015.34
+  },
+  "sr16": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 967,
+   "hit_rate": 0.967,
+   "hit_ci95": [
+    0.9540187354146313,
+    0.9764070721036903
+   ],
+   "ms_p50": 3.468018,
+   "ms_p95": 38.754478,
+   "partitions_read_mean": 3.553,
+   "kb_read_mean": 448.861328125,
+   "paths": {
+    "span": 980,
+    "topics": 11,
+    "sketch+topics": 9
+   },
+   "context_chars_mean": 5013.787
+  },
+  "sr32": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 978,
+   "hit_rate": 0.978,
+   "hit_ci95": [
+    0.966914326548279,
+    0.9854272922820374
+   ],
+   "ms_p50": 3.456484,
+   "ms_p95": 43.250915,
+   "partitions_read_mean": 3.861,
+   "kb_read_mean": 486.03529296875,
+   "paths": {
+    "span": 987,
+    "topics": 4,
+    "sketch+topics": 9
+   },
+   "context_chars_mean": 5014.06
+  },
+  "sr64": {
+   "system": "nxdb",
+   "set": "known",
+   "questions": 1000,
+   "hit": 978,
+   "hit_rate": 0.978,
+   "hit_ci95": [
+    0.966914326548279,
+    0.9854272922820374
+   ],
+   "ms_p50": 3.407325,
+   "ms_p95": 44.818196,
+   "partitions_read_mean": 3.984,
+   "kb_read_mean": 502.4806416015625,
+   "paths": {
+    "span": 987,
+    "topics": 4,
+    "sketch+topics": 9
+   },
+   "context_chars_mean": 5013.588
+  }
+ },
+ "min_weight_sweep_plain_hits": {
+  "0.0001": 978,
+  "0.05": 976,
+  "0.15": 976,
+  "0.3": 973,
+  "0.5": 968,
+  "ln2 (0.693)": 960
+ },
+ "nxdb38_bench_rerun": {
+  "document_recall": {
+   "question": {
+    "nxdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0453,
+      "min": 0.0411,
+      "max": 0.0504
+     },
+     "questions": 40
+    },
+    "catdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0515,
+      "min": 0.0483,
+      "max": 0.088
+     },
+     "questions": 40
+    }
+   },
+   "phrase": {
+    "nxdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0387,
+      "min": 0.0336,
+      "max": 0.0414
+     },
+     "questions": 40
+    },
+    "catdb": {
+     "answer": 40,
+     "cited": 40,
+     "seconds": {
+      "n": 40,
+      "p50": 0.0346,
+      "min": 0.0327,
+      "max": 0.0406
+     },
+     "questions": 40
+    }
+   }
+  },
+  "research_recall": {
+   "question": {
+    "nxdb": {
+     "answer": 0,
+     "cited": 0,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0522,
+      "min": 0.0433,
+      "max": 0.0623
+     },
+     "questions": 60
+    },
+    "catdb": {
+     "answer": 8,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0476,
+      "min": 0.0446,
+      "max": 0.9158
+     },
+     "questions": 60
+    }
+   },
+   "phrase": {
+    "nxdb": {
+     "answer": 21,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0458,
+      "min": 0.0374,
+      "max": 0.0547
+     },
+     "questions": 60
+    },
+    "catdb": {
+     "answer": 8,
+     "cited": 60,
+     "seconds": {
+      "n": 60,
+      "p50": 0.0324,
+      "min": 0.0306,
+      "max": 0.0467
+     },
+     "questions": 60
+    }
+   }
+  }
+ }
+}

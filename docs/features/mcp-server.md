@@ -43,7 +43,7 @@ flowchart LR
 | Tool | Arguments (all others refused) | Returns |
 |---|---|---|
 | `nxdb_store_list` | none | `{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}` |
-| `nxdb_store_query` | `store` (one of the configured names), `query` (<= 4,096 bytes), `k` 1..100 (20), `max_sketch` 1..1,000 (64), `limit` 1..50 (10), `read_topics` (false) | Same report as `nxdb store query`: path (`sketch`, `topics`, `sketch+topics`), read order, partitions and bytes read, route / read / modelled ms, matches with 200-character snippets |
+| `nxdb_store_query` | `store` (one of the configured names), `query` (<= 4,096 bytes), `k` 1..100 (20), `max_sketch` 1..1,000 (64), `limit` 1..50 (10), `read_topics` (false) | Same report as `nxdb store query`: path (`sketch`, `topics`, `sketch+topics`, or `span` with `span_words` since NXDB-38c, when a plain question's rarest run of words is found as written), read order, partitions and bytes read, route / read / modelled ms, matches with 200-character snippets |
 | `nxdb_partition_ls` | `file` (relative to `--partitions`, `.nxdbp`) | Format, root, chunk size, attributes, segment count, first 1,000 segments (name, kind, length) |
 | `nxdb_partition_verify` | `file`, optional `signature_file` (`.sig`) | `{ok, root, segments, bytes, signature}` after reading every chunk; with `signature_file`, the verified signer (public key, label, time) |
 | `nxdb_guards_list` | none | `{guards: [{id, lock, on}]}` (built-in guards, plus `--guards` file) |

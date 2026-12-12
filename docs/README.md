@@ -13,6 +13,7 @@
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
 | [research/nxdb9c-guard-model.md](research/nxdb9c-guard-model.md) | NXDB-9c: native Qwen3Guard-Gen-0.6B on 4,158 public guard prompts, F1 within 1 point of its report, 1.7 s per prompt on CPU, why it does not feed the built-in guards |
+| [research/nxdb38c-plain-questions.md](research/nxdb38c-plain-questions.md) | NXDB-38c: plain questions ("Who is X?") found through their rarest run of words: 97.6 % vs catdb 41.2 % (was 10.2 %), known and topical not lower |
 | [research/nxdb38-research-import.md](research/nxdb38-research-import.md) | NXDB-38: research cache and document import vs catdb: same contract tests pass; catdb still wins one-shot writes and plain questions (fix rows 38b-38d) |
 | [research/nxdb36-fast-open.md](research/nxdb36-fast-open.md) | NXDB-36: router v2 opens the 241k store in 0.056 s (was 0.51 s); one-shot question 46 ms vs catdb 104 ms, same answers |
 | [research/nxdb34-vs-catdb.md](research/nxdb34-vs-catdb.md) | NXDB-34: NXDB vs catdb on the same 240,942 documents and 4,000 questions: build, size, recall, precision, latency, edits, tamper test, capability gaps |
@@ -55,6 +56,7 @@
 | [commands/concurrency-grid.md](commands/concurrency-grid.md) | Runs the NXDB-18 cache benchmark grid (`scripts/bench/concurrency_grid.sh`) |
 | [commands/guard-eval-scripts.md](commands/guard-eval-scripts.md) | NXDB-9c guard-model evaluation scripts (`scripts/guards/`: prepare sets, score, tokenizer parity) |
 | [commands/nxdb34-score.md](commands/nxdb34-score.md) | Scores the NXDB-34 NXDB vs catdb runs (`scripts/bench/nxdb34_score.py`) |
+| [commands/nxdb38c-plain.md](commands/nxdb38c-plain.md) | `scripts/bench/nxdb38c_plain.py`: plain-question set (plus bare-name control) from the DBpedia corpus for NXDB and catdb |
 | [commands/nxdb38-bench.md](commands/nxdb38-bench.md) | `scripts/bench/nxdb38_bench.py`: research cache and document import, NXDB vs catdb through their CLIs |
 | [commands/nxdb36-oneshot.md](commands/nxdb36-oneshot.md) | Times one-shot NXDB and catdb commands (`scripts/bench/nxdb36_oneshot.py`) |
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |

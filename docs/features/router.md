@@ -42,7 +42,8 @@ Code: `crates/nxdb/src/router.rs`.
 | `Index::build_with(corpus, sketch_bits)` | streams the corpus JSONL; builds topic models (flat leaves and the 3-level tree), per-partition word-pair Bloom filters, and partition sizes |
 | `leaf_posterior(q)` | probability of each leaf topic (log space, softmax) |
 | `beam(q, ratio)` | tree search keeping branches within `ratio` of the leader at each level |
-| `sketch_pass(q, among)` | partitions whose filter holds every word pair of `q` |
+| `sketch_pass(q, among)`, `sketch_pass_items(grams, among)` | partitions whose filter holds every word pair of `q` (or every given item) |
+| `spans(q, max_parts, max_spans, min_share)` | NXDB-38c: runs of `q`'s words that a partition may hold as written. Each pair must pass the sketch, and each word must be in the partition's topic counts. Runs are weighed by word rarity across topics; `QUESTION_WORDS` weigh 0, and runs under `MIN_SPAN_WEIGHT` (0.05) are dropped. They come back rarest first, with their share of the question's weight. Used by the composer and `Store::query` when no document holds the whole question ([research](../research/nxdb38c-plain-questions.md)) |
 | `RouterCfg` | `All`, `FlatTopK`, `GateTopK` (DBA-1), `Beam`, `SketchAll`, `BeamSketch`, `Hybrid` |
 | `read_cost(class, bytes)` | one positioning + sequential transfer from `DeviceClass::typical()` |
 | `bench(dir, bits)` / `bench_index` | runs every router on prepared queries; `nxdb route-bench` prints the report |
@@ -138,7 +139,9 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
   the composer's job (NXDB-6), not the store's.
 * Word-level naive Bayes topics only; an embedding router is not tested yet. New wording reaches 76 % recall at top-1
   and 96 % at top-20 on this data.
-* Exact sketches miss paraphrases by design; the topic fallback covers them.
+* Exact sketches miss paraphrases by design; the topic fallback covers them. Since NXDB-38c, a question that holds
+  a stored name or phrase ("Who is Edwin Towler?") is found through its rarest run of words. A run is only found
+  when it is written the same way as the stored text.
 * Topic posteriors are over-confident. A fitted temperature fixes the calibration (NLL 10.2 -> 1.6 on topical
   queries) but does not improve routing: a calibrated top-p rule loses 3-7 recall points to flat top-k at equal
   reads, so the hybrid keeps flat top-20 (`nxdb route-calib`, [results](../research/nxdb27b-router-temperature.md)).

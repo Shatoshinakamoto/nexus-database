@@ -1,5 +1,28 @@
 # Security log
 
+## 2026-12-12 — Bounded run search for plain questions (NXDB-38c)
+- **Type:** hardening (new query work, built with its limits)
+- **CVE / CWE / advisory:** none; CWE-400 (bounded work per question), CWE-20 (setting range), CWE-345 (integrity
+  kept)
+- **Severity:** n/a (new feature)
+- **Affected:** crates/nxdb `router.rs` (`Index::spans`, `sketch_pass_items`), `compose.rs` (`span_reads`,
+  `Reads::mark`), `store.rs` (`Store::query` span step), `bin/nxdb.rs` (`--span-reads`)
+- **What changed:** untrusted question text now drives more router work when nothing holds the whole question.
+  That work is bounded:
+  - Only the first 32 tokens are scanned, so at most 31 single-pair sketch passes.
+  - Run masks are bitsets over the partitions; at most 16 runs are tried.
+  - Partition reads are capped by `span_reads` (default 32, refused above 64) on top of the existing caps.
+  - Nothing is computed when the question's words cannot reach the least weight.
+
+  Documents are still read only through the chunk-verified partition reader. Run text is never logged and is
+  reported only as a word count (`span_words`).
+- **Why it is secure now:** worst-case cost per question is a fixed multiple of the existing sketch path (NIST
+  SC-5, CWE-400). Settings are range-checked at the boundary (CWE-20). No new data source and no new dependency
+  (NIST SI-7 for every byte served).
+- **Verification:** `cargo test -p nxdb --release` (114 unit + 2 process tests, including the span-reads range
+  check), `cargo clippy --release -p nxdb --all-targets -- -D warnings` clean. Bench in
+  docs/research/nxdb38c-plain-questions.md: 2,000 known-item contexts identical, plain p95 44 ms.
+
 ## 2026-12-12 — Research cache and document import with an isolated converter (NXDB-38)
 - **Type:** hardening (new input paths, built with their controls)
 - **CVE / CWE / advisory:** none; CWE-918 (no fetching), CWE-522 / CWE-200 (credentials in links, local paths),

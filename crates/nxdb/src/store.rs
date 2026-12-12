@@ -540,8 +540,12 @@ pub struct Match {
 /// What one query did.
 #[derive(Debug, Clone, Serialize)]
 pub struct QueryReport {
-    /// `sketch` (exact word pairs), `topics`, or `sketch+topics` (sketch partitions read, no exact match, then topics).
+    /// `sketch` (exact word pairs), `topics`, `sketch+topics` (sketch partitions read, no exact match, then topics) or
+    /// `span` (NXDB-38c: no document holds the whole query; documents holding its rarest run of words, as written).
     pub path: String,
+    /// NXDB-38c: words in the run that matched on the `span` path (0 otherwise).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub span_words: usize,
     /// Partitions in read order (shard names), at most 64 listed.
     pub order: Vec<String>,
     pub partitions_selected: usize,
@@ -560,6 +564,10 @@ pub struct QueryReport {
     /// Selected partitions that could not be read or failed their chunk check (shard names, at most 64). Their
     /// content is never used; a non-empty list means the answer may be missing documents (repair or rebuild them).
     pub partitions_unreadable: Vec<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Store {
@@ -825,9 +833,55 @@ impl Store {
             sel.extend(tsel);
             path = "sketch+topics";
         }
+        // NXDB-38c: nothing holds the whole query as written (a plain question such as "Who is Edwin Towler?"):
+        // look for its rarest run of words, within the composer's read budget and share rule.
+        let mut span_words = 0;
+        if acc.matches.is_empty() {
+            let t2 = Instant::now();
+            let spans = self.index.spans(q, max_sketch, 16, crate::compose::MIN_SPAN_SHARE);
+            // Partitions already scanned: the sketch selection, and the topic selection when it was read.
+            let mut done: std::collections::HashSet<usize> = if sketch_path || read_topics {
+                sel.iter().map(|x| x.0).collect()
+            } else {
+                Default::default()
+            };
+            let post = if spans.is_empty() {
+                Vec::new()
+            } else {
+                self.index.leaf_posterior(q)
+            };
+            route_ms += t2.elapsed().as_secs_f64() * 1e3;
+            let mut left = crate::compose::DEFAULT_SPAN_READS;
+            for sp in &spans {
+                let Some(run) = want.get(sp.start..sp.end) else {
+                    continue;
+                };
+                let mut ssel: Vec<(usize, f64)> = sp
+                    .parts
+                    .iter()
+                    .filter(|p| !done.contains(*p))
+                    .map(|&p| (p, post[self.index.partitions[p].leaf]))
+                    .collect();
+                self.order_by_p_per_cost(&mut ssel);
+                ssel.truncate(left);
+                left -= ssel.len();
+                self.read_and_match(&ssel, run, limit, &mut acc);
+                done.extend(ssel.iter().map(|x| x.0));
+                sel.extend(ssel);
+                if !acc.matches.is_empty() {
+                    span_words = run.len();
+                    path = "span";
+                    break;
+                }
+                if left == 0 {
+                    break;
+                }
+            }
+        }
         let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
         QueryReport {
             path: path.to_string(),
+            span_words,
             order: sel
                 .iter()
                 .take(64)

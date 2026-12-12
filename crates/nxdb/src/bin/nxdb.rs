@@ -955,6 +955,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             cfg.k = n("--k", cfg.k)?;
             cfg.max_sketch = n("--max-sketch", cfg.max_sketch)?;
             cfg.sketch_stop = n("--sketch-stop", cfg.sketch_stop)?;
+            cfg.span_reads = n("--span-reads", cfg.span_reads)?;
             cfg.scoring = match flag(args, "--scoring") {
                 None | Some("bm25") => compose::Scoring::Bm25,
                 Some("read-order") => compose::Scoring::ReadOrder,

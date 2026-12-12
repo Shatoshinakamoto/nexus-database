@@ -2,6 +2,26 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-38c: plain questions about stored text)
+
+### Added
+- Run search (`router::Index::spans`, `Span`, `QUESTION_WORDS`, `MIN_SPAN_WEIGHT`, `MAX_SPAN_TOKENS`,
+  `Index::sketch_pass_items`). When no document holds the whole question, the composer and `Store::query` look for
+  the question's rarest run of words as written, within a read budget. This adds the path `span` and the field
+  `span_words`. 1,000 plain DBpedia questions: 10.2 % -> 97.6 % found (catdb 41.2 %). Bare names: 91.7 -> 98.1 %.
+  Known items are unchanged (2,000 / 2,000 identical contexts), and topical hits are not lower (88.5 -> 88.7 %).
+  Handbook plain questions (NXDB-38 bench): 0 / 40 -> 40 / 40.
+- `ComposeCfg::span_reads` (default 32, 0..64, 0 = off; settings saved before keep loading), CLI `--span-reads`,
+  `compose::MIN_SPAN_SHARE` (0.7), `compose::DEFAULT_SPAN_READS`.
+- Tests `router::tests::spans_find_the_rare_run_of_a_plain_question`,
+  `compose::tests::plain_questions_find_the_named_document_by_a_rare_run`, and a span-reads range check; 114 unit +
+  2 process tests.
+- `scripts/bench/nxdb38c_plain.py` + docs/commands/nxdb38c-plain.md; results docs/research/nxdb38c-plain-questions.md
+  with data/nxdb38c/results.json.
+
+### Changed
+- MCP `nxdb_store_query` description: a plain question is searched by its rarest run of words.
+
 ## 2026-12-12 (NXDB-38: research cache and document import)
 
 ### Added
