@@ -19,6 +19,7 @@
 //            ids.nxdbp     segment `index/ids` (table): 12-byte records (id u64 LE, partition number u32 LE), sorted,
 //                          unique; attrs store_format, ids_format, router_root, partitions
 //            edit.lock     advisory lock file (one writer at a time)
+//            edits-log.jsonl  append-only, hash-chained log of every edit and compaction (NXDB-35b audit trail)
 //            parts/pNNNNNN.nxdbp.next, edits.nxdbp.next, router.nxdbp.next, ids.nxdbp.next: files being written
 //
 // Inputs:  document text and topic from the operator or an agent (untrusted), store files (untrusted: every read is
@@ -36,6 +37,9 @@
 //     256 MiB, id index 1 GiB, partition documents 1 GiB (CWE-20, CWE-400); integer counts are checked so a forget
 //     can never drive a count below zero (CWE-191).
 //   - File names come from the allow-listed `pNNNNNN.nxdbp` pattern only, never from file contents (CWE-22).
+//   - Every teach, forget and compaction is appended to `edits-log.jsonl` before its commit, with a UTC time, the
+//     text's SHA-256 (never the text) and a SHA-256 chain over the previous entry, so removals stay accountable and
+//     a changed or deleted entry is detected by `nxdb store log` (NIST AU-2, AU-9, AU-10; CWE-117 n/a: JSON only).
 //   - Forget removes the text from the live partition file at once (the old file is replaced). On SSDs and copy-on-
 //     write file systems old blocks may survive until the device reuses them, as with any file deletion.
 // Dependencies: partition.rs, router.rs, sliced.rs, std (File::try_lock, Rust >= 1.89); serde / serde_json (pinned).
@@ -44,13 +48,15 @@
 use super::{
     is_part_file, list_parts, part_file, read_segment, write_part, DocLine, Store, MAX_DOCS_BYTES, STORE_FORMAT,
 };
-use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
 use crate::router::{self, bigram_bytes, tokens, valid_name, PartitionInfo, TopicCounts};
 use crate::sliced::{self, SlicedUse};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -74,6 +80,14 @@ const MAX_EDITS_BYTES: u64 = 256 << 20;
 const MAX_IDS_BYTES: u64 = 1 << 30;
 /// How long an editor waits for another one to finish.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// Append-only edit log (NXDB-35b).
+pub const LOG_FILE: &str = "edits-log.jsonl";
+/// Longest log line accepted when reading.
+const MAX_LOG_LINE: usize = 4096;
+/// Largest log read by `read_log`.
+const MAX_LOG_BYTES: u64 = 1 << 30;
+/// `prev` of the first entry.
+const LOG_GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 thread_local! {
     /// True while this thread holds the edit lock (so `open` inside compact does not wait for itself).
@@ -171,6 +185,184 @@ pub(crate) fn roll_forward(dir: &Path, name: &str, root: &str) -> Result<(), Str
         "{name} does not match the committed edit and no finished copy exists: the store is damaged (restore it \
          from a backup or rebuild it)"
     ))
+}
+
+/// One entry of the edit log (NXDB-35b). Holds no document text: only its SHA-256 and word count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogEntry {
+    /// 0, 1, 2, ... in file order.
+    pub seq: u64,
+    /// UTC milliseconds since 1970.
+    pub unix_ms: u64,
+    /// `teach`, `forget` or `compact`.
+    pub op: String,
+    /// Edits generation this entry commits (for compact: the generation folded).
+    pub generation: u64,
+    pub id: Option<u64>,
+    pub leaf: Option<String>,
+    pub partition: Option<String>,
+    /// New partition root (teach / forget) or new router root (compact).
+    pub root: String,
+    pub text_sha256: Option<String>,
+    pub words: u64,
+    /// `hash` of the previous entry (64 zeros for the first).
+    pub prev: String,
+    /// SHA-256 of this entry's JSON with `hash` empty.
+    pub hash: String,
+}
+
+fn log_hash(e: &LogEntry) -> String {
+    let mut c = e.clone();
+    c.hash.clear();
+    hex(&Sha256::digest(serde_json::to_vec(&c).expect("plain struct encodes")))
+}
+
+/// Last entry of the log (reads at most the final 8 KiB), None for a missing or empty log.
+fn log_tail(dir: &Path) -> Result<Option<LogEntry>, String> {
+    let mut f = match File::open(dir.join(LOG_FILE)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("cannot read the edit log".into()),
+    };
+    let len = f.metadata().map_err(|_| "cannot read the edit log".to_string())?.len();
+    if len == 0 {
+        return Ok(None);
+    }
+    let start = len.saturating_sub(8192);
+    f.seek(SeekFrom::Start(start))
+        .map_err(|_| "cannot read the edit log".to_string())?;
+    let mut b = Vec::new();
+    f.take(8192)
+        .read_to_end(&mut b)
+        .map_err(|_| "cannot read the edit log".to_string())?;
+    let last = b
+        .split(|c| *c == b'\n')
+        .rev()
+        .find(|l| !l.is_empty())
+        .ok_or("the edit log is not valid")?;
+    // SECURITY: a damaged tail stops edits instead of starting a new chain silently (NIST AU-9).
+    let e: LogEntry = serde_json::from_slice(last)
+        .map_err(|_| "the edit log's last line is not valid (damaged?): check it with `nxdb store log`".to_string())?;
+    if log_hash(&e) != e.hash {
+        return Err("the edit log's last entry does not match its hash: check it with `nxdb store log`".into());
+    }
+    Ok(Some(e))
+}
+
+/// Appends one entry (chained to the current last one) and syncs it. Called under the edit lock, before the commit.
+#[allow(clippy::too_many_arguments)]
+fn log_append(
+    dir: &Path,
+    op: &str,
+    generation: u64,
+    id: Option<u64>,
+    leaf: Option<&str>,
+    partition: Option<&str>,
+    root: &str,
+    text: Option<&str>,
+    words: u64,
+) -> Result<(), String> {
+    let tail = log_tail(dir)?;
+    let mut e = LogEntry {
+        seq: tail.as_ref().map_or(0, |t| t.seq + 1),
+        unix_ms: crate::sign::now_ms(),
+        op: op.into(),
+        generation,
+        id,
+        leaf: leaf.map(str::to_string),
+        partition: partition.map(str::to_string),
+        root: root.into(),
+        text_sha256: text.map(|t| hex(&Sha256::digest(t.as_bytes()))),
+        words,
+        prev: tail.map_or_else(|| LOG_GENESIS.to_string(), |t| t.hash),
+        hash: String::new(),
+    };
+    e.hash = log_hash(&e);
+    let mut line = serde_json::to_vec(&e).map_err(|_| "cannot encode a log entry".to_string())?;
+    line.push(b'\n');
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(LOG_FILE))
+        .map_err(|_| "cannot open the edit log for appending".to_string())?;
+    f.write_all(&line)
+        .and_then(|_| f.sync_data())
+        .map_err(|_| "cannot write the edit log".to_string())
+}
+
+/// What `read_log` found.
+#[derive(Debug, Clone, Serialize)]
+pub struct LogReport {
+    pub entries: u64,
+    /// Every entry parses, `seq` counts up from 0, each `prev` is the previous `hash` and each `hash` matches.
+    pub chain_ok: bool,
+    /// First entry (line number from 1) that breaks the chain.
+    pub first_bad_line: Option<u64>,
+    /// Entries whose edit did not commit (a crash between log and commit): a later entry repeats its generation.
+    pub uncommitted: u64,
+    pub teach: u64,
+    pub forget: u64,
+    pub compact: u64,
+    /// The last `last` entries.
+    pub tail: Vec<LogEntry>,
+}
+
+/// NXDB-35b: reads and verifies the edit log (capped at 1 GiB, 4 KiB per line); returns the last `last` entries.
+pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
+    use std::io::BufRead;
+    let mut rep = LogReport {
+        entries: 0,
+        chain_ok: true,
+        first_bad_line: None,
+        uncommitted: 0,
+        teach: 0,
+        forget: 0,
+        compact: 0,
+        tail: Vec::new(),
+    };
+    let f = match File::open(dir.join(LOG_FILE)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(rep),
+        Err(_) => return Err("cannot read the edit log".into()),
+    };
+    if f.metadata().map_err(|_| "cannot read the edit log".to_string())?.len() > MAX_LOG_BYTES {
+        return Err("the edit log is over 1 GiB".into());
+    }
+    let mut prev = LOG_GENESIS.to_string();
+    let mut last_gen: Option<(u64, String)> = None;
+    let mut tail = std::collections::VecDeque::new();
+    for (i, line) in std::io::BufReader::new(f).lines().enumerate() {
+        let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
+        let ok_entry = (line.len() <= MAX_LOG_LINE)
+            .then(|| serde_json::from_str::<LogEntry>(&line).ok())
+            .flatten()
+            .filter(|e| e.seq == i as u64 && e.prev == prev && log_hash(e) == e.hash);
+        let Some(e) = ok_entry else {
+            rep.chain_ok = false;
+            rep.first_bad_line = Some(i as u64 + 1);
+            break;
+        };
+        if let Some((g, op)) = &last_gen {
+            if *g == e.generation && op != "compact" && e.op != "compact" {
+                rep.uncommitted += 1;
+            }
+        }
+        match e.op.as_str() {
+            "teach" => rep.teach += 1,
+            "forget" => rep.forget += 1,
+            _ => rep.compact += 1,
+        }
+        prev = e.hash.clone();
+        last_gen = Some((e.generation, e.op.clone()));
+        rep.entries += 1;
+        tail.push_back(e);
+        if tail.len() > last {
+            tail.pop_front();
+        }
+    }
+    rep.tail = tail.into();
+    Ok(rep)
 }
 
 /// One edited partition.
@@ -688,6 +880,18 @@ impl Store {
         e.add_doc(leaf, &toks, 1);
         e.ids_added.insert(id, name.clone());
         e.next_id = e.next_id.max(id + 1);
+        // SECURITY: audit entry first (synced), then the commit (NIST AU-2, AU-10).
+        log_append(
+            &self.dir,
+            "teach",
+            e.generation,
+            Some(id),
+            Some(leaf),
+            Some(&name),
+            &root,
+            Some(text),
+            toks.len() as u64,
+        )?;
         e.save(&self.dir)?; // commit point
         let path = self.dir.join("parts").join(&name);
         publish_next(&path)?;
@@ -766,6 +970,18 @@ impl Store {
         if e.ids_added.remove(&id).is_none() {
             e.ids_removed.insert(id);
         }
+        // SECURITY: who removed what stays accountable: the text's hash (not the text) is logged (NIST AU-2).
+        log_append(
+            &self.dir,
+            "forget",
+            e.generation,
+            Some(id),
+            Some(&leaf),
+            Some(&name),
+            &root,
+            Some(&text),
+            toks.len() as u64,
+        )?;
         e.save(&self.dir)?; // commit point
         publish_next(&self.dir.join("parts").join(&name))?;
         let ready = self.index.sketches_ready();
@@ -860,6 +1076,7 @@ pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
     )
     .map_err(|e| e.to_string())?;
     let new_root = w.finish().map_err(|e| e.to_string())?.root;
+    log_append(dir, "compact", e.generation, None, None, None, &new_root, None, 0)?;
     publish_next(&rpath)?; // commit
     write_ids(dir, &mut ids, &new_root, st.files.len())?;
     std::fs::remove_file(dir.join(EDITS_FILE)).map_err(|_| "cannot remove the folded edits file".to_string())?;
@@ -1111,6 +1328,41 @@ mod tests {
 
     fn found(st: &Store, q: &str) -> Vec<u64> {
         st.query(q, 64, 3, 64, true).matches.iter().map(|m| m.id).collect()
+    }
+
+    #[test]
+    fn edit_log_chains_and_detects_changes() {
+        let dir = store("log");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let t = st.teach("A/X/x1", "plum tree fruit", None).unwrap();
+        st.forget(t.id).unwrap();
+        st.forget(104).unwrap();
+        drop(st);
+        compact(&dir, false).unwrap();
+        let r = read_log(&dir, 10).unwrap();
+        assert!(r.chain_ok, "{r:?}");
+        assert_eq!(
+            (r.entries, r.teach, r.forget, r.compact, r.uncommitted),
+            (4, 1, 2, 1, 0)
+        );
+        assert_eq!(r.tail[0].prev, LOG_GENESIS);
+        assert_eq!(r.tail[1].text_sha256, Some(hex(&Sha256::digest(b"plum tree fruit"))));
+        // No document text in the log, only hashes.
+        let raw = std::fs::read_to_string(dir.join(LOG_FILE)).unwrap();
+        assert!(!raw.contains("plum") && !raw.contains("river"));
+        // A changed middle entry breaks the chain; the store still edits (the tail is intact) and says so on read.
+        let changed = raw.replacen("\"op\":\"forget\"", "\"op\":\"teach\"", 1);
+        std::fs::write(dir.join(LOG_FILE), &changed).unwrap();
+        let r = read_log(&dir, 10).unwrap();
+        assert_eq!((r.chain_ok, r.first_bad_line), (false, Some(2)));
+        // A damaged last entry stops edits instead of starting a new chain.
+        let mut lines: Vec<&str> = raw.lines().collect();
+        let bad = lines[3].replace("\"words\":0", "\"words\":1");
+        lines[3] = &bad;
+        std::fs::write(dir.join(LOG_FILE), lines.join("\n") + "\n").unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let e = st.teach("A/X/x1", "another plum", None).unwrap_err();
+        assert!(e.contains("edit log"), "{e}");
     }
 
     const PROBES: [&str; 4] = ["apple orchard", "river delta water", "purple plum fruit", "sand heat"];

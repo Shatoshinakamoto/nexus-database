@@ -1,4 +1,4 @@
-# Store edit files: `edits.nxdbp`, `ids.nxdbp`, `edit.lock` (NXDB-35)
+# Store edit files: `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock` (NXDB-35)
 
 **What:** the files that let a routed store ([layout](nxdb-store-layout.md)) teach and forget single documents.
 **Written by:** `nxdb store build` (`ids.nxdbp`), `nxdb store teach / forget` (`edits.nxdbp`, one partition,
@@ -61,6 +61,34 @@ increasing by id (unique). Partition number = position in the sorted `parts/` li
 cap 1 GiB (about 89 million documents). Edits since the router was written live in `edits.nxdbp`
 (`ids_added`, `ids_removed`), not here.
 
+## `edits-log.jsonl` (NXDB-35b audit log)
+
+Append-only JSON lines, one per teach, forget and compaction, written and synced before the edit commits. Never
+rewritten or folded by compaction. Keys (unknown keys refused when read):
+
+| Key | Type | Meaning |
+|---|---|---|
+| `seq` | u64 | 0, 1, 2, ... in file order |
+| `unix_ms` | u64 | UTC milliseconds |
+| `op` | string | `teach`, `forget`, `compact` |
+| `generation` | u64 | edits generation the entry commits (compact: the generation folded) |
+| `id` | u64 or null | document id (null for compact) |
+| `leaf`, `partition` | string or null | topic and partition file (null for compact) |
+| `root` | 64 hex | new partition root, or new router root for compact |
+| `text_sha256` | 64 hex or null | SHA-256 of the document text (taught or forgotten); the text itself is never logged |
+| `words` | u64 | the document's word count |
+| `prev` | 64 hex | `hash` of the previous entry (64 zeros for the first) |
+| `hash` | 64 hex | SHA-256 of this entry's JSON with `hash` set to `""` |
+
+`nxdb store log <dir>` checks every line (4 KiB cap, file 1 GiB cap): consecutive `seq`, `prev` = previous
+`hash`, `hash` recomputed. Editors check the last entry before appending and stop when it does not verify.
+
+Example (placeholder hashes):
+
+```json
+{"seq":0,"unix_ms":1797105600000,"op":"teach","generation":1,"id":900000001,"leaf":"Place/Stream/River","partition":"p000412.nxdbp","root":"<64 hex>","text_sha256":"<64 hex>","words":7,"prev":"0000000000000000000000000000000000000000000000000000000000000000","hash":"<64 hex>"}
+```
+
 ## `edit.lock`
 
 An empty file used only for an OS advisory lock (`flock` on Unix, `LockFileEx` on Windows) while one process edits
@@ -85,5 +113,7 @@ these files by hand: any byte change breaks the chunk hash.
   the store refuses to open (by design). Restore the whole folder instead.
 * Restoring an old `router.nxdbp` without its `ids.nxdbp` and `edits.nxdbp` leaves them bound to another root:
   run `nxdb store index-ids` (no edits in force) or restore all three together.
+* Deleting or truncating `edits-log.jsonl` loses the audit trail (a truncated tail stops edits; a deleted log
+  starts a new chain): keep copies or forward entries to a central log where removals must stay accountable.
 * Removing `edits.nxdbp` while edits are in force silently drops them from routing while the edited partitions
   stay: never delete it by hand; run `nxdb store compact`.

@@ -82,6 +82,7 @@ const USAGE: &str = "usage:
   nxdb store forget <store-dir> <id> [--wear-ledger FILE]
   nxdb store compact <store-dir> [--no-slice] [--wear-ledger FILE]
   nxdb store index-ids <store-dir>
+  nxdb store log <store-dir> [--last N]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
   --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
@@ -1220,6 +1221,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .ok_or_else(|| usage("store index-ids needs a store folder"))?;
                     print(&store::index_ids(Path::new(d)).map_err(rt)?).map_err(rt)
                 }
+                Some("log") => {
+                    // NXDB-35b: read-only: verify the edit log's hash chain and show the last entries.
+                    let d = args.get(2).ok_or_else(|| usage("store log needs a store folder"))?;
+                    let last = bounded("--last", 20, 0, 100_000)? as usize;
+                    let r = store::read_log(Path::new(d), last).map_err(rt)?;
+                    print(&r).map_err(rt)?;
+                    match r.first_bad_line {
+                        Some(l) => Err(rt(format!("the edit log's hash chain breaks at line {l}"))),
+                        None => Ok(()),
+                    }
+                }
                 Some("edit-bench") => {
                     // NXDB-34 / 35 benchmark; EDITS the store (use a copy).
                     let d = args
@@ -1234,7 +1246,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 _ => Err(usage(
                     "store needs build, query, batch, concurrency, slice, slice-check, teach, forget, compact, \
-                     index-ids or edit-bench",
+                     index-ids, log or edit-bench",
                 )),
             }
         }

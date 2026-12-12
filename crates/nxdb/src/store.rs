@@ -44,7 +44,9 @@ mod edit;
 pub(crate) use edit::edits_in_force;
 /// Largest document `teach` takes (NXDB-35).
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
-pub use edit::{compact, edit_bench, index_ids, CompactReport, EditBench, EditReport, IdsReport};
+pub use edit::{
+    compact, edit_bench, index_ids, read_log, CompactReport, EditBench, EditReport, IdsReport, LogEntry, LogReport,
+};
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};

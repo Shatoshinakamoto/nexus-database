@@ -16,6 +16,9 @@ naive Bayes topic model plus word-pair sketches.
   bit-identical, and the partition it touched is rewritten to the same bytes and Merkle root.
 * **compact** folds the edits into `router.nxdbp` and the id index, so a store with many edits opens as fast as a
   freshly built one.
+* **Audited:** every teach, forget and compaction is appended to a hash-chained log (`edits-log.jsonl`) with a UTC
+  time, the document id, topic, partition, new root and the text's SHA-256 (never the text); `nxdb store log`
+  verifies the chain (NXDB-35b).
 
 Measured against catdb: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).
 
@@ -26,7 +29,8 @@ flowchart TB
   T[teach leaf, text, id] --> L[edit lock + store unchanged since open?]
   F[forget id] --> L
   L --> P[read the partition, chunk-verified]
-  P --> N[write parts/pNNNNNN.nxdbp.next: new lines + new sketch, synced]
+  P --> G[append + sync a hash-chained entry to edits-log.jsonl]
+  G --> N[write parts/pNNNNNN.nxdbp.next: new lines + new sketch, synced]
   N --> E[edits.nxdbp.next: net topic-count deltas, partition roots, ids; synced]
   E -->|rename = commit| C[edits.nxdbp]
   C --> R[rename .next over the partition, sync folder]
@@ -72,6 +76,7 @@ Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `com
 | Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic three allow-listed levels, edits file <= 256 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
 | Forgotten text kept somewhere | the partition is replaced at once; the edits file holds only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
+| Edits without accountability (who removed what, when) | each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; `store log` finds the first changed or removed entry | `store_edit.rs` `log_append`, `read_log` | NIST AU-2, AU-3, AU-9, AU-10 |
 | Disk wear from many small edits | `teach`, `forget`, `compact` take `--wear-ledger` like other writers (teach / forget plan 2 MiB plus twice the edits file; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written) | `bin/nxdb.rs` | NXDB-25 |
 
 Forget removes the text from the live file. As with any file deletion, SSDs and copy-on-write file systems may
@@ -92,6 +97,9 @@ nxdb store query ~/stores/dbpedia "Tomichi Creek joins the Gunnison River"
 
 # forget by id
 nxdb store forget ~/stores/dbpedia 900000001
+
+# audit: verify the edit log's hash chain and show the last 5 entries
+nxdb store log ~/stores/dbpedia --last 5
 
 # fold edits into the router (do it after many edits; rebuilds the sliced sketch if the store has one)
 nxdb store compact ~/stores/dbpedia
@@ -121,6 +129,10 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   sketches (correct, a little more RAM); `compact` restores one sliced file.
 * Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself);
   crash recovery is tested on Linux. A Windows crash test is a PC check.
+* The log may hold an entry for an edit that crashed before its commit; `store log` counts these as
+  `uncommitted` (a later entry repeats the generation). The log has no size cap while writing; reading it is
+  capped at 1 GiB. A log can be deleted by anyone who can delete store files (detect that by keeping signed
+  copies or shipping entries elsewhere: NIST AU-9 (2)).
 * A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
   topic, as before.
 
@@ -134,6 +146,7 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 | `the store changed since it was opened ...` | another writer or a compaction changed the store | open it again (the CLI does this per command) |
 | `edits are in force: run nxdb store compact` | `slice` or `index-ids` on a store with edits | `nxdb store compact <dir>` |
 | `partition ... does not have the root the edits require` | a partition changed outside NXDB or was damaged | restore it from a copy or rebuild the store |
+| `the edit log's last entry does not match its hash` | `edits-log.jsonl` was changed or damaged | inspect with `nxdb store log`; restore the log from a copy (edits stay stopped until the tail is valid) |
 | `too many edits since the last compaction` | edits file would pass 256 MiB | `nxdb store compact <dir>` |
 | `topic must be three levels like Place/Stream/River` | topic name format | use three `/`-separated parts of letters, digits, `_` |
 
@@ -141,7 +154,8 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 
 * Unit tests (`store::edit::tests`): `teach_then_forget_is_exact_and_survives_reopen`,
   `forget_base_new_topic_sliced_overrides_and_compact`, `crash_after_commit_rolls_forward_and_damage_is_refused`,
-  `refusals_and_two_writers`, `stores_without_id_index_get_one`; `cargo test -p nxdb` 92 + 2 pass, clippy
+  `refusals_and_two_writers`, `stores_without_id_index_get_one`, `edit_log_chains_and_detects_changes`;
+  `cargo test -p nxdb` 93 + 2 pass, clippy
   `-D warnings` clean (2026-12-12).
 * Bench on the 240,942-document store and the catdb comparison:
   [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md).

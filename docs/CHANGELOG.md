@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (NXDB-35b: edit audit log)
+
+### Added
+- `edits-log.jsonl`: every teach, forget and compaction is appended (synced, before the commit) with UTC time,
+  id, topic, partition, new root, text SHA-256 and a SHA-256 chain; `read_log` / `nxdb store log` verify it; an
+  editor stops when the last entry does not verify. Test `edit_log_chains_and_detects_changes`.
+- `nxdb-ids-v1` load now checks that every record names a partition the index was written for.
+
 ## 2026-12-12 (NXDB-35: teach and forget one document; NXDB-34 head-to-head with catdb)
 
 ### Added

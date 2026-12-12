@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Store edit audit log (NXDB-35b)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-778 (insufficient logging) closed for store edits, CWE-117 n/a (JSON
+  encoding, allow-listed fields only), CWE-129 (id index partition bound)
+- **Severity:** n/a (new control)
+- **Affected:** crates/nxdb `store_edit.rs` (`log_append`, `read_log`, `IdIndex::load`), `bin/nxdb.rs`
+  (`store log`)
+- **What changed:** teach, forget and compact append a synced, hash-chained entry (UTC time, op, id, topic,
+  partition, root, text SHA-256, word count) before they commit; the text itself is never logged. An editor
+  refuses to append after a last entry that does not verify, so a damaged log is not silently restarted.
+  `nxdb store log` recomputes the whole chain and reports the first bad line. The id index loader refuses records
+  that name partitions past the count it was written for.
+- **Accepted risk:** anyone who can delete store files can delete the log (a new chain then starts); keep copies
+  or forward entries elsewhere where that matters (NIST AU-9 (2)). The SHA-256 of a short, guessable text can
+  confirm a guess of that text.
+- **Why it is secure now:** edits are attributable in time and content (NIST AU-2, AU-3), tampering with past
+  entries is detectable (AU-9, AU-10).
+- **Verification:** `cargo test -p nxdb` 93 + 2 pass (chain of 4 entries, no text in the log, changed middle entry
+  found at line 2, damaged tail stops the next edit); clippy `-D warnings` clean.
+
 ## 2026-12-12 — Store edits: concurrent writers, crash consistency, forget (NXDB-35)
 - **Type:** hardening (new write path)
 - **CVE / CWE / advisory:** none; CWE-362 / CWE-367 / CWE-667 (one writer, stale-handle refusal, OS lock released

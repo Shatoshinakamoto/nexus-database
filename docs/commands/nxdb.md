@@ -137,6 +137,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--no-slice` | switch | off | | Do not rebuild the sliced sketch (delete it, or run `store slice` later) |
 | | `--wear-ledger FILE`, `--enforce-wear` | | | | Planned 1.5 x (router + id index + sliced file), settled to their new sizes |
 | `store index-ids <dir>` | folder | path | required | no edits in force | NXDB-35: writes `ids.nxdbp` for a store built before NXDB-35 (reads every partition, verified); prints `{documents, partitions, bytes, seconds}` |
+| `store log <dir>` | folder | path | required | | NXDB-35b, read-only: verifies the edit log's hash chain; prints `{entries, chain_ok, first_bad_line, uncommitted, teach, forget, compact, tail[...]}`; exit 1 when the chain breaks ([format](../files/nxdb-store-edits.md)) |
+| | `--last N` | int | 20 | 0..100,000 | Entries shown in `tail` |
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
@@ -233,6 +235,7 @@ nxdb store slice-check ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
 nxdb store index-ids ~/stores/dbpedia   # once, for stores built before NXDB-35
 echo "Tomichi Creek joins the Gunnison River." | nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file - --id 900000001
 nxdb store forget ~/stores/dbpedia 900000001
+nxdb store log ~/stores/dbpedia --last 5
 nxdb store compact ~/stores/dbpedia
 cp -r ~/stores/dbpedia /tmp/copy && nxdb store edit-bench /tmp/copy ~/rb-data/s200/corpus.jsonl --n 200
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sketch-ram-mb 0
