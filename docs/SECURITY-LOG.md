@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-12 — Windows disk detection and help-flag fix (NXDB-PC-8 findings)
+- **Type:** patch + hardening
+- **CVE / CWE / advisory:** none; CWE-88/CWE-20 (an argument taken as a path), CWE-125/CWE-130 (IOCTL answers
+  length-checked), CWE-404 (handles closed)
+- **Severity:** low (a help request wrote and deleted a 16 MiB scratch file and charged the wear ledger; wear
+  budgets on Windows could be doubled for one SSD)
+- **Affected:** crates/nxdb `bin/nxdb.rs` (`run`, `probe-write`), `storage.rs` (`detect_class`,
+  `device_capacity_bytes`, new pure helpers), new `windisk.rs`, `wear.rs` (doc), `Cargo.toml` (windows-sys features)
+- **What changed:** `--help`/`-h` anywhere prints the usage and returns before any command runs; `probe-write`
+  refuses a scratch name starting with `-`. On Windows, storage detection opens the volume and
+  `\\.\PhysicalDrive<N>` with desired access 0 (query only: no administrator, no read or write of the disk) and
+  uses three FILE_ANY_ACCESS IOCTLs; every answer is read only within the byte count Windows returned, with at most
+  32 extents and disk numbers < 1024; the file system name is allow-listed. Wear keys become `pd<N>`.
+- **Why it is secure now:** no command acts on a mistyped flag (fail safe, NIST SI-10); disk queries follow least
+  privilege (NIST AC-6) and bounded parsing; one wear budget per physical drive keeps the NXDB-25 resource limit
+  honest (NIST SC-5).
+- **Verification:** `cargo test -p nxdb` and `cargo clippy -p nxdb --all-targets -- -D warnings` on Linux;
+  `windisk.rs` type-checked for x86_64-pc-windows-msvc in a scratch crate (ring cannot be cross-built here); real
+  Windows run = NXDB-PC-8 rerun.
+
 ## 2026-12-12 — Weapons guard switchable on the owner's choice (NXDB-9)
 - **Type:** accepted risk (owner decision) + hardening
 - **CVE / CWE / advisory:** none; CWE-636 (fail open, avoided while on), CWE-778 (insufficient logging, avoided)

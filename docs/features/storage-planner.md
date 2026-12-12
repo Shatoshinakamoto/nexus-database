@@ -69,7 +69,14 @@ std, serde =1.0.230, serde_json =1.0.157 (see SECURITY-LOG for the check).
 
 ## 6. Limitations and known risks
 
-* Linux only for detection; Windows returns `unknown` until NXDB-PC-1 adds IOCTL-based detection.
+* Detection on Linux (/sys) and, since 2026-12-12, Windows (`src/windisk.rs`): the path's volume, its physical
+  disk number(s) (`IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`), the disk's bus type and seek penalty
+  (`IOCTL_STORAGE_QUERY_PROPERTY`; NVMe bus = `nvme`, seek penalty = `hdd`, none = `ssd`, SD/MMC/virtual =
+  `unknown`), its size (`IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`) and the volume's file system; UNC shares are `network`.
+  Devices are opened with no access rights (query only), so no administrator is needed and nothing is read from or
+  written to the disk. The device name is `pd<N>` (`pd0_1` for a volume spanning disks). The Windows code is
+  compiled and type-checked in the cloud only; its first real run is PC check NXDB-PC-1 (rerun of NXDB-PC-8).
+  Other platforms return `unknown`.
 * A probe on a file smaller than RAM without O_DIRECT measures the page cache. Use a file larger than RAM or a
   filesystem with O_DIRECT.
 * Virtio disks hide the medium; the cloud box measured 38 us random reads, faster than the `network` default.

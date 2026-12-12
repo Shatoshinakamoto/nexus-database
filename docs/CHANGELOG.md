@@ -2,6 +2,30 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-12 (PC findings NXDB-PC-7/8: Windows disk detection, help flag)
+
+### Added
+- `windisk.rs` (Windows only): the volume under a path, its physical disk number(s), bus type, seek penalty, disk
+  size and file system, through query-only IOCTLs; `storage::detect_class` uses it on Windows (was always `unknown`).
+- `storage::class_from_windows_bus`, `storage::windows_disk_key` (`pd<N>`, `pd<A>_<B>`), `storage::parse_disk_key`;
+  `device_capacity_bytes` answers on Windows for `pd<N>`. Test `windows_bus_classes_and_disk_keys`.
+- windows-sys features `Win32_Storage_FileSystem`, `Win32_System_IO`, `Win32_System_Ioctl` (same =0.61.2 pin).
+
+### Fixed
+- Wear budget on Windows keyed on the drive letter, so two volumes on one SSD (A: and C:) had two budgets; it now
+  keys on the physical disk (`pd<N>`); the letter (`vol-X`) is only a fallback when Windows does not answer.
+- Default wear rating on Windows guessed "SATA SSD, 300 TBW" for a 4 TB NVMe; class and size are now detected
+  (NVMe 4 TB: 2,400 TBW over 5 years). A rating set with `wear set` still wins.
+- `nxdb probe-write --help` took `--help` as the scratch file and ran a real 16 MiB probe. `--help` / `-h`
+  anywhere (or `nxdb help`) now prints the usage and does nothing else; a probe-write name starting with `-` is
+  refused. Test added to `tests/wear_cli.rs`.
+
+### Recorded
+- NXDB-32 done in nexus-engine (prompt-prefix KV kept on disk across restarts, `NEXUS_PREFIX_DISK_DIR`); plan row
+  updated with the measured restart gain.
+- NXDB-PC-7 passed at ca7e908 (81 tests; key and folder owner-only). NXDB-PC-8 runs on A:, D: (HDD) and E: (NVMe):
+  results in the plan row; a rerun checks the fixes above.
+
 ## 2026-12-12 (owner's choice: weapons guard switchable, NXDB-9)
 
 ### Changed

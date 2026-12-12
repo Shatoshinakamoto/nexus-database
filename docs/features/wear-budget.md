@@ -55,7 +55,15 @@ After the job, the charge is replaced by the bytes really written. A job that fa
 a half-written temp file wore the drive too. That errs towards counting more wear, never less.
 
 **Drive keys.** The kernel device name (`nvme0n1`, `sda`, `vda`). Otherwise `fs-<type>` for RAM and network
-filesystems. On Windows, where detection names no device yet (NXDB-PC-1), the drive letter is used (`vol-A`).
+filesystems. On Windows the physical disk number (`pd1`; `pd0_1` for a volume that spans two disks), so every volume
+on one SSD shares one budget: the NXDB-PC-8 run found A: and C: on one SSD getting two budgets when keys were drive
+letters (fixed 2026-12-12). Only when Windows does not answer is the drive letter used (`vol-A`). Ledger entries
+written under a `vol-X` key before the update stay in the file until they age out (31 days); they are not merged
+into the `pd<N>` entry, so the first day after the update can under-count that day's earlier writes.
+
+**Default rating on Windows.** Detection now gives the class (NVMe / SATA SSD / HDD) and the disk size, so a 4 TB
+NVMe defaults to 2,400 TBW over 5 years instead of the "SATA SSD, 300 TBW" guess the NXDB-PC-8 run saw (unknown
+class and unknown size counted as 1 TB). The datasheet rating set with `wear set` still wins.
 
 **The ledger file** is described in [files/nxdb-wear-ledger.md](../files/nxdb-wear-ledger.md). Days older than 31
 are pruned on every save.
@@ -118,8 +126,8 @@ No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-
 - A 16 MiB probe fits inside a drive's fast write cache (SLC cache on NVMe), so it reports burst speed, not
   sustained speed. Use `--max-mib 64` for a slightly longer look; sustained speed needs a long write and costs wear.
 - On a virtual disk (cloud `vda`) the probe measures the host's storage stack, not a physical drive.
-- Windows: no device names or capacity yet (drive letters are used as keys); `wear status` shows no OS write
-  counters there. PC check NXDB-PC-8 covers this.
+- Windows: physical-disk keys, class and size come from query-only IOCTLs (2026-12-12; first real run is the
+  NXDB-PC-8 rerun); `wear status` shows no OS write counters there yet.
 - Two machines must not share one ledger file over a network share; the lock is local.
 
 ## 7. Troubleshooting
@@ -131,7 +139,8 @@ No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-
 | `wear ledger: bad_ledger_entry` / `bad_ledger_json` | The ledger was edited or damaged; fix it by hand or move it aside (a missing ledger starts empty) |
 | `write probe failed: File exists` | The scratch path exists (or is a symlink); pick a new name |
 | `--max-mib must be in 1..=64` | The probe caps are fixed; larger probes need code review because they wear the drive |
-| Drive key `unknown` | Detection could not name the device; on Linux check `/sys/dev/block`; on Windows the key should be `vol-X` |
+| Drive key `unknown` | Detection could not name the device; on Linux check `/sys/dev/block`; on Windows the key should be `pd<N>` (or `vol-X` when Windows did not answer the disk queries) |
+| `nxdb probe-write --help` printed the usage | Expected since 2026-12-12: `--help`/`-h` anywhere prints the usage and does nothing else; a scratch name starting with `-` is refused (use `./-name`) |
 
 ## 8. Test evidence
 

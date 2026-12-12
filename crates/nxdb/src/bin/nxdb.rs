@@ -363,6 +363,12 @@ fn escalate_cmd(args: &[String]) -> Result<(), (u8, String)> {
 fn run(args: &[String]) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
     let rt = |m: String| (1u8, m);
+    // NXDB-PC-8 finding: `probe-write --help` took `--help` as the scratch file and ran a real 16 MiB probe. A help
+    // request anywhere prints the usage and does nothing else; no command takes `--help` or `-h` as a value.
+    if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a == "help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
     match args.first().map(|s| s.as_str()) {
         Some("detect") => {
             let p = args.get(1).ok_or_else(|| usage("detect needs a path"))?;
@@ -392,6 +398,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let p = args
                 .get(1)
                 .ok_or_else(|| usage("probe-write needs a new scratch file path"))?;
+            // SECURITY: a name starting with '-' is almost always a mistyped flag; the probe writes and wears the
+            // drive, so refuse instead of guessing (CWE-20, CWE-88). Use ./-name for such a file.
+            if p.starts_with('-') {
+                return Err(usage(
+                    "probe-write: the scratch file name must not start with '-' (use ./NAME)",
+                ));
+            }
             // Bounded operator flags (CWE-20, CWE-400): the probe wears the drive, so the caps are small.
             let bounded = |name: &str, default: u64, lo: u64, hi: u64| -> Result<u64, (u8, String)> {
                 match num::<u64>(args, name).map_err(|e| usage(&e))? {

@@ -22,8 +22,9 @@
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
-//           except the page-aligned probe buffer in storage.rs and the Win32
-//           ACL calls in winacl.rs (Windows only; both documented).
+//           except the page-aligned probe buffer in storage.rs, the Win32
+//           ACL calls in winacl.rs and the query-only disk IOCTLs in
+//           windisk.rs (both Windows only; all documented).
 // Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 
@@ -45,4 +46,7 @@ pub mod store;
 pub mod wear;
 #[cfg(windows)]
 mod winacl;
+/// Windows physical-disk detection for storage::detect_class (NXDB-PC-8 findings).
+#[cfg(windows)]
+pub mod windisk;
 pub mod write_probe;

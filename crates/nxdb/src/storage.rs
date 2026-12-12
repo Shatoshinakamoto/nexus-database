@@ -206,15 +206,24 @@ fn read_sys_attr(path: &Path) -> Option<String> {
 const SYSFS_STAT_CAP: u64 = 1024;
 
 /// Capacity of a block device or partition in bytes, from `/sys/class/block/<dev>/size` (512-byte units).
+/// On Windows, `dev` is a physical-disk key from [`windows_disk_key`] (`pd<N>`, one disk) and the size comes
+/// from a query-only IOCTL (windisk.rs).
 ///
-/// Read-only and unprivileged. Returns None off Linux, for unsafe names, or when the file is unreadable.
+/// Read-only and unprivileged. Returns None on other platforms, for unsafe names, or when unreadable.
 /// Security: the name is allow-listed before it is joined into a /sys path (CWE-22); the read is capped (CWE-400).
 pub fn device_capacity_bytes(dev: &str) -> Option<u64> {
-    if !cfg!(target_os = "linux") || !is_safe_dev_name(dev) {
-        return None;
+    #[cfg(windows)]
+    {
+        parse_disk_key(dev).and_then(crate::windisk::disk_size)
     }
-    let s = read_sys_attr(Path::new(&format!("/sys/class/block/{dev}/size")))?;
-    s.parse::<u64>().ok()?.checked_mul(512)
+    #[cfg(not(windows))]
+    {
+        if !cfg!(target_os = "linux") || !is_safe_dev_name(dev) {
+            return None;
+        }
+        let s = read_sys_attr(Path::new(&format!("/sys/class/block/{dev}/size")))?;
+        s.parse::<u64>().ok()?.checked_mul(512)
+    }
 }
 
 /// Bytes the whole system wrote to a device since boot (all programs, not only NXDB), from field 7 ("sectors
@@ -279,6 +288,50 @@ pub fn classify_block_device(name: &str, rotational: Option<&str>) -> DeviceClas
     }
 }
 
+/// Device class of a Windows disk from its `STORAGE_BUS_TYPE` value and its seek-penalty answer (NXDB-PC-8).
+///
+/// Pure function so it is unit-testable on every platform. Bus numbers are the winioctl.h enum: 17 NVMe; 9 iSCSI
+/// (network); 12 SD and 13 MMC (removable flash, endurance unknown); 14/15 virtual disks (medium hidden). For
+/// every other bus (SATA 11, ATA 3, SAS 10, SCSI 1, RAID 8, Storage Spaces 16, USB 7, ...) the seek-penalty
+/// answer decides: a seek penalty means a spinning disk, none means solid state.
+pub fn class_from_windows_bus(bus_type: Option<i32>, incurs_seek_penalty: Option<bool>) -> DeviceClass {
+    match (bus_type, incurs_seek_penalty) {
+        (Some(17), _) => DeviceClass::Nvme,
+        (Some(9), _) => DeviceClass::Network,
+        (Some(12..=15), _) => DeviceClass::Unknown,
+        (_, Some(true)) => DeviceClass::Hdd,
+        (_, Some(false)) => DeviceClass::Ssd,
+        _ => DeviceClass::Unknown,
+    }
+}
+
+/// Wear-ledger key for the physical disk(s) under a Windows volume: `pd<N>`, or `pd<A>_<B>` for a volume that
+/// spans disks (sorted, deduplicated). None for no disks or more than 8 (the key would be too long to be useful).
+///
+/// Keying on the physical disk, not the drive letter, gives every volume on one SSD a single shared budget.
+pub fn windows_disk_key(disks: &[u32]) -> Option<String> {
+    let mut d = disks.to_vec();
+    d.sort_unstable();
+    d.dedup();
+    if d.is_empty() || d.len() > 8 {
+        return None;
+    }
+    Some(format!(
+        "pd{}",
+        d.iter().map(u32::to_string).collect::<Vec<_>>().join("_")
+    ))
+}
+
+/// Disk number of a single-disk key `pd<N>` (inverse of [`windows_disk_key`] for one disk), or None.
+pub fn parse_disk_key(key: &str) -> Option<u32> {
+    let n = key.strip_prefix("pd")?;
+    // SECURITY: digits only, at most 4 (disk numbers < 10,000), so nothing else reaches a device name (CWE-20).
+    if n.is_empty() || n.len() > 4 || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    n.parse().ok()
+}
+
 /// Classifies a filesystem type name from /proc/mounts.
 pub fn classify_fs_type(fs_type: &str) -> Option<DeviceClass> {
     match fs_type {
@@ -294,8 +347,9 @@ pub fn classify_fs_type(fs_type: &str) -> Option<DeviceClass> {
 ///
 /// Linux: walks st_dev -> /sys/dev/block/MAJ:MIN -> whole-disk device and
 /// reads `queue/rotational`; network/RAM filesystems are found via
-/// /proc/mounts. Other platforms return `Unknown` (Windows detection is a
-/// PC check, NXDB-PC-1).
+/// /proc/mounts. Windows: the volume's physical disk(s), bus type and seek
+/// penalty through query-only IOCTLs (windisk.rs); the device key is `pd<N>`.
+/// Other platforms return `Unknown`.
 ///
 /// Errors: none; anything unreadable yields `Unknown` (fail closed to the
 /// slowest-safe assumptions, which avoid random reads).
@@ -303,6 +357,12 @@ pub fn detect_class(path: &Path) -> DeviceProfile {
     #[cfg(target_os = "linux")]
     {
         if let Some(p) = linux::detect(path) {
+            return p;
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(p) = crate::windisk::profile(path) {
             return p;
         }
     }
@@ -604,6 +664,32 @@ pub fn profile_from_probe(mut base: DeviceProfile, r: &ProbeResult) -> DevicePro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_bus_classes_and_disk_keys() {
+        // NXDB-PC-8: a 4 TB NVMe was rated as a SATA SSD; NVMe bus wins whatever the seek answer.
+        assert_eq!(class_from_windows_bus(Some(17), None), DeviceClass::Nvme);
+        assert_eq!(class_from_windows_bus(Some(17), Some(true)), DeviceClass::Nvme);
+        assert_eq!(class_from_windows_bus(Some(11), Some(false)), DeviceClass::Ssd);
+        assert_eq!(class_from_windows_bus(Some(11), Some(true)), DeviceClass::Hdd);
+        assert_eq!(class_from_windows_bus(Some(7), Some(false)), DeviceClass::Ssd);
+        assert_eq!(class_from_windows_bus(Some(9), Some(false)), DeviceClass::Network);
+        assert_eq!(class_from_windows_bus(Some(12), Some(false)), DeviceClass::Unknown);
+        assert_eq!(class_from_windows_bus(Some(15), None), DeviceClass::Unknown);
+        assert_eq!(class_from_windows_bus(None, None), DeviceClass::Unknown);
+        // NXDB-PC-8: A: and C: on one SSD share one key.
+        assert_eq!(windows_disk_key(&[1]).as_deref(), Some("pd1"));
+        assert_eq!(windows_disk_key(&[2, 0, 2]).as_deref(), Some("pd0_2"));
+        assert_eq!(windows_disk_key(&[]), None);
+        assert_eq!(windows_disk_key(&[0, 1, 2, 3, 4, 5, 6, 7, 8]), None);
+        assert_eq!(parse_disk_key("pd1"), Some(1));
+        for bad in ["pd", "pd0_2", "pd-1", "pd12345", "vol-A", "pd1/../x"] {
+            assert_eq!(parse_disk_key(bad), None, "{bad}");
+        }
+        // The keys pass the wear ledger's key allow-list.
+        let k = windows_disk_key(&[3, 1]).unwrap();
+        assert!(k.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)));
+    }
 
     #[test]
     fn classifies_common_names() {

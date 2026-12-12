@@ -205,9 +205,10 @@ pub struct DriveRef {
 impl DriveRef {
     /// The drive that holds `path` (whose profile is `profile`), with its capacity when /sys shows it.
     ///
-    /// When the profile names no device and no filesystem (Windows today, see NXDB-PC-1), the volume letter of
-    /// the canonical path is used (`vol-A` for `A:\...`), so each Windows drive keeps its own budget instead of
-    /// all of them sharing `unknown`.
+    /// On Windows the profile's device is the physical disk (`pd<N>`, storage.rs/windisk.rs), so every volume on
+    /// one SSD shares one budget (NXDB-PC-8 finding: A: and C: on one SSD had two budgets). Only when Windows
+    /// does not answer (no device and no filesystem in the profile) is the volume letter of the canonical path
+    /// used (`vol-A` for `A:\...`), so drives still keep separate budgets instead of all sharing `unknown`.
     pub fn of(profile: &DeviceProfile, path: &Path) -> DriveRef {
         let mut key = drive_key(profile);
         if key == "unknown" {

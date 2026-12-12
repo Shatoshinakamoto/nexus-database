@@ -9,7 +9,9 @@
 #   sha2                - SHA-256 hash chain on the guard audit log (NIST AU-10)
 #   ring                - Ed25519 signatures over partition roots (NXDB-10b, sign.rs); same =0.17.14 pin as
 #                         nexus-engine's signed embodied packs; OSV clean 2026-12-12
-#   windows-sys         - Windows only: owner-only ACL on the signing key (winacl.rs, CWE-732); same =0.61.2 pin
+#   windows-sys         - Windows only: owner-only ACL on the signing key (winacl.rs, CWE-732); same =0.61.2 pin.
+#                         Also query-only disk IOCTLs (windisk.rs): physical disk, bus type, size, file system,
+#                         so wear budgets key on the physical disk (NXDB-PC-8 findings).
 # =============================================================================
 [package]
 name = "nxdb"
@@ -34,5 +36,6 @@ sha2 = "=0.10.9"
 ring = "=0.17.14"
 
 [target.'cfg(windows)'.dependencies]
-# Owner-only ACL for the signing key on Windows (src/winacl.rs, CWE-732), same features as nexus-embodb.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+# Owner-only ACL for the signing key on Windows (src/winacl.rs, CWE-732), same features as nexus-embodb; plus
+# Storage_FileSystem / System_IO / System_Ioctl for the query-only disk detection in src/windisk.rs.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }

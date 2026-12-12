@@ -52,6 +52,30 @@ fn wear_budget_and_write_probe_cli() {
     assert_eq!(r["write_probe"]["removed"], true);
     assert!(!d.join("scratch.bin").exists());
     assert_eq!(today_operator(Path::new(&ledger)), total);
+    // NXDB-PC-8 finding: `--help` prints the usage and writes nothing; a dash name is refused, not probed.
+    let cwd_before: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    let h = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["probe-write", "--help"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    assert!(h.status.success() && String::from_utf8_lossy(&h.stdout).contains("probe-write <new-scratch-file>"));
+    let dash = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["probe-write", "-x"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    assert_eq!(dash.status.code(), Some(2));
+    let cwd_after: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(cwd_before, cwd_after, "nothing created by --help or a dash name");
     // Flags over the caps are usage errors.
     assert_eq!(
         nxdb(&["probe-write", &s("x.bin"), "--max-mib", "65"]).status.code(),

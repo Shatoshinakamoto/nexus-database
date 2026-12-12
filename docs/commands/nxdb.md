@@ -2,19 +2,19 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. **Privileges:** normal user; no root needed
+`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
 (O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
 | Command | Arguments / flags | Type | Default | Allowed | What it does |
 |---|---|---|---|---|---|
-| `detect <path>` | path | path | required | existing path | Prints `{profile, fs_traits}`: the DeviceProfile (class, typical figures, filesystem type) of the drive holding `path` and that filesystem's traits |
+| `detect <path>` | path | path | required | existing path | Prints `{profile, fs_traits}`: the DeviceProfile (class, typical figures, filesystem type) of the drive holding `path` and that filesystem's traits. Linux reads /sys; Windows asks the volume's physical disk with query-only IOCTLs (device `pd<N>`, class from the bus type and seek penalty) |
 | `probe <file>` | file | path | required | existing file >= 4 KiB | Bounded read probe, prints `{profile, probe}` |
 | | `--max-mb N` | int | 256 | clamped 1..16,384 | Sequential bytes cap (MiB) |
 | | `--max-reads N` | int | 512 | clamped 1..100,000 | Random 4 KiB reads cap |
 | | `--max-secs N` | int | 10 | clamped 1..600 | Wall-clock cap |
-| `probe-write <new-file>` | scratch path | path | required | must not exist (file, folder or symlink); its folder must exist | Bounded write probe ([feature](../features/wear-budget.md)): sequential pass (buffered and durable MB/s, final fsync ms), then small appends each made durable with fdatasync (p50 / p95 / max us); deletes the file; prints `{profile, write_probe, wear}`. Writes wear the drive: never run automatically |
+| `probe-write <new-file>` | scratch path | path | required | must not exist (file, folder or symlink); its folder must exist; must not start with `-` (refused as a likely mistyped flag; use `./-name`) | Bounded write probe ([feature](../features/wear-budget.md)): sequential pass (buffered and durable MB/s, final fsync ms), then small appends each made durable with fdatasync (p50 / p95 / max us); deletes the file; prints `{profile, write_probe, wear}`. Writes wear the drive: never run automatically |
 | | `--max-mib N` | int | 16 | 1..64 | Sequential bytes (MiB) |
 | | `--appends N` | int | 32 | 0..256 | 4 KiB appends, each followed by fdatasync |
 | | `--max-secs N` | int | 10 | 1..60 | Wall-clock cap; the probe stops early and reports `stopped_early` |
