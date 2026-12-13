@@ -52,6 +52,7 @@ use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateI
 use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
 use crate::body_competence::{self, Assessment, Competence, Outcome};
 use crate::body_done::{self, Done, DoneCheckReport, DoneSpec};
+use crate::body_explain;
 use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
@@ -2447,6 +2448,148 @@ impl Body {
         body_done::check_type(task_type)?;
         let spec = self.fac.0.done_spec(task_type)?.ok_or("unknown_task_type")?;
         Ok(body_done::evaluate_spec(&spec, proof))
+    }
+
+    /// The rules of `task_type` (NXDB-58.32), reading only that type's block before the faculty is decoded.
+    ///
+    /// # Errors
+    /// `bad_task_type`, damage.
+    pub fn done_rules(&self, task_type: &str) -> Result<Option<DoneSpec>, String> {
+        body_done::check_type(task_type)?;
+        self.fac.0.done_spec(task_type)
+    }
+
+    // ---------------------------------------------------------------------------------------------- explain
+
+    /// The journal records about task `id`, oldest first: its add, its dependencies (either side), every start,
+    /// finish, checked finish and recovery, up to this body's last record (a [`Body::history_at`] body stops at its
+    /// moment). At most `limit`; the flag says whether more were left out (NXDB-58.34).
+    ///
+    /// # Errors
+    /// `unknown_task`, journal damage.
+    ///
+    /// # Security
+    /// Every line is chain- and SHA-256-checked as at open (NIST SI-7); lines before the task was added are only
+    /// checked, never parsed; lease ids are left out of the answer.
+    pub fn task_events(&self, id: u64, limit: usize) -> Result<(Vec<body_explain::TaskEvent>, bool), String> {
+        let created = self.fac.0.ledger()?.created_ms(id).ok_or("unknown_task")?;
+        let jf = open_journal(&self.dir, &self.ckpt)?;
+        let (mut out, mut more) = (Vec::new(), false);
+        let last = self.seq;
+        let c = &self.ckpt;
+        scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |r, _| {
+            if r.seq > last {
+                return Ok(false);
+            }
+            // Records are in time order and the add record carries the task's creation time.
+            if r.t < created || !(r.op.starts_with(r#"{"k":"task_"#) || !r.op.starts_with(r#"{"k":""#)) {
+                return Ok(true);
+            }
+            let op = parse_op(r.op, r.seq)?;
+            let about = match &op {
+                Op::TaskAdd { id: i, .. }
+                | Op::TaskStart { id: i, .. }
+                | Op::TaskFinish { id: i, .. }
+                | Op::TaskFinishChecked { id: i, .. } => *i == id,
+                Op::TaskDep { task, needs } => *task == id || *needs == id,
+                Op::TaskRecover { ids, .. } => ids.contains(&id),
+                _ => false,
+            };
+            if about {
+                if out.len() >= limit {
+                    more = true;
+                    return Ok(false);
+                }
+                let v = serde_json::to_value(&op).map_err(|_| "cannot encode a journal record".to_string())?;
+                out.push(body_explain::TaskEvent {
+                    seq: r.seq,
+                    t: r.t,
+                    op: body_explain::event_value(v),
+                });
+            }
+            Ok(true)
+        })?;
+        Ok((out, more))
+    }
+
+    /// "Why did you do that?" for task `id` in one call (EMB-34 `explain_task`): the task, its parent's title, its
+    /// children, the `app:<app>` competence advice and the app's skills when `app` is given, and NXDB's additions:
+    /// the task's journal events and its done criteria with the proof that closed it.
+    ///
+    /// # Errors
+    /// `unknown_task`, `bad_app`, damage.
+    pub fn explain_task(&self, id: u64, app: Option<&str>) -> Result<body_explain::ExplainReport, String> {
+        self.explain_inner(id, app, None)
+    }
+
+    /// As [`Body::explain_task`], as of moment `at` (Unix ms): call it on [`Body::history_at`]`(dir, at)` so the
+    /// task, its events and its rules are those of that moment; competence is assessed as of `at`.
+    ///
+    /// # Errors
+    /// As [`Body::explain_task`].
+    pub fn explain_task_at(&self, id: u64, app: Option<&str>, at: u64) -> Result<body_explain::ExplainReport, String> {
+        self.explain_inner(id, app, Some(at))
+    }
+
+    fn explain_inner(
+        &self,
+        id: u64,
+        app: Option<&str>,
+        at: Option<u64>,
+    ) -> Result<body_explain::ExplainReport, String> {
+        if let Some(a) = app {
+            // SECURITY: the app is allow-listed before it forms a competence domain or filters skills (CWE-20).
+            body_atlas::check_app(a)?;
+        }
+        let l = self.fac.0.ledger()?;
+        let task = l.get(id)?;
+        let parent_title = task.parent.and_then(|p| l.get(p).ok()).map(|p| p.title);
+        let children = l.children_summary(id);
+        let competence_advice = match app {
+            Some(a) => {
+                let d = body_explain::app_domain(a);
+                Some(match at {
+                    None => self.competence_assess(&d)?,
+                    Some(t) => self.competence_assess_at(&d, i64::try_from(t).unwrap_or(i64::MAX))?,
+                })
+            }
+            None => None,
+        };
+        let matching_skills = self.fac.0.skills()?.list(app);
+        let (events, events_truncated) = self.task_events(id, body_explain::MAX_EVENTS)?;
+        let closed = events.iter().rev().find(|e| e.op["k"] == "task_finish_checked");
+        let done = match (task.done_type.clone(), closed) {
+            (None, None) => None,
+            (ty, c) => {
+                let task_type = ty
+                    .or_else(|| c.and_then(|e| e.op["task_type"].as_str().map(str::to_string)))
+                    .unwrap_or_default();
+                Some(body_explain::DoneTrace {
+                    rules: self.fac.0.done_spec(&task_type)?,
+                    satisfied: c.and_then(|e| serde_json::from_value(e.op["satisfied"].clone()).ok()),
+                    evidence: c.and_then(|e| e.op["evidence"].as_str().and_then(|t| serde_json::from_str(t).ok())),
+                    task_type,
+                })
+            }
+        };
+        let summary = body_explain::summary(&task, children.len(), events.len());
+        Ok(body_explain::ExplainReport {
+            task,
+            parent_title,
+            children,
+            competence_advice,
+            matching_skills,
+            relevant_preferences: Vec::new(),
+            affordances: Vec::new(),
+            saga_steps: Vec::new(),
+            receipts: Vec::new(),
+            summary,
+            events,
+            events_truncated,
+            done,
+            at,
+            not_on_body: body_explain::NOT_ON_BODY.to_vec(),
+        })
     }
 
     /// Returns running tasks whose lease expired before `now` (Unix ms) to pending; how many.
@@ -4874,6 +5017,101 @@ mod tests {
         assert_eq!(keyed.fac.0.loaded(), [false; 8]);
         assert_eq!(full.done().unwrap().types(), 302);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.34: nexus-embodb tests/part2.rs EMB-34 (`explain_task` summary names the task) on a body, plus what
+    /// NXDB adds: the task's journal events (no lease ids), its done rules with the proof fields that closed it,
+    /// competence for `app:<app>`, and the same trace as of a past moment.
+    #[test]
+    fn explain_traces_a_task_to_its_evidence_and_back_in_time() {
+        let d = tmp("explain");
+        let mut b = Body::create(&d).unwrap();
+        b.done_register(&exit_zero("patch-file")).unwrap();
+        let parent = b.task_add(None, "Ship release", None, 2).unwrap();
+        let other = b.task_add(Some(parent), "Write notes", None, 2).unwrap();
+        let tid = b
+            .task_add_typed(Some(parent), "Update config", Some("exit 0"), 3, Some("patch-file"))
+            .unwrap();
+        b.task_dep(tid, other).unwrap();
+        let l = b.task_start(other, 60_000).unwrap();
+        b.task_finish(other, &l.token, true, "written").unwrap();
+        for ok in [true, true, false, true] {
+            b.competence_record("app:mail", ok).unwrap();
+        }
+        let l1 = b.task_start(tid, 60_000).unwrap();
+        b.task_finish(tid, &l1.token, false, "exit 1").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let moment = now_ms();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let l2 = b.task_start(tid, 60_000).unwrap();
+        b.task_finish_checked(
+            tid,
+            &l2.token,
+            None,
+            &serde_json::json!({"exit_code": 0, "log": "long log"}),
+        )
+        .unwrap();
+        drop(b);
+
+        let b = Body::open(&d).unwrap();
+        let r = b.explain_task(tid, Some("mail")).unwrap();
+        // embodb's assertion, and its fields.
+        assert!(r.summary.contains("Update config"), "{}", r.summary);
+        assert_eq!(r.task.status, "done");
+        assert_eq!(r.parent_title.as_deref(), Some("Ship release"));
+        assert!(r.children.is_empty());
+        assert_eq!(
+            b.explain_task(parent, None).unwrap().children,
+            [
+                (other, "Write notes".to_string(), "done".to_string()),
+                (tid, "Update config".to_string(), "done".to_string())
+            ]
+        );
+        let adv = r.competence_advice.as_ref().unwrap();
+        assert_eq!((adv.domain.as_str(), adv.total.round() as u32), ("app:mail", 4));
+        assert!(r.matching_skills.is_empty() && r.receipts.is_empty() && r.saga_steps.is_empty());
+        assert_eq!(r.not_on_body.len(), 4);
+        // NXDB: the journal events of the task, oldest first, without lease ids.
+        let kinds: Vec<&str> = r.events.iter().map(|e| e.op["k"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "task_add",
+                "task_dep",
+                "task_start",
+                "task_finish",
+                "task_start",
+                "task_finish_checked"
+            ]
+        );
+        assert!(r.events.iter().all(|e| e.op.get("lease").is_none()));
+        assert!(r.events.windows(2).all(|w| w[0].seq < w[1].seq && w[0].t <= w[1].t));
+        assert!(!r.events_truncated);
+        assert!(r.summary.ends_with("; 6 journal event(s)"), "{}", r.summary);
+        // NXDB: the done rules and the proof that closed the task (the log was never kept).
+        let done = r.done.as_ref().unwrap();
+        assert_eq!(done.task_type, "patch-file");
+        assert_eq!(done.rules, Some(exit_zero("patch-file")));
+        assert_eq!(done.satisfied.as_deref(), Some(&["command_exit_zero".to_string()][..]));
+        assert_eq!(done.evidence, Some(serde_json::json!({"exit_code": 0})));
+        // The other side of the dependency sees it too; an untyped task has no done trace.
+        let o = b.explain_task(other, None).unwrap();
+        assert!(o.events.iter().any(|e| e.op["k"] == "task_dep"));
+        assert!(o.done.is_none() && o.competence_advice.is_none());
+        // Refusals: unknown task, an app outside the allow-list.
+        assert_eq!(b.explain_task(99, None), Err("unknown_task".into()));
+        assert!(b.explain_task(tid, Some("bad app")).is_err());
+
+        // The same trace as of the moment between the failed and the checked attempt.
+        let h = Body::history_at(&d, moment).unwrap();
+        let p = h.explain_task_at(tid, Some("mail"), moment).unwrap();
+        assert_eq!((p.task.status.as_str(), p.task.attempts), ("pending", 1));
+        assert_eq!(p.at, Some(moment));
+        assert_eq!(p.events.len(), 4, "add, dep, start, failed finish");
+        let pd = p.done.as_ref().unwrap();
+        assert!(pd.evidence.is_none() && pd.satisfied.is_none());
+        assert_eq!(p.competence_advice.unwrap().total.round() as u32, 4);
         let _ = std::fs::remove_dir_all(&d);
     }
 

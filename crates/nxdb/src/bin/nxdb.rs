@@ -119,6 +119,7 @@ const USAGE: &str = "usage:
   nxdb body done register <body-dir> <spec.json>
   nxdb body done list <body-dir>
   nxdb body done check <body-dir> <task-type> <proof.json>
+  nxdb body explain <body-dir> <task-id> [--app APP] [--at MOMENT]
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
@@ -1450,8 +1451,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
         }
         Some("body") => {
-            // NXDB-58.0..58.32: the embodied body spine (atlas, ledger, code edits, skills, competence, trails,
-            // learned waits and done criteria in one hash-chained journal).
+            // NXDB-58.0..58.34: the embodied body spine (atlas, ledger, code edits, skills, competence, trails,
+            // learned waits and done criteria in one hash-chained journal; explain reads across them).
             // Paths are operator input; the folder and every JSON input are untrusted and checked by the body
             // modules (caps, allow-lists, chain, faculty rules). Writes take the body's writer lock.
             use nxdb::body::Body;
@@ -1873,6 +1874,22 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let proof = read_small_json(pos(5, "a proof file")?, "a proof file")?;
                     print(&Body::open(d).map_err(rt)?.done_check(ty, &proof).map_err(rt)?).map_err(rt)
                 }
+                // NXDB-58.34: explain one task (EMB-34), read-only; the app is allow-listed by the body.
+                Some("explain") => {
+                    let id = id_at(3, "a task id")?;
+                    let app = flag(args, "--app");
+                    let rep = match flag(args, "--at") {
+                        None => Body::open(d).map_err(rt)?.explain_task(id, app),
+                        Some(v) => {
+                            // Time travel: the task, its events and its rules as they were at that moment.
+                            let at = store::parse_moment(v).ok_or_else(|| {
+                                usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                            })?;
+                            Body::history_at(d, at).map_err(rt)?.explain_task_at(id, app, at)
+                        }
+                    };
+                    print(&rep.map_err(rt)?).map_err(rt)
+                }
                 Some("history") => {
                     // Read-only time travel: the body as it was at a moment (base state + every record up to it).
                     let at = match flag(args, "--at") {
@@ -1905,7 +1922,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     print(&v).map_err(rt)
                 }
                 _ => Err(usage(
-                    "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log, \
+                    "body needs init, status, verify, fold, trim, observe, record, label, plan, explain, history, log, \
                      task add|dep|next|start|finish|recover|list|checklist or \
                      skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
                      trail touch|end|recall|save|get|forget, wait observe|recommend or done register|list|check",

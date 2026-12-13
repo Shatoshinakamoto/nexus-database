@@ -1,0 +1,128 @@
+{
+ "row": "NXDB-58.34",
+ "bench": "scripts/bench/body_vs_embodb workload O (--explain TASKS --explain-only), TASKS = 3000",
+ "date": "2026-12-13",
+ "notes": "numbers only; embodb explain_task called with ledger, competence and an empty skill library (the other faculties are not on the NXDB body); reports_same compares task, parent title, children and the summary line",
+ "runs": {
+  "seed_59": {
+   "calls": 300,
+   "competence_advice_given": {
+    "embodb": 0,
+    "nxdb": 300
+   },
+   "events_per_report_mean": 3.47,
+   "journal_records": 10127,
+   "reports_same": 300,
+   "steps_run": 2970,
+   "tasks": 3000,
+   "calls_us": {
+    "explain": {
+     "nxdb": {
+      "n": 300,
+      "p50_us": 8490.2,
+      "p90_us": 9871.8,
+      "p99_us": 11292.7,
+      "max_us": 14446.4,
+      "mean_us": 8624.9
+     },
+     "embodb": {
+      "n": 300,
+      "p50_us": 24184.1,
+      "p90_us": 30433.9,
+      "p99_us": 33370.0,
+      "max_us": 35864.5,
+      "mean_us": 24839.0
+     }
+    }
+   },
+   "reopen_to_explain_us_median_of_7": {
+    "embodb": 27903.8,
+    "nxdb_after_fold": 13912.0,
+    "nxdb_as_left": 13699.0,
+    "nxdb_live_tail": 13961.6,
+    "tail_records_live": 43
+   },
+   "nxdb_explain_at_past_moment_us_median_of_7": 19744.7
+  },
+  "seed_60": {
+   "calls": 300,
+   "competence_advice_given": {
+    "embodb": 0,
+    "nxdb": 300
+   },
+   "events_per_report_mean": 3.58,
+   "journal_records": 10127,
+   "reports_same": 300,
+   "steps_run": 2970,
+   "tasks": 3000,
+   "calls_us": {
+    "explain": {
+     "nxdb": {
+      "n": 300,
+      "p50_us": 7674.7,
+      "p90_us": 8617.8,
+      "p99_us": 10314.9,
+      "max_us": 10729.3,
+      "mean_us": 7788.9
+     },
+     "embodb": {
+      "n": 300,
+      "p50_us": 19263.5,
+      "p90_us": 21792.4,
+      "p99_us": 25194.2,
+      "max_us": 31005.7,
+      "mean_us": 19849.8
+     }
+    }
+   },
+   "reopen_to_explain_us_median_of_7": {
+    "embodb": 19478.3,
+    "nxdb_after_fold": 9978.8,
+    "nxdb_as_left": 9980.2,
+    "nxdb_live_tail": 10011.7,
+    "tail_records_live": 41
+   },
+   "nxdb_explain_at_past_moment_us_median_of_7": 13989.8
+  },
+  "seed_61": {
+   "calls": 300,
+   "competence_advice_given": {
+    "embodb": 0,
+    "nxdb": 300
+   },
+   "events_per_report_mean": 3.58,
+   "journal_records": 10127,
+   "reports_same": 300,
+   "steps_run": 2970,
+   "tasks": 3000,
+   "calls_us": {
+    "explain": {
+     "nxdb": {
+      "n": 300,
+      "p50_us": 7552.3,
+      "p90_us": 8200.4,
+      "p99_us": 9649.2,
+      "max_us": 12307.1,
+      "mean_us": 7615.9
+     },
+     "embodb": {
+      "n": 300,
+      "p50_us": 19302.3,
+      "p90_us": 20224.1,
+      "p99_us": 24431.9,
+      "max_us": 25160.4,
+      "mean_us": 19527.9
+     }
+    }
+   },
+   "reopen_to_explain_us_median_of_7": {
+    "embodb": 19798.7,
+    "nxdb_after_fold": 10311.8,
+    "nxdb_as_left": 10688.3,
+    "nxdb_live_tail": 10695.4,
+    "tail_records_live": 39
+   },
+   "nxdb_explain_at_past_moment_us_median_of_7": 15185.3
+  }
+ }
+}

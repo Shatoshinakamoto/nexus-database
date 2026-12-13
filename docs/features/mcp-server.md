@@ -58,8 +58,8 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 
 ### Body tools (NXDB-58.4)
 
-34 tools since NXDB-58.32 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
-58.32). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
+35 tools since NXDB-58.34 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+58.32, `explain_task` in 58.34). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
 lives in `crates/nxdb/src/mcp_body.rs`.
@@ -101,6 +101,8 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `wait_observe` | body | yes | `app`, `edge_key`, `settle_ms` 1..10,000 | `{recorded: true}`; journaled; `bad_edge`, `too_many_waits` |
 | `done_check` | body | | `task_type` (<= 64), `proof` (object) | `{task_type, passed, satisfied: [label], missing: [label]}` (NXDB-58.32, [done criteria](body-done.md)); nothing written; `unknown_task_type`, `bad_task_type` |
 
+| `explain_task` | body | | `task_id`, `app`, `session` (<= 64), `pref_scope` (<= 64), `at` (NXDB: `YYYY-MM-DDTHH:MM:SSZ` or ms, <= 32) | embodb's `{task, parent_title, children, competence_advice, matching_skills, relevant_preferences, affordances, saga_steps, receipts, summary}` plus `{events, events_truncated, done, at, not_on_body}` (NXDB-58.34, [explain](body-explain.md)); `unknown_task`, `history_trimmed` |
+
 No tool registers or changes done criteria: what "done" means for a task type is the operator's
 (`nxdb body done register`), so a model cannot loosen the rules of its own tasks.
 
@@ -119,7 +121,8 @@ faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_
 `bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, the trails codes (NXDB-58.11) `bad_ref`,
 `bad_trail`, `too_many_trails`, `unknown_trail`, the waits codes (NXDB-58.30) `bad_edge`, `bad_settle_ms`,
 `too_many_waits`, the done codes (NXDB-58.32) `bad_task_type`, `bad_criteria`, `too_many_criteria`,
-`unknown_task_type`, `criteria_unmet`, `proof_required`, `task_type_mismatch`, `bad_proof`, `body_damaged` (NXDB-58.5b: the checkpoint chunks or
+`unknown_task_type`, `criteria_unmet`, `proof_required`, `task_type_mismatch`, `bad_proof`, `history_trimmed`
+(NXDB-58.34: `explain_task` `at` before the last trim), `body_damaged` (NXDB-58.5b: the checkpoint chunks or
 journal-tail records of the faculty a tool needed do not check; other tools still answer), and `read_only`, `body_poisoned`,
 `record_too_large`, `journal_full`, `io`; any other faculty error is answered `refused`.
 

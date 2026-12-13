@@ -329,6 +329,20 @@ impl Ledger {
         })
     }
 
+    /// The direct children of `id` as `(id, title, status)`, in id order (nexus-embodb explain's `children`), read
+    /// from the children index instead of a scan of every task.
+    pub fn children_summary(&self, id: u64) -> Vec<(u64, String, String)> {
+        self.children_of(id)
+            .iter()
+            .filter_map(|c| self.tasks.get(c).map(|r| (*c, r.title.clone(), r.status.clone())))
+            .collect()
+    }
+
+    /// When task `id` was added (Unix ms), if it exists.
+    pub fn created_ms(&self, id: u64) -> Option<u64> {
+        self.tasks.get(&id).map(|r| r.created_ms)
+    }
+
     /// All tasks in id order.
     pub fn list(&self) -> Vec<Task> {
         self.tasks.keys().filter_map(|&i| self.get(i).ok()).collect()

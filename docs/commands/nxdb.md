@@ -241,6 +241,9 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body done check <body-dir> <task-type> <proof.json>` | folder, type, file | | required | proof a JSON object at most 1 MiB | Read-only: `{task_type, passed, satisfied, missing}` (rule labels); nothing finished. Codes: `bad_task_type`, `unknown_task_type` |
 | `body wait recommend <body-dir> <app> <edge-key>` | folder, app, edge key | | required | as above | Read-only: `{app, edge_key, wait_ms, p50_ms, p95_ms, sample_count}`: p95 of the kept times + 15 ms, 40..10,000 ms; 250 ms with no samples |
 | | `--at MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | The wait the body would have recommended at that moment (history replay) |
+| `body explain <body-dir> <task-id>` | folder, id | | required | a task id | NXDB-58.34: read-only "why did you do that?" for one task ([feature](../features/body-explain.md)): embodb's `explain_task` fields (task, parent title, children, competence advice, skills, summary; preferences / affordances / saga / receipts empty until those faculties are on the body) plus the task's journal `events`, its `done` rules and closing proof, `at`, `not_on_body`. Codes: `unknown_task`, `bad_app`, `history_trimmed` |
+| | `--app APP` | string | none | `A-Z a-z 0-9 . _ : -`, 1..64 | Adds the `app:<APP>` competence advice and the app's skills (without it: every skill, no advice) |
+| | `--at MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | The report as the body knew it then (history replay; competence assessed as of then) |
 | `body history <body-dir>` | folder | path | required | | Read-only: the body as it was at a moment: `{at, status, checklist}` |
 | | `--at MOMENT` | time | required | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970, not before the last trim | The moment |
 | `body log <body-dir>` | folder | path | required | | Read-only: journal records `[{seq, t, h, op}]` (task text included; screen text never stored) |
@@ -331,6 +334,8 @@ nxdb body done register ~/agent-body "$spec"
 nxdb body task add ~/agent-body "Update config" --done-type patch-file      # then task start ... prints the token
 proof=$(mktemp) && echo '{"exit_code":0}' > "$proof"
 nxdb body task finish ~/agent-body 1 --token "$TOKEN" --ok --proof "$proof"
+# explain (NXDB-58.34): why was task 1 done, and with what proof? also as of a past moment
+nxdb body explain ~/agent-body 1 --app mail && nxdb body explain ~/agent-body 1 --at 2026-12-13T09:00:00Z
 # code graph (NXDB-58.3): index, read one symbol, replace it (journaled in the body), undo
 nxdb code index ~/proj --index ~/proj-code.nxdbp
 nxdb code find ~/proj parse_config --index ~/proj-code.nxdbp

@@ -42,6 +42,9 @@ pub mod body_code;
 pub mod body_competence;
 /// NXDB-58.32: done criteria of a body (EMB-32): proof rules per task type, checked finishes.
 pub mod body_done;
+/// NXDB-58.34: explain one task in one read-only call (EMB-34 of nexus-embodb), with its journal events, done
+/// criteria and closing proof, also as of a past moment.
+pub mod body_explain;
 /// NXDB-58.5c keyed blocks: a sorted map as small JSON blocks behind an index (one key read = one block).
 mod body_kb;
 /// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).

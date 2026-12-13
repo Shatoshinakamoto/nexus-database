@@ -1,5 +1,31 @@
 # Security log
 
+## 2026-12-13 — Explain a task: read-only report from the verified journal (NXDB-58.34)
+- **Type:** hardening (new read path over an untrusted folder and model input; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-200, CWE-209, CWE-345, CWE-400, CWE-532
+- **Severity:** n/a (no vulnerability fixed in NXDB). Found in nexus-embodb (not a security flaw): its explain asks
+  competence about the bare app name, which is never a valid domain, so its advice list is always empty.
+- **Affected:** `crates/nxdb/src/body_explain.rs` (new), `body.rs` (`task_events`, `explain_task`, `explain_task_at`,
+  `done_rules`), `body_ledger.rs` (`children_summary`, `created_ms`), `mcp_body.rs` (`explain_task`, code
+  `history_trimmed`), `bin/nxdb.rs` (`body explain`)
+- **What changed:** a new read-only report joins the task, its parent and children, competence advice and skills for
+  the app, the task's own journal records and the proof its checked finish kept; with `at` it answers for a past
+  moment from history. Nothing is written: the MCP tool is listed with the read tools and is served by a read-only
+  server; the CLI opens the body read-only.
+- **Why it is secure now:** the journal pass re-checks the hash chain and record hashes from the journal's base (its
+  last trim) on and stops at the state the body has verified, so a record added or changed after open is not reported (NIST SI-7,
+  CWE-345); task ids are numbers, the app name goes through the atlas allow-list and `at` through the shared moment
+  parser before use (CWE-20); a report holds at most 500 events (CWE-400); lease ids (a task's claim secret) are left
+  out of every event (CWE-200, CWE-532, unit test); a moment before the last trim is refused with `history_trimmed`
+  and other errors are fixed codes (CWE-209).
+- **Accepted risk:** the report repeats evidence a checked finish kept (for example a setting value read back), so a
+  caller who may read the body reads that evidence too, as with `task_get` today. A report reads the journal from its
+  base on (about 0.75 us per record), so its cost grows with history until a trim (row 58.34b would index it).
+- **Verification:** `cargo test -p nxdb` (all pass; new: explain traces a task to its evidence and back in time, lease
+  ids left out, MCP and CLI flows incl. `at`, tool count 35, read-only list); `cargo clippy -p nxdb --all-targets --
+  -D warnings` clean; Windows type check of the body files passes; gitleaks clean on the changed files; dependencies
+  unchanged (OSV check 2026-12-12 clean).
+
 ## 2026-12-13 — Done criteria: typed tasks finish as done only with a passing proof (NXDB-58.32)
 - **Type:** hardening (new faculty parsed from an untrusted folder and from model input; integrity gate on agent
   claims; fail closed)

@@ -42,6 +42,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.32, done criteria** (`body_done.rs`, EMB-32): proof rules per task type; a task added with a done type is
   finished as done only with a proof that meets them (also over MCP, where embodb has no proof path), and the proof
   fields the rules read are kept with the finish. Own page: [body-done.md](body-done.md).
+* **NXDB-58.34, explain** (`body_explain.rs`, EMB-34): "why did you do that?" for one task in one read-only call:
+  embodb's report plus the task's journal events, its done rules and closing proof, and the same report as of any
+  past moment. Own page: [body-explain.md](body-explain.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).
@@ -175,8 +178,8 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 ## 6. Limitations and known risks
 
 * **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence, fast open (58.5b), keyed
-  competence blocks (58.5c), trails (58.11), learned waits (58.30) and done criteria (58.32). The explain trace
-  (58.34) comes next; packs, perception, voice, vault and sagas in waves
+  competence blocks (58.5c), trails (58.11), learned waits (58.30), done criteria (58.32) and explain (58.34).
+  Wave 1 follow-ups (58.11b/c, 58.3b, 58.1c, 58.5d, 58.0b, 58.30b, 58.34b) come next; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep

@@ -118,6 +118,8 @@ const PASSED_CODES: &[&str] = &[
     "proof_required",
     "task_type_mismatch",
     "bad_proof",
+    // explain at a moment before the body's last trim (NXDB-58.34)
+    "history_trimmed",
     // body
     "read_only",
     "body_poisoned",
@@ -287,6 +289,13 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "Evaluate completion proof against registered done criteria for a task_type.",
           schema(json!({"task_type": {"type": "string", "maxLength": 64}, "proof": {"type": "object"}}),
                  &["task_type", "proof"])),
+        // NXDB-58.34 (EMB-34): explain one task. embodb's arguments; `session` and `pref_scope` scope faculties not
+        // on the body yet (saga, preferences) and are accepted for the same calls; `at` (NXDB) asks for a past moment.
+        d("explain_task", false, "ledger",
+          "Single-query trace joining a ledger task, children, skill competence, preferences, affordances, saga steps and signed receipts. NXDB adds the task's journal events, its done criteria with the proof that closed it, and `at` (YYYY-MM-DDTHH:MM:SSZ or ms) for the same trace as of a past moment.",
+          schema(json!({"task_id": id, "app": app, "session": {"type": "string", "maxLength": 64},
+                        "pref_scope": {"type": "string", "maxLength": 64},
+                        "at": {"type": "string", "maxLength": 32}}), &["task_id"])),
         // NXDB-58.30 (EMB-30): learned settle waits.
         d("wait_recommend", false, "waits",
           "Recommend learned p95 + margin settle wait budget for an atlas edge.",
@@ -737,6 +746,20 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!({"saved": true}))
             }
+            "explain_task" => {
+                let (id, app) = (req_u("task_id")?, s("app"));
+                let rep = match s("at") {
+                    None => body.ok_or(McpError("not_configured"))?.explain_task(id, app),
+                    Some(m) => {
+                        // A past moment replays the journal up to it (read-only, no lock).
+                        let at = crate::store::parse_moment(m).ok_or(bad)?;
+                        let dir = self.body_dir.as_ref().ok_or(McpError("not_configured"))?;
+                        Body::history_at(dir, at).map_err(fail)?.explain_task_at(id, app, at)
+                    }
+                }
+                .map_err(fail)?;
+                Ok(json!(rep))
+            }
             "done_check" => {
                 let proof = args.get("proof").ok_or(bad)?;
                 let r = body
@@ -825,6 +848,7 @@ mod tests {
                 "trail_touch",
                 "trail_save",
                 "done_check",
+                "explain_task",
                 "wait_recommend",
                 "wait_observe"
             ]

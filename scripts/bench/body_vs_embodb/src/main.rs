@@ -30,13 +30,18 @@
 //! (N, NXDB-58.32, with --done TASKS) done criteria: 20 task types registered on both, TASKS steps (each of one
 //! type) started and finished; a "lazy" step (every third) first claims done without proof (embodb's ledger and MCP
 //! `task_finish` take it, NXDB refuses a typed step: counted), a quarter of the rest first offer a failing proof
-//! (`criteria_unmet` on both), then a passing one; every check report compared, latency, reopen, bytes.
+//! (`criteria_unmet` on both), then a passing one; every check report compared, latency, reopen, bytes;
+//! (O, NXDB-58.34, with --explain TASKS) explain: the E ledger flow (groups of 10, dependencies, a failed first try
+//! now and then) plus competence outcomes for one app on both, then explain_task of random tasks on both (task,
+//! parent title, children and summary compared), latency, reopen to the first explain, and NXDB's explain as of a
+//! past moment.
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
 //!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
 //!        [--competence OUTCOMES [--competence-only]] [--trails TOUCHES [--trails-only]]
 //!        [--waits EPISODES [--wait-edges E] [--waits-only]] [--done TASKS [--done-only]]
+//!        [--explain TASKS [--explain-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -1244,6 +1249,133 @@ fn done_workload(root: &Path, tasks: usize, seed: u64) -> Value {
            "calls": per})
 }
 
+/// (O) explain on both sides (NXDB-58.34): the same ledger, competence outcomes and explain calls.
+fn explain_workload(root: &Path, tasks: usize, seed: u64) -> Value {
+    use nexus_embodb::competence::Competence as EComp;
+    use nexus_embodb::explain::{explain_task as e_explain, ExplainContext};
+    use nexus_embodb::skills::SkillLibrary as ELib;
+    let nb = root.join("explain-nxdb-body");
+    let (el, ec, es) = (root.join("explain-embodb.ledger"), root.join("explain-embodb.comp"), root.join("explain-embodb.skills"));
+    let mut body = Body::create(&nb).unwrap();
+    let led = ELedger::open(&el).unwrap();
+    let comp = EComp::open(&ec).unwrap();
+    let lib = ELib::open(&es).unwrap();
+    let mut rng = Rng(seed ^ 0x4558_504c);
+    let mut parent: Option<u64> = None;
+    for i in 0..tasks {
+        let title = format!("task {}", letters(i));
+        let p = if i % 10 == 0 { None } else { parent };
+        let a = body.task_add(p, &title, Some("check"), 2).unwrap();
+        let b = led.add(p.map(|x| x as i64), &title, Some("check"), 2).unwrap();
+        assert_eq!(a as i64, b);
+        if i % 10 == 0 {
+            parent = Some(a);
+        } else if i % 3 == 0 && i % 10 != 1 {
+            body.task_dep(a, a - 1).unwrap();
+            led.add_dep(b, b - 1).unwrap();
+        }
+    }
+    let mut k = 0usize;
+    let mut mid_at = 0u64;
+    loop {
+        let ra: Vec<u64> = body.ledger().unwrap().next_ready(1).iter().map(|t| t.id).collect();
+        let Some(&id) = ra.first() else { break };
+        let ok = k % 11 != 5;
+        let la = body.task_start(id, 60_000).unwrap();
+        let lb = led.start(id as i64, 60_000).unwrap();
+        body.task_finish(id, &la.token, ok, "r").unwrap();
+        led.finish(id as i64, &lb.token, ok, "r").unwrap();
+        if ok && k % 7 == 0 {
+            body.competence_record("app:mail", rng.next() % 5 != 0).unwrap();
+            comp.record("app:mail", true).unwrap();
+        }
+        k += 1;
+        if k == tasks / 2 {
+            std::thread::sleep(std::time::Duration::from_millis(3));
+            mid_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+    }
+    let mut lat: Lat = Default::default();
+    let (mut same, mut advice_n, mut advice_e, mut events) = (0usize, 0usize, 0usize, 0usize);
+    let calls = 300usize;
+    let ids: Vec<u64> = (0..calls).map(|_| 1 + rng.next() % tasks as u64).collect();
+    let same_rep = |a: &nxdb::body_explain::ExplainReport, b: &nexus_embodb::explain::ExplainReport| {
+        let (ta, tb) = (&a.task, &b.task);
+        (ta.id as i64, ta.parent.map(|x| x as i64), &ta.title, &ta.status, i64::from(ta.attempts), ta.result.as_ref())
+            == (tb.id, tb.parent, &tb.title, &tb.status, tb.attempts, tb.result.as_ref())
+            && a.parent_title == b.parent_title
+            && a.children.iter().map(|(i, t, s)| (*i as i64, t, s)).eq(b.children.iter().map(|(i, t, s)| (*i, t, s)))
+            && a.summary.split("; ").next() == Some(b.summary.as_str())
+    };
+    for &id in &ids {
+        let t0 = Instant::now();
+        let a = body.explain_task(id, Some("mail")).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let ctx = ExplainContext { app: Some("mail"), session: None, pref_scope: None };
+        let b = e_explain(&led, id as i64, ctx, Some(&comp), Some(&lib), None, None, None, None).unwrap();
+        push_lat(&mut lat, "explain", ta, us(t0));
+        same += usize::from(same_rep(&a, &b));
+        advice_n += usize::from(a.competence_advice.is_some());
+        advice_e += usize::from(b.competence_advice.is_some());
+        events += a.events.len();
+    }
+    let st = body.status().unwrap();
+    let (records, tail) = (st.seq, st.tail_records);
+    let probe = ids[0];
+    let n_first = || {
+        med7(|| {
+            let t0 = Instant::now();
+            let b = Body::open(&nb).unwrap();
+            b.explain_task(probe, Some("mail")).unwrap();
+            us(t0)
+        })
+    };
+    let e_first = || {
+        med7(|| {
+            let t0 = Instant::now();
+            let (l, c, s) = (ELedger::open(&el).unwrap(), EComp::open(&ec).unwrap(), ELib::open(&es).unwrap());
+            let ctx = ExplainContext { app: Some("mail"), session: None, pref_scope: None };
+            e_explain(&l, probe as i64, ctx, Some(&c), Some(&s), None, None, None, None).unwrap();
+            us(t0)
+        })
+    };
+    let ta_live = n_first();
+    let tb = e_first();
+    body.close().unwrap();
+    drop((led, comp, lib));
+    let ta_left = n_first();
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.fold().unwrap();
+    drop(w);
+    let ta_fold = n_first();
+    // NXDB only: the same explain as of the moment halfway through the run.
+    let t_hist = med7(|| {
+        let t0 = Instant::now();
+        let h = Body::history_at(&nb, mid_at).unwrap();
+        h.explain_task_at(probe, Some("mail"), mid_at).unwrap();
+        us(t0)
+    });
+    let mut per = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    json!({"tasks": tasks, "steps_run": k, "journal_records": records, "calls": calls, "reports_same": same,
+           "competence_advice_given": {"nxdb": advice_n, "embodb": advice_e},
+           "events_per_report_mean": events as f64 / calls as f64,
+           "reopen_to_explain_us": {"nxdb_live_tail": ta_live, "nxdb_as_left": ta_left, "nxdb_after_fold": ta_fold,
+                                    "embodb": tb, "tail_records_live": tail},
+           "nxdb_explain_at_past_moment_us": t_hist,
+           "calls_us": per})
+}
+
+fn push_lat(lat: &mut Lat, k: &'static str, a: f64, b: f64) {
+    let e = lat.entry(k).or_default();
+    e.0.push(a);
+    e.1.push(b);
+}
+
 /// (H) the code graph on both sides over a copy of `tree`.
 fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let work = root.join("code-tree");
@@ -1462,6 +1594,13 @@ fn main() {
         let edges: usize = arg(&args, "--wait-edges").map_or(10, |v| v.parse().unwrap());
         out.insert("M_waits".into(), waits_workload(&root, c.parse().unwrap(), edges, seed));
         if args.iter().any(|a| a == "--waits-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
+    if let Some(c) = arg(&args, "--explain") {
+        out.insert("O_explain".into(), explain_workload(&root, c.parse().unwrap(), seed));
+        if args.iter().any(|a| a == "--explain-only") {
             println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
             return;
         }

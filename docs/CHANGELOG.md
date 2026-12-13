@@ -2,6 +2,25 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.34: explain a task on the body)
+
+### Added
+- Explain (`crates/nxdb/src/body_explain.rs`, EMB-34 of nexus-embodb): `Body::explain_task(id, app)` and
+  `explain_task_at(id, app, at)` on a history body; embodb's report fields and summary line plus `events` (the task's
+  journal records, lease ids left out, at most 500), `done` (rules, labels met and kept proof of a typed or checked
+  task), `at` and `not_on_body`. Read-only; no format change. `Body::task_events`, `Body::done_rules`,
+  `Ledger::{children_summary, created_ms}`.
+- `nxdb body explain <dir> <id> [--app APP] [--at MOMENT]`; MCP `explain_task` (read, embodb's arguments plus `at`;
+  35 body tools); code `history_trimmed` passed through.
+- Bench workload O (`--explain TASKS [--explain-only]`).
+- Tests: embodb's EMB-34 assertion on a body with events, proof and a past moment; `tests/body_explain.rs` (MCP
+  fields, read-only, `at`, refusals, no write, CLI); lease ids left out of events; 270 nxdb tests.
+- Docs: features/body-explain.md, research/nxdb58-explain.md (+ data); plan row NXDB-58.34 built, new row 58.34b.
+
+### Fixed
+- Competence advice in explain uses the `app:<app>` domain; embodb's explain assesses the bare app name, which is
+  never a valid domain, so it never gave advice for a plain app name (noted for the embodied plan).
+
 ## 2026-12-13 (NXDB-58.32: done criteria on the body)
 
 ### Added
