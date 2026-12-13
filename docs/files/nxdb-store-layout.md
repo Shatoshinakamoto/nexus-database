@@ -15,6 +15,8 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 | `edits.nxdbp` (while edits are in force) | net teach / forget changes since the router was written; the commit point of each edit ([format](nxdb-store-edits.md)) |
 | `edit.lock` | advisory lock file, one editor at a time ([format](nxdb-store-edits.md)) |
 | `research.nxdbp` (optional) | NXDB-38 research cache: cached links and the documents learned from them ([format](nxdb-research-cache.md)) |
+| `research-hits.bin` (optional) | NXDB-38b: counted research lookups since the cache file was last written (40-byte records; folded back by the next remember) ([format](nxdb-research-cache.md)) |
+| `imports.nxdbp` (optional) | NXDB-38b: finished document imports by key, so an unchanged file is not converted again ([format](nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2
 router:
@@ -35,7 +37,8 @@ Every file is an ordinary partition ([nxdb-partition-format.md](nxdb-partition-f
 | Segment | Kind | Content |
 |---|---|---|
 | `docs/jsonl` | table | one JSON object per line: `{"id": <u64>, "text": "<document>"}`; since NXDB-38 a taught document may add `"source": "<citation>"` (a normalised link, `link#part-N`, or a file name with `#part-N`; 1 to 4,096 bytes, no control characters). Readers ignore an unknown key, so older binaries still read these lines (they just do not cite) |
-| `router/sketch` | meta | the shard's word-pair Bloom filter (below); attributes `scheme=nxdb-wordpair-bloom-v1`, `bits_per_item` |
+| `router/sketch` | meta | the shard's word-pair Bloom filter (below); attributes `scheme=nxdb-wordpair-bloom-v1`, `bits_per_item`, and since NXDB-38b `items` (the word pairs the filter was sized for: a teach that appends extends the filter when the size for the new count is unchanged; a missing or inconsistent value only causes a rebuild) |
+| `docs/hashes` (NXDB-38b) | meta | one 16-byte record per line of `docs/jsonl`, in line order: the first 8 bytes of SHA-256 of the document's text, then the line's byte offset (both u64 little-endian); attribute `scheme=nxdb-text-sha256-64-v1`. Teach finds a duplicate text through it (a key match is confirmed against the stored text). Readers check that the length is a whole number of records, the offsets strictly increase and stay inside `docs/jsonl`, and (before an append) that there is one record per line; anything else is treated as absent. Partitions written before NXDB-38b have none and get one on their next rewrite |
 
 ## `router/sketch` bytes (`nxdb-wordpair-bloom-v1`)
 

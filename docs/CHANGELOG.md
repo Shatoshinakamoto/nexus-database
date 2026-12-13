@@ -2,6 +2,47 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-38b: one-shot writes)
+
+### Added
+- `EditStore` (`EditStore::open`, `open_with`, `into_store`): edit-only open for teach, forget, research remember and
+  import. It reads the router's topics and partition list but not the topic word table (`read_router_light`), does
+  not list `parts/`, does not detect the drive class, and reads no sketch when no topic has more than 64 partitions.
+- `Store::teach_many` / `EditStore::teach_many`: several documents as one edit (each changed partition written once,
+  one log sync, one commit); same files, roots, ids, duplicates and edits as one-by-one teaches.
+- Partition segment `docs/hashes` (scheme `nxdb-text-sha256-64-v1`, 16 bytes a document: first 8 bytes of
+  SHA-256 of the text, line offset), written by `store build` and every edit; the duplicate check compares keys and
+  confirms a match byte for byte. Partitions without it are checked the NXDB-37 way.
+- `imports.nxdbp` (`nxdb-imports-v1`): records of finished imports by key (`store::import_key`); `store::import_unchanged`
+  answers a re-import of an unchanged file without converting it (docx 0.25 s -> 4 ms, catdb 35 ms).
+  `EditStore::import_document_keyed`, `ExternalConverter::identity`.
+- Research cache format v2 (`nxdb-research-v2`; v1 still read): store-state stamp, document line offsets, hit log
+  `research-hits.bin` (40-byte records), lazy per-entry validation. Lookup 7.8 -> 2.7 ms (catdb 4.0 ms).
+- `PartitionWriter::create_replacing` (synced temp file, rename, one folder sync); attributes `items` on sketch
+  segments, `max_id` on `ids.nxdbp`, `ids_base` on `edits.nxdbp`.
+- Tests `batch_teach_equals_one_by_one_and_edit_only_equals_full`,
+  `duplicate_check_by_hash_is_exact_and_falls_back_without_records`, `reimport_of_an_unchanged_file_skips_the_conversion`,
+  `hit_log_stamp_and_offsets_keep_lookups_exact`, `replacing_writer_swaps_the_file_in_one_step`; 121 unit + 2
+  process tests.
+- `scripts/bench/nxdb38b_scale.py` + docs/commands/nxdb38b-scale.md; results docs/research/nxdb38b-one-shot-writes.md
+  with data/nxdb38b/{bench,scale,experiments}.json. Plan rows NXDB-38e (append-only commit journal) and NXDB-38f
+  (one-shot compose speed).
+
+### Changed
+- Imports and page remembers are one edit (120-part docx import 0.94 -> 0.08 s, catdb 1.0 s). Research remember
+  48 -> 14.8 ms (catdb 13.4 ms: still behind, row NXDB-38e). Peak RAM of a remember 23.5 -> 12.0 MiB.
+- An append ORs the new word pairs into the partition's sketch instead of re-sketching every document when the
+  filter size is unchanged; the file equals a rebuild.
+- A new id comes from `ids_base` / `max_id` instead of loading the id index.
+- `store build` output changed: every partition now holds `docs/hashes`, so roots of newly built stores differ from
+  those built before.
+- `--sketch-ram-mb` has no effect on teach, forget, research-remember and import (still range-checked).
+
+### Fixed
+- The folder sync after a rename ran `File::open` on a folder, which fails on Windows; it now runs on Unix only.
+- Test `ram_cap_and_tampering` flips a byte of the sketch segment (the last byte of a partition is now in
+  `docs/hashes`, which an open does not read).
+
 ## 2026-12-12 (NXDB-38d: long documents cut to their answer)
 
 ### Added

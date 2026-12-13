@@ -1,5 +1,51 @@
 # Security log
 
+## 2026-12-13 — One-shot writes: hash records, import records, hit log, atomic replace (NXDB-38b)
+- **Type:** hardening (new files and fast paths, built with their checks) + patch (Windows folder sync) + accepted
+  risk (hit log counters)
+- **CVE / CWE / advisory:** none; CWE-345 / CWE-328 (hash keys never trusted alone), CWE-20 / CWE-129 / CWE-400
+  (record parsing and caps), CWE-200 (converter path), CWE-367 / CWE-662 (atomic replace, crash order)
+- **Severity:** n/a (new feature; the Windows fix is a portability bug, not a vulnerability)
+- **Affected:** crates/nxdb `store.rs` (`docs/hashes`, `parse_hashes`, `read_router_light`, `open_inner`),
+  `store_edit.rs` (`EditStore`, `teach_many`, `hash_match`, `find_duplicate`, `read_hashes`), `store_import.rs`
+  (`imports.nxdbp`, `import_key`, `import_unchanged`, `record_import`), `store_research.rs` (v2 cache, hit log),
+  `partition.rs` (`create_replacing`, folder sync), `bin/nxdb.rs` (teach / forget / remember / import)
+- **What changed:**
+  - Duplicate check by 8-byte SHA-256 keys. A key match is only a candidate: the line is read from the
+    chunk-verified partition and compared byte for byte, so a collision (or a crafted key) can never merge two
+    texts. The records sit inside the partition's Merkle root. A size that is not a multiple of 16, a count other
+    than the line count, or offsets that do not strictly rise inside the documents make the records count as absent
+    (the NXDB-37 check runs instead).
+  - Import records (`imports.nxdbp`): a partition file (chunk SHA-256 + Merkle root), strict JSON with unknown keys
+    refused, at most 64 MiB and 10,000 records (oldest dropped), bound to the router root. The key is SHA-256 over
+    length-prefixed fields: topic, name, part size, label, converter identity and the file's SHA-256. A record
+    answers only when every id it added is still in the committed edits and none of its ids was forgotten. The
+    converter's path is only hashed, never stored. The record is written after the commit; a lost record costs
+    one normal import.
+  - Research cache v2: the store-state stamp (router root, edits generation, cited partition roots) decides whether
+    the fast lookup may skip the partition list; a stale stamp or a moved line takes the exact slow path. Each
+    document is still read through a verified chunk. The hit log has fixed 40-byte records, a torn tail is cut, at
+    most 2 MiB is read, and records of another epoch are ignored.
+  - `PartitionWriter::create_replacing`: synced temp file, rename, folder sync. A reader sees the old file or the new
+    one, never half of one. The edits file's rename stays the commit point; `open` still rolls interrupted
+    partition renames forward.
+  - Edit-only open still checks the router manifest, the edits file and every partition it reads by root.
+  - Patch: the folder sync opened a folder with `File::open`, which fails on Windows; it now runs on Unix only (NTFS
+    journals the rename).
+- **Accepted risk:** the hit log is not hashed. Someone who can write the store folder can raise or reset hit
+  counters. A record only adds to a counter; it never changes which text a lookup returns, and the same person
+  could delete any store file anyway. Keep store folders writable by their owner only.
+- **Why it is secure now:** every byte served still comes from chunk-verified partitions (NIST SI-7, CWE-345); new
+  parsers are size-capped and fail closed to the slower exact path (CWE-20, CWE-400, NIST SC-5); local paths stay
+  out of the store (CWE-200); file replacement is atomic (CWE-367, CWE-662). No new dependency (Cargo.lock
+  unchanged; serde =1.0.230, serde_json =1.0.157, sha2 =0.10.9 as checked on OSV 2026-12-12).
+- **Verification:** `cargo test --release -p nxdb` (121 unit + 2 process tests, including
+  `duplicate_check_by_hash_is_exact_and_falls_back_without_records`, `reimport_of_an_unchanged_file_skips_the_conversion`,
+  `hit_log_stamp_and_offsets_keep_lookups_exact`, `replacing_writer_swaps_the_file_in_one_step`, and
+  `ram_cap_and_tampering`), `cargo clippy --release -p nxdb --all-targets -- -D warnings` clean. NXDB-38 bench on
+  fresh store copies: every citation and answer count equal or better
+  (docs/research/nxdb38b-one-shot-writes.md).
+
 ## 2026-12-12 — Bounded cutting of long documents (NXDB-38d)
 - **Type:** hardening (new text processing, built with its limits)
 - **CVE / CWE / advisory:** none; CWE-400

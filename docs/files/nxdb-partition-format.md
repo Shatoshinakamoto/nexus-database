@@ -67,6 +67,14 @@ Segment entry:
 
 A tensor whose name does not fit the name rules is stored as `tensor-idx/<index>`.
 
+## Writing a file
+
+`PartitionWriter::create` writes a new path only (an existing file is refused). NXDB-38b adds
+`PartitionWriter::create_replacing` for store files that are replaced whole (`edits.nxdbp`, `research.nxdbp`,
+`imports.nxdbp`): it writes `.<file>.tmp-<pid>` (created new, never followed), syncs it, renames it over the target and syncs the folder (Unix;
+on Windows NTFS journals the rename and std cannot open a folder). A reader sees the old file or the new one. The
+file format is the same either way.
+
 ## Changing the format
 
 Any change to the layout or hashes needs a new `version` and `format` name, a reader that refuses what it does not

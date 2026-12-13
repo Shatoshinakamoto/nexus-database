@@ -35,7 +35,7 @@
 //          MIT OR Apache-2.0) so both databases give one link the same key.
 // =============================================================================
 
-use super::edit::{clear_next, lock_once, next_of, publish_next, roll_forward, Edits, MAX_TEXT_BYTES};
+use super::edit::{clear_next, lock_once, roll_forward, Edits, NewDoc, MAX_TEXT_BYTES};
 use super::import::{chunk_markdown, DEFAULT_CHUNK_CHARS, MAX_DOC_CHUNKS};
 use super::{
     is_part_file, read_leaves_and_parts, read_segment, DocLine, SlicedUse, Store, MAX_DOCS_BYTES, ROUTER_FORMAT,
@@ -46,13 +46,23 @@ use crate::router::valid_topic;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// The research cache file in a store folder.
 pub const RESEARCH_FILE: &str = "research.nxdbp";
-/// Format tag of research.nxdbp.
-pub const RESEARCH_FORMAT: &str = "nxdb-research-v1";
+/// Format tag of research.nxdbp written now (NXDB-38b: v2 adds the store-state stamp and the hit-log epoch).
+pub const RESEARCH_FORMAT: &str = "nxdb-research-v2";
+/// Format tag of research.nxdbp before NXDB-38b (still read: no stamp, epoch 0).
+const RESEARCH_FORMAT_V1: &str = "nxdb-research-v1";
+/// NXDB-38b: hit log beside research.nxdbp: 40-byte records (32-byte link key, 8-byte epoch LE), appended and synced
+/// by a counted lookup instead of rewriting research.nxdbp.
+pub const HITS_FILE: &str = "research-hits.bin";
+const HIT_RECORD: usize = 40;
+/// Hit log size at which a counted lookup folds the hits into research.nxdbp (26,214 hits).
+const MAX_HITS_BYTES: u64 = 1 << 20;
 /// Longest accepted link (catdb's cap).
 pub const MAX_URL_LEN: usize = 2048;
 /// Longest kept title, in characters (catdb's cap).
@@ -165,6 +175,10 @@ struct DocRef {
     /// True when this cache taught it (it carries this link as its source); only such documents are forgotten when
     /// the page changes. False: the same text was already in the topic (taught by hand or from another link).
     owned: bool,
+    /// NXDB-38b: byte offset of its line in the partition's `docs/jsonl` when it was taught (a lookup reads that
+    /// one chunk first; a line that moved since, after a forget in the same partition, is found by a full read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offset: Option<u64>,
 }
 
 /// One cached link.
@@ -186,6 +200,32 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct EntriesFile {
     entries: Vec<Entry>,
+    /// NXDB-38b: the store state the file was written at, with the roots of the partitions its entries name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<Stamp>,
+    /// NXDB-38b: hits in the hit log with this epoch are not yet in the entries' `hits`.
+    #[serde(default)]
+    epoch: u64,
+}
+
+/// NXDB-38b: "when the store's router root is `router_root` and its edits generation is `generation`, partition
+/// file F has root `roots[F]`". Every edit raises the generation and a compaction changes the router root, so while
+/// both still match, these roots are the committed ones and a lookup needs neither the router's partition list nor
+/// the edits file (1.5 + 0.5 ms of a 241k-store lookup).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stamp {
+    router_root: String,
+    generation: u64,
+    roots: BTreeMap<String, String>,
+}
+
+/// research.nxdbp in memory.
+#[derive(Debug, Default)]
+struct Cache {
+    entries: BTreeMap<String, Entry>,
+    state: Option<Stamp>,
+    epoch: u64,
 }
 
 /// What a lookup found (`status`: `fresh`, `stale` or `missing`).
@@ -244,16 +284,27 @@ pub struct ResearchReport {
 ///
 /// Security: chunk-verified read, size cap, unknown keys refused, every value re-checked (CWE-20, CWE-502 n/a: JSON
 /// into fixed types only, NIST SI-7).
-fn load(dir: &Path) -> Result<BTreeMap<String, Entry>, String> {
+fn load(dir: &Path) -> Result<Cache, String> {
+    load_checked(dir, None)
+}
+
+/// `load`; with `only` = Some(key) the per-entry checks (link normalisation, key hash, title, topic, documents) run
+/// for that entry alone (NXDB-38b: a lookup returns one entry; checking every link cost 0.5 ms of a 4 ms lookup).
+/// Duplicate keys and the stamp are always checked. A counted lookup that rewrites the file writes the other
+/// entries back unchanged (they came from the same verified file and are never shown).
+fn load_checked(dir: &Path, only: Option<&str>) -> Result<Cache, String> {
     let path = dir.join(RESEARCH_FILE);
     if !path.exists() {
-        return Ok(BTreeMap::new());
+        return Ok(Cache::default());
     }
     let mut r = PartitionReader::open(&path).map_err(|e| format!("{RESEARCH_FILE}: {e}"))?;
     let a = &r.manifest().attrs;
-    if a.get("research_format").map(String::as_str) != Some(RESEARCH_FORMAT)
-        || a.get("store_format").map(String::as_str) != Some(STORE_FORMAT)
-    {
+    let v1 = match a.get("research_format").map(String::as_str) {
+        Some(RESEARCH_FORMAT) => false,
+        Some(RESEARCH_FORMAT_V1) => true,
+        _ => return Err(format!("{RESEARCH_FILE} has an unknown format")),
+    };
+    if a.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err(format!("{RESEARCH_FILE} has an unknown format"));
     }
     let f: EntriesFile = serde_json::from_slice(&read_segment(&mut r, "research/entries", MAX_FILE_BYTES)?)
@@ -262,8 +313,25 @@ fn load(dir: &Path) -> Result<BTreeMap<String, Entry>, String> {
         return Err(format!("{RESEARCH_FILE} holds too many links"));
     }
     let bad = |what: &str| Err(format!("{RESEARCH_FILE} has an invalid {what}"));
+    // SECURITY: the stamp is untrusted input like the rest of the file: 64-hex roots, allow-listed partition names,
+    // bounded (CWE-20, CWE-22, CWE-400). A v1 file has none.
+    if let Some(st) = &f.state {
+        if v1
+            || !is_hex64(&st.router_root)
+            || st.roots.len() > super::MAX_PARTITIONS
+            || st.roots.iter().any(|(n, r)| !is_part_file(n) || !is_hex64(r))
+        {
+            return bad("store stamp");
+        }
+    }
     let mut out = BTreeMap::new();
     for e in f.entries {
+        if only.is_some_and(|k| k != e.key) {
+            if out.insert(e.key.clone(), e).is_some() {
+                return bad("duplicate link");
+            }
+            continue;
+        }
         if normalize_url(&e.url).ok().as_deref() != Some(e.url.as_str()) || url_key(&e.url) != e.key {
             return bad("link");
         }
@@ -288,21 +356,29 @@ fn load(dir: &Path) -> Result<BTreeMap<String, Entry>, String> {
             return bad("duplicate link");
         }
     }
-    Ok(out)
+    Ok(Cache {
+        entries: out,
+        state: f.state,
+        epoch: f.epoch,
+    })
 }
 
 /// Writes research.nxdbp copy-on-write. Caller holds the edit lock.
-fn save(dir: &Path, entries: &BTreeMap<String, Entry>) -> Result<(), String> {
+fn save(dir: &Path, c: &Cache) -> Result<(), String> {
     let path = dir.join(RESEARCH_FILE);
     clear_next(&path)?;
+    let entries = &c.entries;
     let f = EntriesFile {
         entries: entries.values().cloned().collect(),
+        state: c.state.clone(),
+        epoch: c.epoch,
     };
     let json = serde_json::to_vec(&f).map_err(|_| "cannot encode the research cache".to_string())?;
     if json.len() as u64 > MAX_FILE_BYTES {
         return Err("the research cache is full".into());
     }
-    let mut w = PartitionWriter::create(&next_of(&path), 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
+    // NXDB-38b: synced temp file renamed over research.nxdbp, folder synced (one folder sync instead of two).
+    let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
         .map_err(|e| e.to_string())?;
     w.set_attr("store_format", STORE_FORMAT);
     w.set_attr("research_format", RESEARCH_FORMAT);
@@ -316,23 +392,248 @@ fn save(dir: &Path, entries: &BTreeMap<String, Entry>) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     w.finish().map_err(|e| e.to_string())?;
-    publish_next(&path)
+    Ok(())
 }
 
-/// The lookup shared by the open-store path and the light path: `texts` returns a page's document texts (None when
-/// one was forgotten). Counting re-reads the cache under the edit lock and rewrites it.
+/// NXDB-38b: hits recorded in the hit log under `epoch`, per link key (records of other epochs were folded into
+/// research.nxdbp already, or belong to a file that a crash replaced: ignored).
+///
+/// Security: fixed 40-byte records, a torn last record ignored, at most 2 MiB read (CWE-20, CWE-400); a record
+/// only ever adds to a counter (it can never change which text a lookup returns).
+fn read_hits(dir: &Path, epoch: u64) -> Result<HashMap<String, u64>, String> {
+    let mut f = match File::open(dir.join(HITS_FILE)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(_) => return Err("cannot read the research hit log".into()),
+    };
+    let mut b = Vec::new();
+    Read::by_ref(&mut f)
+        .take(2 * MAX_HITS_BYTES)
+        .read_to_end(&mut b)
+        .map_err(|_| "cannot read the research hit log".to_string())?;
+    let mut out = HashMap::new();
+    for r in b.chunks_exact(HIT_RECORD) {
+        if u64::from_le_bytes(r[32..].try_into().expect("8 bytes")) == epoch {
+            *out.entry(hex(&r[..32])).or_insert(0u64) += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// NXDB-38b: appends one hit for link `key` (64 hex) under `epoch` and syncs it (as durable as catdb's
+/// `UPDATE ... hits = hits + 1`, at a 40-byte append instead of a research.nxdbp rewrite). Returns the log size.
+/// Caller holds the edit lock.
+fn append_hit(dir: &Path, key: &str, epoch: u64) -> Result<u64, String> {
+    let err = |_| "cannot write the research hit log".to_string();
+    let mut rec = Vec::with_capacity(HIT_RECORD);
+    for i in 0..32 {
+        let byte = key
+            .get(2 * i..2 * i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .ok_or("bad link key")?;
+        rec.push(byte);
+    }
+    rec.extend_from_slice(&epoch.to_le_bytes());
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(HITS_FILE))
+        .map_err(err)?;
+    let len = f.metadata().map_err(err)?.len();
+    // A crash can leave a torn record: cut it so every record stays aligned.
+    if len % HIT_RECORD as u64 != 0 {
+        f.set_len(len - len % HIT_RECORD as u64).map_err(err)?;
+    }
+    f.write_all(&rec).and_then(|_| f.sync_data()).map_err(err)?;
+    f.metadata().map(|m| m.len()).map_err(err)
+}
+
+/// NXDB-38b: adds the hit log's hits (current epoch) to the entries and starts a new epoch; the caller saves the
+/// cache, then removes the log (`drop_hits`). A crash before the save keeps the old file and its log; after it, the
+/// leftover records carry the old epoch and are ignored.
+fn fold_hits(dir: &Path, c: &mut Cache) -> Result<(), String> {
+    for (k, n) in read_hits(dir, c.epoch)? {
+        if let Some(e) = c.entries.get_mut(&k) {
+            e.hits = e.hits.saturating_add(n);
+        }
+    }
+    c.epoch = c.epoch.wrapping_add(1);
+    Ok(())
+}
+
+/// Removes the hit log after its hits were folded and saved (best effort: stale records are ignored anyway).
+fn drop_hits(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(HITS_FILE));
+}
+
+/// NXDB-38b: the store's committed state (router root, edits generation in force), read from the router's and the
+/// edits file's manifests only. None when an edits file belongs to another router state (the slow path then
+/// reports the inconsistency).
+fn store_state(dir: &Path) -> Result<Option<(String, u64)>, String> {
+    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let a = &rr.manifest().attrs;
+    if a.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
+        return Err("not an nxdb store".into());
+    }
+    let root = rr.manifest().root.clone();
+    let folded = a
+        .get("edits_generation")
+        .and_then(|g| g.parse::<u64>().ok())
+        .unwrap_or(0);
+    let generation = match PartitionReader::open(&dir.join(super::edit::EDITS_FILE)) {
+        Ok(er) => {
+            let ea = &er.manifest().attrs;
+            match ea.get("generation").and_then(|g| g.parse::<u64>().ok()) {
+                Some(g) if g > folded => {
+                    if ea.get("base_router_root") != Some(&root) {
+                        return Ok(None);
+                    }
+                    g
+                }
+                Some(_) => folded,
+                None => return Ok(None),
+            }
+        }
+        Err(_) if !dir.join(super::edit::EDITS_FILE).exists() => folded,
+        Err(_) => return Ok(None),
+    };
+    Ok(Some((root, generation)))
+}
+
+/// NXDB-38b fast path: a page's texts read with the roots the cache's stamp recorded, when the store is still in the
+/// stamped state. None (use the slow path) when there is no stamp, the store changed, a partition is not stamped,
+/// or a partition's root differs (an edit to finish, or damage: the slow path decides which).
+///
+/// Security: same checks as the slow path: the partition must have the committed root and every chunk is verified
+/// (NIST SI-7, CWE-345); each text must still have the SHA-256 recorded when it was learned.
+fn fast_texts(dir: &Path, state: Option<&Stamp>, docs: &[DocRef]) -> Result<Option<Option<Vec<String>>>, String> {
+    let Some(st) = state else {
+        return Ok(None);
+    };
+    match store_state(dir)? {
+        Some((root, generation)) if root == st.router_root && generation == st.generation => {}
+        _ => return Ok(None),
+    }
+    let wanted = ids_by_part(docs);
+    let mut readers: HashMap<&str, PartitionReader> = HashMap::new();
+    let mut full: HashMap<&str, HashMap<u64, String>> = HashMap::new();
+    let mut out = Vec::with_capacity(docs.len());
+    for d in docs {
+        let p = d.partition.as_str();
+        if !readers.contains_key(p) {
+            let Some(want) = st.roots.get(p) else {
+                return Ok(None);
+            };
+            let Ok(r) = PartitionReader::open(&dir.join("parts").join(p)) else {
+                return Ok(None);
+            };
+            if r.manifest().root != *want {
+                return Ok(None);
+            }
+            readers.insert(p, r);
+        }
+        let r = readers.get_mut(p).expect("opened above");
+        // NXDB-38b: the document's own line first (one verified chunk), when its offset is known and still holds it.
+        let quick = d
+            .offset
+            .and_then(|off| line_at(r, off))
+            .and_then(|l| serde_json::from_slice::<DocLine>(&l).ok())
+            .filter(|x| x.id == d.id && sha_hex(&x.text) == d.sha256);
+        if let Some(x) = quick {
+            out.push(x.text);
+            continue;
+        }
+        if !full.contains_key(p) {
+            let Ok(data) = read_segment(r, "docs/jsonl", MAX_DOCS_BYTES) else {
+                return Ok(None);
+            };
+            full.insert(p, doc_texts(&data, &wanted[p]));
+        }
+        match full[p].get(&d.id) {
+            Some(text) if sha_hex(text) == d.sha256 => out.push(text.clone()),
+            _ => return Ok(Some(None)),
+        }
+    }
+    Ok(Some(Some(out)))
+}
+
+/// Longest document line read by offset (64 KiB of text JSON-escaped, plus its source): 1 MiB (CWE-400).
+const MAX_LINE_BYTES: u64 = 1 << 20;
+
+/// NXDB-38b: the `docs/jsonl` line starting at byte `off` (without its newline), reading whole verified chunks from
+/// `off` until a newline; None when `off` is out of range, no newline comes within 1 MiB, or a chunk fails its check.
+fn line_at(r: &mut PartitionReader, off: u64) -> Option<Vec<u8>> {
+    let len = r.segment("docs/jsonl")?.length;
+    let cb = r.manifest().chunk_bytes;
+    if off >= len {
+        return None;
+    }
+    let mut end = (off / cb + 1) * cb;
+    loop {
+        let to = end.min(len);
+        let b = r.read_range("docs/jsonl", off, to - off, MAX_LINE_BYTES).ok()?;
+        if let Some(n) = b.iter().position(|c| *c == b'\n') {
+            return Some(b[..n].to_vec());
+        }
+        if to == len || to - off >= MAX_LINE_BYTES {
+            return None;
+        }
+        end += cb;
+    }
+}
+
+/// The texts of documents `want` in a partition's verified `docs/jsonl` bytes (first line per id; other lines
+/// skipped). NXDB-38b: a line that starts `{"id":N,` (how nxdb writes every line: keys in sorted order) with N not
+/// wanted is skipped without parsing (a 0.5 MB partition: 1.2 -> 0.4 ms); any other line is parsed in full, so a
+/// line in another shape is never missed.
+fn doc_texts(data: &[u8], want: &std::collections::HashSet<u64>) -> HashMap<u64, String> {
+    let mut out = HashMap::new();
+    for l in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let quick = l.strip_prefix(b"{\"id\":").and_then(|r| {
+            let n = r.iter().take_while(|c| c.is_ascii_digit()).count();
+            if n == 0 || n > 20 || r.get(n) != Some(&b',') {
+                return None;
+            }
+            std::str::from_utf8(&r[..n]).ok()?.parse::<u64>().ok()
+        });
+        if quick.is_some_and(|i| !want.contains(&i)) {
+            continue;
+        }
+        if let Ok(d) = serde_json::from_slice::<DocLine>(l) {
+            if want.contains(&d.id) {
+                out.entry(d.id).or_insert(d.text);
+            }
+        }
+    }
+    out
+}
+
+/// Ids wanted per partition file.
+fn ids_by_part(docs: &[DocRef]) -> HashMap<&str, std::collections::HashSet<u64>> {
+    let mut m: HashMap<&str, std::collections::HashSet<u64>> = HashMap::new();
+    for d in docs {
+        m.entry(d.partition.as_str()).or_default().insert(d.id);
+    }
+    m
+}
+
+/// The lookup shared by the open-store path and the light path. `slow` returns a page's document texts (None when
+/// one was forgotten) and a fresh stamp of the store. Counting appends to the hit log under the edit lock; a cache
+/// whose stamp is missing or stale is rewritten once with a fresh stamp (and its hits folded), so the next lookups
+/// take the fast path.
 fn lookup_with(
     dir: &Path,
     url: &str,
     count_hit: bool,
     now: i64,
-    texts: impl Fn(&[DocRef]) -> Result<Option<Vec<String>>, String>,
+    slow: impl FnOnce(&[DocRef], &Cache) -> Result<(Option<Vec<String>>, Option<Stamp>), String>,
+    try_fast: bool,
 ) -> Result<ResearchLookup, String> {
     let norm = normalize_url(url)?;
     let key = url_key(&norm);
     let _lock = if count_hit { lock_once(dir)? } else { None };
-    let mut entries = load(dir)?;
-    let Some(e) = entries.get_mut(&key) else {
+    let mut c = load_checked(dir, Some(&key))?;
+    let Some(e) = c.entries.get(&key) else {
         return Ok(ResearchLookup::Missing { url: norm });
     };
     if e.expires_at.is_some_and(|x| x <= now) {
@@ -341,11 +642,38 @@ fn lookup_with(
             fetched_at: e.fetched_at,
         });
     }
-    let texts = texts(&e.docs)?;
+    let docs = e.docs.clone();
+    let fast = if try_fast {
+        fast_texts(dir, c.state.as_ref(), &docs)?
+    } else {
+        None
+    };
+    let (texts, restamp) = match fast {
+        Some(t) => (t, None),
+        None => slow(&docs, &c)?,
+    };
+    let logged = read_hits(dir, c.epoch)?.get(&key).copied().unwrap_or(0);
+    let mut hits = c.entries[&key].hits.saturating_add(logged);
     if count_hit {
-        e.hits = e.hits.saturating_add(1);
+        hits = hits.saturating_add(1);
+        let rewrite = restamp.is_some() && restamp != c.state;
+        if rewrite {
+            // One rewrite: hits folded (this one included), fresh stamp, new epoch.
+            fold_hits(dir, &mut c)?;
+            if let Some(e) = c.entries.get_mut(&key) {
+                e.hits = e.hits.saturating_add(1);
+            }
+            c.state = restamp;
+            save(dir, &c)?;
+            drop_hits(dir);
+        } else if append_hit(dir, &key, c.epoch)? > MAX_HITS_BYTES {
+            fold_hits(dir, &mut c)?;
+            save(dir, &c)?;
+            drop_hits(dir);
+        }
     }
-    let out = ResearchLookup::Fresh {
+    let e = &c.entries[&key];
+    Ok(ResearchLookup::Fresh {
         url: norm,
         title: e.title.clone(),
         topic: texts.as_ref().map(|_| e.topic.clone()),
@@ -354,12 +682,28 @@ fn lookup_with(
         docs: e.docs.iter().map(|d| d.id).collect(),
         fetched_at: e.fetched_at,
         expires_at: e.expires_at,
-        hits: e.hits,
-    };
-    if count_hit {
-        save(dir, &entries)?;
+        hits,
+    })
+}
+
+/// The stamp for `entries` given the root of each partition file (`root_of`); None when one is unknown.
+fn stamp_with(
+    router_root: &str,
+    generation: u64,
+    entries: &BTreeMap<String, Entry>,
+    root_of: impl Fn(&str) -> Option<String>,
+) -> Option<Stamp> {
+    let mut roots = BTreeMap::new();
+    for d in entries.values().flat_map(|e| &e.docs) {
+        if !roots.contains_key(&d.partition) {
+            roots.insert(d.partition.clone(), root_of(&d.partition)?);
+        }
     }
-    Ok(out)
+    Some(Stamp {
+        router_root: router_root.to_string(),
+        generation,
+        roots,
+    })
 }
 
 /// NXDB-38 light path: the roots a v2 store's partitions must have, read without the topic models (the router's
@@ -368,6 +712,9 @@ struct LightRoots {
     dir: PathBuf,
     listed: HashMap<String, String>,
     edits: Option<Edits>,
+    /// NXDB-38b: router root and edits generation in force (for a fresh stamp).
+    router_root: String,
+    generation: u64,
 }
 
 impl LightRoots {
@@ -384,11 +731,24 @@ impl LightRoots {
         let router_root = rr.manifest().root.clone();
         let (_, parts) = read_leaves_and_parts(&mut rr)?;
         let edits = Edits::load_for(dir, &router_root, folded)?;
+        let generation = edits.as_ref().map_or(folded.unwrap_or(0), |e| e.generation);
         Ok(Some(LightRoots {
             dir: dir.to_path_buf(),
             listed: parts.into_iter().map(|p| (p.file, p.root)).collect(),
             edits,
+            router_root,
+            generation,
         }))
+    }
+
+    /// The committed root of partition file `name`, if it is in the store.
+    fn root(&self, name: &str) -> Option<String> {
+        let edited = self
+            .edits
+            .as_ref()
+            .and_then(|e| e.parts.get(name))
+            .map(|p| p.root.clone());
+        edited.or_else(|| self.listed.get(name).cloned())
     }
 
     /// Same answer as `Store::page_texts`, reading each named partition once.
@@ -396,11 +756,13 @@ impl LightRoots {
     /// Security: a partition must have the root the router or the committed edits name (an interrupted edit is
     /// finished from its `.next` file, as `open` does); every chunk is verified while reading (NIST SI-7, CWE-345).
     fn texts(&self, docs: &[DocRef]) -> Result<Option<Vec<String>>, String> {
+        let wanted = ids_by_part(docs);
         let mut cache: HashMap<&str, HashMap<u64, String>> = HashMap::new();
         let mut out = Vec::with_capacity(docs.len());
         for d in docs {
             if !cache.contains_key(d.partition.as_str()) {
-                cache.insert(d.partition.as_str(), self.read_part(&d.partition)?);
+                let p = d.partition.as_str();
+                cache.insert(p, self.read_part(p, &wanted[p])?);
             }
             match cache[d.partition.as_str()].get(&d.id) {
                 Some(text) if sha_hex(text) == d.sha256 => out.push(text.clone()),
@@ -410,7 +772,7 @@ impl LightRoots {
         Ok(Some(out))
     }
 
-    fn read_part(&self, name: &str) -> Result<HashMap<u64, String>, String> {
+    fn read_part(&self, name: &str, ids: &std::collections::HashSet<u64>) -> Result<HashMap<u64, String>, String> {
         let edited = self
             .edits
             .as_ref()
@@ -433,23 +795,32 @@ impl LightRoots {
             }
         }
         let data = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).map_err(|_| failed())?;
-        Ok(data
-            .split(|b| *b == b'\n')
-            .filter(|l| !l.is_empty())
-            .filter_map(|l| serde_json::from_slice::<DocLine>(l).ok())
-            .map(|d| (d.id, d.text))
-            .collect())
+        Ok(doc_texts(&data, ids))
     }
 }
 
-/// NXDB-38: looks a link up without opening the whole store: reads research.nxdbp, the router's partition list and
-/// the partitions of the page only (no topic models), so a one-shot lookup costs milliseconds. A store with a v1
-/// router falls back to a full open. Same answers and errors as [`Store::research_lookup`].
+/// NXDB-38: looks a link up without opening the whole store. NXDB-38b: when the store is still in the state the
+/// cache was stamped at, only research.nxdbp, the router's and edits file's manifests and the page's partitions are
+/// read; otherwise the router's partition list and the edits too (and a counted lookup re-stamps the cache). A store
+/// with a v1 router falls back to a full open. Same answers and errors as [`Store::research_lookup`].
 pub fn research_lookup_dir(dir: &Path, url: &str, count_hit: bool) -> Result<ResearchLookup, String> {
-    match LightRoots::load(dir)? {
-        Some(l) => lookup_with(dir, url, count_hit, now_secs(), |docs| l.texts(docs)),
-        None => Store::open_with(dir, 0, SlicedUse::OneShot)?.research_lookup(url, count_hit),
-    }
+    lookup_with(
+        dir,
+        url,
+        count_hit,
+        now_secs(),
+        |docs, c| match LightRoots::load(dir)? {
+            Some(l) => {
+                let stamp = stamp_with(&l.router_root, l.generation, &c.entries, |n| l.root(n));
+                Ok((l.texts(docs)?, stamp))
+            }
+            None => {
+                let st = Store::open_with(dir, 0, SlicedUse::OneShot)?;
+                Ok((st.page_texts(docs)?, st.stamp(&c.entries)))
+            }
+        },
+        true,
+    )
 }
 
 impl Store {
@@ -465,7 +836,28 @@ impl Store {
     }
 
     pub(crate) fn research_lookup_at(&self, url: &str, count_hit: bool, now: i64) -> Result<ResearchLookup, String> {
-        lookup_with(&self.dir, url, count_hit, now, |docs| self.page_texts(docs))
+        lookup_with(
+            &self.dir,
+            url,
+            count_hit,
+            now,
+            |docs, c| Ok((self.page_texts(docs)?, self.stamp(&c.entries))),
+            false,
+        )
+    }
+
+    /// NXDB-38b: the research cache stamp for `entries` as this handle sees the store (None when an entry names a
+    /// partition this handle does not know).
+    fn stamp(&self, entries: &BTreeMap<String, Entry>) -> Option<Stamp> {
+        let by_name: HashMap<&str, usize> = self
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| Some((f.file_name()?.to_str()?, i)))
+            .collect();
+        stamp_with(&self.router_root, self.generation(), entries, |n| {
+            by_name.get(n).map(|&i| self.metas[i].root.clone())
+        })
     }
 
     /// The texts of a page's documents, or None when any of them was forgotten (or replaced under its id).
@@ -546,7 +938,10 @@ impl Store {
         let sha = sha_hex(content);
         // SECURITY: one writer for the whole remember: forgets, teaches and the cache file (CWE-362).
         let _lock = lock_once(&self.dir)?;
-        let mut entries = load(&self.dir)?;
+        let mut cache = load(&self.dir)?;
+        // NXDB-38b: counted hits since the last write are folded in (this write starts a new hit-log epoch).
+        fold_hits(&self.dir, &mut cache)?;
+        let entries = &mut cache.entries;
         if !entries.contains_key(&key) && entries.len() >= MAX_ENTRIES {
             return Err("the research cache is full".into());
         }
@@ -601,32 +996,45 @@ impl Store {
                 .collect();
             (pieces, truncated)
         };
-        let mut docs = Vec::with_capacity(pieces.len());
+        // A part without words (a rule line) is skipped, as catdb does; a one-piece page without words is refused.
+        let pieces: Vec<&(String, String)> = pieces
+            .iter()
+            .filter(|(t, _)| pieces.len() == 1 || !crate::router::tokens(t).is_empty())
+            .collect();
+        // NXDB-38b: every piece in ONE edit (one partition write per partition, one log sync, one commit).
+        let batch: Vec<NewDoc<'_>> = pieces
+            .iter()
+            .map(|(t, src)| NewDoc {
+                text: t,
+                source: Some(src),
+                id: None,
+            })
+            .collect();
+        let reports = self.teach_many(topic, &batch)?;
+        let mut docs = Vec::with_capacity(reports.len());
         let mut new = 0;
-        for (text, src) in &pieces {
-            let r = match self.teach_with_source(topic, text, None, Some(src)) {
-                Ok(r) => r,
-                // A part without words (a rule line) is skipped, as catdb does.
-                Err(e) if e == "text has no words" && pieces.len() > 1 => continue,
-                Err(e) => return Err(e),
-            };
+        let mut rewritten: HashMap<&str, u64> = HashMap::new();
+        for (r, (text, src)) in reports.iter().zip(&pieces) {
             let owned = match r.duplicate_of {
                 None => {
                     new += 1;
-                    written += r.partition_doc_bytes;
+                    let b = rewritten.entry(r.partition.as_str()).or_insert(0);
+                    *b = (*b).max(r.partition_doc_bytes);
                     true
                 }
                 // The topic already held this text: owned only if it carries this link (taught by this cache
                 // before, for example by a remember that a crash interrupted before its cache write).
-                Some(_) => self.source_of(&r.partition, r.id)?.as_deref() == Some(src.as_str()),
+                Some(_) => r.duplicate_source.as_deref() == Some(src.as_str()),
             };
             docs.push(DocRef {
                 id: r.id,
-                partition: r.partition,
+                partition: r.partition.clone(),
                 sha256: sha_hex(text),
                 owned,
+                offset: r.offset,
             });
         }
+        written += rewritten.values().sum::<u64>();
         if docs.is_empty() {
             return Err("text has no words".into());
         }
@@ -650,7 +1058,9 @@ impl Store {
                 hits,
             },
         );
-        save(&self.dir, &entries)?;
+        cache.state = self.stamp(&cache.entries);
+        save(&self.dir, &cache)?;
+        drop_hits(&self.dir);
         written += std::fs::metadata(self.dir.join(RESEARCH_FILE)).map_or(0, |m| m.len());
         Ok(ResearchReport {
             url: norm,
@@ -668,20 +1078,9 @@ impl Store {
         })
     }
 
-    /// The stored source of document `id` in partition file `name` (verified read).
-    fn source_of(&self, name: &str, id: u64) -> Result<Option<String>, String> {
-        let p = self
-            .file_index(name)
-            .ok_or("teach named a partition that is not in the store")?;
-        let (docs, _, _) = self
-            .read_docs(p)
-            .ok_or_else(|| format!("partition {name} failed its check"))?;
-        Ok(docs.into_iter().find(|(i, _, _)| *i == id).and_then(|(_, _, s)| s))
-    }
-
     /// Number of cached links (0 without a research cache).
     pub fn research_entries(&self) -> Result<usize, String> {
-        load(&self.dir).map(|e| e.len())
+        load(&self.dir).map(|c| c.entries.len())
     }
 
     /// Test helper: true when a document with `id` is in any partition this handle knows.
@@ -694,7 +1093,9 @@ impl Store {
     #[cfg(test)]
     fn research_part_for_test(&self, url: &str) -> String {
         let e = load(&self.dir).unwrap();
-        e[&url_key(&normalize_url(url).unwrap())].docs[0].partition.clone()
+        e.entries[&url_key(&normalize_url(url).unwrap())].docs[0]
+            .partition
+            .clone()
     }
 }
 
@@ -1009,5 +1410,81 @@ pub(crate) mod tests {
             .unwrap_err()
             .contains("user name or password"));
         assert!(normalize_url(&format!("https://e.org/{}", "a".repeat(MAX_URL_LEN))).is_err());
+    }
+
+    #[test]
+    fn hit_log_stamp_and_offsets_keep_lookups_exact() {
+        // NXDB-38b: counted lookups append to the hit log (no file rewrite), a remember folds it, a stamp lets a
+        // lookup skip the store's lists, and a stale stamp or a moved line falls back to the exact slow path.
+        let dir = small_store("v2");
+        let mut st = super::super::EditStore::open(&dir).unwrap();
+        let (u1, u2) = ("https://e.org/one", "https://e.org/two");
+        let r1 = st
+            .research_remember(u1, "One", "alpha beta gamma page one text", "science/space", None)
+            .unwrap();
+        st.research_remember(u2, "Two", "delta epsilon zeta page two text", "science/space", None)
+            .unwrap();
+        drop(st);
+        // Counted lookups through the light path: the hit log grows by whole records, the file is not rewritten.
+        let before = std::fs::read(dir.join(RESEARCH_FILE)).unwrap();
+        for _ in 0..3 {
+            research_lookup_dir(&dir, u2, true).unwrap();
+        }
+        assert_eq!(std::fs::read(dir.join(RESEARCH_FILE)).unwrap(), before);
+        assert_eq!(
+            std::fs::metadata(dir.join(HITS_FILE)).unwrap().len(),
+            3 * HIT_RECORD as u64
+        );
+        let (_, text, hits, _) = fresh(research_lookup_dir(&dir, u2, false).unwrap());
+        assert_eq!((text.as_deref(), hits), (Some("delta epsilon zeta page two text"), 3));
+        let st = Store::open(&dir, 64).unwrap();
+        assert_eq!(fresh(st.research_lookup(u2, false).unwrap()).2, 3);
+        drop(st);
+        // A torn record (crash mid-append) is cut off by the next append, never counted.
+        let mut f = OpenOptions::new().append(true).open(dir.join(HITS_FILE)).unwrap();
+        f.write_all(&[7u8; 11]).unwrap();
+        drop(f);
+        assert_eq!(fresh(research_lookup_dir(&dir, u2, true).unwrap()).2, 4);
+        assert_eq!(
+            std::fs::metadata(dir.join(HITS_FILE)).unwrap().len(),
+            4 * HIT_RECORD as u64
+        );
+        // A remember folds the log into the file: counts kept, log gone.
+        let mut st = super::super::EditStore::open(&dir).unwrap();
+        st.research_remember(
+            "https://e.org/three",
+            "Three",
+            "eta theta iota page three",
+            "science/space",
+            None,
+        )
+        .unwrap();
+        drop(st);
+        assert!(!dir.join(HITS_FILE).exists());
+        assert_eq!(fresh(research_lookup_dir(&dir, u2, false).unwrap()).2, 4);
+        // An edit the cache did not make (page one's text forgotten by hand) moves page two's line and changes the
+        // store state: the stamp no longer matches, answers stay exact, a counted lookup restamps, and the moved line
+        // is found by the full read when its offset no longer holds it.
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.forget(r1.docs[0]).unwrap();
+        drop(st);
+        let (topic, text, _, _) = fresh(research_lookup_dir(&dir, u1, false).unwrap());
+        assert_eq!((topic, text), (None, None));
+        let (_, text, hits, _) = fresh(research_lookup_dir(&dir, u2, true).unwrap());
+        assert_eq!((text.as_deref(), hits), (Some("delta epsilon zeta page two text"), 5));
+        let c = load(&dir).unwrap();
+        let state = c.state.clone().unwrap();
+        assert_eq!(
+            store_state(&dir).unwrap(),
+            Some((state.router_root.clone(), state.generation))
+        );
+        let (_, text, hits, _) = fresh(research_lookup_dir(&dir, u2, false).unwrap());
+        assert_eq!((text.as_deref(), hits), (Some("delta epsilon zeta page two text"), 5));
+        let full = Store::open(&dir, 64).unwrap();
+        assert_eq!(
+            research_lookup_dir(&dir, u2, false).unwrap(),
+            full.research_lookup(u2, false).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

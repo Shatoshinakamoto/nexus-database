@@ -50,7 +50,8 @@
 // =============================================================================
 
 use super::{
-    is_part_file, list_parts, part_file, read_segment, write_part, DocLine, Store, MAX_DOCS_BYTES, STORE_FORMAT,
+    is_part_file, list_parts, parse_hashes, part_file, push_hash, read_segment, text_key, write_part,
+    write_part_sketched, DocLine, Store, HASHES_SCHEME, HASHES_SEGMENT, MAX_DOCS_BYTES, STORE_FORMAT,
 };
 use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
 use crate::router::{self, bigram_bytes, tokens, valid_name, valid_topic, Index, PartitionInfo};
@@ -58,7 +59,8 @@ use crate::sliced::{self, SlicedUse};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -179,6 +181,14 @@ pub(super) fn clear_next(path: &Path) -> Result<(), String> {
     }
 }
 
+/// NXDB-38b: moves `path.next` over `path` AFTER its edit committed, without syncing the folder: if a crash loses
+/// the rename, the committed edits still name the new root and `open` (or the research lookup's slow path) finishes
+/// it from the `.next` file (`roll_forward`), so the sync bought nothing but 0.3-0.5 ms per edit.
+fn publish_committed(path: &Path) -> Result<(), String> {
+    // SECURITY: atomic replace (CWE-367); durability comes from the commit, not from this rename (CWE-662).
+    std::fs::rename(next_of(path), path).map_err(|_| "cannot replace the file".to_string())
+}
+
 /// Moves `path.next` over `path` and syncs the folder.
 pub(super) fn publish_next(path: &Path) -> Result<(), String> {
     // SECURITY: rename replaces the old file in one step (POSIX rename / MoveFileEx REPLACE_EXISTING), so a reader
@@ -268,6 +278,19 @@ fn log_tail(dir: &Path) -> Result<Option<LogEntry>, String> {
     Ok(Some(e))
 }
 
+/// One edit to log (NXDB-35b fields; NXDB-38b: a batch teach logs one item per document in one append).
+struct LogItem<'a> {
+    op: &'a str,
+    generation: u64,
+    id: Option<u64>,
+    leaf: Option<&'a str>,
+    partition: Option<&'a str>,
+    /// Root of the partition (router for compact) after the edit; for a batch teach, after the whole batch.
+    root: &'a str,
+    text: Option<&'a str>,
+    words: u64,
+}
+
 /// Appends one entry (chained to the current last one) and syncs it. Called under the edit lock, before the commit.
 #[allow(clippy::too_many_arguments)]
 fn log_append(
@@ -281,24 +304,49 @@ fn log_append(
     text: Option<&str>,
     words: u64,
 ) -> Result<(), String> {
-    let tail = log_tail(dir)?;
-    let mut e = LogEntry {
-        seq: tail.as_ref().map_or(0, |t| t.seq + 1),
-        unix_ms: crate::sign::now_ms(),
-        op: op.into(),
-        generation,
-        id,
-        leaf: leaf.map(str::to_string),
-        partition: partition.map(str::to_string),
-        root: root.into(),
-        text_sha256: text.map(|t| hex(&Sha256::digest(t.as_bytes()))),
-        words,
-        prev: tail.map_or_else(|| LOG_GENESIS.to_string(), |t| t.hash),
-        hash: String::new(),
-    };
-    e.hash = log_hash(&e);
-    let mut line = serde_json::to_vec(&e).map_err(|_| "cannot encode a log entry".to_string())?;
-    line.push(b'\n');
+    log_append_many(
+        dir,
+        &[LogItem {
+            op,
+            generation,
+            id,
+            leaf,
+            partition,
+            root,
+            text,
+            words,
+        }],
+    )
+}
+
+/// Appends entries in order, each chained to the one before, with ONE write and ONE sync (NXDB-38b: a 120-part
+/// import costs one log sync, not 120). Called under the edit lock, before the commit.
+///
+/// Security: same entries as one-at-a-time appends (hash chain, text SHA-256 only, NIST AU-2 / AU-10); a crash
+/// mid-write leaves a torn last line, which `log_tail` refuses (edits stop until `nxdb store log` is checked).
+fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<(), String> {
+    let mut tail = log_tail(dir)?;
+    let mut line = Vec::new();
+    for it in items {
+        let mut e = LogEntry {
+            seq: tail.as_ref().map_or(0, |t| t.seq + 1),
+            unix_ms: crate::sign::now_ms(),
+            op: it.op.into(),
+            generation: it.generation,
+            id: it.id,
+            leaf: it.leaf.map(str::to_string),
+            partition: it.partition.map(str::to_string),
+            root: it.root.into(),
+            text_sha256: it.text.map(|t| hex(&Sha256::digest(t.as_bytes()))),
+            words: it.words,
+            prev: tail.take().map_or_else(|| LOG_GENESIS.to_string(), |t| t.hash),
+            hash: String::new(),
+        };
+        e.hash = log_hash(&e);
+        line.extend(serde_json::to_vec(&e).map_err(|_| "cannot encode a log entry".to_string())?);
+        line.push(b'\n');
+        tail = Some(e);
+    }
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
@@ -415,6 +463,10 @@ pub(crate) struct Edits {
     pub ids_removed: BTreeSet<u64>,
     /// Smallest id a teach without an id may take.
     pub next_id: u64,
+    /// NXDB-38b: first id above every id in ids.nxdbp, kept as the edits file's `ids_base` attribute (not in the
+    /// JSON, so the edits format is unchanged) once a teach read it; None = not known yet.
+    #[serde(skip)]
+    pub ids_base: Option<u64>,
 }
 
 fn is_root(s: &str) -> bool {
@@ -436,6 +488,7 @@ const DEDUPE_PREFIX_WORDS: usize = 33;
 impl Edits {
     fn new(router_root: &str, generation: u64) -> Edits {
         Edits {
+            ids_base: None,
             format: EDITS_FORMAT.into(),
             generation,
             base_router_root: router_root.into(),
@@ -500,9 +553,12 @@ impl Edits {
         {
             return Err(format!("{EDITS_FILE} has an unknown format"));
         }
-        let e: Edits = serde_json::from_slice(&read_segment(&mut r, "router/edits", MAX_EDITS_BYTES)?)
+        // NXDB-38b: a hint only (an unparsable value is ignored: the id index is read instead).
+        let ids_base = a.get("ids_base").and_then(|b| b.parse::<u64>().ok());
+        let mut e: Edits = serde_json::from_slice(&read_segment(&mut r, "router/edits", MAX_EDITS_BYTES)?)
             .map_err(|_| format!("{EDITS_FILE} is not valid JSON of the expected shape"))?;
         e.validate()?;
+        e.ids_base = ids_base;
         if folded.is_some_and(|g| g >= e.generation) {
             return Ok(None); // compacted: the router already holds these edits
         }
@@ -518,15 +574,7 @@ impl Edits {
     /// Applies the net edits to the topic models read from router.nxdbp (open path). New topics (also those of
     /// partitions teach created) are appended in name order; a count that would go below zero refuses the store.
     pub(crate) fn apply_to(&self, ix: &mut Index) -> Result<(), String> {
-        let names: BTreeSet<&String> = self
-            .leaf_docs
-            .keys()
-            .chain(self.words.keys())
-            .chain(self.parts.values().map(|p| &p.leaf))
-            .collect();
-        for n in names {
-            ix.add_leaf(n)?;
-        }
+        self.add_topics_to(ix)?;
         let bad = || format!("{EDITS_FILE} removes more than the router holds; the store is inconsistent");
         for (l, d) in &self.leaf_docs {
             let i = ix.leaf_index(l).ok_or_else(bad)?;
@@ -542,7 +590,24 @@ impl Edits {
         Ok(())
     }
 
-    /// Writes the edits file: `edits.nxdbp.next`, synced, then renamed into place (the commit point of an edit).
+    /// NXDB-38b: adds the topics these edits name (created by teach) to `ix`, in name order: `apply_to` without the
+    /// counts, for an edit-only open, so topic numbers are the same as in a full open.
+    pub(crate) fn add_topics_to(&self, ix: &mut Index) -> Result<(), String> {
+        let names: BTreeSet<&String> = self
+            .leaf_docs
+            .keys()
+            .chain(self.words.keys())
+            .chain(self.parts.values().map(|p| &p.leaf))
+            .collect();
+        for n in names {
+            ix.add_leaf(n)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the edits file (the commit point of an edit). NXDB-38b: to a synced temp file renamed over
+    /// edits.nxdbp, then the folder synced: the same commit point with one folder sync fewer than the `.next` +
+    /// hard link + rename path (a leftover `edits.nxdbp.next` from an older nxdb is removed first).
     fn save(&self, dir: &Path) -> Result<(), String> {
         let path = dir.join(EDITS_FILE);
         clear_next(&path)?;
@@ -550,12 +615,16 @@ impl Edits {
         if json.len() as u64 > MAX_EDITS_BYTES {
             return Err("too many edits since the last compaction: run `nxdb store compact`".into());
         }
-        let mut w = PartitionWriter::create(&next_of(&path), 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
+        let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
             .map_err(|e| e.to_string())?;
         w.set_attr("store_format", STORE_FORMAT);
         w.set_attr("edits_format", EDITS_FORMAT);
         w.set_attr("generation", &self.generation.to_string());
         w.set_attr("base_router_root", &self.base_router_root);
+        // NXDB-38b: first id above ids.nxdbp (for this router state), so later teaches skip reading the id index.
+        if let Some(b) = self.ids_base {
+            w.set_attr("ids_base", &b.to_string());
+        }
         w.add_segment(
             "router/edits",
             SegmentKind::Meta,
@@ -565,7 +634,7 @@ impl Edits {
         )
         .map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
-        publish_next(&path)
+        Ok(())
     }
 
     fn add_doc(&mut self, leaf: &str, toks: &[String], sign: i64) {
@@ -662,6 +731,50 @@ impl IdIndex {
         Ok(IdIndex { ids })
     }
 
+    /// NXDB-38b: the highest id in `ids.nxdbp` (None for an empty index) without loading the index: the file's
+    /// `max_id` attribute, or the last record for a file written before NXDB-38b (one chunk read and verified).
+    /// A teach with a new id needs only this (7 ms -> under 0.2 ms on the 241k bench store).
+    ///
+    /// Security: the attribute is covered by the file's Merkle root like its records; the file must belong to
+    /// `router_root` (same checks as `load`, NIST SI-7); a value that does not parse is refused (CWE-20).
+    fn max_id_light(dir: &Path, router_root: &str) -> Result<Option<u64>, String> {
+        let path = dir.join(IDS_FILE);
+        if !path.exists() {
+            return Err(format!(
+                "no document id index: run `nxdb store index-ids {}` once (stores built before NXDB-35)",
+                dir.display()
+            ));
+        }
+        let mut r = PartitionReader::open(&path).map_err(|e| format!("{IDS_FILE}: {e}"))?;
+        let a = &r.manifest().attrs;
+        if a.get("ids_format").map(String::as_str) != Some(IDS_FORMAT) {
+            return Err(format!("{IDS_FILE} has an unknown format"));
+        }
+        if a.get("router_root").map(String::as_str) != Some(router_root) {
+            return Err(format!(
+                "{IDS_FILE} belongs to another router state: run `nxdb store index-ids` (or `compact` again)"
+            ));
+        }
+        let len = r
+            .segment("index/ids")
+            .map(|s| s.length)
+            .ok_or_else(|| format!("{IDS_FILE} is not valid"))?;
+        if len % 12 != 0 {
+            return Err(format!("{IDS_FILE} is not valid"));
+        }
+        if len == 0 {
+            return Ok(None);
+        }
+        if let Some(m) = a.get("max_id") {
+            return m
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| format!("{IDS_FILE} is not valid"));
+        }
+        let b = r.read_range("index/ids", len - 12, 12, 12).map_err(|e| e.to_string())?;
+        Ok(Some(u64::from_le_bytes(b[..8].try_into().expect("8 bytes"))))
+    }
+
     fn get(&self, id: u64) -> Option<u32> {
         self.ids.binary_search_by_key(&id, |x| x.0).ok().map(|i| self.ids[i].1)
     }
@@ -691,6 +804,10 @@ pub(crate) fn write_ids(dir: &Path, ids: &mut [(u64, u32)], router_root: &str, p
     w.set_attr("ids_format", IDS_FORMAT);
     w.set_attr("router_root", router_root);
     w.set_attr("partitions", &parts.to_string());
+    // NXDB-38b: the highest id, so a teach finds the next free id without loading the index.
+    if let Some((m, _)) = ids.last() {
+        w.set_attr("max_id", &m.to_string());
+    }
     w.add_segment(
         "index/ids",
         SegmentKind::Table,
@@ -711,15 +828,113 @@ fn read_raw(path: &Path) -> Result<(Vec<u8>, String), String> {
     Ok((read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES)?, root))
 }
 
-/// Word pairs of every document in `jsonl`, as `build` makes them (per document, in order).
-fn grams_of(jsonl: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+/// What `read_raw_sketch` read from a partition a teach appends to.
+struct RawPart {
+    jsonl: Vec<u8>,
+    root: String,
+    /// Its sketch and that sketch's item count, when the sketch can be extended.
+    sketch: Option<(router::Bloom, u64)>,
+    /// Its text hash records (NXDB-38b), when present and consistent with the documents.
+    hashes: Option<Vec<u8>>,
+}
+
+/// NXDB-38b: `read_raw` plus the partition's sketch and its item count, when the sketch can be extended: written
+/// with this store's bits per item and an `items` attribute (NXDB-38b and later), with the size `Bloom::with_bits`
+/// gives that count; plus its text hash records when present, well formed and one per line. None for either
+/// otherwise (an older partition: the next write rebuilds them from all documents).
+///
+/// Security: every chunk verified; attributes parsed strictly and cross-checked with the sketch's own header, so a
+/// wrong count can only cause a full rebuild, never a sketch that misses a word pair (no false negatives: CWE-345);
+/// hash records are checked against the documents' line count and length the same way.
+fn read_raw_sketch(path: &Path, bits: u32) -> Result<RawPart, String> {
+    let mut r = PartitionReader::open(path).map_err(|e| e.to_string())?;
+    let root = r.manifest().root.clone();
+    let jsonl = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES)?;
+    let usable = r.segment("router/sketch").and_then(|s| {
+        let a = &s.attrs;
+        let ok = a.get("scheme").map(String::as_str) == Some(super::SKETCH_SCHEME)
+            && a.get("bits_per_item").and_then(|b| b.parse::<u32>().ok()) == Some(bits);
+        ok.then(|| a.get("items").and_then(|n| n.parse::<u64>().ok()))?
+    });
+    let sketch = match usable {
+        Some(items) => {
+            let b = router::Bloom::from_bytes(&read_segment(&mut r, "router/sketch", super::MAX_SKETCH_BYTES)?)?;
+            let want = router::Bloom::with_bits(items as usize, bits);
+            (b.m() == want.m() && b.k() == want.k()).then_some((b, items))
+        }
+        None => None,
+    };
+    let hashes = match read_hashes(&mut r, jsonl.len() as u64)? {
+        Some((raw, recs)) if recs.len() == jsonl.iter().filter(|c| **c == b'\n').count() => Some(raw),
+        _ => None,
+    };
+    Ok(RawPart {
+        jsonl,
+        root,
+        sketch,
+        hashes,
+    })
+}
+
+/// A [`HASHES_SEGMENT`]'s raw bytes and its (key, line offset) records.
+type HashSegment = (Vec<u8>, Vec<(u64, u64)>);
+
+/// NXDB-38b: a partition's [`HASHES_SEGMENT`] (raw bytes and parsed records) when it has one with the known scheme
+/// and well-formed records; None when it has none or it is malformed (callers read the documents instead). A chunk
+/// that fails its check is an error.
+fn read_hashes(r: &mut PartitionReader, jsonl_len: u64) -> Result<Option<HashSegment>, String> {
+    let Some(seg) = r.segment(HASHES_SEGMENT) else {
+        return Ok(None);
+    };
+    if seg.attrs.get("scheme").map(String::as_str) != Some(HASHES_SCHEME) {
+        return Ok(None);
+    }
+    // SECURITY: a document line is at least 20 bytes, so a segment over one record per byte of documents is
+    // malformed and is not read (CWE-400).
+    if seg.length > jsonl_len.saturating_mul(super::HASH_RECORD as u64) {
+        return Ok(None);
+    }
+    let raw = read_segment(r, HASHES_SEGMENT, MAX_DOCS_BYTES)?;
+    Ok(parse_hashes(&raw, jsonl_len).map(|recs| (raw, recs)))
+}
+
+/// Calls `f(line_offset, line)` for every non-empty line of `jsonl`.
+fn each_line(jsonl: &[u8], mut f: impl FnMut(u64, &[u8]) -> Result<(), String>) -> Result<(), String> {
+    let mut off = 0usize;
+    for line in jsonl.split(|b| *b == b'\n') {
+        let start = off;
+        off += line.len() + 1;
+        if !line.is_empty() {
+            f(start as u64, line)?;
+        }
+    }
+    Ok(())
+}
+
+/// Word pairs of every document in `jsonl`, as `build` makes them (per document, in order), and the documents'
+/// text hash records (NXDB-38b, [`HASHES_SEGMENT`]).
+fn grams_and_hashes(jsonl: &[u8]) -> Result<(Vec<Vec<u8>>, Vec<u8>), String> {
     let mut g = Vec::new();
-    for line in jsonl.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+    let mut h = Vec::new();
+    each_line(jsonl, |off, line| {
         let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
         let t = tokens(&d.text);
         g.extend(t.windows(2).map(|w| bigram_bytes(&w[0], &w[1])));
-    }
-    Ok(g)
+        push_hash(&mut h, &d.text, off);
+        Ok(())
+    })?;
+    Ok((g, h))
+}
+
+/// Text hash records of every document in `jsonl` (NXDB-38b).
+fn hashes_of(jsonl: &[u8]) -> Result<Vec<u8>, String> {
+    let mut h = Vec::new();
+    each_line(jsonl, |off, line| {
+        let d: DocLine = serde_json::from_slice(line).map_err(|_| "a partition line is not valid".to_string())?;
+        push_hash(&mut h, &d.text, off);
+        Ok(())
+    })?;
+    Ok(h)
 }
 
 /// What one teach or forget did.
@@ -746,6 +961,86 @@ pub struct EditReport {
     /// written (`id`, `partition`, `root` and `generation` describe the existing document and the store as it is).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duplicate_of: Option<u64>,
+    /// NXDB-38b: the existing document's source when `duplicate_of` is set (research remember uses it to tell its
+    /// own documents from text taught by hand; not part of the JSON report).
+    #[serde(skip)]
+    pub(crate) duplicate_source: Option<String>,
+    /// NXDB-38b: byte offset of the document's line in its partition's `docs/jsonl`, when known (new documents and
+    /// duplicates of documents taught earlier in the same batch; not part of the JSON report).
+    #[serde(skip)]
+    pub(crate) offset: Option<u64>,
+}
+
+/// One document for a batch teach (NXDB-38b `teach_many`).
+pub(crate) struct NewDoc<'a> {
+    pub text: &'a str,
+    pub source: Option<&'a str>,
+    /// Explicit id (None: the next free id).
+    pub id: Option<u64>,
+}
+
+/// Most documents in one batch teach (an import is already capped at 1,024 parts).
+const MAX_BATCH_DOCS: usize = 4096;
+
+/// NXDB-38b: topics with at most this many partitions are checked for duplicates through the partitions' own
+/// sketches (one small read each, kept for the batch) instead of sliced rows read from disk for every document.
+pub(super) const OWN_SKETCH_TOPIC_PARTS: usize = 64;
+
+/// A partition a batch teach may append to, as successive teaches would see it.
+struct Slot {
+    /// Store partition index (None: created by this batch).
+    p: Option<usize>,
+    name: String,
+    shard: String,
+    /// `docs/jsonl` bytes after the documents planned so far.
+    bytes: u64,
+    /// The new `docs/jsonl` once the batch appends to this partition (read on the first append).
+    jsonl: Option<Vec<u8>>,
+    /// Root the partition had when read (None: new partition).
+    base: Option<String>,
+    /// NXDB-38b: its sketch before this batch and that sketch's item count (None: rebuild from every document).
+    sketch: Option<(router::Bloom, u64)>,
+    /// Word pairs of the documents this batch appends.
+    added: Vec<Vec<u8>>,
+    /// NXDB-38b: text hash records of every document planned so far (None: computed from the documents at write).
+    hashes: Option<Vec<u8>>,
+}
+
+/// What a batch teach decided for one document.
+struct Planned {
+    id: u64,
+    slot: usize,
+    dup: bool,
+    /// The document started a new partition.
+    created: bool,
+    /// Source of the existing document (duplicates only).
+    source: Option<String>,
+    bytes: u64,
+    generation: u64,
+    /// Line offset in the partition's documents, when known.
+    offset: Option<u64>,
+}
+
+/// NXDB-38b: what a partition's hash records say about a text.
+enum HashCheck {
+    /// The first document with exactly this text: (id, source).
+    Found(u64, Option<String>),
+    /// The partition has records and no document with this text.
+    Absent,
+    /// The partition has no usable records (check it through its sketch and documents).
+    NoRecords,
+}
+
+/// Sketches, hash records and documents read while looking for duplicates, kept for the rest of a batch.
+#[derive(Default)]
+struct DupCache {
+    sketches: HashMap<usize, router::Bloom>,
+    /// NXDB-38b: per partition: text key -> line offsets in line order (None: no usable hash records).
+    keys: HashMap<usize, Option<HashMap<u64, Vec<u64>>>>,
+    /// NXDB-38b: per partition: its verified `docs/jsonl`, read once a key matches (to compare the text).
+    raw: HashMap<usize, Vec<u8>>,
+    /// Per partition without hash records: text -> (first id with that text, its source).
+    docs: HashMap<usize, HashMap<String, (u64, Option<String>)>>,
 }
 
 impl Store {
@@ -755,7 +1050,9 @@ impl Store {
     }
 
     /// Takes the lock (unless this thread already holds it: NXDB-38 research and import calls hold it across several
-    /// edits) and checks that the store is still the one this handle opened.
+    /// edits) and checks that the store is still the one this handle opened. NXDB-38b: the id index is no longer
+    /// loaded here; a teach with a new id reads only its highest id (`ids_base`), an explicit id or a forget loads
+    /// it (`locate`).
     fn begin_edit(&mut self) -> Result<Option<EditLock>, String> {
         let l = lock_once(&self.dir)?;
         let rr = PartitionReader::open(&self.dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
@@ -773,13 +1070,47 @@ impl Store {
         if self.edits.is_none() && self.dir.join(EDITS_FILE).exists() {
             std::fs::remove_file(self.dir.join(EDITS_FILE)).map_err(|_| "cannot remove folded edits".to_string())?;
         }
-        if self.ids.is_none() {
-            self.ids = Some(IdIndex::load(&self.dir, &self.router_root)?);
-        }
         Ok(l)
     }
 
-    /// Partition file holding document `id`, if any.
+    /// Loads the document id index if this handle has not yet (an explicit id or a forget needs it).
+    fn ensure_ids(&mut self) -> Result<(), String> {
+        if self.ids.is_none() {
+            self.ids = Some(IdIndex::load(&self.dir, &self.router_root)?);
+        }
+        Ok(())
+    }
+
+    /// NXDB-38b: the first id above every id in ids.nxdbp: from the loaded index, else from the file's header.
+    fn ids_base(&mut self) -> Result<u64, String> {
+        if let Some(b) = self.edits.as_ref().and_then(|e| e.ids_base) {
+            return Ok(b);
+        }
+        if let Some(ix) = &self.ids {
+            return Ok(ix.max_id().map_or(0, |m| m + 1));
+        }
+        if self.ids_max.is_none() {
+            self.ids_max = Some(IdIndex::max_id_light(&self.dir, &self.router_root)?);
+        }
+        Ok(self.ids_max.flatten().map_or(0, |m| m + 1))
+    }
+
+    /// Partition file holding document `id`, if any: the committed edits answer first; otherwise the id index (loaded
+    /// on first use).
+    fn locate(&mut self, id: u64) -> Result<Option<String>, String> {
+        if let Some(e) = &self.edits {
+            if let Some(n) = e.ids_added.get(&id) {
+                return Ok(Some(n.clone()));
+            }
+            if e.ids_removed.contains(&id) {
+                return Ok(None);
+            }
+        }
+        self.ensure_ids()?;
+        Ok(self.doc_location(id))
+    }
+
+    /// Partition file holding document `id`, if any (the id index must be loaded for ids the edits do not name).
     fn doc_location(&self, id: u64) -> Option<String> {
         if let Some(e) = &self.edits {
             if let Some(n) = e.ids_added.get(&id) {
@@ -793,6 +1124,24 @@ impl Store {
         self.files.get(p)?.file_name()?.to_str().map(str::to_string)
     }
 
+    /// NXDB-38b: turns an edit-only handle (`EditStore`) into a full one by reading the topic word table: a forget
+    /// checks the document's words against the topic counts before removing them (CWE-191). Called under the edit
+    /// lock after `begin_edit`, so the state read is the state this handle checked. A full handle: nothing to do.
+    fn load_models(&mut self) -> Result<(), String> {
+        if self.models {
+            return Ok(());
+        }
+        let mut full = Store::open_inner(&self.dir, 0, SlicedUse::OneShot, true)?;
+        // SECURITY: never continue on a different store state than the one this edit checked (CWE-362).
+        if full.router_root != self.router_root || full.generation() != self.generation() {
+            return Err("the store changed since it was opened (another writer or a compaction); open it again".into());
+        }
+        full.ids = self.ids.take();
+        full.ids_max = self.ids_max;
+        *self = full;
+        Ok(())
+    }
+
     pub(super) fn file_index(&self, name: &str) -> Option<usize> {
         self.files
             .iter()
@@ -803,7 +1152,54 @@ impl Store {
     fn write_next(&self, name: &str, shard: &str, leaf: &str, jsonl: &[u8]) -> Result<(String, router::Bloom), String> {
         let path = self.dir.join("parts").join(name);
         clear_next(&path)?;
-        write_part(&next_of(&path), shard, leaf, jsonl, &grams_of(jsonl)?, self.sketch_bits)
+        let (grams, hashes) = grams_and_hashes(jsonl)?;
+        write_part(&next_of(&path), shard, leaf, jsonl, &grams, &hashes, self.sketch_bits)
+    }
+
+    /// NXDB-38b: `write_next` for an append: `old` is the partition's sketch before the append with its item count,
+    /// `added` the word pairs of the appended documents, `hashes` the text hash records of every document (old and
+    /// appended; None: computed from `jsonl`). When the sketch size for the new count is the old one, the new sketch
+    /// is the old one plus `added` (the same bits a rebuild sets: a Bloom filter is the OR of its items' bits);
+    /// otherwise it is rebuilt from every document. Either way the file is the one `write_next` would write (same
+    /// bytes, same root). Measured on a 0.5 MB partition: 14 ms -> under 2 ms.
+    #[allow(clippy::too_many_arguments)]
+    fn write_next_appended(
+        &self,
+        name: &str,
+        shard: &str,
+        leaf: &str,
+        jsonl: &[u8],
+        old: Option<(router::Bloom, u64)>,
+        added: &[Vec<u8>],
+        hashes: Option<Vec<u8>>,
+    ) -> Result<(String, router::Bloom), String> {
+        let Some((mut bloom, items)) = old else {
+            return self.write_next(name, shard, leaf, jsonl);
+        };
+        let total = items + added.len() as u64;
+        let want = router::Bloom::with_bits(total as usize, self.sketch_bits);
+        if want.m() != bloom.m() || want.k() != bloom.k() {
+            return self.write_next(name, shard, leaf, jsonl);
+        }
+        for g in added {
+            bloom.insert(g);
+        }
+        let hashes = match hashes {
+            Some(h) => h,
+            None => hashes_of(jsonl)?,
+        };
+        let path = self.dir.join("parts").join(name);
+        clear_next(&path)?;
+        write_part_sketched(
+            &next_of(&path),
+            shard,
+            leaf,
+            jsonl,
+            bloom,
+            total,
+            &hashes,
+            self.sketch_bits,
+        )
     }
 
     /// Updates the in-memory partition after its file was replaced.
@@ -851,179 +1247,444 @@ impl Store {
         id: Option<u64>,
         source: Option<&str>,
     ) -> Result<EditReport, String> {
+        let mut r = self.teach_many(leaf, &[NewDoc { text, source, id }])?;
+        Ok(r.pop().expect("one document, one report"))
+    }
+
+    /// NXDB-38b: teaches several documents to topic `leaf` as ONE edit: the same documents, ids, partition files
+    /// and Merkle roots, edits file and topic counts as teaching them one by one in order (same duplicate rule, same
+    /// target partition choice, same new-partition numbers), but each changed partition is written once, the log is
+    /// synced once and there is one commit. A 120-part import rewrote its partition 120 times before (each rewrite
+    /// re-reading and re-sketching the whole partition); now once.
+    ///
+    /// Duplicates: a text already in the topic, or earlier in this batch, is not stored again; its report names
+    /// the existing document (`duplicate_of`). Report fields `root` and `partition_doc_bytes` describe the
+    /// partition after the whole batch and after that document, `generation` the edit generation after it.
+    ///
+    /// Errors: as for `teach` for any document (then nothing is written: a batch is all or nothing), or more than
+    /// 4,096 documents.
+    ///
+    /// Security: every document is validated before the lock is taken (CWE-20); a partition appended to must have
+    /// the root the store committed (NIST SI-7, CWE-345); crash safety is the single-teach protocol (every `.next`
+    /// file synced, log synced, then the edits commit, then the renames), which `open` already finishes or refuses
+    /// partition by partition (CWE-662).
+    pub(crate) fn teach_many(&mut self, leaf: &str, docs: &[NewDoc<'_>]) -> Result<Vec<EditReport>, String> {
         let t0 = Instant::now();
         check_leaf(leaf)?;
-        if text.is_empty() || text.len() > MAX_TEXT_BYTES || text.contains('\0') {
-            return Err("text must be 1 byte to 64 KiB without NUL".into());
+        if docs.len() > MAX_BATCH_DOCS {
+            return Err(format!("at most {MAX_BATCH_DOCS} documents in one teach"));
         }
-        if let Some(s) = source {
-            // SECURITY: a citation label is bounded and printable (CWE-20); it never names a file to open.
-            if s.trim().is_empty() || s.len() > MAX_SOURCE_BYTES || s.chars().any(char::is_control) {
-                return Err(format!(
-                    "source must be 1 to {MAX_SOURCE_BYTES} bytes without control characters"
-                ));
+        let mut toks_all = Vec::with_capacity(docs.len());
+        for d in docs {
+            if d.text.is_empty() || d.text.len() > MAX_TEXT_BYTES || d.text.contains('\0') {
+                return Err("text must be 1 byte to 64 KiB without NUL".into());
             }
+            if let Some(s) = d.source {
+                // SECURITY: a citation label is bounded and printable (CWE-20); it never names a file to open.
+                if s.trim().is_empty() || s.len() > MAX_SOURCE_BYTES || s.chars().any(char::is_control) {
+                    return Err(format!(
+                        "source must be 1 to {MAX_SOURCE_BYTES} bytes without control characters"
+                    ));
+                }
+            }
+            let toks = tokens(d.text);
+            if toks.is_empty() {
+                return Err("text has no words".into());
+            }
+            toks_all.push(toks);
         }
-        let toks = tokens(text);
-        if toks.is_empty() {
-            return Err("text has no words".into());
+        if docs.is_empty() {
+            return Ok(Vec::new());
         }
         let _lock = self.begin_edit()?;
         let mut e = self
             .edits
             .clone()
             .unwrap_or_else(|| Edits::new(&self.router_root, self.edits_folded));
-        let id = match id {
-            Some(i) if self.doc_location(i).is_some() => return Err(format!("document id {i} already exists")),
-            Some(i) => i,
-            None => {
-                let base = self.ids.as_ref().and_then(IdIndex::max_id).map_or(0, |m| m + 1);
-                e.next_id.max(base)
-            }
-        };
-        if id == u64::MAX {
-            return Err("document id out of range".into());
-        }
         let li = self.index.leaf_index(leaf);
-        // NXDB-37: the same text already in this topic is not stored twice.
-        if let Some(l) = li {
-            if let Some((dup, p)) = self.find_duplicate(l, text, &toks)? {
-                return Ok(EditReport {
-                    op: "teach".into(),
-                    id: dup,
-                    leaf: leaf.into(),
-                    shard: self.index.partitions[p].name.clone(),
-                    partition: self.files[p]
+        // The topic's partitions as successive teaches would see them, in partition order (new ones last).
+        let mut slots: Vec<Slot> = li.map_or_else(Vec::new, |l| {
+            self.index.by_leaf[l]
+                .iter()
+                .map(|&p| Slot {
+                    p: Some(p),
+                    name: self.files[p]
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or_default()
                         .to_string(),
-                    new_partition: false,
-                    root: self.metas[p].root.clone(),
-                    generation: self.generation(),
-                    partition_doc_bytes: self.index.partitions[p].bytes,
-                    ms: t0.elapsed().as_secs_f64() * 1e3,
-                    duplicate_of: Some(dup),
-                });
-            }
-        }
-        // The topic's smallest partition under the append cap (ties: lowest number), else a new partition.
-        let target = li.and_then(|l| {
-            self.index.by_leaf[l]
-                .iter()
-                .copied()
-                .filter(|p| self.index.partitions[*p].bytes < MAX_APPEND_BYTES)
-                .min_by_key(|p| (self.index.partitions[*p].bytes, *p))
-        });
-        let (name, shard, mut jsonl, current_root) = match target {
-            Some(p) => {
-                let (raw, root) = read_raw(&self.files[p])?;
-                let name = self.files[p]
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .to_string();
-                (name, self.index.partitions[p].name.clone(), raw, Some(root))
-            }
-            None => {
-                let next = list_parts(&self.dir)?
-                    .last()
-                    .and_then(|n| n[1..7].parse::<usize>().ok())
-                    .map_or(0, |n| n + 1);
-                if next > 999_999 {
-                    return Err("the store has no free partition numbers".into());
-                }
-                (part_file(next), format!("{leaf}/n{next:06}"), Vec::new(), None)
-            }
-        };
-        let line = match source {
-            Some(s) => serde_json::json!({"id": id, "text": text, "source": s.trim()}),
-            None => serde_json::json!({"id": id, "text": text}),
-        };
-        jsonl.extend_from_slice(line.to_string().as_bytes());
-        jsonl.push(b'\n');
-        let (root, bloom) = self.write_next(&name, &shard, leaf, &jsonl)?;
-        e.generation += 1;
-        e.set_part(&name, current_root, root.clone(), &shard, leaf);
-        e.add_doc(leaf, &toks, 1);
-        e.ids_added.insert(id, name.clone());
-        e.next_id = e.next_id.max(id + 1);
-        // SECURITY: audit entry first (synced), then the commit (NIST AU-2, AU-10).
-        log_append(
-            &self.dir,
-            "teach",
-            e.generation,
-            Some(id),
-            Some(leaf),
-            Some(&name),
-            &root,
-            Some(text),
-            toks.len() as u64,
-        )?;
-        e.save(&self.dir)?; // commit point
-        let path = self.dir.join("parts").join(&name);
-        publish_next(&path)?;
-        // In memory, after the commit (a failure here leaves the files right; reopening picks them up).
-        let ready = self.index.sketches_ready();
-        let l = match li {
-            Some(l) => l,
-            None => self.index.add_leaf(leaf)?,
-        };
-        self.index.apply_doc(l, &toks, 1)?;
-        let p = match target {
-            Some(p) => p,
-            None => {
-                let p = self.index.push_partition(PartitionInfo {
-                    name: shard.clone(),
-                    leaf: l,
-                    bytes: 0,
+                    shard: self.index.partitions[p].name.clone(),
+                    bytes: self.index.partitions[p].bytes,
+                    jsonl: None,
+                    base: None,
                     sketch: None,
-                })?;
-                self.files.push(path);
-                self.metas.push(super::PartMeta::default());
-                p
+                    added: Vec::new(),
+                    hashes: None,
+                })
+                .collect()
+        });
+        let slot_of: HashMap<usize, usize> = slots.iter().enumerate().filter_map(|(k, s)| Some((s.p?, k))).collect();
+        let mut cache = DupCache::default();
+        // Texts taught earlier in this batch: (id, slot, line offset).
+        let mut seen: HashMap<&str, (u64, usize, u64)> = HashMap::new();
+        let mut next_num: Option<usize> = None;
+        let mut plan: Vec<Planned> = Vec::with_capacity(docs.len());
+        for (i, d) in docs.iter().enumerate() {
+            // NXDB-37: the same text already in this topic (or earlier in this batch) is not stored twice.
+            if let Some(&(id, k, off)) = seen.get(d.text) {
+                plan.push(Planned {
+                    id,
+                    slot: k,
+                    dup: true,
+                    created: false,
+                    source: docs
+                        .iter()
+                        .zip(&plan)
+                        .find(|(_, pl)| !pl.dup && pl.id == id)
+                        .and_then(|(x, _)| x.source.map(|s| s.trim().to_string())),
+                    bytes: slots[k].bytes,
+                    generation: e.generation,
+                    offset: Some(off),
+                });
+                continue;
             }
-        };
-        self.after_write(p, jsonl.len() as u64, &root, bloom, ready);
-        let generation = e.generation;
-        self.edits = Some(e);
-        Ok(EditReport {
-            op: "teach".into(),
-            id,
-            leaf: leaf.into(),
-            shard,
-            partition: name,
-            new_partition: target.is_none(),
-            root,
-            generation,
-            partition_doc_bytes: jsonl.len() as u64,
-            ms: t0.elapsed().as_secs_f64() * 1e3,
-            duplicate_of: None,
-        })
+            if let Some(l) = li {
+                if let Some((id, p, source)) = self.find_duplicate(l, d.text, &toks_all[i], &mut cache)? {
+                    let k = slot_of[&p];
+                    plan.push(Planned {
+                        id,
+                        slot: k,
+                        dup: true,
+                        created: false,
+                        source,
+                        bytes: slots[k].bytes,
+                        generation: e.generation,
+                        offset: None,
+                    });
+                    continue;
+                }
+            }
+            let id = match d.id {
+                Some(i) if e.ids_added.contains_key(&i) || self.locate(i)?.is_some() => {
+                    return Err(format!("document id {i} already exists"))
+                }
+                Some(i) => i,
+                None => {
+                    let base = self.ids_base()?;
+                    e.ids_base = Some(base);
+                    e.next_id.max(base)
+                }
+            };
+            if id == u64::MAX {
+                return Err("document id out of range".into());
+            }
+            // The topic's smallest partition under the append cap (ties: lowest number), else a new partition.
+            let target = slots
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.bytes < MAX_APPEND_BYTES)
+                .min_by_key(|(k, s)| (s.bytes, *k))
+                .map(|(k, _)| k);
+            let created = target.is_none();
+            let k = match target {
+                Some(k) => k,
+                None => {
+                    let n = match next_num {
+                        Some(n) => n,
+                        None => list_parts(&self.dir)?
+                            .last()
+                            .and_then(|n| n[1..7].parse::<usize>().ok())
+                            .map_or(0, |n| n + 1),
+                    };
+                    if n > 999_999 {
+                        return Err("the store has no free partition numbers".into());
+                    }
+                    next_num = Some(n + 1);
+                    slots.push(Slot {
+                        p: None,
+                        name: part_file(n),
+                        shard: format!("{leaf}/n{n:06}"),
+                        bytes: 0,
+                        jsonl: Some(Vec::new()),
+                        base: None,
+                        sketch: None,
+                        added: Vec::new(),
+                        hashes: Some(Vec::new()),
+                    });
+                    slots.len() - 1
+                }
+            };
+            if slots[k].jsonl.is_none() {
+                let p = slots[k].p.expect("only existing partitions start unread");
+                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)?;
+
+                // SECURITY: append only to the partition state the store committed (NIST SI-7, CWE-345).
+                if rp.root != self.metas[p].root {
+                    return Err(format!("partition {} failed its check", slots[k].name));
+                }
+                slots[k].jsonl = Some(rp.jsonl);
+                slots[k].base = Some(rp.root);
+                slots[k].sketch = rp.sketch;
+                slots[k].hashes = rp.hashes;
+            }
+            let line = match d.source {
+                Some(s) => serde_json::json!({"id": id, "text": d.text, "source": s.trim()}),
+                None => serde_json::json!({"id": id, "text": d.text}),
+            };
+            let j = slots[k].jsonl.as_mut().expect("read above");
+            let off = j.len() as u64;
+            j.extend_from_slice(line.to_string().as_bytes());
+            j.push(b'\n');
+            slots[k].bytes = j.len() as u64;
+            if let Some(h) = slots[k].hashes.as_mut() {
+                push_hash(h, d.text, off);
+            }
+            let grams = toks_all[i].windows(2).map(|w| bigram_bytes(&w[0], &w[1]));
+            slots[k].added.extend(grams);
+            e.generation += 1;
+            e.add_doc(leaf, &toks_all[i], 1);
+            e.ids_added.insert(id, slots[k].name.clone());
+            e.next_id = e.next_id.max(id + 1);
+            seen.insert(d.text, (id, k, off));
+            plan.push(Planned {
+                id,
+                slot: k,
+                dup: false,
+                created,
+                source: None,
+                bytes: slots[k].bytes,
+                generation: e.generation,
+                offset: Some(off),
+            });
+        }
+        // Final root of every partition this batch names (written ones get their new root below).
+        let mut roots: Vec<String> = slots
+            .iter()
+            .map(|s| s.p.map(|p| self.metas[p].root.clone()).unwrap_or_default())
+            .collect();
+        let touched: Vec<usize> = (0..slots.len()).filter(|&k| slots[k].jsonl.is_some()).collect();
+        if !touched.is_empty() {
+            let mut blooms = Vec::with_capacity(touched.len());
+            for &k in &touched {
+                let s = &mut slots[k];
+                let (root, bloom) = self.write_next_appended(
+                    &s.name,
+                    &s.shard,
+                    leaf,
+                    s.jsonl.as_deref().unwrap_or_default(),
+                    s.sketch.take(),
+                    &s.added,
+                    s.hashes.take(),
+                )?;
+                roots[k] = root;
+                blooms.push(bloom);
+            }
+            for &k in &touched {
+                let s = &slots[k];
+                e.set_part(&s.name, s.base.clone(), roots[k].clone(), &s.shard, leaf);
+            }
+            // SECURITY: audit entries first (synced), then the commit (NIST AU-2, AU-10).
+            let items: Vec<LogItem<'_>> = plan
+                .iter()
+                .zip(docs)
+                .zip(&toks_all)
+                .filter(|((pl, _), _)| !pl.dup)
+                .map(|((pl, d), t)| LogItem {
+                    op: "teach",
+                    generation: pl.generation,
+                    id: Some(pl.id),
+                    leaf: Some(leaf),
+                    partition: Some(&slots[pl.slot].name),
+                    root: &roots[pl.slot],
+                    text: Some(d.text),
+                    words: t.len() as u64,
+                })
+                .collect();
+            log_append_many(&self.dir, &items)?;
+            e.save(&self.dir)?; // commit point
+            for &k in &touched {
+                publish_committed(&self.dir.join("parts").join(&slots[k].name))?;
+            }
+            // In memory, after the commit (a failure here leaves the files right; reopening picks them up).
+            let ready = self.index.sketches_ready();
+            let l = match li {
+                Some(l) => l,
+                None => self.index.add_leaf(leaf)?,
+            };
+            if self.models {
+                for (pl, t) in plan.iter().zip(&toks_all) {
+                    if !pl.dup {
+                        self.index.apply_doc(l, t, 1)?;
+                    }
+                }
+            }
+            for (&k, bloom) in touched.iter().zip(blooms) {
+                let p = match slots[k].p {
+                    Some(p) => p,
+                    None => {
+                        let p = self.index.push_partition(PartitionInfo {
+                            name: slots[k].shard.clone(),
+                            leaf: l,
+                            bytes: 0,
+                            sketch: None,
+                        })?;
+                        self.files.push(self.dir.join("parts").join(&slots[k].name));
+                        self.metas.push(super::PartMeta::default());
+                        slots[k].p = Some(p);
+                        p
+                    }
+                };
+                self.after_write(p, slots[k].bytes, &roots[k], bloom, ready);
+            }
+            self.edits = Some(e);
+        }
+        let ms = t0.elapsed().as_secs_f64() * 1e3;
+        Ok(plan
+            .into_iter()
+            .map(|pl| {
+                let s = &slots[pl.slot];
+                EditReport {
+                    op: "teach".into(),
+                    id: pl.id,
+                    leaf: leaf.into(),
+                    shard: s.shard.clone(),
+                    partition: s.name.clone(),
+                    new_partition: pl.created,
+                    root: roots[pl.slot].clone(),
+                    generation: pl.generation,
+                    partition_doc_bytes: pl.bytes,
+                    ms,
+                    duplicate_of: pl.dup.then_some(pl.id),
+                    duplicate_source: if pl.dup { pl.source } else { None },
+                    offset: pl.offset,
+                }
+            })
+            .collect())
     }
 
-    /// NXDB-37: a document of topic `l` whose text is exactly `text`, with its partition index.
+    /// NXDB-37: a document of topic `l` whose text is exactly `text`: (id, partition index, its source).
     ///
-    /// Candidates are the topic's partitions whose word-pair sketch holds the text's first word pairs (a sketch has
-    /// no false negatives; a partition without a sketch in RAM is a candidate), then their verified documents are
-    /// compared byte for byte, so the answer is exact.
+    /// NXDB-38b: partitions with text hash records ([`HASHES_SEGMENT`]) are checked by key: the records are read
+    /// (16 bytes a document), and only a matching key reads the documents, to compare the text byte for byte. Other
+    /// partitions are candidates when their word-pair sketch holds the text's first word pairs (a sketch has no false
+    /// negatives), then their verified documents are compared. Partitions are tried in topic order, so the answer is
+    /// the first document with this text, as before. A topic of at most 64 partitions is checked through the
+    /// partitions' own records or sketches (read once per batch); a larger one first through the sliced sketch.
     ///
-    /// Security: a candidate that cannot be read or fails its Merkle root / chunk checks is an error, not a "no":
-    /// a damaged partition could hide the duplicate (fail closed, CWE-345, NIST SI-7).
-    fn find_duplicate(&self, l: usize, text: &str, toks: &[String]) -> Result<Option<(u64, usize)>, String> {
-        let probe = toks[..toks.len().min(DEDUPE_PREFIX_WORDS)].join(" ");
-        for p in self.index.sketch_pass(&probe, Some(&self.index.by_leaf[l])) {
-            let Some((docs, _, _)) = self.read_docs(p) else {
-                return Err(format!(
-                    "partition {} of this topic failed its check; cannot look for a duplicate",
-                    self.index.partitions[p].name
-                ));
-            };
-            if let Some((id, _, _)) = docs.iter().find(|(_, t, _)| t == text) {
-                return Ok(Some((*id, p)));
+    /// Security: a candidate (or, for a small topic, any partition of the topic) that cannot be read or fails its
+    /// Merkle root / chunk checks is an error, not a "no": a damaged partition could hide the duplicate (fail closed,
+    /// CWE-345, NIST SI-7). A key match is never trusted alone (a 64-bit key can collide).
+    fn find_duplicate(
+        &self,
+        l: usize,
+        text: &str,
+        toks: &[String],
+        c: &mut DupCache,
+    ) -> Result<Option<(u64, usize, Option<String>)>, String> {
+        let grams: Vec<Vec<u8>> = toks[..toks.len().min(DEDUPE_PREFIX_WORDS)]
+            .windows(2)
+            .map(|w| bigram_bytes(&w[0], &w[1]))
+            .collect();
+        let key = text_key(text);
+        let parts = &self.index.by_leaf[l];
+        let failed = |p: usize| {
+            format!(
+                "partition {} of this topic failed its check; cannot look for a duplicate",
+                self.index.partitions[p].name
+            )
+        };
+        let small = parts.len() <= OWN_SKETCH_TOPIC_PARTS;
+        let cands: Vec<usize> = if small {
+            parts.clone()
+        } else {
+            self.index.sketch_pass_items(&grams, Some(parts))
+        };
+        for p in cands {
+            match self.hash_match(p, key, text, c).ok_or_else(|| failed(p))? {
+                HashCheck::Found(id, s) => return Ok(Some((id, p, s))),
+                HashCheck::Absent => continue,
+                HashCheck::NoRecords => {}
+            }
+            // No hash records: the sketch (small topics; a large topic's candidates passed the sliced one), then the
+            // documents.
+            if small {
+                let holds = match &self.index.partitions[p].sketch {
+                    Some(b) => grams.iter().all(|g| b.contains(g)),
+                    None => {
+                        if let Entry::Vacant(v) = c.sketches.entry(p) {
+                            v.insert(self.own_sketch(p).ok_or_else(|| failed(p))?);
+                        }
+                        grams.iter().all(|g| c.sketches[&p].contains(g))
+                    }
+                };
+                if !holds {
+                    continue;
+                }
+            }
+            if let Entry::Vacant(v) = c.docs.entry(p) {
+                let (docs, _, _) = self.read_docs(p).ok_or_else(|| failed(p))?;
+                let mut by_text = HashMap::with_capacity(docs.len());
+                for (id, t, s) in docs {
+                    by_text.entry(t).or_insert((id, s));
+                }
+                v.insert(by_text);
+            }
+            if let Some((id, s)) = c.docs[&p].get(text) {
+                return Ok(Some((*id, p, s.clone())));
             }
         }
         Ok(None)
+    }
+
+    /// NXDB-38b: looks for `text` (key `key`) in partition `p` through its hash records (read once per batch); a
+    /// matching key reads the partition's verified documents once and compares the line's text. None when the
+    /// partition cannot be read or fails a check (root, chunk, or a record naming a line that is not a document).
+    fn hash_match(&self, p: usize, key: u64, text: &str, c: &mut DupCache) -> Option<HashCheck> {
+        if let Entry::Vacant(v) = c.keys.entry(p) {
+            let mut r = self.open_part(p)?;
+            let len = r.segment("docs/jsonl")?.length;
+            let map = read_hashes(&mut r, len).ok()?.map(|(_, recs)| {
+                let mut m: HashMap<u64, Vec<u64>> = HashMap::with_capacity(recs.len());
+                for (k, off) in recs {
+                    m.entry(k).or_default().push(off);
+                }
+                m
+            });
+            v.insert(map);
+        }
+        let Some(map) = &c.keys[&p] else {
+            return Some(HashCheck::NoRecords);
+        };
+        let Some(offs) = map.get(&key) else {
+            return Some(HashCheck::Absent);
+        };
+        if let Entry::Vacant(v) = c.raw.entry(p) {
+            let mut r = self.open_part(p)?;
+            v.insert(read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES).ok()?);
+        }
+        let raw = &c.raw[&p];
+        for &off in offs {
+            let rest = raw.get(off as usize..)?;
+            let line = &rest[..rest.iter().position(|b| *b == b'\n')?];
+            // SECURITY: a record must point at a whole document line; anything else fails the check (CWE-345).
+            let d: DocLine = serde_json::from_slice(line).ok()?;
+            if d.text == text {
+                return Some(HashCheck::Found(d.id, d.source));
+            }
+        }
+        Some(HashCheck::Absent)
+    }
+
+    /// NXDB-38b: partition `p`'s own word-pair sketch, read from its file (root must be the expected one, every
+    /// chunk verified, scheme checked); None when it cannot be read or fails a check.
+    fn own_sketch(&self, p: usize) -> Option<router::Bloom> {
+        let mut r = self.open_part(p)?;
+        let seg = r.segment("router/sketch")?;
+        if seg.attrs.get("scheme").map(String::as_str) != Some(super::SKETCH_SCHEME) {
+            return None;
+        }
+        let b = read_segment(&mut r, "router/sketch", super::MAX_SKETCH_BYTES).ok()?;
+        router::Bloom::from_bytes(&b).ok()
     }
 
     /// NXDB-35: forgets document `id`: its line leaves its partition file (replaced at once) and its words leave the
@@ -1031,9 +1692,9 @@ impl Store {
     pub fn forget(&mut self, id: u64) -> Result<EditReport, String> {
         let t0 = Instant::now();
         let _lock = self.begin_edit()?;
-        let name = self
-            .doc_location(id)
-            .ok_or_else(|| format!("no document with id {id}"))?;
+        // NXDB-38b: an edit-only handle reads the topic counts now (the forget checks the words against them).
+        self.load_models()?;
+        let name = self.locate(id)?.ok_or_else(|| format!("no document with id {id}"))?;
         let p = self
             .file_index(&name)
             .ok_or("the id index names a partition that is not in the store")?;
@@ -1077,7 +1738,7 @@ impl Store {
             toks.len() as u64,
         )?;
         e.save(&self.dir)?; // commit point
-        publish_next(&self.dir.join("parts").join(&name))?;
+        publish_committed(&self.dir.join("parts").join(&name))?;
         let ready = self.index.sketches_ready();
         let l = self.index.partitions[p].leaf;
         self.index.apply_doc(l, &toks, -1)?;
@@ -1096,7 +1757,112 @@ impl Store {
             partition_doc_bytes: kept.len() as u64,
             ms: t0.elapsed().as_secs_f64() * 1e3,
             duplicate_of: None,
+            duplicate_source: None,
+            offset: None,
         })
+    }
+}
+
+/// NXDB-38b: a store opened to write only (teach, forget, research remember, document import), for a process that
+/// makes one change and exits, like the CLI. It skips the topic word table (9.3 MB of the 241k bench store's
+/// 9.7 MB router: the largest part of an open) and reads the id index's header instead of the index. It writes the
+/// same files, roots and edits as a full [`Store`] would. It has no query or compose method, so a handle without
+/// topic counts can never answer from them. A forget (also a research remember of a changed page) reads the word
+/// table first, because a forget checks the document's words against the counts.
+pub struct EditStore {
+    st: Store,
+}
+
+impl EditStore {
+    /// Opens store folder `dir` for editing: topic names, partition list, committed edits and the sliced sketch's
+    /// header (rows are read from disk when a duplicate check needs them).
+    ///
+    /// Errors: as for [`Store::open`]. A store with a v1 router (before NXDB-36) is opened in full.
+    pub fn open(dir: &Path) -> Result<EditStore, String> {
+        Self::open_with(dir, SlicedUse::OneShot)
+    }
+
+    /// `open` with an explicit sliced-sketch choice (the CLI's `--sliced`; per-partition sketches are never loaded
+    /// into RAM for an edit: a small topic's duplicate check reads its partitions' own sketches).
+    pub fn open_with(dir: &Path, sliced_use: SlicedUse) -> Result<EditStore, String> {
+        Ok(EditStore {
+            st: Store::open_inner(dir, 0, sliced_use, false)?,
+        })
+    }
+
+    /// [`Store::teach`].
+    pub fn teach(&mut self, leaf: &str, text: &str, id: Option<u64>) -> Result<EditReport, String> {
+        self.st.teach(leaf, text, id)
+    }
+
+    /// [`Store::teach_with_source`].
+    pub fn teach_with_source(
+        &mut self,
+        leaf: &str,
+        text: &str,
+        id: Option<u64>,
+        source: Option<&str>,
+    ) -> Result<EditReport, String> {
+        self.st.teach_with_source(leaf, text, id, source)
+    }
+
+    /// [`Store::forget`] (reads the topic word table first).
+    pub fn forget(&mut self, id: u64) -> Result<EditReport, String> {
+        self.st.forget(id)
+    }
+
+    /// [`Store::research_remember`].
+    pub fn research_remember(
+        &mut self,
+        url: &str,
+        title: &str,
+        content: &str,
+        topic: &str,
+        ttl_days: Option<u32>,
+    ) -> Result<super::ResearchReport, String> {
+        self.st.research_remember(url, title, content, topic, ttl_days)
+    }
+
+    /// [`Store::import_document`].
+    pub fn import_document(
+        &mut self,
+        topic: &str,
+        name: &str,
+        markdown: &str,
+        chunk_chars: usize,
+    ) -> Result<super::ImportReport, String> {
+        self.st.import_document(topic, name, markdown, chunk_chars)
+    }
+
+    /// [`Store::import_document_keyed`].
+    pub fn import_document_keyed(
+        &mut self,
+        topic: &str,
+        name: &str,
+        markdown: &str,
+        chunk_chars: usize,
+        key: Option<&str>,
+    ) -> Result<super::ImportReport, String> {
+        self.st.import_document_keyed(topic, name, markdown, chunk_chars, key)
+    }
+
+    /// Edits generation in force.
+    pub fn generation(&self) -> u64 {
+        self.st.generation()
+    }
+
+    /// True once the topic word table was read (after a forget, or for a store with a v1 router).
+    pub fn models_loaded(&self) -> bool {
+        self.st.models
+    }
+
+    /// The full store, reading the word table now if it was skipped (for a caller that edits, then asks).
+    ///
+    /// Errors: as for [`Store::open`], or the store changed since this handle's last edit.
+    pub fn into_store(mut self) -> Result<Store, String> {
+        let _lock = lock_once(&self.st.dir)?;
+        self.st.load_models()?;
+        Ok(self.st)
     }
 }
 
@@ -1754,5 +2520,206 @@ mod tests {
         let mut st = Store::open(&dir, 64).unwrap();
         st.forget(100).unwrap();
         assert!(found(&st, "red apple").is_empty());
+    }
+
+    /// Copies a built store folder (parts and all) to a new folder `tag`.
+    fn copy_store(src: &Path, tag: &str) -> PathBuf {
+        let d = tmp(tag).join("store");
+        std::fs::create_dir_all(d.join("parts")).unwrap();
+        for e in std::fs::read_dir(src).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_file() {
+                std::fs::copy(e.path(), d.join(e.file_name())).unwrap();
+            }
+        }
+        for e in std::fs::read_dir(src.join("parts")).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(e.path(), d.join("parts").join(e.file_name())).unwrap();
+        }
+        d
+    }
+
+    /// Documents for the batch tests: a copy of a built document, a new text twice, cited ones, and enough big ones
+    /// (20 x 60,000 bytes, distinct words) to fill the topic's two partitions past the append cap and start a third.
+    fn batch_docs() -> Vec<(String, Option<String>)> {
+        let mut v = vec![
+            ("red apple fruit sweet orchard".to_string(), None),
+            (
+                "pear tree in the walled garden".to_string(),
+                Some("https://e.org/pear".to_string()),
+            ),
+            (
+                "pear tree in the walled garden".to_string(),
+                Some("https://e.org/other".to_string()),
+            ),
+            ("quince jelly recipe".to_string(), None),
+        ];
+        for i in 0..20 {
+            let body: String = (0..8_000).map(|w| format!("w{i}x{w} ")).collect();
+            v.push((
+                body[..60_000].trim_end().to_string(),
+                Some(format!("big.md#part-{}", i + 1)),
+            ));
+        }
+        v.push(("quince jelly recipe".to_string(), None));
+        v
+    }
+
+    /// The edits in force of store `dir`.
+    fn edits_of(dir: &Path) -> Edits {
+        let rr = PartitionReader::open(&dir.join("router.nxdbp")).unwrap();
+        Edits::load_for(dir, &rr.manifest().root, None).unwrap().unwrap()
+    }
+
+    #[test]
+    fn batch_teach_equals_one_by_one_and_edit_only_equals_full() {
+        // NXDB-38b: teach_many writes each partition once and commits once, yet leaves the same files, roots,
+        // edits and ids as teaching the documents one by one; the edit-only handle (no word table, no id index)
+        // gives the same result as a full one.
+        let base = store("batch-base");
+        let docs = batch_docs();
+        let one = copy_store(&base, "batch-one");
+        let many = copy_store(&base, "batch-many");
+        let light = copy_store(&base, "batch-light");
+        let mut a = Store::open(&one, 64).unwrap();
+        let ra: Vec<EditReport> = docs
+            .iter()
+            .map(|(t, s)| a.teach_with_source("A/X/x1", t, None, s.as_deref()).unwrap())
+            .collect();
+        let mut b = Store::open(&many, 64).unwrap();
+        let batch: Vec<NewDoc<'_>> = docs
+            .iter()
+            .map(|(t, s)| NewDoc {
+                text: t,
+                source: s.as_deref(),
+                id: None,
+            })
+            .collect();
+        let rb = b.teach_many("A/X/x1", &batch).unwrap();
+        let mut c = EditStore::open(&light).unwrap();
+        let rc: Vec<EditReport> = docs
+            .iter()
+            .map(|(t, s)| c.teach_with_source("A/X/x1", t, None, s.as_deref()).unwrap())
+            .collect();
+        assert!(!c.models_loaded());
+        let key = |r: &EditReport| (r.id, r.duplicate_of, r.partition.clone(), r.new_partition);
+        let ka: Vec<_> = ra.iter().map(key).collect();
+        assert_eq!(ka, rb.iter().map(key).collect::<Vec<_>>());
+        assert_eq!(ka, rc.iter().map(key).collect::<Vec<_>>());
+        // The built copy, the in-batch copy and the second "quince" are duplicates; a new partition was started.
+        assert_eq!(ra[0].duplicate_of, Some(100));
+        assert_eq!(ra[2].duplicate_of, Some(ra[1].id));
+        assert_eq!(ra[24].duplicate_of, Some(ra[3].id));
+        assert!(ra.iter().any(|r| r.new_partition));
+        // Same files and roots, same edits (ids, words, partitions, generation).
+        assert_eq!(roots(&one), roots(&many));
+        assert_eq!(roots(&one), roots(&light));
+        assert_eq!(edits_of(&one), edits_of(&many));
+        assert_eq!(edits_of(&one), edits_of(&light));
+        // Every changed partition is the file a full rebuild of its documents gives (extended sketch and appended
+        // hash records equal rebuilt ones).
+        for (name, pe) in &edits_of(&many).parts {
+            let path = many.join("parts").join(name);
+            let (jsonl, root) = read_raw(&path).unwrap();
+            let (grams, hashes) = grams_and_hashes(&jsonl).unwrap();
+            assert_eq!(root, pe.root, "{name}");
+            let check = tmp("batch-rebuild").join(name);
+            let mut w = PartitionReader::open(&path).unwrap();
+            let shard = w.manifest().attrs["shard"].clone();
+            let leaf = w.manifest().attrs["leaf"].clone();
+            let (rebuilt, _) = write_part(&check, &shard, &leaf, &jsonl, &grams, &hashes, 4).unwrap();
+            assert_eq!(rebuilt, root, "{name}");
+            let h = read_hashes(&mut w, jsonl.len() as u64).unwrap().unwrap();
+            assert_eq!(h.1.len(), jsonl.iter().filter(|c| **c == b'\n').count());
+        }
+        // A full open of the batch copy finds the new documents; the light handle becomes a full one on request.
+        let b = Store::open(&many, 64).unwrap();
+        assert_eq!(found(&b, "walled garden"), vec![ra[1].id]);
+        assert_eq!(found(&b, "w3x6999"), vec![ra[7].id]);
+        let full = c.into_store().unwrap();
+        assert_eq!(found(&full, "quince jelly"), vec![ra[3].id]);
+        // A batch with one bad document writes nothing.
+        let mut b = Store::open(&many, 64).unwrap();
+        let g = b.generation();
+        let bad = [
+            NewDoc {
+                text: "fine text",
+                source: None,
+                id: None,
+            },
+            NewDoc {
+                text: "",
+                source: None,
+                id: None,
+            },
+        ];
+        assert!(b.teach_many("A/X/x1", &bad).is_err());
+        assert_eq!((b.generation(), roots(&many)), (g, roots(&one)));
+        for d in [&base, &one, &many, &light] {
+            let _ = std::fs::remove_dir_all(d.parent().unwrap());
+        }
+        let _ = std::fs::remove_dir_all(tmp("batch-rebuild"));
+    }
+
+    #[test]
+    fn duplicate_check_by_hash_is_exact_and_falls_back_without_records() {
+        // NXDB-38b: a topic's partitions carry one hash record per document; a teach finds a duplicate from them,
+        // confirms it against the stored text, and checks partitions without usable records the old way.
+        let dir = store("hashdup");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let l = st.index.leaf_index("B/Z/z1").unwrap();
+        let p = st.index.by_leaf[l][0];
+        // Built partitions have records: one per line, in line order.
+        let mut r = st.open_part(p).unwrap();
+        let len = r.segment("docs/jsonl").unwrap().length;
+        let (_, recs) = read_hashes(&mut r, len).unwrap().unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0], (text_key("river flows into the sea delta"), 0));
+        let text = "mountain river valley stream water";
+        let toks = tokens(text);
+        // Through the records ...
+        let mut c = DupCache::default();
+        assert_eq!(st.find_duplicate(l, text, &toks, &mut c).unwrap(), Some((105, p, None)));
+        assert!(c.docs.is_empty() && c.raw.contains_key(&p));
+        // ... and without them (sketch, then documents): the same answer.
+        let mut c = DupCache::default();
+        c.keys.insert(p, None);
+        assert_eq!(st.find_duplicate(l, text, &toks, &mut c).unwrap(), Some((105, p, None)));
+        assert!(c.docs.contains_key(&p));
+        // A key match alone is never trusted: a record pointing into the middle of a line fails the check, and a
+        // matching key whose line holds other text is no duplicate.
+        let mut c = DupCache::default();
+        let mut m = HashMap::new();
+        m.insert(text_key(text), vec![3u64]);
+        c.keys.insert(p, Some(m));
+        assert!(st.hash_match(p, text_key(text), text, &mut c).is_none());
+        let mut c = DupCache::default();
+        let mut m = HashMap::new();
+        m.insert(text_key(text), vec![0u64]);
+        c.keys.insert(p, Some(m));
+        assert!(matches!(
+            st.hash_match(p, text_key(text), text, &mut c),
+            Some(HashCheck::Absent)
+        ));
+        // Malformed record segments are not used.
+        let rec = |k: u64, off: u64| [k.to_le_bytes(), off.to_le_bytes()].concat();
+        assert!(parse_hashes(&[0u8; 15], 100).is_none());
+        assert!(parse_hashes(&rec(1, 100), 100).is_none());
+        assert!(parse_hashes(&[rec(1, 10), rec(2, 10)].concat(), 100).is_none());
+        assert!(parse_hashes(&[rec(1, 10), rec(2, 5)].concat(), 100).is_none());
+        assert_eq!(
+            parse_hashes(&[rec(1, 0), rec(2, 5)].concat(), 100),
+            Some(vec![(1, 0), (2, 5)])
+        );
+        // End to end: taught twice, stored once; the new partition state carries records for both lines.
+        let first = st.teach("B/Z/z1", "glacier lake ice", None).unwrap();
+        assert_eq!(
+            st.teach("B/Z/z1", "glacier lake ice", None).unwrap().duplicate_of,
+            Some(first.id)
+        );
+        let mut r = st.open_part(p).unwrap();
+        let len = r.segment("docs/jsonl").unwrap().length;
+        assert_eq!(read_hashes(&mut r, len).unwrap().unwrap().1.len(), 3);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

@@ -1218,9 +1218,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let src = flag(args, "--file").ok_or_else(|| usage("store teach needs --file FILE (or -)"))?;
                     let id = num::<u64>(args, "--id").map_err(|e| usage(&e))?;
                     let text = read_text_capped(src, store::MAX_TEACH_BYTES).map_err(rt)?;
-                    // NXDB-38: one-shot sketch mode by default (one edit per process: the sliced sketch is read
-                    // per lookup, not loaded; measured 57 -> 35 ms per CLI teach on the 241k store).
-                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                    // NXDB-38b: edit-only open (no topic word table, id index header only) with one-shot sketch
+                    // mode (one edit per process: sliced rows are read per lookup, not loaded).
+                    let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
                     // Planned: one partition rewrite (<= 1 MiB after the append cap) plus the edits file.
                     let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
@@ -1258,7 +1258,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let title = flag(args, "--title").unwrap_or("");
                     let ttl = bounded("--ttl-days", 0, 0, store::MAX_TTL_DAYS as u64)? as u32;
                     let text = read_text_capped(src, store::MAX_PAGE_BYTES).map_err(rt)?;
-                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                    let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
                     // Planned: a rewrite per part and per old part forgotten (<= 1 MiB each) plus the edits file.
                     let parts = (text.len() / store::DEFAULT_CHUNK_CHARS + 1) as u64 * 2;
@@ -1267,7 +1267,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let r = st
                         .research_remember(url, title, &text, leaf, (ttl > 0).then_some(ttl))
                         .map_err(rt)?;
-                    let edits = file_len(&d.join("edits.nxdbp")) * (r.new + r.forgotten) as u64;
+                    // NXDB-38b: the new parts are one commit (one edits file write), each forget one more.
+                    let edits = file_len(&d.join("edits.nxdbp")) * (r.forgotten + usize::from(r.new > 0)) as u64;
                     wear_end(charge, r.bytes_written + edits);
                     print(&r).map_err(rt)
                 }
@@ -1288,26 +1289,57 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let label = store::label_for_name(f)
                         .ok_or_else(|| usage("store import takes .md, .markdown, .txt or a format nexus-docconv reads"))?;
                     let name = flag(args, "--name").unwrap_or(f);
-                    let markdown = if store::is_text_label(label) {
-                        let b = read_file_capped(f, store::MAX_DOC_MARKDOWN_BYTES).map_err(rt)?;
-                        String::from_utf8(b).map_err(|_| rt("the document is not UTF-8 text".to_string()))?
+                    let text = store::is_text_label(label);
+                    let conv = if text {
+                        None
                     } else {
-                        let conv = store::ExternalConverter::from_env(std::time::Duration::from_secs(timeout))
-                            .ok_or_else(|| {
-                                rt("nexus-docconv not found: set NEXUS_DOCCONV_BIN to its absolute path or put it \
-                                    next to nxdb"
-                                    .to_string())
-                            })?;
-                        let bytes = read_file_capped(f, store::MAX_DOC_INPUT_BYTES).map_err(rt)?;
-                        conv.convert(&bytes, label).map_err(rt)?
+                        Some(
+                            store::ExternalConverter::from_env(std::time::Duration::from_secs(timeout)).ok_or_else(
+                                || {
+                                    rt("nexus-docconv not found: set NEXUS_DOCCONV_BIN to its absolute path or put it \
+                                        next to nxdb"
+                                        .to_string())
+                                },
+                            )?,
+                        )
                     };
-                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                    let cap = if text {
+                        store::MAX_DOC_MARKDOWN_BYTES
+                    } else {
+                        store::MAX_DOC_INPUT_BYTES
+                    };
+                    let bytes = read_file_capped(f, cap).map_err(rt)?;
+                    // NXDB-38b: a file this store imported before, unchanged (same bytes, topic, name, part size and
+                    // converter), whose documents are all still there, is not converted again: same report, nothing
+                    // written.
+                    let ident = match &conv {
+                        None => Some("text".to_string()),
+                        Some(c) => c.identity(),
+                    };
+                    let key =
+                        ident.map(|i| store::import_key(leaf, &store::citation_name(name), chunk, label, &i, &bytes));
+                    if let Some(k) = &key {
+                        if let Some(r) = store::import_unchanged(d, k, leaf, name).map_err(rt)? {
+                            return print(&r).map_err(rt);
+                        }
+                    }
+                    let markdown = match &conv {
+                        None => String::from_utf8(bytes).map_err(|_| rt("the document is not UTF-8 text".to_string()))?,
+                        Some(c) => c.convert(&bytes, label).map_err(rt)?,
+                    };
+                    let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
                     let parts = (markdown.len() / chunk + 1).min(store::MAX_DOC_CHUNKS) as u64;
                     let planned = parts.saturating_mul((2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2));
                     let charge = wear_begin(args, d, planned)?;
-                    let r = st.import_document(leaf, name, &markdown, chunk).map_err(rt)?;
-                    wear_end(charge, r.bytes_written + file_len(&d.join("edits.nxdbp")) * r.new as u64);
+                    let r = st.import_document_keyed(leaf, name, &markdown, chunk, key.as_deref()).map_err(rt)?;
+                    // NXDB-38b: one commit for the whole document (one edits file write) and the import record.
+                    wear_end(
+                        charge,
+                        r.bytes_written
+                            + file_len(&d.join("edits.nxdbp")) * u64::from(r.new > 0)
+                            + file_len(&d.join(store::IMPORTS_FILE)),
+                    );
                     print(&r).map_err(rt)
                 }
                 Some("forget") => {
@@ -1316,7 +1348,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .get(3)
                         .and_then(|v| v.parse().ok())
                         .ok_or_else(|| usage("store forget needs a document id"))?;
-                    let mut st = store::Store::open_with(d, ram, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
+                    let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
                     let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
                     let charge = wear_begin(args, d, planned)?;

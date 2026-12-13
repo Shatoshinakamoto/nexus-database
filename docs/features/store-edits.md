@@ -30,6 +30,27 @@ used by the [research cache](research-cache.md) and [document import](document-i
 one-shot` the default of the teach and forget commands (one edit per process; 57 -> 31-42 ms per CLI teach on the
 241k store).
 
+NXDB-38b makes one-shot edits cheap ([research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md)):
+
+* **Edit-only open (`EditStore`)**: `EditStore::open` reads the router's topics and partition list but not the
+  9.3 MB topic word table (`read_router_light`), does not list `parts/`, does not detect the drive class, and reads
+  no sketch at all when no topic has more than 64 partitions. The CLI's teach, forget, research remember and
+  import use it. A forget loads the word table, because it checks the topic counts before taking words away.
+  `EditStore::into_store` turns the handle into a full one.
+* **Batches (`teach_many`)**: several documents are ONE edit: each changed partition is written once, the log
+  synced once, the edits file committed once. The files, roots, ids, duplicates and edits equal those of teaching
+  the documents one by one.
+* **Duplicate check by hash records**: every partition written since NXDB-38b (store build and every edit) has a
+  `docs/hashes` segment, one 16-byte record per document (first 8 bytes of SHA-256 of the text, line offset). A
+  teach compares 8-byte keys and confirms a match by reading that one line and comparing the text byte for byte.
+  Partitions without records are checked the NXDB-37 way.
+* **Extended sketches**: an append ORs the new documents' word pairs into the partition's Bloom filter when the
+  size for the new item count is unchanged (segment attribute `items`); the result is the file a rebuild writes.
+* **Next id without the id index**: from the edits file's `ids_base` attribute, else the id index's `max_id`
+  attribute, else its last record. An explicit id or a forget loads the index.
+* **Atomic replace**: the edits file (and the research cache and import record files) are written as a synced temp
+  file renamed over the old one with one folder sync (`PartitionWriter::create_replacing`).
+
 ## 2. How it works
 
 ```mermaid
@@ -72,10 +93,12 @@ flowchart TB
   then the id index, removes the edits file and rebuilds the sliced sketch if there was one and edits were folded
   (`--no-slice` skips that). A store with
   edits in force refuses `store slice` and `store index-ids` until it is compacted.
-* **No duplicate text in a topic** (NXDB-37): before writing, teach takes the topic's partitions whose word-pair
-  sketch holds the text's first 32 word pairs (a sketch never misses; a partition without a sketch in RAM is
-  always taken), reads their verified documents and compares the text byte for byte. A match ends the teach with
-  `duplicate_of` set and nothing written, logged or committed. The same text in another topic is a new document.
+* **No duplicate text in a topic** (NXDB-37): before writing, teach walks the topic's partitions. A partition with
+  hash records (NXDB-38b) is checked by key; a matching key reads that line and compares the text byte for byte. A
+  partition without records is taken when its word-pair sketch holds the text's first 32 word pairs (a sketch
+  never misses; a partition without a sketch in RAM is always taken), and its verified documents are compared.
+  A match ends the teach with `duplicate_of` set and nothing written, logged or committed. The same text in
+  another topic is a new document.
 
 Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `compact`, `index_ids`,
 `edit_bench`, `Edits`, `IdIndex`), `router.rs` (`apply_doc`, `shift_word`, `add_leaf`, `push_partition`,
@@ -91,6 +114,10 @@ Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `com
 | A crash leaves a half-applied edit | fixed order: partition `.next` synced; edits `.next` synced and renamed (commit); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its `.next` file if that has the right root, else the store is refused | `store_edit.rs`, `store.rs` | NIST SI-7, CWE-345, CWE-662 |
 | Damaged or tampered edits or id files | both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions | `store_edit.rs` `Edits::validate`, `IdIndex::load` | CWE-20, CWE-191, CWE-129, CWE-345 |
 | A damaged partition hides a duplicate (NXDB-37) | a candidate partition that fails its root or chunk check stops the teach with an error instead of being skipped | `store_edit.rs` `find_duplicate` | NIST SI-7, CWE-345 |
+| A hash collision merges two texts (NXDB-38b) | an 8-byte key match is only a candidate: the line is read from the verified partition and compared byte for byte | `store_edit.rs` `hash_match` | CWE-328, CWE-345 |
+| Malformed hash records | the segment is inside the partition's Merkle root; a record count other than the line count, a size not a multiple of 16, or offsets not strictly rising inside the documents make the records count as absent (old check used) | `store.rs` `parse_hashes`, `store_edit.rs` `read_hashes` | CWE-20, CWE-129 |
+| A crash during a file replace | synced temp file, rename, folder sync (Unix); the edits file's commit is the rename, so a reader sees the old or the new file, never half of one | `partition.rs` `create_replacing` | CWE-367, CWE-662 |
+| Edit-only handle skipping checks | `EditStore` still checks the router manifest, the edits file and every partition it reads by root; it only skips files an edit does not need (word table, sketches of small topics) | `store.rs` `open_inner`, `store_edit.rs` | NIST SI-7 |
 | Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file <= 256 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
 | Forgotten text kept somewhere | the partition is replaced at once; the edits file holds only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
@@ -140,15 +167,18 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 
 * Each edit rewrites one partition (on the DBpedia bench about 140 KiB) and the whole edits file, so the edits
   file and the edit time grow with the number of edits since the last compaction; run `store compact` from time
-  to time. Measured numbers: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
+  to time. Measured in NXDB-38b: 400 remembered pages grow the edits file to 596 KiB and a remember from 20 to
+  47 ms (catdb 18 to 29 ms); fix row NXDB-38e (append-only commit journal). Measured numbers: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
   (NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
   1.7 s ([research/nxdb36-fast-open.md](../research/nxdb36-fast-open.md)).
 * Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
   handle refuses to edit.
 * While edits are in force the sliced sketch is not rebuilt; edited and new partitions are tested with their own
   sketches (correct, a little more RAM); `compact` restores one sliced file.
-* Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself);
-  crash recovery is tested on Linux. A Windows crash test is a PC check.
+* Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself), so it
+  runs on Unix only (`#[cfg(unix)]`); crash recovery is tested on Linux. A Windows crash test is a PC check.
+* Stores built before NXDB-38b have no hash records until a partition is rewritten (an edit) or the store is
+  rebuilt; their duplicate check is the NXDB-37 one.
 * The log may hold an entry for an edit that crashed before its commit; `store log` counts these as
   `uncommitted` (a later entry repeats the generation). The log has no size cap while writing; reading it is
   capped at 1 GiB. A log can be deleted by anyone who can delete store files (detect that by keeping signed
@@ -186,3 +216,9 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   taught again were all reported as `duplicate_of` their own id with nothing written (6.3 ms p50 per check through
   the CLI); edit-bench teach p50 5.13 ms (5.06 ms before the duplicate check), forget 7.23 ms; a fresh build gives a
   byte-identical router and partitions and `route-bench` has 0 differences.
+* NXDB-38b (2026-12-13): `batch_teach_equals_one_by_one_and_edit_only_equals_full` (20 documents of 60 KB taught
+  through `Store`, `teach_many` and `EditStore`: same roots, edits and reports; a rebuild from the edited corpus
+  gives the same partition roots), `duplicate_check_by_hash_is_exact_and_falls_back_without_records`,
+  `partition::tests::replacing_writer_swaps_the_file_in_one_step`; `cargo test --release -p nxdb` 121 + 2 pass,
+  clippy `--all-targets -D warnings` clean. Benchmarks:
+  [research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).

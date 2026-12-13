@@ -32,7 +32,7 @@ flowchart TB
   C -->|yes| G[forget the old documents this cache owns and no other link uses]
   C -->|no| T
   G --> T[teach the page: one document up to 64 KiB, else parts; source = link]
-  T --> E[upsert the entry, keep hits, write research.nxdbp copy-on-write]
+  T --> E[upsert the entry, fold the hit log, stamp the store state, replace research.nxdbp atomically]
 ```
 
 * **Link normalisation** (same as catdb, `normalize_url`): scheme and host lower-cased, default port, fragment and
@@ -49,6 +49,15 @@ flowchart TB
 * **Light lookup** (`nxdb store research-lookup`, `store::research_lookup_dir`): reads the cache file, the router's
   partition list and the page's partitions only, not the topic models, so a one-shot lookup takes milliseconds.
   The MCP server and other long-running callers use `Store::research_lookup` on their open store.
+* **NXDB-38b fast lookup.** The cache file carries a stamp of the store state (router root, edits generation, roots
+  of the partitions it cites). When the two manifests still match, the lookup reads no partition list, reads each
+  document's own line by its recorded offset (one verified chunk) and validates only the looked-up entry: 2.7 ms
+  against catdb's 4.0 ms ([research](../research/nxdb38b-one-shot-writes.md)). Otherwise it takes the slow path
+  above (same answer), and a counted lookup restamps.
+* **NXDB-38b hit log.** A counted lookup appends a 40-byte record to `research-hits.bin` and syncs it, instead of
+  rewriting the cache file; the next remember (or a 1 MiB log) folds the records back into the entries.
+* **NXDB-38b one commit per page.** A remember is an edit-only open (no topic word table) and teaches all of a
+  page's parts as one edit (one partition write, one log sync, one commit).
 * **File**: `research.nxdbp` in the store folder ([format](../files/nxdb-research-cache.md)).
 
 ## 3. How it is secure
@@ -94,11 +103,11 @@ pinned and checked with OSV on 2026-12-12 (no advisories). `normalize_url` is po
 
 ## 6. Limitations and known risks
 
-* One-shot `research-remember` takes 48 ms on the 241k store against catdb's 12 ms (opening the store reads the
-  whole word table); fix row NXDB-38b. Counted lookups take 4-8 ms against catdb's 3.8 ms.
-* A plain question about a freshly learned page often does not route to it on a large store (fix row NXDB-38c);
-  a phrase from the page does.
-* A long page (one document up to 64 KiB) can lose its answer sentence to the context budget (fix row NXDB-38d).
+* One-shot `research-remember` takes 12-16 ms on the 241k store against catdb's 13.4 ms (NXDB-38b; it was 48 ms),
+  and it grows with what the store learned: 20 ms after 50 distinct pages, 47 ms after 400 (catdb 18 -> 29 ms),
+  because each commit rewrites the whole edits and cache files. Fix row NXDB-38e (append-only commit journal).
+* The cache file is rewritten whole on every remember (about 0.5 KB per cached link), so it costs more as it grows;
+  also NXDB-38e.
 * A second link with the same text in the same topic shares the first link's document; `compose` cites the first
   link.
 * Forgotten text leaves the live partition file at once; on SSDs and copy-on-write file systems old blocks may

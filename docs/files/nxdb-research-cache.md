@@ -1,4 +1,4 @@
-# `research.nxdbp`: the research cache file (NXDB-38)
+# `research.nxdbp` and `research-hits.bin`: the research cache files (NXDB-38, v2 since NXDB-38b)
 
 ## What it is and what reads it
 
@@ -15,11 +15,20 @@ root) with:
 | Attribute | Value |
 |---|---|
 | `store_format` | `nxdb-store-v1` |
-| `research_format` | `nxdb-research-v1` |
+| `research_format` | `nxdb-research-v2` (NXDB-38b; `nxdb-research-v1` files are still read and are rewritten as v2 by the next remember) |
 | `entries` | number of cached links |
 
-and one segment `research/entries` (kind meta), JSON `{"entries": [Entry, ...]}`, sorted by key, unknown keys
-refused at every level:
+and one segment `research/entries` (kind meta), JSON `{"entries": [Entry, ...], "state": Stamp or absent, "epoch":
+N}`, entries sorted by key, unknown keys refused at every level. `state` and `epoch` are NXDB-38b:
+
+* `state` (the store-state stamp): `{"router_root": 64 hex, "generation": u64, "roots": {partition file: 64 hex}}`,
+  the store state the entries were last checked against, with the root of every partition the entries cite. When
+  the router root and the edits generation (read from the two manifests only) still match, a lookup trusts the
+  cited partitions' roots from here and reads nothing else of the store. Otherwise it takes the slow path (the
+  router's partition list and the edits), which gives the same answer, and a counted lookup writes a new stamp.
+* `epoch` (u64): the hit-log epoch (below).
+
+Entry fields:
 
 | Field | Type | Meaning | Checked on load |
 |---|---|---|---|
@@ -36,7 +45,9 @@ refused at every level:
 Each `docs` entry: `id` (document id), `partition` (file name `pNNNNNN.nxdbp`, allow-listed: documents never move
 between partition files, compaction keeps them), `sha256` (SHA-256 of the document text when learned: a different
 document under a reused id is never returned), `owned` (true when this cache taught it; only owned documents are
-forgotten when the page changes).
+forgotten when the page changes), and since NXDB-38b `offset` (optional: the byte offset of the document's line in
+the partition's `docs/jsonl` when it was taught). A lookup reads that line alone (whole verified chunks) and uses it
+only if its id and text hash match; after a forget moved the line, the whole partition is read as before.
 
 Example (shortened hashes are for reading only; real values are 64 hex characters):
 
@@ -46,12 +57,22 @@ Example (shortened hashes are for reading only; real values are 64 hex character
   "sha256": "a1b2…", "owned": true}], "fetched_at": 1797112800, "expires_at": 1799704800, "hits": 3}]}
 ```
 
+## `research-hits.bin` (NXDB-38b hit log)
+
+Append-only, 40-byte records: the link key (32 bytes, the raw SHA-256 behind `key`) and the epoch (u64
+little-endian). A counted lookup appends one record and syncs it (`fdatasync`) instead of rewriting
+`research.nxdbp`; the hits a lookup reports are the entry's `hits` plus its records of the current `epoch`. A
+remember, or a log over 1 MiB, adds the current epoch's records to the entries, raises `epoch`, writes
+`research.nxdbp` and removes the log. Records of another epoch (left by a crash after that write) are ignored; a torn
+last record (crash during an append) is cut off by the next append and never counted. The log is read at most up to
+2 MiB. Deleting it while no writer runs loses only the hits counted since the last remember.
+
 ## Other files the feature touches
 
 * Partition lines (`docs/jsonl`) of taught documents carry `"source"` (the normalised link, `link#part-N`, or a
   file name for [document import](../features/document-import.md)); see
   [nxdb-store-layout.md](nxdb-store-layout.md).
-* `research.nxdbp.next`: the file being written (synced, then renamed over the old one).
+* `.research.nxdbp.tmp-<pid>`: the file being written (NXDB-38b: synced, renamed over the old one, folder synced).
 * `edit.lock`: the store's edit lock, held while the file is written.
 
 ## Changing it safely

@@ -10,21 +10,39 @@ parts of about 4,000 characters, each taught as one document with the file name 
 
 This is catdb's document teach (nexus-engine NTI-71, `nexus-catdb teach --file`) on an NXDB store: same converter,
 same format list, same part rules and citations. Importing the same document again writes nothing (teach's
-duplicate rule, per part). Measured against catdb:
-[research/nxdb38-research-import.md](../research/nxdb38-research-import.md).
+duplicate rule, per part), and an unchanged file is answered from the import record without converting it again
+(NXDB-38b). All parts of one import are one committed edit. Measured against catdb:
+[research/nxdb38-research-import.md](../research/nxdb38-research-import.md) and
+[research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).
 
 ## 2. How it works
 
 ```mermaid
 flowchart LR
-  F[document file] --> X{extension}
+  F[document file] --> H[import key: SHA-256 of topic, name, part size, label, converter identity, file hash]
+  H -->|record in imports.nxdbp, every id still there| O
+  H -->|no usable record| X{extension}
   X -->|md, markdown, txt| R[read as UTF-8, max 16 MiB]
   X -->|converter format| C[nexus-docconv - --format L --timeout S]
   C -->|stdin: bytes, stdout: Markdown| R
   R --> K[chunk_markdown: heading-aware parts, context line + Source line]
-  K --> T[teach each part under one edit lock, source name / name#part-N]
-  T --> O[report: topic, source, doc ids, new, parts, truncated]
+  K --> T[teach_many: all parts as ONE edit, source name / name#part-N]
+  T --> I[record the import under its key]
+  I --> O[report: topic, source, doc ids, new, parts, truncated]
 ```
+
+* **Edit-only open**: the CLI opens the store with `EditStore` (no topic word table, no `parts/` listing, no
+  sketches for topics of up to 64 partitions), see [store-edits.md](store-edits.md).
+* **One edit**: every part goes through `teach_many`; each changed partition is written once, the log synced once
+  and the edits file committed once. The result equals teaching the parts one by one.
+* **Re-import fast path** (`imports.nxdbp`, layout in
+  [files/nxdb-store-edits.md](../files/nxdb-store-edits.md#importsnxdbp)): after a committed import the record
+  `key -> (topic, name, ids, added ids, parts, truncated)` is saved, bound to the router root, at most 10,000
+  records (oldest dropped). The key is SHA-256 over length-prefixed fields: topic, citation name, part size, format
+  label, converter identity (`text` for files read directly; else the converter's path, size and modification
+  time) and the SHA-256 of the file. A later import with the same key answers from the record, but only when every
+  id the record added is still in the edits' added ids and no other id it names was forgotten. Anything else (a
+  forget, a compaction, a new router, a damaged record file) runs a normal import.
 
 * **Converter**: `nexus-docconv` (nexus-engine, NTI-45) parses the document inside its own isolated helper
   (seccomp CPU-parser profile, rlimits, no network) and writes Markdown. NXDB finds it at the absolute path in
@@ -52,6 +70,10 @@ flowchart LR
 | Local paths leaking into the store | Cited by file name only | CWE-200 |
 | Links and folders as input | The CLI reads regular files only (no symlink, no folder) | CWE-59 |
 | Interleaved writers | The import holds the store's edit lock across all its parts | CWE-362 |
+| A stale or forged import record answering for a changed file | The key covers the file's SHA-256, the converter's identity and every option; the record is bound to the router root; every id it names is checked against the committed edits before it answers | CWE-345, CWE-367 |
+| A damaged or oversized import record file | Read with a size cap, strict JSON (`deny_unknown_fields`), at most 10,000 records; anything wrong is ignored and the import runs normally | CWE-20, CWE-400 |
+| The converter's local path leaking | It is hashed into the key, never stored | CWE-200 |
+| A crash between the import and its record | The record is written after the commit, best effort; a lost record only costs a normal re-import | CWE-662 |
 | Prompt injection inside documents | Parts are shown by `compose` as reference data, with the source neutralised | OWASP LLM01 |
 
 ## 4. How to use it
@@ -67,8 +89,9 @@ nxdb store import ./store manual.pdf --leaf docs/manuals --timeout 300 --wear-le
 nxdb compose ./store 'When do the new laptops arrive?' --render   # cites report.docx#part-N
 ```
 
-From Rust: `Store::import_document(topic, name, markdown, chunk_chars)` and `ExternalConverter::from_env(timeout)
-.convert(bytes, label)`. Every flag: [commands/nxdb.md](../commands/nxdb.md).
+From Rust: `Store::import_document(topic, name, markdown, chunk_chars)` (or `EditStore::import_document_keyed`
+with a key from `store::import_key`, checked first with `store::import_unchanged`) and
+`ExternalConverter::from_env(timeout).convert(bytes, label)`. Every flag: [commands/nxdb.md](../commands/nxdb.md).
 
 ## 5. Dependencies
 
@@ -82,10 +105,12 @@ licence, MIT OR Apache-2.0).
 * Converter formats need `nexus-docconv`, which runs on Linux x86_64 only (Windows AppContainer path is nexus-engine
   NTI-70); elsewhere import reads Markdown and text files only.
 * PDF tables: the converter can list table cells after the table text (nexus-engine NTI-72).
-* Import speed: 120 parts take 0.94 s against catdb's 0.59 s, and a re-import that writes nothing 0.25 s against
-  0.03 s: each part is its own committed edit (fix row NXDB-38b).
-* Plain questions (not phrases) about a newly imported document may not route to it on a large store (fix row
-  NXDB-38c).
+* Import speed (NXDB-38b, 2026-12-13, 241k-document store): 120 parts take 0.08 s (docx) and 0.20 s (pdf) against
+  catdb's 1.0 s and 1.5 s; importing the same file again 4-5 ms against 35-177 ms.
+* The converter's identity is its path, size and modification time, not a hash of the program: a converter
+  replaced in place with the same size and time would answer from old records. Touch or move it when replacing it.
+* A damaged record file, or one from before a compaction (another router root), is replaced by a new one holding
+  only the next import: earlier files then take one normal re-import each.
 * Re-importing a changed version adds the changed parts; the old parts stay until forgotten by id.
 
 ## 7. Troubleshooting
@@ -99,3 +124,10 @@ licence, MIT OR Apache-2.0).
 | `docconv-failed` | The converter refused without a known code (its output is not shown, it may contain document text) |
 | `store import takes .md, .markdown, .txt or a format nexus-docconv reads` | Unknown extension: convert first or rename a plain text file to `.txt` |
 | `the document has no text` | Nothing with words after conversion |
+
+## 8. Test evidence
+
+* Unit tests: `store_import::tests` (part rules, citations, duplicate rule,
+  `reimport_of_an_unchanged_file_skips_the_conversion`), `store_edit::tests::batch_teach_equals_one_by_one_and_edit_only_equals_full`.
+* Benchmarks: [research/nxdb38-research-import.md](../research/nxdb38-research-import.md),
+  [research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).

@@ -5,7 +5,8 @@
 Runs NXDB's research cache and document import against catdb's through each one's command line, on copies of two
 stores holding the same corpus, and prints one JSON object: wall time and peak RAM per call, what each wrote,
 whether a re-import writes nothing, whether a changed page keeps one copy, and whether the context for a question
-holds the fact and cites its link or file. Results: [research/nxdb38-research-import.md](../research/nxdb38-research-import.md).
+holds the fact and cites its link or file. Results: [research/nxdb38-research-import.md](../research/nxdb38-research-import.md); the NXDB-38b rerun (one-shot
+writes): [research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).
 
 ```
 python3 -I scripts/bench/nxdb38_bench.py --nxdb BIN --catdb BIN --docconv /ABS/nexus-docconv \

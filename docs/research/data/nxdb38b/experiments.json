@@ -1,0 +1,19 @@
+{
+ "note": "NXDB-38b side measurements on the cloud box (4 cores), 60 bench pages remembered into a fresh copy of the 241k store, NXDB alone (not interleaved with catdb); milliseconds, p50 of 60 calls unless stated",
+ "append_cap_kib": {
+  "512": {"remember_ms_p50": [13.89, 14.36], "lookup_ms_p50": [2.74, 2.74]},
+  "256": {"remember_ms_p50": [12.71, 14.56], "lookup_ms_p50": [2.68, 2.65]},
+  "128": {"remember_ms_p50": [13.18, 13.58], "lookup_ms_p50": [2.88, 2.89]},
+  "decision": "kept 512: no gain beyond run-to-run noise"
+ },
+ "duplicate_check_ms": {"sketch_then_documents": 3.0, "hash_records": 0.15},
+ "edit_open_ms": {"before_skip_sketches": 4.4, "after": 3.4},
+ "remember_alone_ms_p50": {"after_hash_and_light_open": [12.59, 12.2]},
+ "remember_stage_ms_one_call": {
+  "process_start": 0.22, "router_topics_and_partition_list": 1.7, "edits": 0.3, "partition_list_walk": 0.7,
+  "validate_and_tokenize": 0.65, "duplicate_check": 0.11, "read_target_partition": 0.8, "plan": 0.3,
+  "write_partition_and_sync": 2.0, "log_sync": 0.25, "edits_commit": 1.3, "publish_and_memory": 0.4,
+  "research_save": 1.2
+ },
+ "reimport_unchanged_docx_ms_p50": {"nxdb": 2.3, "catdb": 33.7, "nxdb_before": 37.0}
+}

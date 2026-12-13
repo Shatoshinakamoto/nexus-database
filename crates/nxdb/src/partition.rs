@@ -268,22 +268,40 @@ pub struct PartitionWriter {
     pos: u64,
     segments: Vec<SegmentEntry>,
     attrs: BTreeMap<String, String>,
+    /// NXDB-38b: `finish` replaces `dest` (rename over it) instead of refusing an existing file.
+    replace: bool,
 }
 
 impl PartitionWriter {
+    /// NXDB-38b: like [`PartitionWriter::create`], but `finish` atomically REPLACES `dest` if it exists: for a
+    /// store's commit files (edits, research cache) whose replacement is the point, so they need no `.next` name,
+    /// hard link and extra folder sync (one rename + one folder sync instead).
+    ///
+    /// SECURITY: same temp file rules as `create`; the rename is atomic (readers see the old or the new file, never
+    /// a mix: CWE-367), and the data is synced before it, the folder after it, so a crash keeps one whole file.
+    pub fn create_replacing(dest: &Path, chunk_bytes: u64, manifest_reserve: u64) -> Result<Self> {
+        let mut w = Self::create_inner(dest, chunk_bytes, manifest_reserve, true)?;
+        w.replace = true;
+        Ok(w)
+    }
+
     /// Starts a partition at `dest`. `chunk_bytes` must be a power of two in 64 KiB..=64 MiB. `manifest_reserve` is
     /// the space kept for the manifest (rounded up to [`ALIGN`]); `finish` fails if the manifest does not fit.
     ///
     /// SECURITY: the temp file is created with `create_new` next to `dest` (no clobbering, same filesystem for an
     /// atomic rename); an existing `dest` is refused so nothing is overwritten by accident.
     pub fn create(dest: &Path, chunk_bytes: u64, manifest_reserve: u64) -> Result<Self> {
+        Self::create_inner(dest, chunk_bytes, manifest_reserve, false)
+    }
+
+    fn create_inner(dest: &Path, chunk_bytes: u64, manifest_reserve: u64, replace: bool) -> Result<Self> {
         if !(chunk_bytes.is_power_of_two() && (MIN_CHUNK..=MAX_CHUNK).contains(&chunk_bytes)) {
             return Err(invalid("chunk size must be a power of two in 64 KiB..=64 MiB"));
         }
         if manifest_reserve > MAX_MANIFEST_BYTES {
             return Err(invalid("manifest reserve above the 64 MiB cap"));
         }
-        if dest.exists() {
+        if !replace && dest.exists() {
             return Err(invalid("destination exists; refusing to overwrite"));
         }
         let tmp = temp_path_for(dest)?;
@@ -299,6 +317,7 @@ impl PartitionWriter {
             pos: reserve,
             segments: Vec::new(),
             attrs: BTreeMap::new(),
+            replace: false,
         })
     }
 
@@ -392,7 +411,19 @@ impl PartitionWriter {
         let end = self.pos.max(self.reserve);
         self.file.set_len(end)?;
         self.file.sync_all()?;
-        publish_no_clobber(&self.tmp, &self.dest)?;
+        if self.replace {
+            // SECURITY: one atomic step (POSIX rename / MoveFileEx REPLACE_EXISTING): readers see the old file or
+            // the new one, never a mix (CWE-367).
+            std::fs::rename(&self.tmp, &self.dest)?;
+            // Unix: sync the folder so the rename survives a crash (Windows std has no folder handle to sync;
+            // NTFS journals the rename itself).
+            #[cfg(unix)]
+            if let Some(dir) = self.dest.parent().filter(|d| !d.as_os_str().is_empty()) {
+                File::open(dir).and_then(|d| d.sync_all())?;
+            }
+        } else {
+            publish_no_clobber(&self.tmp, &self.dest)?;
+        }
         Ok(manifest)
     }
 }
@@ -743,6 +774,42 @@ mod tests {
         assert_eq!(r.verify_all().unwrap(), (3, a.len() as u64 + b.len() as u64));
         assert!(r.read_range("tensor/blk.0.w", 299_999, 2, 10).is_err(), "past the end");
         assert!(r.read_range("tensor/blk.0.w", 0, 1000, 10).is_err(), "above max_len");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn replacing_writer_swaps_the_file_in_one_step() {
+        // NXDB-38b: `create_replacing` writes a temp file and renames it over the destination (edits and cache
+        // files); `create` still never overwrites.
+        let d = tmpdir("replace");
+        let p = d.join("x.nxdbp");
+        let write = |w: &mut PartitionWriter, body: &[u8]| {
+            w.add_segment(
+                "docs/a",
+                SegmentKind::Meta,
+                BTreeMap::new(),
+                &mut &body[..],
+                body.len() as u64,
+            )
+            .unwrap();
+        };
+        let mut w = PartitionWriter::create_replacing(&p, MIN_CHUNK, 4096).unwrap();
+        write(&mut w, b"first");
+        let m1 = w.finish().unwrap();
+        assert!(PartitionWriter::create(&p, MIN_CHUNK, 4096).is_err());
+        let mut w = PartitionWriter::create_replacing(&p, MIN_CHUNK, 4096).unwrap();
+        write(&mut w, b"second");
+        let m2 = w.finish().unwrap();
+        assert_ne!(m1.root, m2.root);
+        let mut r = PartitionReader::open(&p).unwrap();
+        assert_eq!(r.manifest().root, m2.root);
+        assert_eq!(r.read_range("docs/a", 0, 6, 64).unwrap(), b"second");
+        // No temp file is left behind; an abandoned writer removes its temp file and keeps the old file.
+        let w = PartitionWriter::create_replacing(&p, MIN_CHUNK, 4096).unwrap();
+        drop(w);
+        let names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("x.nxdbp")]);
+        assert_eq!(PartitionReader::open(&p).unwrap().manifest().root, m2.root);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

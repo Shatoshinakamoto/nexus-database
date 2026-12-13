@@ -28,9 +28,12 @@
 //          split and cite a document the same way.
 // =============================================================================
 
-use super::edit::lock_once;
+use super::edit::{lock_once, Edits, NewDoc};
 use super::Store;
-use serde::Serialize;
+use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -148,6 +151,15 @@ impl ExternalConverter {
             bin,
             timeout: Duration::from_secs(timeout.as_secs().clamp(1, 600)),
         }
+    }
+
+    /// NXDB-38b: what identifies this converter for [`import_key`]: its path, size and modification time (a
+    /// replaced program gives a new identity, so files are converted again). None when it cannot be read (then
+    /// imports take no fast path). Only a hash of it is ever stored (no local path is kept, CWE-200).
+    pub fn identity(&self) -> Option<String> {
+        let m = std::fs::metadata(&self.bin).ok()?;
+        let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(format!("{}|{}|{}", self.bin.display(), m.len(), t.as_nanos()))
     }
 
     /// Converts `bytes` of format `label` (one of `DOC_LABELS`) to Markdown.
@@ -352,6 +364,208 @@ pub fn chunk_markdown(title: &str, source: &str, text: &str, max_chars: usize, m
     out
 }
 
+/// NXDB-38b: file of the store's import records (re-import of an unchanged file without converting it).
+pub const IMPORTS_FILE: &str = "imports.nxdbp";
+/// Format label of [`IMPORTS_FILE`].
+const IMPORTS_FORMAT: &str = "nxdb-imports-v1";
+/// Most import records kept (the oldest are dropped first).
+const MAX_IMPORTS: usize = 10_000;
+/// Largest [`IMPORTS_FILE`] segment read (CWE-400).
+const MAX_IMPORTS_BYTES: u64 = 64 << 20;
+
+/// [`IMPORTS_FILE`]'s JSON: the router state its records belong to and the records by import key.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportsFile {
+    format: String,
+    /// Root of the router.nxdbp the records' ids belong to: a compaction or rebuild voids every record.
+    router_root: String,
+    entries: BTreeMap<String, ImportRecord>,
+}
+
+/// One import: what the report said, and which of its ids an edit added (the others were in the id index).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportRecord {
+    topic: String,
+    source: String,
+    parts: usize,
+    truncated: bool,
+    doc_ids: Vec<u64>,
+    /// Ids of `doc_ids` the committed edits had added when the import finished.
+    added: Vec<u64>,
+    unix_ms: u64,
+}
+
+/// NXDB-38b: the key of one import: SHA-256 over the topic, citation name, part size, format label, converter
+/// identity and the SHA-256 of the file's bytes (length-prefixed fields, so no two inputs share an encoding). The
+/// same key means the same parts, so an import with a key the store recorded can skip the conversion.
+///
+/// `converter` names what turns the bytes into Markdown: `text` for a text file, else [`ExternalConverter::identity`]
+/// (a converter that changed on disk gives a new key, and the file is converted again).
+pub fn import_key(topic: &str, name: &str, chunk_chars: usize, label: &str, converter: &str, bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"nxdb-import-key-v1");
+    let file = Sha256::digest(bytes);
+    let chunk = chunk_chars.to_string();
+    for f in [
+        topic.as_bytes(),
+        name.as_bytes(),
+        chunk.as_bytes(),
+        label.as_bytes(),
+        converter.as_bytes(),
+        &file[..],
+    ] {
+        h.update((f.len() as u64).to_le_bytes());
+        h.update(f);
+    }
+    hex(&h.finalize())
+}
+
+/// Reads [`IMPORTS_FILE`] (None: absent, damaged, another format or another router state: callers then import the
+/// slow way, which rewrites it). Security: every chunk verified, strict JSON, keys and topics allow-listed, id lists
+/// capped (CWE-20, CWE-345, CWE-400).
+fn read_imports(dir: &Path, router_root: &str) -> Option<ImportsFile> {
+    let mut r = PartitionReader::open(&dir.join(IMPORTS_FILE)).ok()?;
+    if r.manifest().attrs.get("imports_format").map(String::as_str) != Some(IMPORTS_FORMAT) {
+        return None;
+    }
+    let len = r.segment("imports/entries")?.length;
+    if len > MAX_IMPORTS_BYTES {
+        return None;
+    }
+    let raw = r.read_range("imports/entries", 0, len, MAX_IMPORTS_BYTES).ok()?;
+    let f: ImportsFile = serde_json::from_slice(&raw).ok()?;
+    let ok = f.format == IMPORTS_FORMAT
+        && f.router_root == router_root
+        && f.entries.len() <= MAX_IMPORTS
+        && f.entries.iter().all(|(k, e)| {
+            k.len() == 64
+                && k.bytes().all(|b| b.is_ascii_hexdigit())
+                && crate::router::valid_topic(&e.topic)
+                && e.doc_ids.len() <= MAX_DOC_CHUNKS
+                && e.added.len() <= e.doc_ids.len()
+                && e.parts <= MAX_DOC_CHUNKS
+        });
+    ok.then_some(f)
+}
+
+/// NXDB-38b: the report of importing a file with key `key` again, when the store recorded that import and every
+/// document it named is still in the store; None otherwise (then import it the normal way). Reads the router's
+/// manifest, the committed edits and [`IMPORTS_FILE`] only: no conversion, no partition, no word table. The answer
+/// is the one a normal import would give (`new` 0, the same ids): the same key gives the same parts, a part's text
+/// is in the topic while its document is, and a document only leaves by `forget`, which the edits record.
+///
+/// Errors: not a store, or edits that fail their checks. Security: read-only, no lock needed (each file read is a
+/// committed state); `topic` and `name` in the report are the caller's, checked against the record, so the record
+/// never supplies text that is shown (CWE-20).
+pub fn import_unchanged(dir: &Path, key: &str, topic: &str, name: &str) -> Result<Option<ImportReport>, String> {
+    let t0 = Instant::now();
+    let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
+    let m = rr.manifest();
+    if m.attrs.get("store_format").map(String::as_str) != Some(super::STORE_FORMAT) {
+        return Err("not an nxdb store".into());
+    }
+    let root = m.root.clone();
+    let folded = m.attrs.get("edits_generation").and_then(|g| g.parse::<u64>().ok());
+    let Some(f) = read_imports(dir, &root) else {
+        return Ok(None);
+    };
+    let name = citation_name(name);
+    let Some(rec) = f.entries.get(key).filter(|r| r.topic == topic && r.source == name) else {
+        return Ok(None);
+    };
+    let edits = Edits::load_for(dir, &root, folded)?;
+    let added: std::collections::HashSet<u64> = rec.added.iter().copied().collect();
+    // A document an edit added is there while the edits still name it; one from the id index is there unless an
+    // edit forgot it (the router, and so the id index, are the ones the record was made with).
+    let present = |id: &u64| match &edits {
+        Some(e) if added.contains(id) => e.ids_added.contains_key(id),
+        Some(e) => !e.ids_removed.contains(id),
+        None => !added.contains(id),
+    };
+    if rec.doc_ids.is_empty() || !rec.doc_ids.iter().all(present) {
+        return Ok(None);
+    }
+    Ok(Some(ImportReport {
+        topic: topic.to_string(),
+        source: name,
+        doc_ids: rec.doc_ids.clone(),
+        new: 0,
+        parts: rec.parts,
+        truncated: rec.truncated,
+        bytes_written: 0,
+        ms: t0.elapsed().as_secs_f64() * 1e3,
+    }))
+}
+
+impl Store {
+    /// NXDB-38b: records a finished import under `key` (called with the edit lock held, after the edits commit).
+    /// The file is replaced atomically (synced temp file, rename, folder sync); a failure only costs the next
+    /// re-import its fast path.
+    fn record_import(&self, key: &str, rep: &ImportReport) -> Result<(), String> {
+        let path = self.dir.join(IMPORTS_FILE);
+        let mut f = read_imports(&self.dir, &self.router_root).unwrap_or_else(|| ImportsFile {
+            format: IMPORTS_FORMAT.into(),
+            router_root: self.router_root.clone(),
+            entries: BTreeMap::new(),
+        });
+        let added = match &self.edits {
+            Some(e) => rep
+                .doc_ids
+                .iter()
+                .copied()
+                .filter(|i| e.ids_added.contains_key(i))
+                .collect(),
+            None => Vec::new(),
+        };
+        let unix_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        f.entries.insert(
+            key.to_string(),
+            ImportRecord {
+                topic: rep.topic.clone(),
+                source: rep.source.clone(),
+                parts: rep.parts,
+                truncated: rep.truncated,
+                doc_ids: rep.doc_ids.clone(),
+                added,
+                unix_ms,
+            },
+        );
+        // SECURITY: bounded file: the oldest records go first (CWE-400).
+        while f.entries.len() > MAX_IMPORTS {
+            let oldest = f
+                .entries
+                .iter()
+                .min_by_key(|(k, e)| (e.unix_ms, (*k).clone()))
+                .map(|(k, _)| k.clone())
+                .expect("not empty");
+            f.entries.remove(&oldest);
+        }
+        let json = serde_json::to_vec(&f).map_err(|_| "cannot encode the import records".to_string())?;
+        if json.len() as u64 > MAX_IMPORTS_BYTES {
+            return Err("the import records are full".into());
+        }
+        super::edit::clear_next(&path)?;
+        let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
+            .map_err(|e| e.to_string())?;
+        w.set_attr("store_format", super::STORE_FORMAT);
+        w.set_attr("imports_format", IMPORTS_FORMAT);
+        w.add_segment(
+            "imports/entries",
+            SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &json[..],
+            json.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
 /// What importing one document did.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ImportReport {
@@ -366,8 +580,8 @@ pub struct ImportReport {
     pub parts: usize,
     /// True when the document had more parts than the cap (the rest was dropped).
     pub truncated: bool,
-    /// Document bytes of the partitions rewritten (one rewrite per new part; edits file and sketches not counted):
-    /// the estimate a wear ledger is settled with.
+    /// Document bytes of the partitions rewritten (NXDB-38b: each changed partition once; edits file and sketches
+    /// not counted): the estimate a wear ledger is settled with.
     pub bytes_written: u64,
     pub ms: f64,
 }
@@ -386,6 +600,19 @@ impl Store {
         name: &str,
         markdown: &str,
         chunk_chars: usize,
+    ) -> Result<ImportReport, String> {
+        self.import_document_keyed(topic, name, markdown, chunk_chars, None)
+    }
+
+    /// NXDB-38b: [`Store::import_document`] that also records the import under `key` ([`import_key`] of the file
+    /// the Markdown came from), so importing the same file again can skip its conversion ([`import_unchanged`]).
+    pub fn import_document_keyed(
+        &mut self,
+        topic: &str,
+        name: &str,
+        markdown: &str,
+        chunk_chars: usize,
+        key: Option<&str>,
     ) -> Result<ImportReport, String> {
         let t0 = Instant::now();
         if markdown.len() > MAX_DOC_MARKDOWN_BYTES || markdown.contains('\0') {
@@ -406,27 +633,47 @@ impl Store {
             bytes_written: 0,
             ms: 0.0,
         };
-        for (i, text) in parts.iter().enumerate() {
-            let source = if i == 0 {
-                name.clone()
-            } else {
-                format!("{name}#part-{}", i + 1)
-            };
-            match self.teach_with_source(topic, text, None, Some(&source)) {
-                Ok(r) => {
-                    if r.duplicate_of.is_none() {
-                        out.new += 1;
-                        out.bytes_written += r.partition_doc_bytes;
-                    }
-                    out.doc_ids.push(r.id);
-                }
-                // A part without words (a rule line, a table border) is skipped, as catdb does.
-                Err(e) if e == "text has no words" => {}
-                Err(e) => return Err(e),
+        // A part without words (a rule line, a table border) is skipped, as catdb does.
+        let sources: Vec<(usize, String)> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !crate::router::tokens(t).is_empty())
+            .map(|(i, _)| {
+                let source = if i == 0 {
+                    name.clone()
+                } else {
+                    format!("{name}#part-{}", i + 1)
+                };
+                (i, source)
+            })
+            .collect();
+        // NXDB-38b: the whole document is ONE edit: each changed partition written once, one log sync, one commit
+        // (the same files and roots as teaching the parts one by one).
+        let batch: Vec<NewDoc<'_>> = sources
+            .iter()
+            .map(|(i, src)| NewDoc {
+                text: &parts[*i],
+                source: Some(src),
+                id: None,
+            })
+            .collect();
+        let mut rewritten: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        for r in self.teach_many(topic, &batch)? {
+            if r.duplicate_of.is_none() {
+                out.new += 1;
+                let b = rewritten.entry(r.partition.clone()).or_insert(0);
+                *b = (*b).max(r.partition_doc_bytes);
             }
+            out.doc_ids.push(r.id);
         }
+        out.bytes_written = rewritten.values().sum();
         if out.doc_ids.is_empty() {
             return Err("the document has no text".into());
+        }
+        if let Some(k) = key {
+            // Best effort: the document is committed whatever happens here; a record that cannot be written only
+            // means the next import of this file converts it again (and finds every part already there).
+            let _ = self.record_import(k, &out);
         }
         out.ms = t0.elapsed().as_secs_f64() * 1e3;
         Ok(out)
@@ -511,6 +758,70 @@ mod tests {
         assert!(!s.contains("/home/someone"), "{s}");
         // Nothing teachable: refused.
         assert!(st.import_document("docs/finance", "empty.pdf", "  \n\n", 1000).is_err());
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn reimport_of_an_unchanged_file_skips_the_conversion() {
+        // NXDB-38b: an import recorded under its key answers a second import of the same file from the records,
+        // exactly as a normal import would, until a part is forgotten or the store is compacted.
+        let dir = super::super::research::tests::small_store("reimport");
+        let md = format!(
+            "# Guide\n\n## Install\n\n{}\n\n## Use\n\nRun the tool daily.\n",
+            "Unpack the archive first. ".repeat(60)
+        );
+        let key = import_key("docs/guide", "guide.md", 1000, "md", "text", md.as_bytes());
+        assert_eq!(import_unchanged(&dir, &key, "docs/guide", "guide.md").unwrap(), None);
+        let mut st = super::super::EditStore::open(&dir).unwrap();
+        let first = st
+            .import_document_keyed("docs/guide", "guide.md", &md, 1000, Some(&key))
+            .unwrap();
+        assert!(first.new >= 2 && first.new == first.doc_ids.len(), "{first:?}");
+        // Same key: the records answer (nothing converted, nothing written), with the normal import's report.
+        let fast = import_unchanged(&dir, &key, "docs/guide", "/elsewhere/guide.md")
+            .unwrap()
+            .unwrap();
+        let mut slow_store = Store::open(&dir, 64).unwrap();
+        let slow = slow_store.import_document("docs/guide", "guide.md", &md, 1000).unwrap();
+        assert_eq!((fast.new, &fast.doc_ids, fast.parts), (0, &slow.doc_ids, slow.parts));
+        assert_eq!((fast.topic.as_str(), fast.source.as_str()), ("docs/guide", "guide.md"));
+        // Another topic or name with that key, or another key: no answer (import normally).
+        assert_eq!(import_unchanged(&dir, &key, "docs/other", "guide.md").unwrap(), None);
+        assert_eq!(import_unchanged(&dir, &key, "docs/guide", "notes.md").unwrap(), None);
+        let other = import_key("docs/guide", "guide.md", 1200, "md", "text", md.as_bytes());
+        assert_eq!(import_unchanged(&dir, &other, "docs/guide", "guide.md").unwrap(), None);
+        // Field boundaries are part of the key.
+        assert_ne!(
+            import_key("ab", "c", 1000, "md", "text", b"x"),
+            import_key("a", "bc", 1000, "md", "text", b"x")
+        );
+        // A forgotten part: the records no longer answer; the normal import puts it back and records again.
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.forget(first.doc_ids[1]).unwrap();
+        assert_eq!(import_unchanged(&dir, &key, "docs/guide", "guide.md").unwrap(), None);
+        let back = st
+            .import_document_keyed("docs/guide", "guide.md", &md, 1000, Some(&key))
+            .unwrap();
+        assert_eq!(back.new, 1);
+        let fast = import_unchanged(&dir, &key, "docs/guide", "guide.md").unwrap().unwrap();
+        assert_eq!(fast.doc_ids, back.doc_ids);
+        // A damaged records file is ignored (normal import), never an error.
+        let f = dir.join(IMPORTS_FILE);
+        let mut b = std::fs::read(&f).unwrap();
+        let n = b.len();
+        b[n - 2] ^= 0x01;
+        std::fs::write(&f, &b).unwrap();
+        assert_eq!(import_unchanged(&dir, &key, "docs/guide", "guide.md").unwrap(), None);
+        // Compaction voids every record (ids now come from a new router state).
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.import_document_keyed("docs/guide", "guide.md", &md, 1000, Some(&key))
+            .unwrap();
+        assert!(import_unchanged(&dir, &key, "docs/guide", "guide.md")
+            .unwrap()
+            .is_some());
+        drop(st);
+        super::super::compact(&dir, false).unwrap();
+        assert_eq!(import_unchanged(&dir, &key, "docs/guide", "guide.md").unwrap(), None);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

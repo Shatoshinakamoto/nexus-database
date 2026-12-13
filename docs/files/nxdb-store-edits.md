@@ -1,4 +1,4 @@
-# Store edit files: `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock` (NXDB-35)
+# Store edit files: `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock`, `imports.nxdbp` (NXDB-35, 38b)
 
 **What:** the files that let a routed store ([layout](nxdb-store-layout.md)) teach and forget single documents.
 **Written by:** `nxdb store build` (`ids.nxdbp`), `nxdb store teach / forget` (`edits.nxdbp`, one partition,
@@ -20,6 +20,10 @@ Present only while edits are in force (between the first edit and the next `stor
 | `edits_format` | `nxdb-edits-v1` |
 | `generation` | edit counter (raised by one per edit; continues after a compaction) |
 | `base_router_root` | Merkle root of the `router.nxdbp` these edits apply to |
+| `ids_base` (NXDB-38b, optional) | first id above every id in `ids.nxdbp`, once a teach read it: a hint that spares the next teach reading the id index. An unparsable value is ignored (the index is read instead) |
+
+Since NXDB-38b the file is replaced atomically: a synced temp file renamed over `edits.nxdbp`, then the folder
+synced. A batch (an import, a page's parts) is one commit.
 
 One segment `router/edits` (kind `meta`), JSON with exactly these keys (unknown keys refused):
 
@@ -55,6 +59,9 @@ Size cap 256 MiB (then `store compact` is required). It holds word counts, roots
 | `ids_format` | `nxdb-ids-v1` |
 | `router_root` | Merkle root of the router state the index belongs to |
 | `partitions` | number of partition files at that state |
+
+Since NXDB-38b also attribute `max_id` (the highest id, absent when the index is empty), so a teach finds the next
+free id without reading the index; files without it are read from their last record.
 
 One segment `index/ids` (kind `table`): 12-byte little-endian records `(id u64, partition number u32)`, strictly
 increasing by id (unique). Partition number = position in the sorted `parts/` listing, below `partitions`. Size
@@ -101,6 +108,33 @@ edits is harmless.
 Before the commit (the rename of `edits.nxdbp.next`, or of `router.nxdbp.next` in a compaction) they are ignored
 and removed by the next edit. After the commit, `open` finishes an interrupted partition rename from its `.next`
 file if that file has exactly the committed root; otherwise the store refuses to open.
+
+## `imports.nxdbp` (`nxdb-imports-v1`, NXDB-38b)
+
+Written by `nxdb store import` after each finished import (and by `Store::import_document_keyed`); read by the
+next `nxdb store import` before it converts anything. Attributes `store_format=nxdb-store-v1`,
+`imports_format=nxdb-imports-v1`; one segment `imports/entries` (kind `meta`, at most 64 MiB), JSON with unknown keys
+refused:
+
+| Key | Type | Meaning | Checks on load |
+|---|---|---|---|
+| `format` | string | `nxdb-imports-v1` | must match |
+| `router_root` | 64 hex | router state the records' ids belong to | must equal the current router root (a compaction or rebuild voids every record) |
+| `entries` | object: key -> record | one record per import key, at most 10,000 (the oldest are dropped first) | keys 64 hex |
+| record `topic`, `source` | strings | the import's topic and citation name | topic allow-listed; both must equal the caller's |
+| record `parts`, `truncated` | int, bool | as in the import report | `parts` <= 1,024 |
+| record `doc_ids` | array of ids | the report's ids, in part order | <= 1,024 |
+| record `added` | array of ids | the ids the committed edits had added | subset size <= `doc_ids` |
+| record `unix_ms` | u64 | when the import finished (eviction order) | |
+
+The key is SHA-256 over length-prefixed fields: the topic, the citation name, the part size, the format label, the
+converter identity (`text` for Markdown / text files; else the `nexus-docconv` path, size and modification time) and
+the SHA-256 of the file's bytes. The path appears only inside this hash. A record answers a new import only if every
+id is still in the store: an `added` id must still be in `ids_added` of the edits, any other id must not be in
+`ids_removed`. Any damage (failed chunk, bad JSON, wrong router) makes the file count as absent: the import then
+converts as usual and writes a fresh file. The file holds ids, names and hashes, never document text. Written like
+`edits.nxdbp` (synced temp file, rename, folder sync), after the edits commit. A failure to write it only costs the
+next import its shortcut.
 
 ## Changing the format
 
