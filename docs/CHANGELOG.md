@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.30b: small-sample learned waits studied, not built)
+
+### Added
+- `scripts/research/nxdb58_30b_waits_study.py`: simulation of wait estimators (max under 20 samples, prediction
+  bound, app prior, scale-based margins) against p95 + m on five settle-time shapes.
+- Docs: research/nxdb58-small-sample-waits.md (+ data/nxdb58/small-sample-waits-58.30b.json); plan row 58.30b
+  studied.
+
+### Measured
+- At the same mean wait as p95 + 15 ms no estimator has fewer flaky steps on every shape: the small-sample rules win
+  on bench M (11.1 vs 13.3 %) and lose on log-normal (27.6 vs 18.9 %) and Zipf (14.7 vs 13.3); a larger p95 margin
+  is the efficient trade everywhere. Nothing built; the body keeps embodb's rule.
+
 ## 2026-12-13 (NXDB-58.0b: journal lines v2, a third fewer bytes per record)
 
 ### Changed
