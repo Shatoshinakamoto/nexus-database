@@ -1,0 +1,1614 @@
+{
+ "items": 200,
+ "gold_in_context": {
+  "nxdb_full": 15,
+  "catdb_full": 50,
+  "nxdb_question": 158,
+  "catdb_question": 43
+ },
+ "nxdb_paths_full": {
+  "topics": 200
+ },
+ "per_item": {
+  "fact-00000": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00001": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00002": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00003": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00004": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00005": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00006": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00007": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00008": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00009": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00010": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00011": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00012": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": true
+  },
+  "fact-00013": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00014": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00015": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00016": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00017": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00018": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00019": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00020": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00021": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00022": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00023": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00024": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00025": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00026": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00027": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00028": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00029": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00030": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00031": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00032": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00033": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00034": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00035": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00036": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00037": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00038": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00039": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00040": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00041": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00042": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00043": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00044": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00045": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00046": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00047": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00048": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00049": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": true
+  },
+  "fact-00050": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00051": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00052": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00053": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00054": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00055": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00056": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00057": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00058": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00059": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00060": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00061": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00062": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00063": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00064": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": true
+  },
+  "fact-00065": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00066": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00067": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00068": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00069": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00070": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00071": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00072": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00073": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00074": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00075": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00076": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00077": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00078": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00079": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00080": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00081": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00082": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00083": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00084": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00085": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00086": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00087": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00088": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00089": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00090": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00091": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00092": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00093": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00094": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00095": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00096": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00097": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00098": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00099": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00100": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00101": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00102": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00103": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00104": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00105": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00106": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00107": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00108": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00109": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00110": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00111": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00112": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00113": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00114": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00115": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00116": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00117": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00118": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00119": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00120": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00121": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00122": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00123": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00124": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00125": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00126": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00127": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00128": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00129": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00130": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00131": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00132": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00133": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00134": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00135": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00136": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00137": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00138": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00139": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00140": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00141": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00142": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00143": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00144": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00145": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00146": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00147": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00148": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00149": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00150": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00151": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00152": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00153": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00154": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00155": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00156": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00157": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00158": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00159": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00160": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00161": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00162": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00163": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00164": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00165": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00166": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00167": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00168": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00169": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00170": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00171": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00172": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00173": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00174": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00175": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00176": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00177": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00178": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00179": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00180": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00181": {
+   "nxdb_full": true,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00182": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00183": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00184": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00185": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00186": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00187": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00188": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00189": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00190": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00191": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00192": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00193": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00194": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": true,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": true
+  },
+  "fact-00195": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00196": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00197": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  },
+  "fact-00198": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": false,
+   "nxdb_question_path": "topics",
+   "catdb_question": false
+  },
+  "fact-00199": {
+   "nxdb_full": false,
+   "nxdb_full_path": "topics",
+   "catdb_full": false,
+   "nxdb_question": true,
+   "nxdb_question_path": "span",
+   "catdb_question": false
+  }
+ }
+}

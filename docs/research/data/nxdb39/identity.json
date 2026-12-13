@@ -1,0 +1,33 @@
+{
+ "base_vs_shipped": {
+  "plain": {
+   "identical_contexts": 1000,
+   "questions": 1000
+  },
+  "known": {
+   "identical_contexts": 2000,
+   "questions": 2000
+  },
+  "topical": {
+   "identical_contexts": 1864,
+   "questions": 2000
+  },
+  "v6_vs_v7_options": {
+   "identical_contexts": 1000,
+   "questions": 1000
+  },
+  "v6_vs_v7_verbose": {
+   "identical_contexts": 1000,
+   "questions": 1000
+  },
+  "v6_vs_v7_topical": {
+   "identical_contexts": 2000,
+   "questions": 2000
+  },
+  "v6_vs_v7_plain": {
+   "identical_contexts": 1000,
+   "questions": 1000
+  }
+ },
+ "note": "known and plain: v7 vs base; v6 vs v7 shows the cache and lazy order change nothing"
+}

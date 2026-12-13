@@ -9,7 +9,11 @@ this repository, that:
 * adapts to the storage it runs on (NVMe, SSD, HDD) and keeps NEXUS's strain and drive safeguards;
 * supports "focal" one-shot execution that touches far fewer weights and bytes than brute-force inference;
 * covers every model kind (dense, MoE, Mamba/SSM, ternary, ONNX graphs, spatial graphs, diffusion, audio, embeddings,
-  agentic / swarm / multi-concurrent models) and stores what each one stores, the way it reads it;
+  agentic / swarm / multi-concurrent models) and stores what each one stores, the way it reads it; owner 2026-12-13
+  added vision, image and video generation, tool-capable models and NEXUS's own model features (polyglot `.nxm` /
+  `.nexus`, homogeneous and heterogeneous models, sliced sweeps, merge / fuse / grow, self-training, "train from
+  existing models"): coverage check in section 2.10; and every capability of the `.dbrt` / catdb design (owner
+  2026-12-13 07:47Z): parity check in section 2.11;
 * makes MCP and other tools native;
 * has definable, trainable, API-toggleable safety guards that sit outside the weights (owner decision D10: the
   child-safety guard stays locked; every other guard is a switchable default);
@@ -110,8 +114,8 @@ flowchart TB
   PL --> T0[RAM tier] & T1[NVMe tier] & T2[SSD tier] & T3[HDD / archive tier] & T4[Peer / remote tier]
   T0 & T1 & T2 & T3 & T4 --> SEG[Partition segments: postings, vectors, graphs, tables, expert extents, adapters, caches]
   SEG --> EX[Family executors]
-  EX --> DC[Dense core] & MOE[MoE experts] & SSM[Mamba / SSM] & TER[Ternary] & ONNX[ONNX graph] & GNN[Graph / spatial] & DIF[Diffusion] & AUD[Audio] & EMB[Embeddings]
-  DC & MOE & SSM & TER & ONNX & GNN & DIF & AUD & EMB --> FOC[Focal one-shot composer: minimal context, constrained output, verify]
+  EX --> DC[Dense core] & MOE[MoE experts] & SSM[Mamba / SSM] & TER[Ternary] & ONNX[ONNX graph] & GNN[Graph / spatial] & DIF[Diffusion image / video] & AUD[Audio] & EMB[Embeddings] & VIS[Vision] & TOOL[Tool calling]
+  DC & MOE & SSM & TER & ONNX & GNN & DIF & AUD & EMB & VIS & TOOL --> FOC[Focal one-shot composer: minimal context, constrained output, verify]
   FOC --> G1[Guard layer: output guards]
   G1 --> R[Answer + provenance receipt]
   R --> L[Ledger: teach / forget / lessons / audit]
@@ -187,7 +191,9 @@ Bayes is over-confident: a 95 %-precision gate sits at 0.984 / 0.999999, so most
 | Ternary (BitNet b1.58 class) | weights in ~1.58 bits | same as dense, ~3.5x fewer bytes than Q4 per parameter, so the bound moves directly | nexus-ternary-kernels | NXDB-13 |
 | ONNX graphs | op graph + initialisers | initialisers as extents; graph segment for the op list | nexus-ir | NXDB-14 |
 | Graph / spatial graph models | adjacency, node features | partition by community / geohash; read neighbourhoods | EMB atlas, code graph | NXDB-15 |
-| Diffusion (UNet / DiT) | dense weights, LoRA/styles, latents | styles and LoRAs as partitions; latent caches | OGEC, SD 2.1 runtime | NXDB-16 |
+| Diffusion image and video generation (UNet / DiT / video DiT, image edit) | dense weights, LoRA/styles, edit adapters, latents, frames | styles, LoRAs and edit adapters as partitions; latent and frame caches | OGEC, SD 2.1 / SDXL runtime, native video generation | NXDB-16, NXDB-41 |
+| Vision (image and video in: SmolVLM, Qwen2-VL, CLIP) | language model + vision encoder + projector | images and frames as partitions; encoder outputs cached per image hash | native vision, video input, OCR | NXDB-42 |
+| Tool-capable models | tool schemas in the prompt, tool results | tool cards routed per request; tool results cached | native tool calls, MCP gateway | NXDB-43 |
 | Audio (ASR, TTS, codecs) | weights, voices, codec tokens | voices and language packs as partitions | OGEC TTS, EMB-7 voice | NXDB-16 |
 | Embedding / reranker | small weights | none needed; they are the router's eyes | native | used by Layer 3 |
 | JEPA-style predictive models | encoder + predictor | latent caches as partitions | none | NXDB-17 (study) |
@@ -250,6 +256,87 @@ on. Next rows:
 Partitions shared between the owner's machines and peers (peer swarm, mesh, signed packs from EMB-14), public
 read-only snapshots (DBA-11). Per-token remote experts stay out (one round trip per token per layer is too slow,
 DBA-12); per-request remote retrieval is fine.
+
+
+### 2.10 Every model type, format and NEXUS model feature (coverage check 2026-12-13)
+
+Owner 2026-12-13 07:07Z: the Database LLM architecture must be designed for every model format and type (image and
+video generation, text, vision, tool-capable, Mamba, ternary, MoE), use the polyglot concept of `.nxm` and `.nexus`,
+support homogeneous and heterogeneous models, the dynamic sliced runtime executions for full audit sweeps, fuse /
+merge / grow, self-training and self-growth, and "train from existing models". This check went through this plan,
+the twelve perspective pages and nexus-engine's feature pages. "Before" is what the plan had; rows NXDB-41..49 fill
+the gaps. Names follow the recommendation in nexus-engine `docs/roadmap/MODEL-BUILDING-TERMS-PLAN.md` (thread "Plan
+names for merge, fuse and grow", 2026-12-13, not yet confirmed by the owner): umbrella "Build and train from existing
+models"; build lane Merge (same shape), Grow (bigger, same family), Bundle (different families side by side, weights
+unchanged: the polyglot `.nxm`), Bake, Carve; train lane Train, Distil, Fuse (research sense: families learned into
+one), Heal, Self-train. Teach / Forget stay the store edit words and Compose stays NXDB's context word.
+
+**What is built is text-first.** The store, router, composer and chat hook serve text. On the model side, TWL-3/4
+pack one dense GGUF (TwIL-8B) into `.dbrt` and NXDB extents, byte- and logit-identical. Every other family below is a
+row, not code yet.
+
+| Capability | Before this check | Gap | Row |
+|---|---|---|---|
+| Text, dense | NXDB-10, TWL-3/4, every retrieval row | none on the storage side | - |
+| MoE | NXDB-11 (expert placement from measured hit rates) | not started; needs the 671B trace on the PC | NXDB-11 |
+| Mamba / SSM / hybrids | NXDB-12, NXDB-28 (state snapshots) | not started | NXDB-12, NXDB-28 |
+| Ternary | NXDB-13 | not started | NXDB-13 |
+| Image and video generation | one line in NXDB-16 ("styles and LoRAs as partitions; latent caches") | no video DiT, image edit, frame or latent layout, no measured target | NXDB-41 |
+| Vision (image and video in) | **missing** | image and frame inputs, vision-encoder caches, lookup by image | NXDB-42 |
+| Tool-capable models | `tool` segment kind; MCP server (NXDB-19) | nothing routes only the needed tool cards into a tool-calling model's prompt or caches tool results | NXDB-43 |
+| Polyglot `.nxm` / `.nexus` | **missing**: NXDB-10 chose its own `nxdb-partition-v1` instead of `.nxm` v2 | an NXDB store cannot be a component of a `.nxm` v2.1 composite, and one artifact cannot serve several runtime profiles (the `.nxm` execution DAG: `standard_proxy`, `native_nexus`, `mamba_hybrid`) | NXDB-44 |
+| Homogeneous and heterogeneous models | perspective 02 only ("composite `.nxm` = one NXDB store holding several models") | no catalog field for a partition's family and executor; no store holding many models of one family, or of several families and layer kinds (Jamba-style attention + Mamba layer lists in `.nexus`) | NXDB-45 |
+| Dynamic sliced sweeps (full audit) | perspective 02 lists sweep modes; no row | partitions are not offered as sweep slices; no full-audit receipt over every partition | NXDB-46 |
+| Fuse, merge, grow (Merge / Grow / Bundle) | **missing** | no lineage of merged / fused / grown models; no growing by reference (unchanged parts shared by partition root, only new parts written) | NXDB-47 |
+| Self-training and self-growth | teach / forget (NXDB-35), research cache (NXDB-38), consolidation (NXDB-30, not started), perspective 02 (`.nxu` adapter generations, growth caps) | nothing turns the teach journal and lessons into training data for category adapters; the two growth caps (parameters and storage, owner rule 2026-11-30) are not enforced on a store | NXDB-48 |
+| "Train from existing models" (Build and train from existing models) | **missing** | no row builds a database model quickly from existing models or measures it against training from scratch | NXDB-49 |
+| NXDB-50 | Model container parity with `.dbrt` (DBRT-NX-1, DBA-7): nexus-runtime loads a model from NXDB extents (zero-copy, every tensor's SHA-256 checked) with bit-identical logits for every family the engine runs (dense, MoE with MLA, gated delta, Mamba and hybrids, Gemma 4 MoE, vision and audio projectors) and every stored dtype; tokenizer, chat template, stop words and retrieval defaults stored with it; both-way convert with `.nexus`, `.nxm`, `.dbrt`, GGUF, safetensors and Ollama; MoE experts read per token (only the top-k extents) | not started | The DBRT-NX-1 family tests pass from NXDB files (logits bit-identical); a cold MoE token reads only its experts (bytes measured, like arena round 9); round trips byte-identical |
+| NXDB-51 | Desktop convert and repack for NXDB (Model Workshop, beside `.nexus` / `.nxm` / `.dbrt`) | not started (after NXDB-50) | Desktop test + window check on the PC |
+| NXDB-52 | Writes through the runtime and MCP: teach, forget, research lookup / remember, import, stats, passages, through runtime routes (management prefix, off by default) and MCP write tools; the helper runs in a jail that may write only inside the store folder; the NXDB-39b card gains teach / try / research / forget / "Teach a file" like the catdb card | not started | Route + MCP tests; jail lets the helper change only its store; desktop click-through on the PC |
+| NXDB-53 | Site learning into NXDB stores: nexus-sitelearn (per-site refresh windows, polite background crawl, SSRF guard, provenance) with an NXDB sink through NXDB-52 | not started | Sitelearn's catdb tests pass against an NXDB store; learned pages answered like NXDB-38 pages |
+| NXDB-54 | Notebook and roles: answers from picked sources only with checked citations (catdb NTI-107 equivalent), specialist roles import / pick (NTI-12 equivalent) | not started | Notebook citation checks and role picks match catdb's tests on the same inputs |
+| NXDB-55 | Experience memory: lessons from tool and test failures stored in a lessons partition, raw errors cleared once learned, lessons served to chats (LRN equivalent; with NXDB-40 feedback votes) | not started | LRN tests mirrored on an NXDB store |
+| NXDB-56 | Tiers in use: use-based promotion / demotion of partitions between hot, warm and archive tiers within the wear budget (DBA-2), sealed archives with manifests chained to the previous seal, detach and verified re-attach (DBA-4) | not started | Demotion moves bytes within the wear budget; a re-attached archive is verified before use; a changed byte refused |
+| NXDB-57 | Sharing: read-only public snapshot endpoint (query and context only), remote partitions fetched by byte range and verified per partition root, peer / mesh sharing of signed partitions; database-server runtime per DBA-12 (per-prompt retrieval remote, never per-token experts) | not started | Remote query gives the same contexts as local; a changed remote byte refused; caps and identity per the owner's 2026-12-07 public-gateway rules |
+| NXDB-58 | Embodied stores on NXDB segments: screen atlas (`spatial`), task ledger (`table`), code graph (`graph`), with their MCP tools (EMB equivalent; with NXDB-15) | not started | EMB tests mirrored on NXDB stores; lookups measured against nexus-embodb |
+
+Security point for NXDB-44: nexus-detect calls a file **polyglot** when it holds two structures, or bytes its
+`.nxm` / `.nexus` header does not account for, and gives it trust `guessed` and safety class S2 (converted or
+refused, never loaded); the composite spec forbids hidden tails (a ZIP or pickle at the end) for the same reason
+(CWE-434, CWE-502). NXDB's polyglot support must therefore be the declared kind: every structure listed in the
+header, page-aligned, and covered by the root, never a second format hidden in the bytes.
+
+
+### 2.11 Every `.dbrt` and catdb capability (parity check 2026-12-13)
+
+Owner 2026-12-13 07:47Z: NXDB must also have the same capabilities and features as the `.dbrt` design. This check
+went through nexus-engine `docs/roadmap/DBRT-ARCHITECTURE-PLAN.md` (DBA rows), `features/dbrt-container.md`
+(DBRT-NX-1), `features/catdb-context.md` and the catdb follow-ups (site learning, notebook, roles, lessons, embodied
+stores). NXDB already beats catdb on what both have (NXDB-34..39: build, size, known and topical hits, plain and
+chat questions, teach / forget, research cache, imports, one-shot compose, chat answers). The gaps are features
+`.dbrt` / catdb have and NXDB does not yet; rows NXDB-50..58 add them.
+
+| `.dbrt` / catdb capability | NXDB today | Row |
+|---|---|---|
+| Category tree up to 6 levels, routed context, fill-up when the route finds little | done (NXDB-5, 6, 37; better recall than catdb, NXDB-34) | - |
+| Confidence gate and top-2 routing (DBA-1), classifier-kind router (DBA-6) | replaced by the hybrid router, measured better (NXDB-5, 27b) | - |
+| Exact teach / forget, research cache, document import ("Teach a file") | done (NXDB-35, 37, 38, 38b-38j) | - |
+| Chat context bound to a model, chat-quality eval (DBA-13) | done (NXDB-39: 82 vs catdb 57 of 100) | - |
+| Whole model in one container: per-tensor aligned extents and SHA-256, bit-identical logits for every family the engine runs (dense, MoE with MLA, gated delta, Mamba and hybrids, vision and audio projectors), every stored dtype, tokenizer / template / stop words / retrieval defaults, both-way convert with `.nexus` / `.nxm` / GGUF / safetensors / Ollama (DBRT-NX-1) | one GGUF packed into extents byte for byte (TWL-4); no runtime load from NXDB, no other family or source | NXDB-50 |
+| MoE experts executed from extents, only top-k read per token (DBA-7) | placement row only (NXDB-11) | NXDB-50 |
+| Desktop convert and repack `.nexus` / `.nxm` / `.dbrt` (Model Workshop) | none | NXDB-51 |
+| Desktop card: switch, create, bind, teach, try a prompt, research cache, forget, "Teach a file" | registration and preview planned (NXDB-39b) | NXDB-39b, NXDB-52 |
+| Writes through the runtime and MCP write tools (catdb `op` route, `nexus-catdb mcp`) | CLI only; MCP read-only (NXDB-19) | NXDB-52 |
+| Site learning: per-site refresh windows, polite background crawl, provenance (DBA-14) | research cache stores pages, no crawler hook (NXDB-33 docs partitions not started) | NXDB-53 |
+| Notebook answers from picked sources with checked citations (NTI-107); specialist roles import / pick (NTI-12) | none | NXDB-54 |
+| Experience memory: lessons from tool / test failures, raw errors cleared once learned (LRN) | none (feedback votes in NXDB-40) | NXDB-55 |
+| Hot / warm / archive tiers with use-based demotion (DBA-2); sealed archives with chained manifests, detach and re-attach verified (DBA-4); split on size cap (DBA-5) | tier planner (NXDB-3), shards, Merkle roots and signatures (NXDB-10b); no automatic demotion, no archive detach / attach | NXDB-56 |
+| Read-only public snapshot endpoint, remote partitions fetched by range and verified per extent (DBA-11); peer / mesh sharing; database-server runtime findings (DBA-12) | section 2.9 only | NXDB-57 |
+| Partitions and catalog as `.nxm` v2 segments (DBA-8) | none | NXDB-44 |
+| Category adapters (DBA-9), research-cache learning as signed `.nxu` deltas (DBA-10) | none | NXDB-48 |
+| Embodied stores: screen atlas, task ledger, code graph, MCP (DBA-16, EMB) | `graph` / `spatial` segment kinds planned (NXDB-15) | NXDB-58 |
+| Sweep modes and three-level retrieval budget fed by the router | none | NXDB-46 |
+| catdb / `.dbrt` reading NXDB stores (bridge) | not started | NXDB-20 |
 
 ---
 
@@ -367,8 +454,18 @@ Expectations stated up front: the converted copies can match the reference exact
 | NXDB-38k | What is left of the learned-store open (7.5 ms at 2,000 pages, measured in NXDB-38j): edits head JSON parsed at every open (190 KB: parts 87 KB, taught ids 54 KB, text keys 62 KB; 1.7 ms): parse ids and keys only when an edit or id lookup needs them, or a binary head; edited partitions' sketches (2.1 ms for 286 on 4 threads: SHA-256 of 2.35 MB is 1.55 ms of CPU, page faults 1.4 ms): sliced rows for edited partitions written into the checkpoint at fold so a query reads only its rows; freeing the store at exit (0.3 ms fresh, 0.7 ms learned) for one-shot commands; teach growth and research journal replay from NXDB-38j's list | not started (build an item only when its bench shows the gain) | Learned compose within 2 ms of fresh; remember unchanged or better; same answers; every check still fails closed |
 | NXDB-38c | Plain questions about learned text: a question that is not a phrase of the page (rare words, partial word-pair runs) still reaches the page | **done 2026-12-12** (run search `Index::spans`, path `span`): 1,000 plain DBpedia questions 10.2 -> **97.6 %** (catdb 41.2 %), names 91.7 -> 98.1 % (catdb 58.4 %), known 2,000 / 2,000 identical, topical 88.5 -> 88.7 %; handbook 0 / 40 -> 40 / 40. Pages: the run is found but the 18 KB page is dropped by the budget, so 0 / 60 until NXDB-38d ([research](../research/nxdb38c-plain-questions.md)) | At least catdb's numbers on the NXDB-38 bench; DBpedia known / topical hit not lower (NXDB-34 sets) |
 | NXDB-38d | Long documents: compression keeps the sentences that answer before the budget cut (rank sentences by question words / word pairs, not document order) | **done 2026-12-12** (`compose::trim`, only documents holding the question or run, half the budget): pages 0 / 60 -> **60 / 60** answers cited for plain questions, 21 / 60 -> 60 / 60 for phrases (catdb 8 / 60); DBpedia known / topical / plain / names unchanged ([research](../research/nxdb38d-long-documents.md)) | >= 55 / 60 on the NXDB-38 pages at the same budget; NXDB-6 composer numbers not lower |
-| NXDB-39 | nexus-runtime chat hook: an NXDB store as the context source of `/v1/chat/completions` (beside `nexus_catdb`), desktop card (runtime hooks go to nexus-engine) | not started (NXDB-34 capability table; with NXDB-20) | Chat answers cite NXDB sources; LiveCodeBench / fact eval unchanged or better |
+| NXDB-39 | nexus-runtime chat hook: an NXDB store as the context source of `/v1/chat/completions` (beside `nexus_catdb`), desktop card (runtime hooks go to nexus-engine) | done 2026-12-13 except the desktop card (now NXDB-39b): nexus-engine `nexus_nxdb` + `/v1/nexus/nxdb/*` (`nxdb_routes.rs`, read-only jail), nxdb `compose - --chat`, sentence search for chat messages (asked-about page with options 5.8 -> 97.2 %, small talk 4.8 -> 97.1 %; catdb 16.3 / 1.3 %), [research](../research/nxdb39-chat-hook.md) | Chat answers cite NXDB sources; LiveCodeBench / fact eval unchanged or better |
+| NXDB-39b | Desktop card for NXDB stores (register a store folder, switch on, preview a question's context and sources, "use with bound model"), like the catdb card: claude-ui component + endpoints, claude-rust core bridge methods, limits, parity fixtures, the endpoints traversal test's shared hostile body | not started | The card drives the NXDB-39 routes end to end in the desktop window check; parity fixtures and traversal test pass |
 | NXDB-40 | Explain a routing decision, time travel over `edits-log.jsonl`, feedback votes (catdb LRN-8 / LRN-11 equivalents) | not started (NXDB-34 capability table) | Unit tests + one real store |
+| NXDB-41 | Image and video generation stores (section 2.10): diffusion and DiT weights as extents (UNet, DiT, video DiT such as Wan2.1, VAE, text encoders); LoRAs, styles and image-edit adapters as routed partitions picked by the prompt like topics; latent caches keyed by (model, prompt, seed, step) hashes; generated frames as `cache` segments with provenance | not started | SD 2.1 and one video model loaded from NXDB partitions give pixel-identical output to the runtime's own load; adapter routing picks the right style on a labelled prompt set; latent-cache resume time measured against recomputing |
+| NXDB-42 | Vision inputs: images and video frames as partitions (content hash, size caps, decoded only by the runtime's isolated decoders); vision-encoder outputs (image tokens, CLIP embeddings) cached per (encoder, image hash) so an image is encoded once; lookup by image embedding beside the word router | not started | Same answers as the runtime without NXDB on a vision set (SmolVLM, Qwen2-VL); a second question about the same image skips the encoder (time measured); image lookup recall measured |
+| NXDB-43 | Tool-capable models: tool cards (MCP and OpenAI tool schemas) as `tool` partitions routed per request, so a tool-calling model sees only the tools the request needs; tool results cached with expiry like the research cache; held tool calls stay with the runtime | not started | nexus-engine `tests/real/runtime/tool_loop_bench.py` with all tools vs routed tools: score never lower, prompt tokens measured |
+| NXDB-44 | Polyglot `.nxm` / `.nexus` interop: an NXDB store or partition as a declared component of a `.nxm` v2.1 composite, `.nexus` layer extents readable as NXDB extents, one set of bytes serving several runtime profiles through the execution DAG; no hidden second format (section 2.10 security point) | not started | NXDB -> `.nxm` component -> NXDB byte-identical with the same Merkle root; nexus-detect reports it as declared, not polyglot; the runtime loads a model from it with identical logits |
+| NXDB-45 | Homogeneous and heterogeneous stores: catalog fields for each partition's family, modality, executor and layer kind; one store holding many models of one family (sizes, adapters, experts) or of several (text, vision, diffusion, audio; attention and Mamba layer lists); the router picks the executor with the partition | not started | One store with at least 3 families answers each family's test set like the separate stores; executor chosen correctly on a labelled request set |
+| NXDB-46 | Partitions as slices for the runtime's sweep modes (nexus-engine `sweep_exec.rs`: full audit, till answered, N cycles, incremental): the router's probability / cost order is the sweep order; a full audit visits every partition and writes a receipt of each partition root read; an incremental sweep rereads only partitions changed since the last receipt (edits journal); in a Bundle (NXDB-45) each slice goes to its own family's executor | not started | nexus-engine `tests/real/runtime/sweep_bench_http.py` on NXDB slices: answers at least as good as today's slices, tokens and time measured; the receipt verifies against the store |
+| NXDB-47 | Merge, Grow and Bundle with the store (today's merge / fuse / grow; MBT naming plan): lineage records (sources, method, weights, kinship check, output root); a grown or merged model kept by reference, its unchanged tensors shared with the sources by partition root and only new or changed tensors written (like `grow_nxm` linked generations), within the growth caps | not started | A grown model (depth, widen, moe) and a merge (linear, TIES) read from the store give the same logits as nexus-runtime's own output files; bytes written measured against a full copy |
+| NXDB-48 | Self-train (with self-growth) under both growth caps: teach journal, lessons (LRN) and confirmed answers become training data for per-category adapters (signed `.nxu` generations stored as partitions, reversible); the store grows only under both caps (parameter count and storage, owner rule 2026-11-30) and the wear budget (NXDB-25); training data passes the guards, child safety locked | not started (after NXDB-30) | Score before vs after one round on the LCB-style method or a fact set; either cap refuses growth past its limit; rolling back one adapter restores the earlier score |
+| NXDB-49 | Build and train from existing models: build a database model quickly by picking or merging per-category experts and adapters (Grow into experts from several dense models, NXDB-47), Distil a teacher's checked answers into store pages (Teach), then one short Heal round (NXDB-48) | study, then build only if it measures better | Score of the quick model vs its best source and vs the same compute spent training from scratch, LCB-style method |
 
 PC checks (queued by the coordinator, A: drive, never the D: working tree):
 

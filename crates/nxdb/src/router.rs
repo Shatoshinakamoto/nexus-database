@@ -132,6 +132,9 @@ pub struct Span {
     pub share: f64,
 }
 
+/// NXDB-39: sketch passes of word pairs (`"a b"` bytes -> partitions that may hold the pair), kept for one compose.
+pub type PairPasses = HashMap<Vec<u8>, Vec<usize>>;
+
 /// Lower-cased alphanumeric words.
 pub fn tokens(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric())
@@ -1329,6 +1332,20 @@ impl Index {
     /// fewer partitions, then position; at most `max_spans` runs. Only the first `MAX_SPAN_TOKENS` tokens are
     /// scanned (CWE-400: a long passage costs at most 31 sketch passes here).
     pub fn spans(&self, q: &str, max_parts: usize, max_spans: usize, min_share: f64) -> Vec<Span> {
+        self.spans_cached(q, max_parts, max_spans, min_share, &mut PairPasses::new())
+    }
+
+    /// [`Index::spans`] reusing the word-pair sketch passes in `passes` and adding the new ones (NXDB-39: the
+    /// composer searches a chat message whole, then sentence by sentence, over the same pairs; a pass reads the
+    /// sliced sketch from disk in one-shot mode). The result is the same as without the cache.
+    pub fn spans_cached(
+        &self,
+        q: &str,
+        max_parts: usize,
+        max_spans: usize,
+        min_share: f64,
+        passes: &mut PairPasses,
+    ) -> Vec<Span> {
         let t: Vec<String> = tokens(q).into_iter().take(MAX_SPAN_TOKENS).collect();
         let np = self.partitions.len();
         if t.is_empty() || np == 0 || max_spans == 0 || max_parts == 0 {
@@ -1385,7 +1402,10 @@ impl Index {
             }
             let mut m = mask_of(&both);
             let mut pass = vec![0u64; nw];
-            for p in self.sketch_pass_items(&[bigram(&w[0], &w[1])], None) {
+            let parts = passes
+                .entry(bigram(&w[0], &w[1]))
+                .or_insert_with_key(|g| self.sketch_pass_items(std::slice::from_ref(g), None));
+            for &p in parts.iter() {
                 pass[p / 64] |= 1u64 << (p % 64);
             }
             m.iter_mut().zip(&pass).for_each(|(x, y)| *x &= *y);

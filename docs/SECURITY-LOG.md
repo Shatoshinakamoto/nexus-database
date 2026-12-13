@@ -1,5 +1,30 @@
 # Security log
 
+## 2026-12-13 — Chat hook interface of `nxdb compose` and the sentence search (NXDB-39)
+- **Type:** hardening (new input path, bounded) and accepted risk
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-74, CWE-214, CWE-400
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/bin/nxdb.rs` (`compose -`, `--chat`, `chat_answer`), `crates/nxdb/src/compose.rs`
+  (`segments`, sentence search), `crates/nxdb/src/router.rs` (`spans_cached`, `PairPasses`)
+- **What changed:** (1) `compose -` reads the question from stdin, capped at 64 KiB and required to be UTF-8
+  (usage error, exit 2, nothing printed), so a chat runtime never puts a prompt on the command line where other
+  local users can read it from the process list (CWE-214). (2) `--chat` prints only fields built by the composer:
+  the `render` block (stored text and labels neutralised against chat-template markers, OWASP LLM01) and per
+  source the `nxdb:` location, the partition's Merkle root and the neutralised cite; `--chat` with `--render` is a
+  usage error. (3) The sentence search is bounded: at most 8 sentences, the same `--span-reads` partition reads as
+  the whole-message search (at most 64), at most 16 runs, word-pair sketch passes made once per compose; it only
+  runs when the whole message found nothing and an asking sentence has a run (CWE-400).
+- **Why it is secure now:** prompts travel on a pipe, not argv; every new input is capped and validated; the answer
+  carries no field the runtime has to trust blindly (nexus-engine checks each one, `nxdb_routes::parse_answer`).
+- **Accepted risk:** the composer treats the asking words as English hints only; a crafted message can steer which
+  sentence is searched first, which changes only which stored documents rank first (the same as choosing the
+  question's words). Off Linux x86_64 the runtime runs `nxdb` without an OS sandbox (nexus-engine SECURITY-LOG
+  2026-12-13).
+- **Verification:** `cargo test --release -p nxdb` 142 unit + 3 process tests pass (new: sentence splitting, chat
+  messages with options and small talk, a message whose asking sentence names nothing, a statement, run search off;
+  stdin over 64 KiB, non-UTF-8 stdin, `--chat` with `--render` refused); `cargo clippy --release -p nxdb
+  --all-targets -- -D warnings` clean; 5,000 contexts identical between the measured and the shipped variant.
+
 ## 2026-12-13 — Edit word tables read per block; edited partitions' sketches read at recorded places (NXDB-38j)
 - **Type:** hardening (integrity checks for two new formats, moved from open to first use, fail closed) and
   accepted risk

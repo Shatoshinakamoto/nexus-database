@@ -2,6 +2,51 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (Plan: every model type, format, NEXUS model feature and `.dbrt` capability)
+
+### Added
+- Plan section 2.10, a coverage check against the owner's 2026-12-13 list (image and video generation, text, vision,
+  tool-capable, Mamba, ternary, MoE; polyglot `.nxm` / `.nexus`; homogeneous and heterogeneous models; sliced
+  full-audit sweeps; fuse / merge / grow; self-training and self-growth; "train from existing models"). Rows
+  NXDB-41 (image and video generation stores), NXDB-42 (vision inputs), NXDB-43 (tool-capable models), NXDB-44
+  (declared polyglot `.nxm` / `.nexus` interop), NXDB-45 (homogeneous and heterogeneous stores), NXDB-46 (partitions
+  as sweep slices with full-audit receipts), NXDB-47 (Merge, Grow and Bundle by reference with lineage), NXDB-48
+  (Self-train under both growth caps), NXDB-49 (Build and train from existing models, study first). Names follow the
+  recommendation in nexus-engine `docs/roadmap/MODEL-BUILDING-TERMS-PLAN.md`.
+- Family table (2.5) and architecture diagram: vision and tool-calling executors; diffusion row covers video
+  generation and image edit.
+- Plan section 2.11, a parity check against every `.dbrt` / catdb capability (owner 2026-12-13 07:47Z). Rows
+  NXDB-50 (model container parity with `.dbrt`: every family, dtype and source, MoE experts read per token),
+  NXDB-51 (desktop convert / repack), NXDB-52 (writes through the runtime and MCP, full desktop card), NXDB-53 (site
+  learning), NXDB-54 (notebook and roles), NXDB-55 (experience memory lessons), NXDB-56 (tiers in use, sealed
+  archives), NXDB-57 (public snapshots, remote partitions, sharing), NXDB-58 (embodied stores).
+
+## 2026-12-13 (NXDB-39: chat hook interface; chat messages find the asked-about page)
+
+### Added
+- `nxdb compose STORE - ...`: `-` reads the question from stdin (UTF-8, at most 64 KiB, else a usage error, exit 2).
+- `nxdb compose --chat`: one JSON answer for a chat runtime, format `nxdb-chat-context-v1` (`render`, numbered
+  `sources` with partition roots, neutralised cites and each passage's byte range `at` in `render`
+  (`compose::render_spans`), path, tokens, partitions read / unreadable, compose time). `--chat` with `--render` is
+  refused. Used by nexus-engine's `nexus_nxdb` chat field (nexus-runtime
+  `nxdb_routes.rs`).
+- Composer: sentence search for chat messages (`compose.rs` `segments`, `ASKING_WORDS`, path `span+topics`) and
+  `router::PairPasses` / `Index::spans_cached` (word-pair sketch passes reused within one compose).
+- `scripts/bench/nxdb39_chat_forms.py`: the NXDB-38c plain questions wrapped as chat messages (lettered options;
+  small talk).
+- Tests `compose::tests::segments_split_sentences_and_lines`,
+  `chat_messages_find_the_named_document_from_their_asking_sentence`, process test `tests/compose_chat.rs`. Total:
+  142 unit + 3 process tests.
+- docs/research/nxdb39-chat-hook.md with data/nxdb39/{retrieval,identity,oneshot-v6,oneshot-v7,
+  fact-retrieval-base,fact-retrieval-fixed,chat-eval}.json. Plan row NXDB-39b (desktop card).
+
+### Changed
+- When the whole message finds no run, its sentences are searched (asking sentences first), and a run found there
+  keeps the topic path (`span+topics`). Asked-about document in the context, 1,000 questions per form: with lettered
+  options 5.8 -> 97.2 % (catdb 16.3 %), in small talk 4.8 -> 97.1 % (catdb 1.3 %). Bare questions and known items
+  give identical contexts (3,000 of 3,000); topical hits 88.65 -> 89.15 %. One chat turn's compose (one process)
+  46 -> 54-56 ms p50 for chat messages, bare questions unchanged.
+
 ## 2026-12-13 (NXDB-38j: edit word tables read per block; edited partitions' sketches read where the edit wrote them)
 
 ### Added

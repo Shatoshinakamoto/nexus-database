@@ -61,8 +61,8 @@ const USAGE: &str = "usage:
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
   nxdb decide-eval <decide-output.jsonl>
-  nxdb compose <store-dir> <question> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
-               [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render] [--sketch-ram-mb N]
+  nxdb compose <store-dir> <question | - (stdin, at most 64 KiB)> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
+               [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
                [--sliced auto|off|ram|disk|one-shot]
   nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
@@ -281,6 +281,45 @@ fn read_text_capped(src: &str, cap: usize) -> Result<String, String> {
         return Err(format!("text is larger than {} KiB", cap >> 10));
     }
     String::from_utf8(bytes).map_err(|_| "text is not UTF-8".to_string())
+}
+
+/// Largest question `compose -` reads from stdin (NXDB-39; the same cap as one compose-batch line).
+const MAX_QUESTION_BYTES: usize = 64 * 1024;
+
+/// NXDB-39: the `compose --chat` answer: `render` (the context block a chat hook adds as reference data), one
+/// source per `[n]` marker (`n`, store location `source`, optional learned link or file name `cite`, and the Merkle
+/// root of the partition the text came from), and the costs.
+///
+/// Security: `render` is the only text field and it is neutralised by `compose::render`; `cite` is passed through
+/// `compose::neutralise` as in the rendered block, so a caller that shows sources gets the same safe labels.
+fn chat_answer(c: &compose::Composed) -> serde_json::Value {
+    // `at`: the byte range of the source's passage in `render` (NXDB-39), so a runtime whose content gate refuses
+    // the block can leave out single passages instead of the whole context.
+    let (render, spans) = compose::render_spans(c);
+    let sources: Vec<serde_json::Value> = c
+        .chunks
+        .iter()
+        .zip(&spans)
+        .enumerate()
+        .map(|(i, (ch, at))| {
+            let mut v = serde_json::json!({"n": i + 1, "source": ch.source, "partition_root": ch.partition_root,
+                "at": at});
+            if let Some(cite) = &ch.cite {
+                v["cite"] = serde_json::Value::String(compose::neutralise(cite));
+            }
+            v
+        })
+        .collect();
+    serde_json::json!({
+        "format": "nxdb-chat-context-v1",
+        "render": if c.chunks.is_empty() { String::new() } else { render },
+        "sources": sources,
+        "path": c.path,
+        "tokens": c.tokens,
+        "partitions_read": c.partitions_read,
+        "partitions_unreadable": c.partitions_unreadable,
+        "compose_ms": c.compose_ms,
+    })
 }
 
 /// Reads a regular file of at most `cap` bytes (NXDB-38 document import; symlinks and folders refused, CWE-59).
@@ -1008,8 +1047,26 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 return Ok(());
             }
+            // NXDB-39: `-` reads the question from stdin (at most 64 KiB of UTF-8), so a caller such as the NEXUS
+            // runtime never puts a chat prompt on the command line, where other local users could read it from the
+            // process list (CWE-214).
+            if args.iter().any(|a| a == "--chat") && args.iter().any(|a| a == "--render") {
+                // One output form per call, so a caller never gets a format it did not ask for.
+                return Err(usage("compose takes --render or --chat, not both"));
+            }
+            let stdin_q;
+            let q: &str = if q == "-" {
+                stdin_q = read_text_capped("-", MAX_QUESTION_BYTES).map_err(|e| usage(&e))?;
+                &stdin_q
+            } else {
+                q
+            };
             let c = compose::compose(&st, q, &cfg).map_err(rt)?;
-            if args.iter().any(|a| a == "--render") {
+            if args.iter().any(|a| a == "--chat") {
+                // NXDB-39: one JSON object for a chat hook: the rendered context (texts and labels neutralised by
+                // `render`) and the sources its `[n]` markers name.
+                print(&chat_answer(&c)).map_err(rt)
+            } else if args.iter().any(|a| a == "--render") {
                 print!("{}", compose::render(&c));
                 Ok(())
             } else {

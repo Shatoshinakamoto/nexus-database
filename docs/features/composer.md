@@ -64,6 +64,41 @@ flowchart LR
   whether it matched exactly and whether it was compressed.
 * `--render` prints a prompt-ready block: a header saying the context is data, then `[n] source` and the text.
 
+### Chat answers (NXDB-39)
+
+`nxdb compose STORE - --chat` is the interface a chat runtime uses (nexus-engine `nexus_nxdb`, see its
+`docs/features/nxdb-chat-context.md`):
+
+* `-` reads the question from stdin (UTF-8, at most 64 KiB, else a usage error, exit 2), so a prompt never shows in
+  the process list.
+* `--chat` prints one JSON object, format `nxdb-chat-context-v1`: `render` (the `--render` block, empty when nothing
+  matched), `sources` (`{n, source, partition_root, cite?, at}`, numbered as the block's `[n]` markers; `at` is the byte
+  range of the source's passage in `render`, so a runtime whose content gate refuses the whole block can leave out
+  single passages), `path`,
+  `tokens`, `partitions_read`, `partitions_unreadable`, `compose_ms`. `--chat` with `--render` is refused.
+* The runtime runs it once per chat turn in a read-only jail (no network, no file change, no write opens) and checks
+  every field before it adds the block as reference data.
+
+### Chat messages: the asking sentence (NXDB-39)
+
+A chat message is more than its question: lettered options, an instruction, small talk. Their words carry rarity
+too, so no run of the whole message reaches the 70 % share and the run search used to give up (the asked-about
+document was in the context for 5.8 % of 1,000 questions with options and 4.8 % in small talk, against 97.6 % bare).
+Now, when the whole message finds nothing:
+
+* The message is split into sentences and lines (`segments`: line breaks, and `?`, `!`, `.`, `:`, `;` followed by
+  white space; at most 8).
+* Asking sentences (ending with `?`, or holding who / what / which / when / where / why / how / tell / describe /
+  explain / summarize / summary / overview / define / know / give / show / list) are searched first, each with the
+  70 % rule inside it, rarest run first, within the reads left of `--span-reads`. Other sentences only when no asking
+  run was found; a message without an asking run (a pasted passage) is not searched at all.
+* A run found this way gives path `span+topics`: its documents rank first, and the topic path still reads its own
+  `--partitions` (the rest of the message may be about something else).
+* Word-pair sketch passes are made once per compose and reused (`router::PairPasses`).
+
+Result: 97.2 % with options, 97.1 % in small talk; bare and known questions give identical contexts; topical hits
+88.65 -> 89.15 %; one chat turn's compose 46 -> 54-56 ms p50 ([research](../research/nxdb39-chat-hook.md)).
+
 Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` in `store.rs`, `router::select_hybrid` (one sketch pass for selection and path), CLI in `bin/nxdb.rs`.
 
 ## 3. How it is secure
@@ -72,8 +107,9 @@ Code: `crates/nxdb/src/compose.rs`, `Store::read_docs` in `store.rs`, `router::s
 |---|---|---|
 | Indirect prompt injection from stored text (closing a chat template, fake system turns) | `render` labels the block as data and breaks up `<|`, `|>`, `<think>`, `</think>`, `[INST]`, `[/INST]`, `<s>`, `</s>`; control characters replaced. The runtime must still encode retrieved text as plain text | OWASP LLM01, CWE-74, CWE-150 |
 | Tampered partitions | text comes only through the chunk-verified reader; provenance carries the partition root for re-verification | NIST SI-7, CWE-345 |
-| Huge questions or settings | question <= 64 KiB, no NUL; budget 64..32,768, partitions 1..256, chunks 1..256, per-leaf 1..64, k and max-sketch 1..1,000, span-reads 0..64 | CWE-20, CWE-400 |
+| Huge questions or settings | question <= 64 KiB, no NUL (on stdin too: `-` reads at most 64 KiB of UTF-8, NXDB-39); budget 64..32,768, partitions 1..256, chunks 1..256, per-leaf 1..64, k and max-sketch 1..1,000, span-reads 0..64 | CWE-20, CWE-400 |
 | Cutting long documents (NXDB-38d) | at most 4,096 sentences of one document are scored; the cut uses at most half of the budget | CWE-400 |
+| Sentence search cost (NXDB-39) | at most 8 sentences; it shares the `--span-reads` reads with the whole-message search; word-pair passes made once; only when the whole message found nothing and an asking sentence has a run | CWE-400 |
 | Run search cost (NXDB-38c) | only the first 32 tokens are scanned (at most 31 sketch passes); at most 16 runs tried and `--span-reads` partitions read; nothing is computed when the question's words cannot reach the least weight | CWE-400 |
 | Unbounded ranking work | only the top 4 x chunks ranked documents are considered for the budget | CWE-400 |
 | Hash misuse | SHA-256 for exact duplicates; FNV-1a for near-duplicate statistics only, never for a security decision | NIST SC-13 |
@@ -85,6 +121,8 @@ Read-only: the composer writes nothing.
 ```sh
 # basic: JSON with chunks and costs
 nxdb compose STORE_DIR "Which river flows through the Rio Grande Valley?"
+# the chat-hook answer: question on stdin, JSON with the block and numbered sources (NXDB-39)
+printf %s "Who is Edwin Towler?" | nxdb compose STORE_DIR - --chat --budget 1024
 # prompt-ready block, tight budget, fewer reads
 nxdb compose STORE_DIR "Which river flows through the Rio Grande Valley?" --budget 256 --partitions 4 --render
 # one topic only, de-duplicated
