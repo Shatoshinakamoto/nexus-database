@@ -1,5 +1,40 @@
 # Security log
 
+## 2026-12-13 — Done criteria: typed tasks finish as done only with a passing proof (NXDB-58.32)
+- **Type:** hardening (new faculty parsed from an untrusted folder and from model input; integrity gate on agent
+  claims; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-94, CWE-209, CWE-345, CWE-400, CWE-770, CWE-918; OWASP
+  LLM06 (excessive agency)
+- **Severity:** n/a (no vulnerability fixed in NXDB). Compared with nexus-embodb: embodb's MCP `task_finish` takes no
+  proof, so its done criteria are advisory over MCP (a model can close any task as done); NXDB closes that path for
+  typed tasks.
+- **Affected:** `crates/nxdb/src/body_done.rs` (new), `body_ledger.rs` (`done_type`, `check_plain_finish`,
+  `check_finish_type`, `apply_finish_checked`), `body.rs` (format v8, `done_register`, `task_finish_checked`, keyed
+  done read, `done_type_of`), `mcp_body.rs` (`done_check`, `task_add` / `task_finish` arguments, 8 codes),
+  `bin/nxdb.rs` (`body done`, `--done-type`, `--proof`, `--task-type`, 1 MiB file cap)
+- **What changed:** a task added with a done type can be finished as done only by a checked finish whose proof meets
+  every rule of its type; the plain finish with `ok` is refused (`proof_required`) when written and again on every
+  replay, so a forged journal line makes the body report damage. Rules are registered only by the operator (CLI); no
+  MCP tool registers or changes them, and `task_add` can only name a registered type. Specs are strict (unknown fields
+  refused, types allow-listed 1..64 of `A-Z a-z 0-9 . _ : -`, 1..32 rules, hashes 64 hex, printable bounded keys,
+  fields and values); proofs are data (fixed keys read, nothing run, opened or fetched); spec and proof files are
+  capped at 1 MiB before reading, the kept evidence at 16 KiB, types at 1,000. Every stored spec is re-checked on
+  every checkpoint read; a keyed read skips a tail record for another type only when its text has the exact form this
+  code writes (test).
+- **Why it is secure now:** an agent's "done" for a typed task needs proof that meets the operator's rules (OWASP
+  LLM06, NIST SI-10), and a model cannot define those rules (NIST AC-6); hostile input is refused before anything is
+  stored (CWE-20) and stays bounded (CWE-400, CWE-770); no checkpoint byte is used before its block hash matched an
+  index that matched the verified manifest (NIST SI-7, CWE-345); errors are allow-listed codes (CWE-209).
+- **Accepted risk:** a proof is what the agent reports: the rules check its shape and values, not that a command
+  really ran; proofs from the executor (receipts, hashes it computed) are stronger than a model's own words. Kept
+  evidence (for example a setting value read back) is clear text in the owner-only journal. Rules replaced later do
+  not re-check history.
+- **Verification:** `cargo test -p nxdb` (all pass; new: done faculty checks and caps, embodb's EMB-32 test, typed
+  task refusals incl. a forged plain finish on replay, keyed reads equal the decoded faculty and a replay, done record
+  type read equals the parse, MCP flow, no rule-registering tool, read-only server, CLI refusals incl. a 1 MiB+ proof);
+  `cargo clippy -p nxdb --all-targets -- -D warnings` clean; Windows type check of the body files passes; gitleaks
+  clean on the changed files; dependencies unchanged (OSV check 2026-12-12 clean).
+
 ## 2026-12-13 — Learned waits faculty: bounded, validated settle times in the body journal (NXDB-58.30)
 - **Type:** hardening (new faculty parsed from an untrusted folder and from model input; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-209, CWE-345, CWE-400, CWE-770, CWE-1284

@@ -90,11 +90,12 @@ const USAGE: &str = "usage:
   nxdb body record <body-dir> --from ID --kind KIND [--target T] --to ID (--ok | --fail)
   nxdb body label <body-dir> <state-id> <label>
   nxdb body plan <body-dir> --from ID (--to ID | --to-label LABEL) [--min-reliability 0..1]
-  nxdb body task add <body-dir> <title> [--parent ID] [--check TEXT] [--max-attempts 1..20]
+  nxdb body task add <body-dir> <title> [--parent ID] [--check TEXT] [--max-attempts 1..20] [--done-type TYPE]
   nxdb body task dep <body-dir> <task> <needs>
   nxdb body task next <body-dir> [--limit 1..1000]
   nxdb body task start <body-dir> <id> [--lease-secs 1..86400]
   nxdb body task finish <body-dir> <id> --token TOKEN (--ok | --fail) [--result TEXT]
+  nxdb body task finish <body-dir> <id> --token TOKEN --ok --proof PROOF.json [--task-type TYPE]
   nxdb body task recover <body-dir> [--now MOMENT]
   nxdb body task list|checklist <body-dir>
   nxdb body skill list <body-dir> [--app APP]
@@ -115,6 +116,9 @@ const USAGE: &str = "usage:
   nxdb body trail forget <body-dir> <item>
   nxdb body wait observe <body-dir> <app> <edge-key> <settle-ms 1..10000>
   nxdb body wait recommend <body-dir> <app> <edge-key> [--at MOMENT]
+  nxdb body done register <body-dir> <spec.json>
+  nxdb body done list <body-dir>
+  nxdb body done check <body-dir> <task-type> <proof.json>
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
@@ -188,6 +192,19 @@ fn kind_of(k: &str) -> Option<SegmentKind> {
 }
 
 /// Reads a JSON file with a size cap. SECURITY: cap before reading (CWE-400).
+/// Reads a small untrusted JSON file (a done spec or a proof): at most 1 MiB, checked before reading (CWE-400),
+/// then parsed. Errors are usage errors that name only `what`, never the file's content (CWE-209).
+fn read_small_json(p: &str, what: &str) -> Result<serde_json::Value, (u8, String)> {
+    let len = std::fs::metadata(p)
+        .map_err(|_| (1u8, format!("cannot read {p}")))?
+        .len();
+    if len > 1 << 20 {
+        return Err((2u8, format!("{what} must be at most 1 MiB\n{USAGE}")));
+    }
+    let text = std::fs::read_to_string(p).map_err(|_| (1u8, format!("cannot read {p}")))?;
+    serde_json::from_str(&text).map_err(|_| (1u8, format!("{what} is not JSON")))
+}
+
 fn read_json_file(p: &str) -> Result<String, String> {
     let meta = std::fs::metadata(p).map_err(|_| format!("cannot read {p}"))?;
     if meta.len() > MAX_JSON {
@@ -1433,14 +1450,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
         }
         Some("body") => {
-            // NXDB-58.0..58.30: the embodied body spine (atlas, ledger, code edits, skills, competence, trails and
-            // learned waits in one hash-chained journal).
+            // NXDB-58.0..58.32: the embodied body spine (atlas, ledger, code edits, skills, competence, trails,
+            // learned waits and done criteria in one hash-chained journal).
             // Paths are operator input; the folder and every JSON input are untrusted and checked by the body
             // modules (caps, allow-lists, chain, faculty rules). Writes take the body's writer lock.
             use nxdb::body::Body;
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
-            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence" | "trail" | "wait")) = sub {
+            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done")) = sub {
                 (
                     args.get(2).map(|s| format!("{group} {s}")),
                     args.get(3)
@@ -1565,7 +1582,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let parent = num::<u64>(args, "--parent").map_err(|e| usage(&e))?;
                     let max = bounded("--max-attempts", 3, 1, 20)? as u32;
                     let mut b = Body::open_rw(d).map_err(rt)?;
-                    let id = b.task_add(parent, title, flag(args, "--check"), max).map_err(rt)?;
+                    // NXDB-58.32: `--done-type` names registered done criteria; the task then finishes only with a
+                    // proof that meets them (checked by the body: allow-listed name, must be registered).
+                    let id = b
+                        .task_add_typed(parent, title, flag(args, "--check"), max, flag(args, "--done-type"))
+                        .map_err(rt)?;
                     print(&b.ledger().map_err(rt)?.get(id).map_err(rt)?).map_err(rt)
                 }
                 Some("task dep") => {
@@ -1590,6 +1611,24 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let id = id_at(4, "a task id")?;
                     let token = flag(args, "--token").ok_or_else(|| usage("body task finish needs --token"))?;
                     let ok = outcome()?;
+                    if let Some(f) = flag(args, "--proof") {
+                        // NXDB-58.32: a checked finish. The proof is untrusted: size cap before reading (CWE-400),
+                        // then the body checks it against the task type's rules and keeps only the fields the rules
+                        // read. The result line is written by the body ("verified ..."), never taken from here.
+                        if !ok || flag(args, "--result").is_some() {
+                            return Err(usage("--proof goes with --ok and without --result"));
+                        }
+                        let proof = read_small_json(f, "a proof file")?;
+                        let mut b = Body::open_rw(d).map_err(rt)?;
+                        let rep = b
+                            .task_finish_checked(id, token, flag(args, "--task-type"), &proof)
+                            .map_err(rt)?;
+                        let task = b.ledger().map_err(rt)?.get(id).map_err(rt)?;
+                        return print(&serde_json::json!({ "task": task, "check": rep })).map_err(rt);
+                    }
+                    if flag(args, "--task-type").is_some() {
+                        return Err(usage("--task-type goes with --proof"));
+                    }
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     let t = b
                         .task_finish(id, token, ok, flag(args, "--result").unwrap_or(""))
@@ -1814,6 +1853,26 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     };
                     print(&b.wait_recommend(app, edge).map_err(rt)?).map_err(rt)
                 }
+                // NXDB-58.32: done criteria (EMB-32). Registering rules is an operator action (the MCP server has no
+                // tool for it); spec and proof files are untrusted and checked by body_done (strict shape, caps).
+                Some("done register") => {
+                    let v = read_small_json(pos(4, "a spec file")?, "a spec file")?;
+                    let spec: nxdb::body_done::DoneSpec =
+                        serde_json::from_value(v).map_err(|_| rt("bad_criteria".into()))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.done_register(&spec).map_err(rt)?;
+                    print(&b.done().map_err(rt)?.get(&spec.task_type)).map_err(rt)
+                }
+                Some("done list") => {
+                    let b = Body::open(d).map_err(rt)?;
+                    let specs: Vec<_> = b.done().map_err(rt)?.specs().collect();
+                    print(&specs).map_err(rt)
+                }
+                Some("done check") => {
+                    let ty = pos(4, "a task type")?;
+                    let proof = read_small_json(pos(5, "a proof file")?, "a proof file")?;
+                    print(&Body::open(d).map_err(rt)?.done_check(ty, &proof).map_err(rt)?).map_err(rt)
+                }
                 Some("history") => {
                     // Read-only time travel: the body as it was at a moment (base state + every record up to it).
                     let at = match flag(args, "--at") {
@@ -1849,7 +1908,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log, \
                      task add|dep|next|start|finish|recover|list|checklist or \
                      skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
-                     trail touch|end|recall|save|get|forget",
+                     trail touch|end|recall|save|get|forget, wait observe|recommend or done register|list|check",
                 )),
             }
         }

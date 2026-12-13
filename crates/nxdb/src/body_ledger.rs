@@ -48,6 +48,10 @@ pub struct TaskRec {
     /// Tasks this one needs done first.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub needs: BTreeSet<u64>,
+    /// NXDB-58.32: the task's done type; such a task is finished as done only by a checked finish (a proof that meets
+    /// the type's rules, `task_finish_checked`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_type: Option<String>,
 }
 
 /// One task as returned to callers (the lease token is never part of it).
@@ -65,6 +69,9 @@ pub struct Task {
     pub waiting_on: Vec<u64>,
     /// True when a dependency failed, so this task can never become ready without a person.
     pub blocked: bool,
+    /// NXDB-58.32: the done type whose rules a proof must meet before this task is done (absent = any finish).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done_type: Option<String>,
 }
 
 /// A started task: the lease token is needed to finish it.
@@ -109,7 +116,10 @@ impl Ledger {
                 && t.parent.is_none_or(|p| p < id && tasks.contains_key(&p))
                 && t.needs.iter().all(|n| tasks.contains_key(n) && *n != id)
                 && (t.status == "running") == t.lease.is_some()
-                && (1..=20).contains(&t.max_attempts);
+                && (1..=20).contains(&t.max_attempts)
+                && t.done_type
+                    .as_deref()
+                    .is_none_or(|d| crate::body_done::check_type(d).is_ok());
             if !ok {
                 return Err("ledger checkpoint: bad task".into());
             }
@@ -161,6 +171,9 @@ impl Ledger {
     }
 
     /// Applies an add (journal record `task_add`); `id` must be the next id.
+    // The arguments are the journal record's fields, replayed one to one (the repo allows this lint the same way in
+    // store.rs and store_edit.rs).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_add(
         &mut self,
         id: u64,
@@ -168,9 +181,13 @@ impl Ledger {
         title: &str,
         check: Option<&str>,
         max_attempts: u32,
+        done_type: Option<&str>,
         t: u64,
     ) -> Result<(), String> {
         self.check_add(parent, title, check, max_attempts)?;
+        if let Some(d) = done_type {
+            crate::body_done::check_type(d)?;
+        }
         if id != self.next_id() {
             return Err("task_add: id out of order".into());
         }
@@ -192,6 +209,7 @@ impl Ledger {
                 created_ms: t,
                 updated_ms: t,
                 needs: BTreeSet::new(),
+                done_type: done_type.map(str::to_string),
             },
         );
         Ok(())
@@ -307,6 +325,7 @@ impl Ledger {
             result: r.result.clone(),
             waiting_on,
             blocked,
+            done_type: r.done_type.clone(),
         })
     }
 
@@ -374,9 +393,53 @@ impl Ledger {
         Ok(())
     }
 
-    /// Applies a finish (journal record `task_finish`): done, retry (pending) or failed; parents whose children are
-    /// all done become done.
+    /// Checks that a plain finish may close `id` as `ok`: a task with a done type is done only through a checked
+    /// finish (NXDB-58.32).
+    ///
+    /// # Errors
+    /// `proof_required`.
+    pub(crate) fn check_plain_finish(&self, id: u64, ok: bool) -> Result<(), String> {
+        if ok && self.tasks.get(&id).is_some_and(|r| r.done_type.is_some()) {
+            return Err("proof_required".into());
+        }
+        Ok(())
+    }
+
+    /// Checks a checked finish's task type against the task's own (when it has one).
+    ///
+    /// # Errors
+    /// `task_type_mismatch`.
+    pub(crate) fn check_finish_type(&self, id: u64, task_type: &str) -> Result<(), String> {
+        match self.tasks.get(&id).and_then(|r| r.done_type.as_deref()) {
+            Some(d) if d != task_type => Err("task_type_mismatch".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Applies a plain finish (journal record `task_finish`): done, retry (pending) or failed; parents whose children
+    /// are all done become done. A task with a done type is never closed as done here (`proof_required`).
     pub(crate) fn apply_finish(&mut self, id: u64, token: &str, ok: bool, result: &str, t: u64) -> Result<(), String> {
+        self.check_plain_finish(id, ok)?;
+        self.finish(id, token, ok, result, t)
+    }
+
+    /// Applies a checked finish (journal record `task_finish_checked`, NXDB-58.32): the proof met every rule of
+    /// `task_type` when it was written (the record keeps the met rules and the proof fields they read); the task's
+    /// own done type, if any, must be `task_type`. The task is done as by a plain finish with `ok`.
+    pub(crate) fn apply_finish_checked(
+        &mut self,
+        id: u64,
+        token: &str,
+        task_type: &str,
+        result: &str,
+        t: u64,
+    ) -> Result<(), String> {
+        crate::body_done::check_type(task_type)?;
+        self.check_finish_type(id, task_type)?;
+        self.finish(id, token, true, result, t)
+    }
+
+    fn finish(&mut self, id: u64, token: &str, ok: bool, result: &str, t: u64) -> Result<(), String> {
         self.check_finish(id, token, result)?;
         let r = self.tasks.get_mut(&id).ok_or("unknown_task")?;
         r.status = if ok {

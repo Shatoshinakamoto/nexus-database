@@ -2,6 +2,32 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.32: done criteria on the body)
+
+### Added
+- Done-criteria faculty (`crates/nxdb/src/body_done.rs`, EMB-32 of nexus-embodb): proof rules per task type
+  (`file_hash_present`, `command_exit_zero`, `setting_readback`, `receipt_present`, `custom_bool`), embodb's labels,
+  report and limits (1,000 types, 32 rules). Operations `done_register` and `task_finish_checked`; `task_add` gains an
+  optional `done_type`; checkpoint segment `done/kb` (keyed blocks); body format `nxdb-embodied-v8` (v1..v7 still
+  read; the next fold writes v8).
+- Typed tasks: a task added with a done type is finished as done only by a checked finish with a passing proof; the
+  plain finish with `ok` is refused (`proof_required`) at write and on replay. The proof fields the rules read are
+  kept in the journal record of the finish (16 KiB cap, `bad_proof`); the result is `verified <labels>`.
+- `nxdb body done register|list|check`, `nxdb body task add --done-type`, `nxdb body task finish --proof FILE
+  [--task-type T]`; MCP `done_check` (read, embodb's tool; 34 body tools), `task_add` `done_type`, `task_finish`
+  `proof` / `task_type` (answers `{task, check, next}`); no MCP tool registers rules. `Body::{done_register,
+  done_check, done, task_add_typed, task_finish_checked}`, status `done_types`.
+- Keyed done reads after a reopen: one type's block plus that type's waiting registrations (records naming another
+  type skipped by their exact leading text, any other form parsed).
+- Bench workload N (`--done TASKS [--done-only]`): done criteria on both stores with lazy claims and failing proofs.
+- Tests: done faculty (rules, labels, spec checks, evidence), embodb's EMB-32 test mirrored, typed tasks (proof
+  required, mismatch, forged plain finish refused on replay), keyed reads equal the decoded faculty and a replay,
+  done record type read equals the parse, `tests/body_done.rs` (MCP, read-only server, CLI); 266 nxdb tests.
+- Docs: features/body-done.md, research/nxdb58-done.md (+ data); plan row NXDB-58.32 built.
+
+### Changed
+- `nxdb body` usage error now lists the `wait` and `done` groups.
+
 ## 2026-12-13 (NXDB-58.30: learned settle waits on the body)
 
 ### Added

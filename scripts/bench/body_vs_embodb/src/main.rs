@@ -26,13 +26,17 @@
 //! and strengths), trails through items compared, 50 forgets, reopen to the first recall (live tail, as left,
 //! after a fold, worst live tail); (M, NXDB-58.30, with --waits EPISODES [--wait-edges E]) learned settle waits:
 //! the EMB-30 flaky-wait study run on both real stores (EPISODES actions over E edges, default 10; recommend, count
-//! a flaky step when the screen settles later, observe), every recommendation compared, latency, reopen, bytes.
+//! a flaky step when the screen settles later, observe), every recommendation compared, latency, reopen, bytes;
+//! (N, NXDB-58.32, with --done TASKS) done criteria: 20 task types registered on both, TASKS steps (each of one
+//! type) started and finished; a "lazy" step (every third) first claims done without proof (embodb's ledger and MCP
+//! `task_finish` take it, NXDB refuses a typed step: counted), a quarter of the rest first offer a failing proof
+//! (`criteria_unmet` on both), then a passing one; every check report compared, latency, reopen, bytes.
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
 //!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
 //!        [--competence OUTCOMES [--competence-only]] [--trails TOUCHES [--trails-only]]
-//!        [--waits EPISODES [--wait-edges E] [--waits-only]]
+//!        [--waits EPISODES [--wait-edges E] [--waits-only]] [--done TASKS [--done-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -1072,6 +1076,174 @@ fn waits_workload(root: &Path, episodes: usize, edges: usize, seed: u64) -> Valu
            "calls": per})
 }
 
+/// (N) done criteria on both sides (NXDB-58.32): the same 20 task types, the same steps, proofs and lazy claims.
+fn done_workload(root: &Path, tasks: usize, seed: u64) -> Value {
+    use nexus_embodb::done_criteria::{
+        CriterionRule as ERule, DoneCheckReport as ERep, DoneCriteria as EDone, DoneSpec as ESpec,
+    };
+    use nxdb::body_done::{CriterionRule as NRule, DoneCheckReport as NRep, DoneSpec as NSpec};
+    let nb = root.join("done-nxdb-body");
+    let (el, ed) = (root.join("done-embodb.ledger"), root.join("done-embodb.done"));
+    let mut body = Body::create(&nb).unwrap();
+    let led = ELedger::open(&el).unwrap();
+    let emb = EDone::open(&ed).unwrap();
+    let mut rng = Rng(seed ^ 0x444f_4e45);
+    let mut lat: Lat = Default::default();
+    let push = |lat: &mut Lat, k: &'static str, a: f64, b: f64| {
+        let e = lat.entry(k).or_default();
+        e.0.push(a);
+        e.1.push(b);
+    };
+    let sha = |i: usize| format!("{:064x}", (i as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c834));
+    // Type k needs 1..=4 rules out of the five kinds (k % 5 first, then the next ones), as JSON both crates read.
+    let rules = |k: usize| -> Vec<Value> {
+        (0..1 + k % 4)
+            .map(|j| match (k + j) % 5 {
+                0 => json!({"kind": "command_exit_zero"}),
+                1 => json!({"kind": "file_hash_present", "expected_sha256": sha(k)}),
+                2 => json!({"kind": "setting_readback", "key": format!("key{k}"), "expected_value": format!("on{k}")}),
+                3 => json!({"kind": "receipt_present"}),
+                _ => json!({"kind": "custom_bool", "field": format!("check{k}")}),
+            })
+            .collect()
+    };
+    // A proof that meets every rule of type k, plus fields no rule reads (a log, a screenshot path).
+    let good = |k: usize| -> Value {
+        json!({"exit_code": 0, "file_sha256": sha(k), "readback_key": format!("key{k}"),
+               "readback_value": format!("on{k}"), "receipt_seq": 7, "checks": {format!("check{k}"): true},
+               "stdout": "x".repeat(2000), "screenshot": "shot.png"})
+    };
+    let types = 20usize;
+    for k in 0..types {
+        let r = rules(k);
+        let ns = NSpec { task_type: format!("type-{k}"), rules: serde_json::from_value::<Vec<NRule>>(json!(r)).unwrap() };
+        let es = ESpec { task_type: format!("type-{k}"), rules: serde_json::from_value::<Vec<ERule>>(json!(r)).unwrap() };
+        let t0 = Instant::now();
+        body.done_register(&ns).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        emb.register(&es).unwrap();
+        push(&mut lat, "register", ta, us(t0));
+    }
+    let same_rep = |a: &NRep, b: &ERep| {
+        (a.task_type.as_str(), a.passed, &a.satisfied, &a.missing) == (b.task_type.as_str(), b.passed, &b.satisfied, &b.missing)
+    };
+    let (mut checks, mut same) = (0usize, 0usize);
+    let (mut lazy, mut lazy_refused_nxdb, mut lazy_done_embodb) = (0usize, 0usize, 0usize);
+    let (mut unmet_both, mut done_nxdb, mut done_embodb) = (0usize, 0usize, 0usize);
+    for i in 0..tasks {
+        let k = (rng.next() % types as u64) as usize;
+        let ty = format!("type-{k}");
+        let title = format!("step {i}");
+        let a = body.task_add_typed(None, &title, None, 3, Some(&ty)).unwrap();
+        let b = led.add(None, &title, None, 3).unwrap();
+        let la = body.task_start(a, 600_000).unwrap();
+        let lb = led.start(b, 600_000).unwrap();
+        // done_check of the passing proof (read only, both).
+        let p = good(k);
+        let t0 = Instant::now();
+        let ra = body.done_check(&ty, &p).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let rb = emb.evaluate(&ty, &p).unwrap();
+        push(&mut lat, "done_check", ta, us(t0));
+        checks += 1;
+        same += usize::from(same_rep(&ra, &rb));
+        if i % 3 == 0 {
+            // A lazy agent says "done" with no proof through the plain finish (embodb's MCP task_finish).
+            lazy += 1;
+            lazy_refused_nxdb += usize::from(body.task_finish(a, &la.token, true, "done").unwrap_err() == "proof_required");
+            let t = led.finish(b, &lb.token, true, "done").unwrap();
+            lazy_done_embodb += usize::from(t.status == "done");
+            // NXDB's step is still running: the agent has to bring the proof.
+            body.task_finish_checked(a, &la.token, None, &p).unwrap();
+            done_nxdb += 1;
+            continue;
+        }
+        if rng.next() % 4 == 0 {
+            // A failing proof first: one rule unmet, the step stays running on both.
+            let mut bad = p.clone();
+            bad["exit_code"] = json!(1);
+            bad["file_sha256"] = json!("nope");
+            bad["readback_value"] = json!("off");
+            bad["receipt_seq"] = json!(0);
+            bad["checks"] = json!({});
+            let t0 = Instant::now();
+            let ea = body.task_finish_checked(a, &la.token, None, &bad).unwrap_err();
+            let ta = us(t0);
+            let t0 = Instant::now();
+            let eb = emb.finish_checked(&led, b, &lb.token, &ty, &bad).unwrap_err();
+            push(&mut lat, "finish_checked_unmet", ta, us(t0));
+            unmet_both += usize::from(ea == "criteria_unmet" && eb.0 == "criteria_unmet");
+        }
+        let t0 = Instant::now();
+        let ra = body.task_finish_checked(a, &la.token, None, &p).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let rb = emb.finish_checked(&led, b, &lb.token, &ty, &p).unwrap();
+        push(&mut lat, "finish_checked", ta, us(t0));
+        checks += 1;
+        same += usize::from(same_rep(&ra, &rb));
+        done_nxdb += 1;
+        done_embodb += 1;
+    }
+    // Every done step on NXDB carries the proof fields its rules read; none carries the log.
+    let recs = Body::records(&nb, 0, u64::MAX, 1_000_000).unwrap();
+    let fin: Vec<String> = recs
+        .iter()
+        .map(|r| serde_json::to_string(&r.op).unwrap())
+        .filter(|o| o.contains("\"k\":\"task_finish_checked\""))
+        .collect();
+    let evidence_kept = fin.iter().filter(|o| o.contains("evidence") && !o.contains("xxxxxxxx")).count();
+    let st = body.status().unwrap();
+    let tail = st.tail_records;
+    let p0 = good(3);
+    let n_first = |a: &mut Option<NRep>| {
+        med7(|| {
+            let t0 = Instant::now();
+            let b = Body::open(&nb).unwrap();
+            *a = Some(b.done_check("type-3", &p0).unwrap());
+            us(t0)
+        })
+    };
+    let e_first = |b: &mut Option<ERep>| {
+        med7(|| {
+            let t0 = Instant::now();
+            let e = EDone::open(&ed).unwrap();
+            *b = Some(e.evaluate("type-3", &p0).unwrap());
+            us(t0)
+        })
+    };
+    let (mut a, mut b) = (None, None);
+    let ta_live = n_first(&mut a);
+    let tb = e_first(&mut b);
+    let reopen_same = same_rep(a.as_ref().unwrap(), b.as_ref().unwrap());
+    body.close().unwrap();
+    drop((led, emb));
+    let ta_left = n_first(&mut a);
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.fold().unwrap();
+    drop(w);
+    let ta_fold = n_first(&mut a);
+    let t0 = Instant::now();
+    let v = Body::verify(&nb).unwrap();
+    let verify_us = us(t0);
+    let mut per = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    json!({"tasks": tasks, "types": types, "checks_compared": checks, "checks_same": same,
+           "lazy_claims": {"made": lazy, "nxdb_refused": lazy_refused_nxdb, "embodb_done_unverified": lazy_done_embodb},
+           "unmet_refused_both": unmet_both,
+           "done_verified": {"nxdb": done_nxdb, "embodb": done_embodb},
+           "evidence_kept": {"nxdb": evidence_kept, "embodb": 0},
+           "reopen_to_check_us": {"nxdb_live_tail": ta_live, "nxdb_as_left": ta_left, "nxdb_after_fold": ta_fold,
+                                  "embodb": tb, "tail_records_live": tail, "same": reopen_same},
+           "verify": {"us": verify_us, "records": v.records, "checkpoint_matches": v.checkpoint_matches},
+           "bytes": {"nxdb_body_folder": dir_bytes(&nb), "embodb_ledger": file_bytes(&el), "embodb_done": file_bytes(&ed)},
+           "calls": per})
+}
+
 /// (H) the code graph on both sides over a copy of `tree`.
 fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let work = root.join("code-tree");
@@ -1290,6 +1462,13 @@ fn main() {
         let edges: usize = arg(&args, "--wait-edges").map_or(10, |v| v.parse().unwrap());
         out.insert("M_waits".into(), waits_workload(&root, c.parse().unwrap(), edges, seed));
         if args.iter().any(|a| a == "--waits-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
+    if let Some(c) = arg(&args, "--done") {
+        out.insert("N_done".into(), done_workload(&root, c.parse().unwrap(), seed));
+        if args.iter().any(|a| a == "--done-only") {
             println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
             return;
         }

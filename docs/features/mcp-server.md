@@ -58,7 +58,8 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 
 ### Body tools (NXDB-58.4)
 
-33 tools since NXDB-58.30 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
+34 tools since NXDB-58.32 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+58.32). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
 lives in `crates/nxdb/src/mcp_body.rs`.
@@ -78,9 +79,9 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `atlas_observe` | body | yes | `app` (1..64 of `A-Z a-z 0-9 . _ : -`), `tree` (accessibility tree) | `{id, app, source, label, seen, new}`; screen text hashed, never stored |
 | `atlas_record` | body | yes | `from`, `action{kind (enum), target (<= 256)}`, `to`, `ok` | `{recorded: true}` |
 | `atlas_label` | body | yes | `state`, `label` (<= 128) | `{labelled: true}` |
-| `task_add` | body | yes | `title` (<= 512), `parent`, `check` (<= 2,048), `needs` (<= 50 ids), `max_attempts` 1..20 (3) | `{id}` |
+| `task_add` | body | yes | `title` (<= 512), `parent`, `check` (<= 2,048), `needs` (<= 50 ids), `max_attempts` 1..20 (3), `done_type` (`^[A-Za-z0-9._:-]{1,64}$`, a registered type; NXDB-58.32, NXDB only) | `{id}` |
 | `task_start` | body | yes | `id`, `lease_seconds` 1..86,400 (1,800) | `{task, token, until_ms}` (only the token's hash is stored) |
-| `task_finish` | body | yes | `id`, `token` (32 hex), `ok`, `result` (<= 8,192) | `{task, next}` |
+| `task_finish` | body | yes | `id`, `token` (32 hex), `ok`, `result` (<= 8,192); NXDB-58.32 (NXDB only): `proof` (object) with `ok: true` and no `result`, `task_type` (only with `proof`, required for an untyped task) | `{task, next}`; with `proof`: `{task, check, next}`, `check` = the done report. A task with a done type answers `proof_required` without a proof |
 | `code_replace` | code root + body | yes, destructive | `handle`, `sha256` (64 hex), `text` (<= 1 MiB) | `{edit, path, symbol}`; journaled in the body |
 | `code_undo` | code root + body | yes, destructive | `edit` | `{restored: path}`; journaled |
 | `skill_list` | body | | `app` | `{skills: [{name, app, steps (count), params, reliability, ok, fail}]}` (NXDB-58.5) |
@@ -98,6 +99,10 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `trail_save` | body | yes | `name`, `title` (1..256), `steps` 1..200 of `{item, note?}` | `{saved: true}`; journaled; `bad_trail`, `too_many_trails`, `record_too_large` |
 | `wait_recommend` | body | | `app` (`^[A-Za-z0-9._:-]{1,64}$`), `edge_key` (<= 256) | `{app, edge_key, wait_ms, p50_ms, p95_ms, sample_count}`: p95 + 15 ms, 40..10,000; 250 with no samples (NXDB-58.30, [waits](body-waits.md)) |
 | `wait_observe` | body | yes | `app`, `edge_key`, `settle_ms` 1..10,000 | `{recorded: true}`; journaled; `bad_edge`, `too_many_waits` |
+| `done_check` | body | | `task_type` (<= 64), `proof` (object) | `{task_type, passed, satisfied: [label], missing: [label]}` (NXDB-58.32, [done criteria](body-done.md)); nothing written; `unknown_task_type`, `bad_task_type` |
+
+No tool registers or changes done criteria: what "done" means for a task type is the operator's
+(`nxdb body done register`), so a model cannot loosen the rules of its own tasks.
 
 Read tools carry `readOnlyHint: true`; atlas and task writes `readOnlyHint: false, destructiveHint: false`;
 `code_replace` and `code_undo` `destructiveHint: true` (they overwrite source files; embodb marks them
@@ -113,7 +118,8 @@ faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_
 `bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, the competence codes (NXDB-58.10)
 `bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, the trails codes (NXDB-58.11) `bad_ref`,
 `bad_trail`, `too_many_trails`, `unknown_trail`, the waits codes (NXDB-58.30) `bad_edge`, `bad_settle_ms`,
-`too_many_waits`, `body_damaged` (NXDB-58.5b: the checkpoint chunks or
+`too_many_waits`, the done codes (NXDB-58.32) `bad_task_type`, `bad_criteria`, `too_many_criteria`,
+`unknown_task_type`, `criteria_unmet`, `proof_required`, `task_type_mismatch`, `bad_proof`, `body_damaged` (NXDB-58.5b: the checkpoint chunks or
 journal-tail records of the faculty a tool needed do not check; other tools still answer), and `read_only`, `body_poisoned`,
 `record_too_large`, `journal_full`, `io`; any other faculty error is answered `refused`.
 

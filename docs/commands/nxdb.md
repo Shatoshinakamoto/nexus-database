@@ -168,8 +168,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
-| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v7`; v1..v6 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
-| `body status <body-dir>` | folder | path | required | | Read-only, no lock; decodes every faculty (`body_damaged: ...` names a damaged one): `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits, skills, competence_domains, trail_links, trail_sessions, trails, wait_edges}` |
+| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v8`; v1..v7 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
+| `body status <body-dir>` | folder | path | required | | Read-only, no lock; decodes every faculty (`body_damaged: ...` names a damaged one): `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits, skills, competence_domains, trail_links, trail_sessions, trails, wait_edges, done_types}` |
 | `body verify <body-dir>` | folder | path | required | | Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; also every kept code-edit undo file (size and SHA-256 against the journal); prints `{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes, undo_files_checked, undo_files_expired}`; exit 1 on any damage |
 | `body fold <body-dir>` | folder | path | required | | Writes a checkpoint now (also automatic every 20,000 records, when the journal tail reaches 16 KiB / a 32nd of the checkpoint, and when a writing command ends with a tail of 4 KiB / a 64th of the checkpoint: NXDB-58.5c); keeps the journal |
 | `body trim <body-dir>` | folder | path | required | | Folds, writes the state as the new base and starts an empty journal; **drops history before now** (`history --at` earlier moments then fails) |
@@ -191,6 +191,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--parent ID` | int | none | an open task | Parent task |
 | | `--check TEXT` | string | none | at most 2 KiB | How to check it is done |
 | | `--max-attempts N` | int | 3 | 1..20 | Tries before `failed` |
+| | `--done-type TYPE` | string | none | 1..64 of `A-Z a-z 0-9 . _ : -`, a registered type | NXDB-58.32: the task is then finished as done only with `--proof` meeting the type's rules (`unknown_task_type` when the type has no rules) |
 | `body task dep <body-dir> <task> <needs>` | folder, ids | | required | no self, ancestor or cycle | `task` waits for `needs` |
 | `body task next <body-dir>` | folder | path | required | | Read-only: ready leaves, oldest first |
 | | `--limit N` | int | 10 | 1..1,000 | How many |
@@ -200,6 +201,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--token TOKEN` | 32 hex | required | the lease token from `start` | Proof of the lease (visible in the process list while the command runs; it only finishes this step) |
 | | `--ok` / `--fail` | switch | required | exactly one | Outcome (`--fail` retries until `max_attempts`) |
 | | `--result TEXT` | string | empty | at most 8 KiB | Result note |
+| | `--proof FILE` | path | none | a JSON object, at most 1 MiB (else usage error); only with `--ok` and without `--result` | NXDB-58.32: a checked finish: the proof is checked against the task's done type (or `--task-type`); prints `{task, check}`. Unmet rules leave the step running (`criteria_unmet`); the proof fields the rules read are kept in the journal record, nothing else. Codes: `proof_required` (a typed task finished with `--ok` without a proof), `task_type_mismatch`, `bad_task_type` (an untyped task without `--task-type`), `unknown_task_type`, `bad_proof` (kept fields above 16 KiB) |
+| | `--task-type TYPE` | string | the task's done type | as `--done-type`; only with `--proof` | The rules to check an untyped task against (must equal the task's own type when it has one) |
 | `body task recover <body-dir>` | folder | path | required | | Returns steps whose lease expired to pending; prints `{recovered}` |
 | | `--now MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | The moment leases are compared with |
 | `body task list <body-dir>` / `body task checklist <body-dir>` | folder | path | required | | Read-only: every task (JSON), or the checklist text (✓ done, ✱ running, ✗ failed, ⊘ blocked, ○ pending) |
@@ -233,6 +236,9 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body trail get <body-dir> <name>` | folder, name | | required | | Read-only: `{title, created_ms, steps}`; `unknown_trail` |
 | `body trail forget <body-dir> <item>` | folder, item | | required | | Removes the item everywhere: links, trail steps (a trail left empty goes), session windows (journaled when it was anywhere); prints `{links_removed}` |
 | `body wait observe <body-dir> <app> <edge-key> <settle-ms>` | folder, app, edge key, ms | | required | app 1..128 bytes, edge key 1..256 bytes, no control characters; ms an integer 1..10000 (else usage error, exit 2) | NXDB-58.30: records one measured settle time for the edge (journaled; the edge keeps its last 64); prints the new recommendation ([feature](../features/body-waits.md)). Codes: `bad_app`, `bad_edge`, `too_many_waits` (100,000 edges) |
+| `body done register <body-dir> <spec.json>` | folder, file | | required | a JSON spec at most 1 MiB: `{"task_type": T, "rules": [...]}`, 1..32 rules (see [format](../files/nxdb-embodied.md)), unknown fields refused | NXDB-58.32: sets or replaces the rules of task type T (journaled); prints the spec ([feature](../features/body-done.md)). An operator command: no MCP tool does this. Codes: `bad_task_type`, `bad_criteria`, `too_many_criteria` (1,000 types) |
+| `body done list <body-dir>` | folder | | required | | Read-only: every registered spec |
+| `body done check <body-dir> <task-type> <proof.json>` | folder, type, file | | required | proof a JSON object at most 1 MiB | Read-only: `{task_type, passed, satisfied, missing}` (rule labels); nothing finished. Codes: `bad_task_type`, `unknown_task_type` |
 | `body wait recommend <body-dir> <app> <edge-key>` | folder, app, edge key | | required | as above | Read-only: `{app, edge_key, wait_ms, p50_ms, p95_ms, sample_count}`: p95 of the kept times + 15 ms, 40..10,000 ms; 250 ms with no samples |
 | | `--at MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | The wait the body would have recommended at that moment (history replay) |
 | `body history <body-dir>` | folder | path | required | | Read-only: the body as it was at a moment: `{at, status, checklist}` |
@@ -319,6 +325,12 @@ nxdb body trail touch ~/agent-body work file:docs/format.md
 nxdb body trail recall ~/agent-body file:docs/format.md --kind symbol --limit 5
 # learned waits (NXDB-58.30): how long to wait after this click before reading the screen?
 nxdb body wait observe ~/agent-body mail click:button:Send 230 && nxdb body wait recommend ~/agent-body mail click:button:Send
+# done criteria (NXDB-58.32): a patch step is done only when the command exited 0
+spec=$(mktemp) && echo '{"task_type":"patch-file","rules":[{"kind":"command_exit_zero"}]}' > "$spec"
+nxdb body done register ~/agent-body "$spec"
+nxdb body task add ~/agent-body "Update config" --done-type patch-file      # then task start ... prints the token
+proof=$(mktemp) && echo '{"exit_code":0}' > "$proof"
+nxdb body task finish ~/agent-body 1 --token "$TOKEN" --ok --proof "$proof"
 # code graph (NXDB-58.3): index, read one symbol, replace it (journaled in the body), undo
 nxdb code index ~/proj --index ~/proj-code.nxdbp
 nxdb code find ~/proj parse_config --index ~/proj-code.nxdbp

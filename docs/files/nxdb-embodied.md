@@ -1,9 +1,10 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v7`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v8`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
 
 **What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger, the code
-graph's edit journal, the skill library, the competence ledger and the associative trails) in one hash-chained
+graph's edit journal, the skill library, the competence ledger, the associative trails, the learned waits and the
+done criteria) in one hash-chained
 journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
 (`crates/nxdb/src/body.rs`). **Read by:** the same, `nxdb db` (catalog members of kind `embodied`), later the
 runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
@@ -27,7 +28,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v7` (written since NXDB-58.30; v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v6` .. `-v1` are still read (see the segment rule below; the next fold writes v7) |
+| `body_format` | string | `nxdb-embodied-v8` (written since NXDB-58.32; v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v7` .. `-v1` are still read (see the segment rule below; the next fold writes v8) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -40,17 +41,17 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 `{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3), `competence/json` =
 `{domain: [[ok, weight, at], ...]}` (v4 only), `competence/kb` = the same map as keyed blocks (since v5, below),
 `trails/kb` = the trails faculty as keyed blocks (since v6, below), `waits/kb` = the learned waits as keyed blocks
-(since v7, below); strict JSON (unknown keys refused), at most 1 GiB each.
+(since v7, below), `done/kb` = the done criteria as keyed blocks (since v8, below); strict JSON (unknown keys refused), at most 1 GiB each.
 
 **Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
-+ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`).
++ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`; v8: + `done/kb`).
 A missing one, or
 one from another version, is refused (a v2 checkpoint carrying `skills/json` is damage, not an upgrade). Faculties a
 version does not have start empty.
 
-**Keyed blocks (`competence/kb` NXDB-58.5c, `trails/kb` NXDB-58.11, `waits/kb` NXDB-58.30,
-`crates/nxdb/src/body_kb.rs`):** one key's value (one competence domain, one trails item, one wait edge) can be read
-without decoding the others.
+**Keyed blocks (`competence/kb` NXDB-58.5c, `trails/kb` NXDB-58.11, `waits/kb` NXDB-58.30, `done/kb` NXDB-58.32,
+`crates/nxdb/src/body_kb.rs`):** one key's value (one competence domain, one trails item, one wait edge, one task
+type's rules) can be read without decoding the others.
 
 | Part | Bytes | Meaning |
 |---|---|---|
@@ -108,6 +109,17 @@ with no escapes and names another edge is skipped (serde refuses a second `app`,
 parses names that edge); any other form is parsed. Skipped records are checked when the faculty is decoded and by
 `verify`.
 
+**Done keys (`done/kb`, v8, `crates/nxdb/src/body_done.rs`):** key = task type (1..64 of `A-Z a-z 0-9 . _ : -`),
+value = its spec `{"task_type": <the key>, "rules": [rule, ...]}` with 1..32 rules, each one of
+`{"kind": "file_hash_present", "expected_sha256": null | 64 hex}`, `{"kind": "command_exit_zero"}`,
+`{"kind": "setting_readback", "key": 1..128 printable bytes, "expected_value": null | 1..1024 printable bytes}`,
+`{"kind": "receipt_present"}`, `{"kind": "custom_bool", "field": 1..64 printable bytes}` (nexus-embodb's JSON;
+unknown fields refused). At most 1,000 keys. A keyed `done_check` (and the type lookup of `task_add` / a checked
+finish) reads the key's block and applies the waiting `done_register` records for that type (the last wins); a record
+whose text starts `{"k":"done_register","spec":{"task_type":"<t>"` with no escapes and names another type is
+skipped (serde refuses a second `k`, `spec` or `task_type`); any other form is parsed. Skipped records are checked when
+the faculty is decoded and by `verify`.
+
 **Reading (NXDB-58.5b, 58.5c):** an open checks the attributes, the segment rule and each segment's size, and keeps one
 handle on the file; a segment's chunks are read and SHA-checked against the manifest, and the segment decoded, only
 when its faculty is first used (a damaged chunk is `body_damaged` on every use of that faculty, never an empty one).
@@ -151,6 +163,7 @@ encodings.
 | `result` | string | optional, at most 8 KiB |
 | `created_ms`, `updated_ms` | u64 | times |
 | `needs` | array of u64 | tasks it waits on; absent = none |
+| `done_type` | string | optional (v8): the task type whose rules a finish as done must meet; absent = untyped |
 
 | Code edit key | Type | Meaning |
 |---|---|---|
@@ -201,10 +214,11 @@ At most 10,000 domains and 5,000,000 outcomes per body.
 | `atlas_state` | `id, app, source, dhash?, nodes` | new state or one more sighting; id shape, app allow-list, source matches `dhash`, caps |
 | `atlas_edge` | `from, action, to, ok` | both states known, same app unless `open`, action allow-list; a peer edge's counts reset first |
 | `atlas_label` | `id, label` | state known, label printable and free in its app |
-| `task_add` | `id, parent?, title, check?, max_attempts` | `id` = next id; parent open; text bounds |
+| `task_add` | `id, parent?, title, check?, max_attempts, done_type?` | `id` = next id; parent open; text bounds; `done_type` a valid type (v8; registration is checked when written, not on replay, so rules replaced later do not break history) |
 | `task_dep` | `task, needs` | both known, not itself, not an ancestor, no cycle (inherited dependencies included) |
 | `task_start` | `id, lease, until` | ready leaf; `lease` 32 hex; lease length 1 s..24 h |
-| `task_finish` | `id, lease, ok, result` | running, the lease id matches; done / retry / failed; parents finish |
+| `task_finish` | `id, lease, ok, result` | running, the lease id matches; done / retry / failed; parents finish; refused with `ok` for a task with a `done_type` (v8: such a task is done only by `task_finish_checked`) |
+| `task_finish_checked` | `id, lease, task_type, satisfied, evidence, result` | as `task_finish` with `ok`; `task_type` equal to the task's `done_type` when it has one; `satisfied` 1..32 rule labels; `evidence` a JSON object (as text, at most 16 KiB) of only the proof fields the rules read; `result` at most 8 KiB (writers write `verified <labels>`) (v8) |
 | `task_recover` | `ids, now` | every id running with a lease that expired before `now` |
 | `code_edit` | `id, root, path, handle, before_sha, after_sha, before_len` | `id` = next edit id; hash shapes; path relative and confined; handle printable; `before_len` <= 2 MiB (v2) |
 | `code_undo` | `id` | edit known and not undone (v2) |
@@ -217,6 +231,7 @@ At most 10,000 domains and 5,000,000 outcomes per body.
 | `trail_save` | `name, title, steps` | trail rules above; a new name only under 10,000 trails; `created_ms` = the record time (v6) |
 | `trail_forget` | `item` | reference valid; its links (both ways), its steps (a trail left empty goes) and its place in every window removed (v6) |
 | `wait_observe` | `app, edge, ms` | app and edge valid; `ms` 1..10,000 (writers clamp before writing); a new edge only under 100,000 edges; the edge keeps its last 64 (v7) |
+| `done_register` | `spec` | spec valid (done keys above); a new type only under 1,000 types; sets or replaces the type's rules (v8) |
 
 Unknown `k` values and unknown fields are refused.
 
@@ -243,9 +258,9 @@ permissions as the body.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v8`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v7 readers still read v1..v6 bodies). A segment that changes encoding gets a new name with a span in
-`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (done criteria, ...) adds its
+A new operation or field is a new format name (`nxdb-embodied-v9`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v8 readers still read v1..v7 bodies). A segment that changes encoding gets a new name with a span in
+`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (explain, ...) adds its
 operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
 (`body.rs`), with a hostile-input test, a replay test and a verify test.
 

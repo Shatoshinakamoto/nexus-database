@@ -109,6 +109,15 @@ const PASSED_CODES: &[&str] = &[
     "bad_edge",
     "bad_settle_ms",
     "too_many_waits",
+    // done criteria (NXDB-58.32)
+    "bad_task_type",
+    "bad_criteria",
+    "too_many_criteria",
+    "unknown_task_type",
+    "criteria_unmet",
+    "proof_required",
+    "task_type_mismatch",
+    "bad_proof",
     // body
     "read_only",
     "body_poisoned",
@@ -209,13 +218,18 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           schema(json!({"title": {"type": "string", "maxLength": 512}, "parent": id,
                         "check": {"type": "string", "maxLength": 2048},
                         "needs": {"type": "array", "items": id, "maxItems": 50},
-                        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 20}}), &["title"])),
+                        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 20},
+                        // NXDB-58.32: a step of this done type is finished as done only with a passing proof.
+                        "done_type": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}}), &["title"])),
         d("task_start", true, "ledger", "Start a ready step; returns a lease token needed to finish it.",
           schema(json!({"id": id, "lease_seconds": {"type": "integer", "minimum": 1, "maximum": 86400}}), &["id"])),
         d("task_finish", true, "ledger",
-          "Finish a running step with its lease token: ok=true done, ok=false retry (or failed after max attempts).",
+          "Finish a running step with its lease token: ok=true done, ok=false retry (or failed after max attempts). A step with a done type needs ok=true with a proof that meets its rules (see done_check).",
           schema(json!({"id": id, "token": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "ok": {"type": "boolean"},
-                        "result": {"type": "string", "maxLength": 8192}}), &["id", "token", "ok"])),
+                        "result": {"type": "string", "maxLength": 8192},
+                        // NXDB-58.32: checked finish (embodb `finish_checked`); `task_type` for a step without one.
+                        "proof": {"type": "object"},
+                        "task_type": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}}), &["id", "token", "ok"])),
         d("code_replace", true, "code_edit",
           "Replace one symbol's whole text. Needs the sha256 from code_read; refused if the code changed since. Atomic write with undo.",
           schema(json!({"handle": handle, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
@@ -268,6 +282,11 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
                                                  "note": {"type": "string", "maxLength": 1024}},
                                   "required": ["item"], "additionalProperties": false}}}),
                  &["name", "title", "steps"])),
+        // NXDB-58.32 (EMB-32): done criteria (rules are registered by the operator, never through a tool).
+        d("done_check", false, "done",
+          "Evaluate completion proof against registered done criteria for a task_type.",
+          schema(json!({"task_type": {"type": "string", "maxLength": 64}, "proof": {"type": "object"}}),
+                 &["task_type", "proof"])),
         // NXDB-58.30 (EMB-30): learned settle waits.
         d("wait_recommend", false, "waits",
           "Recommend learned p95 + margin settle wait budget for an atlas edge.",
@@ -374,7 +393,7 @@ impl BodyTools {
 
     fn has(&self, faculty: &str) -> bool {
         match faculty {
-            "atlas" | "ledger" | "skills" | "competence" | "trails" | "waits" => self.body.is_some(),
+            "atlas" | "ledger" | "skills" | "competence" | "trails" | "waits" | "done" => self.body.is_some(),
             "code" => self.code.is_some(),
             "code_edit" => self.code.is_some() && self.body.is_some(),
             _ => false,
@@ -494,7 +513,7 @@ impl BodyTools {
                 let body = body.ok_or(McpError("not_configured"))?;
                 let max = u32::try_from(u("max_attempts").unwrap_or(3)).map_err(|_| bad)?;
                 let id = body
-                    .task_add(u("parent"), req_s("title")?, s("check"), max)
+                    .task_add_typed(u("parent"), req_s("title")?, s("check"), max, s("done_type"))
                     .map_err(fail)?;
                 for n in args
                     .get("needs")
@@ -514,13 +533,23 @@ impl BodyTools {
             }
             "task_finish" => {
                 let body = body.ok_or(McpError("not_configured"))?;
+                let (id, ok) = (req_u("id")?, b("ok").ok_or(bad)?);
+                if let Some(proof) = args.get("proof") {
+                    // A checked finish closes the step as done or not at all (the result is `verified ...`).
+                    if !ok || s("result").is_some() {
+                        return Err(bad);
+                    }
+                    let check = body
+                        .task_finish_checked(id, req_s("token")?, s("task_type"), proof)
+                        .map_err(fail)?;
+                    let t = body.ledger().map_err(fail)?.get(id).map_err(fail)?;
+                    return Ok(json!({"task": t, "check": check, "next": body.ledger().map_err(fail)?.next_ready(5)}));
+                }
+                if s("task_type").is_some() {
+                    return Err(bad);
+                }
                 let t = body
-                    .task_finish(
-                        req_u("id")?,
-                        req_s("token")?,
-                        b("ok").ok_or(bad)?,
-                        s("result").unwrap_or(""),
-                    )
+                    .task_finish(id, req_s("token")?, ok, s("result").unwrap_or(""))
                     .map_err(fail)?;
                 Ok(json!({"task": t, "next": body.ledger().map_err(fail)?.next_ready(5)}))
             }
@@ -708,6 +737,14 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!({"saved": true}))
             }
+            "done_check" => {
+                let proof = args.get("proof").ok_or(bad)?;
+                let r = body
+                    .ok_or(McpError("not_configured"))?
+                    .done_check(req_s("task_type")?, proof)
+                    .map_err(fail)?;
+                Ok(json!(r))
+            }
             "wait_recommend" => {
                 let w = body
                     .ok_or(McpError("not_configured"))?
@@ -787,6 +824,7 @@ mod tests {
                 "trail_get",
                 "trail_touch",
                 "trail_save",
+                "done_check",
                 "wait_recommend",
                 "wait_observe"
             ]

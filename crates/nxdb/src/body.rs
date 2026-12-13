@@ -1,20 +1,20 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v7` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v8` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
-//          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11) and
-//          the learned settle waits of body_waits.rs (58.30)).
+//          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11), the
+//          learned settle waits of body_waits.rs (58.30) and the done criteria of body_done.rs (58.32)).
 //          Every change is ONE hash-chained journal record; the state is folded into a chunk-verified checkpoint
 //          partition now and then; opening reads the checkpoint plus the journal tail. One timeline gives crash
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v7`; v1..v6 still read; see SEGMENTS):
+// Folder layout (format `nxdb-embodied-v8`; v1..v7 still read; see SEGMENTS):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
 //                               `competence/json` in v4; trails: `trails/kb` keyed blocks since v6; waits:
-//                               `waits/kb` keyed blocks since v7)
+//                               `waits/kb` keyed blocks since v7; done criteria: `done/kb` keyed blocks since v8)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
@@ -51,6 +51,7 @@
 use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
 use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
 use crate::body_competence::{self, Assessment, Competence, Outcome};
+use crate::body_done::{self, Done, DoneCheckReport, DoneSpec};
 use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
@@ -68,7 +69,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v7";
+pub const FORMAT: &str = "nxdb-embodied-v8";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
@@ -81,13 +82,17 @@ pub const FORMAT_V4: &str = "nxdb-embodied-v4";
 pub const FORMAT_V5: &str = "nxdb-embodied-v5";
 /// The format before NXDB-58.30 (no learned waits): still read.
 pub const FORMAT_V6: &str = "nxdb-embodied-v6";
+/// The format before NXDB-58.32 (no done criteria, no task done types): still read.
+pub const FORMAT_V7: &str = "nxdb-embodied-v7";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 7] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT];
+const FORMATS: [&str; 8] = [
+    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT,
+];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
 /// Checkpoint segments: name, the format version that brought it in, the last version that holds it.
-const SEGMENTS: [(&str, usize, usize); 8] = [
+const SEGMENTS: [(&str, usize, usize); 9] = [
     ("atlas/json", 1, NOW),
     ("ledger/json", 1, NOW),
     ("code/json", 2, NOW),
@@ -96,6 +101,7 @@ const SEGMENTS: [(&str, usize, usize); 8] = [
     ("competence/kb", 5, NOW),
     ("trails/kb", 6, NOW),
     ("waits/kb", 7, NOW),
+    ("done/kb", 8, NOW),
 ];
 /// Longest competence domain name (bytes), as `body_competence::check_domain` allows.
 const MAX_DOMAIN_BYTES: usize = 128;
@@ -164,6 +170,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         check: Option<String>,
         max_attempts: u32,
+        /// NXDB-58.32: the done type whose rules a proof must meet before the task is done.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        done_type: Option<String>,
     },
     /// `task` needs `needs` done first.
     TaskDep { task: u64, needs: u64 },
@@ -178,6 +187,16 @@ pub enum Op {
     },
     /// Expired leases returned to pending.
     TaskRecover { ids: Vec<u64>, now: u64 },
+    /// A task finished as done by a proof that met every rule of `task_type` (NXDB-58.32): the met rules' labels and
+    /// the proof fields they read (canonical JSON, <= 16 KiB) are kept; `result` = `verified <labels>`.
+    TaskFinishChecked {
+        id: u64,
+        lease: String,
+        task_type: String,
+        satisfied: Vec<String>,
+        evidence: String,
+        result: String,
+    },
     /// A code graph edit (NXDB-58.3): which root (salted hash), file and symbol, the whole file's hashes before and
     /// after, and the size of the kept undo bytes (`code-before/<id>.before`).
     CodeEdit {
@@ -228,6 +247,8 @@ pub enum Op {
     TrailForget { item: String },
     /// A settle time measured after an action on edge `edge` of app `app` (ms, 1..=10,000; NXDB-58.30).
     WaitObserve { app: String, edge: String, ms: u32 },
+    /// The done criteria of a task type were set or replaced (NXDB-58.32; an operator action, never a model tool).
+    DoneRegister { spec: DoneSpec },
 }
 
 /// Journal-tail operations one faculty may hold before it is decoded (bytes of their journal lines). Past this the
@@ -493,11 +514,31 @@ fn ledger_op(l: &mut Ledger, op: &Op, t: u64) -> Result<(), String> {
             title,
             check,
             max_attempts,
-        } => l.apply_add(*id, *parent, title, check.as_deref(), *max_attempts, t),
+            done_type,
+        } => l.apply_add(
+            *id,
+            *parent,
+            title,
+            check.as_deref(),
+            *max_attempts,
+            done_type.as_deref(),
+            t,
+        ),
         Op::TaskDep { task, needs } => l.apply_dep(*task, *needs),
         Op::TaskStart { id, lease, until } => l.apply_start(*id, lease, *until, t),
         Op::TaskFinish { id, lease, ok, result } => l.apply_finish(*id, lease, *ok, result, t),
         Op::TaskRecover { ids, now } => l.apply_recover(ids, *now, t),
+        Op::TaskFinishChecked {
+            id,
+            lease,
+            task_type,
+            satisfied,
+            evidence,
+            result,
+        } => {
+            body_done::check_finish_record(satisfied, evidence)?;
+            l.apply_finish_checked(*id, lease, task_type, result, t)
+        }
         _ => Err("not a ledger operation".into()),
     }
 }
@@ -658,7 +699,29 @@ fn waits_op(w: &mut Waits, op: &Op, _t: u64) -> Result<(), String> {
     }
 }
 
-/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails, 6 waits.
+/// Done criteria from a v8 `done/kb` segment (keyed blocks `task_type -> spec`, NXDB-58.32); an older body (no
+/// segment) has none.
+fn dec_done(b: &[u8], ops: &[(Op, u64)]) -> Result<Done, String> {
+    let d = if b == b"{}" {
+        Done::default()
+    } else {
+        Done::from_checkpoint(body_kb::decode_all::<DoneSpec>(
+            b,
+            body_done::MAX_TYPES,
+            body_done::MAX_TYPE_BYTES,
+        )?)?
+    };
+    with_ops(d, ops, done_op)
+}
+
+fn done_op(d: &mut Done, op: &Op, _t: u64) -> Result<(), String> {
+    match op {
+        Op::DoneRegister { spec } => d.apply_register(spec),
+        _ => Err("not a done-criteria operation".into()),
+    }
+}
+
+/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails, 6 waits, 7 done criteria.
 fn faculty_of(op: &Op) -> usize {
     match op {
         Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } => 0,
@@ -666,12 +729,14 @@ fn faculty_of(op: &Op) -> usize {
         | Op::TaskDep { .. }
         | Op::TaskStart { .. }
         | Op::TaskFinish { .. }
-        | Op::TaskRecover { .. } => 1,
+        | Op::TaskRecover { .. }
+        | Op::TaskFinishChecked { .. } => 1,
         Op::CodeEdit { .. } | Op::CodeUndo { .. } => 2,
         Op::SkillAdd { .. } | Op::SkillCount { .. } | Op::SkillForget { .. } => 3,
         Op::CompetenceRecord { .. } => 4,
         Op::TrailTouch { .. } | Op::TrailEnd { .. } | Op::TrailSave { .. } | Op::TrailForget { .. } => 5,
         Op::WaitObserve { .. } => 6,
+        Op::DoneRegister { .. } => 7,
     }
 }
 
@@ -684,6 +749,7 @@ struct Faculties {
     competence: Lazy<Competence>,
     trails: Lazy<Trails>,
     waits: Lazy<Waits>,
+    done: Lazy<Done>,
     /// Picture-match radius set before the atlas was decoded (runtime setting, applied when it is).
     radius: Option<u32>,
     /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
@@ -703,6 +769,7 @@ impl Faculties {
             competence: Lazy::ready(Competence::default()),
             trails: Lazy::ready(Trails::default()),
             waits: Lazy::ready(Waits::default()),
+            done: Lazy::ready(Done::default()),
             radius: None,
             competence_kb: true,
             current_format: true,
@@ -933,6 +1000,10 @@ impl Faculties {
         self.waits.get(&dec_waits)
     }
 
+    fn done(&self) -> Result<&Done, String> {
+        self.done.get(&dec_done)
+    }
+
     /// One edge's settle samples without decoding the waits faculty (NXDB-58.30): the block that holds the edge is
     /// read and checked, and the edge's journal-tail records waiting for the faculty are applied on top (the checks
     /// a checkpoint gets; `verify` replays with every check). `None` when the faculty is decoded or the body has no
@@ -994,6 +1065,66 @@ impl Faculties {
             .map(Option::flatten)
     }
 
+    /// One task type's rules without decoding the done faculty (NXDB-58.32): the block that holds the type is read
+    /// and checked, and the type's waiting `done_register` records are applied on top (the last one wins, as in the
+    /// faculty). `None` when the faculty is decoded or the body has no done segment (an older format): use the
+    /// faculty. `Some(None)`: the type has no rules.
+    ///
+    /// # Security
+    /// As [`Faculties::waits_keyed`]: index and block hash-checked (NIST SI-7), the stored spec re-checked as a
+    /// checkpoint is (`check_checkpoint_spec`), each waiting spec checked (`check_spec`). A record naming another
+    /// type (`done_type_of`, exact) was chain- and hash-checked at open and is parsed when the faculty is decoded and
+    /// by `verify`.
+    fn done_keyed(&self, task_type: &str) -> Result<Option<Option<DoneSpec>>, String> {
+        let dmg = |e: String| format!("body_damaged: {e}");
+        self.done
+            .with_src(|src| {
+                let Some(seg) = src.seg.as_ref() else {
+                    return Ok(None);
+                };
+                if src.kb_index.is_none() {
+                    src.kb_index = Some(
+                        body_kb::read_index(
+                            seg,
+                            body_done::MAX_TYPES,
+                            body_done::MAX_TYPE_BYTES,
+                            src.kb_index_sha.as_deref(),
+                        )
+                        .map_err(dmg)?,
+                    );
+                }
+                let src = &*src;
+                let ix = src.kb_index.as_ref().ok_or("body_damaged: a faculty is unusable")?;
+                let mut spec = body_kb::read_one::<DoneSpec>(seg, ix, task_type).map_err(dmg)?;
+                if let Some(s) = &spec {
+                    // SECURITY: a stored spec is checked as a full checkpoint would check it (CWE-20).
+                    body_done::check_checkpoint_spec(task_type, s).map_err(dmg)?;
+                }
+                for o in &src.ops {
+                    // A waiting record whose text names another type is not this read's (exact, see `done_type_of`).
+                    if done_type_of(src.text(o)?).is_some_and(|t| t != task_type) {
+                        continue;
+                    }
+                    if let Op::DoneRegister { spec: s } = src.parse(o).map_err(dmg)? {
+                        if s.task_type == task_type {
+                            body_done::check_spec(&s).map_err(dmg)?;
+                            spec = Some(s);
+                        }
+                    }
+                }
+                Ok(Some(spec))
+            })
+            .map(Option::flatten)
+    }
+
+    /// The rules of `task_type`: one keyed block before the faculty is decoded, the faculty after.
+    fn done_spec(&self, task_type: &str) -> Result<Option<DoneSpec>, String> {
+        match self.done_keyed(task_type)? {
+            Some(s) => Ok(s),
+            None => Ok(self.done()?.get(task_type).cloned()),
+        }
+    }
+
     fn set_radius(&mut self, radius: u32) {
         self.radius = Some(radius);
         if let Some(a) = self.atlas.cell.get_mut() {
@@ -1001,8 +1132,8 @@ impl Faculties {
         }
     }
 
-    /// Which faculties are decoded (atlas, ledger, code, skills, competence, trails, waits).
-    fn loaded(&self) -> [bool; 7] {
+    /// Which faculties are decoded (atlas, ledger, code, skills, competence, trails, waits, done criteria).
+    fn loaded(&self) -> [bool; 8] {
         [
             self.atlas.is_loaded(),
             self.ledger.is_loaded(),
@@ -1011,6 +1142,7 @@ impl Faculties {
             self.competence.is_loaded(),
             self.trails.is_loaded(),
             self.waits.is_loaded(),
+            self.done.is_loaded(),
         ]
     }
 
@@ -1028,7 +1160,8 @@ impl Faculties {
             }
             4 => competence_op(self.competence_mut()?, op, t),
             5 => trails_op(self.trails.get_mut(&dec_trails)?, op, t),
-            _ => waits_op(self.waits.get_mut(&dec_waits)?, op, t),
+            6 => waits_op(self.waits.get_mut(&dec_waits)?, op, t),
+            _ => done_op(self.done.get_mut(&dec_done)?, op, t),
         }
     }
 
@@ -1053,7 +1186,8 @@ impl Faculties {
             3 => self.skills.defer(line, bytes)?,
             4 => self.competence.defer(line, bytes)?,
             5 => self.trails.defer(line, bytes)?,
-            _ => self.waits.defer(line, bytes)?,
+            6 => self.waits.defer(line, bytes)?,
+            _ => self.done.defer(line, bytes)?,
         };
         if kept {
             return Ok(());
@@ -1100,6 +1234,10 @@ impl Faculties {
             Some(b) => b,
             None => body_kb::encode(&self.waits()?.edges)?,
         };
+        let done = match if pass { self.done.raw()? } else { None } {
+            Some(b) => b,
+            None => body_kb::encode(&self.done()?.specs)?,
+        };
         let v = vec![
             ("atlas/json", atlas),
             ("ledger/json", ledger),
@@ -1108,6 +1246,7 @@ impl Faculties {
             ("competence/kb", competence),
             ("trails/kb", trails),
             ("waits/kb", waits),
+            ("done/kb", done),
         ];
         debug_assert!(v
             .iter()
@@ -1228,6 +1367,7 @@ fn tag_faculty(op: &str) -> Option<usize> {
         ("competence_", 4),
         ("trail_", 5),
         ("wait_", 6),
+        ("done_", 7),
     ]
     .iter()
     .find(|(p, _)| tag.starts_with(p))
@@ -1251,6 +1391,15 @@ fn wait_key_of(op: &str) -> Option<(&str, &str)> {
     let (app, rest) = rest.split_once('"')?;
     let (edge, _) = rest.strip_prefix(r#","edge":""#)?.split_once('"')?;
     (!app.contains('\\') && !edge.contains('\\')).then_some((app, edge))
+}
+
+/// The task type a `done_register` record's text names, read without parsing, when the text starts the way this
+/// code writes it (`{"k":"done_register","spec":{"task_type":"<type>",...`, no escapes); `None` = parse it to know
+/// (NXDB-58.32). Exact: serde refuses a second `k`, `spec` or `task_type`, so a text that parses names this type.
+fn done_type_of(op: &str) -> Option<&str> {
+    let rest = op.strip_prefix(r#"{"k":"done_register","spec":{"task_type":""#)?;
+    let t = &rest[..rest.find('"')?];
+    (!t.contains('\\')).then_some(t)
 }
 
 /// Leading text of the trails operations as this code writes them (exact: serde refuses a second `k`, so a text that
@@ -1537,6 +1686,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         },
         trails: Lazy::pending_kb(lazy("trails/kb")?, 5, kb_sha("trails/kb")),
         waits: Lazy::pending_kb(lazy("waits/kb")?, 6, kb_sha("waits/kb")),
+        done: Lazy::pending_kb(lazy("done/kb")?, 7, kb_sha("done/kb")),
         radius: None,
         competence_kb: version >= 5,
         current_format: version == FORMATS.len(),
@@ -1686,6 +1836,8 @@ pub struct BodyStatus {
     pub trails: usize,
     /// (app, edge) pairs with learned settle waits (NXDB-58.30).
     pub wait_edges: usize,
+    /// Task types with done criteria (NXDB-58.32).
+    pub done_types: usize,
 }
 
 /// A writer left without [`Body::close`] folds as `close` does, best effort (NXDB-58.5c).
@@ -2124,7 +2276,31 @@ impl Body {
         check: Option<&str>,
         max_attempts: u32,
     ) -> Result<u64, String> {
+        self.task_add_typed(parent, title, check, max_attempts, None)
+    }
+
+    /// As [`Body::task_add`], with a done type (NXDB-58.32): the task is then finished as done only by
+    /// [`Body::task_finish_checked`] with a proof that meets every rule of that type; a plain finish with `ok` is
+    /// refused (`proof_required`), here and on every replay. The type must have rules ([`Body::done_register`]).
+    ///
+    /// # Errors
+    /// As [`Body::task_add`]; `bad_task_type`, `unknown_task_type`.
+    pub fn task_add_typed(
+        &mut self,
+        parent: Option<u64>,
+        title: &str,
+        check: Option<&str>,
+        max_attempts: u32,
+        done_type: Option<&str>,
+    ) -> Result<u64, String> {
         self.fac.0.ledger()?.check_add(parent, title, check, max_attempts)?;
+        if let Some(d) = done_type {
+            // SECURITY: a task can only be tied to rules the operator registered (CWE-20).
+            body_done::check_type(d)?;
+            if self.fac.0.done_spec(d)?.is_none() {
+                return Err("unknown_task_type".into());
+            }
+        }
         let id = self.fac.0.ledger()?.next_id();
         let op = Op::TaskAdd {
             id,
@@ -2132,6 +2308,7 @@ impl Body {
             title: title.to_string(),
             check: check.map(str::to_string),
             max_attempts,
+            done_type: done_type.map(str::to_string),
         };
         self.commit(&op, self.next_t())?;
         Ok(id)
@@ -2174,10 +2351,13 @@ impl Body {
     /// Finishes a running task with its lease token (`ok=false` retries until `max_attempts`, then fails).
     ///
     /// # Errors
-    /// `not_running`, `bad_lease` (wrong token: CWE-639), `bad_text`, `unknown_task`.
+    /// `not_running`, `bad_lease` (wrong token: CWE-639), `bad_text`, `unknown_task`; `proof_required` for `ok` on a
+    /// task with a done type (use [`Body::task_finish_checked`]).
     pub fn task_finish(&mut self, id: u64, token: &str, ok: bool, result: &str) -> Result<Task, String> {
         let lease = lease_id(token)?;
         self.fac.0.ledger()?.check_finish(id, &lease, result)?;
+        // SECURITY: a typed task is done only with a passing proof (NXDB-58.32), whoever calls.
+        self.fac.0.ledger()?.check_plain_finish(id, ok)?;
         let op = Op::TaskFinish {
             id,
             lease,
@@ -2186,6 +2366,87 @@ impl Body {
         };
         self.commit(&op, self.next_t())?;
         self.fac.0.ledger()?.get(id)
+    }
+
+    /// Finishes running task `id` as done only when `proof` meets every rule of its done type (EMB-32
+    /// `finish_checked`); nothing is written otherwise and the task keeps running. A task added with a done type is
+    /// checked against that type (`task_type` may be omitted or must equal it); for a task without one,
+    /// `task_type` names the rules (as in embodb). The record keeps the met rules and the proof fields they read
+    /// (not the rest of the proof); the result is `verified <labels>` as in embodb.
+    ///
+    /// # Errors
+    /// `criteria_unmet`, `unknown_task_type`, `bad_task_type`, `task_type_mismatch`, `unknown_task`, `not_running`,
+    /// `bad_lease`, `bad_proof`, `record_too_large`, `read_only`, journal errors.
+    ///
+    /// # Security
+    /// The proof is data: only fixed keys are read (body_done.rs); the lease check is the plain finish's (CWE-639).
+    pub fn task_finish_checked(
+        &mut self,
+        id: u64,
+        token: &str,
+        task_type: Option<&str>,
+        proof: &serde_json::Value,
+    ) -> Result<DoneCheckReport, String> {
+        let lease = lease_id(token)?;
+        let own = self.fac.0.ledger()?.get(id)?.done_type;
+        let ty = match (own, task_type) {
+            (Some(o), Some(t)) if o != t => return Err("task_type_mismatch".into()),
+            (Some(o), _) => o,
+            (None, Some(t)) => t.to_string(),
+            (None, None) => return Err("bad_task_type".into()),
+        };
+        // As embodb: the proof is checked first; an unmet rule leaves the task running.
+        body_done::check_type(&ty)?;
+        let spec = self.fac.0.done_spec(&ty)?.ok_or("unknown_task_type")?;
+        let rep = body_done::evaluate_spec(&spec, proof);
+        if !rep.passed {
+            return Err("criteria_unmet".into());
+        }
+        let evidence = body_done::evidence(&spec, proof)?;
+        let result = format!("verified {}", rep.satisfied.join(", "));
+        self.fac.0.ledger()?.check_finish(id, &lease, &result)?;
+        let op = Op::TaskFinishChecked {
+            id,
+            lease,
+            task_type: ty,
+            satisfied: rep.satisfied.clone(),
+            evidence,
+            result,
+        };
+        self.commit(&op, self.next_t())?;
+        Ok(rep)
+    }
+
+    // ------------------------------------------------------------------------------------------------- done
+
+    /// The done criteria (read-only), decoded on first use (NXDB-58.32).
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn done(&self) -> Result<&Done, String> {
+        self.fac.0.done()
+    }
+
+    /// Sets (or replaces) the rules of a task type (EMB-32 `register`). An operator action: the MCP server offers
+    /// no tool for it, so a model cannot define what "done" means for its own tasks.
+    ///
+    /// # Errors
+    /// `bad_task_type`, `bad_criteria`, `too_many_criteria` (1,000 types), `record_too_large`, `read_only`, journal
+    /// errors.
+    pub fn done_register(&mut self, spec: &DoneSpec) -> Result<(), String> {
+        self.fac.0.done()?.check_register(spec)?;
+        self.commit(&Op::DoneRegister { spec: spec.clone() }, self.next_t())
+    }
+
+    /// Checks `proof` against the rules of `task_type` without finishing anything (EMB-32 `evaluate`, MCP
+    /// `done_check`).
+    ///
+    /// # Errors
+    /// `bad_task_type`, `unknown_task_type`, damage.
+    pub fn done_check(&self, task_type: &str, proof: &serde_json::Value) -> Result<DoneCheckReport, String> {
+        body_done::check_type(task_type)?;
+        let spec = self.fac.0.done_spec(task_type)?.ok_or("unknown_task_type")?;
+        Ok(body_done::evaluate_spec(&spec, proof))
     }
 
     /// Returns running tasks whose lease expired before `now` (Unix ms) to pending; how many.
@@ -2931,6 +3192,7 @@ impl Body {
             trail_sessions: self.fac.0.trails()?.sessions(),
             trails: self.fac.0.trails()?.trails(),
             wait_edges: self.fac.0.waits()?.edges(),
+            done_types: self.fac.0.done()?.types(),
         })
     }
 
@@ -3283,7 +3545,7 @@ mod tests {
         let mut f = Faculties::empty();
         f.ledger_mut()
             .unwrap()
-            .apply_add(1, None, "forged", None, 1, 0)
+            .apply_add(1, None, "forged", None, 1, None, 0)
             .unwrap();
         write_checkpoint(&d.join(CHECKPOINT_FILE), &b.ckpt, &f.segments(false).unwrap()).unwrap();
         drop(b);
@@ -3415,6 +3677,7 @@ mod tests {
                     && b.skills().unwrap().is_empty()
                     && b.competence().unwrap().domains() == 0
                     && b.waits().unwrap().edges() == 0
+                    && b.done().unwrap().types() == 0
             );
             assert!(Body::verify(&dir).is_ok(), "{format}");
         }
@@ -3481,8 +3744,8 @@ mod tests {
     }
 
     /// A body with every faculty filled: two atlas states and an edge proven 3 times, a skill over it, two tasks,
-    /// competence outcomes, two linked items, a named trail and two settle times. Folded; returns (dir, skill start
-    /// state).
+    /// competence outcomes, two linked items, a named trail, two settle times and a done type (task two has it).
+    /// Folded; returns (dir, skill start state).
     fn full_body(name: &str) -> (PathBuf, String) {
         let d = tmp(name);
         let mut b = Body::create(&d).unwrap();
@@ -3492,8 +3755,9 @@ mod tests {
             b.record(&s1.id, &act("click", "button:Compose"), &s2.id, true).unwrap();
         }
         b.skill_compile("open_compose", &s1.id, &s2.id, 3).unwrap();
+        b.done_register(&exit_zero("patch-file")).unwrap();
         b.task_add(None, "one", None, 3).unwrap();
-        b.task_add(None, "two", None, 3).unwrap();
+        b.task_add_typed(None, "two", None, 3, Some("patch-file")).unwrap();
         b.competence_record("app:mail", true).unwrap();
         b.competence_record("tool:send", false).unwrap();
         b.trail_touch_at("w", "symbol:src/a.rs:f", 1_700_000_000_000).unwrap();
@@ -3511,23 +3775,23 @@ mod tests {
         let (d, _) = full_body("lazy");
         let eager = Body::open(&d).unwrap().status().unwrap();
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 7], "open decodes nothing");
+        assert_eq!(b.fac.0.loaded(), [false; 8], "open decodes nothing");
         assert_eq!(b.skills().unwrap().len(), 1);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false, false],
+            [false, false, false, true, false, false, false, false],
             "a skill list never decodes the atlas"
         );
         assert!(b.competence_assess("app:mail").unwrap().total > 0.0);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false, false],
+            [false, false, false, true, false, false, false, false],
             "one domain is read from its block"
         );
         assert_eq!(b.status().unwrap(), eager, "lazy answers equal eager ones");
-        assert_eq!(b.fac.0.loaded(), [true; 7]);
+        assert_eq!(b.fac.0.loaded(), [true; 8]);
         // Debug names what is decoded, never the content.
-        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true, true])"));
+        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true, true, true])"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3576,7 +3840,7 @@ mod tests {
         w.fold().unwrap();
         assert_eq!(
             w.fac.0.loaded(),
-            [false, false, false, false, true, false, false],
+            [false, false, false, false, true, false, false, false],
             "only the changed faculty decoded"
         );
         drop(w);
@@ -3604,13 +3868,16 @@ mod tests {
             w.skill_forget("open_compose").unwrap();
         }
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 7], "tail records are not applied at open");
+        assert_eq!(b.fac.0.loaded(), [false; 8], "tail records are not applied at open");
         assert_eq!(b.seq - b.ckpt.seq, 5);
         assert!(
             b.skills().unwrap().is_empty(),
             "a deferred forget is applied on first use"
         );
-        assert_eq!(b.fac.0.loaded(), [false, false, false, true, false, false, false]);
+        assert_eq!(
+            b.fac.0.loaded(),
+            [false, false, false, true, false, false, false, false]
+        );
         assert_eq!(b.ledger().unwrap().progress().pending, 3);
         let lazy = b.status().unwrap();
         // The same body replayed record by record (history at the end of time) gives the same state.
@@ -3689,7 +3956,7 @@ mod tests {
             "an unknown domain is no evidence"
         );
         assert_eq!(b.competence_assess_at("no-colon", now).unwrap_err(), "bad_domain");
-        assert_eq!(b.fac.0.loaded(), [false; 7], "no faculty decoded for keyed reads");
+        assert_eq!(b.fac.0.loaded(), [false; 8], "no faculty decoded for keyed reads");
         // Tail records for a domain count in a keyed read, as in a replay.
         {
             let mut w = Body::open_rw(&d).unwrap();
@@ -3860,6 +4127,7 @@ mod tests {
                 title: "t".into(),
                 check: None,
                 max_attempts: 1,
+                done_type: Some("patch-file".into()),
             },
             Op::TaskDep { task: 1, needs: 2 },
             Op::TaskStart {
@@ -3924,8 +4192,22 @@ mod tests {
                 edge: "a->b".into(),
                 ms: 120,
             },
+            Op::TaskFinishChecked {
+                id: 1,
+                lease: "l".into(),
+                task_type: "patch-file".into(),
+                satisfied: vec!["command_exit_zero".into()],
+                evidence: r#"{"exit_code":0}"#.into(),
+                result: "verified command_exit_zero".into(),
+            },
+            Op::DoneRegister {
+                spec: DoneSpec {
+                    task_type: "patch-file".into(),
+                    rules: vec![body_done::CriterionRule::CommandExitZero],
+                },
+            },
         ];
-        let mut seen = [false; 19];
+        let mut seen = [false; 21];
         for op in &ops {
             seen[match op {
                 Op::AtlasState { .. } => 0,
@@ -3947,6 +4229,8 @@ mod tests {
                 Op::TrailSave { .. } => 16,
                 Op::TrailForget { .. } => 17,
                 Op::WaitObserve { .. } => 18,
+                Op::TaskFinishChecked { .. } => 19,
+                Op::DoneRegister { .. } => 20,
             }] = true;
             let text = serde_json::to_string(op).unwrap();
             assert_eq!(tag_faculty(&text), Some(faculty_of(op)), "{text}");
@@ -3991,6 +4275,16 @@ mod tests {
             r#"{"k":"wait_observe","app":"app","ms":1,"edge":"e"}"#,
         ] {
             assert_eq!(wait_key_of(text), None, "{text}");
+        }
+        // The type of a done registration is read from the text serde writes (exact), else parsed (NXDB-58.32).
+        let rec = serde_json::to_string(ops.last().unwrap()).unwrap();
+        assert_eq!(done_type_of(&rec), Some("patch-file"));
+        for text in [
+            r#"{"k":"done_register","spec":{"rules":[],"task_type":"patch-file"}}"#,
+            r#"{"k":"done_register","spec":{"task_type":"patch\u002dfile","rules":[]}}"#,
+            r#"{"spec":{"task_type":"patch-file","rules":[]},"k":"done_register"}"#,
+        ] {
+            assert_eq!(done_type_of(text), None, "{text}");
         }
         // A waiting record filed under the wrong faculty is refused, never applied.
         let mut src = Src {
@@ -4139,7 +4433,7 @@ mod tests {
             "How the login bug was tracked down"
         );
         assert_eq!(b.trails_through(parse).unwrap()[0].0, "login-bug");
-        assert_eq!(b.fac.0.loaded(), [false; 7], "keyed reads decode nothing");
+        assert_eq!(b.fac.0.loaded(), [false; 8], "keyed reads decode nothing");
         drop(b);
         let mut w = Body::open_rw(&d).unwrap();
         w.trail_touch_at("work", "file:docs/new.md", now + 5).unwrap();
@@ -4509,8 +4803,215 @@ mod tests {
             }
         }
         assert!(!keyed.fac.0.waits.is_loaded(), "recommend reads one edge's block");
-        assert_eq!(keyed.fac.0.loaded(), [false; 7]);
+        assert_eq!(keyed.fac.0.loaded(), [false; 8]);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.32: a done check after a reopen reads one type's block plus that type's waiting registrations and
+    /// answers as the decoded faculty and a full replay do, including records in forms this code never writes.
+    #[test]
+    fn keyed_done_reads_equal_the_decoded_faculty() {
+        use body_done::CriterionRule as R;
+        let d = tmp("done-keyed");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        let spec = |i: usize| DoneSpec {
+            task_type: format!("t-{i}"),
+            rules: match i % 3 {
+                0 => vec![R::CommandExitZero],
+                1 => vec![R::ReceiptPresent, R::CustomBool { field: format!("f{i}") }],
+                _ => vec![R::SettingReadback {
+                    key: format!("k{i}"),
+                    expected_value: Some("on".into()),
+                }],
+            },
+        };
+        for i in 0..300 {
+            b.done_register(&spec(i)).unwrap();
+        }
+        b.fold().unwrap();
+        // Waiting registrations: new types and replaced rules.
+        for i in [1, 7, 300, 301] {
+            b.done_register(&exit_zero(&format!("t-{i}"))).unwrap();
+        }
+        drop(b);
+        // Valid records in forms this code never writes: fields reordered, an escaped type.
+        append_line(
+            &d,
+            r#"{"spec":{"rules":[{"kind":"receipt_present"}],"task_type":"t-3"},"k":"done_register"}"#,
+        );
+        append_line(
+            &d,
+            r#"{"k":"done_register","spec":{"task_type":"t-\u0034","rules":[{"kind":"custom_bool","field":"x"}]}}"#,
+        );
+        let keyed = Body::open(&d).unwrap();
+        assert!(keyed.seq > keyed.ckpt.seq, "a live tail");
+        let full = Body::open(&d).unwrap();
+        full.done().unwrap();
+        let replay = Body::history_at(&d, u64::MAX).unwrap();
+        let proofs = [
+            serde_json::json!({"exit_code": 0}),
+            serde_json::json!({"receipt_seq": 3, "checks": {"f4": true, "x": true}}),
+            serde_json::json!({"readback_key": "k5", "readback_value": "on"}),
+        ];
+        for i in 0..305 {
+            let t = format!("t-{i}");
+            for p in &proofs {
+                let k = keyed.done_check(&t, p);
+                assert_eq!(k, full.done_check(&t, p), "{t}");
+                assert_eq!(k, replay.done_check(&t, p), "{t}");
+            }
+        }
+        assert_eq!(
+            keyed.done_check("t-3", &proofs[1]).unwrap().satisfied,
+            ["receipt_present"]
+        );
+        assert_eq!(keyed.done_check("t-4", &proofs[1]).unwrap().satisfied, ["custom:x"]);
+        assert!(keyed.done_check("t-300", &proofs[0]).unwrap().passed);
+        assert_eq!(keyed.done_check("t-302", &proofs[0]), Err("unknown_task_type".into()));
+        assert!(!keyed.fac.0.done.is_loaded(), "a check reads one type's block");
+        assert_eq!(keyed.fac.0.loaded(), [false; 8]);
+        assert_eq!(full.done().unwrap().types(), 302);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn exit_zero(t: &str) -> DoneSpec {
+        DoneSpec {
+            task_type: t.into(),
+            rules: vec![body_done::CriterionRule::CommandExitZero],
+        }
+    }
+
+    /// nexus-embodb tests/part2.rs EMB-32 (`finish_checked` blocks an unmet proof) on a journaled body.
+    #[test]
+    fn done_criteria_block_an_unmet_proof_as_embodb() {
+        let d = tmp("done");
+        let mut b = Body::create(&d).unwrap();
+        b.done_register(&exit_zero("patch-file")).unwrap();
+        let tid = b.task_add(None, "Update config", Some("exit 0"), 2).unwrap();
+        let lease = b.task_start(tid, 60_000).unwrap();
+        assert_eq!(
+            b.task_finish_checked(
+                tid,
+                &lease.token,
+                Some("patch-file"),
+                &serde_json::json!({"exit_code": 1})
+            )
+            .unwrap_err(),
+            "criteria_unmet"
+        );
+        assert_eq!(b.ledger().unwrap().get(tid).unwrap().status, "running");
+        let done = b
+            .task_finish_checked(
+                tid,
+                &lease.token,
+                Some("patch-file"),
+                &serde_json::json!({"exit_code": 0}),
+            )
+            .unwrap();
+        assert!(done.passed);
+        let t = b.ledger().unwrap().get(tid).unwrap();
+        assert_eq!(
+            (t.status.as_str(), t.result.as_deref()),
+            ("done", Some("verified command_exit_zero"))
+        );
+        assert_eq!(
+            b.done_check("patch-file", &serde_json::json!({})).unwrap().missing,
+            ["command_exit_zero"]
+        );
+        drop(b);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.32: a task with a done type is done only through a passing proof, at write and on replay; the proof
+    /// fields the rules read are kept in the journal.
+    #[test]
+    fn a_typed_task_needs_its_proof() {
+        let d = tmp("done-typed");
+        let mut b = Body::create(&d).unwrap();
+        b.done_register(&exit_zero("patch-file")).unwrap();
+        b.done_register(&DoneSpec {
+            task_type: "setting".into(),
+            rules: vec![body_done::CriterionRule::SettingReadback {
+                key: "theme".into(),
+                expected_value: Some("dark".into()),
+            }],
+        })
+        .unwrap();
+        assert_eq!(
+            b.task_add_typed(None, "x", None, 2, Some("nope")).unwrap_err(),
+            "unknown_task_type"
+        );
+        assert_eq!(
+            b.task_add_typed(None, "x", None, 2, Some("a b")).unwrap_err(),
+            "bad_task_type"
+        );
+        let tid = b.task_add_typed(None, "Patch", None, 2, Some("patch-file")).unwrap();
+        assert_eq!(
+            b.ledger().unwrap().get(tid).unwrap().done_type.as_deref(),
+            Some("patch-file")
+        );
+        let lease = b.task_start(tid, 60_000).unwrap();
+        let seq = b.status().unwrap().seq;
+        // SECURITY: no plain finish closes a typed task as done, whoever calls (NIST AC-3).
+        assert_eq!(
+            b.task_finish(tid, &lease.token, true, "trust me").unwrap_err(),
+            "proof_required"
+        );
+        assert_eq!(
+            b.task_finish_checked(tid, &lease.token, Some("setting"), &serde_json::json!({"exit_code": 0}))
+                .unwrap_err(),
+            "task_type_mismatch"
+        );
+        assert_eq!(
+            b.task_finish_checked(tid, "0".repeat(32).as_str(), None, &serde_json::json!({"exit_code": 0}))
+                .unwrap_err(),
+            "bad_lease"
+        );
+        assert_eq!(b.status().unwrap().seq, seq, "refusals leave no record");
+        // A failed attempt is still a plain finish.
+        b.task_finish(tid, &lease.token, false, "build broke").unwrap();
+        let lease = b.task_start(tid, 60_000).unwrap();
+        let proof = serde_json::json!({"exit_code": 0, "stdout": "a long log the journal does not keep"});
+        b.task_finish_checked(tid, &lease.token, None, &proof).unwrap();
+        assert_eq!(b.ledger().unwrap().get(tid).unwrap().status, "done");
+        // An untyped task with no type named: nothing to check against.
+        let t2 = b.task_add(None, "Free", None, 1).unwrap();
+        let l2 = b.task_start(t2, 60_000).unwrap();
+        assert_eq!(
+            b.task_finish_checked(t2, &l2.token, None, &proof).unwrap_err(),
+            "bad_task_type"
+        );
+        b.set_auto_fold(0);
+        drop(b);
+        // The journal keeps the met rules and only the proof fields they read.
+        let journal = std::fs::read_to_string(d.join(journal_name(0))).unwrap();
+        let line = journal.lines().find(|l| l.contains("task_finish_checked")).unwrap();
+        assert!(line.contains(r#""evidence":"{\"exit_code\":0}""#), "{line}");
+        assert!(!line.contains("long log"));
+        // A forged plain finish of a typed task is refused on replay (the record is chained like any other).
+        let mut w = Body::open_rw(&d).unwrap();
+        let t3 = w.task_add_typed(None, "Typed", None, 1, Some("patch-file")).unwrap();
+        let l3 = w.task_start(t3, 60_000).unwrap();
+        w.set_auto_fold(0);
+        drop(w);
+        let forged = serde_json::to_string(&Op::TaskFinish {
+            id: t3,
+            lease: lease_id(&l3.token).unwrap(),
+            ok: true,
+            result: "forged".into(),
+        })
+        .unwrap();
+        append_line(&d, &forged);
+        let b = Body::open(&d).unwrap();
+        assert!(
+            b.status().unwrap_err().starts_with("body_damaged"),
+            "decoding the ledger refuses it"
+        );
+        assert!(Body::verify(&d).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
