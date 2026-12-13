@@ -139,3 +139,94 @@ outline.
 
 **Verdict.** Built and kept (NXDB-58.3b): the open loss is closed and the steady queries now beat embodb too; the
 remaining one-shot write cost becomes NXDB-58.3c.
+
+## NXDB-58.3c: one-shot writes and the delta
+
+Row NXDB-58.3c (2026-12-13) closes the write cost left by 58.3b. Done-when: "a one-shot `nxdb code replace` on the
+bench tree (open + replace) under embodb's with the same file bytes, journal record and answers afterwards".
+
+### What was built
+
+1. **Lazy writes.** `replace`, `undo` and a changed file re-read build the file's new index entry without decoding
+   the index: which of the file's used names the index defines comes from the name keys of `defs/kb` (key tables
+   only, values unparsed, names sharing a block share its read: `body_kb::has_keys`) and the stored counts; only a
+   name whose base definitions may be hidden (defined by the base version of a changed file) gets a paged check for
+   a definition elsewhere. The entry is built before anything is written, so a damaged block stops the edit with
+   the file untouched.
+2. **The log had to go.** With lazy writes alone, 400 in-process edits left a 12.3 MB log that every open parses
+   (65 ms): one-shot replace 96 ms vs embodb's 33 ms, peak memory 30 vs 10 MB. So the log is folded once it passes
+   512 KiB into a **delta partition** (`FILE.delta`, format `nxdb-codegraph-delta-v1`): the changed files' keys
+   (`outline/kb`, `refs/kb` as the base; `defs/kb`, `uses/kb` keyed `name NUL path`), the paths it holds and the
+   names their base versions define (`hidden/kb`). It is bound to the base's random generation.
+3. **Folds made cheap.** A fold must not stall the edit that triggers it:
+
+| Fold step (5.2 MB delta + 0.47 MB log, the store left by seed 59) | Fold | In-process replace p99, seed 59 (NXDB vs embodb) | One-shot replace |
+|---|---|---|---|
+| Old delta values re-read as raw JSON (`RawValue`), hidden names a JSON list read at every open | 75 ms (38 decode, 32 encode + write) | 76.9 vs 52.6 ms (loses) | 12.2 vs 30.4 ms |
+| Values copied as stored bytes (no JSON parse); hidden names a keyed segment read only for asked names | 49 ms (19 copy, 16 encode, 11 write) | 54.6 vs 53.6 ms (level) | 11.3 vs 30.8 ms |
+| Blocks that keep all their keys and gain none written back as they are, with their hash (`merge_tabled`) | **31 ms** (merge 20, write 10) | **46.6 vs 57.2 ms** | **11.7 vs 31.3 ms** |
+
+   In the last step, outline/kb wrote back 256 of 271 blocks, refs/kb 35 of 40, defs/kb 84 of 264 (a changed
+   file's names are spread over the alphabet), uses/kb none of 57; every old block is still hash-checked first.
+
+### Method
+
+Workload H as for 58.3b on nexus-engine's `crates/` (1,282 files copied, 1,167 indexed), seeds 59, 60, 61 (and a
+fourth run, seed 62, made while checking memory), 4-core cloud box. New in the bench: **one-shot edits** (7 random
+symbols; per side a fresh child process opens the stored index and makes one `replace`, then a fresh one makes the
+`undo`; time inside the child; NXDB's edit undone before embodb's); checked each time: the same file bytes after the
+edit, the same outline of the file and refs of the name from a fresh open, NXDB's journal record (path, handle,
+file hashes), the same symbol back after both undos, NXDB stayed lazy. The 200 in-process replace + undo pairs now
+run on the lazily opened NXDB index (the log folds into the delta every 512 KiB). Data:
+[data/nxdb58/code-graph-58.3c.json](data/nxdb58/code-graph-58.3c.json) (numbers only).
+
+### Same answers
+
+7 / 7 one-shot edits on every seed: same bytes, answers and symbol, journal record right, file restored, NXDB lazy
+throughout. 1,167 / 1,167 outlines and 300 / 300 refs identical as before. In the tests, a fold after every log line
+is compared answer by answer with the whole index after every step (`delta_folds_answer_as_the_whole_index`, 149
+files in the delta, a delta file losing a name), lazy edits write the same log bytes as edits on the whole index,
+and mutations of the fold (old hidden names dropped, dropped keys kept in a written-back block) fail the tests.
+
+### Results (seeds 59-61; seed 62 in brackets)
+
+| Workload | NXDB 58.3c | embodb | |
+|---|---|---|---|
+| **One-shot replace** (open + replace, child process, median of 7) | **10.5-16.9 ms** (12.2) | 28.4-34.7 ms (30.0) | NXDB 2.1-2.7x faster; 58.3b: about 200 ms (whole decode) |
+| One-shot undo | **8.6-11.1 ms** (9.1) | 27.3-34.8 ms (29.0) | 3.0-3.2x |
+| Peak memory of the one-shot replace child | **7.6-8.4 MB** (7.0) | 9.9-10.5 MB (9.8) | NXDB lower |
+| In-process replace p50 / p90 | **6.8-7.1 / 12.7-17.0 ms** | 28.5-29.2 / 37.0-40.3 ms | 4x / 2.3-2.9x |
+| In-process replace p99 | 46.6, 54.8, 48.1 (51.4) ms | 57.2, 50.7, 55.3 (55.6) ms | NXDB under on 3 of 4 runs, 4 ms over on seed 60 |
+| In-process replace max | 66.7, 61.5, **735.7** (66.4) ms | 68.5, 69.8, 70.0 (65.4) ms | seed 61 wrote a new base once (see below) |
+| In-process replace mean | **9.7-12.1 ms** (9.8) | 30.4-30.7 ms (31.2) | 2.5-3.1x, the base write included |
+| In-process undo p50 / p99 / max | **5.3-6.0 / 35.4-41.5 / 38.8-55.3 ms** | 27.7-28.9 / 48.4-50.5 / 64.0-65.3 ms | NXDB faster at every percentile |
+| One-shot open + find | **308-354 us** (388) | 404-489 us (448) | as 58.3b |
+| Its peak memory | 6.05-6.24 MB (5.51) | 6.15-6.28 MB (5.84) | level (58.3b: 5.80-5.88 vs 6.18-6.30); see below |
+| Outline / find / refs / read p50 | 32-35 / 13.4-14.3 / 9.7-10.1 / 52-53 us | 42-46 / 27.3-27.5 / 13.3-13.8 / 61-63 us | as 58.3b |
+| Delta left after 400 edits | 1.0-5.3 MB + log 0.14-0.47 MB | (one file, 45.9-50.3 MB) | base 24.2 MB |
+
+### Reading
+
+* **Done-when met:** a one-shot `replace` is 2.1-2.7x faster than embodb's on every seed (undo 3x), with the same
+  file bytes, answers and journal record, using less memory. The in-process edit is 4x faster at p50 and at least
+  2.5x faster on average.
+* **The base write (still embodb's): fix row NXDB-58.3d.** Once the delta plus the log would pass a quarter of the
+  base (about 150 distinct files changed, after about 400 random edits here), the fold writes a new base from the
+  whole index: 0.74 s measured on the seed-59 store (decode 0.2 s, encode and write the rest), once, in the edit
+  that triggers it (seed 61: max 736 ms vs embodb's 70 ms). Next: build the new base the way the delta fold works
+  (merge the delta into the base's blocks, rebuilding only the name lists the changed files touch), or bound the
+  pause otherwise; done-when the slowest of 400 edits stays under embodb's slowest.
+* **The fold itself** adds about 30 ms to one edit in roughly 15-20 (every 512 KiB of log); that is what puts the
+  p99 near embodb's (one seed 4 ms over). The delta's `defs/kb` and `uses/kb` are rewritten mostly whole because a
+  file's names are spread over the alphabet; the rest of the fold cost is hashing (old blocks checked, new chunks
+  hashed) and writing.
+* **One-shot find memory:** level with embodb now (one seed 84 KB over). Checked on one store with the 58.3b binary
+  and this one in turn: anonymous memory 424-428 vs 432-436 KB and heap peak 131,327 vs 132,719 bytes (dhat), the
+  same system calls; the difference is the file-backed pages of the larger binary (RssFile 5.18-5.52 vs 5.74-5.88
+  MB), not memory the index uses.
+* **Security kept:** a fold checks every old delta block before copying or regrouping it, a block written back keeps
+  its verified hash, the delta is used only over the base whose 128-bit random generation it names, a stale delta is
+  ignored, a damaged one is never used, and a link at its path is refused.
+
+**Verdict.** Built and kept (NXDB-58.3c): one-shot writes now beat embodb by 2-3x and steady edits by 4x at p50; the
+rare base rewrite (0.74 s once per about 150 changed files) becomes NXDB-58.3d.

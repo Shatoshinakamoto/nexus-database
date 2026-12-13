@@ -1,5 +1,36 @@
 # Security log
 
+## 2026-12-13 — Code index writes stay lazy; delta partition bound to its base (NXDB-58.3c)
+- **Type:** hardening (new on-disk file and write path over untrusted files; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-59, CWE-345, CWE-367, CWE-400
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_code.rs` (lazy `replace` / `undo` / re-read, delta partition, fold, `code_gen`),
+  `crates/nxdb/src/body_kb.rs` (`has_keys`, `encode_tabled_raw`, `merge_tabled`)
+- **What changed:** an edit no longer decodes the whole index; the log is folded into a second partition
+  (`FILE.delta`) every 512 KiB.
+- **Why it is secure now:** (1) an edit builds the file's new index entry before writing anything, so a damaged
+  block answers `index_damaged` with the file untouched and nothing journaled (fail closed, NIST SI-7). (2) A fold
+  checks every old delta block against its SHA-256 in the verified index before copying or regrouping it; a block
+  written back keeps that verified hash, so damage cannot be re-hashed into a "good" block (NIST SI-7, CWE-345).
+  (3) A delta is used only over the base whose random 128-bit generation (`code_gen`, ring `SystemRandom`) it names,
+  for the same root id; a stale delta (crash after a new base, before the delta was removed) is ignored; a delta that
+  fails to verify, or whose path list is malformed (unsorted, duplicate, unsafe path, more than 50,000, list over
+  64 MiB), makes the store unusable until `index` rebuilds it (CWE-20, CWE-345, CWE-400). (4) A link or special file
+  at the delta path is refused (`bad_store`, CWE-59). (5) Crash order: the delta is written atomically (temp file,
+  sync, rename, owner-only) before the log is removed; a crash in between replays log lines the delta already holds,
+  which gives the same index. (6) The log an open must parse is now at most 512 KiB plus one entry (was 64 MiB;
+  CWE-400). SHA-256 stays the integrity hash (FIPS 180-4); the generation uses the OS CSPRNG.
+- **Accepted risk:** as for 58.3b, a hostile writer able to replace the owner-only index files can write a
+  well-hashed base and delta (the manifests are self-hashes, not signatures); the bounds keep that to wrong-but-bounded
+  answers about the owner's own derived index, and `index` rebuilds it. A new base is still written in the foreground
+  (0.74 s on the bench tree): an availability cost, not a safety one (NXDB-58.3d).
+- **Verification:** `cargo test -p nxdb` (282 pass; new: same log bytes as whole-index edits, fold after every line
+  answer-for-answer, crash order / stale / damaged / truncated delta, link at the delta path, lazy edit meeting a
+  damaged block, `has_keys`, block-reusing merge incl. damage); mutation checks (fold dropping old hidden names,
+  merge keeping dropped keys in a written-back block) fail the tests; `cargo clippy -p nxdb --all-targets -- -D
+  warnings` clean; Windows type check of the body files passes; gitleaks clean on the changed files; no new
+  dependency (serde 1.0.230, serde_json 1.0.157, sha2 0.10.9, ring 0.17.14 as pinned).
+
 ## 2026-12-13 — Code index read lazily from checked keyed blocks (NXDB-58.3b)
 - **Type:** hardening (new on-disk layout and read path over an untrusted file; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-400, CWE-770

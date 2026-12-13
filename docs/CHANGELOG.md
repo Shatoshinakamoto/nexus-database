@@ -2,6 +2,42 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.3c: one-shot code edits without loading the whole index)
+
+### Changed
+- `crates/nxdb/src/body_code.rs`: `replace`, `undo` and a changed file re-read keep a v2 index lazy: the file's new
+  entry is built from the stored name keys of `defs/kb` and the stored counts (a paged check only for names whose
+  base definitions may be hidden), before anything is written; a damaged block stops the edit with the file
+  untouched. The whole index is decoded only for `bench`, a new base, or a file using a name past 256 bytes.
+- The index log of a v2 store is folded once it passes 512 KiB (was 64 MiB, which made every open parse up to 64 MiB)
+  into a delta partition `FILE.delta` (format `nxdb-codegraph-delta-v1`: changed files' keys, `paths/json`,
+  `hidden/kb`), or into a new base once the delta plus the log would pass a quarter of the base. `index` (and a new
+  base) removes the delta and the log. A v2 base now carries `code_gen` (random generation); a delta names it
+  (`base_gen`) and is ignored over any other base. v1 stores keep the 64 MiB log.
+- `index()` / a new base leave the graph lazy (the base is opened again after it is written).
+- Bench H: one-shot replace and undo in child processes (`--code-edit-probe`, `one_shot_edit`), checked for the same
+  bytes, answers, symbol and journal record; the in-process edits run on the lazy index.
+
+### Added
+- `CodeGraph::set_log_fold_bytes` (runtime setting, never stored), `LOG_FOLD_BYTES`, `DELTA_FORMAT`.
+- `crates/nxdb/src/body_kb.rs`: `has_keys` (which of many sorted keys a segment holds, from key tables only),
+  `encode_tabled_raw` (values already encoded), `merge_tabled` (a KB3 segment minus dropped keys plus added ones,
+  writing back unchanged blocks with their hashes).
+- Tests: lazy edits write the same log bytes as edits on the whole index; a fold after every line answers as the
+  whole index (149 files in the delta, a delta file losing a name); crash order, stale, damaged and truncated delta,
+  link at the delta path; a lazy edit meeting a damaged block; `has_keys`; the block-reusing merge (dropped, added
+  and replaced keys, written-back blocks, damage, too-long first key, KB2 refused). 282 nxdb tests.
+- Docs: research/nxdb58-code-graph.md section 58.3c (+ data/nxdb58/code-graph-58.3c.json), files/nxdb-embodied.md
+  (delta format), features/code-graph.md, commands/nxdb.md, commands/body-vs-embodb.md; plan row 58.3c built, new
+  row 58.3d.
+
+### Measured
+- Bench H on 1,167 nexus-engine files, seeds 59-61, against nexus-embodb: one-shot replace 10.5-16.9 vs 28.4-34.7 ms,
+  undo 8.6-11.1 vs 27.3-34.8 ms, same bytes / answers / journal 7 / 7, peak memory 7.6-8.4 vs 9.9-10.5 MB; in-process
+  replace p50 6.8-7.1 vs 28.5-29.2 ms, mean 9.7-12.1 vs 30.4-30.7 ms, p99 under embodb's on 3 of 4 runs (4 ms over
+  on one). Still behind: a new base (0.74 s, once per about 150 changed files; seed 61 max 736 vs 70 ms) ->
+  NXDB-58.3d.
+
 ## 2026-12-13 (NXDB-58.3b: the code index opens lazily)
 
 ### Changed

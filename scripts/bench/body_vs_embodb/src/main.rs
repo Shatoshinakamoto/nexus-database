@@ -1594,6 +1594,103 @@ fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let undo_bytes = dir_bytes(&root.join("nxdb-code-body").join("code-before"));
     drop(body);
     let v = Body::verify(&root.join("nxdb-code-body")).unwrap();
+
+    // NXDB-58.3c: one-shot edits, each step in a fresh child process (open + replace, open + undo; time inside
+    // the child): 7 random symbols, the same for both sides, nxdb's edit undone before embodb's. Checked: the
+    // same file bytes after the edit, the same answers afterwards (a fresh open: the edited file's outline and
+    // the refs of the symbol's name), the same symbol back, and nxdb's journal record (path, handle, file hashes).
+    drop(ng);
+    let body_dir = root.join("nxdb-code-body");
+    // One writer open first, so a fold the body is due for does not land inside a timed child.
+    drop(Body::open_rw(&body_dir).unwrap());
+    let edit_probe = |args: &[&str]| -> Value {
+        let o = std::process::Command::new(&exe).arg("--code-edit-probe").args(args).output().unwrap();
+        assert!(o.status.success(), "edit probe {args:?}");
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let text_file = root.join("one-shot-text");
+    let (ws, ns_, es_, bs_, tf) = (
+        work.to_str().unwrap(),
+        n_store.to_str().unwrap(),
+        e_db.to_str().unwrap(),
+        body_dir.to_str().unwrap(),
+        text_file.to_str().unwrap(),
+    );
+    let (mut osr_n, mut osr_e, mut osu_n, mut osu_e, mut osm_n, mut osm_e) =
+        (vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut os_same, mut os_lazy, mut os_journal, mut os_restored, mut tries) = (0usize, 0usize, 0usize, 0usize, 0);
+    while osr_n.len() < 7 && tries < 200 {
+        tries += 1;
+        let (h, _) = handles[pick(&mut rng, handles.len())].clone();
+        let Ok(r) = eg.read(&h) else { continue };
+        if r.text.is_empty() || r.text.contains('\0') {
+            continue;
+        }
+        let path = r.symbol.path.clone();
+        let before = std::fs::read(work.join(&path)).unwrap();
+        std::fs::write(&text_file, format!("{} ", r.text)).unwrap();
+        let answers_n = |path: &str, name: &str| {
+            let g = NCode::open(&work, Some(&n_store)).unwrap();
+            let o: Vec<String> = g
+                .outline(path)
+                .unwrap_or_default()
+                .iter()
+                .map(|s| key(&s.handle, &s.kind, s.start_byte, s.end_byte, &s.sha256))
+                .collect();
+            (o, g.refs(name, 2000).unwrap_or_default())
+        };
+        let answers_e = |path: &str, name: &str| {
+            let g = ECode::open(&work, Some(&e_db)).unwrap();
+            let o: Vec<String> = g
+                .outline(path)
+                .unwrap_or_default()
+                .iter()
+                .map(|s| key(&s.handle, &s.kind, s.start_byte, s.end_byte, &s.sha256))
+                .collect();
+            (o, g.refs(name, 2000).unwrap_or_default())
+        };
+        let a = edit_probe(&["nxdb", "replace", ws, ns_, bs_, &h, &r.symbol.sha256, tf]);
+        if a.get("error").is_some() {
+            continue;
+        }
+        let a_after = std::fs::read(work.join(&path)).unwrap();
+        let a_ans = answers_n(&path, &r.symbol.name);
+        let id = a["edit"].as_u64().unwrap();
+        let rec = Body::open(&body_dir).unwrap().code_edits().unwrap().get(id).cloned().unwrap();
+        let journal_ok = rec.path == path
+            && rec.handle == h
+            && rec.before_sha == nxdb::model::sha256_hex(&before)
+            && rec.after_sha == nxdb::model::sha256_hex(&a_after);
+        let au = edit_probe(&["nxdb", "undo", ws, ns_, bs_, &id.to_string()]);
+        let back_n = std::fs::read(work.join(&path)).unwrap() == before;
+        let b = edit_probe(&["embodb", "replace", ws, es_, "-", &h, &r.symbol.sha256, tf]);
+        if b.get("error").is_some() {
+            continue;
+        }
+        let b_after = std::fs::read(work.join(&path)).unwrap();
+        let b_ans = answers_e(&path, &r.symbol.name);
+        let bu = edit_probe(&["embodb", "undo", ws, es_, "-", &b["edit"].as_i64().unwrap().to_string()]);
+        let back_e = std::fs::read(work.join(&path)).unwrap() == before;
+        os_same += usize::from(a_after == b_after && a_ans == b_ans && a["symbol"] == b["symbol"]);
+        os_lazy += usize::from(a["lazy"] == json!(true) && au["lazy"] == json!(true));
+        os_journal += usize::from(journal_ok);
+        os_restored += usize::from(back_n && back_e);
+        osr_n.push(a["us"].as_f64().unwrap());
+        osr_e.push(b["us"].as_f64().unwrap());
+        osu_n.push(au["us"].as_f64().unwrap());
+        osu_e.push(bu["us"].as_f64().unwrap());
+        osm_n.push(a["peak_rss_kb"].as_f64().unwrap());
+        osm_e.push(b["peak_rss_kb"].as_f64().unwrap());
+    }
+    let v2 = Body::verify(&body_dir).unwrap();
+    let one_shot = json!({
+        "edits": osr_n.len(), "same_bytes_answers_symbol": os_same, "nxdb_stayed_lazy": os_lazy,
+        "nxdb_journal_ok": os_journal, "restored": os_restored,
+        "replace_us_median": {"nxdb": med(osr_n), "embodb": med(osr_e)},
+        "undo_us_median": {"nxdb": med(osu_n), "embodb": med(osu_e)},
+        "replace_peak_rss_kb_median": {"nxdb": med(osm_n), "embodb": med(osm_e)},
+        "nxdb_verify_records_after": v2.records,
+    });
     json!({
         "files_copied": copied,
         "nxdb_stats": {"files": ns.files, "symbols": ns.symbols, "refs": ns.refs, "skipped": ns.skipped},
@@ -1618,6 +1715,7 @@ fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
         "nxdb_index_bytes": file_bytes(&n_store), "nxdb_index_log_bytes": file_bytes(&root.join("nxdb-code.nxdbp.log")),
         "embodb_db_bytes": file_bytes(&e_db),
         "nxdb_undo_bytes": undo_bytes, "nxdb_verify_records": v.records, "nxdb_undo_files_checked": v.undo_files_checked,
+        "one_shot_edit": one_shot,
     })
 }
 
@@ -1661,10 +1759,65 @@ fn code_probe(args: &[String]) {
     println!("{}", json!({"us": us, "peak_rss_kb": peak_rss_kb(), "handles": handles}));
 }
 
+/// NXDB-58.3c one-shot edit probe, run as a child process by the code workload:
+/// `--code-edit-probe SIDE replace WORK STORE BODY HANDLE SHA TEXTFILE` or `--code-edit-probe SIDE undo WORK STORE
+/// BODY ID` opens the code index of WORK kept at STORE (nxdb: and the body at BODY for writing; embodb keeps its
+/// journal in STORE) and makes the one edit; prints {us, peak_rss_kb, edit, symbol, lazy} (or {error}) as one JSON
+/// line. The replacement text is read from TEXTFILE before the clock starts.
+fn code_edit_probe(args: &[String]) {
+    let (side, op, work, store) = (&args[1], &args[2], Path::new(&args[3]), Path::new(&args[4]));
+    let body = Path::new(&args[5]);
+    let text = (op == "replace").then(|| std::fs::read_to_string(&args[8]).unwrap());
+    let t = Instant::now();
+    let out: Result<Value, String> = match (side.as_str(), op.as_str()) {
+        ("nxdb", "replace") => (|| {
+            let mut b = Body::open_rw(body)?;
+            let mut g = NCode::open(work, Some(store))?;
+            let e = g.replace(&mut b, &args[6], &args[7], text.as_deref().unwrap_or_default())?;
+            let sym = e.symbol.map_or(Value::Null, |s| json!([s.handle, s.sha256]));
+            Ok(json!({"edit": e.edit, "symbol": sym, "lazy": g.lazy()}))
+        })(),
+        ("nxdb", "undo") => (|| {
+            let mut b = Body::open_rw(body)?;
+            let mut g = NCode::open(work, Some(store))?;
+            g.undo(&mut b, args[6].parse().map_err(|_| "bad id".to_string())?)?;
+            Ok(json!({"lazy": g.lazy()}))
+        })(),
+        ("embodb", "replace") => (|| {
+            let g = ECode::open(work, Some(store)).map_err(|e| e.0.to_string())?;
+            let e = g
+                .replace(&args[6], &args[7], text.as_deref().unwrap_or_default())
+                .map_err(|e| e.0.to_string())?;
+            let sym = e.symbol.map_or(Value::Null, |s| json!([s.handle, s.sha256]));
+            Ok(json!({"edit": e.edit, "symbol": sym}))
+        })(),
+        ("embodb", "undo") => (|| {
+            let g = ECode::open(work, Some(store)).map_err(|e| e.0.to_string())?;
+            g.undo(args[6].parse().map_err(|_| "bad id".to_string())?)
+                .map_err(|e| e.0.to_string())?;
+            Ok(json!({}))
+        })(),
+        _ => Err("bad probe".into()),
+    };
+    let us = us(t);
+    match out {
+        Ok(mut v) => {
+            v["us"] = json!(us);
+            v["peak_rss_kb"] = json!(peak_rss_kb());
+            println!("{v}");
+        }
+        Err(e) => println!("{}", json!({ "error": e })),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--code-probe") {
         code_probe(&args);
+        return;
+    }
+    if args.first().map(String::as_str) == Some("--code-edit-probe") {
+        code_edit_probe(&args);
         return;
     }
     let root = std::path::PathBuf::from(arg(&args, "--dir").expect("--dir NEW_SCRATCH_DIR"));

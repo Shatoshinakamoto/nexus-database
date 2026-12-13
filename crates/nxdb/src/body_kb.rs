@@ -25,6 +25,10 @@
 //          read skims every value of its block: 16 KiB blocks made each code-index read 2x slower than SQLite's).
 //          Blocks are filled in key order until the next pair would pass the target (KB_BLOCK_TARGET bytes, or the
 //          caller's for KB3; a block always holds at least one pair), so the same map always gives the same bytes.
+//          NXDB-58.3c: `has_keys` answers which of many keys a segment holds from the key tables alone, and
+//          `merge_tabled` writes a KB3 segment's pairs minus dropped keys plus added ones, writing every old block
+//          that loses and gains nothing back as it is with its hash (the code index delta fold), so a fold that
+//          changes a few files rewrites a few blocks.
 // Inputs:  segment bytes from a chunk-verified checkpoint (still untrusted: a well-formed file can be hostile).
 // Outputs: the whole map, or one key's value.
 // Security: the header and index are validated before use: magic, counts against caps and the bytes present,
@@ -112,13 +116,50 @@ pub(crate) fn encode_tabled_grouped<V: Serialize>(
     target: usize,
     group: &dyn Fn(&str) -> &str,
 ) -> Result<Vec<u8>, String> {
-    let target = target.max(64);
     let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode keyed blocks".to_string());
     let keys: Vec<&str> = map.keys().map(String::as_str).collect();
     let mut vals: Vec<Vec<u8>> = Vec::with_capacity(map.len());
     for v in map.values() {
         vals.push(enc(serde_json::to_vec(v))?);
     }
+    tabled_blocks(&keys, vals, target, group)
+}
+
+/// NXDB-58.3c: as [`encode_tabled_grouped`], for values already encoded as JSON: each value's bytes are written as
+/// they are (the code index delta fold passes values it encoded with `serde_json::to_vec`, or copied from a block
+/// that passed its hash check, so a fold never parses or rebuilds the values it keeps).
+///
+/// # Errors
+/// Sizes past the 32-bit fields.
+pub(crate) fn encode_tabled_raw(
+    map: &BTreeMap<String, Vec<u8>>,
+    target: usize,
+    group: &dyn Fn(&str) -> &str,
+) -> Result<Vec<u8>, String> {
+    let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    let vals: Vec<&[u8]> = map.values().map(Vec::as_slice).collect();
+    tabled_blocks(&keys, vals, target, group)
+}
+
+/// KB3 segment of `keys` (ascending) and their encoded values, grouped as [`encode_tabled_grouped`] says.
+fn tabled_blocks<B: AsRef<[u8]>>(
+    keys: &[&str],
+    vals: Vec<B>,
+    target: usize,
+    group: &dyn Fn(&str) -> &str,
+) -> Result<Vec<u8>, String> {
+    write_segment(tabled_fill(keys, vals, target, group)?, 3)
+}
+
+/// KB3 blocks (first key, block bytes) of `keys` (ascending) and their encoded values, grouped as
+/// [`encode_tabled_grouped`] says.
+fn tabled_fill<'k, B: AsRef<[u8]>>(
+    keys: &[&'k str],
+    vals: Vec<B>,
+    target: usize,
+    group: &dyn Fn(&str) -> &str,
+) -> Result<Vec<(&'k str, Vec<u8>)>, String> {
+    let target = target.max(64);
     let starts = |i: usize| i == 0 || group(keys[i - 1]) != group(keys[i]);
     // Bytes of entry i and the rest of its run after it (computed from the end).
     let mut run = vec![0usize; keys.len()];
@@ -128,13 +169,13 @@ pub(crate) fn encode_tabled_grouped<V: Serialize>(
         } else {
             0
         };
-        run[i] = 8 + keys[i].len() + vals[i].len() + rest;
+        run[i] = 8 + keys[i].len() + vals[i].as_ref().len() + rest;
     }
     // One block being filled: (first key, entries (key, value bytes), bytes so far).
-    type Fill<'a> = (&'a str, Vec<(&'a str, Vec<u8>)>, usize);
-    let mut blocks: Vec<Fill> = Vec::new();
+    type Fill<'a, B> = (&'a str, Vec<(&'a str, B)>, usize);
+    let mut blocks: Vec<Fill<'k, B>> = Vec::new();
     for (i, (k, val)) in keys.iter().copied().zip(vals).enumerate() {
-        let add = 8 + k.len() + val.len();
+        let add = 8 + k.len() + val.as_ref().len();
         let fits = |size: usize| size + add <= target && !(starts(i) && size + run[i] > target);
         match blocks.last_mut() {
             Some((_, e, size)) if fits(*size) => {
@@ -144,23 +185,121 @@ pub(crate) fn encode_tabled_grouped<V: Serialize>(
             _ => blocks.push((k, vec![(k, val)], 4 + add)),
         }
     }
-    let mut bytes: Vec<(&str, Vec<u8>)> = Vec::with_capacity(blocks.len());
+    let mut bytes: Vec<(&'k str, Vec<u8>)> = Vec::with_capacity(blocks.len());
     for (first, entries, size) in blocks {
         let mut b = Vec::with_capacity(size);
         b.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| bad())?.to_le_bytes());
         for (k, v) in &entries {
             b.extend_from_slice(&u32::try_from(k.len()).map_err(|_| bad())?.to_le_bytes());
-            b.extend_from_slice(&u32::try_from(v.len()).map_err(|_| bad())?.to_le_bytes());
+            b.extend_from_slice(&u32::try_from(v.as_ref().len()).map_err(|_| bad())?.to_le_bytes());
         }
         for (k, _) in &entries {
             b.extend_from_slice(k.as_bytes());
         }
-        for (_, v) in entries {
-            b.extend(v);
+        for (_, v) in &entries {
+            b.extend_from_slice(v.as_ref());
         }
         bytes.push((first, b));
     }
-    write_segment(bytes, 3)
+    Ok(bytes)
+}
+
+/// NXDB-58.3c: the KB3 segment holding the pairs of `seg` whose keys `drop` does not take, plus `add` (an added key
+/// replaces a kept one), as a code index delta fold needs it: an old block that loses no key and gains none is
+/// written back as it is, with its hash from the verified index (neither parsed into values nor hashed again);
+/// the pairs of the other old blocks and the added pairs between them are grouped into new blocks as
+/// [`encode_tabled_raw`] groups them. A fold that changes a few files then rewrites a few blocks, not every value.
+///
+/// # Errors
+/// A segment that is not KB3 with block hashes; an old block that does not verify or whose table is malformed; a
+/// new block's first key longer than `max_key` (the reader would refuse the index); sizes past the 32-bit fields.
+///
+/// # Security
+/// Every old block is checked against its SHA-256 in the verified index before any byte of it is used, copied or
+/// parsed (NIST SI-7, CWE-345), and its key table is validated as for a keyed read (CWE-20, CWE-125); a block
+/// written back keeps that same hash, and every new block gets the SHA-256 of its new bytes.
+pub(crate) fn merge_tabled(
+    seg: &LazySegment,
+    ix: &Index,
+    drop: &dyn Fn(&str) -> bool,
+    add: &BTreeMap<String, Vec<u8>>,
+    target: usize,
+    group: &dyn Fn(&str) -> &str,
+    max_key: usize,
+) -> Result<Vec<u8>, String> {
+    let hashes = ix.hashes.as_ref().filter(|_| ix.tabled).ok_or_else(bad)?;
+    let n = ix.len();
+    // The whole blocks area in one read (one system call); each block is checked against its own hash below.
+    let (from, to) = (ix.spans.first().map_or(0, |s| s.0), ix.spans.last().map_or(0, |s| s.1));
+    let area = if n == 0 {
+        Vec::new()
+    } else {
+        seg.read_unverified(from, to)?
+    };
+    let mut out: Vec<OutBlock> = Vec::new();
+    // Pairs waiting to be grouped into new blocks (keys ascending).
+    let mut keys: Vec<&str> = Vec::new();
+    let mut vals: Vec<&[u8]> = Vec::new();
+    // Groups the waiting pairs into new blocks, each hashed.
+    let flush = |keys: &mut Vec<&str>, vals: &mut Vec<&[u8]>, out: &mut Vec<OutBlock>| -> Result<(), String> {
+        for (k, b) in tabled_fill(keys, std::mem::take(vals), target, group)? {
+            if k.len() > max_key {
+                return Err(bad());
+            }
+            let h: [u8; 32] = Sha256::digest(&b).into();
+            out.push((k.to_string().into(), std::borrow::Cow::Owned(b), h));
+        }
+        keys.clear();
+        Ok(())
+    };
+    let mut adds = add.iter().peekable();
+    for (i, &(s, e)) in ix.spans.iter().enumerate() {
+        let b = area.get((s - from) as usize..(e - from) as usize).ok_or_else(bad)?;
+        ix.check_block(i, b)?;
+        let t = table(ix, i, b)?;
+        // Added keys in this block's range: below the next block's first key (block 0 also takes any before it).
+        let next = ix.key_get(i + 1);
+        let mut new_here: Vec<(&str, &[u8])> = Vec::new();
+        while let Some((k, v)) = adds.next_if(|(k, _)| next.is_none_or(|nx| k.as_str() < nx)) {
+            new_here.push((k.as_str(), v.as_slice()));
+        }
+        // Keys are UTF-8 (checked by `table`).
+        let old: Vec<(&str, &[u8])> = t
+            .into_iter()
+            .map(|(k, v)| (std::str::from_utf8(&b[k]).unwrap_or_default(), &b[v]))
+            .collect();
+        if new_here.is_empty() && !old.iter().any(|(k, _)| drop(k)) {
+            flush(&mut keys, &mut vals, &mut out)?;
+            out.push((ix.key(i).into(), std::borrow::Cow::Borrowed(b), hashes[i]));
+            continue;
+        }
+        // Merge the kept old pairs with the added ones (both ascending; an added key wins over an equal old one).
+        let mut kept = old.into_iter().filter(|(k, _)| !drop(k)).peekable();
+        let mut added = new_here.into_iter().peekable();
+        loop {
+            let take_added = match (kept.peek(), added.peek()) {
+                (None, None) => break,
+                (Some(_), None) => false,
+                (None, Some(_)) => true,
+                (Some((ko, _)), Some((ka, _))) => ka <= ko,
+            };
+            let (k, v) = if take_added {
+                let p = added.next().ok_or_else(bad)?;
+                kept.next_if(|(ko, _)| *ko == p.0);
+                p
+            } else {
+                kept.next().ok_or_else(bad)?
+            };
+            keys.push(k);
+            vals.push(v);
+        }
+    }
+    for (k, v) in adds {
+        keys.push(k.as_str());
+        vals.push(v.as_slice());
+    }
+    flush(&mut keys, &mut vals, &mut out)?;
+    assemble(out, 3)
 }
 
 /// Encodes `map` as KB2 (`version` 2) or KB1 (1, only to test that old segments still read).
@@ -203,9 +342,24 @@ fn encode_version<V: Serialize>(
 
 /// Header, index (with block hashes from KB2 on), first keys and blocks of a keyed-blocks segment.
 fn write_segment(blocks: Vec<(&str, Vec<u8>)>, version: u8) -> Result<Vec<u8>, String> {
+    let blocks = blocks
+        .into_iter()
+        .map(|(k, b)| {
+            let h: [u8; 32] = Sha256::digest(&b).into();
+            (std::borrow::Cow::Borrowed(k), std::borrow::Cow::Owned(b), h)
+        })
+        .collect();
+    assemble(blocks, version)
+}
+
+/// A block to write: first key, bytes, SHA-256 of the bytes.
+type OutBlock<'a> = (std::borrow::Cow<'a, str>, std::borrow::Cow<'a, [u8]>, [u8; 32]);
+
+/// [`write_segment`] with each block's SHA-256 given (KB1 writes none).
+fn assemble(blocks: Vec<OutBlock>, version: u8) -> Result<Vec<u8>, String> {
     let v2 = version >= 2;
     let n = u32::try_from(blocks.len()).map_err(|_| bad())?;
-    let key_bytes: usize = blocks.iter().map(|(k, _)| k.len()).sum();
+    let key_bytes: usize = blocks.iter().map(|(k, _, _)| k.len()).sum();
     let entry = if v2 { ENTRY } else { ENTRY_V1 };
     let mut out = Vec::with_capacity(HEADER + blocks.len() * entry + key_bytes);
     out.extend_from_slice(match version {
@@ -216,7 +370,7 @@ fn write_segment(blocks: Vec<(&str, Vec<u8>)>, version: u8) -> Result<Vec<u8>, S
     out.extend_from_slice(&n.to_le_bytes());
     out.extend_from_slice(&u32::try_from(key_bytes).map_err(|_| bad())?.to_le_bytes());
     let (mut start, mut koff) = (0u64, 0u32);
-    for (k, b) in &blocks {
+    for (k, b, h) in &blocks {
         let end = start + b.len() as u64;
         let klen = u32::try_from(k.len()).map_err(|_| bad())?;
         out.extend_from_slice(&start.to_le_bytes());
@@ -224,16 +378,16 @@ fn write_segment(blocks: Vec<(&str, Vec<u8>)>, version: u8) -> Result<Vec<u8>, S
         out.extend_from_slice(&koff.to_le_bytes());
         out.extend_from_slice(&klen.to_le_bytes());
         if v2 {
-            out.extend_from_slice(&Sha256::digest(b));
+            out.extend_from_slice(h);
         }
         start = end;
         koff = koff.checked_add(klen).ok_or_else(bad)?;
     }
-    for (k, _) in &blocks {
+    for (k, _, _) in &blocks {
         out.extend_from_slice(k.as_bytes());
     }
-    for (_, b) in blocks {
-        out.extend(b);
+    for (_, b, _) in &blocks {
+        out.extend_from_slice(b);
     }
     Ok(out)
 }
@@ -670,6 +824,52 @@ pub(crate) fn read_one_with<V: DeserializeOwned>(
     parse_one::<V>(ix, i, &block(seg, ix, i, last)?, key)
 }
 
+/// NXDB-58.3c: which of `keys` the segment holds, without parsing a value: each block that could hold one of
+/// them is read and checked once (keys that fall in one block share it), then KB3 answers from the block's key
+/// table (KB1 / KB2 skim the block as [`parse_one`] does). `keys` must be sorted ascending and distinct.
+///
+/// # Errors
+/// Unsorted or repeated `keys`; a block that does not verify or parse.
+///
+/// # Security
+/// Every block used passes the same hash and key-order checks as a keyed read (NIST SI-7, CWE-345, CWE-20).
+pub(crate) fn has_keys(
+    seg: &LazySegment,
+    ix: &Index,
+    keys: &[&str],
+    last: Option<&LastBlock>,
+) -> Result<Vec<bool>, String> {
+    if keys.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(bad());
+    }
+    let mut out = vec![false; keys.len()];
+    let mut j = 0;
+    while j < keys.len() {
+        let Some(i) = ix.block_of(keys[j]) else {
+            j += 1;
+            continue;
+        };
+        // The keys from j on that sort below the next block's first key all belong to block i (at least keys[j]).
+        let end = match ix.key_get(i + 1) {
+            Some(nx) => j + keys[j..].partition_point(|k| *k < nx),
+            None => keys.len(),
+        };
+        let b = block(seg, ix, i, last)?;
+        if ix.tabled {
+            let t = table(ix, i, &b)?;
+            for (o, k) in out[j..end].iter_mut().zip(&keys[j..end]) {
+                *o = t.binary_search_by(|(r, _)| b[r.clone()].cmp(k.as_bytes())).is_ok();
+            }
+        } else {
+            for (o, k) in out[j..end].iter_mut().zip(&keys[j..end]) {
+                *o = parse_one::<serde::de::IgnoredAny>(ix, i, &b, k)?.is_some();
+            }
+        }
+        j = end;
+    }
+    Ok(out)
+}
+
 /// Block `i`, from `last` when it holds that block, else read and checked (and then kept in `last`).
 ///
 /// # Security
@@ -1067,6 +1267,161 @@ mod tests {
         let got: Vec<(String, Vec<u32>)> = read_prefix(&seg, &ix, "app:001", 1000, Some(&last)).unwrap();
         assert_eq!(got.len(), 100);
         drop((seg, r));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NXDB-58.3c: raw values encode to the same bytes as typed ones; `merge_tabled` gives the map with the dropped
+    /// keys gone and the added ones in (an added key replacing an equal old one; keys before the first block, between
+    /// blocks and after the last), writes untouched blocks back byte for byte with their hashes, reads back as a
+    /// keyed segment, and refuses a damaged block and a KB2 segment.
+    #[test]
+    fn raw_encoding_and_block_reusing_merge() {
+        use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+        fn group(k: &str) -> &str {
+            k.get(..7).unwrap_or(k)
+        }
+        let m = map(400, 30);
+        let raw: BTreeMap<String, Vec<u8>> = m
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::to_vec(v).unwrap()))
+            .collect();
+        let b = encode_tabled_grouped(&m, 2048, &group).unwrap();
+        assert_eq!(encode_tabled_raw(&raw, 2048, &group).unwrap(), b, "same bytes");
+        let dir = std::env::temp_dir().join(format!("nxdb-kb-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.join(format!("{name}.nxdbp"));
+            let mut w = PartitionWriter::create_replacing(&p, 64 * 1024, 64 * 1024).unwrap();
+            let attrs: BTreeMap<String, String> = index_digest(bytes)
+                .map(|d| (KB_INDEX_ATTR.to_string(), d))
+                .into_iter()
+                .collect();
+            w.add_segment("t/kb", SegmentKind::Table, attrs, &mut &bytes[..], bytes.len() as u64)
+                .unwrap();
+            w.finish().unwrap();
+            p
+        };
+        let open = |p: &std::path::Path| {
+            let r = PartitionReader::open(p).unwrap();
+            let seg = r.lazy_segment("t/kb").unwrap();
+            let sha = r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR].clone();
+            let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+            (r, seg, ix)
+        };
+        let p = write("kb3", &b);
+        let (_r, seg, ix) = open(&p);
+        // Drop keys 100..=104 and 300; add one before every key, one between blocks' keys, one past the last, and
+        // replace key 200.
+        let drop_key = |k: &str| ("app:00100"..="app:00104").contains(&k) || k == "app:00300";
+        let mut add: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for k in ["aaa", "app:00150x", "app:00200", "zzz"] {
+            add.insert(k.to_string(), serde_json::to_vec(&vec![7u32; 3]).unwrap());
+        }
+        let merged = merge_tabled(&seg, &ix, &drop_key, &add, 2048, &group, 128).unwrap();
+        let mut want: BTreeMap<String, Vec<u32>> = m
+            .iter()
+            .filter(|(k, _)| !drop_key(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for k in add.keys() {
+            want.insert(k.clone(), vec![7; 3]);
+        }
+        assert_eq!(decode_all::<Vec<u32>>(&merged, 10_000, 128).unwrap(), want);
+        // Untouched blocks are written back as they were (same bytes, same hash).
+        let mix = Index::parse(&merged, merged.len() as u64, 10_000, 128).unwrap();
+        let old: std::collections::HashSet<[u8; 32]> = ix.hashes.clone().unwrap().into_iter().collect();
+        let reused = mix.hashes.clone().unwrap().iter().filter(|h| old.contains(*h)).count();
+        assert!(
+            reused >= ix.blocks() - 6 && reused < ix.blocks(),
+            "{reused} of {}",
+            ix.blocks()
+        );
+        let p2 = write("merged", &merged);
+        let (_r2, seg2, ix2) = open(&p2);
+        for (k, v) in &want {
+            assert_eq!(read_one::<Vec<u32>>(&seg2, &ix2, k).unwrap().as_ref(), Some(v), "{k}");
+        }
+        assert_eq!(read_one::<Vec<u32>>(&seg2, &ix2, "app:00102").unwrap(), None);
+        // An empty old segment: the merge is the added map.
+        let p0 = write("empty", &encode_tabled_raw(&BTreeMap::new(), 2048, &group).unwrap());
+        let (_r0, seg0, ix0) = open(&p0);
+        let m0 = merge_tabled(&seg0, &ix0, &|_| false, &raw, 2048, &group, 128).unwrap();
+        assert_eq!(m0, b, "merging into nothing encodes as a fresh segment");
+        // A key too long for the reader's index is refused once it would start a block (its value fills one).
+        let long = BTreeMap::from([("y".repeat(200), serde_json::to_vec(&vec![7u32; 1000]).unwrap())]);
+        assert!(merge_tabled(&seg, &ix, &|_| false, &long, 2048, &group, 128).is_err());
+        // A KB2 segment has no key tables.
+        let p1 = write("kb2", &encode(&m).unwrap());
+        let (_r1, seg1, ix1) = open(&p1);
+        assert!(merge_tabled(&seg1, &ix1, &|_| false, &add, 2048, &group, 128).is_err());
+        // A damaged block (one byte flipped in the middle of the blocks area) is refused, wherever the merge
+        // would have copied it.
+        let mut bad_bytes = b.clone();
+        let at = bad_bytes.len() - 3000;
+        bad_bytes[at] ^= 1;
+        let p3 = write("bad", &bad_bytes);
+        let r3 = PartitionReader::open(&p3).unwrap();
+        let seg3 = r3.lazy_segment("t/kb").unwrap();
+        // The index is unchanged, so the manifest digest of the good index still matches it.
+        let ix3 = read_index(&seg3, 10_000, 128, Some(&index_digest(&b).unwrap())).unwrap();
+        assert!(merge_tabled(&seg3, &ix3, &|_| false, &BTreeMap::new(), 2048, &group, 128).is_err());
+        drop((seg, seg0, seg1, seg2, seg3, r3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NXDB-58.3c: `has_keys` answers as `read_one(..).is_some()` for KB2 and KB3, sharing a block between keys.
+    #[test]
+    fn has_keys_answers_as_keyed_reads() {
+        use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+        let m = map(400, 30);
+        let dir = std::env::temp_dir().join(format!("nxdb-kb-has-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, b) in [("kb2", encode(&m).unwrap()), ("kb3", encode_tabled(&m, 2048).unwrap())] {
+            let p = dir.join(format!("{n}.nxdbp"));
+            let mut w = PartitionWriter::create_replacing(&p, 64 * 1024, 64 * 1024).unwrap();
+            let attrs = BTreeMap::from([(KB_INDEX_ATTR.to_string(), index_digest(&b).unwrap())]);
+            w.add_segment("t/kb", SegmentKind::Table, attrs, &mut &b[..], b.len() as u64)
+                .unwrap();
+            w.finish().unwrap();
+            let r = PartitionReader::open(&p).unwrap();
+            let seg = r.lazy_segment("t/kb").unwrap();
+            let sha = r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR].clone();
+            let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+            assert!(ix.blocks() > 3, "{n}: keys span blocks");
+            let keys = [
+                "a",
+                "app:00000",
+                "app:00000x",
+                "app:00001",
+                "app:00150",
+                "app:00150a",
+                "app:00151",
+                "app:00399",
+                "app:00400",
+                "zzz",
+            ];
+            let last = LastBlock::default();
+            let got = has_keys(&seg, &ix, &keys, Some(&last)).unwrap();
+            let want: Vec<bool> = keys.iter().map(|k| m.contains_key(*k)).collect();
+            assert_eq!(got, want, "{n}");
+            assert_eq!(
+                has_keys(&seg, &ix, &keys, None).unwrap(),
+                want,
+                "{n} without a kept block"
+            );
+            assert!(has_keys(&seg, &ix, &[], None).unwrap().is_empty());
+            assert!(
+                has_keys(&seg, &ix, &["app:00002", "app:00001"], None).is_err(),
+                "unsorted"
+            );
+            assert!(
+                has_keys(&seg, &ix, &["app:00001", "app:00001"], None).is_err(),
+                "repeated"
+            );
+            drop((seg, r));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

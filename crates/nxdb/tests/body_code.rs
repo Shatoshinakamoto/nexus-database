@@ -628,8 +628,9 @@ fn stored_index_reopens_logs_and_ignores_damage() {
         "the stale handle is refreshed away on read"
     );
     drop(g);
-    // NXDB-58.3b: a damaged block is met by the answer that reads it (`index_damaged`, nothing from it is used);
-    // a write then drops the store (empty index, as a store that did not open) and index() rebuilds it.
+    // NXDB-58.3b: a damaged block is met by the answer that reads it (`index_damaged`, nothing from it is used).
+    // NXDB-58.3c: an edit meets it too, before anything is written (the file is untouched, nothing journaled);
+    // index() rebuilds the store.
     let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
     g.index().unwrap();
     drop(g);
@@ -645,10 +646,16 @@ fn stored_index_reopens_logs_and_ignores_damage() {
     assert_eq!(g.stats().files, 2, "counts come from the verified manifest");
     assert_eq!(g.outline("src/a.rs").unwrap_err(), "index_damaged");
     assert_eq!(g.read("src/a.rs:Thing::helper").unwrap_err(), "index_damaged");
+    let go_before = std::fs::read(root.0.join("m.go")).unwrap();
+    let edits = b.code_edits().unwrap().len();
     let r = g.replace(&mut b, "m.go:main", &"0".repeat(64), "func main() {}");
-    assert_eq!(r.unwrap_err(), "index_damaged", "a write needs the whole index");
-    assert!(!g.lazy());
-    assert_eq!(g.stats().files, 0, "a damaged index is not used");
+    assert_eq!(r.unwrap_err(), "index_damaged", "the edit reads the damaged block");
+    assert_eq!(std::fs::read(root.0.join("m.go")).unwrap(), go_before, "file untouched");
+    assert_eq!(b.code_edits().unwrap().len(), edits, "nothing journaled");
+    assert!(
+        g.lazy(),
+        "the store is still read lazily, and answers index_damaged where damaged"
+    );
     assert_eq!(g.index().unwrap().files, 2);
     assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap().stats().files, 2);
     // Damage in a block index (its hash is in the manifest): met when that index is first read.
@@ -685,8 +692,43 @@ fn stored_index_reopens_logs_and_ignores_damage() {
     assert!(g.find("helper", 10).unwrap().is_empty());
 }
 
+/// Asserts every answer of `a` and `b` is the same over `files` (outline, find, refs, callers, stats, read).
+fn assert_same(a: &mut CodeGraph, b: &mut CodeGraph, files: &[String]) {
+    assert_eq!(a.stats(), b.stats());
+    let mut names = std::collections::BTreeSet::new();
+    let mut handles = Vec::new();
+    for f in files {
+        let (x, y) = (a.outline(f).unwrap(), b.outline(f).unwrap());
+        assert_eq!(x, y, "outline {f}");
+        for s in x {
+            names.insert(s.name.clone());
+            handles.push(s.handle.clone());
+        }
+    }
+    names.extend(["Thing", "fmt", "self", "nothing_here"].map(String::from));
+    for n in &names {
+        assert_eq!(a.find(n, 500).unwrap(), b.find(n, 500).unwrap(), "find {n}");
+        assert_eq!(a.find(n, 1).unwrap(), b.find(n, 1).unwrap(), "find {n} limit 1");
+        assert_eq!(a.refs(n, 2000).unwrap(), b.refs(n, 2000).unwrap(), "refs {n}");
+        assert_eq!(a.refs(n, 3).unwrap(), b.refs(n, 3).unwrap(), "refs {n} limit 3");
+        assert_eq!(a.callers(n, 2000).unwrap(), b.callers(n, 2000).unwrap(), "callers {n}");
+    }
+    for h in &handles {
+        assert_eq!(a.read(h).unwrap(), b.read(h).unwrap(), "read {h}");
+    }
+    // A file's record key (`path:`) and unknown handles are no symbols, on both sides.
+    for h in ["m.go:", "src/a.rs:", "src/a.rs:Nope", "nope.rs:x"] {
+        assert_eq!(a.read(h).unwrap_err(), "unknown_symbol", "{h}");
+        assert_eq!(b.read(h).unwrap_err(), "unknown_symbol", "{h}");
+    }
+    assert_eq!(a.find("", 5).unwrap_err(), "bad_name");
+    assert_eq!(a.refs("", 5).unwrap_err(), "bad_name");
+    assert_eq!(a.refs(&"x".repeat(257), 5).unwrap_err(), "bad_name");
+}
+
 /// NXDB-58.3b: a stored index opened lazily answers exactly as the index in memory, before and after edits that
-/// reach the log (the log is an overlay on the stored blocks), and keeps answering lazily until a write.
+/// reach the log (the log is an overlay on the stored blocks), and keeps answering lazily through edits
+/// (NXDB-58.3c).
 #[test]
 fn lazy_store_answers_as_the_index_in_memory() {
     let root = tmp("lazy");
@@ -732,41 +774,8 @@ fn lazy_store_answers_as_the_index_in_memory() {
         v.extend(["src/a.rs", "py/g.py", "web/c.ts", "m.go"].map(String::from));
         v
     };
-    // Compares every answer of `a` and `b` over the tree (outline, find, refs, callers, stats, read).
-    let same = |a: &mut CodeGraph, b: &mut CodeGraph| {
-        assert_eq!(a.stats(), b.stats());
-        let mut names = std::collections::BTreeSet::new();
-        let mut handles = Vec::new();
-        for f in &files {
-            let (x, y) = (a.outline(f).unwrap(), b.outline(f).unwrap());
-            assert_eq!(x, y, "outline {f}");
-            for s in x {
-                names.insert(s.name.clone());
-                handles.push(s.handle.clone());
-            }
-        }
-        names.extend(["Thing", "fmt", "self", "nothing_here"].map(String::from));
-        for n in &names {
-            assert_eq!(a.find(n, 500).unwrap(), b.find(n, 500).unwrap(), "find {n}");
-            assert_eq!(a.find(n, 1).unwrap(), b.find(n, 1).unwrap(), "find {n} limit 1");
-            assert_eq!(a.refs(n, 2000).unwrap(), b.refs(n, 2000).unwrap(), "refs {n}");
-            assert_eq!(a.refs(n, 3).unwrap(), b.refs(n, 3).unwrap(), "refs {n} limit 3");
-            assert_eq!(a.callers(n, 2000).unwrap(), b.callers(n, 2000).unwrap(), "callers {n}");
-        }
-        for h in &handles {
-            assert_eq!(a.read(h).unwrap(), b.read(h).unwrap(), "read {h}");
-        }
-        // A file's record key (`path:`) and unknown handles are no symbols, on both sides.
-        for h in ["m.go:", "src/a.rs:", "src/a.rs:Nope", "nope.rs:x"] {
-            assert_eq!(a.read(h).unwrap_err(), "unknown_symbol", "{h}");
-            assert_eq!(b.read(h).unwrap_err(), "unknown_symbol", "{h}");
-        }
-        assert_eq!(a.find("", 5).unwrap_err(), "bad_name");
-        assert_eq!(a.refs("", 5).unwrap_err(), "bad_name");
-        assert_eq!(a.refs(&"x".repeat(257), 5).unwrap_err(), "bad_name");
-    };
     let mut lazy = lazy;
-    same(&mut lazy, &mut mem);
+    assert_same(&mut lazy, &mut mem, &files);
     assert!(lazy.lazy(), "reads never decode the whole index");
 
     // Edits through a stored graph reach the log; a lazy reopen applies them as an overlay.
@@ -804,7 +813,7 @@ fn lazy_store_answers_as_the_index_in_memory() {
         let r = g.read("many/m075.rs:user75").unwrap();
         g.replace(&mut b, "many/m075.rs:user75", &r.symbol.sha256, "fn user75() {}")
             .unwrap();
-        assert!(!g.lazy(), "a write decodes the index");
+        assert!(g.lazy(), "edits keep the index lazy (NXDB-58.3c)");
     }
     assert!(std::fs::metadata(st.0.join("code.nxdbp.log")).unwrap().len() > 0);
     let mut over = CodeGraph::open(&root.0, Some(&idx)).unwrap();
@@ -812,7 +821,7 @@ fn lazy_store_answers_as_the_index_in_memory() {
     let mut whole = CodeGraph::open(&root.0, Some(&idx)).unwrap();
     whole.bench().unwrap();
     assert!(!whole.lazy(), "bench decodes the index");
-    same(&mut over, &mut whole);
+    assert_same(&mut over, &mut whole, &files);
     assert_eq!(over.find("renamed", 10).unwrap().len(), 1);
     assert_eq!(over.find("common", 500).unwrap().len(), 149);
     assert_eq!(over.refs("common", 2000).unwrap().len(), 1490);
@@ -823,4 +832,323 @@ fn lazy_store_answers_as_the_index_in_memory() {
         .all(|(p, _)| p != "many/m075.rs"));
     assert!(over.find("f3", 10).unwrap().iter().all(|s| s.path != "gen/x03.rs"));
     assert!(over.lazy());
+}
+
+/// NXDB-58.3c: edits on a lazily opened index (replace, undo, files changed on disk and read again) give the same
+/// index, log lines and answers as the same edits on the index in memory, and keep the index lazy. The names a
+/// file's new references point to come from the stored name keys, plus the overlay's own definitions, minus the
+/// ones the overlay took away: a name whose only definition an edit removed is no reference any more, and a name
+/// whose remaining definitions sit past the first page of its list still is.
+#[test]
+fn lazy_edits_match_edits_on_the_whole_index() {
+    edit_sequence("le", false);
+}
+
+/// NXDB-58.3c: the same edits with the log folded away after every line (into the delta partition while it stays
+/// under a quarter of the base, else into a new base) give the same answers as the index in memory at every step,
+/// and a lazy reopen of base + delta + log answers the same.
+#[test]
+fn delta_folds_answer_as_the_whole_index() {
+    edit_sequence("df", true);
+}
+
+/// The edit sequence of the two tests above. `fold`: fold the lazy side's log after every line (the logs then
+/// differ, so the answers are compared at every step instead).
+fn edit_sequence(tag: &str, fold: bool) {
+    let fill = |root: &Path| {
+        // Files no edit touches, so the base stays larger than the delta (a fold then writes the delta).
+        for i in 0..400 {
+            let body: String = (0..12)
+                .map(|k| format!("fn fill{i}_{k}() -> i32 {{ {k} }}\n"))
+                .collect();
+            write(root, &format!("fill/f{i:03}.rs"), &body);
+        }
+        write(root, "src/a.rs", RUST);
+        write(root, "m.go", GO);
+        write(root, "solo/a.rs", "fn lonely() -> i32 { 1 }\n");
+        write(root, "solo/b.rs", "fn user() -> i32 { 0 }\n");
+        // `twice` is defined in 66 files: its definitions fill two pages (64 per page).
+        for i in 0..66 {
+            write(
+                root,
+                &format!("p/f{i:02}.rs"),
+                &format!("fn twice() -> i32 {{ {i} }}\nfn own{i}() {{ twice(); }}\n"),
+            );
+        }
+    };
+    let (ra, rb) = (tmp(&format!("{tag}-a")), tmp(&format!("{tag}-b")));
+    let (sa, sb) = (tmp(&format!("{tag}-a-idx")), tmp(&format!("{tag}-b-idx")));
+    fill(&ra.0);
+    fill(&rb.0);
+    let (ia, ib) = (sa.0.join("code.nxdbp"), sb.0.join("code.nxdbp"));
+    CodeGraph::open(&ra.0, Some(&ia)).unwrap().index().unwrap();
+    CodeGraph::open(&rb.0, Some(&ib)).unwrap().index().unwrap();
+    let mut l = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    let mut m = CodeGraph::open(&rb.0, Some(&ib)).unwrap();
+    m.bench().unwrap();
+    if fold {
+        l.set_log_fold_bytes(1);
+    }
+    assert!(l.lazy() && !m.lazy());
+    let (_ta, mut bl) = body(&format!("{tag}-a"));
+    let (_tb, mut bm) = body(&format!("{tag}-b"));
+    let mut files: Vec<String> = (0..66).map(|i| format!("p/f{i:02}.rs")).collect();
+    files.extend(
+        [
+            "src/a.rs",
+            "m.go",
+            "solo/a.rs",
+            "solo/b.rs",
+            "fill/f000.rs",
+            "fill/f001.rs",
+            "fill/f077.rs",
+            "fill/f149.rs",
+            "fill/f399.rs",
+        ]
+        .map(String::from),
+    );
+    let delta = sa.0.join("code.nxdbp.delta");
+    let mut deltas = 0;
+    let logs = (sa.0.join("code.nxdbp.log"), sb.0.join("code.nxdbp.log"));
+    // One replace on both sides; the two logs must stay byte for byte the same.
+    let edit = |g: &mut CodeGraph, b: &mut Body, h: &str, text: &str| -> u64 {
+        let r = g.read(h).unwrap();
+        g.replace(b, h, &r.symbol.sha256, text).unwrap().edit
+    };
+    let mut check = |l: &mut CodeGraph, m: &mut CodeGraph, step: &str| {
+        assert_eq!(l.stats(), m.stats(), "{step}");
+        if fold {
+            // The log is folded after every line: the delta holds the edits.
+            assert!(!logs.0.exists(), "{step}: log folded");
+            deltas += usize::from(delta.exists());
+            assert_same(l, m, &files);
+        } else {
+            assert_eq!(
+                std::fs::read(&logs.0).unwrap(),
+                std::fs::read(&logs.1).unwrap(),
+                "{step}: same log lines"
+            );
+        }
+        assert!(l.lazy(), "{step}: edits keep the index lazy");
+    };
+
+    // The only definition of `lonely` leaves; a later edit that names it keeps no reference to it.
+    let gone_l = edit(&mut l, &mut bl, "solo/a.rs:lonely", "fn gone() -> i32 { 1 }");
+    let gone_m = edit(&mut m, &mut bm, "solo/a.rs:lonely", "fn gone() -> i32 { 1 }");
+    check(&mut l, &mut m, "lonely removed");
+    // An edit of another file: its fold must carry the old delta's hidden names (`lonely`) into the new delta.
+    edit(&mut l, &mut bl, "fill/f000.rs:fill0_0", "fn fill0_0() -> i32 { 7 }");
+    edit(&mut m, &mut bm, "fill/f000.rs:fill0_0", "fn fill0_0() -> i32 { 7 }");
+    check(&mut l, &mut m, "another file edited");
+    let text = "fn user() -> i32 { lonely() + gone() + twice() }";
+    edit(&mut l, &mut bl, "solo/b.rs:user", text);
+    edit(&mut m, &mut bm, "solo/b.rs:user", text);
+    check(&mut l, &mut m, "user names lonely, gone, twice");
+    assert!(l.refs("lonely", 10).unwrap().is_empty());
+    assert_eq!(l.refs("gone", 10).unwrap(), vec![("solo/b.rs".to_string(), 1)]);
+    assert!(l.refs("twice", 100).unwrap().contains(&("solo/b.rs".to_string(), 1)));
+
+    // The files on the first page of `twice`'s definitions stop defining it (changed on disk, read again): the
+    // definitions left are on the second page.
+    for (g, root) in [(&mut l, &ra.0), (&mut m, &rb.0)] {
+        for i in 0..64 {
+            write(
+                root,
+                &format!("p/f{i:02}.rs"),
+                &format!("fn once() -> i32 {{ {i} }}\nfn own{i}() {{ twice(); }}\n"),
+            );
+            g.read(&format!("p/f{i:02}.rs:own{i}")).unwrap();
+        }
+    }
+    check(&mut l, &mut m, "first page of twice re-read");
+    assert_eq!(l.find("twice", 500).unwrap().len(), 2);
+    let text = "fn user() -> i32 { twice() + once() }";
+    edit(&mut l, &mut bl, "solo/b.rs:user", text);
+    edit(&mut m, &mut bm, "solo/b.rs:user", text);
+    check(&mut l, &mut m, "user names twice (second page) and once (overlay)");
+    assert!(l.refs("twice", 100).unwrap().contains(&("solo/b.rs".to_string(), 1)));
+    assert!(l.refs("once", 100).unwrap().contains(&("solo/b.rs".to_string(), 1)));
+
+    // Undo brings `lonely` back (defined by the overlay); then no `twice` is left anywhere.
+    l.undo(&mut bl, gone_l).unwrap();
+    m.undo(&mut bm, gone_m).unwrap();
+    check(&mut l, &mut m, "undo");
+    for (g, root) in [(&mut l, &ra.0), (&mut m, &rb.0)] {
+        for i in 64..66 {
+            write(root, &format!("p/f{i:02}.rs"), &format!("fn own{i}() {{ twice(); }}\n"));
+            g.read(&format!("p/f{i:02}.rs:own{i}")).unwrap();
+        }
+    }
+    let text = "fn user() -> i32 { lonely() + twice() }";
+    edit(&mut l, &mut bl, "solo/b.rs:user", text);
+    edit(&mut m, &mut bm, "solo/b.rs:user", text);
+    check(&mut l, &mut m, "lonely back, twice gone");
+    assert_eq!(l.refs("lonely", 10).unwrap(), vec![("solo/b.rs".to_string(), 1)]);
+    assert!(l.refs("twice", 100).unwrap().iter().all(|(p, _)| p != "solo/b.rs"));
+    assert_same(&mut l, &mut m, &files);
+    assert!(l.lazy());
+    // Many files in the delta, so its segments span several blocks and a fold writes most of them back as they are:
+    // a delta file that then loses names must leave none of its old keys in a block written back.
+    for (g, root) in [(&mut l, &ra.0), (&mut m, &rb.0)] {
+        for i in 1..150 {
+            let text = format!("fn fill{i}_0() -> i32 {{ 0 }}\nfn extra{i}() -> i32 {{ fill{i}_0() }}\n");
+            write(root, &format!("fill/f{i:03}.rs"), &text);
+            g.read(&format!("fill/f{i:03}.rs:fill{i}_0")).unwrap();
+        }
+    }
+    check(&mut l, &mut m, "149 fill files re-read");
+    edit(&mut l, &mut bl, "fill/f077.rs:extra77", "fn other77() -> i32 { 1 }");
+    edit(&mut m, &mut bm, "fill/f077.rs:extra77", "fn other77() -> i32 { 1 }");
+    check(&mut l, &mut m, "a delta file loses a name");
+    assert!(l.find("extra77", 10).unwrap().is_empty());
+    assert!(l.refs("fill77_0", 10).unwrap().is_empty());
+    assert_eq!(l.find("other77", 10).unwrap().len(), 1);
+    if fold {
+        assert!(deltas >= 8, "most folds wrote the delta ({deltas})");
+    }
+
+    // A lazy reopen reads base + delta and replays the log: the same answers.
+    let mut again = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    assert!(again.lazy());
+    assert_same(&mut again, &mut m, &files);
+
+    // A name longer than the stored name keys (256 bytes) is answered from the whole index.
+    let long = "n".repeat(300);
+    let text = format!("fn user() -> i32 {{ {long}() }}");
+    edit(&mut l, &mut bl, "solo/b.rs:user", &text);
+    edit(&mut m, &mut bm, "solo/b.rs:user", &text);
+    if fold {
+        // Decoded for the long name, then the fold after the line wrote a new base and read it lazily again.
+        assert!(l.lazy() && !delta.exists() && !logs.0.exists());
+    } else {
+        assert!(!l.lazy(), "decoded for the long name");
+        assert_eq!(std::fs::read(&logs.0).unwrap(), std::fs::read(&logs.1).unwrap());
+    }
+    assert_same(&mut l, &mut m, &files);
+}
+
+/// NXDB-58.3c: the delta partition's crash order, staleness and damage. A log left next to a delta that already
+/// holds its lines (a crash between writing the delta and removing the log) replays to the same index; a delta
+/// written over another base (a crash between writing a new base and removing the delta) is ignored; a damaged
+/// delta is never used (the store answers `index_damaged` or not at all until `index` rebuilds it and removes the
+/// delta); a link planted at the delta path is refused.
+#[test]
+fn delta_crash_order_staleness_and_damage() {
+    let root = tmp("dc");
+    let st = tmp("dc-idx");
+    let (_bt, mut b) = body("dc");
+    for i in 0..200 {
+        let text: String = (0..12)
+            .map(|k| format!("fn fill{i}_{k}() -> i32 {{ {k} }}\n"))
+            .collect();
+        write(&root.0, &format!("fill/f{i:03}.rs"), &text);
+    }
+    write(&root.0, "solo/a.rs", "fn lonely() -> i32 { 1 }\n");
+    write(&root.0, "solo/b.rs", "fn user() -> i32 { 0 }\n");
+    let idx = st.0.join("code.nxdbp");
+    let (lp, dp) = (st.0.join("code.nxdbp.log"), st.0.join("code.nxdbp.delta"));
+    CodeGraph::open(&root.0, Some(&idx)).unwrap().index().unwrap();
+    let edit = |g: &mut CodeGraph, b: &mut Body, h: &str, text: &str| {
+        let r = g.read(h).unwrap();
+        g.replace(b, h, &r.symbol.sha256, text).unwrap();
+    };
+    type Answers = (nxdb::body_code::IndexStats, Vec<String>, Vec<(String, usize)>, usize);
+    let answers = |g: &mut CodeGraph| -> Answers {
+        let found = g.find("gone", 10).unwrap().into_iter().map(|s| s.handle).collect();
+        (
+            g.stats(),
+            found,
+            g.refs("gone", 10).unwrap(),
+            g.outline("solo/b.rs").unwrap().len(),
+        )
+    };
+
+    // One edit stays in the log; the next one folds both lines into the delta.
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    edit(&mut g, &mut b, "solo/a.rs:lonely", "fn gone() -> i32 { 1 }");
+    let old_log = std::fs::read(&lp).unwrap();
+    g.set_log_fold_bytes(1);
+    edit(&mut g, &mut b, "solo/b.rs:user", "fn user() -> i32 { gone() }");
+    assert!(dp.exists() && !lp.exists(), "folded into the delta");
+    let want = answers(&mut g);
+    assert_eq!(want.2, vec![("solo/b.rs".to_string(), 1)]);
+    drop(g);
+
+    // A crash after the delta was written, before the log was removed: its lines replay to the same index.
+    std::fs::write(&lp, &old_log).unwrap();
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(g.lazy());
+    assert_eq!(answers(&mut g), want);
+    drop(g);
+    std::fs::remove_file(&lp).unwrap();
+
+    // A delta of an earlier base: ignored (the new base holds the files as they are now).
+    let old_delta = std::fs::read(&dp).unwrap();
+    write(&root.0, "solo/b.rs", "fn user() -> i32 { 0 }\n");
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    g.index().unwrap();
+    assert!(g.lazy() && !dp.exists(), "a new base removes the delta");
+    let fresh = answers(&mut g);
+    assert!(fresh.2.is_empty(), "solo/b.rs no longer names gone");
+    drop(g);
+    std::fs::write(&dp, &old_delta).unwrap();
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert_eq!(answers(&mut g), fresh, "the stale delta is not used");
+    // The next fold replaces it with a delta of this base.
+    g.set_log_fold_bytes(1);
+    edit(&mut g, &mut b, "solo/b.rs:user", "fn user() -> i32 { gone() }");
+    let want = answers(&mut g);
+    assert_eq!(want.2, vec![("solo/b.rs".to_string(), 1)]);
+    drop(g);
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert_eq!(answers(&mut g), want, "the new delta is used");
+    drop(g);
+
+    // A damaged delta is never used: a byte flipped in its data answers index_damaged where it is read (the
+    // answers that do not read it stay right; a whole decode reads it all); a cut file does not open, so the store
+    // is not used at all.
+    let good = std::fs::read(&dp).unwrap();
+    let first = good
+        .windows(4)
+        .position(|w| w == b"gone")
+        .expect("the delta holds the name");
+    let last = good.windows(4).rposition(|w| w == b"gone").unwrap();
+    for at in [first, last] {
+        let mut bad = good.clone();
+        bad[at] ^= 0x20;
+        std::fs::write(&dp, &bad).unwrap();
+        match CodeGraph::open(&root.0, Some(&idx)) {
+            Ok(mut g) if g.lazy() => {
+                let got = [
+                    g.find("gone", 10).map(|v| v.len() == 1),
+                    g.refs("gone", 10).map(|v| v.len() == 1),
+                    g.outline("solo/a.rs").map(|v| v.len() == 1),
+                    g.bench().map(|r| r.files == 202),
+                ];
+                let damaged = Err("index_damaged".to_string());
+                assert!(
+                    got.iter().all(|r| r == &Ok(true) || r == &damaged),
+                    "byte {at}: {got:?}"
+                );
+                assert!(got.contains(&damaged), "byte {at}: the damage is met: {got:?}");
+            }
+            Ok(g) => assert_eq!(g.stats().files, 0, "store not used"),
+            Err(e) => panic!("open: {e}"),
+        }
+    }
+    std::fs::write(&dp, &good[..good.len() / 2]).unwrap();
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(!g.lazy());
+    assert_eq!(g.stats().files, 0, "a delta that does not open leaves the store unused");
+    assert_eq!(g.index().unwrap().files, 202);
+    assert!(!dp.exists(), "index removes the damaged delta");
+    drop(g);
+
+    // SECURITY: a link at the delta path is refused, as at the index and log paths (CWE-59).
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.0.join("solo/a.rs"), &dp).unwrap();
+        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "bad_store");
+        std::fs::remove_file(&dp).unwrap();
+    }
 }

@@ -15,9 +15,23 @@
 //            outline reads one block), `defs/kb` and `uses/kb` (name -> paged definitions / uses), `refs/kb` (path
 //            -> the file's references, read only to rebuild the whole index). An open checks the manifest only;
 //            each block index is read and checked on first use; an answer reads and checks one or two 8 KiB blocks
-//            (the last one per segment is kept for the next read); the log is an overlay of per-file entries. The
-//            whole index is decoded into memory only for a write (re-index, replace, undo) or `bench`. The NXDB-58.3
-//            layout (`nxdb-codegraph-v1`, one JSON segment, decoded at open) is still read.
+//            (the last one per segment is kept for the next read); the log is an overlay of per-file entries.
+//            NXDB-58.3c: a one-file write (replace, undo, a changed file re-read) stays lazy too: the file's new
+//            references come from the name keys of `defs/kb` (key tables only, values unparsed) and the stored
+//            counts, and its entry joins the overlay and the log. The whole index is decoded into memory only for
+//            `bench`, a new base, or a file using a name past 256 bytes. The NXDB-58.3 layout (`nxdb-codegraph-v1`,
+//            one JSON segment, decoded at open) is still read.
+//            NXDB-58.3c delta: every open parses the whole log (12 MB took 65 ms), so once the log passes 512 KiB
+//            it is folded into a second partition next to the base, `<index>.delta` (format
+//            `nxdb-codegraph-delta-v1`): the changed files' outline/refs keys as in the base, their definitions and
+//            uses keyed `name\0path` (one key per name and file, so a fold replaces a file's keys without reading a
+//            list), `paths/json` (every path it holds; it hides the base's versions) and `hidden/kb` (the names
+//            those base versions define, so a name check knows when the base's definitions may be hidden). A fold
+//            writes back every delta block that keeps all its keys and gains none, as it is with its hash
+//            (body_kb::merge_tabled), and regroups the rest from their stored bytes. A base carries a random
+//            `code_gen`; a delta names the base it was written over (`base_gen`) and is ignored over any other.
+//            Once the delta (plus the log) would pass a quarter of the base, a fold writes a new base instead
+//            (whole decode; 0.7 s on a 1,167-file tree: NXDB-58.3d) and removes the delta and the log.
 //          - Every edit and undo is a record in the body's hash-chained journal (body.rs, faculty `code`), so the
 //            edit history is tamper-evident, readable at any past moment and checked by `nxdb body verify`. The
 //            bytes an undo restores are kept as one file per edit under `code-before/` in the body folder, and an
@@ -35,14 +49,23 @@
 //     synced, renamed over the original; the original permissions are kept.
 //   - Integrity (NIST SI-7, CWE-345): no index byte is used before its SHA-256 matched: a block index against the
 //     segment attribute in the verified manifest, a block against its index entry, a decoded segment through its
-//     partition chunks. A block that fails answers `index_damaged` (fail closed; `index` rebuilds). Each log line
+//     partition chunks. A block that fails answers `index_damaged` (fail closed; `index` rebuilds); an edit builds
+//     the file's new index entry before it writes anything, so a damaged block stops it with the file untouched
+//     (NXDB-58.3c). A fold checks every old delta block against its hash before copying or regrouping it, and a
+//     block written back keeps its verified hash (damage cannot be re-hashed into a "good" block). Each log line
 //     carries its SHA-256 (a bad or torn line ends the log; the files it names are re-indexed on their next
 //     read). Undo bytes are checked against the journaled hash before they are written back.
+//   - Delta binding and crash order (NXDB-58.3c, CWE-345, CWE-59): a delta is used only over the base whose
+//     random generation (`code_gen`, 128 bits from the CSPRNG) it names, for the same root; a stale delta (a crash
+//     after a new base, before the delta was removed) is ignored, a delta that fails to verify makes the store
+//     unusable until `index` rebuilds it, and a link planted at the delta path is refused. The delta is written
+//     atomically before the log is removed, so a crash in between replays log lines the delta already holds (the
+//     same entries again: the same index).
 //   - Privacy (CWE-200, CWE-359): the journal names the root by a salted hash, never its absolute path (which
 //     can hold a user name).
 //   - Bounds (CWE-400, CWE-770): file <= 2 MiB, files <= 50,000, depth <= 32, replacement <= 1 MiB, undo bytes
 //     <= 64 MiB per body (oldest dropped; their undo then answers `undo_expired`), refs <= 200,000, index log
-//     <= 64 MiB, index segment <= 1 GiB, keyed blocks <= 2^20 per segment with keys <= 4,096 bytes (an index with
+//     <= 512 KiB before a fold (v1 stores: 64 MiB), delta path list <= 64 MiB, index segment <= 1 GiB, keyed blocks <= 2^20 per segment with keys <= 4,096 bytes (an index with
 //     a longer key is written as v1), keys collected by one outline read <= 2^20, names asked 1..=256 bytes.
 // Dependencies: serde / serde_json (pinned), sha2 via body_atlas::sha256_hex, ring (CSPRNG temp names, already a
 //          dependency of the body), crate::partition (lazy segments), crate::body_kb (keyed blocks),
@@ -94,8 +117,21 @@ const SKIP_DIRS: &[&str] = &[
     "venv",
     "vendor",
 ];
-/// Largest index log before it is folded into the partition.
+/// Largest index log of an NXDB-58.3 (v1) store before it is folded into the partition.
 const MAX_LOG_BYTES: u64 = 64 << 20;
+/// NXDB-58.3c: log bytes past which a v2 store folds the log away (every open parses the whole log: 12 MB took
+/// 65 ms, so the log is kept to about half a megabyte; the delta partition takes what it held).
+pub const LOG_FOLD_BYTES: u64 = 512 << 10;
+/// NXDB-58.3c: a fold writes a new base instead of the delta once the delta (plus the log) would pass
+/// 1/DELTA_SHARE of the base.
+const DELTA_SHARE: u64 = 4;
+/// NXDB-58.3c: format of the delta partition (the index path plus `.delta`).
+pub const DELTA_FORMAT: &str = "nxdb-codegraph-delta-v1";
+/// NXDB-58.3c: the delta's path list (read whole at open, with the cap it is read with) and its keyed set of the
+/// names hidden from the base (name -> `0`; only asked names are read).
+const SEG_PATHS: &str = "paths/json";
+const SEG_HIDDEN: &str = "hidden/kb";
+const DELTA_LIST_MAX: u64 = 64 << 20;
 /// Largest index segment read back.
 const MAX_INDEX_SEGMENT: u64 = 1 << 30;
 /// Index partition chunk size.
@@ -651,6 +687,22 @@ impl KbSeg {
         body_kb::read_prefix(&self.seg, self.ix()?, prefix, max, Some(&self.last)).map_err(damaged)
     }
 
+    /// Which of `keys` (sorted, distinct) the segment holds, without parsing a value (NXDB-58.3c).
+    fn has(&self, keys: &[&str]) -> Result<Vec<bool>, String> {
+        body_kb::has_keys(&self.seg, self.ix()?, keys, Some(&self.last)).map_err(damaged)
+    }
+
+    /// NXDB-58.3c: this segment's pairs without the keys `drop` takes, plus `add` (encoded values), as a delta
+    /// fold writes them: blocks that lose and gain no key are written back as they are ([`body_kb::merge_tabled`]).
+    fn merge(
+        &self,
+        drop: &dyn Fn(&str) -> bool,
+        add: &BTreeMap<String, Vec<u8>>,
+        group: &dyn Fn(&str) -> &str,
+    ) -> Result<Vec<u8>, String> {
+        body_kb::merge_tabled(&self.seg, self.ix()?, drop, add, BLOCK_TARGET, group, KB_MAX_KEY).map_err(damaged)
+    }
+
     /// The whole map, every byte through its checked chunks (for decoding the whole index).
     fn all<V: serde::de::DeserializeOwned>(&self) -> Result<BTreeMap<String, V>, String> {
         let b = self.seg.read(0, self.seg.len()).map_err(damaged)?;
@@ -679,79 +731,36 @@ impl KbSeg {
     }
 }
 
-/// NXDB-58.3b: a v2 index partition read lazily: four keyed-block segments whose block indexes are read when
-/// first needed, and the log's entries as an overlay. Every answer reads and checks only the blocks it needs.
+/// One stored level of a lazily read index: the four keyed-block segments of the base partition (NXDB-58.3b) or of
+/// the delta partition (NXDB-58.3c). `outline/kb` and `refs/kb` have the same keys in both. `defs/kb` and `uses/kb`
+/// are keyed by name in the base (paged lists) and by `name\0path` in the delta (one key per name and file, so a
+/// fold replaces a file's keys without reading any list).
 #[derive(Debug)]
-struct Lazy {
+struct Level {
     /// `path:` -> [`FileVal`], handle -> [`HandleRec`] ([`OutlineVal`]): `read` reads one key, `outline` the
     /// file's keys (`path:` prefix; paths hold no `:`), mostly in one block.
     outline: KbSeg,
-    /// name -> the definitions `find` answers (paged, [`DEF_PAGE`]).
+    /// Base: name -> the definitions `find` answers (paged, [`DEF_PAGE`]). Delta: `name\0path` -> that file's.
     defs: KbSeg,
-    /// name -> the (path, line) uses `refs` answers, sorted (paged, [`USE_PAGE`]).
+    /// Base: name -> the (path, line) uses `refs` answers, sorted (paged, [`USE_PAGE`]). Delta: `name\0path` ->
+    /// that file's lines, sorted.
     uses: KbSeg,
-    /// path -> the file's references (read only to decode the whole index).
+    /// path -> the file's references (read only to decode the whole level).
     refs: KbSeg,
-    /// The log's entries over the partition, by path (last wins; `file` None = the file left the index); symbols
-    /// normalized as the index keeps them.
-    overlay: BTreeMap<String, FileEntry>,
-    /// Counts of the partition with the overlay applied.
-    stats: IndexStats,
 }
 
-impl Lazy {
-    /// Opens the segments of a verified v2 partition (their block indexes are read when first used).
-    fn open(r: &PartitionReader) -> Result<Lazy, String> {
-        let attrs = &r.manifest().attrs;
-        let count = |k: &str, max: usize| -> Result<usize, String> {
-            let n: usize = attrs.get(k).and_then(|v| v.parse().ok()).ok_or("bad_store")?;
-            if n > max {
-                return Err("bad_store".into());
-            }
-            Ok(n)
-        };
-        Ok(Lazy {
+impl Level {
+    /// Opens the four segments of a verified partition (their block indexes are read when first used).
+    fn open(r: &PartitionReader) -> Result<Level, String> {
+        Ok(Level {
             outline: KbSeg::open(r, SEG_OUTLINE)?,
             defs: KbSeg::open(r, SEG_DEFS)?,
             uses: KbSeg::open(r, SEG_USES)?,
             refs: KbSeg::open(r, SEG_REFS)?,
-            overlay: BTreeMap::new(),
-            stats: IndexStats {
-                files: count("code_files", MAX_FILES)?,
-                symbols: count("code_symbols", usize::MAX)?,
-                refs: count("code_refs", MAX_REFS)?,
-                skipped: 0,
-            },
         })
     }
 
-    /// Puts one log entry over the partition and keeps the counts.
-    fn overlay_put(&mut self, mut e: FileEntry) -> Result<(), String> {
-        let sub = |a: usize, b: usize| a.checked_sub(b).ok_or_else(|| "bad_store".to_string());
-        // Take away what the file counted before: its previous log entry, or else its partition entry.
-        let before = match self.overlay.get(&e.path) {
-            Some(old) => old.file.as_ref().map(|_| (old.symbols.len(), old.refs.len())),
-            None => self.file_val(&e.path)?.map(|b| (b.symbols, b.refs)),
-        };
-        if let Some((ns, nr)) = before {
-            self.stats.files = sub(self.stats.files, 1)?;
-            self.stats.symbols = sub(self.stats.symbols, ns)?;
-            self.stats.refs = sub(self.stats.refs, nr)?;
-        }
-        if e.file.is_some() {
-            e.symbols = normalize(std::mem::take(&mut e.symbols));
-            self.stats.files += 1;
-            self.stats.symbols += e.symbols.len();
-            self.stats.refs += e.refs.len();
-        } else {
-            e.symbols.clear();
-            e.refs.clear();
-        }
-        self.overlay.insert(e.path.clone(), e);
-        Ok(())
-    }
-
-    /// The partition's record of `path` (not the overlay), `None` when it is not indexed.
+    /// This level's record of `path`, `None` when it holds none.
     fn file_val(&self, path: &str) -> Result<Option<FileVal>, String> {
         match self.outline.get::<OutlineVal>(&file_key(path))? {
             Some(OutlineVal::File(v)) => Ok(Some(v)),
@@ -760,20 +769,9 @@ impl Lazy {
         }
     }
 
-    /// The file record of `path` now (the overlay first), `None` when it is not indexed.
-    fn file_rec(&self, path: &str) -> Result<Option<FileRec>, String> {
-        if let Some(e) = self.overlay.get(path) {
-            return Ok(e.file.clone());
-        }
-        Ok(self.file_val(path)?.map(|v| v.file))
-    }
-
-    /// The symbols of `path` in outline order, `None` when it is not indexed: one prefix read of `outline/kb`
-    /// (the file's record first, then its symbols; usually one block).
+    /// This level's symbols of `path` in outline order, `None` when it holds no record of the file: one prefix
+    /// read of `outline/kb` (the file's record first, then its symbols; usually one block).
     fn symbols(&self, path: &str) -> Result<Option<Vec<Symbol>>, String> {
-        if let Some(e) = self.overlay.get(path) {
-            return Ok(e.file.as_ref().map(|_| e.symbols.clone()));
-        }
         let fk = file_key(path);
         let mut got = self.outline.prefix::<OutlineVal>(&fk, OUTLINE_MAX_KEYS)?.into_iter();
         // The shortest key with the prefix sorts first: the file's record, if the file is indexed.
@@ -798,15 +796,8 @@ impl Lazy {
         Ok(Some(syms.into_iter().map(|(_, s)| s).collect()))
     }
 
-    /// The symbol with `handle` now (the overlay first).
-    fn symbol(&self, handle: &str) -> Result<Option<Symbol>, String> {
-        // A handle has a name after its path (`path:` alone is a file's record key, not a symbol).
-        let Some((path, _)) = handle.split_once(':').filter(|(_, rest)| !rest.is_empty()) else {
-            return Ok(None);
-        };
-        if let Some(e) = self.overlay.get(path) {
-            return Ok(e.symbols.iter().find(|s| s.handle == handle).cloned());
-        }
+    /// This level's symbol with `handle` (a symbol of file `path`).
+    fn symbol(&self, handle: &str, path: &str) -> Result<Option<Symbol>, String> {
         match self.outline.get::<OutlineVal>(handle)? {
             Some(OutlineVal::Sym(r)) => match r.symbol(handle.to_string()) {
                 Some((_, s)) if s.path == path => Ok(Some(s)),
@@ -817,45 +808,9 @@ impl Lazy {
         }
     }
 
-    /// As [`CodeGraph::find`] on the whole index: the partition's definitions outside the overlay's files (only
-    /// the pages needed) plus the overlay's own, by path then position.
-    fn find(&self, name: &str, limit: usize) -> Result<Vec<Symbol>, String> {
-        let mut out: Vec<Symbol> = self
-            .defs
-            .paged::<DefRec>(name, limit, &|d| !self.overlay.contains_key(d.path()))?
-            .into_iter()
-            .map(|d| d.symbol(name))
-            .collect::<Option<_>>()
-            .ok_or(INDEX_DAMAGED)?;
-        for e in self.overlay.values().filter(|e| e.file.is_some()) {
-            out.extend(defs_in(&e.symbols, name).into_iter().cloned());
-        }
-        out.sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
-        out.truncate(limit);
-        Ok(out)
-    }
-
-    /// As [`CodeGraph::refs`] on the whole index.
-    fn refs(&self, name: &str, limit: usize) -> Result<Vec<(String, usize)>, String> {
-        let mut set: BTreeSet<(String, usize)> = self
-            .uses
-            .paged::<(String, usize)>(name, limit, &|(p, _)| !self.overlay.contains_key(p))?
-            .into_iter()
-            .collect();
-        for e in self.overlay.values() {
-            set.extend(
-                e.refs
-                    .iter()
-                    .filter(|(n, _)| n == name)
-                    .map(|(_, l)| (e.path.clone(), *l)),
-            );
-        }
-        Ok(set.into_iter().take(limit).collect())
-    }
-
-    /// Decodes the whole index into memory (for a write or `bench`): every byte through its checked chunks, and
-    /// every file's symbols and references checked against its counts.
-    fn materialize(&self) -> Result<Index, String> {
+    /// Every file entry of this level, decoded whole (every byte through its checked chunks), each file's symbols
+    /// and references checked against its counts.
+    fn entries(&self) -> Result<Vec<FileEntry>, String> {
         let mut files: BTreeMap<String, FileVal> = BTreeMap::new();
         let mut syms: BTreeMap<String, Vec<(usize, Symbol)>> = BTreeMap::new();
         for (k, v) in self.outline.all::<OutlineVal>()? {
@@ -873,9 +828,9 @@ impl Lazy {
             }
         }
         let mut refs: BTreeMap<String, Vec<(String, usize)>> = self.refs.all()?;
-        let mut idx = Index::default();
+        let mut out = Vec::with_capacity(files.len());
         for (path, v) in files {
-            if safe_rel(&path).is_err() || idx.files.len() >= MAX_FILES {
+            if safe_rel(&path).is_err() || out.len() >= MAX_FILES {
                 return Err(INDEX_DAMAGED.into());
             }
             let mut s = syms.remove(&path).unwrap_or_default();
@@ -884,21 +839,560 @@ impl Lazy {
             if s.len() != v.symbols || r.len() != v.refs || s.iter().enumerate().any(|(i, (pos, _))| *pos != i) {
                 return Err(INDEX_DAMAGED.into());
             }
-            idx.put(FileEntry {
+            out.push(FileEntry {
                 path,
                 file: Some(v.file),
                 symbols: s.into_iter().map(|(_, s)| s).collect(),
                 refs: r,
             });
         }
-        // Symbols or references of a file the index does not hold, or past the cap: not written by this code.
-        if !syms.is_empty() || !refs.is_empty() || idx.nrefs > MAX_REFS {
+        // Symbols or references of a file the level does not hold: not written by this code.
+        if !syms.is_empty() || !refs.is_empty() {
             return Err(INDEX_DAMAGED.into());
+        }
+        Ok(out)
+    }
+}
+
+/// Key of a delta `defs/kb` / `uses/kb` entry: the name, a NUL (never in a name or a path), the path.
+fn delta_key(name: &str, path: &str) -> String {
+    format!("{name}\0{path}")
+}
+
+/// The name of a delta `defs/kb` / `uses/kb` key (its blocks keep a name's keys together when they fit).
+fn name_of_delta_key(k: &str) -> &str {
+    k.split_once('\0').map_or(k, |(n, _)| n)
+}
+
+/// The path of a delta `defs/kb` / `uses/kb` key.
+fn path_of_delta_key(k: &str) -> &str {
+    k.split_once('\0').map_or("", |(_, p)| p)
+}
+
+/// NXDB-58.3c: the delta partition (the index path plus `.delta`): the files changed since the base was written,
+/// folded there from the log, as a level over the base.
+#[derive(Debug)]
+struct Delta {
+    level: Level,
+    /// Every path the delta holds (one without a file record in `level` left the index): these paths hide the
+    /// base's versions.
+    paths: BTreeSet<String>,
+    /// `hidden/kb`: the names the base's versions of `paths` define (their base `defs/kb` entries may be hidden),
+    /// each a key (value `0`), read only for the names an answer asks.
+    hidden: KbSeg,
+}
+
+impl Delta {
+    /// Opens a verified delta partition: its path list is read whole now (checked through its chunks, sorted,
+    /// distinct, each path safe), its keyed-block segments when first used.
+    fn open(r: &PartitionReader) -> Result<Delta, String> {
+        let e = r.segment(SEG_PATHS).ok_or("bad_store")?;
+        // SECURITY: bounded before it is read (CWE-400).
+        if e.length > DELTA_LIST_MAX {
+            return Err("bad_store".into());
+        }
+        let seg = r.lazy_segment(SEG_PATHS).map_err(|_| "bad_store".to_string())?;
+        let b = seg.read(0, seg.len()).map_err(|_| "bad_store".to_string())?;
+        let paths: Vec<String> = serde_json::from_slice(&b).map_err(|_| "bad_store".to_string())?;
+        // SECURITY: a delta names only safe relative paths (CWE-22), sorted and distinct, at most MAX_FILES.
+        if paths.len() > MAX_FILES
+            || paths.windows(2).any(|w| w[0] >= w[1])
+            || paths.iter().any(|p| safe_rel(p).is_err())
+        {
+            return Err("bad_store".into());
+        }
+        Ok(Delta {
+            level: Level::open(r)?,
+            paths: paths.into_iter().collect(),
+            hidden: KbSeg::open(r, SEG_HIDDEN)?,
+        })
+    }
+}
+
+/// NXDB-58.3b: a v2 index read lazily: the base partition's keyed-block segments (block indexes read when first
+/// needed), NXDB-58.3c's delta partition over it when there is one, and the log's entries as an overlay over both.
+/// Every answer reads and checks only the blocks it needs.
+#[derive(Debug)]
+struct Lazy {
+    base: Level,
+    /// NXDB-58.3c: the files changed since the base was written (folded from the log).
+    delta: Option<Delta>,
+    /// NXDB-58.3c: the base's generation (`code_gen`, 32 hex); a delta is written only over a base that has one.
+    base_gen: Option<String>,
+    /// Bytes of the base and delta files (a fold rewrites the base once the delta would pass a quarter of it).
+    base_bytes: u64,
+    delta_bytes: u64,
+    /// The log's entries over the stored levels, by path (last wins; `file` None = the file left the index);
+    /// symbols normalized as the index keeps them.
+    overlay: BTreeMap<String, FileEntry>,
+    /// NXDB-58.3c: name -> how many symbols of the overlay's files carry it (the names the overlay defines).
+    overlay_names: HashMap<String, usize>,
+    /// NXDB-58.3c: the names the base's versions of the overlay's files outside the delta define (their base
+    /// `defs/kb` entries may be hidden); filled when an edit first needs it, then kept as files join the overlay.
+    replaced: Option<HashSet<String>>,
+    /// Counts of the stored levels with the overlay applied.
+    stats: IndexStats,
+}
+
+/// Adds (`add`) or takes away one count per symbol's name in `m` (a name leaves `m` at zero).
+fn count_names(m: &mut HashMap<String, usize>, syms: &[Symbol], add: bool) {
+    for s in syms {
+        if add {
+            *m.entry(s.name.clone()).or_default() += 1;
+        } else if let Some(c) = m.get_mut(&s.name) {
+            *c = c.saturating_sub(1);
+            if *c == 0 {
+                m.remove(&s.name);
+            }
+        }
+    }
+}
+
+/// A partition's segments to write: (name, bytes).
+type Segments = Vec<(&'static str, Vec<u8>)>;
+
+impl Lazy {
+    /// Opens a verified v2 base and, when given, the verified delta written over it (counts then come from the
+    /// delta: they are the counts of both).
+    fn open(r: &PartitionReader, d: Option<&PartitionReader>) -> Result<Lazy, String> {
+        let attrs = &d.unwrap_or(r).manifest().attrs;
+        let count = |k: &str, max: usize| -> Result<usize, String> {
+            let n: usize = attrs.get(k).and_then(|v| v.parse().ok()).ok_or("bad_store")?;
+            if n > max {
+                return Err("bad_store".into());
+            }
+            Ok(n)
+        };
+        Ok(Lazy {
+            base: Level::open(r)?,
+            delta: d.map(Delta::open).transpose()?,
+            base_gen: r.manifest().attrs.get("code_gen").filter(|g| is_hex(g, 32)).cloned(),
+            base_bytes: r.file_len(),
+            delta_bytes: d.map_or(0, PartitionReader::file_len),
+            overlay: BTreeMap::new(),
+            overlay_names: HashMap::new(),
+            replaced: None,
+            stats: IndexStats {
+                files: count("code_files", MAX_FILES)?,
+                symbols: count("code_symbols", usize::MAX)?,
+                refs: count("code_refs", MAX_REFS)?,
+                skipped: 0,
+            },
+        })
+    }
+
+    /// True when the delta holds `path`.
+    fn in_delta(&self, path: &str) -> bool {
+        self.delta.as_ref().is_some_and(|d| d.paths.contains(path))
+    }
+
+    /// True when the base's version of `path` is hidden (the delta or the overlay holds the file).
+    fn over_base(&self, path: &str) -> bool {
+        self.in_delta(path) || self.overlay.contains_key(path)
+    }
+
+    /// The stored level holding the current stored version of `path`: the delta when it holds the path.
+    fn stored(&self, path: &str) -> &Level {
+        match &self.delta {
+            Some(d) if d.paths.contains(path) => &d.level,
+            _ => &self.base,
+        }
+    }
+
+    /// Puts one log entry over the stored levels and keeps the counts.
+    fn overlay_put(&mut self, mut e: FileEntry) -> Result<(), String> {
+        let sub = |a: usize, b: usize| a.checked_sub(b).ok_or_else(|| "bad_store".to_string());
+        if !self.over_base(&e.path) && self.replaced.is_some() {
+            // The file's base version is hidden from now on: its names join `replaced`.
+            let names: Vec<String> = self
+                .base
+                .symbols(&e.path)?
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.name)
+                .collect();
+            if let Some(r) = self.replaced.as_mut() {
+                r.extend(names);
+            }
+        }
+        // Take away what the file counted before: its previous log entry, or else its stored entry.
+        let before = match self.overlay.get(&e.path) {
+            Some(old) => {
+                count_names(&mut self.overlay_names, &old.symbols, false);
+                old.file.as_ref().map(|_| (old.symbols.len(), old.refs.len()))
+            }
+            None => self.file_val(&e.path)?.map(|b| (b.symbols, b.refs)),
+        };
+        if let Some((ns, nr)) = before {
+            self.stats.files = sub(self.stats.files, 1)?;
+            self.stats.symbols = sub(self.stats.symbols, ns)?;
+            self.stats.refs = sub(self.stats.refs, nr)?;
+        }
+        if e.file.is_some() {
+            e.symbols = normalize(std::mem::take(&mut e.symbols));
+            self.stats.files += 1;
+            self.stats.symbols += e.symbols.len();
+            self.stats.refs += e.refs.len();
+            count_names(&mut self.overlay_names, &e.symbols, true);
+        } else {
+            e.symbols.clear();
+            e.refs.clear();
+        }
+        self.overlay.insert(e.path.clone(), e);
+        Ok(())
+    }
+
+    /// Fills [`Lazy::replaced`] from the base's versions of the overlay's files outside the delta (once;
+    /// `overlay_put` keeps it).
+    fn fill_replaced(&mut self) -> Result<(), String> {
+        if self.replaced.is_none() {
+            let mut r = HashSet::new();
+            for p in self.overlay.keys().filter(|p| !self.in_delta(p)) {
+                r.extend(self.base.symbols(p)?.unwrap_or_default().into_iter().map(|s| s.name));
+            }
+            self.replaced = Some(r);
+        }
+        Ok(())
+    }
+
+    /// NXDB-58.3c: which of `names` (sorted, distinct) the index defines now, as the whole index's `by_name` would
+    /// answer: a symbol of the overlay's files, a delta key `name\0path` of a file outside the overlay, or a base
+    /// definition outside the delta's and overlay's files. Reads the name keys of the base `defs/kb` (values
+    /// unparsed; names in one block share its read), the delta keys of each name, and, only for a name those
+    /// files defined in the base, the base definitions until one outside them is found.
+    ///
+    /// # Security
+    /// Every block read is hash-checked (NIST SI-7); damage answers `index_damaged` and nothing is written.
+    fn defined<'n>(&mut self, names: &[&'n str]) -> Result<HashSet<&'n str>, String> {
+        let mut out = HashSet::new();
+        let mut ask = Vec::with_capacity(names.len());
+        for &n in names {
+            if self.overlay_names.contains_key(n) {
+                out.insert(n);
+            } else {
+                ask.push(n);
+            }
+        }
+        if let Some(d) = &self.delta {
+            let mut rest = Vec::with_capacity(ask.len());
+            for n in ask {
+                let keys = d
+                    .level
+                    .defs
+                    .prefix::<serde::de::IgnoredAny>(&delta_key(n, ""), MAX_FILES)?;
+                if keys
+                    .iter()
+                    .any(|(k, _)| !self.overlay.contains_key(path_of_delta_key(k)))
+                {
+                    out.insert(n);
+                } else {
+                    rest.push(n);
+                }
+            }
+            ask = rest;
+        }
+        // Names the base defines; of those, the ones the delta's or the overlay's files defined in the base need a
+        // paged check for a definition outside those files.
+        let stored = self.base.defs.has(&ask)?;
+        let ask: Vec<&str> = ask
+            .into_iter()
+            .zip(stored)
+            .filter(|(_, s)| *s)
+            .map(|(n, _)| n)
+            .collect();
+        if ask.is_empty() {
+            return Ok(out);
+        }
+        if !self.overlay.is_empty() {
+            self.fill_replaced()?;
+        }
+        let in_hidden = match &self.delta {
+            Some(d) => d.hidden.has(&ask)?,
+            None => vec![false; ask.len()],
+        };
+        for (n, h) in ask.into_iter().zip(in_hidden) {
+            let hidden = h || self.replaced.as_ref().is_some_and(|r| r.contains(n));
+            if !hidden
+                || !self
+                    .base
+                    .defs
+                    .paged::<DefRec>(n, 1, &|d| !self.over_base(d.path()))?
+                    .is_empty()
+            {
+                out.insert(n);
+            }
+        }
+        Ok(out)
+    }
+
+    /// NXDB-58.3c: as [`CodeGraph::entry_now`] on the whole index, from the stored name keys and counts (no whole
+    /// decode). `used` is the file's identifiers ([`used_idents`]), each at most [`MAX_NAME_BYTES`] (the longest
+    /// name `defs/kb` holds).
+    fn entry_now(&mut self, rel: &str, src: &[u8], used: &[(String, usize)]) -> Result<FileEntry, String> {
+        let names: Vec<&str> = used
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<BTreeSet<&str>>()
+            .into_iter()
+            .collect();
+        let set = self.defined(&names)?;
+        // The global reference budget: every row but this file's current ones (as `CodeGraph::entry_now`).
+        let mine = match self.overlay.get(rel) {
+            Some(e) => e.refs.len(),
+            None => self.file_val(rel)?.map_or(0, |v| v.refs),
+        };
+        let others = self.stats.refs.checked_sub(mine).ok_or(INDEX_DAMAGED)?;
+        entry_for(
+            rel,
+            src,
+            Some((used, &|n: &str| set.contains(n))),
+            MAX_REFS.saturating_sub(others),
+        )
+    }
+
+    /// The stored record of `path` (the delta's version when it holds the path, else the base's; not the
+    /// overlay), `None` when it is not indexed.
+    fn file_val(&self, path: &str) -> Result<Option<FileVal>, String> {
+        self.stored(path).file_val(path)
+    }
+
+    /// The file record of `path` now (the overlay first), `None` when it is not indexed.
+    fn file_rec(&self, path: &str) -> Result<Option<FileRec>, String> {
+        if let Some(e) = self.overlay.get(path) {
+            return Ok(e.file.clone());
+        }
+        Ok(self.file_val(path)?.map(|v| v.file))
+    }
+
+    /// The symbols of `path` now, in outline order, `None` when it is not indexed.
+    fn symbols(&self, path: &str) -> Result<Option<Vec<Symbol>>, String> {
+        if let Some(e) = self.overlay.get(path) {
+            return Ok(e.file.as_ref().map(|_| e.symbols.clone()));
+        }
+        self.stored(path).symbols(path)
+    }
+
+    /// The symbol with `handle` now (the overlay first).
+    fn symbol(&self, handle: &str) -> Result<Option<Symbol>, String> {
+        // A handle has a name after its path (`path:` alone is a file's record key, not a symbol).
+        let Some((path, _)) = handle.split_once(':').filter(|(_, rest)| !rest.is_empty()) else {
+            return Ok(None);
+        };
+        if let Some(e) = self.overlay.get(path) {
+            return Ok(e.symbols.iter().find(|s| s.handle == handle).cloned());
+        }
+        self.stored(path).symbol(handle, path)
+    }
+
+    /// As [`CodeGraph::find`] on the whole index: the base's definitions outside the delta's and overlay's files
+    /// (only the pages needed), the delta's outside the overlay's files, and the overlay's own; by path then
+    /// position.
+    fn find(&self, name: &str, limit: usize) -> Result<Vec<Symbol>, String> {
+        let mut out: Vec<Symbol> = self
+            .base
+            .defs
+            .paged::<DefRec>(name, limit, &|d| !self.over_base(d.path()))?
+            .into_iter()
+            .map(|d| d.symbol(name))
+            .collect::<Option<_>>()
+            .ok_or(INDEX_DAMAGED)?;
+        if let Some(d) = &self.delta {
+            for (k, list) in d.level.defs.prefix::<Vec<DefRec>>(&delta_key(name, ""), MAX_FILES)? {
+                let path = path_of_delta_key(&k);
+                if self.overlay.contains_key(path) {
+                    continue;
+                }
+                for r in list {
+                    // SECURITY: a record answers only for the file its key names (CWE-20).
+                    if r.path() != path {
+                        return Err(INDEX_DAMAGED.into());
+                    }
+                    out.push(r.symbol(name).ok_or(INDEX_DAMAGED)?);
+                }
+            }
+        }
+        for e in self.overlay.values().filter(|e| e.file.is_some()) {
+            out.extend(defs_in(&e.symbols, name).into_iter().cloned());
+        }
+        out.sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    /// As [`CodeGraph::refs`] on the whole index.
+    fn refs(&self, name: &str, limit: usize) -> Result<Vec<(String, usize)>, String> {
+        let mut set: BTreeSet<(String, usize)> = self
+            .base
+            .uses
+            .paged::<(String, usize)>(name, limit, &|(p, _)| !self.over_base(p))?
+            .into_iter()
+            .collect();
+        if let Some(d) = &self.delta {
+            for (k, lines) in d.level.uses.prefix::<Vec<usize>>(&delta_key(name, ""), MAX_FILES)? {
+                let path = path_of_delta_key(&k);
+                if !self.overlay.contains_key(path) {
+                    set.extend(lines.into_iter().map(|l| (path.to_string(), l)));
+                }
+            }
+        }
+        for e in self.overlay.values() {
+            set.extend(
+                e.refs
+                    .iter()
+                    .filter(|(n, _)| n == name)
+                    .map(|(_, l)| (e.path.clone(), *l)),
+            );
+        }
+        Ok(set.into_iter().take(limit).collect())
+    }
+
+    /// Decodes the whole index into memory (for `bench` or a fold into a new base): the base, then the delta's
+    /// files, then the overlay, every byte through its checked chunks and every file checked against its counts.
+    fn materialize(&self) -> Result<Index, String> {
+        let mut idx = Index::default();
+        for e in self.base.entries()? {
+            idx.put(e);
+        }
+        // References past the cap: not written by this code.
+        if idx.nrefs > MAX_REFS {
+            return Err(INDEX_DAMAGED.into());
+        }
+        if let Some(d) = &self.delta {
+            let mut left: BTreeSet<&str> = d.paths.iter().map(String::as_str).collect();
+            for e in d.level.entries()? {
+                // A delta file record must be one of the delta's paths.
+                if !left.remove(e.path.as_str()) {
+                    return Err(INDEX_DAMAGED.into());
+                }
+                idx.put(e);
+            }
+            // The delta's paths without a record: those files left the index.
+            for p in left {
+                idx.put(FileEntry {
+                    path: p.to_string(),
+                    file: None,
+                    symbols: Vec::new(),
+                    refs: Vec::new(),
+                });
+            }
         }
         for e in self.overlay.values() {
             idx.put(e.clone());
         }
         Ok(idx)
+    }
+
+    /// NXDB-58.3c: the segments of the delta a fold writes: the old delta's keys of files the overlay does not
+    /// hold (blocks that keep all their keys and gain none written back as they are, the rest regrouped from their
+    /// stored value bytes, never parsed), the overlay's files, every path of both (`paths/json`), and the names the
+    /// base's versions of those paths define (`hidden/kb`). `None` when a new key would pass [`KB_MAX_KEY`] bytes
+    /// (the caller writes a new base instead).
+    fn fold_delta(&self) -> Result<Option<Segments>, String> {
+        type Map = BTreeMap<String, Vec<u8>>;
+        // The overlay's pairs (and new hidden names); the old delta's pairs stay in its blocks until the merge.
+        let (mut outline, mut defs, mut uses, mut refs, mut hidden) =
+            (Map::new(), Map::new(), Map::new(), Map::new(), Map::new());
+        let mut paths: BTreeSet<String> = self.delta.as_ref().map(|d| d.paths.clone()).unwrap_or_default();
+        // Values the fold encodes itself (the overlay's files), as the base writer encodes them.
+        fn json<T: Serialize + ?Sized>(v: &T) -> Result<Vec<u8>, String> {
+            serde_json::to_vec(v).map_err(|_| "io".to_string())
+        }
+        for (p, e) in &self.overlay {
+            if !self.in_delta(p) {
+                // The base's version of this file is hidden from now on.
+                for s in self.base.symbols(p)?.unwrap_or_default() {
+                    if check_name(&s.name).is_ok() {
+                        hidden.insert(s.name, b"0".to_vec());
+                    }
+                }
+            }
+            paths.insert(p.clone());
+            let Some(file) = &e.file else { continue };
+            let fv = FileVal {
+                file: file.clone(),
+                symbols: e.symbols.len(),
+                refs: e.refs.len(),
+            };
+            outline.insert(file_key(p), json(&OutlineVal::File(fv))?);
+            for (i, s) in e.symbols.iter().enumerate() {
+                // A handle always has a name after `path:`, so it never takes a file record's key.
+                if outline
+                    .insert(s.handle.clone(), json(&OutlineVal::Sym(HandleRec::of(i, s)))?)
+                    .is_some()
+                {
+                    return Err("io".into());
+                }
+            }
+            // Definitions as `find` answers them (the first symbol at each start), per name `find` takes.
+            let names: BTreeSet<&str> = e
+                .symbols
+                .iter()
+                .map(|s| s.name.as_str())
+                .filter(|n| check_name(n).is_ok())
+                .collect();
+            for n in names {
+                let list: Vec<DefRec> = defs_in(&e.symbols, n).into_iter().map(DefRec::of).collect();
+                defs.insert(delta_key(n, p), json(&list)?);
+            }
+            let mut by: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+            for (n, l) in e.refs.iter().filter(|(n, _)| check_name(n).is_ok()) {
+                by.entry(n.as_str()).or_default().insert(*l);
+            }
+            for (n, lines) in by {
+                uses.insert(delta_key(n, p), json(&lines)?);
+            }
+            if !e.refs.is_empty() {
+                refs.insert(p.clone(), json(&e.refs)?);
+            }
+        }
+        let long = |m: &Map| m.keys().any(|k| k.len() > KB_MAX_KEY);
+        if long(&outline) || long(&defs) || long(&uses) || long(&refs) || long(&hidden) {
+            return Ok(None);
+        }
+        fn same(k: &str) -> &str {
+            k
+        }
+        let ov = |p: &str| self.overlay.contains_key(p);
+        // A segment of the new delta: the old one merged with the new pairs, or the new pairs alone.
+        let seg = |old: Option<&KbSeg>, add: &Map, drop: &dyn Fn(&str) -> bool, group: &dyn Fn(&str) -> &str| match old
+        {
+            Some(s) => s.merge(drop, add, group),
+            None => body_kb::encode_tabled_raw(add, BLOCK_TARGET, group),
+        };
+        let d = self.delta.as_ref();
+        Ok(Some(vec![
+            (
+                SEG_OUTLINE,
+                seg(
+                    d.map(|d| &d.level.outline),
+                    &outline,
+                    &|k| ov(file_of_key(k)),
+                    &file_of_key,
+                )?,
+            ),
+            (
+                SEG_DEFS,
+                seg(
+                    d.map(|d| &d.level.defs),
+                    &defs,
+                    &|k| ov(path_of_delta_key(k)),
+                    &name_of_delta_key,
+                )?,
+            ),
+            (
+                SEG_USES,
+                seg(
+                    d.map(|d| &d.level.uses),
+                    &uses,
+                    &|k| ov(path_of_delta_key(k)),
+                    &name_of_delta_key,
+                )?,
+            ),
+            (SEG_REFS, seg(d.map(|d| &d.level.refs), &refs, &|k| ov(k), &same)?),
+            // Hidden names only grow (a path stays in the delta until a new base is written).
+            (SEG_HIDDEN, seg(d.map(|d| &d.hidden), &hidden, &|_| false, &same)?),
+            (SEG_PATHS, json(&paths)?),
+        ]))
     }
 }
 
@@ -1006,27 +1500,38 @@ fn idents(c: &[u8]) -> Vec<(String, usize)> {
     out
 }
 
-/// Scans one file into an index entry. `names` (the names defined anywhere in the index, before this file is put
-/// in) turns on references, at most `budget` of them (rows kept for other files count against [`MAX_REFS`]).
+/// The identifiers of `src` (a file of `rel`'s language) with their 1-based lines, outside comments and strings:
+/// the candidates for its references.
+fn used_idents(rel: &str, src: &[u8]) -> Result<Vec<(String, usize)>, String> {
+    let lang = Lang::from_path(rel).ok_or("unknown_file")?;
+    Ok(idents(&clean(src, lang)))
+}
+
+/// A defined-name test: true for a name defined anywhere in the index before the file is put in.
+type Defined<'a> = &'a dyn Fn(&str) -> bool;
+
+/// Scans one file into an index entry. With `refs` (the file's identifiers from [`used_idents`] and the
+/// defined-name test), references are kept, at most `budget` of them (rows kept for other files count against
+/// [`MAX_REFS`]).
 fn entry_for(
     rel: &str,
     src: &[u8],
-    names: Option<&HashMap<String, BTreeSet<(String, usize)>>>,
+    refs_from: Option<(&[(String, usize)], Defined<'_>)>,
     budget: usize,
 ) -> Result<FileEntry, String> {
     let lang = Lang::from_path(rel).ok_or("unknown_file")?;
     let symbols = scan(rel, src, lang);
     let mut refs = Vec::new();
-    if let Some(names) = names {
+    if let Some((used, defined)) = refs_from {
         let defs: HashSet<(&str, usize)> = symbols.iter().map(|s| (s.name.as_str(), s.start_line)).collect();
-        let mut seen: HashSet<(String, usize)> = HashSet::new();
-        for (name, line) in idents(&clean(src, lang)) {
+        let mut seen: HashSet<(&str, usize)> = HashSet::new();
+        for (name, line) in used {
             if refs.len() >= budget {
                 break;
             }
-            if names.contains_key(&name) && !defs.contains(&(name.as_str(), line)) && seen.insert((name.clone(), line))
-            {
-                refs.push((name, line));
+            let at = (name.as_str(), *line);
+            if defined(name) && !defs.contains(&at) && seen.insert(at) {
+                refs.push((name.clone(), *line));
             }
         }
     }
@@ -1055,9 +1560,14 @@ pub struct CodeGraph {
     store: Option<PathBuf>,
     /// The index in memory; empty while `lazy` answers.
     idx: Index,
-    /// NXDB-58.3b: a v2 store read lazily (until the first write or `bench` decodes it into `idx`).
+    /// NXDB-58.3b: a v2 store read lazily (`bench`, or a file using a name past 256 bytes, puts the index in
+    /// `idx` until the next fold writes it back).
     lazy: Option<Box<Lazy>>,
     log_bytes: u64,
+    /// NXDB-58.3c: log bytes past which the log is folded away ([`LOG_FOLD_BYTES`]; v1 stores [`MAX_LOG_BYTES`]).
+    log_fold: u64,
+    /// The store is in the NXDB-58.3 (v1) layout (an index with a key too long for keyed blocks).
+    v1: bool,
     rng: SystemRandom,
 }
 
@@ -1065,6 +1575,50 @@ fn log_path(store: &Path) -> PathBuf {
     let mut s = store.as_os_str().to_owned();
     s.push(".log");
     PathBuf::from(s)
+}
+
+/// NXDB-58.3c: the delta partition next to the index partition.
+fn delta_path(store: &Path) -> PathBuf {
+    let mut s = store.as_os_str().to_owned();
+    s.push(".delta");
+    PathBuf::from(s)
+}
+
+/// Writes one code-index partition at `p` (atomic replace, then owner-only): `attrs`, then `segs`; a keyed-block
+/// segment carries the SHA-256 of its block index as a segment attribute (covered by the partition root).
+fn write_store(p: &Path, attrs: &[(&str, String)], segs: &[(&str, Vec<u8>)]) -> Result<(), String> {
+    if segs.iter().any(|(_, b)| b.len() as u64 > MAX_INDEX_SEGMENT) {
+        return Err("index_too_big".into());
+    }
+    let reserve = 16 * 1024
+        + segs
+            .iter()
+            .map(|(_, b)| (b.len() as u64).div_ceil(CHUNK) * 72 + 256)
+            .sum::<u64>();
+    let err = |_| "io".to_string();
+    let mut w = PartitionWriter::create_replacing(p, CHUNK, reserve).map_err(err)?;
+    for (k, v) in attrs {
+        w.set_attr(k, v);
+    }
+    for (name, b) in segs {
+        let attrs: BTreeMap<String, String> = body_kb::index_digest(b)
+            .map(|d| (body_kb::KB_INDEX_ATTR.to_string(), d))
+            .into_iter()
+            .collect();
+        w.add_segment(name, SegmentKind::Table, attrs, &mut &b[..], b.len() as u64)
+            .map_err(err)?;
+    }
+    w.finish().map_err(err)?;
+    restrict(p)
+}
+
+/// Removes `p` if it is there.
+fn remove_if_there(p: &Path) -> Result<(), String> {
+    match std::fs::remove_file(p) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("io".into()),
+    }
 }
 
 /// Owner-only permissions (0600 / owner-only ACL) for an index file: it lists the project's symbol names.
@@ -1099,10 +1653,12 @@ impl CodeGraph {
             idx: Index::default(),
             lazy: None,
             log_bytes: 0,
+            log_fold: LOG_FOLD_BYTES,
+            v1: false,
             rng: SystemRandom::new(),
         };
         if let Some(p) = store {
-            for f in [p.to_path_buf(), log_path(p)] {
+            for f in [p.to_path_buf(), log_path(p), delta_path(p)] {
                 // SECURITY: never follow a link planted at the index path (CWE-59).
                 if let Ok(m) = std::fs::symlink_metadata(&f) {
                     if !m.file_type().is_file() {
@@ -1122,6 +1678,7 @@ impl CodeGraph {
                     }
                     Ok(Stored::Whole(idx)) => {
                         g.idx = *idx;
+                        g.v1 = true;
                         let (entries, good) = read_log(p);
                         for e in entries {
                             g.idx.put(e);
@@ -1135,8 +1692,8 @@ impl CodeGraph {
         Ok(g)
     }
 
-    /// True while answers come from the stored keyed blocks (NXDB-58.3b), false once the index is in memory
-    /// (after `index`, a write, `bench`, an NXDB-58.3 store, or no store).
+    /// True while answers come from the stored keyed blocks (NXDB-58.3b; edits keep it, NXDB-58.3c), false once
+    /// the index is in memory (after `index`, `bench`, a log fold, an NXDB-58.3 store, or no store).
     pub fn lazy(&self) -> bool {
         self.lazy.is_some()
     }
@@ -1161,7 +1718,10 @@ impl CodeGraph {
             return Err("bad_store".into());
         }
         match attrs.get("code_format").map(String::as_str) {
-            Some(INDEX_FORMAT) => return Ok(Stored::Lazy(Box::new(Lazy::open(&r)?))),
+            Some(INDEX_FORMAT) => {
+                let d = Self::load_delta(p, root_id, attrs.get("code_gen"))?;
+                return Ok(Stored::Lazy(Box::new(Lazy::open(&r, d.as_ref())?)));
+            }
             Some(INDEX_FORMAT_V1) => {}
             _ => return Err("bad_store".into()),
         }
@@ -1186,7 +1746,35 @@ impl CodeGraph {
         Ok(Stored::Whole(Box::new(idx)))
     }
 
-    /// Decodes a lazily opened index into memory before a write (NXDB-58.3b). On damage the store is dropped
+    /// NXDB-58.3c: the delta partition next to a v2 base, when it was written over this very base (its `base_gen`
+    /// is the base's `code_gen`) for this root. A delta of another base (left by a crash after a new base was
+    /// written, before the delta was removed) is ignored: the new base already holds its files. A delta that does
+    /// not open (damage) makes the whole store unusable, as a damaged base does (`index` rebuilds it).
+    ///
+    /// # Security
+    /// A link planted at the delta path is refused (CWE-59); the partition is verified before use (NIST SI-7).
+    fn load_delta(p: &Path, root_id: &str, gen: Option<&String>) -> Result<Option<PartitionReader>, String> {
+        let dp = delta_path(p);
+        match std::fs::symlink_metadata(&dp) {
+            Err(_) => return Ok(None),
+            Ok(m) if !m.file_type().is_file() => return Err("bad_store".into()),
+            Ok(_) => {}
+        }
+        let r = PartitionReader::open(&dp).map_err(|_| "bad_store".to_string())?;
+        let a = &r.manifest().attrs;
+        let ours = a.get("code_format").map(String::as_str) == Some(DELTA_FORMAT)
+            && a.get("root_id").map(String::as_str) == Some(root_id)
+            && gen.is_some_and(|g| is_hex(g, 32) && a.get("base_gen") == Some(g));
+        Ok(ours.then_some(r))
+    }
+
+    /// NXDB-58.3c: sets the log size past which the log is folded away (default [`LOG_FOLD_BYTES`]; at least 1
+    /// byte). A runtime setting for tests and tuning; never stored.
+    pub fn set_log_fold_bytes(&mut self, bytes: u64) {
+        self.log_fold = bytes.max(1);
+    }
+
+    /// Decodes a lazily opened index into memory (NXDB-58.3b; `bench`, a log fold). On damage the store is dropped
     /// (the index is then empty, as for a store that did not open) and this call answers `index_damaged`.
     fn mem(&mut self) -> Result<(), String> {
         let Some(l) = self.lazy.take() else { return Ok(()) };
@@ -1255,14 +1843,23 @@ fn read_log(p: &Path) -> (Vec<FileEntry>, u64) {
 }
 
 impl CodeGraph {
-    /// Writes the whole index as one partition (atomic replace) and empties the log. NXDB-58.3b layout: five
-    /// keyed-block segments, `files/kb` (path -> file record and counts), `handles/kb` (handle -> position and
-    /// symbol), `defs/kb` (name -> the definitions `find` answers, paged), `uses/kb` (name -> the uses `refs`
-    /// answers, paged) and `refs/kb` (path -> the file's references, read only to decode the whole index), each
-    /// with its block-index hash as a segment attribute, and the counts as partition attributes. An index with a
-    /// key past [`KB_MAX_KEY`] bytes is written in the NXDB-58.3 layout (one JSON segment) instead.
+    /// Writes the whole index as the base partition (atomic replace), then removes the delta and the log, and
+    /// answers from the stored blocks again (NXDB-58.3c). NXDB-58.3b layout: four KB3 keyed-block segments,
+    /// `outline/kb` (`path:` -> file record and counts, handle -> compact symbol record), `defs/kb` (name -> the
+    /// definitions `find` answers, paged), `uses/kb` (name -> the uses `refs` answers, paged) and `refs/kb` (path
+    /// -> the file's references, read only to decode the whole index), each with its block-index hash as a segment
+    /// attribute; the counts and a fresh random generation (`code_gen`, which a delta names to bind itself to this
+    /// base) as partition attributes. An index with a key past [`KB_MAX_KEY`] bytes is written in the NXDB-58.3
+    /// layout (one JSON segment) instead.
+    ///
+    /// # Security
+    /// The generation comes from the system CSPRNG (ring `SystemRandom`), so a delta left over from an earlier
+    /// base is never taken for one of this base (NIST SI-7 consistency; a stale delta would answer old symbols).
     fn save(&mut self) -> Result<(), String> {
         let Some(p) = self.store.clone() else { return Ok(()) };
+        // A lazily opened index (with its delta and overlay) is written whole: decode it first. This also closes
+        // its readers before the files they read are replaced.
+        self.mem()?;
         let idx = &self.idx;
         let long = |k: &str| k.len() > KB_MAX_KEY;
         if idx.files.keys().any(|k| long(k)) || idx.by_handle.keys().any(|k| long(k)) {
@@ -1325,36 +1922,29 @@ impl CodeGraph {
             (SEG_USES, body_kb::encode_tabled(&uses, BLOCK_TARGET)?),
             (SEG_REFS, body_kb::encode_tabled(&refs, BLOCK_TARGET)?),
         ];
-        if segs.iter().any(|(_, b)| b.len() as u64 > MAX_INDEX_SEGMENT) {
-            return Err("index_too_big".into());
-        }
-        let reserve = 16 * 1024
-            + segs
-                .iter()
-                .map(|(_, b)| (b.len() as u64).div_ceil(CHUNK) * 72 + 256)
-                .sum::<u64>();
-        let err = |_| "io".to_string();
-        let mut w = PartitionWriter::create_replacing(&p, CHUNK, reserve).map_err(err)?;
-        w.set_attr("code_format", INDEX_FORMAT);
-        w.set_attr("root_id", &self.root_id);
-        w.set_attr("code_files", &idx.files.len().to_string());
-        w.set_attr("code_symbols", &idx.nsymbols.to_string());
-        w.set_attr("code_refs", &idx.nrefs.to_string());
-        for (name, b) in &segs {
-            let attrs: BTreeMap<String, String> = body_kb::index_digest(b)
-                .map(|d| (body_kb::KB_INDEX_ATTR.to_string(), d))
-                .into_iter()
-                .collect();
-            w.add_segment(name, SegmentKind::Table, attrs, &mut &b[..], b.len() as u64)
-                .map_err(err)?;
-        }
-        w.finish().map_err(err)?;
-        restrict(&p)?;
-        let lp = log_path(&p);
-        if lp.exists() {
-            std::fs::remove_file(&lp).map_err(|_| "io".to_string())?;
-        }
+        let mut g = [0u8; 16];
+        self.rng.fill(&mut g).map_err(|_| "io".to_string())?;
+        let gen: String = g.iter().map(|b| format!("{b:02x}")).collect();
+        let attrs = [
+            ("code_format", INDEX_FORMAT.to_string()),
+            ("root_id", self.root_id.clone()),
+            ("code_gen", gen),
+            ("code_files", idx.files.len().to_string()),
+            ("code_symbols", idx.nsymbols.to_string()),
+            ("code_refs", idx.nrefs.to_string()),
+        ];
+        write_store(&p, &attrs, &segs)?;
+        self.v1 = false;
+        // The new base holds every file: the delta and the log go (a crash in between leaves a delta of another
+        // generation, which is ignored, and log entries the base already holds, which replay to the same index).
+        remove_if_there(&delta_path(&p))?;
+        remove_if_there(&log_path(&p))?;
         self.log_bytes = 0;
+        // NXDB-58.3c: answer from the stored blocks again (the in-memory index is dropped).
+        if let Ok(Stored::Lazy(l)) = Self::load(&p, &self.root_id) {
+            self.lazy = Some(l);
+            self.idx = Index::default();
+        }
         Ok(())
     }
 
@@ -1373,46 +1963,89 @@ impl CodeGraph {
             })
             .collect();
         let j = serde_json::to_vec(&entries).map_err(|_| "io".to_string())?;
-        if j.len() as u64 > MAX_INDEX_SEGMENT {
-            return Err("index_too_big".into());
-        }
-        let reserve = 16 * 1024 + (j.len() as u64).div_ceil(CHUNK) * 72;
-        let err = |_| "io".to_string();
-        let mut w = PartitionWriter::create_replacing(p, CHUNK, reserve).map_err(err)?;
-        w.set_attr("code_format", INDEX_FORMAT_V1);
-        w.set_attr("root_id", &self.root_id);
-        w.add_segment(
-            "files/json",
-            SegmentKind::Table,
-            BTreeMap::new(),
-            &mut &j[..],
-            j.len() as u64,
-        )
-        .map_err(err)?;
-        w.finish().map_err(err)?;
-        restrict(p)?;
-        let lp = log_path(p);
-        if lp.exists() {
-            std::fs::remove_file(&lp).map_err(|_| "io".to_string())?;
-        }
+        let attrs = [
+            ("code_format", INDEX_FORMAT_V1.to_string()),
+            ("root_id", self.root_id.clone()),
+        ];
+        write_store(p, &attrs, &[("files/json", j)])?;
+        self.v1 = true;
+        remove_if_there(&delta_path(p))?;
+        remove_if_there(&log_path(p))?;
         self.log_bytes = 0;
         Ok(())
     }
 
-    /// Appends one file's entry to the log (or folds everything into the partition when the log is large).
+    /// NXDB-58.3c: folds the log away, so an open (which parses the whole log) stays cheap after many edits: into
+    /// the delta partition (the files changed since the base: the old delta's other files copied as they are,
+    /// plus the log's), or into a new base ([`CodeGraph::save`]) when there is no lazily opened v2 base with a
+    /// generation, a key is too long for keyed blocks, or the delta plus the log would pass a quarter of the base.
+    ///
+    /// The delta is written whole (atomic replace) before the log is removed: a crash in between replays log
+    /// entries the delta already holds (the same index). On a failure the store is read again as it is on disk.
+    fn fold(&mut self) -> Result<(), String> {
+        let Some(p) = self.store.clone() else { return Ok(()) };
+        let parts = match self.lazy.as_deref() {
+            Some(l)
+                if l.base_gen.is_some()
+                    && (l.delta_bytes + self.log_bytes).saturating_mul(DELTA_SHARE) <= l.base_bytes =>
+            {
+                l.fold_delta()?
+                    .map(|segs| (segs, l.base_gen.clone().unwrap_or_default(), l.stats.clone()))
+            }
+            _ => None,
+        };
+        let Some((segs, gen, st)) = parts else {
+            return self.save();
+        };
+        let attrs = [
+            ("code_format", DELTA_FORMAT.to_string()),
+            ("root_id", self.root_id.clone()),
+            ("base_gen", gen),
+            ("code_files", st.files.to_string()),
+            ("code_symbols", st.symbols.to_string()),
+            ("code_refs", st.refs.to_string()),
+        ];
+        // The old delta's readers are closed before its file is replaced (Windows refuses to replace an open file
+        // that was not opened for sharing delete).
+        self.lazy = None;
+        let res = write_store(&delta_path(&p), &attrs, &segs).and_then(|()| remove_if_there(&log_path(&p)));
+        // Read the store again: the new delta without the log, or (after a failure) the old delta and the log.
+        match Self::load(&p, &self.root_id) {
+            Ok(Stored::Lazy(mut l)) => {
+                let (entries, good) = read_log(&p);
+                for e in entries {
+                    l.overlay_put(e)?;
+                }
+                self.lazy = Some(l);
+                self.log_bytes = good;
+            }
+            _ => {
+                self.idx = Index::default();
+                return Err(INDEX_DAMAGED.into());
+            }
+        }
+        res
+    }
+
+    /// Appends one file's entry to the log, then folds the log away once it passes its size ([`CodeGraph::fold`]).
     /// The index is derived data: a lost line only means that file is re-indexed on its next read.
     fn log(&mut self, path: &str) -> Result<(), String> {
         let Some(p) = self.store.clone() else { return Ok(()) };
-        if !p.exists() || self.log_bytes > MAX_LOG_BYTES {
+        if !p.exists() {
             return self.save();
         }
-        let e = FileEntry {
-            path: path.to_string(),
-            file: self.idx.files.get(path).cloned(),
-            symbols: self.idx.symbols.get(path).cloned().unwrap_or_default(),
-            refs: self.idx.refs.get(path).cloned().unwrap_or_default(),
-        };
-        let body = serde_json::to_vec(&e).map_err(|_| "io".to_string())?;
+        // The file's entry as the index holds it now: the overlay of a lazily opened index (NXDB-58.3c, put there
+        // just before), else the index in memory. Both keep symbols normalized, so the line is the same.
+        let body = match &self.lazy {
+            Some(l) => serde_json::to_vec(l.overlay.get(path).ok_or("io")?),
+            None => serde_json::to_vec(&FileEntry {
+                path: path.to_string(),
+                file: self.idx.files.get(path).cloned(),
+                symbols: self.idx.symbols.get(path).cloned().unwrap_or_default(),
+                refs: self.idx.refs.get(path).cloned().unwrap_or_default(),
+            }),
+        }
+        .map_err(|_| "io".to_string())?;
         let mut line = sha256_hex(&body).into_bytes();
         line.push(b' ');
         line.extend_from_slice(&body);
@@ -1425,7 +2058,13 @@ impl CodeGraph {
             .map_err(|_| "io".to_string())?;
         restrict(&lp)?;
         f.write_all(&line).map_err(|_| "io".to_string())?;
+        drop(f);
         self.log_bytes += line.len() as u64;
+        // A v1 store is decoded whole at every open anyway: its log folds at the old, larger size.
+        let cap = if self.v1 { MAX_LOG_BYTES } else { self.log_fold };
+        if self.log_bytes > cap {
+            self.fold()?;
+        }
         Ok(())
     }
 
@@ -1496,13 +2135,54 @@ impl CodeGraph {
         std::fs::read(&p).map_err(|_| "io".to_string())
     }
 
-    /// Re-indexes one file with references to every name defined in the index before this file is put in (the
-    /// same snapshot nexus-embodb takes), under the global reference budget.
-    fn index_one(&mut self, rel: &str, src: &[u8]) -> Result<(), String> {
+    /// The index entry `src` gives file `rel` now: its symbols, and references to every name defined in the
+    /// index before the entry is put in (the same snapshot nexus-embodb takes), under the global reference budget.
+    /// NXDB-58.3c: a lazily opened index answers from its stored name keys and counts without decoding the whole
+    /// index; only a file using a name longer than `defs/kb` keys hold ([`MAX_NAME_BYTES`]) decodes it first.
+    ///
+    /// # Errors
+    /// `index_damaged` when a block it reads does not verify (nothing has been written then).
+    fn entry_now(&mut self, rel: &str, src: &[u8]) -> Result<FileEntry, String> {
+        let used = used_idents(rel, src)?;
+        if let Some(l) = self.lazy.as_mut() {
+            if used.iter().all(|(n, _)| n.len() <= MAX_NAME_BYTES) {
+                return l.entry_now(rel, src, &used);
+            }
+            self.mem()?;
+        }
         let others = self.idx.nrefs - self.idx.refs.get(rel).map_or(0, Vec::len);
-        let e = entry_for(rel, src, Some(&self.idx.by_name), MAX_REFS.saturating_sub(others))?;
-        self.idx.put(e);
-        Ok(())
+        let names = &self.idx.by_name;
+        entry_for(
+            rel,
+            src,
+            Some((&used, &|n: &str| names.contains_key(n))),
+            MAX_REFS.saturating_sub(others),
+        )
+    }
+
+    /// Puts one file's entry into the index: the overlay of a lazily opened index, else the index in memory.
+    fn put_entry(&mut self, e: FileEntry) -> Result<(), String> {
+        match self.lazy.as_mut() {
+            Some(l) => l.overlay_put(e),
+            None => {
+                self.idx.put(e);
+                Ok(())
+            }
+        }
+    }
+
+    /// Re-indexes one file ([`CodeGraph::entry_now`], then [`CodeGraph::put_entry`]).
+    fn index_one(&mut self, rel: &str, src: &[u8]) -> Result<(), String> {
+        let e = self.entry_now(rel, src)?;
+        self.put_entry(e)
+    }
+
+    /// The symbols of `path` as the index holds them now, `None` when it is not indexed.
+    fn file_symbols(&self, path: &str) -> Result<Option<Vec<Symbol>>, String> {
+        match &self.lazy {
+            Some(l) => l.symbols(path),
+            None => Ok(self.idx.symbols.get(path).cloned()),
+        }
     }
 
     /// (Re)indexes the whole root; files that vanished leave the index. Writes the index partition.
@@ -1593,7 +2273,6 @@ impl CodeGraph {
     fn fresh(&mut self, rel: &str) -> Result<(Vec<u8>, bool), String> {
         let src = self.read_file(rel)?;
         if self.indexed_sha(rel)?.as_deref() != Some(sha256_hex(&src).as_str()) {
-            self.mem()?;
             self.index_one(rel, &src)?;
             self.log(rel)?;
             return Ok((src, true));
@@ -1736,12 +2415,15 @@ impl CodeGraph {
         if new_text.is_empty() || new_text.len() > MAX_REPLACEMENT_BYTES || new_text.contains('\0') {
             return Err("bad_text".into());
         }
-        // A write re-indexes the file against every defined name: the whole index in memory (NXDB-58.3b).
-        self.mem()?;
+        // NXDB-58.3c: a lazily opened index stays lazy: the edit reads the symbol and the stored names it needs.
         let handle = norm_sep(handle);
-        let path = self.idx.get(&handle).ok_or("unknown_symbol")?.path.clone();
-        let (src, _) = self.fresh(&path)?;
-        let s = self.idx.get(&handle).ok_or("unknown_symbol")?.clone();
+        let first = self.symbol(&handle)?.ok_or("unknown_symbol")?;
+        let (src, changed) = self.fresh(&first.path)?;
+        let s = if changed {
+            self.symbol(&handle)?.ok_or("unknown_symbol")?
+        } else {
+            first
+        };
         let old = src.get(s.start_byte..s.end_byte).ok_or("unknown_symbol")?;
         // SECURITY: optimistic concurrency, never overwrite a change the agent has not seen (CWE-367).
         if sha256_hex(old) != expected_sha256 {
@@ -1767,6 +2449,8 @@ impl CodeGraph {
         if self.read_file(&s.path)? != src {
             return Err("changed_since".into());
         }
+        // The file's new index entry before anything is written: a damaged index stops the edit here.
+        let entry = self.entry_now(&s.path, &out)?;
         // Undo bytes first (fsync-ed), then the file, then the journal record.
         let id = body.code_keep_before(&src)?;
         self.atomic_write(&s.path, &out)?;
@@ -1785,14 +2469,11 @@ impl CodeGraph {
             let _ = self.atomic_write(&s.path, &src);
             return Err(e);
         }
-        self.index_one(&s.path, &out)?;
+        self.put_entry(entry)?;
         self.log(&s.path)?;
         let symbol = self
-            .idx
-            .symbols
-            .get(&s.path)
-            .and_then(|v| v.iter().find(|x| x.start_byte == s.start_byte))
-            .cloned();
+            .file_symbols(&s.path)?
+            .and_then(|v| v.into_iter().find(|x| x.start_byte == s.start_byte));
         Ok(EditResult {
             edit: id,
             path: s.path,
@@ -1816,14 +2497,15 @@ impl CodeGraph {
         if sha256_hex(&now) != rec.after_sha {
             return Err("changed_since".into());
         }
-        self.mem()?;
+        // The file's index entry after the undo, before anything is written (a damaged index stops it here).
+        let entry = self.entry_now(&rec.path, &before)?;
         self.atomic_write(&rec.path, &before)?;
         if let Err(e) = body.code_undo(id) {
             // SECURITY: no change without its journal record: put the edited bytes back (fail closed).
             let _ = self.atomic_write(&rec.path, &now);
             return Err(e);
         }
-        self.index_one(&rec.path, &before)?;
+        self.put_entry(entry)?;
         self.log(&rec.path)?;
         Ok(rec.path)
     }

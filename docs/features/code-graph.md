@@ -19,8 +19,11 @@ flowchart LR
   S --> I[index in memory: files, symbols, references]
   I -->|index| P[code.nxdbp partition: keyed blocks]
   I -->|re-index one file| L[code.nxdbp.log line]
+  L -->|fold past 512 KiB| D[code.nxdbp.delta: changed files, keyed blocks]
+  D -->|past a quarter of the base| P
   A[agent] -->|outline / find / refs / callers / read| R[lazy reader: one or two checked blocks per answer]
   R --> P
+  R --> D
   R -->|overlay| L
   A -->|replace handle sha text| E[CodeGraph::replace]
   E -->|1 keep bytes| U[body/code-before/N.before]
@@ -38,7 +41,8 @@ flowchart LR
   skipped), scans every file, then finds references to any defined name (definition lines excluded, at most
   200,000 rows) and writes the whole index as one partition (`--index FILE`). A file whose bytes changed is
   re-indexed on its next `read` / `replace`, and that file's entry is appended to `FILE.log` (each line carries its
-  SHA-256); the log is folded into the partition when it passes 64 MiB or at the next `index`.
+  SHA-256); the log is folded away when it passes 512 KiB (into the delta below; a v1 index: into the partition
+  at 64 MiB) or at the next `index`.
 * **Stored index, read lazily (NXDB-58.3b, format `nxdb-codegraph-v2`)**: four keyed-block segments
   ([files/nxdb-embodied.md](../files/nxdb-embodied.md#code-index-nxdb-codegraph-v2-nxdb-583b-written-now)): `outline/kb` (each file's
   record under `path:` and its symbols under their handles, a file's keys kept in one block when they fit),
@@ -46,10 +50,23 @@ flowchart LR
   (path -> the file's references, read only to rebuild the whole index). Blocks are KB3: a binary key table, so a
   read parses only the value it needs; symbols are compact arrays (the handle and path come from the key). Opening
   checks the manifest and reads nothing else; each segment's block index is read and checked on first use; an
-  answer reads and checks one or two 8 KiB blocks. The log's entries lie over the stored blocks as an overlay. The
-  whole index is decoded only for a write (`replace` / `undo` / a changed file) or `bench`: about 200 ms on the
-  bench tree, once per open. An index from 58.3 (`nxdb-codegraph-v1`) still opens (decoded whole) and is written
-  as v2 by the next `index`.
+  answer reads and checks one or two 8 KiB blocks. The log's entries lie over the stored blocks as an overlay. An
+  index from 58.3 (`nxdb-codegraph-v1`) still opens (decoded whole) and is written as v2 by the next `index`.
+* **Writes stay lazy (NXDB-58.3c)**: `replace`, `undo` and a changed file re-read build the file's new entry from
+  the stored name keys (which names the index defines: `defs/kb` key tables, values unparsed, one block read per
+  group of names) and the stored counts, before anything is written; the entry joins the overlay and the log. The
+  whole index is decoded only for `bench`, a new base, or a file using a name longer than 256 bytes.
+* **Delta partition (NXDB-58.3c, format `nxdb-codegraph-delta-v1`)**: every open parses the whole log, so a log
+  past 512 KiB is folded into `FILE.delta`, a second partition holding the changed files
+  ([files/nxdb-embodied.md](../files/nxdb-embodied.md#code-index-delta-nxdb-codegraph-delta-v1-nxdb-583c)):
+  `outline/kb` and `refs/kb` keyed as in the base, `defs/kb` and `uses/kb` keyed `name NUL path` (one key per name
+  and file), `paths/json` (the paths it holds: they hide the base's versions) and `hidden/kb` (the names those base
+  versions define). Answers combine base (minus the delta's and the log's files), delta (minus the log's files) and
+  the log. A fold writes back every old delta block that keeps all its keys and gains none, as it is, and regroups
+  the rest from their stored bytes (31 ms for a 5.2 MB delta on the bench tree). The base carries a random
+  generation (`code_gen`); the delta names it (`base_gen`) and is ignored over any other base. Once the delta plus
+  the log would pass a quarter of the base, the fold writes a new base instead (whole decode and rewrite: about
+  0.7 s on the bench tree) and removes the delta and the log.
 * **Edits** need a body (the agent's journal, [embodied-body.md](embodied-body.md)): the bytes the edit replaces are
   kept as `code-before/<id>.before` in the body folder (synced), the file is written atomically, then a `code_edit`
   record is journaled (root hash, path, handle, whole-file SHA-256 before and after, size). If the record is refused,
@@ -68,9 +85,12 @@ flowchart LR
 | Unaudited changes | every edit and undo is a hash-chained body record; a refused record puts the file back | NIST AU-2, AU-10 |
 | Tampered undo bytes | size and SHA-256 checked against the journal before an undo writes them; `nxdb body verify` checks every kept file | NIST SI-7, CWE-345 |
 | Tampered, torn or swapped index | the partition manifest is verified on open and bound to its root id (a bad one, or one built for another root, is ignored and rebuilt by `index`); v2: each block index is used only if its SHA-256 matches the manifest attribute, each block only if its SHA-256 matches the index (a damaged block answers `index_damaged`; a write that meets one refuses with `index_damaged` and drops the damaged index from memory until `index` rebuilds it); a log line whose hash fails ends the log | NIST SI-7, CWE-345 |
+| Stale or swapped delta (NXDB-58.3c) | a delta is used only over the base whose random 128-bit generation it names, for the same root; a delta of another base (a crash after a new base) is ignored; a delta that fails to verify makes the store unusable (`index_damaged` until `index` rebuilds it and removes the delta); a link at the delta or log path is refused (`bad_store`) | NIST SI-7, CWE-345, CWE-59 |
+| Damage carried through a fold (NXDB-58.3c) | a fold checks every old delta block against its hash before copying or regrouping it; a block written back keeps its verified hash, so a damaged block can never be re-hashed as good; the delta is written atomically before the log is removed (a crash in between replays lines the delta already holds) | NIST SI-7, CWE-345 |
+| A damaged block met by an edit (NXDB-58.3c) | the edit builds the file's new index entry before writing anything: a damaged block stops it with `index_damaged`, the file untouched and nothing journaled | NIST SI-7, CWE-345 |
 | Hostile but well-hashed index bytes | block indexes and KB3 key tables are bounds-checked with checked arithmetic, keys must be UTF-8, strictly increasing and inside their block's range, a key table must tile its block exactly; counts come from the manifest and are checked against what the blocks hold | CWE-20, CWE-125, CWE-190, CWE-400 |
 | Leaking the user's paths | the journal names the root by a salted SHA-256 (16 hex), never its path; index files 0600 / owner-only ACL | CWE-200, CWE-359, CWE-732 |
-| Resource exhaustion | file <= 2 MiB, files <= 50,000, depth <= 32, replacement <= 1 MiB (checked before the CLI reads it), references <= 200,000, undo bytes <= 64 MiB per body (oldest dropped), log <= 64 MiB; v2: a segment <= 1 GiB, <= 1,048,576 blocks, keys <= 4,096 bytes, names asked 1..=256 bytes without NUL (`bad_name`), at most one checked block kept per segment | CWE-400, CWE-770 |
+| Resource exhaustion | file <= 2 MiB, files <= 50,000, depth <= 32, replacement <= 1 MiB (checked before the CLI reads it), references <= 200,000, undo bytes <= 64 MiB per body (oldest dropped), log <= 512 KiB before a fold (v1: 64 MiB), delta path list <= 64 MiB; v2: a segment <= 1 GiB, <= 1,048,576 blocks, keys <= 4,096 bytes, names asked 1..=256 bytes without NUL (`bad_name`), at most one checked block kept per segment | CWE-400, CWE-770 |
 | Regex blow-ups | hand-written scanners, no regular expressions; JS nesting capped at 32 | CWE-1333, CWE-674 |
 | Running project code | nothing is executed; file contents are data | |
 
@@ -103,9 +123,15 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 * **Open is lazy since NXDB-58.3b** (one-shot open + find 310-319 us vs embodb 423-441 us on a 1,167-file,
   33,718-symbol tree, peak memory 5.8 vs 6.2-6.3 MB; [research](../research/nxdb58-code-graph.md#nxdb-583b-lazy-index)).
   Before it, open decoded the whole index (146 ms, about 91 MB).
-* **The first write after an open decodes the whole index** (about 200 ms on that tree): a one-shot `replace` CLI
-  call pays it, where embodb's replace needs no load (about 27 ms in all). A long-running agent pays it once. Fix
-  row NXDB-58.3c (write from the stored names without decoding the rest).
+* **Writes are lazy since NXDB-58.3c**: a one-shot `replace` (open + replace in a fresh process) takes 10.5-16.9 ms
+  vs embodb's 28.4-34.7 ms on that tree, undo 8.6-11.1 vs 27.3-34.8 ms, with the same file bytes, answers and
+  journal record ([research](../research/nxdb58-code-graph.md#nxdb-583c-one-shot-writes-and-the-delta)). Before
+  it, the first write after an open decoded the whole index (about 200 ms).
+* **A new base is written now and then** (NXDB-58.3d open): once the delta passes a quarter of the base (about 150
+  distinct files changed on the bench tree), the fold that does it decodes and rewrites the whole index: one edit
+  in 400 paid 0.74 s on one seed, where embodb's slowest edit was 70 ms. A fold (every ~512 KiB of log) adds about
+  30 ms to the edit that triggers it; edit p99 was under embodb's on two seeds of three (46.6 / 48.1 vs 57.2 /
+  55.3 ms) and 4 ms over on one (54.8 vs 50.7 ms).
 * `find` and `refs` read the index as it is; a file changed outside the agent shows its new symbols after its next
   `read` / `replace` or the next `index` (as in embodb).
 * References are by name (no type resolution): a common name matches every use.
@@ -120,7 +146,7 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 |---|---|---|
 | `bad_root` | the root is not a folder | pass the project folder |
 | `bad_store` | the index path is a link or a special file | use a plain file path you own |
-| `index_damaged` | a stored block or block index does not match its hash (v2) | run `nxdb code index` again (the root's files are never touched) |
+| `index_damaged` | a stored block or block index does not match its hash (v2), or the delta (`FILE.delta`) does not verify | run `nxdb code index` again (the root's files are never touched; it removes the delta and the log) |
 | `bad_name` | the name asked of `find` / `refs` / `callers` is empty, longer than 256 bytes or holds a NUL | ask a real symbol name |
 | `unknown_symbol` | the handle is not in the index (or the file changed and the symbol is gone) | `outline` / `find` again, or `index` |
 | `changed_since` | the symbol or file changed since it was read | `read` again, then replace with the new hash |
@@ -132,9 +158,14 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 
 ## 8. Test evidence
 
-`crates/nxdb/tests/body_code.rs` (12 tests: embodb's 8 mirrored plus journal, undo-byte, root, stored-index
-damage and `lazy_store_answers_as_the_index_in_memory`, which compares every answer of a lazily opened index with
-the index in memory before and after logged edits), unit tests `body_code::tests` (v1 stores still read, `find`
-picks as the index does) and `body_kb::tests` (KB3 round trip and hostile key tables, grouped blocks, prefix reads,
-the kept block), `body::tests::a_v1_checkpoint_still_opens_and_the_next_fold_writes_v2`; bench results in
+`crates/nxdb/tests/body_code.rs` (15 tests: embodb's 8 mirrored plus journal, undo-byte, root, stored-index
+damage (a lazy edit meeting a damaged block refuses with the file untouched), `lazy_store_answers_as_the_index_in_memory`
+(every answer of a lazily opened index against the index in memory before and after logged edits), and NXDB-58.3c's
+`lazy_edits_match_edits_on_the_whole_index` (the same log bytes as edits on the whole index, through names that
+leave, come back, fill two definition pages and pass 256 bytes), `delta_folds_answer_as_the_whole_index` (a fold
+after every line, every answer compared after every step, 149 files in the delta, a delta file losing a name) and
+`delta_crash_order_staleness_and_damage` (log replay over a delta that holds it, a stale delta ignored, a damaged or
+truncated delta never used, a link at the delta path refused)), unit tests `body_code::tests` (v1 stores still
+read, `find` picks as the index does) and `body_kb::tests` (KB3 round trip and hostile key tables, grouped blocks,
+prefix reads, the kept block, `has_keys`, the block-reusing merge), `body::tests::a_v1_checkpoint_still_opens_and_the_next_fold_writes_v2`; bench results in
 [research/nxdb58-code-graph.md](../research/nxdb58-code-graph.md).

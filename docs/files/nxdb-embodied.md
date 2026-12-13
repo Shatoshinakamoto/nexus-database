@@ -261,9 +261,11 @@ permissions as the body.
 
 ### Code index `nxdb-codegraph-v2` (NXDB-58.3b, written now)
 
-Same `FILE` / `FILE.log` pair; the log is unchanged (file entries as above). The partition (chunk size 256 KiB) has
-attributes `code_format` = `nxdb-codegraph-v2`, `root_id`, and the counts `code_files`, `code_symbols`, `code_refs`
-(decimal; files <= 50,000, references <= 200,000, else `bad_store`), and four segments of kind `table`, each a
+Same `FILE` / `FILE.log` pair (plus `FILE.delta` since NXDB-58.3c, below); the log is unchanged (file entries as
+above). The partition (chunk size 256 KiB) has attributes `code_format` = `nxdb-codegraph-v2`, `root_id`, the counts
+`code_files`, `code_symbols`, `code_refs` (decimal; files <= 50,000, references <= 200,000, else `bad_store`), since
+NXDB-58.3c `code_gen` (the base's generation: 32 hex from 16 CSPRNG bytes, new at every write of the base; a base
+without it is read, but no delta is written over it until it is written again), and four segments of kind `table`, each a
 keyed-blocks segment KB3 (`crates/nxdb/src/body_kb.rs`) with its `kb_index_sha256` attribute:
 
 | Segment | Key | Value (compact JSON) |
@@ -283,6 +285,42 @@ split). Reading: the manifest must verify and carry the right `code_format`, `ro
 used only if its SHA-256 matches `kb_index_sha256`, a block only if its SHA-256 matches its index entry; keys must be
 UTF-8, strictly increasing and inside their block's range and a key table must tile its block exactly (else
 `index_damaged`). An index with a key longer than 4,096 bytes is written as v1.
+
+### Code index delta `nxdb-codegraph-delta-v1` (NXDB-58.3c)
+
+| Path | What | Written |
+|---|---|---|
+| `FILE.log` | as above; since NXDB-58.3c a v2 store folds it away once it passes 512 KiB (`LOG_FOLD_BYTES`; a runtime setting `set_log_fold_bytes`, never stored) | appended after every edit, undo or changed-file read; removed by a fold |
+| `FILE.delta` | partition (chunk size 256 KiB) holding the files changed since the base was written | by a fold: temp file + atomic rename, owner-only, then the log is removed; removed when a new base is written |
+
+Attributes: `code_format` = `nxdb-codegraph-delta-v1`, `root_id` (as the base), `base_gen` (the base's `code_gen`
+it was written over) and the counts `code_files`, `code_symbols`, `code_refs` of base and delta together. Segments
+(kind `table`; the `/kb` ones KB3 with `kb_index_sha256`):
+
+| Segment | Key | Value |
+|---|---|---|
+| `outline/kb` | as the base's | as the base's (the delta's files only) |
+| `defs/kb` | name + NUL + path | that file's definitions of the name: an array of the base's `defs/kb` items |
+| `uses/kb` | name + NUL + path | that file's lines using the name, sorted |
+| `refs/kb` | a path | as the base's |
+| `hidden/kb` | a name | `0`: a name the base's versions of the delta's paths define (their base `defs/kb` items may be hidden) |
+| `paths/json` | (whole segment, at most 64 MiB) | JSON array of every path the delta holds, sorted, distinct, each a safe relative path (at most 50,000); a path without an `outline/kb` file record left the index |
+
+Reading: the delta is used only if it is a regular file (a link: `bad_store`), verifies, and carries
+`code_format`, `root_id` and a `base_gen` equal to the base's `code_gen`; a delta whose format, root or generation
+does not match is ignored (a crash after a new base was written and before the delta was removed); a delta that does
+not verify or whose path list is malformed makes the store unusable (`index_damaged` / `bad_store` until `index`
+rebuilds the store and removes the delta). Answers: the base's keys of files outside the delta and the log, the
+delta's keys of files outside the log, and the log. A definition of a name in `hidden/kb` (or defined by the base
+version of a logged file) counts only if one is found outside the delta's and the log's files.
+
+Folding (`log` past 512 KiB): when the base has a `code_gen` and (delta bytes + log bytes) x 4 <= base bytes, a new
+delta is written: the old delta's keys of files the log does not hold (every old block checked against its hash;
+a block that loses and gains no key is written back as it is, with its hash; the others regrouped from their
+stored bytes), the log's files, the paths of both and the grown `hidden/kb`; then the log is removed. Otherwise
+(or when a new key would pass 4,096 bytes) a new base is written from the whole index and the delta and the log are
+removed. A crash between writing the delta and removing the log replays log lines the delta already holds: the same
+entries again, the same index.
 
 ## Changing this format
 
