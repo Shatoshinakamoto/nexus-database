@@ -2,6 +2,25 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.1b: route plans on numbered states)
+
+### Changed
+- `nxdb::body_atlas` plans walk state numbers instead of 32-character ids: numbers given at first sight (derived on
+  open, never stored), each state's edges kept in plan order at write time, edge costs stored, a distance table by
+  state number (a hash map above 65,536 states), cost ties broken on the id's 128-bit value (same order as the id
+  string, so the same routes as nexus-embodb). Plan p50 1k screens 390 -> 80 us, 10k 8.7 -> 2.0 ms (embodb 4.0 /
+  53 ms); routes identical on all 3,999 bench pairs. Results in
+  [research/nxdb58-body-wave1.md](research/nxdb58-body-wave1.md#nxdb-581b-plans-on-numbered-states-2026-12-13).
+- The edge index is keyed by (from number, to number, action) instead of three strings (less memory per edge).
+
+### Added
+- Unit test `numbered_plans_match_the_string_plan_dense_sparse_and_after_reload` (the wave-1 string search kept as
+  the reference; dense table, hash-map table and a reloaded atlas all give its routes).
+- Plan row NXDB-58.1c (search from both ends: study first, parity question).
+
+### Removed
+- Nothing. A 4-ary heap was tried and dropped (no gain: 105 vs 80 us at 1k, 2.3 vs 2.0 ms at 10k).
+
 ## 2026-12-13 (NXDB-58.0..58.2: embodied body spine, screen atlas and task ledger)
 
 ### Added

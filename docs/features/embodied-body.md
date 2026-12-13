@@ -49,7 +49,10 @@ flowchart LR
   it, the next writer cuts it. A whole line that does not match its hash is an error (never silently dropped).
 * **Plans** walk adjacency lists in memory (no database query per visited screen). Edges are ordered by reliability,
   then action, then target, which is the order nexus-embodb's primary-key index gives, so both plan the same route
-  even when costs tie.
+  even when costs tie. Since NXDB-58.1b each state has a number (given at first sight, rebuilt on open, never
+  stored), each state's edge list is kept in that order at write time, each edge keeps its cost, and cost ties break
+  on the id's 128-bit value (the same order as the id string): a 10,000-screen plan takes 2.0 ms instead of 8.7
+  (embodb 53 ms), same routes.
 * **Picture states** are found through a band index: the 64-bit hash is cut into radius + 1 bands, so any stored hash
   within the radius equals the new one exactly in at least one band (pigeonhole); only those candidates are compared
   bit by bit. Exact up to radius 15; larger radii fall back to a scan (still exact). The nearest state wins, ties by

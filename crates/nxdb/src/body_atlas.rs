@@ -9,6 +9,9 @@
 //          query a database once per visited screen), picture states are found through a band index (every
 //          state within the Hamming radius shares at least one exact band: pigeonhole) instead of a scan of every
 //          picture state, and every change is one hash-chained journal record (body.rs).
+//          NXDB-58.1b: every state also gets a number when it is first seen (derived, never stored), each state's
+//          edges are kept in plan order at write time, and each edge keeps its cost (-ln reliability), so a plan
+//          walks integers and pre-sorted lists instead of hashing 32-character ids and sorting at every pop.
 // Inputs:  accessibility trees, grayscale frames, actions and labels from an agent or model (UNTRUSTED).
 // Outputs: state ids, routes, counts. The atlas never acts on the computer.
 // Security controls:
@@ -26,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// Deepest accessibility tree accepted.
 pub const MAX_DEPTH: usize = 64;
@@ -177,15 +181,31 @@ pub struct EdgeRec {
     pub peer: bool,
 }
 
+/// Derived per-edge numbers a plan reads (NXDB-58.1b): both ends as state numbers, the reliability and the cost.
+#[derive(Debug, Clone, Copy)]
+struct EdgeMeta {
+    from: u32,
+    to: u32,
+    rel: f64,
+    /// `-ln(rel)`: the Dijkstra edge weight, computed once per write instead of once per relaxation.
+    cost: f64,
+}
+
 /// The atlas: stored maps (checkpointed) and derived indexes (rebuilt on load, never stored).
 #[derive(Debug, Default)]
 pub struct Atlas {
     pub(crate) states: BTreeMap<String, StateRec>,
     pub(crate) edges: Vec<EdgeRec>,
-    /// (from, action, to) -> index in `edges`.
-    edge_at: HashMap<(String, String, String), usize>,
-    /// from -> indexes in `edges` (the adjacency list a plan walks).
-    out: HashMap<String, Vec<usize>>,
+    /// State id -> state number (order of first sight; derived, so a reloaded atlas may number differently).
+    num: HashMap<String, u32>,
+    /// State number -> the id's 128-bit value (orders as the id string does; plan tie-breaks read it).
+    keys: Vec<u128>,
+    /// Edge index -> derived numbers (parallel to `edges`).
+    meta: Vec<EdgeMeta>,
+    /// (from number, to number, action key) -> index in `edges`.
+    edge_at: HashMap<(u32, u32, String), usize>,
+    /// From number -> edge indexes, always in [`edge_cmp`] (the adjacency list a plan walks).
+    out: Vec<Vec<u32>>,
     /// (app, label) -> state id.
     labels: HashMap<(String, String), String>,
     /// app -> picture-state band index.
@@ -422,22 +442,26 @@ pub fn dhash(gray: &[u8], width: usize, height: usize) -> Result<u64, String> {
     Ok(h)
 }
 
+/// A plan's heap entry: cost so far, the state's id as a number (to break cost ties), and the state number.
+/// State ids are 32 lower-case hex characters, so their 128-bit value orders exactly as the id strings do: the tie
+/// rule stays "smaller id first" (as nexus-embodb) without a string compare in every heap step.
 #[derive(PartialEq)]
-struct Node<'a> {
+struct Node {
     cost: f64,
-    id: &'a str,
+    key: u128,
+    n: u32,
 }
-impl Eq for Node<'_> {}
-impl Ord for Node<'_> {
+impl Eq for Node {}
+impl Ord for Node {
     fn cmp(&self, o: &Self) -> Ordering {
         // Min-heap on cost; ties broken by id for determinism.
         o.cost
             .partial_cmp(&self.cost)
             .unwrap_or(Ordering::Equal)
-            .then_with(|| o.id.cmp(self.id))
+            .then_with(|| o.key.cmp(&self.key))
     }
 }
-impl PartialOrd for Node<'_> {
+impl PartialOrd for Node {
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
     }
@@ -447,15 +471,83 @@ fn reliability(e: &EdgeRec) -> f64 {
     (e.ok as f64 + 1.0) / ((e.ok + e.fail) as f64 + 2.0)
 }
 
-/// Edge order used everywhere a state's edges are listed: most reliable first, then by action and target state.
-/// nexus-embodb reads a state's edges through its (from, action, to) primary-key index and sorts them stably by
-/// reliability, which gives this same order, so both plan identical routes even when costs tie.
+/// The reference edge order (tests check the kept-sorted lists against it): most reliable first, then by action
+/// and target state.
+#[cfg(test)]
 fn edge_order(a: &EdgeRec, b: &EdgeRec) -> Ordering {
     reliability(b)
         .partial_cmp(&reliability(a))
         .unwrap_or(Ordering::Equal)
         .then_with(|| a.action.cmp(&b.action))
         .then_with(|| a.to.cmp(&b.to))
+}
+
+/// Edge order used everywhere a state's edges are listed: most reliable first, then by action and target state.
+/// nexus-embodb reads a state's edges through its (from, action, to) primary-key index and sorts them stably by
+/// reliability, which gives this same order, so both plan identical routes even when costs tie. Reads the stored
+/// reliability (the same value `reliability` gives for the edge's counts).
+fn edge_cmp(edges: &[EdgeRec], meta: &[EdgeMeta], a: u32, b: u32) -> Ordering {
+    let (ea, eb) = (&edges[a as usize], &edges[b as usize]);
+    meta[b as usize]
+        .rel
+        .partial_cmp(&meta[a as usize].rel)
+        .unwrap_or(Ordering::Equal)
+        .then_with(|| ea.action.cmp(&eb.action))
+        .then_with(|| ea.to.cmp(&eb.to))
+}
+
+/// Hasher for state numbers in the sparse distance map of a plan.
+/// SECURITY: keys are numbers this atlas hands out in sequence, never chosen by a caller, so a weak multiplicative
+/// hash cannot be steered into collisions (CWE-407 does not apply); attacker-named keys keep the default SipHash.
+#[derive(Default)]
+struct NumHasher(u64);
+impl Hasher for NumHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.0 = u64::from(n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// Atlases up to this many states plan with a dense distance table (one slot per state, allocated per plan);
+/// bigger ones use a hash map sized by the states a plan actually reaches (memory per plan stays bounded by the
+/// search, not by the atlas: NIST SC-6 resource availability).
+const DENSE_PLAN_STATES: usize = 1 << 16;
+
+/// Best known cost and the edge that reached each state during one plan.
+enum Dist {
+    Dense(Vec<(f64, u32)>),
+    Sparse(HashMap<u32, (f64, u32), BuildHasherDefault<NumHasher>>),
+}
+
+impl Dist {
+    fn new(states: usize, dense_limit: usize) -> Self {
+        if states <= dense_limit {
+            Dist::Dense(vec![(f64::INFINITY, u32::MAX); states])
+        } else {
+            Dist::Sparse(HashMap::default())
+        }
+    }
+    fn get(&self, n: u32) -> (f64, u32) {
+        match self {
+            Dist::Dense(v) => v[n as usize],
+            Dist::Sparse(m) => m.get(&n).copied().unwrap_or((f64::INFINITY, u32::MAX)),
+        }
+    }
+    fn set(&mut self, n: u32, cost: f64, via: u32) {
+        match self {
+            Dist::Dense(v) => v[n as usize] = (cost, via),
+            Dist::Sparse(m) => {
+                m.insert(n, (cost, via));
+            }
+        }
+    }
 }
 
 impl Atlas {
@@ -511,20 +603,51 @@ impl Atlas {
             });
             p.insert(h, &id);
         }
+        // Number the state (NXDB-58.1b). MAX_STATES (1,000,000) keeps numbers far below u32::MAX.
+        let n = u32::try_from(self.keys.len()).map_err(|_| "atlas: too many states".to_string())?;
+        // SECURITY: every caller checked `is_state_id` (32 lower-case hex), so this parse cannot fail; refuse
+        // rather than panic if that ever changes (CWE-20).
+        let key = u128::from_str_radix(&id, 16).map_err(|_| "atlas: bad state id".to_string())?;
+        self.num.insert(id.clone(), n);
+        self.keys.push(key);
+        self.out.push(Vec::new());
         self.states.insert(id, s);
         Ok(())
     }
 
     fn insert_edge(&mut self, e: EdgeRec) -> Result<(), String> {
-        let key = (e.from.clone(), e.action.clone(), e.to.clone());
+        let (Some(&f), Some(&t)) = (self.num.get(&e.from), self.num.get(&e.to)) else {
+            return Err("atlas: edge names an unknown state".into());
+        };
+        let key = (f, t, e.action.clone());
         if self.edge_at.contains_key(&key) {
             return Err("atlas: edge repeated".into());
         }
-        let i = self.edges.len();
-        self.out.entry(e.from.clone()).or_default().push(i);
-        self.edge_at.insert(key, i);
+        // MAX_EDGES (5,000,000) keeps edge indexes far below u32::MAX.
+        let i = u32::try_from(self.edges.len()).map_err(|_| "atlas: too many edges".to_string())?;
+        let rel = reliability(&e);
+        self.meta.push(EdgeMeta {
+            from: f,
+            to: t,
+            rel,
+            cost: -rel.ln(),
+        });
         self.edges.push(e);
+        self.edge_at.insert(key, i as usize);
+        self.place(i);
         Ok(())
+    }
+
+    /// Puts edge `i` at its [`edge_cmp`] place in its state's list. The rest of the list is already in order
+    /// (only `i` changed), so this is one removal and one binary-searched insertion: O(out-degree) per write.
+    fn place(&mut self, i: u32) {
+        let (edges, meta) = (&self.edges, &self.meta);
+        let list = &mut self.out[meta[i as usize].from as usize];
+        if let Some(p) = list.iter().position(|&x| x == i) {
+            list.remove(p);
+        }
+        let at = list.partition_point(|&x| edge_cmp(edges, meta, x, i) == Ordering::Less);
+        list.insert(at, i);
     }
 
     /// Changes the picture radius (rebuilds the band indexes).
@@ -611,8 +734,10 @@ impl Atlas {
     /// drops the peer's counts.
     pub(crate) fn apply_edge(&mut self, from: &str, action: &str, to: &str, ok: bool, t: u64) -> Result<(), String> {
         self.check_edge(from, action, to)?;
-        let key = (from.to_string(), action.to_string(), to.to_string());
-        if let Some(&i) = self.edge_at.get(&key) {
+        let (Some(&f), Some(&tn)) = (self.num.get(from), self.num.get(to)) else {
+            return Err("unknown_state".into());
+        };
+        if let Some(&i) = self.edge_at.get(&(f, tn, action.to_string())) {
             let e = &mut self.edges[i];
             if e.peer {
                 e.ok = 0;
@@ -625,6 +750,11 @@ impl Atlas {
                 e.fail += 1;
             }
             e.last_ms = t;
+            // The counts changed, so the reliability, the cost and the edge's place in its list do too.
+            let rel = reliability(e);
+            self.meta[i].rel = rel;
+            self.meta[i].cost = -rel.ln();
+            self.place(i as u32);
             return Ok(());
         }
         if self.edges.len() >= MAX_EDGES {
@@ -698,19 +828,17 @@ impl Atlas {
         v
     }
 
-    /// Edge indexes leaving `id`, in [`edge_order`].
-    fn ordered_out(&self, id: &str) -> Vec<usize> {
-        let mut out: Vec<usize> = self.out.get(id).cloned().unwrap_or_default();
-        out.sort_by(|&x, &y| edge_order(&self.edges[x], &self.edges[y]));
-        out
+    /// Edge indexes leaving `id`, in [`edge_cmp`] (kept in that order at every write).
+    fn ordered_out(&self, id: &str) -> &[u32] {
+        self.num.get(id).map_or(&[], |&n| self.out[n as usize].as_slice())
     }
 
     /// Actions known from state `id`, with their reliability, most reliable first.
     pub fn affordances(&self, id: &str) -> Vec<Step> {
         self.ordered_out(id)
-            .into_iter()
-            .map(|i| {
-                let e = &self.edges[i];
+            .iter()
+            .map(|&i| {
+                let e = &self.edges[i as usize];
                 Step {
                     from: e.from.clone(),
                     action: Action::from_key(&e.action),
@@ -723,10 +851,13 @@ impl Atlas {
 
     /// Success and failure counts of one edge, `(0, 0)` when unknown.
     pub fn edge_counts(&self, from: &str, action: &Action, to: &str) -> Result<(u64, u64), String> {
-        let key = (from.to_string(), action.key()?, to.to_string());
+        let key = action.key()?;
+        let (Some(&f), Some(&t)) = (self.num.get(from), self.num.get(to)) else {
+            return Ok((0, 0));
+        };
         Ok(self
             .edge_at
-            .get(&key)
+            .get(&(f, t, key))
             .map_or((0, 0), |&i| (self.edges[i].ok, self.edges[i].fail)))
     }
 
@@ -737,53 +868,74 @@ impl Atlas {
     /// # Errors
     /// `unknown_state`; `store` when the route reconstruction is inconsistent.
     pub fn plan(&self, from: &str, goal: &str, min_reliability: f64) -> Result<Option<Route>, String> {
-        if !self.states.contains_key(from) || !self.states.contains_key(goal) {
+        self.plan_with(from, goal, min_reliability, DENSE_PLAN_STATES)
+    }
+
+    /// [`Atlas::plan`] with the dense / sparse distance-table switch as a parameter (tests run both).
+    fn plan_with(
+        &self,
+        from: &str,
+        goal: &str,
+        min_reliability: f64,
+        dense_limit: usize,
+    ) -> Result<Option<Route>, String> {
+        let (Some(&s), Some(&g)) = (self.num.get(from), self.num.get(goal)) else {
             return Err("unknown_state".into());
-        }
-        let mut dist: HashMap<&str, f64> = HashMap::new();
-        let mut prev: HashMap<&str, usize> = HashMap::new();
+        };
+        let mut dist = Dist::new(self.keys.len(), dense_limit);
         let mut heap = BinaryHeap::new();
-        dist.insert(from, 0.0);
-        heap.push(Node { cost: 0.0, id: from });
+        dist.set(s, 0.0, u32::MAX);
+        heap.push(Node {
+            cost: 0.0,
+            key: self.keys[s as usize],
+            n: s,
+        });
         // Bound the search (CWE-400): an atlas can be large, a route is short.
         let mut pops = 0usize;
-        while let Some(Node { cost, id }) = heap.pop() {
+        while let Some(Node { cost, n, .. }) = heap.pop() {
             pops += 1;
-            if pops > 200_000 || id == goal {
+            if pops > 200_000 || n == g {
                 break;
             }
-            if cost > *dist.get(id).unwrap_or(&f64::INFINITY) {
+            if cost > dist.get(n).0 {
                 continue;
             }
-            // The same order nexus-embodb relaxes edges in (see `edge_order`).
-            for i in self.ordered_out(id) {
-                let e = &self.edges[i];
-                let r = reliability(e);
-                if r < min_reliability || e.to == id {
+            // The same order nexus-embodb relaxes edges in (see `edge_cmp`); the list is kept sorted at write.
+            for &i in &self.out[n as usize] {
+                let m = self.meta[i as usize];
+                if m.rel < min_reliability || m.to == n {
                     continue;
                 }
-                let c = cost - r.ln();
-                if c < *dist.get(e.to.as_str()).unwrap_or(&f64::INFINITY) {
-                    dist.insert(e.to.as_str(), c);
-                    heap.push(Node { cost: c, id: &e.to });
-                    prev.insert(e.to.as_str(), i);
+                // `cost + (-ln r)` is bit-identical to the `cost - ln r` nexus-embodb computes (IEEE 754).
+                let c = cost + m.cost;
+                if c < dist.get(m.to).0 {
+                    dist.set(m.to, c, i);
+                    heap.push(Node {
+                        cost: c,
+                        key: self.keys[m.to as usize],
+                        n: m.to,
+                    });
                 }
             }
         }
-        if !dist.contains_key(goal) {
+        if dist.get(g).0.is_infinite() {
             return Ok(None);
         }
         let mut steps = Vec::new();
-        let mut cur = goal;
-        while cur != from {
-            let e = &self.edges[*prev.get(cur).ok_or("store")?];
+        let mut cur = g;
+        while cur != s {
+            let via = dist.get(cur).1;
+            let (e, m) = (
+                self.edges.get(via as usize).ok_or("store")?,
+                self.meta.get(via as usize).ok_or("store")?,
+            );
             steps.push(Step {
                 from: e.from.clone(),
                 action: Action::from_key(&e.action),
                 to: e.to.clone(),
-                reliability: reliability(e),
+                reliability: m.rel,
             });
-            cur = &e.from;
+            cur = m.from;
             if steps.len() > 10_000 {
                 return Err("store".into());
             }
@@ -850,6 +1002,122 @@ mod tests {
                 .map(|(_, id)| id.as_str());
             assert_eq!(p.nearest(h), scan, "probe {k}");
         }
+    }
+
+    /// The plan before NXDB-58.1b (string-keyed maps, edges sorted at every pop), kept as the reference the
+    /// numbered plan must match route for route.
+    fn plan_reference(a: &Atlas, from: &str, goal: &str, min_r: f64) -> Option<Vec<(String, String, String)>> {
+        #[derive(PartialEq)]
+        struct N<'a>(f64, &'a str);
+        impl Eq for N<'_> {}
+        impl Ord for N<'_> {
+            fn cmp(&self, o: &Self) -> Ordering {
+                o.0.partial_cmp(&self.0)
+                    .unwrap_or(Ordering::Equal)
+                    .then_with(|| o.1.cmp(self.1))
+            }
+        }
+        impl PartialOrd for N<'_> {
+            fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+                Some(self.cmp(o))
+            }
+        }
+        let mut out: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, e) in a.edges.iter().enumerate() {
+            out.entry(e.from.as_str()).or_default().push(i);
+        }
+        let mut dist: HashMap<&str, f64> = HashMap::new();
+        let mut prev: HashMap<&str, usize> = HashMap::new();
+        let mut heap = BinaryHeap::new();
+        dist.insert(from, 0.0);
+        heap.push(N(0.0, from));
+        while let Some(N(cost, id)) = heap.pop() {
+            if id == goal {
+                break;
+            }
+            if cost > *dist.get(id).unwrap_or(&f64::INFINITY) {
+                continue;
+            }
+            let mut o = out.get(id).cloned().unwrap_or_default();
+            o.sort_by(|&x, &y| edge_order(&a.edges[x], &a.edges[y]));
+            for i in o {
+                let e = &a.edges[i];
+                let r = reliability(e);
+                if r < min_r || e.to == id {
+                    continue;
+                }
+                let c = cost - r.ln();
+                if c < *dist.get(e.to.as_str()).unwrap_or(&f64::INFINITY) {
+                    dist.insert(e.to.as_str(), c);
+                    heap.push(N(c, &e.to));
+                    prev.insert(e.to.as_str(), i);
+                }
+            }
+        }
+        dist.get(goal)?;
+        let mut steps = Vec::new();
+        let mut cur = goal;
+        while cur != from {
+            let e = &a.edges[prev[cur]];
+            steps.push((e.from.clone(), e.action.clone(), e.to.clone()));
+            cur = &e.from;
+        }
+        steps.reverse();
+        Some(steps)
+    }
+
+    fn route_keys(r: Option<Route>) -> Option<Vec<(String, String, String)>> {
+        r.map(|r| {
+            r.steps
+                .into_iter()
+                .map(|s| (s.from, s.action.key().unwrap(), s.to))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn numbered_plans_match_the_string_plan_dense_sparse_and_after_reload() {
+        // A random atlas with many cost ties (few distinct counts) so tie-breaking is exercised.
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut a = Atlas::new();
+        let n = 300usize;
+        let ids: Vec<String> = (0..n)
+            .map(|i| sha256_hex(format!("s{i}").as_bytes())[..32].to_string())
+            .collect();
+        for (i, id) in ids.iter().enumerate() {
+            a.apply_state(id, "app", "tree", None, 1, i as u64).unwrap();
+        }
+        for k in 0..6_000u64 {
+            let f = (next() % n as u64) as usize;
+            let t = (next() % n as u64) as usize;
+            let act = format!("click|b{}", next() % 3);
+            a.apply_edge(&ids[f], &act, &ids[t], next() % 3 != 0, k).unwrap();
+        }
+        // Every kept list equals a full sort by the reference order.
+        for id in &ids {
+            let mut want: Vec<u32> = a.ordered_out(id).to_vec();
+            want.sort_by(|&p, &q| edge_order(&a.edges[p as usize], &a.edges[q as usize]));
+            assert_eq!(a.ordered_out(id), want.as_slice());
+        }
+        let reloaded = Atlas::from_checkpoint(a.checkpoint()).unwrap();
+        let mut found = 0;
+        for _ in 0..400 {
+            let f = &ids[(next() % n as u64) as usize];
+            let g = &ids[(next() % n as u64) as usize];
+            let want = plan_reference(&a, f, g, 0.2);
+            found += usize::from(want.is_some());
+            assert_eq!(route_keys(a.plan_with(f, g, 0.2, usize::MAX).unwrap()), want);
+            assert_eq!(route_keys(a.plan_with(f, g, 0.2, 0).unwrap()), want);
+            assert_eq!(route_keys(reloaded.plan(f, g, 0.2).unwrap()), want);
+        }
+        assert!(found > 300, "most pairs have a route ({found})");
+        assert_eq!(a.plan(&ids[0], &"0".repeat(32), 0.2), Err("unknown_state".into()));
     }
 
     #[test]

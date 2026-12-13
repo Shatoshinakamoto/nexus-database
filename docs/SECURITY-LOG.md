@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-13 — Route plans on numbered states: bounded per-plan memory, non-SipHash map only for internal keys (NXDB-58.1b)
+- **Type:** hardening (resource bounds) and accepted risk (assessed hash choice)
+- **CVE / CWE / advisory:** none; CWE-400, CWE-407 (assessed, not applicable), CWE-20, CWE-190
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_atlas.rs` (`Atlas::plan`, state numbering, edge lists)
+- **What changed:** a plan's distance table is one slot per state up to 65,536 states and a hash map sized by the
+  states the search reaches above that, so memory per plan follows the search, not the atlas (the 200,000-pop and
+  10,000-step bounds stay). That map uses a multiplicative hash instead of SipHash: its keys are state numbers the
+  atlas hands out in sequence, never values a caller chooses, so collisions cannot be steered (CWE-407 does not
+  apply); every map keyed by caller data keeps the default SipHash. State and edge numbers are `u32` taken with
+  `try_from` (caps 1,000,000 states and 5,000,000 edges keep them far below the limit; CWE-190). The id's 128-bit
+  value is parsed from an id already checked as 32 lower-case hex; a failed parse is refused, not unwrapped (CWE-20).
+- **Why it is secure now:** a plan's time and memory stay bounded by its search (NIST SC-6); no new input reaches a
+  weak hash; no new panic path.
+- **Verification:** `cargo test --release -p nxdb` (165 unit incl. the new route-equivalence test, 18 integration,
+  3 process) pass; `cargo clippy -p nxdb --all-targets -- -D warnings` clean; bench routes identical on 3,999 / 3,999
+  pairs.
+
 ## 2026-12-13 — Embodied body spine: one hash-chained journal for the screen atlas and task ledger (NXDB-58.0..58.2)
 - **Type:** hardening (new store of untrusted agent input and new file format, fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-59, CWE-200, CWE-209, CWE-256, CWE-330, CWE-345,
