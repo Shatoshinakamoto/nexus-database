@@ -1,6 +1,6 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v4` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v5` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5) and the
 //          competence ledger of body_competence.rs (58.10)).
@@ -9,8 +9,10 @@
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v4`; v1..v3 = the same with fewer faculties, still read; see SEGMENTS):
-//   body.nxdbp                  latest checkpoint (partition; one `<faculty>/json` segment per faculty)
+// Folder layout (format `nxdb-embodied-v5`; v1..v4 still read; see SEGMENTS):
+//   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
+//                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
+//                               `competence/json` in v4)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
@@ -20,7 +22,8 @@
 //   prev = h of the record before (or the base head), h = SHA-256("NXDB-BODY-V1\0" + "<seq> <t> <prev> <op json>").
 //
 // Inputs:  observations, outcomes, labels, tasks and results from an agent or model (UNTRUSTED), and the folder
-//          (UNTRUSTED when opened: every record is parsed, chained and re-validated by the faculty rules).
+//          (UNTRUSTED when opened: every tail record is chain- and hash-checked at open and parsed and re-validated
+//          by the faculty rules when its faculty is first used; `verify` does all of it for every record).
 // Outputs: faculty state, routes, tasks, leases, status and verify reports.
 // Security controls:
 //   - Integrity (NIST SI-7, CWE-345, CWE-353): every record is chained by SHA-256; a changed, missing, reordered
@@ -37,7 +40,8 @@
 //   - Bounds (CWE-400, CWE-770): record <= 32 KiB, journal <= 4 GiB, checkpoint segments <= 1 GiB, faculty caps in
 //     body_atlas.rs / body_ledger.rs; file names checked against fixed patterns (CWE-22); links refused (CWE-59).
 //   - Fail closed: a write failure poisons the in-memory body (every later write refused until reopened), so memory
-//     never runs ahead of disk; errors are short codes or messages without paths (CWE-209).
+//     never runs ahead of disk; a poisoned or panicking writer never folds at close; errors are short codes or
+//     messages without paths (CWE-209).
 // Dependencies: serde / serde_json, sha2, ring (all pinned in Cargo.toml); partition.rs; std File::try_lock
 //               (Rust >= 1.89).
 // =============================================================================
@@ -45,6 +49,7 @@
 use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
 use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
 use crate::body_competence::{self, Assessment, Competence, Outcome};
+use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
@@ -59,24 +64,31 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v4";
+pub const FORMAT: &str = "nxdb-embodied-v5";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
 pub const FORMAT_V2: &str = "nxdb-embodied-v2";
 /// The format before NXDB-58.10 (no competence): still read.
 pub const FORMAT_V3: &str = "nxdb-embodied-v3";
+/// The format before NXDB-58.5c (competence as one JSON object): still read.
+pub const FORMAT_V4: &str = "nxdb-embodied-v4";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
-/// of [`SEGMENTS`] introduced at or before `n`; later faculties start empty.
-const FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT];
-/// Checkpoint segments and the format version that introduced each.
-const SEGMENTS: [(&str, usize); 5] = [
-    ("atlas/json", 1),
-    ("ledger/json", 1),
-    ("code/json", 2),
-    ("skills/json", 3),
-    ("competence/json", 4),
+/// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
+const FORMATS: [&str; 5] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT];
+/// Still written (last version of a segment written now).
+const NOW: usize = usize::MAX;
+/// Checkpoint segments: name, the format version that brought it in, the last version that holds it.
+const SEGMENTS: [(&str, usize, usize); 6] = [
+    ("atlas/json", 1, NOW),
+    ("ledger/json", 1, NOW),
+    ("code/json", 2, NOW),
+    ("skills/json", 3, NOW),
+    ("competence/json", 4, 4),
+    ("competence/kb", 5, NOW),
 ];
+/// Longest competence domain name (bytes), as `body_competence::check_domain` allows.
+const MAX_DOMAIN_BYTES: usize = 128;
 /// Latest checkpoint file.
 pub const CHECKPOINT_FILE: &str = "body.nxdbp";
 /// Writer lock file.
@@ -89,13 +101,20 @@ pub const MAX_JOURNAL_BYTES: u64 = 4 << 30;
 pub const DEFAULT_AUTO_FOLD: u64 = 20_000;
 /// NXDB-58.5b: a writer also folds when the journal tail reaches this many bytes or an eighth of the checkpoint,
 /// whichever is larger, so an open never replays more than a small share of the state (unless auto-fold is 0).
-pub const AUTO_FOLD_MIN_BYTES: u64 = 64 << 10;
+pub const AUTO_FOLD_MIN_BYTES: u64 = 16 << 10;
 /// The share of the checkpoint size the tail may reach before a writer folds (1 / this).
-const AUTO_FOLD_CHECKPOINT_SHARE: u64 = 8;
+pub const AUTO_FOLD_CHECKPOINT_SHARE: u64 = 32;
+/// NXDB-58.5c: a writer that closes with at least this many tail bytes, or a 64th of the checkpoint, whichever is
+/// larger, folds first, so a body is left folded (as SQLite checkpoints its write-ahead log when the last
+/// connection closes) and the next open replays almost nothing. Off when auto-fold is 0.
+pub const CLOSE_FOLD_MIN_BYTES: u64 = 4 << 10;
+/// The share of the checkpoint size the tail must reach for a fold at close (1 / this).
+const CLOSE_FOLD_CHECKPOINT_SHARE: u64 = 64;
 /// Largest checkpoint segment (bytes).
 const MAX_SEGMENT_BYTES: u64 = 1 << 30;
-/// Checkpoint partition chunk size.
-const CHUNK: u64 = 256 << 10;
+/// Checkpoint partition chunk size. NXDB-58.5c: 64 KiB (was 256 KiB; readers take the size from the manifest), so
+/// a keyed read of one block hashes little.
+const CHUNK: u64 = 64 << 10;
 /// Domain tag of the record hash.
 const DOMAIN: &[u8] = b"NXDB-BODY-V1\0";
 /// Domain tag of the stored lease id.
@@ -196,8 +215,52 @@ const MAX_DEFERRED_BYTES: u64 = 1 << 20;
 #[derive(Default)]
 struct Src {
     seg: Option<LazySegment>,
-    ops: Vec<(Op, u64)>,
+    /// NXDB-58.5c: the waiting operations stay the JSON text of their hash-checked journal lines, back to back in
+    /// `raw` and sliced by `ops`, and are parsed when the faculty is used (an open that reads one faculty no longer
+    /// parses and copies every tail record).
+    raw: String,
+    ops: Vec<TailOp>,
     op_bytes: u64,
+    /// Validated block index of a keyed-blocks segment, read on the first keyed read (NXDB-58.5c).
+    kb_index: Option<body_kb::Index>,
+    /// This faculty's number (see `faculty_of`): every waiting operation must parse to one of its operations.
+    fac: usize,
+}
+
+/// One waiting journal-tail operation: its text in `Src::raw` (`start..end`), record number and time.
+#[derive(Clone, Copy)]
+struct TailOp {
+    start: usize,
+    end: usize,
+    seq: u64,
+    t: u64,
+}
+
+impl Src {
+    /// The JSON text of a waiting operation.
+    fn text(&self, o: &TailOp) -> Result<&str, String> {
+        self.raw
+            .get(o.start..o.end)
+            .ok_or_else(|| "body_damaged: a faculty is unusable".to_string())
+    }
+
+    /// A waiting operation parsed.
+    ///
+    /// # Security
+    /// It must be one of this faculty's operations: a record filed under the wrong faculty is refused, never
+    /// applied (fail closed).
+    fn parse(&self, o: &TailOp) -> Result<Op, String> {
+        let op = parse_op(self.text(o)?, o.seq)?;
+        if faculty_of(&op) != self.fac {
+            return Err(format!("journal record {} is damaged", o.seq));
+        }
+        Ok(op)
+    }
+
+    /// Every waiting operation parsed, in journal order.
+    fn parsed(&self) -> Result<Vec<(Op, u64)>, String> {
+        self.ops.iter().map(|o| Ok((self.parse(o)?, o.t))).collect()
+    }
 }
 
 /// One faculty, decoded from its checkpoint segment on first use (NXDB-58.5b). Opening a body reads only the
@@ -227,11 +290,15 @@ impl<T> Lazy<T> {
         }
     }
 
-    /// A faculty decoded from `seg` on first use (`None` = absent segment = `{}`).
-    fn pending(seg: Option<LazySegment>) -> Self {
+    /// Faculty number `fac` (see `faculty_of`), decoded from `seg` on first use (`None` = absent segment = `{}`).
+    fn pending(seg: Option<LazySegment>, fac: usize) -> Self {
         Lazy {
             cell: OnceLock::new(),
-            src: Mutex::new(Src { seg, ..Src::default() }),
+            src: Mutex::new(Src {
+                seg,
+                fac,
+                ..Src::default()
+            }),
         }
     }
 
@@ -259,7 +326,10 @@ impl<T> Lazy<T> {
                 .map_err(|_| "body_damaged: the body checkpoint does not verify".to_string())?,
             None => b"{}".to_vec(),
         };
-        let v = decode(&bytes, &src.ops).map_err(|e| format!("body_damaged: {e}"))?;
+        let v = src
+            .parsed()
+            .and_then(|ops| decode(&bytes, &ops))
+            .map_err(|e| format!("body_damaged: {e}"))?;
         // Decoded: drop the file handle, the read chunks and the applied operations.
         *src = Src::default();
         let _ = self.cell.set(v);
@@ -276,9 +346,10 @@ impl<T> Lazy<T> {
             .ok_or_else(|| "body_damaged: a faculty is unusable".to_string())
     }
 
-    /// Keeps tail operation `op` (journal line of `bytes`) for when the faculty is decoded. False when it already is
-    /// (the caller applies it now) or when the faculty holds [`MAX_DEFERRED_BYTES`] already (the caller decodes it).
-    fn defer(&mut self, op: &Op, t: u64, bytes: u64) -> Result<bool, String> {
+    /// Keeps the text of checked tail record `line` (a journal line of `bytes`) for when the faculty is decoded.
+    /// False when it already is (the caller applies it now) or when the faculty holds [`MAX_DEFERRED_BYTES`] already
+    /// (the caller decodes it).
+    fn defer(&mut self, line: &Line<'_>, bytes: u64) -> Result<bool, String> {
         if self.is_loaded() {
             return Ok(false);
         }
@@ -290,7 +361,14 @@ impl<T> Lazy<T> {
             return Ok(false);
         }
         src.op_bytes += bytes;
-        src.ops.push((op.clone(), t));
+        let start = src.raw.len();
+        src.raw.push_str(line.op);
+        src.ops.push(TailOp {
+            start,
+            end: src.raw.len(),
+            seq: line.seq,
+            t: line.t,
+        });
         Ok(true)
     }
 
@@ -311,6 +389,23 @@ impl<T> Lazy<T> {
                 .map_err(|_| "body_damaged: the body checkpoint does not verify".to_string()),
             _ => Ok(None),
         }
+    }
+}
+
+impl<T> Lazy<T> {
+    /// Runs `f` on the source of a faculty not decoded yet (`None` when it is decoded: use the faculty).
+    fn with_src<R>(&self, f: impl FnOnce(&mut Src) -> Result<R, String>) -> Result<Option<R>, String> {
+        if self.is_loaded() {
+            return Ok(None);
+        }
+        let mut src = self
+            .src
+            .lock()
+            .map_err(|_| "body_damaged: a faculty is unusable".to_string())?;
+        if self.is_loaded() {
+            return Ok(None);
+        }
+        f(&mut src).map(Some)
     }
 }
 
@@ -448,11 +543,18 @@ fn skills_op(s: &mut Skills, op: &Op, t: u64, atlas: Option<&Atlas>) -> Result<(
     }
 }
 
-fn dec_competence(b: &[u8], ops: &[(Op, u64)]) -> Result<Competence, String> {
+/// Competence from a v4 `competence/json` segment.
+fn dec_competence_json(b: &[u8], ops: &[(Op, u64)]) -> Result<Competence, String> {
     let c = Competence::from_checkpoint(
         serde_json::from_slice::<BTreeMap<String, VecDeque<Outcome>>>(b).map_err(bad_checkpoint)?,
     )?;
     with_ops(c, ops, competence_op)
+}
+
+/// Competence from a v5 `competence/kb` segment (keyed blocks, NXDB-58.5c).
+fn dec_competence_kb(b: &[u8], ops: &[(Op, u64)]) -> Result<Competence, String> {
+    let m = body_kb::decode_all::<VecDeque<Outcome>>(b, body_competence::MAX_DOMAINS, MAX_DOMAIN_BYTES)?;
+    with_ops(Competence::from_checkpoint(m)?, ops, competence_op)
 }
 
 fn competence_op(c: &mut Competence, op: &Op, _t: u64) -> Result<(), String> {
@@ -490,6 +592,8 @@ struct Faculties {
     competence: Lazy<Competence>,
     /// Picture-match radius set before the atlas was decoded (runtime setting, applied when it is).
     radius: Option<u32>,
+    /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
+    competence_kb: bool,
     /// The checkpoint is in the current format, so a faculty never decoded can be written to the next checkpoint
     /// as its checked bytes (same encoding) instead of decoded and encoded again.
     current_format: bool,
@@ -504,6 +608,7 @@ impl Faculties {
             skills: Lazy::ready(Skills::default()),
             competence: Lazy::ready(Competence::default()),
             radius: None,
+            competence_kb: true,
             current_format: true,
         }
     }
@@ -538,11 +643,69 @@ impl Faculties {
     }
 
     fn competence(&self) -> Result<&Competence, String> {
-        self.competence.get(&dec_competence)
+        self.competence.get(if self.competence_kb {
+            &dec_competence_kb
+        } else {
+            &dec_competence_json
+        })
     }
 
     fn competence_mut(&mut self) -> Result<&mut Competence, String> {
-        self.competence.get_mut(&dec_competence)
+        let kb = self.competence_kb;
+        self.competence
+            .get_mut(if kb { &dec_competence_kb } else { &dec_competence_json })
+    }
+
+    /// One domain's outcomes without decoding the competence faculty (NXDB-58.5c): the block that holds it is read
+    /// and checked, and the domain's journal-tail records waiting for the faculty are applied on top (shape checks,
+    /// as a checkpoint; `verify` replays with every check). `None` when the faculty is decoded or not keyed (use it).
+    fn competence_keyed(&self, domain: &str) -> Result<Option<VecDeque<Outcome>>, String> {
+        if !self.competence_kb {
+            return Ok(None);
+        }
+        let dmg = |e: String| format!("body_damaged: {e}");
+        self.competence
+            .with_src(|src| {
+                let Some(seg) = src.seg.as_ref() else {
+                    return Ok(None);
+                };
+                if src.kb_index.is_none() {
+                    src.kb_index =
+                        Some(body_kb::read_index(seg, body_competence::MAX_DOMAINS, MAX_DOMAIN_BYTES).map_err(dmg)?);
+                }
+                let src = &*src;
+                let ix = src.kb_index.as_ref().ok_or("body_damaged: a faculty is unusable")?;
+                let mut q: VecDeque<Outcome> = body_kb::read_one(seg, ix, domain).map_err(dmg)?.unwrap_or_default();
+                if !q.is_empty() {
+                    body_competence::check_checkpoint_domain(domain, &q).map_err(dmg)?;
+                }
+                for o in &src.ops {
+                    // A waiting record whose text names another domain is not this read's: it is parsed and checked
+                    // when the faculty is decoded (`competence_domain_of` is exact). Any other is parsed now.
+                    if competence_domain_of(src.text(o)?).is_some_and(|d| d != domain) {
+                        continue;
+                    }
+                    if let Op::CompetenceRecord {
+                        domain: d,
+                        ok,
+                        weight,
+                        at,
+                    } = src.parse(o).map_err(dmg)?
+                    {
+                        if d == domain {
+                            if !(1..=body_competence::MAX_WEIGHT).contains(&weight) {
+                                return Err(dmg("bad_weight".into()));
+                            }
+                            q.push_back(Outcome(ok, weight, at));
+                            if q.len() > body_competence::MAX_PER_DOMAIN {
+                                q.pop_front();
+                            }
+                        }
+                    }
+                }
+                Ok(Some(q))
+            })
+            .map(Option::flatten)
     }
 
     fn set_radius(&mut self, radius: u32) {
@@ -579,22 +742,35 @@ impl Faculties {
         }
     }
 
-    /// A journal-tail operation read at open (journal line of `bytes`): kept for its faculty's first use when that
-    /// faculty is not decoded yet, else applied now. Deferred skill additions get the shape checks of a checkpoint
-    /// (see `dec_skills`); `verify` replays in journal order with every check.
-    fn defer(&mut self, op: &Op, t: u64, bytes: u64) -> Result<(), String> {
-        let kept = match faculty_of(op) {
-            0 => self.atlas.defer(op, t, bytes)?,
-            1 => self.ledger.defer(op, t, bytes)?,
-            2 => self.code.defer(op, t, bytes)?,
-            3 => self.skills.defer(op, t, bytes)?,
-            _ => self.competence.defer(op, t, bytes)?,
+    /// A checked journal-tail record read at open (journal line of `bytes`): kept as text for its faculty's first
+    /// use when that faculty is not decoded yet, else parsed and applied now. Deferred skill additions get the shape
+    /// checks of a checkpoint (see `dec_skills`); `verify` replays in journal order with every check.
+    ///
+    /// NXDB-58.5c: the faculty comes from the record's leading tag without parsing when the text starts the way
+    /// this code writes it ([`tag_faculty`]); any other text is parsed now to know it.
+    fn defer(&mut self, line: &Line<'_>, bytes: u64) -> Result<(), String> {
+        let (fac, mut parsed) = match tag_faculty(line.op) {
+            Some(f) => (f, None),
+            None => {
+                let op = parse_op(line.op, line.seq)?;
+                (faculty_of(&op), Some(op))
+            }
+        };
+        let kept = match fac {
+            0 => self.atlas.defer(line, bytes)?,
+            1 => self.ledger.defer(line, bytes)?,
+            2 => self.code.defer(line, bytes)?,
+            3 => self.skills.defer(line, bytes)?,
+            _ => self.competence.defer(line, bytes)?,
         };
         if kept {
-            Ok(())
-        } else {
-            self.apply(op, t)
+            return Ok(());
         }
+        let op = match parsed.take() {
+            Some(op) => op,
+            None => parse_op(line.op, line.seq)?,
+        };
+        self.apply(&op, line.t)
     }
 
     /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes). With `pass_through`, a
@@ -622,16 +798,19 @@ impl Faculties {
         };
         let competence = match if pass { self.competence.raw()? } else { None } {
             Some(b) => b,
-            None => enc(serde_json::to_vec(&self.competence()?.domains))?,
+            None => body_kb::encode(&self.competence()?.domains)?,
         };
         let v = vec![
             ("atlas/json", atlas),
             ("ledger/json", ledger),
             ("code/json", code),
             ("skills/json", skills),
-            ("competence/json", competence),
+            ("competence/kb", competence),
         ];
-        debug_assert!(v.iter().map(|x| x.0).eq(SEGMENTS.iter().map(|x| x.0)));
+        debug_assert!(v
+            .iter()
+            .map(|x| x.0)
+            .eq(SEGMENTS.iter().filter(|x| x.2 == NOW).map(|x| x.0)));
         Ok(v)
     }
 }
@@ -681,13 +860,83 @@ fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Record hash over `<seq> <t> <prev> <op json>`.
-fn record_hash(seq: u64, t: u64, prev: &str, op: &str) -> String {
+/// Decimal digits of `v`, written into `buf` (no allocation).
+fn dec_digits(v: u64, buf: &mut [u8; 20]) -> &[u8] {
+    let (mut v, mut i) = (v, buf.len());
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 {
+            return &buf[i..];
+        }
+    }
+}
+
+/// Record digest: domain-tagged SHA-256 over `<seq> <t> <prev> <op json>`. NXDB-58.5c: built without
+/// allocating, so checking a journal tail at open costs little more than the hashes.
+fn record_digest(seq: u64, t: u64, prev: &str, op: &str) -> [u8; 32] {
     let mut h = Sha256::new();
+    let mut b = [0u8; 20];
     h.update(DOMAIN);
-    h.update(format!("{seq} {t} {prev} ").as_bytes());
+    h.update(dec_digits(seq, &mut b));
+    h.update(b" ");
+    h.update(dec_digits(t, &mut b));
+    h.update(b" ");
+    h.update(prev.as_bytes());
+    h.update(b" ");
     h.update(op.as_bytes());
-    hex(&h.finalize())
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&h.finalize());
+    out
+}
+
+/// Record hash as written in the journal (64 lowercase hex).
+fn record_hash(seq: u64, t: u64, prev: &str, op: &str) -> String {
+    hex(&record_digest(seq, t, prev, op))
+}
+
+/// `h` spells digest `d` in lowercase hex (compared in place, no allocation).
+fn hex_is(h: &str, d: &[u8; 32]) -> bool {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let h = h.as_bytes();
+    h.len() == 64
+        && d.iter()
+            .zip(h.chunks_exact(2))
+            .all(|(&x, p)| p[0] == H[(x >> 4) as usize] && p[1] == H[(x & 15) as usize])
+}
+
+/// Faculty of a journal operation from its leading tag, read without parsing, when the text starts the way this
+/// code writes it (`{"k":"<tag>"`, the tag without escapes); `None` = parse it to know (NXDB-58.5c).
+///
+/// # Security
+/// Exact: serde refuses a second `k`, so a text that parses at all is an operation with this tag, and the
+/// faculty is checked again when it is parsed (`Src::parse`; test `every_operation_tag_names_its_faculty`).
+fn tag_faculty(op: &str) -> Option<usize> {
+    let rest = op.strip_prefix(r#"{"k":""#)?;
+    let tag = &rest[..rest.find('"')?];
+    if tag.contains('\\') {
+        return None;
+    }
+    [
+        ("atlas_", 0),
+        ("task_", 1),
+        ("code_", 2),
+        ("skill_", 3),
+        ("competence_", 4),
+    ]
+    .iter()
+    .find(|(p, _)| tag.starts_with(p))
+    .map(|&(_, f)| f)
+}
+
+/// The domain a competence record's text names, read without parsing, when the text starts the way this code
+/// writes it (`{"k":"competence_record","domain":"<domain>"`, no escapes); `None` = parse it to know (NXDB-58.5c).
+/// Exact: serde refuses a second `domain` (and a second `k`), so a text that parses names this domain.
+fn competence_domain_of(op: &str) -> Option<&str> {
+    let rest = op.strip_prefix(r#"{"k":"competence_record","domain":""#)?;
+    let d = &rest[..rest.find('"')?];
+    (!d.contains('\\')).then_some(d)
 }
 
 /// Stored lease id of a token: 32 hex characters of SHA-256 (CWE-256: the token itself is never stored).
@@ -732,8 +981,35 @@ pub struct Record {
     pub op: Op,
 }
 
-/// Parses one line (newline removed) and checks it continues the chain at (`seq`, `prev`, `min_t`).
-fn parse_line(line: &[u8], seq: u64, prev: &str, min_t: u64) -> Result<Record, String> {
+/// One journal line whose chain link and hash are checked; its operation is still JSON text, parsed when used
+/// (NXDB-58.5c: opening a body hashes its whole tail but parses only what a read needs).
+struct Line<'a> {
+    seq: u64,
+    t: u64,
+    h: &'a str,
+    op: &'a str,
+}
+
+impl Line<'_> {
+    /// The record with its operation parsed.
+    fn record(&self) -> Result<Record, String> {
+        Ok(Record {
+            seq: self.seq,
+            t: self.t,
+            h: self.h.to_string(),
+            op: parse_op(self.op, self.seq)?,
+        })
+    }
+}
+
+/// Parses the operation text of record `seq`.
+fn parse_op(op: &str, seq: u64) -> Result<Op, String> {
+    serde_json::from_str(op).map_err(|_| format!("journal record {seq} is damaged"))
+}
+
+/// Parses one line (newline removed) and checks it continues the chain at (`seq`, `prev`, `min_t`) and matches
+/// its hash. The operation is not parsed here ([`Line::record`], [`parse_op`]).
+fn parse_line<'a>(line: &'a [u8], seq: u64, prev: &str, min_t: u64) -> Result<Line<'a>, String> {
     let bad = || format!("journal record {seq} is damaged");
     let s = std::str::from_utf8(line).map_err(|_| bad())?;
     let mut it = s.splitn(5, ' ');
@@ -747,16 +1023,11 @@ fn parse_line(line: &[u8], seq: u64, prev: &str, min_t: u64) -> Result<Record, S
     if sq != seq || pv != prev || !is_hex64(h) || t < min_t {
         return Err(format!("journal record {seq} does not continue the chain"));
     }
-    if record_hash(sq, t, pv, op) != h {
+    // SECURITY: every record's hash is recomputed over its exact bytes and compared (NIST SI-7, CWE-345).
+    if !hex_is(h, &record_digest(sq, t, pv, op)) {
         return Err(format!("journal record {seq} does not match its hash"));
     }
-    let op: Op = serde_json::from_str(op).map_err(|_| bad())?;
-    Ok(Record {
-        seq,
-        t,
-        h: h.to_string(),
-        op,
-    })
+    Ok(Line { seq, t, h, op })
 }
 
 /// Where a journal scan ended.
@@ -780,7 +1051,7 @@ fn scan(
     seq: u64,
     head: &str,
     last_t: u64,
-    mut each: impl FnMut(&Record, u64) -> Result<bool, String>,
+    mut each: impl FnMut(&Line<'_>, u64) -> Result<bool, String>,
 ) -> Result<ScanEnd, String> {
     let mut r = BufReader::with_capacity(256 << 10, f);
     r.seek(SeekFrom::Start(from))
@@ -818,7 +1089,8 @@ fn scan(
         end.end = next_end;
         end.seq = rec.seq;
         end.last_t = rec.t;
-        end.head = rec.h;
+        end.head.clear();
+        end.head.push_str(rec.h);
     }
 }
 
@@ -867,8 +1139,8 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     }
     // A checkpoint carries exactly the segments of its version: a missing one, or one from a later version, is
     // refused (a later faculty starts empty when an older body is read).
-    for (name, since) in SEGMENTS {
-        if r.segment(name).is_some() != (since <= version) {
+    for (name, since, until) in SEGMENTS {
+        if r.segment(name).is_some() != (since..=until).contains(&version) {
             return Err("bad body checkpoint".into());
         }
     }
@@ -886,12 +1158,20 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
             .map_err(|_| "the body checkpoint does not open".to_string())
     };
     let f = Faculties {
-        atlas: Lazy::pending(lazy("atlas/json")?),
-        ledger: Lazy::pending(lazy("ledger/json")?),
-        code: Lazy::pending(lazy("code/json")?),
-        skills: Lazy::pending(lazy("skills/json")?),
-        competence: Lazy::pending(lazy("competence/json")?),
+        atlas: Lazy::pending(lazy("atlas/json")?, 0),
+        ledger: Lazy::pending(lazy("ledger/json")?, 1),
+        code: Lazy::pending(lazy("code/json")?, 2),
+        skills: Lazy::pending(lazy("skills/json")?, 3),
+        competence: Lazy::pending(
+            if version >= 5 {
+                lazy("competence/kb")?
+            } else {
+                lazy("competence/json")?
+            },
+            4,
+        ),
         radius: None,
+        competence_kb: version >= 5,
         current_format: version == FORMATS.len(),
     };
     Ok((c, f, r.file_len()))
@@ -1025,6 +1305,19 @@ pub struct BodyStatus {
     pub skills: usize,
     /// Competence domains with outcomes (NXDB-58.10).
     pub competence_domains: usize,
+}
+
+/// A writer left without [`Body::close`] folds as `close` does, best effort (NXDB-58.5c).
+///
+/// # Security
+/// Never while a thread panics (memory may then hold a change the journal lacks, which a checkpoint must never
+/// carry: fail closed) and never for a poisoned or read-only body.
+impl Drop for Body {
+    fn drop(&mut self) {
+        if !std::thread::panicking() && self.close_fold_due() {
+            let _ = self.fold();
+        }
+    }
 }
 
 /// An embodied body: faculties in memory, the journal on disk.
@@ -1173,7 +1466,7 @@ impl Body {
         // NXDB-58.5b: tail records are chain-checked now and applied when their faculty is first used.
         let mut prev_end = c.journal_len;
         let end = scan(&jf, c.journal_len, c.seq, &c.head, c.t, |r, rec_end| {
-            fac.defer(&r.op, r.t, rec_end - prev_end)?;
+            fac.defer(r, rec_end - prev_end)?;
             prev_end = rec_end;
             Ok(true)
         })?;
@@ -1273,6 +1566,30 @@ impl Body {
     /// runtime setting: never journaled.
     pub fn set_undo_budget(&mut self, bytes: u64) {
         self.undo_budget = bytes;
+    }
+
+    /// The tail is worth folding before the writer closes: [`CLOSE_FOLD_MIN_BYTES`] or a 64th of the checkpoint,
+    /// whichever is larger (never when auto-fold is 0 or the writer is poisoned).
+    fn close_fold_due(&self) -> bool {
+        // A body read at a past moment (`history_at`) sits before its checkpoint: never a writer, never folded.
+        if self.writer.is_none() || self.poisoned || self.auto_fold == 0 || self.seq <= self.ckpt.seq {
+            return false;
+        }
+        let bytes = self.journal_len.saturating_sub(self.ckpt.journal_len);
+        bytes >= CLOSE_FOLD_MIN_BYTES.max(self.checkpoint_bytes / CLOSE_FOLD_CHECKPOINT_SHARE)
+    }
+
+    /// Closes a body: a writer folds first when its tail is worth it (see [`CLOSE_FOLD_MIN_BYTES`]), then lets go
+    /// of its lock. Dropping a writer does the same but cannot report a failed fold (the journal still holds every
+    /// record, so nothing is lost either way).
+    ///
+    /// # Errors
+    /// The fold failed (disk full, damaged faculty); the body is unchanged and opens as before.
+    pub fn close(mut self) -> Result<(), String> {
+        if self.close_fold_due() {
+            self.fold()?;
+        }
+        Ok(())
     }
 
     /// Sets the picture-match radius (bits, default 6). A runtime setting: never journaled, never read by a replay.
@@ -1737,6 +2054,16 @@ impl Body {
     /// # Errors
     /// `bad_domain`.
     pub fn competence_assess_at(&self, domain: &str, now: i64) -> Result<Assessment, String> {
+        body_competence::check_domain(domain)?;
+        // NXDB-58.5c: before the faculty is decoded, read only the block holding this domain.
+        if let Some(q) = self.fac.0.competence_keyed(domain)? {
+            return Ok(body_competence::assess_outcomes(
+                domain,
+                q.iter(),
+                now,
+                self.half_life_ms,
+            ));
+        }
         self.fac.0.competence()?.assess_at(domain, now, self.half_life_ms)
     }
 
@@ -2058,7 +2385,7 @@ impl Body {
             if r.t > at {
                 return Ok(false);
             }
-            fac.apply(&r.op, r.t)?;
+            fac.apply(&parse_op(r.op, r.seq)?, r.t)?;
             Ok(true)
         })?;
         Ok(Body {
@@ -2090,7 +2417,7 @@ impl Body {
                 return Ok(false);
             }
             if r.t >= from {
-                out.push(r.clone());
+                out.push(r.record()?);
             }
             Ok(true)
         })?;
@@ -2117,10 +2444,10 @@ impl Body {
         let mut matched = c.seq == c.base_seq && fac.segments(false)? == want;
         let mut at_ckpt = None;
         let end = scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |rec, end| {
-            fac.apply(&rec.op, rec.t)
+            fac.apply(&parse_op(rec.op, rec.seq)?, rec.t)
                 .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
             if rec.seq == c.seq {
-                at_ckpt = Some((rec.h.clone(), end));
+                at_ckpt = Some((rec.h.to_string(), end));
                 matched = fac.segments(false)? == want;
             }
             Ok(true)
@@ -2480,11 +2807,23 @@ mod tests {
         let cp = dir.join(CHECKPOINT_FILE);
         let good = {
             let (c, f, _) = read_checkpoint(&cp).unwrap();
-            (c, f.segments(false).unwrap())
+            let mut segs = f.segments(false).unwrap();
+            // v4 held competence as one JSON object (v5: keyed blocks).
+            segs.push((
+                "competence/json",
+                serde_json::to_vec(&f.competence().unwrap().domains).unwrap(),
+            ));
+            (c, segs)
         };
-        // Every older format (v1 atlas + ledger, v2 + code, v3 + skills, ...) opens and verifies with exactly its
-        // segments; the faculties it lacks start empty.
-        let upto = |v: usize| -> Vec<&str> { SEGMENTS.iter().filter(|(_, since)| *since <= v).map(|x| x.0).collect() };
+        // Every older format (v1 atlas + ledger, v2 + code, v3 + skills, v4 + competence as JSON) opens and
+        // verifies with exactly its segments; the faculties it lacks start empty.
+        let upto = |v: usize| -> Vec<&str> {
+            SEGMENTS
+                .iter()
+                .filter(|(_, since, until)| (*since..=*until).contains(&v))
+                .map(|x| x.0)
+                .collect()
+        };
         for (i, format) in FORMATS[..FORMATS.len() - 1].iter().enumerate() {
             rewrite_checkpoint(&cp, format, &upto(i + 1), &good);
             let b = Body::open(&dir).unwrap();
@@ -2502,8 +2841,8 @@ mod tests {
         drop(b);
         let r = PartitionReader::open(&cp).unwrap();
         assert_eq!(r.manifest().attrs.get("body_format").map(String::as_str), Some(FORMAT));
-        for (name, _) in SEGMENTS {
-            assert!(r.segment(name).is_some(), "{name}");
+        for (name, _, until) in SEGMENTS {
+            assert_eq!(r.segment(name).is_some(), until == NOW, "{name}");
         }
         drop(r);
         // A checkpoint missing a segment of its version, or holding one of a later version, is refused (no silent
@@ -2583,7 +2922,11 @@ mod tests {
             "a skill list never decodes the atlas"
         );
         assert!(b.competence_assess("app:mail").unwrap().total > 0.0);
-        assert_eq!(b.fac.0.loaded(), [false, false, false, true, true]);
+        assert_eq!(
+            b.fac.0.loaded(),
+            [false, false, false, true, false],
+            "one domain is read from its block"
+        );
         assert_eq!(b.status().unwrap(), eager, "lazy answers equal eager ones");
         assert_eq!(b.fac.0.loaded(), [true; 5]);
         // Debug names what is decoded, never the content.
@@ -2705,6 +3048,154 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A folded body with 300 competence domains of 30 outcomes each (about 70 small blocks).
+    fn competence_body(name: &str) -> PathBuf {
+        let d = tmp(name);
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        for i in 0..9_000i64 {
+            let dom = format!("app:d{:03}", i % 300);
+            b.competence_record_at(&dom, i % 3 != 0, 1 + (i % 4) as u32, 1_700_000_000_000 + i * 60_000)
+                .unwrap();
+        }
+        b.fold().unwrap();
+        d
+    }
+
+    #[test]
+    fn one_domain_is_read_from_its_block_and_equals_a_full_decode() {
+        let d = competence_body("kb-read");
+        let now = 1_700_000_000_000 + 9_000 * 60_000;
+        let eager = Body::open(&d).unwrap();
+        let all: Vec<Assessment> = (0..300)
+            .map(|i| {
+                eager
+                    .fac
+                    .0
+                    .competence()
+                    .unwrap()
+                    .assess_at(&format!("app:d{i:03}"), now, eager.half_life_ms)
+                    .unwrap()
+            })
+            .collect();
+        let b = Body::open(&d).unwrap();
+        for (i, want) in all.iter().enumerate() {
+            let got = b.competence_assess_at(&format!("app:d{i:03}"), now).unwrap();
+            assert_eq!(
+                (got.successes.to_bits(), got.total.to_bits(), got.advice),
+                (want.successes.to_bits(), want.total.to_bits(), want.advice)
+            );
+        }
+        assert_eq!(
+            b.competence_assess_at("app:none", now).unwrap().total,
+            0.0,
+            "an unknown domain is no evidence"
+        );
+        assert_eq!(b.competence_assess_at("no-colon", now).unwrap_err(), "bad_domain");
+        assert_eq!(b.fac.0.loaded(), [false; 5], "no faculty decoded for keyed reads");
+        // Tail records for a domain count in a keyed read, as in a replay.
+        {
+            let mut w = Body::open_rw(&d).unwrap();
+            w.set_auto_fold(0);
+            w.competence_record_at("app:d007", false, 1000, now).unwrap();
+            w.competence_record_at("app:new", true, 5, now).unwrap();
+        }
+        let b = Body::open(&d).unwrap();
+        let replay = Body::history_at(&d, u64::MAX).unwrap();
+        for dom in ["app:d007", "app:new", "app:d008"] {
+            let (k, r) = (
+                b.competence_assess_at(dom, now).unwrap(),
+                replay.competence_assess_at(dom, now).unwrap(),
+            );
+            assert_eq!(
+                (k.successes.to_bits(), k.total.to_bits()),
+                (r.successes.to_bits(), r.total.to_bits()),
+                "{dom}"
+            );
+        }
+        assert!(!b.fac.0.competence.is_loaded());
+        // After a full decode the faculty answers, with the same numbers.
+        let r1 = b.competence_report().unwrap();
+        assert!(b.fac.0.competence.is_loaded());
+        assert_eq!(r1.len(), 301);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_block_fails_only_the_domains_it_holds() {
+        let d = competence_body("kb-damage");
+        let cp = d.join(CHECKPOINT_FILE);
+        let seg = PartitionReader::open(&cp)
+            .unwrap()
+            .segment("competence/kb")
+            .unwrap()
+            .clone();
+        // Damage the last block: its chunk no longer matches its hash.
+        let mut bytes = std::fs::read(&cp).unwrap();
+        let at = (seg.offset + seg.length - 3) as usize;
+        bytes[at] ^= 0x01;
+        std::fs::write(&cp, &bytes).unwrap();
+        let b = Body::open(&d).unwrap();
+        assert!(
+            b.competence_assess("app:d000").is_ok(),
+            "a block in an intact chunk still answers"
+        );
+        assert!(b.competence_assess("app:d299").unwrap_err().starts_with("body_damaged"));
+        assert!(b.competence_report().unwrap_err().starts_with("body_damaged"));
+        assert!(Body::verify(&d).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_v4_competence_checkpoint_opens_and_folds_into_keyed_blocks() {
+        let d = competence_body("kb-v4");
+        let cp = d.join(CHECKPOINT_FILE);
+        let now = 1_700_000_000_000 + 9_000 * 60_000;
+        let want = Body::open(&d).unwrap().competence_assess_at("app:d042", now).unwrap();
+        let (c, f, _) = read_checkpoint(&cp).unwrap();
+        let mut segs = f.segments(false).unwrap();
+        segs.push((
+            "competence/json",
+            serde_json::to_vec(&f.competence().unwrap().domains).unwrap(),
+        ));
+        drop(f);
+        rewrite_checkpoint(
+            &cp,
+            FORMAT_V4,
+            &[
+                "atlas/json",
+                "ledger/json",
+                "code/json",
+                "skills/json",
+                "competence/json",
+            ],
+            &(c, segs),
+        );
+        let b = Body::open(&d).unwrap();
+        assert_eq!(
+            b.competence_assess_at("app:d042", now).unwrap().total.to_bits(),
+            want.total.to_bits()
+        );
+        assert!(b.fac.0.competence.is_loaded(), "a v4 segment is decoded whole");
+        assert!(Body::verify(&d).is_ok());
+        drop(b);
+        let mut w = Body::open_rw(&d).unwrap();
+        w.competence_record_at("app:d001", true, 1, now).unwrap();
+        w.fold().unwrap();
+        drop(w);
+        let r = PartitionReader::open(&cp).unwrap();
+        assert_eq!(r.manifest().attrs.get("body_format").map(String::as_str), Some(FORMAT));
+        assert!(r.segment("competence/kb").is_some() && r.segment("competence/json").is_none());
+        drop(r);
+        let b = Body::open(&d).unwrap();
+        assert_eq!(
+            b.competence_assess_at("app:d042", now).unwrap().total.to_bits(),
+            want.total.to_bits()
+        );
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_tail_of_big_records_folds_before_the_record_count() {
         let d = tmp("fold-bytes");
@@ -2730,6 +3221,222 @@ mod tests {
             b.task_add(None, &title, None, 1).unwrap();
         }
         assert_eq!(b.status().unwrap().tail_records, 200);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Appends one well-chained journal line carrying operation text `op` exactly as given (any valid JSON a
+    /// forger or another writer might write).
+    fn append_line(d: &Path, op: &str) {
+        let b = Body::open(d).unwrap();
+        let (seq, t) = (b.seq + 1, b.last_t + 1);
+        let h = record_hash(seq, t, &b.head, op);
+        let line = format!("{seq} {t} {} {h} {op}\n", b.head);
+        drop(b);
+        let mut f = OpenOptions::new().append(true).open(d.join(journal_name(0))).unwrap();
+        f.write_all(line.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn every_operation_tag_names_its_faculty() {
+        // One of each operation; the match below has no catch-all, so a new operation must be added here.
+        let ops = vec![
+            Op::AtlasState {
+                id: "s".into(),
+                app: "a".into(),
+                source: "tree".into(),
+                dhash: Some(1),
+                nodes: 1,
+            },
+            Op::AtlasEdge {
+                from: "a".into(),
+                action: "click|b".into(),
+                to: "c".into(),
+                ok: true,
+            },
+            Op::AtlasLabel {
+                id: "s".into(),
+                label: "l".into(),
+            },
+            Op::TaskAdd {
+                id: 1,
+                parent: Some(2),
+                title: "t".into(),
+                check: None,
+                max_attempts: 1,
+            },
+            Op::TaskDep { task: 1, needs: 2 },
+            Op::TaskStart {
+                id: 1,
+                lease: "l".into(),
+                until: 2,
+            },
+            Op::TaskFinish {
+                id: 1,
+                lease: "l".into(),
+                ok: true,
+                result: "r".into(),
+            },
+            Op::TaskRecover { ids: vec![1], now: 2 },
+            Op::CodeEdit {
+                id: 1,
+                root: "r".into(),
+                path: "p".into(),
+                handle: "h".into(),
+                before_sha: "b".into(),
+                after_sha: "a".into(),
+                before_len: 1,
+            },
+            Op::CodeUndo { id: 1 },
+            Op::SkillAdd {
+                name: "n".into(),
+                app: "a".into(),
+                start_state: "s".into(),
+                goal_state: "g".into(),
+                steps: vec![],
+                params: vec![],
+                peer: true,
+            },
+            Op::SkillCount {
+                name: "n".into(),
+                ok: true,
+            },
+            Op::SkillForget { name: "n".into() },
+            Op::CompetenceRecord {
+                domain: "app:x".into(),
+                ok: true,
+                weight: 1,
+                at: 1,
+            },
+        ];
+        let mut seen = [false; 14];
+        for op in &ops {
+            seen[match op {
+                Op::AtlasState { .. } => 0,
+                Op::AtlasEdge { .. } => 1,
+                Op::AtlasLabel { .. } => 2,
+                Op::TaskAdd { .. } => 3,
+                Op::TaskDep { .. } => 4,
+                Op::TaskStart { .. } => 5,
+                Op::TaskFinish { .. } => 6,
+                Op::TaskRecover { .. } => 7,
+                Op::CodeEdit { .. } => 8,
+                Op::CodeUndo { .. } => 9,
+                Op::SkillAdd { .. } => 10,
+                Op::SkillCount { .. } => 11,
+                Op::SkillForget { .. } => 12,
+                Op::CompetenceRecord { .. } => 13,
+            }] = true;
+            let text = serde_json::to_string(op).unwrap();
+            assert_eq!(tag_faculty(&text), Some(faculty_of(op)), "{text}");
+            assert_eq!(parse_op(&text, 1).unwrap(), *op);
+        }
+        assert!(seen.iter().all(|s| *s), "one of each operation");
+        // Text in another form is parsed to know its faculty.
+        for text in [
+            r#"{"domain":"app:x","k":"competence_record","ok":true,"weight":1,"at":1}"#,
+            r#"{"k":"competence\u005frecord","domain":"app:x"}"#,
+            r#" {"k":"task_dep","task":1,"needs":2}"#,
+            r#"{"k":"unknown_x"}"#,
+        ] {
+            assert_eq!(tag_faculty(text), None, "{text}");
+        }
+        let rec = serde_json::to_string(&ops[13]).unwrap();
+        assert_eq!(competence_domain_of(&rec), Some("app:x"));
+        assert_eq!(
+            competence_domain_of(r#"{"k":"competence_record","domain":"app:\u0078","ok":true}"#),
+            None
+        );
+        assert_eq!(
+            competence_domain_of(r#"{"k":"competence_record","ok":true,"domain":"app:x"}"#),
+            None
+        );
+        // A waiting record filed under the wrong faculty is refused, never applied.
+        let mut src = Src {
+            fac: 4,
+            raw: serde_json::to_string(&ops[2]).unwrap(),
+            ..Src::default()
+        };
+        src.ops.push(TailOp {
+            start: 0,
+            end: src.raw.len(),
+            seq: 9,
+            t: 1,
+        });
+        assert_eq!(src.parsed().unwrap_err(), "journal record 9 is damaged");
+    }
+
+    #[test]
+    fn tail_records_written_another_way_read_the_same() {
+        let d = competence_body("kb-forms");
+        let now = 1_700_000_000_000 + 9_000 * 60_000;
+        let before = Body::open(&d).unwrap().competence_assess_at("app:d007", now).unwrap();
+        // Valid records in forms this code never writes: fields reordered, an escaped domain, an escaped tag.
+        append_line(
+            &d,
+            r#"{"ok":false,"domain":"app:d007","k":"competence_record","weight":1000,"at":1700000000000}"#,
+        );
+        append_line(
+            &d,
+            r#"{"k":"competence_record","domain":"app:d\u0030\u0030\u0037","ok":false,"weight":900,"at":1700000000001}"#,
+        );
+        append_line(
+            &d,
+            r#"{"k":"competence\u005frecord","domain":"app:d007","ok":true,"weight":7,"at":1700000000002}"#,
+        );
+        let b = Body::open(&d).unwrap();
+        let replay = Body::history_at(&d, u64::MAX).unwrap();
+        for dom in ["app:d007", "app:d008"] {
+            let (k, r) = (
+                b.competence_assess_at(dom, now).unwrap(),
+                replay.competence_assess_at(dom, now).unwrap(),
+            );
+            assert_eq!(
+                (k.successes.to_bits(), k.total.to_bits()),
+                (r.successes.to_bits(), r.total.to_bits()),
+                "{dom}"
+            );
+        }
+        assert!(b.competence_assess_at("app:d007", now).unwrap().total > before.total + 1000.0);
+        assert!(!b.fac.0.competence.is_loaded());
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_writer_folds_when_it_closes() {
+        let tail = |d: &Path| Body::open(d).unwrap().status().unwrap().tail_records;
+        let d = tmp("close-fold");
+        let mut b = Body::create(&d).unwrap();
+        for i in 0..2i64 {
+            b.competence_record_at("app:x", true, 1, i).unwrap();
+        }
+        drop(b);
+        assert_eq!(tail(&d), 2, "a small tail stays: a fold would cost more than it saves");
+        let mut b = Body::open_rw(&d).unwrap();
+        for i in 0..30i64 {
+            b.competence_record_at("app:x", i % 2 == 0, 1, i).unwrap();
+        }
+        assert!(b.journal_len - b.ckpt.journal_len >= CLOSE_FOLD_MIN_BYTES);
+        assert_eq!(b.seq - b.ckpt.seq, 32, "below the in-session fold point");
+        b.close().unwrap();
+        assert_eq!(tail(&d), 0);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        // Auto-fold 0 keeps the tail at close; a later writer that closes normally folds it.
+        let mut b = Body::open_rw(&d).unwrap();
+        b.set_auto_fold(0);
+        for i in 0..30i64 {
+            b.competence_record_at("app:x", true, 1, i).unwrap();
+        }
+        drop(b);
+        assert_eq!(tail(&d), 30);
+        let mut b = Body::open_rw(&d).unwrap();
+        b.competence_record_at("app:x", true, 1, 99).unwrap();
+        drop(b);
+        assert_eq!(tail(&d), 0);
+        // A read-only body and a body read at a past moment never fold.
+        drop(Body::open(&d).unwrap());
+        drop(Body::history_at(&d, 0).unwrap());
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

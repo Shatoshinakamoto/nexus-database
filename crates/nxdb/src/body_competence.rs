@@ -105,6 +105,44 @@ pub fn advice(lower: f64) -> &'static str {
     }
 }
 
+/// Assesses one domain's outcomes (in recording order) as of `now` (the faculty's and the keyed read's shared formula).
+pub(crate) fn assess_outcomes<'a>(
+    domain: &str,
+    outcomes: impl Iterator<Item = &'a Outcome>,
+    now: i64,
+    half_life_ms: f64,
+) -> Assessment {
+    let (mut s, mut n) = (0.0f64, 0.0f64);
+    // Same order and formula as nexus-embodb (rows by id within the domain), so the sums are equal.
+    for &Outcome(ok, w, at) in outcomes {
+        let age = now.saturating_sub(at).max(0) as f64;
+        let w = f64::from(w) * 0.5f64.powf(age / half_life_ms);
+        n += w;
+        if ok {
+            s += w;
+        }
+    }
+    let lower = wilson_lower(s, n);
+    Assessment {
+        domain: domain.to_string(),
+        successes: s,
+        total: n,
+        rate: if n > 0.0 { s / n } else { 0.0 },
+        lower,
+        advice: advice(lower),
+    }
+}
+
+/// The checkpoint checks of one domain's outcomes (also used for a keyed read of one domain, NXDB-58.5c).
+pub(crate) fn check_checkpoint_domain(d: &str, q: &VecDeque<Outcome>) -> Result<(), String> {
+    let bad = || "competence checkpoint above the caps or malformed".to_string();
+    check_domain(d).map_err(|_| bad())?;
+    if q.is_empty() || q.len() > MAX_PER_DOMAIN || q.iter().any(|o| !(1..=MAX_WEIGHT).contains(&o.1)) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
 impl Competence {
     /// Domains with at least one outcome.
     pub fn domains(&self) -> usize {
@@ -151,25 +189,12 @@ impl Competence {
     /// `bad_domain`.
     pub fn assess_at(&self, domain: &str, now: i64, half_life_ms: f64) -> Result<Assessment, String> {
         check_domain(domain)?;
-        let (mut s, mut n) = (0.0f64, 0.0f64);
-        // Same order and formula as nexus-embodb (rows by id within the domain), so the sums are equal.
-        for &Outcome(ok, w, at) in self.domains.get(domain).into_iter().flatten() {
-            let age = now.saturating_sub(at).max(0) as f64;
-            let w = f64::from(w) * 0.5f64.powf(age / half_life_ms);
-            n += w;
-            if ok {
-                s += w;
-            }
-        }
-        let lower = wilson_lower(s, n);
-        Ok(Assessment {
-            domain: domain.to_string(),
-            successes: s,
-            total: n,
-            rate: if n > 0.0 { s / n } else { 0.0 },
-            lower,
-            advice: advice(lower),
-        })
+        Ok(assess_outcomes(
+            domain,
+            self.domains.get(domain).into_iter().flatten(),
+            now,
+            half_life_ms,
+        ))
     }
 
     /// Every domain assessed as of `now`, weakest first (ties in domain order, as embodb).
@@ -191,10 +216,7 @@ impl Competence {
         }
         let mut total = 0usize;
         for (d, q) in &c {
-            check_domain(d).map_err(|_| bad())?;
-            if q.is_empty() || q.len() > MAX_PER_DOMAIN || q.iter().any(|o| !(1..=MAX_WEIGHT).contains(&o.1)) {
-                return Err(bad());
-            }
+            check_checkpoint_domain(d, q)?;
             total += q.len();
         }
         if total > MAX_OUTCOMES {

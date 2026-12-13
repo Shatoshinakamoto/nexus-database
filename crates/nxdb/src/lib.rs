@@ -40,6 +40,8 @@ pub mod body_atlas;
 pub mod body_code;
 /// NXDB-58.10: the competence ledger of a body (EMB-10).
 pub mod body_competence;
+/// NXDB-58.5c keyed blocks: a sorted map as small JSON blocks behind an index (one key read = one block).
+mod body_kb;
 /// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).
 pub mod body_ledger;
 /// NXDB-58.5: the skill library of a body (EMB-5).

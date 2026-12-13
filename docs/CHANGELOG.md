@@ -2,6 +2,33 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.5c: one competence domain read without decoding the rest)
+
+### Added
+- Keyed blocks (`crates/nxdb/src/body_kb.rs`): the competence checkpoint segment is now `competence/kb`, domains
+  sorted into compact JSON blocks of about 4 KiB behind a binary block index; one assessment after a reopen reads and
+  checks one block. Body format `nxdb-embodied-v5` (v1..v4 still read; the next fold writes v5).
+- `Body::close()`: a writer folds before it lets go of its lock when its tail reaches `CLOSE_FOLD_MIN_BYTES` (4 KiB)
+  or a 64th of the checkpoint; dropping a writer does the same, best effort (never with auto-fold 0, for a poisoned
+  writer or while a thread panics).
+- Tests: keyed-block round trip and hostile bytes; keyed read equals a full decode; a damaged block fails only its
+  domains; v4 -> v5; every operation tag names its faculty; tail records in other JSON forms read the same; fold at
+  close. 232 nxdb tests.
+- Plan: row NXDB-58.5c built; new row NXDB-58.5d (a fold whose cost follows the change).
+- Bench J and K report the reopen with the writer still open (`nxdb_live_tail`), as the writer left it
+  (`nxdb_as_left`, after `close`), after a fold, and K the worst live tail (`nxdb_live_tail_worst`); `close_us`.
+
+### Changed
+- Journal-tail records are still chain- and hash-checked at open but parsed only when their faculty is used; the
+  record hash is computed without allocating. Per tail record at open: 1.3 -> about 0.5 us.
+- Checkpoint chunks 256 -> 64 KiB (readers take the size from the manifest).
+- In-session folds at 16 KiB or a 32nd of the checkpoint (`AUTO_FOLD_MIN_BYTES`, `AUTO_FOLD_CHECKPOINT_SHARE`, was
+  64 KiB or an eighth).
+- Bench K, median of 3 seeds: reopen to the first assessment 2.0 ms (58.5b) -> 0.25 ms as left (embodb 0.43), 0.33
+  ms worst live tail (embodb 0.37 with its writer open), same answers bit for bit. Writes stay 1.7-7x faster than
+  embodb but the more frequent folds cost some (J compile 0.29-0.34 -> 0.53-0.55 ms mean, K record 0.14 -> 0.15).
+  [research](research/nxdb58-keyed-blocks.md), [data](research/data/nxdb58/keyed-blocks-58.5c.json).
+
 ## 2026-12-13 (NXDB-58.5b: a body opens what a call needs)
 
 ### Changed

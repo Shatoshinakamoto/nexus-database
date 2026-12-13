@@ -1,5 +1,31 @@
 # Security log
 
+## 2026-12-13 — Keyed competence blocks, tail records parsed on use, fold at close (NXDB-58.5c)
+- **Type:** hardening (new on-disk structure parsed from an untrusted folder; integrity checks kept; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-400, CWE-662
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_kb.rs` (new), `crates/nxdb/src/body.rs` (format v5, `Src`/`TailOp`, `Line`,
+  `record_digest`, `tag_faculty`, `competence_domain_of`, `competence_keyed`, `close`, `Drop`), `body_competence.rs`
+- **What changed:** the keyed-block reader validates the whole index before use: magic, counts capped (10,000 blocks,
+  128-byte keys), every offset and length bounds-checked with checked arithmetic, spans contiguous to the segment end,
+  keys UTF-8 and strictly ascending; a block read is checked against its index key and the next block's key, and the
+  outcomes get the same checks as a full decode. Journal-tail records are still chain- and SHA-256-checked at open;
+  only their JSON parse waits for the faculty, and a parsed record must belong to the faculty it waited for. The
+  faculty (and, for a keyed read, the domain) is taken from the text only when it has the exact form this code writes
+  (no escapes; serde refuses a duplicate `k` or `domain`), else the record is parsed. A writer folds when it closes,
+  never when poisoned, read-only, at a past moment, or while a thread panics.
+- **Why it is secure now:** no checkpoint byte is used before its chunk matched the manifest and no record before it
+  matched the chain (NIST SI-7, CWE-345); hostile index bytes are refused, never indexed out of bounds (CWE-125,
+  CWE-190); a fold cannot write a state the journal does not hold (CWE-662).
+- **Accepted risk:** a tail record that is chained but does not parse (only someone who can rewrite the folder writes
+  one) is reported at the first use of its faculty instead of at open, and a keyed read of another domain does not
+  see it; `nxdb body verify` parses every record. Folding at close is best effort on drop (the journal keeps every
+  record, so a failed fold loses nothing); `Body::close` reports it.
+- **Verification:** `cargo test -p nxdb` (232 pass; new: keyed-block hostile bytes and truncations, damaged block,
+  v4 -> v5, operation tags, other JSON forms equal to a replay and pass verify, fold at close); `cargo clippy -p nxdb
+  --all-targets -- -D warnings` clean; Windows type check (`cargo check --target x86_64-pc-windows-msvc`) of the body
+  files passes.
+
 ## 2026-12-13 — Body faculties checked and decoded on first use (NXDB-58.5b)
 - **Type:** hardening (same integrity checks moved from open to first use; fail closed kept)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-345, CWE-362, CWE-400

@@ -458,7 +458,17 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     }
     let list_n = body.skills().unwrap().list(None).len();
     let tail = body.status().unwrap().tail_records;
-    drop(body);
+    // NXDB-58.5c: a reader opening while the writer is still open replays the live tail.
+    let t = Instant::now();
+    let live = Body::open(&nb).unwrap();
+    let a_live = live.skills().unwrap().list(None).len();
+    let ta_live = us(t);
+    drop(live);
+    let bytes_before = dir_bytes(&nb);
+    // Closing the writer folds a tail worth folding (NXDB-58.5c), as SQLite checkpoints at the last close.
+    let t = Instant::now();
+    body.close().unwrap();
+    let fold_us = us(t);
     drop(lib);
     drop(emb);
     // Reopen to the first list (NXDB: the whole body; embodb: the skill library only).
@@ -466,6 +476,7 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     let body = Body::open(&nb).unwrap();
     let a = body.skills().unwrap().list(None).len();
     let ta = us(t);
+    let tail_left = body.status().unwrap().tail_records;
     let t = Instant::now();
     let lib = ELib::open(&es).unwrap();
     let b = lib.list(None).unwrap().len();
@@ -475,13 +486,10 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     let emb = EAtlas::open(&ea).unwrap();
     let tb_atlas = tb + us(t);
     drop((lib, emb));
-    let bytes_before = dir_bytes(&nb);
-    // Fold (checkpoint the journal), then open again: the normal state after 20k records or `nxdb body fold`.
+    // Fold (checkpoint the journal) whatever the close left, then open again.
     drop(body);
     let mut w = Body::open_rw(&nb).unwrap();
-    let t = Instant::now();
     w.fold().unwrap();
-    let fold_us = us(t);
     drop(w);
     let t = Instant::now();
     let body = Body::open(&nb).unwrap();
@@ -495,11 +503,12 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     json!({"chains": chains, "steps_per_skill": LEN, "state_id_mismatches": state_mismatch,
            "skills": list_n, "suggested": suggested, "runs_done": done, "runs_diverged": diverged,
            "cross_imported": cross, "mismatches": mismatch,
-           "reopen_to_list_us": {"nxdb_unfolded": ta, "nxdb_after_fold": ta_fold, "embodb_skills_only": tb,
-                                 "embodb_skills_plus_atlas": tb_atlas, "skills_nxdb": a, "skills_nxdb_after_fold": a_fold,
-                                 "skills_embodb": b, "tail_records_before_fold": tail},
-           "fold_us": fold_us,
-           "bytes": {"nxdb_body_folder_unfolded": bytes_before, "nxdb_body_folder_after_fold": dir_bytes(&nb),
+           "reopen_to_list_us": {"nxdb_live_tail": ta_live, "nxdb_as_left": ta, "nxdb_after_fold": ta_fold,
+                                 "embodb_skills_only": tb, "embodb_skills_plus_atlas": tb_atlas,
+                                 "skills_nxdb_live": a_live, "skills_nxdb": a, "skills_nxdb_after_fold": a_fold,
+                                 "skills_embodb": b, "tail_records_live": tail, "tail_records_as_left": tail_left},
+           "close_us": fold_us,
+           "bytes": {"nxdb_body_folder_live": bytes_before, "nxdb_body_folder_after_fold": dir_bytes(&nb),
                      "embodb_atlas_plus_skills": file_bytes(&ea) + file_bytes(&es)},
            "calls": per})
 }
@@ -602,19 +611,34 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     );
     let seed_same = na == nb_ && sa.successes == sb.successes && sa.total == sb.total;
     let tail = body.status().unwrap().tail_records;
-    drop(body);
+    // NXDB-58.5c: a reader opening while both writers are still open (NXDB replays the live tail).
+    let t = Instant::now();
+    let live = Body::open(&nb).unwrap();
+    let a = live.competence_assess_at(&dom(7), now).unwrap();
+    let ta_live = us(t);
+    let t = Instant::now();
+    let elive = EComp::open(&ef).unwrap();
+    let b = elive.assess_at(&dom(7), now).unwrap();
+    let tb_live = us(t);
+    let live_same = a.lower.to_bits() == b.lower.to_bits();
+    drop((live, elive));
+    // Closing the writer folds a tail worth folding (NXDB-58.5c), as SQLite checkpoints at the last close.
+    let t = Instant::now();
+    body.close().unwrap();
+    let close_us = us(t);
     drop(emb);
     drop(ea);
-    // Reopen to the first assessment.
+    // Reopen to the first assessment, as the writers left the stores.
     let t = Instant::now();
     let body = Body::open(&nb).unwrap();
     let a = body.competence_assess_at(&dom(7), now).unwrap();
     let ta = us(t);
+    let tail_left = body.status().unwrap().tail_records;
     let t = Instant::now();
     let emb = EComp::open(&ef).unwrap();
     let b = emb.assess_at(&dom(7), now).unwrap();
     let tb = us(t);
-    let reopen_same = a.lower.to_bits() == b.lower.to_bits();
+    let reopen_same = live_same && a.lower.to_bits() == b.lower.to_bits();
     drop(body);
     let mut w = Body::open_rw(&nb).unwrap();
     w.fold().unwrap();
@@ -625,6 +649,35 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     let ta_fold = us(t);
     let fold_same = a.lower.to_bits() == b.lower.to_bits();
     drop(body);
+    // The worst live tail: a writer one record short of its in-session fold (NXDB-58.5c rule: tail bytes reach
+    // AUTO_FOLD_MIN_BYTES or 1/AUTO_FOLD_CHECKPOINT_SHARE of the checkpoint). Its outcomes go to another domain, so
+    // the assessed domain still equals embodb's.
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.set_auto_fold(0);
+    let st = w.status().unwrap();
+    let (j0, limit) = (
+        st.journal_bytes,
+        nxdb::body::AUTO_FOLD_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_CHECKPOINT_SHARE),
+    );
+    let mut k = 0i64;
+    loop {
+        let before = w.status().unwrap().journal_bytes;
+        w.competence_record_at(&dom(8), k % 3 != 0, 1, now - k).unwrap();
+        let after = w.status().unwrap().journal_bytes;
+        k += 1;
+        if after - j0 + (after - before) >= limit {
+            break;
+        }
+    }
+    let worst_tail = w.status().unwrap().tail_records;
+    let t = Instant::now();
+    let live = Body::open(&nb).unwrap();
+    let a = live.competence_assess_at(&dom(7), now).unwrap();
+    let ta_worst = us(t);
+    let worst_same = a.lower.to_bits() == b.lower.to_bits();
+    drop(live);
+    w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
+    w.close().unwrap();
     let mut per = serde_json::Map::new();
     for (k, (a, b)) in lat {
         per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
@@ -633,8 +686,12 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
            "advice": advice, "report_same_order": report_same,
            "seed": {"edges_nxdb": na, "edges_embodb": nb_, "same_counts": seed_same, "nxdb_us": seed_n,
                     "embodb_us": seed_e},
-           "reopen_to_assess_us": {"nxdb_unfolded": ta, "nxdb_after_fold": ta_fold, "embodb": tb,
-                                   "tail_records_before_fold": tail, "same": reopen_same && fold_same},
+           "reopen_to_assess_us": {"nxdb_live_tail": ta_live, "embodb_live": tb_live, "nxdb_as_left": ta,
+                                   "nxdb_after_fold": ta_fold, "embodb": tb, "tail_records_live": tail,
+                                   "tail_records_as_left": tail_left, "nxdb_live_tail_worst": ta_worst,
+                                   "tail_records_live_worst": worst_tail,
+                                   "same": reopen_same && fold_same && worst_same},
+           "close_us": close_us,
            "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
                      "embodb_competence": file_bytes(&ef)},
            "calls": per})

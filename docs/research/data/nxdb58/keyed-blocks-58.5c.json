@@ -1,0 +1,595 @@
+{
+ "J_skills_200": {
+  "59": {
+   "58.5b": {
+    "reopen_to_list_us": {
+     "embodb_skills_only": 2839.2,
+     "embodb_skills_plus_atlas": 3123.1,
+     "nxdb_after_fold": 2722.7,
+     "nxdb_unfolded": 2312.9,
+     "skills_embodb": 200,
+     "skills_nxdb": 200,
+     "skills_nxdb_after_fold": 200,
+     "tail_records_before_fold": 4
+    },
+    "write_mean_us": {
+     "begin": {
+      "embodb": 27.1,
+      "nxdb": 2.8
+     },
+     "compile": {
+      "embodb": 897.2,
+      "nxdb": 284.7
+     },
+     "export": {
+      "embodb": 34.5,
+      "nxdb": 25.4
+     },
+     "forget": {
+      "embodb": 611.3,
+      "nxdb": 175.4
+     },
+     "import": {
+      "embodb": 1432.2,
+      "nxdb": 365.0
+     },
+     "observe": {
+      "embodb": 85.0,
+      "nxdb": 19.6
+     },
+     "suggest": {
+      "embodb": 62263.1,
+      "nxdb": 1374.9
+     }
+    }
+   },
+   "final": {
+    "close_us": 6319.7,
+    "mismatches": {
+     "begin": 0,
+     "compile": 0,
+     "cross_import": 0,
+     "export": 0,
+     "observe": 0,
+     "suggest": 0
+    },
+    "reopen_to_list_us": {
+     "embodb_skills_only": 2662.6,
+     "embodb_skills_plus_atlas": 2906.1,
+     "nxdb_after_fold": 1943.1,
+     "nxdb_as_left": 2241.3,
+     "nxdb_live_tail": 2451.1,
+     "skills_embodb": 200,
+     "skills_nxdb": 200,
+     "skills_nxdb_after_fold": 200,
+     "skills_nxdb_live": 200,
+     "tail_records_as_left": 0,
+     "tail_records_live": 28
+    },
+    "write_mean_us": {
+     "begin": {
+      "embodb": 32.6,
+      "nxdb": 3.2
+     },
+     "compile": {
+      "embodb": 977.1,
+      "nxdb": 542.0
+     },
+     "export": {
+      "embodb": 35.3,
+      "nxdb": 26.6
+     },
+     "forget": {
+      "embodb": 695.6,
+      "nxdb": 126.1
+     },
+     "import": {
+      "embodb": 1580.0,
+      "nxdb": 542.1
+     },
+     "observe": {
+      "embodb": 84.5,
+      "nxdb": 26.0
+     },
+     "suggest": {
+      "embodb": 63510.9,
+      "nxdb": 1540.0
+     }
+    }
+   }
+  },
+  "60": {
+   "58.5b": {
+    "reopen_to_list_us": {
+     "embodb_skills_only": 2655.3,
+     "embodb_skills_plus_atlas": 2919.4,
+     "nxdb_after_fold": 2507.3,
+     "nxdb_unfolded": 2474.6,
+     "skills_embodb": 200,
+     "skills_nxdb": 200,
+     "skills_nxdb_after_fold": 200,
+     "tail_records_before_fold": 4
+    },
+    "write_mean_us": {
+     "begin": {
+      "embodb": 31.0,
+      "nxdb": 3.2
+     },
+     "compile": {
+      "embodb": 908.2,
+      "nxdb": 296.6
+     },
+     "export": {
+      "embodb": 33.3,
+      "nxdb": 25.1
+     },
+     "forget": {
+      "embodb": 611.8,
+      "nxdb": 113.1
+     },
+     "import": {
+      "embodb": 1559.0,
+      "nxdb": 361.2
+     },
+     "observe": {
+      "embodb": 85.3,
+      "nxdb": 20.4
+     },
+     "suggest": {
+      "embodb": 64446.0,
+      "nxdb": 1298.4
+     }
+    }
+   },
+   "final": {
+    "close_us": 5904.4,
+    "mismatches": {
+     "begin": 0,
+     "compile": 0,
+     "cross_import": 0,
+     "export": 0,
+     "observe": 0,
+     "suggest": 0
+    },
+    "reopen_to_list_us": {
+     "embodb_skills_only": 2704.6,
+     "embodb_skills_plus_atlas": 2997.2,
+     "nxdb_after_fold": 1893.8,
+     "nxdb_as_left": 2366.9,
+     "nxdb_live_tail": 2428.1,
+     "skills_embodb": 200,
+     "skills_nxdb": 200,
+     "skills_nxdb_after_fold": 200,
+     "skills_nxdb_live": 200,
+     "tail_records_as_left": 0,
+     "tail_records_live": 28
+    },
+    "write_mean_us": {
+     "begin": {
+      "embodb": 35.5,
+      "nxdb": 4.0
+     },
+     "compile": {
+      "embodb": 871.6,
+      "nxdb": 525.0
+     },
+     "export": {
+      "embodb": 37.9,
+      "nxdb": 32.4
+     },
+     "forget": {
+      "embodb": 560.2,
+      "nxdb": 122.3
+     },
+     "import": {
+      "embodb": 1453.2,
+      "nxdb": 504.3
+     },
+     "observe": {
+      "embodb": 134.8,
+      "nxdb": 34.7
+     },
+     "suggest": {
+      "embodb": 63000.5,
+      "nxdb": 1356.4
+     }
+    }
+   }
+  },
+  "61": {
+   "58.5b": {
+    "reopen_to_list_us": {
+     "embodb_skills_only": 3218.0,
+     "embodb_skills_plus_atlas": 3597.1,
+     "nxdb_after_fold": 2450.0,
+     "nxdb_unfolded": 2394.0,
+     "skills_embodb": 200,
+     "skills_nxdb": 200,
+     "skills_nxdb_after_fold": 200,
+     "tail_records_before_fold": 4
+    },
+    "write_mean_us": {
+     "begin": {
+      "embodb": 33.3,
+      "nxdb": 3.7
+     },
+     "compile": {
+      "embodb": 1060.9,
+      "nxdb": 340.0
+     },
+     "export": {
+      "embodb": 38.0,
+      "nxdb": 29.0
+     },
+     "forget": {
+      "embodb": 593.3,
+      "nxdb": 117.3
+     },
+     "import": {
+      "embodb": 1410.0,
+      "nxdb": 352.3
+     },
+     "observe": {
+      "embodb": 91.1,
+      "nxdb": 24.9
+     },
+     "suggest": {
+      "embodb": 64916.3,
+      "nxdb": 1356.9
+     }
+    }
+   },
+   "final": {
+    "close_us": 6565.8,
+    "mismatches": {
+     "begin": 0,
+     "compile": 0,
+     "cross_import": 0,
+     "export": 0,
+     "observe": 0,
+     "suggest": 0
+    },
+    "reopen_to_list_us": {
+     "embodb_skills_only": 2847.3,
+     "embodb_skills_plus_atlas": 3135.8,
+     "nxdb_after_fold": 2172.1,
+     "nxdb_as_left": 2502.3,
+     "nxdb_live_tail": 6053.3,
+     "skills_embodb": 200,
+     "skills_nxdb": 200,
+     "skills_nxdb_after_fold": 200,
+     "skills_nxdb_live": 200,
+     "tail_records_as_left": 0,
+     "tail_records_live": 28
+    },
+    "write_mean_us": {
+     "begin": {
+      "embodb": 32.8,
+      "nxdb": 3.3
+     },
+     "compile": {
+      "embodb": 921.8,
+      "nxdb": 554.4
+     },
+     "export": {
+      "embodb": 31.8,
+      "nxdb": 24.0
+     },
+     "forget": {
+      "embodb": 670.9,
+      "nxdb": 187.7
+     },
+     "import": {
+      "embodb": 1630.2,
+      "nxdb": 531.4
+     },
+     "observe": {
+      "embodb": 118.5,
+      "nxdb": 29.2
+     },
+     "suggest": {
+      "embodb": 64013.7,
+      "nxdb": 1302.4
+     }
+    }
+   }
+  }
+ },
+ "K_competence_20000_final": {
+  "59": {
+   "assess_mismatches": 0,
+   "assess_p50_us": {
+    "embodb": 34.06,
+    "nxdb": 1.34
+   },
+   "bytes": {
+    "embodb_competence": 1175552,
+    "nxdb_body_folder": 6892040,
+    "nxdb_checkpoint": 836159
+   },
+   "close_us": 370.7,
+   "max_lower_diff": 0.0,
+   "record_mean_us": {
+    "embodb": 1080.0,
+    "nxdb": 153.6
+   },
+   "record_p50_us": {
+    "embodb": 1050.1,
+    "nxdb": 98.3
+   },
+   "reopen_to_assess_us": {
+    "embodb": 345.1,
+    "embodb_live": 369.2,
+    "nxdb_after_fold": 218.5,
+    "nxdb_as_left": 252.1,
+    "nxdb_live_tail": 356.8,
+    "nxdb_live_tail_worst": 325.9,
+    "same": true,
+    "tail_records_as_left": 9,
+    "tail_records_live": 9,
+    "tail_records_live_worst": 111
+   }
+  },
+  "60": {
+   "assess_mismatches": 0,
+   "assess_p50_us": {
+    "embodb": 34.43,
+    "nxdb": 1.34
+   },
+   "bytes": {
+    "embodb_competence": 1183744,
+    "nxdb_body_folder": 6892392,
+    "nxdb_checkpoint": 836279
+   },
+   "close_us": 511.8,
+   "max_lower_diff": 0.0,
+   "record_mean_us": {
+    "embodb": 1054.7,
+    "nxdb": 153.7
+   },
+   "record_p50_us": {
+    "embodb": 1052.0,
+    "nxdb": 96.9
+   },
+   "reopen_to_assess_us": {
+    "embodb": 428.4,
+    "embodb_live": 366.6,
+    "nxdb_after_fold": 224.6,
+    "nxdb_as_left": 244.8,
+    "nxdb_live_tail": 288.4,
+    "nxdb_live_tail_worst": 331.4,
+    "same": true,
+    "tail_records_as_left": 8,
+    "tail_records_live": 8,
+    "tail_records_live_worst": 111
+   }
+  },
+  "61": {
+   "assess_mismatches": 0,
+   "assess_p50_us": {
+    "embodb": 34.61,
+    "nxdb": 1.34
+   },
+   "bytes": {
+    "embodb_competence": 1187840,
+    "nxdb_body_folder": 6892321,
+    "nxdb_checkpoint": 836375
+   },
+   "close_us": 431.0,
+   "max_lower_diff": 0.0,
+   "record_mean_us": {
+    "embodb": 1061.6,
+    "nxdb": 150.7
+   },
+   "record_p50_us": {
+    "embodb": 1023.3,
+    "nxdb": 96.2
+   },
+   "reopen_to_assess_us": {
+    "embodb": 629.0,
+    "embodb_live": 393.6,
+    "nxdb_after_fold": 223.3,
+    "nxdb_as_left": 241.8,
+    "nxdb_live_tail": 271.2,
+    "nxdb_live_tail_worst": 315.8,
+    "same": true,
+    "tail_records_as_left": 4,
+    "tail_records_live": 4,
+    "tail_records_live_worst": 111
+   }
+  }
+ },
+ "K_keyed_blocks_only": {
+  "59": {
+   "embodb": 715.6,
+   "nxdb_after_fold": 256.8,
+   "nxdb_unfolded": 780.1,
+   "same": true,
+   "tail_records_before_fold": 391
+  },
+  "60": {
+   "embodb": 412.0,
+   "nxdb_after_fold": 286.9,
+   "nxdb_unfolded": 866.2,
+   "same": true,
+   "tail_records_before_fold": 389
+  },
+  "61": {
+   "embodb": 3666.2,
+   "nxdb_after_fold": 270.1,
+   "nxdb_unfolded": 899.1,
+   "same": true,
+   "tail_records_before_fold": 389
+  }
+ },
+ "K_lazy_parse_only_no_close_fold": {
+  "59": {
+   "embodb": 358.0,
+   "nxdb_after_fold": 243.2,
+   "nxdb_unfolded": 613.1,
+   "same": true,
+   "tail_records_before_fold": 391
+  },
+  "60": {
+   "embodb": 437.6,
+   "nxdb_after_fold": 227.7,
+   "nxdb_unfolded": 583.3,
+   "same": true,
+   "tail_records_before_fold": 389
+  },
+  "61": {
+   "embodb": 385.8,
+   "nxdb_after_fold": 278.8,
+   "nxdb_unfolded": 578.3,
+   "same": true,
+   "tail_records_before_fold": 389
+  }
+ },
+ "K_with_58.5b_fold_rule_64KiB_eighth": {
+  "59": {
+   "record_mean_us": {
+    "embodb": 1048.4,
+    "nxdb": 131.6
+   },
+   "reopen_to_assess_us": {
+    "embodb": 438.5,
+    "embodb_live": 396.1,
+    "nxdb_after_fold": 187.8,
+    "nxdb_as_left": 247.1,
+    "nxdb_live_tail": 493.3,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 391
+   }
+  },
+  "60": {
+   "record_mean_us": {
+    "embodb": 1126.0,
+    "nxdb": 142.3
+   },
+   "reopen_to_assess_us": {
+    "embodb": 438.3,
+    "embodb_live": 584.1,
+    "nxdb_after_fold": 203.3,
+    "nxdb_as_left": 254.1,
+    "nxdb_live_tail": 593.5,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 389
+   }
+  },
+  "61": {
+   "record_mean_us": {
+    "embodb": 1138.3,
+    "nxdb": 142.0
+   },
+   "reopen_to_assess_us": {
+    "embodb": 499.5,
+    "embodb_live": 451.8,
+    "nxdb_after_fold": 198.7,
+    "nxdb_as_left": 257.7,
+    "nxdb_live_tail": 549.6,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 389
+   }
+  }
+ },
+ "build": "cargo --release --offline, CARGO_TARGET_DIR=/tmp/bodybench-target",
+ "date": "2026-12-13",
+ "default_10k_seed58": {
+  "C_open_plus_first_plan": {
+   "embodb_open_us": 94387.5,
+   "nxdb_open_folded_us": 53185.5,
+   "nxdb_open_replay_us": 51024.7,
+   "nxdb_tail_records_replayed": 364
+  },
+  "config": {
+   "pix": 2000,
+   "screens": 10000,
+   "seed": 58,
+   "tasks": 1000
+  },
+  "plan_mean_us": {
+   "different_routes": 0,
+   "embodb": 56179.1,
+   "identical_routes": 2000,
+   "nxdb": 1956.6
+  },
+  "write_us": {
+   "embodb_observe": {
+    "mean": 659.9,
+    "p50": 624.7
+   },
+   "embodb_record": {
+    "mean": 646.1,
+    "p50": 597.7
+   },
+   "nxdb_observe": {
+    "mean": 179.9,
+    "p50": 108.4
+   },
+   "nxdb_record": {
+    "mean": 178.2,
+    "p50": 95.7
+   }
+  }
+ },
+ "default_1k_seed58": {
+  "C_open_plus_first_plan": {
+   "embodb_open_us": 5848.7,
+   "nxdb_open_folded_us": 4173.4,
+   "nxdb_open_replay_us": 4474.8,
+   "nxdb_tail_records_replayed": 16
+  },
+  "config": {
+   "pix": 1000,
+   "screens": 1000,
+   "seed": 58,
+   "tasks": 500
+  },
+  "plan_mean_us": {
+   "different_routes": 0,
+   "embodb": 4003.3,
+   "identical_routes": 1999,
+   "nxdb": 87.4
+  },
+  "write_us": {
+   "embodb_observe": {
+    "mean": 595.6,
+    "p50": 567.3
+   },
+   "embodb_record": {
+    "mean": 628.1,
+    "p50": 599.2
+   },
+   "nxdb_observe": {
+    "mean": 139.1,
+    "p50": 100.5
+   },
+   "nxdb_record": {
+    "mean": 166.7,
+    "p50": 97.9
+   }
+  }
+ },
+ "machine": "cloud container, 4 shared vCPU, SHA-NI",
+ "note": "numbers only; each reopen is one cold-ish single shot in a fresh bench process step; embodb = nexus-engine crates/nexus-embodb (SQLite)",
+ "row": "NXDB-58.5c",
+ "tail_scan_probe": {
+  "before_us": {
+   "open_tail_0": "32-46",
+   "open_tail_390": "488-681"
+  },
+  "lazy_parse_us": {
+   "open_tail_~390": "222-277",
+   "open_tail_~780": "422-541"
+  },
+  "per_record_us": {
+   "after": 0.5,
+   "before": 1.3,
+   "sha256_floor": 0.18
+  },
+  "what": "one Body::open of a K body (833 KB checkpoint) plus N extra competence tail records, warm, 5 runs"
+ }
+}

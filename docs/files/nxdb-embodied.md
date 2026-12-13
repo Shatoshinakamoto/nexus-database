@@ -1,4 +1,4 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v4`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v5`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
 
@@ -12,7 +12,7 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 
 | Path | What | Written |
 |---|---|---|
-| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 256 KiB | by `fold` (automatic every 20,000 records, or when the journal tail reaches 64 KiB or an eighth of this file, whichever is larger: NXDB-58.5b) and `trim`, temp file + atomic rename |
+| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches 16 KiB or a 32nd of this file, whichever is larger (NXDB-58.5c; 64 KiB or an eighth in 58.5b), and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
 | `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
 | `code-before/<20 digits>.before` | the bytes code edit `<id>` replaced (the whole file before the edit), for its undo; checked against `before_len` / `before_sha` before use | by `nxdb code replace` (temp `.<name>.tmp-<pid>` + rename); oldest dropped past the undo budget (64 MiB); files no edit names are removed by the next writer |
@@ -26,7 +26,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v4` (written since NXDB-58.10); `-v3`, `-v2` and `-v1` are still read (see the segment rule below; the next fold writes v4) |
+| `body_format` | string | `nxdb-embodied-v5` (written since NXDB-58.5c); `-v4` .. `-v1` are still read (see the segment rule below; the next fold writes v5) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -37,16 +37,41 @@ Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are 
 
 Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
 `{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3), `competence/json` =
-`{domain: [[ok, weight, at], ...]}` (since v4); strict JSON (unknown keys refused), at most 1 GiB each.
+`{domain: [[ok, weight, at], ...]}` (v4 only), `competence/kb` = the same map as keyed blocks (since v5, below);
+strict JSON (unknown keys refused), at most 1 GiB each.
 
-**Segment rule:** a checkpoint of format vN holds exactly the segments brought in up to vN (v1: atlas, ledger; v2:
-+ code; v3: + skills; v4: + competence). A missing one of those, or one from a later version, is refused (a v2 checkpoint carrying
-`skills/json` is damage, not an upgrade). Faculties a version does not have start empty.
+**Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
++ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`). A missing one, or
+one from another version, is refused (a v2 checkpoint carrying `skills/json` is damage, not an upgrade). Faculties a
+version does not have start empty.
 
-**Reading (NXDB-58.5b):** an open checks the attributes, the segment rule and each segment's size, and keeps one
+**Keyed blocks (`competence/kb`, NXDB-58.5c, `crates/nxdb/src/body_kb.rs`):** one domain's outcomes can be read
+without decoding the others.
+
+| Part | Bytes | Meaning |
+|---|---|---|
+| magic | 8 | `NXDBKB1\n` |
+| `N`, `K` | u32 LE each | blocks, then bytes of all first keys |
+| index | N x 24 | per block: u64 LE start, u64 LE end (offsets in the segment), u32 LE key offset, u32 LE key length (in the key area) |
+| keys | K | each block's first key, UTF-8, back to back |
+| blocks | rest | each a compact JSON object `{domain: [[ok, weight, at], ...]}`, keys ascending, filled to about 4 KiB (one domain may fill a block alone) |
+
+Checks on read (all refused as `body_damaged`): spans contiguous from the end of the key area to the segment end,
+key offsets contiguous, keys valid UTF-8 and strictly ascending, at most 10,000 blocks (the domain cap) and 128-byte keys, each block's
+first key equal to its index key and its last key below the next block's first key; the outcomes of a domain read
+get the same checks as a full decode (`check_checkpoint_domain`). A keyed read hashes only the 64 KiB chunks the
+index and the one block touch.
+
+**Reading (NXDB-58.5b, 58.5c):** an open checks the attributes, the segment rule and each segment's size, and keeps one
 handle on the file; a segment's chunks are read and SHA-checked against the manifest, and the segment decoded, only
 when its faculty is first used (a damaged chunk is `body_damaged` on every use of that faculty, never an empty one).
-Journal-tail records wait for their faculty the same way, up to 1 MiB of lines per faculty. A fold copies the checked
+Every journal-tail record is chain- and hash-checked at open; its operation text then waits for its faculty, up to
+1 MiB of lines per faculty, and is parsed and applied when that faculty is first used (NXDB-58.5c: the open no
+longer parses tail records). The faculty is read from the leading tag when the text starts `{"k":"<tag>"` with no
+escapes (as this code writes it); any other valid form is parsed at open to find it, and a parsed record must belong
+to the faculty it waited for. A competence read of one domain (`competence assess`) reads only its block plus the tail
+records naming that domain (records whose text starts `{"k":"competence_record","domain":"<other>"` without escapes
+are skipped; every other form is parsed), so it never decodes the faculty. A fold copies the checked
 bytes of a faculty that was never decoded and has no tail records (current format only), so they must already be the
 encoding the faculty would write (sorted maps, no spaces): `verify` decodes every segment of both sides and compares
 encodings.
@@ -105,7 +130,7 @@ encodings.
 
 At most 10,000 skills. Open runs (and the text they type) are memory only and never written.
 
-| Competence entry (v4) | Type | Meaning |
+| Competence entry (v4 `competence/json`; v5 the same inside each block) | Type | Meaning |
 |---|---|---|
 | (map key) | string | domain, 1..128 bytes of `A-Z a-z 0-9 . _ : / -`, with a `:` that is not the first byte |
 | value | array of `[ok, weight, at]` | outcomes in recording order: bool, whole weight 1..1000, Unix ms (i64); 1..100,000 per domain |
@@ -167,8 +192,9 @@ permissions as the body.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v5`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v4 readers still read v1..v3 bodies). A faculty added later (trails, waits, ...) adds its
+A new operation or field is a new format name (`nxdb-embodied-v6`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v5 readers still read v1..v4 bodies). A segment that changes encoding gets a new name with a span in
+`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (trails, waits, ...) adds its
 operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
 (`body.rs`), with a hostile-input test, a replay test and a verify test.
 

@@ -7,8 +7,8 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v4` since NXDB-58.10;
-  v1..v3 bodies still open and are written as v4 at their next fold) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v5` since NXDB-58.5c;
+  v1..v4 bodies still open and are written as v5 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).
@@ -56,16 +56,20 @@ flowchart LR
   is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable). If the write
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
-* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`, `competence/json`;
-  a checkpoint of format vN holds exactly the segments brought in up to vN; attributes: sequence, head,
-  journal offset, base) through a temp file and an atomic rename. A writer folds by itself every 20,000 records or
-  when the journal tail reaches 64 KiB or an eighth of the checkpoint, whichever is larger (NXDB-58.5b;
-  `set_auto_fold`, 0 turns both off); the journal is kept whole, so history stays available. A faculty the writer
-  never used is copied into the new checkpoint as its checked bytes instead of decoded and encoded again.
+* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`,
+  and `competence/kb`: keyed blocks, NXDB-58.5c; a checkpoint of format vN holds exactly the segments of vN;
+  attributes: sequence, head, journal offset, base) through a temp file and an atomic rename. A writer folds by itself
+  every 20,000 records or when the journal tail reaches 16 KiB or a 32nd of the checkpoint, whichever is larger
+  (NXDB-58.5c; 64 KiB or an eighth in 58.5b), and when it closes (`close`, or drop) with a tail of at least 4 KiB or a
+  64th of the checkpoint, as SQLite checkpoints its log at the last close (`set_auto_fold`, 0 turns all three off);
+  the journal is kept whole, so history stays available. A faculty the writer never used is copied into the new
+  checkpoint as its checked bytes instead of decoded and encoded again.
 * **Open** (NXDB-58.5b) reads the checkpoint's manifest and the journal tail after its offset; the first tail line
-  must continue the checkpoint's head and every tail line is hash-checked. Nothing is decoded yet: each faculty is
-  read (every chunk SHA-checked), decoded and given its tail records the first time a call needs it. A skill list
-  never decodes the atlas; an assessment never decodes the ledger; `status` and `verify` decode all. A last line
+  must continue the checkpoint's head and every tail line is hash-checked. Nothing is decoded or parsed yet: each
+  faculty is read (every chunk SHA-checked), decoded and given its tail records (parsed then, NXDB-58.5c) the first
+  time a call needs it. A skill list never decodes the atlas; an assessment never decodes the ledger, and since
+  NXDB-58.5c not even the other competence domains: it reads the domain's block and the tail records naming it;
+  `status` and `verify` decode all. A last line
   without a newline is an unfinished write: readers ignore it, the next writer cuts it. A whole line that does not
   match its hash is an error (never silently dropped).
 * **Plans** walk adjacency lists in memory (no database query per visited screen). Edges are ordered by reliability,
@@ -160,17 +164,21 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 ## 6. Limitations and known risks
 
-* **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence and fast open (58.5b). Keyed
-  competence blocks (58.5c), then trails, waits, done criteria and explain trace (58.11, 58.30, 58.32, 58.34) come
+* **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence, fast open (58.5b) and keyed
+  competence blocks (58.5c). Trails, waits, done criteria and explain trace (58.11, 58.30, 58.32, 58.34) come
   next; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
   no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below).
-* **A faculty's first use decodes all of it** (JSON segments). Since NXDB-58.5b a skill list after a reopen takes
-  2.4 ms against embodb's 2.8 (3.1 with its atlas), but one competence assessment after a reopen still takes 2.0 ms
-  against embodb's 0.38, because the whole competence segment is parsed where SQLite reads one domain's rows: fix
-  row NXDB-58.5c (keyed blocks: read only the asked domain's block) ([research](../research/nxdb58-fast-open.md)).
+* **A faculty's first use decodes all of it** (JSON segments), except a competence assessment, which reads one
+  keyed block (NXDB-58.5c). After a reopen a skill list takes 2.4 ms against embodb's 2.7 (3.0 with its atlas) and
+  one assessment 0.25 ms against 0.43 ([research](../research/nxdb58-keyed-blocks.md)).
+* **A reader that opens while a writer runs replays the live tail** (about 1 us per record cold, up to about 110
+  competence records before the writer's next fold: 0.33 ms worst case on bench K against embodb's 0.37). The
+  in-session fold rewrites the whole checkpoint (4-6 ms for 1 MB), so frequent folds cost writes: NXDB stays 1.7x
+  (skill compile) to 7x (competence record) faster than embodb. A fold whose cost follows the change is row
+  NXDB-58.5d.
 * **A long-lived reader keeps a handle on the checkpoint it opened** until each faculty is decoded, so a writer's fold
   renames a new checkpoint over a file still open. Linux allows it; on Windows `std::fs::rename` replaces an open file
   only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-10.
@@ -213,3 +221,8 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   `tail_records_wait_for_their_faculty_and_equal_an_eager_replay`, `a_tail_record_that_breaks_a_rule_fails_where_it_is_used`,
   `a_tail_of_big_records_folds_before_the_record_count`; benches J, K and the 1k wave-1 workload:
   [research/nxdb58-fast-open.md](../research/nxdb58-fast-open.md).
+* Keyed blocks and fold at close (NXDB-58.5c): `body_kb::tests` (2), `body::tests::one_domain_is_read_from_its_block_and_equals_a_full_decode`,
+  `a_damaged_block_fails_only_the_domains_it_holds`, `a_v4_competence_checkpoint_opens_and_folds_into_keyed_blocks`,
+  `every_operation_tag_names_its_faculty`, `tail_records_written_another_way_read_the_same`,
+  `a_writer_folds_when_it_closes`; benches J, K (3 seeds), default 1k and 10k:
+  [research/nxdb58-keyed-blocks.md](../research/nxdb58-keyed-blocks.md).

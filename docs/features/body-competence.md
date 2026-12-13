@@ -32,8 +32,10 @@ flowchart LR
 ```
 
 * Each outcome is one journal record `competence_record {domain, ok, weight, at}` (weight a whole number so a replay
-  rebuilds the same sums exactly). The checkpoint segment is `competence/json` = `{domain: [[ok, weight, at], ...]}`
-  (format `nxdb-embodied-v4`, [format page](../files/nxdb-embodied.md)).
+  rebuilds the same sums exactly). The checkpoint segment is `competence/kb` (format `nxdb-embodied-v5`, NXDB-58.5c):
+  the map `{domain: [[ok, weight, at], ...]}` cut into keyed blocks of about 4 KiB behind a block index, so one
+  domain is read without the others; v4 bodies hold it as one `competence/json` object
+  ([format page](../files/nxdb-embodied.md)).
 * Assessing sums `weight x 0.5^(age / half-life)` over the domain's outcomes in recording order (the order embodb's
   index returns them), then takes the Wilson 95 % lower bound; outcomes later than the moment asked about count
   fully, as in embodb.
@@ -78,8 +80,10 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
 * Weights are whole numbers (1..1000); embodb also takes fractions. Exports between the two are not affected (the
   competence ledger has no export format); seeded counts are whole numbers on both.
 * `assess --at` reads the history (a replay up to that moment): slower than a plain assess on a large journal.
-* Open cost: a body parses every faculty before the first answer; 4.1 ms against embodb's 0.38 ms on the bench
-  (fix row NXDB-58.5b, [research](../research/nxdb58-competence.md)).
+* Open cost: fixed. 4.1 ms against embodb's 0.38 ms at first (NXDB-58.10), 2.0 ms after NXDB-58.5b; since NXDB-58.5c
+  an assessment after a reopen reads one keyed block: 0.25 ms against embodb's 0.43 as the writer left it, 0.33 ms
+  in the worst case while a writer still runs (embodb 0.37), same answers bit for bit
+  ([research](../research/nxdb58-keyed-blocks.md)).
 * Domain names are stored in clear text (owner-only files): keep secrets out of them.
 
 ## 7. Troubleshooting
