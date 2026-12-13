@@ -135,6 +135,22 @@ pub const DEFAULT_AUTO_FOLD: u64 = 20_000;
 pub const AUTO_FOLD_MIN_BYTES: u64 = 16 << 10;
 /// The share of the checkpoint size the tail may reach before a writer folds (1 / this).
 pub const AUTO_FOLD_CHECKPOINT_SHARE: u64 = 32;
+/// NXDB-58.5d: a body without keyed data whose tail holds records only of the atlas, the ledger and code edits folds
+/// at this many bytes or an eighth of the checkpoint instead (the NXDB-58.5b rule): a read of those decodes the whole
+/// faculty in milliseconds, so a longer tail adds little to it, while each fold rewrites the whole checkpoint.
+pub const AUTO_FOLD_WHOLE_MIN_BYTES: u64 = 64 << 10;
+/// The share of the checkpoint size a tail of whole-read faculties may reach before a writer folds (1 / this).
+pub const AUTO_FOLD_WHOLE_SHARE: u64 = 8;
+/// NXDB-58.5d: a body without keyed data whose tail has skill records folds at this many bytes or a 16th of the
+/// checkpoint: skill records replay at about 6 us per KB against a whole skills decode of about 2 ms, and with the
+/// looser rule a reader opening beside a writer was only level with nexus-embodb (bench J).
+pub const AUTO_FOLD_SKILLS_MIN_BYTES: u64 = 32 << 10;
+/// The share of the checkpoint size a tail with skill records may reach before a writer folds (1 / this).
+pub const AUTO_FOLD_SKILLS_SHARE: u64 = 16;
+/// NXDB-58.5d: faculties read by key (bits of `faculty_of`: competence, trails, waits, done), read in tens of
+/// microseconds: their data in the checkpoint or one of their records in the tail keeps the tighter NXDB-58.5c rule
+/// ([`AUTO_FOLD_MIN_BYTES`]).
+pub const KEYED_FACULTIES: u8 = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7);
 /// NXDB-58.5c: a writer that closes with at least this many tail bytes, or a 64th of the checkpoint, whichever is
 /// larger, folds first, so a body is left folded (as SQLite checkpoints its write-ahead log when the last
 /// connection closes) and the next open replays almost nothing. Off when auto-fold is 0.
@@ -172,6 +188,8 @@ const TAIL_MARK_SHARE: u64 = 32;
 const MAX_TAIL_INDEX_BYTES: u64 = 64 << 20;
 /// Faculty number of the trails (`faculty_of`), the only faculty the tail index answers for now.
 const TRAILS_FAC: usize = 5;
+/// The skills' faculty number (see `faculty_of`).
+const SKILLS_FAC: usize = 3;
 /// NXDB-58.11c: session ends held in memory before they are written anyway (bounds the memory and the loss).
 const MAX_PENDING_ENDS: usize = 64;
 /// NXDB-58.11c: an upper bound of one session-end journal line (sequence, time, two hashes, a 64-byte name).
@@ -952,6 +970,10 @@ struct Faculties {
     /// The checkpoint is in the current format, so a faculty never decoded can be written to the next checkpoint
     /// as its checked bytes (same encoding) instead of decoded and encoded again.
     current_format: bool,
+    /// NXDB-58.5d: per faculty (numbers of `faculty_of`), the encoding the last fold wrote for it while it was
+    /// decoded, kept until the faculty changes (`apply`), so the next fold copies it instead of encoding again: a
+    /// fold encodes only what changed. Writers only (readers never fold).
+    clean: [Option<Vec<u8>>; 8],
 }
 
 impl Faculties {
@@ -968,6 +990,7 @@ impl Faculties {
             radius: None,
             competence_kb: true,
             current_format: true,
+            clean: Default::default(),
         }
     }
 
@@ -1343,6 +1366,8 @@ impl Faculties {
 
     /// Applies one operation at time `t`, decoding its faculty first (all rules checked).
     fn apply(&mut self, op: &Op, t: u64) -> Result<(), String> {
+        // NXDB-58.5d: the faculty changes, so its last encoding no longer holds.
+        self.clean[faculty_of(op)] = None;
         match faculty_of(op) {
             0 => atlas_op(self.atlas_mut()?, op, t),
             1 => ledger_op(self.ledger_mut()?, op, t),
@@ -1433,6 +1458,37 @@ impl Faculties {
         }
     }
 
+    /// NXDB-58.5d: the checkpoint holds data of a keyed faculty (a keyed segment of another length than an empty
+    /// body's). An older format counts as holding some until its next fold writes the current one. At open only.
+    fn checkpoint_has_keyed(&mut self) -> bool {
+        fn seg_len<T>(l: &mut Lazy<T>) -> u64 {
+            l.src
+                .get_mut()
+                .ok()
+                .and_then(|s| s.seg.as_ref().map(LazySegment::len))
+                .unwrap_or(u64::MAX)
+        }
+        if !self.current_format {
+            return true;
+        }
+        let lens = [
+            seg_len(&mut self.competence),
+            seg_len(&mut self.trails),
+            seg_len(&mut self.waits),
+            seg_len(&mut self.done),
+        ];
+        lens != empty_keyed_lens()
+    }
+
+    /// NXDB-58.5d: after a fold wrote `segs` (in `segments` order, which is `faculty_of` order), keeps the encoding
+    /// of every decoded faculty for the next fold. A faculty not decoded is copied from its checkpoint bytes anyway.
+    fn keep_clean(&mut self, segs: Vec<(&'static str, Vec<u8>)>) {
+        let loaded = self.loaded();
+        for (i, (_, bytes)) in segs.into_iter().enumerate().take(8) {
+            self.clean[i] = loaded[i].then_some(bytes);
+        }
+    }
+
     /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes). With `pass_through`, a
     /// faculty never decoded from a current-format checkpoint and holding no tail operations is copied as its
     /// checked bytes (a fold of a body that only recorded outcomes does not decode the atlas); without it every
@@ -1440,35 +1496,37 @@ impl Faculties {
     fn segments(&self, pass_through: bool) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode the body checkpoint".to_string());
         let pass = pass_through && self.current_format;
-        let atlas = match if pass { self.atlas.raw()? } else { None } {
+        // NXDB-58.5d: a fold copies a decoded faculty's last encoding while it has not changed since.
+        let kept = |i: usize| if pass_through { self.clean[i].clone() } else { None };
+        let atlas = match if pass { self.atlas.raw()? } else { None }.or_else(|| kept(0)) {
             Some(b) => b,
             None => enc(serde_json::to_vec(&self.atlas()?.checkpoint()))?,
         };
-        let ledger = match if pass { self.ledger.raw()? } else { None } {
+        let ledger = match if pass { self.ledger.raw()? } else { None }.or_else(|| kept(1)) {
             Some(b) => b,
             None => enc(serde_json::to_vec(&self.ledger()?.tasks))?,
         };
-        let code = match if pass { self.code.raw()? } else { None } {
+        let code = match if pass { self.code.raw()? } else { None }.or_else(|| kept(2)) {
             Some(b) => b,
             None => enc(serde_json::to_vec(&self.code()?.edits))?,
         };
-        let skills = match if pass { self.skills.raw()? } else { None } {
+        let skills = match if pass { self.skills.raw()? } else { None }.or_else(|| kept(3)) {
             Some(b) => b,
             None => enc(serde_json::to_vec(&self.skills()?.skills))?,
         };
-        let competence = match if pass { self.competence.raw()? } else { None } {
+        let competence = match if pass { self.competence.raw()? } else { None }.or_else(|| kept(4)) {
             Some(b) => b,
             None => body_kb::encode_paged(&self.competence()?.domains, &|_| false)?,
         };
-        let trails = match if pass { self.trails.raw()? } else { None } {
+        let trails = match if pass { self.trails.raw()? } else { None }.or_else(|| kept(5)) {
             Some(b) => b,
             None => self.trails()?.encode()?,
         };
-        let waits = match if pass { self.waits.raw()? } else { None } {
+        let waits = match if pass { self.waits.raw()? } else { None }.or_else(|| kept(6)) {
             Some(b) => b,
             None => body_kb::encode_paged(&self.waits()?.edges, &|_| false)?,
         };
-        let done = match if pass { self.done.raw()? } else { None } {
+        let done = match if pass { self.done.raw()? } else { None }.or_else(|| kept(7)) {
             Some(b) => b,
             None => body_kb::encode_paged(&self.done()?.specs, &|_| false)?,
         };
@@ -1513,6 +1571,39 @@ impl Ckpt {
 
 fn journal_name(base_seq: u64) -> String {
     format!("body-{base_seq:020}.journal")
+}
+
+/// NXDB-58.5d: the tail bytes a writer lets wait before it folds, as (minimum bytes, share of the checkpoint as
+/// 1 / this): the cheapest read the body can serve sets it, so a reader never pays much more for the tail than that
+/// read costs. Every read pays the tail's scan at open (about 0.5 us a record), which matters against a keyed read
+/// (tens of us): 16 KiB / 1/32 whenever the body holds keyed data (`keyed_data`) or the tail a keyed record. Else a
+/// skills read (milliseconds) also replays the tail's skill records (about 6 us per KB): 32 KiB / 1/16 when the tail
+/// (`tail_facs`, bit = `faculty_of`) holds one. Else atlas, ledger and code-edit reads, which decode their whole
+/// faculty in milliseconds: 64 KiB / 1/8.
+fn fold_rule(tail_facs: u8, keyed_data: bool) -> (u64, u64) {
+    if keyed_data || tail_facs & KEYED_FACULTIES != 0 {
+        (AUTO_FOLD_MIN_BYTES, AUTO_FOLD_CHECKPOINT_SHARE)
+    } else if tail_facs & (1 << SKILLS_FAC) != 0 {
+        (AUTO_FOLD_SKILLS_MIN_BYTES, AUTO_FOLD_SKILLS_SHARE)
+    } else {
+        (AUTO_FOLD_WHOLE_MIN_BYTES, AUTO_FOLD_WHOLE_SHARE)
+    }
+}
+
+/// NXDB-58.5d: segment lengths of the keyed faculties (competence, trails, waits, done) in an empty body's checkpoint
+/// (all zero if they cannot be encoded, so every body then counts as holding keyed data: the tighter rule).
+fn empty_keyed_lens() -> [u64; 4] {
+    static LENS: OnceLock<[u64; 4]> = OnceLock::new();
+    *LENS.get_or_init(|| keyed_lens(&Faculties::empty().segments(false).unwrap_or_default()))
+}
+
+/// The keyed faculties' segment lengths in `segs` (`segments` order; 0 where missing).
+fn keyed_lens(segs: &[(&'static str, Vec<u8>)]) -> [u64; 4] {
+    let mut l = [0u64; 4];
+    for (i, x) in l.iter_mut().enumerate() {
+        *x = segs.get(4 + i).map_or(0, |s| s.1.len() as u64);
+    }
+    l
 }
 
 fn base_name(base_seq: u64) -> String {
@@ -2114,6 +2205,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         radius: None,
         competence_kb: version >= 5,
         current_format: version == FORMATS.len(),
+        clean: Default::default(),
     };
     Ok((c, f, r.file_len()))
 }
@@ -2321,6 +2413,8 @@ pub struct Body {
     tail_mark_len: u64,
     /// Faculties with records after the checkpoint (bit = `faculty_of` number; kept by a writer).
     tail_facs: u8,
+    /// NXDB-58.5d: the last checkpoint holds data of a keyed faculty (sets the fold rule, see [`fold_rule`]).
+    keyed_data: bool,
     /// Bytes of keyed blocks in the last tail index written (spaces the next one, see [`TAIL_MARK_SHARE`]).
     tail_ix_bytes: u64,
     /// The record the tail index answers to: the last one this writer wrote, or the one this reader used at open
@@ -2454,6 +2548,8 @@ impl Body {
         };
         let (jf, flen) = jf;
         let jf = Arc::new(jf);
+        // NXDB-58.5d: read before the tail is scanned (nothing decoded yet).
+        let keyed_data = fac.checkpoint_has_keyed();
         if flen < c.journal_len {
             return Err("the body journal is shorter than its checkpoint says (damaged)".into());
         }
@@ -2562,6 +2658,7 @@ impl Body {
             pending_ends: Vec::new(),
             durable_ends: false,
             tail_facs: facs,
+            keyed_data,
             tail_ix_bytes: 0,
             tail_seq,
         })
@@ -2615,17 +2712,18 @@ impl Body {
         self.auto_fold = records;
     }
 
-    /// The tail after the checkpoint is long enough to fold: `auto_fold` records, or [`AUTO_FOLD_MIN_BYTES`] /
-    /// an eighth of the checkpoint in bytes, whichever is larger (NXDB-58.5b: a tail of big records otherwise grew
-    /// to many times the state before 20,000 records and every open replayed it).
+    /// The tail after the checkpoint is long enough to fold: `auto_fold` records, or in bytes the larger of a
+    /// minimum and a share of the checkpoint, both set by [`fold_rule`] from the faculties the tail holds and whether
+    /// the body holds keyed data (NXDB-58.5d; NXDB-58.5b: a tail of big records otherwise grew to many times the state
+    /// before 20,000 records and every open replayed it).
     fn fold_due(&self) -> bool {
         let records = self.seq - self.ckpt.seq;
         if self.auto_fold == 0 || records == 0 {
             return false;
         }
         let bytes = self.journal_len.saturating_sub(self.ckpt.journal_len);
-        records >= self.auto_fold
-            || bytes >= AUTO_FOLD_MIN_BYTES.max(self.checkpoint_bytes / AUTO_FOLD_CHECKPOINT_SHARE)
+        let (min, share) = fold_rule(self.tail_facs, self.keyed_data);
+        records >= self.auto_fold || bytes >= min.max(self.checkpoint_bytes / share)
     }
 
     /// Sets how many bytes of code-edit undo data the body keeps (default 64 MiB; oldest dropped first). A
@@ -3963,11 +4061,14 @@ impl Body {
         };
         let p = self.dir.join(CHECKPOINT_FILE);
         let mut c = c;
-        c.root = write_checkpoint(&p, &c, &self.fac.0.segments(true)?)?;
+        let segs = self.fac.0.segments(true)?;
+        c.root = write_checkpoint(&p, &c, &segs)?;
         sync_dir(&self.dir)?;
         self.checkpoint_bytes = std::fs::metadata(&p).map_or(0, |m| m.len());
         self.ckpt = c;
         self.folded();
+        self.keyed_data = keyed_lens(&segs) != empty_keyed_lens();
+        self.fac.0.keep_clean(segs);
         Ok(())
     }
 
@@ -4095,6 +4196,7 @@ impl Body {
             durable_ends: false,
             tail_mark_len: end.end,
             tail_facs: 0,
+            keyed_data: true,
             tail_ix_bytes: 0,
             tail_seq: 0,
             last_start: end.end,
@@ -5332,6 +5434,108 @@ mod tests {
             b.task_add(None, &title, None, 1).unwrap();
         }
         assert_eq!(b.status().unwrap().tail_records, 200);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.5d: the cheapest read the body can serve sets the fold rule (every tail mix, with and without keyed
+    /// data in the checkpoint).
+    #[test]
+    fn the_cheapest_read_sets_the_fold_rule() {
+        let whole = (AUTO_FOLD_WHOLE_MIN_BYTES, AUTO_FOLD_WHOLE_SHARE);
+        let skills = (AUTO_FOLD_SKILLS_MIN_BYTES, AUTO_FOLD_SKILLS_SHARE);
+        let keyed = (AUTO_FOLD_MIN_BYTES, AUTO_FOLD_CHECKPOINT_SHARE);
+        for facs in 0..=u8::MAX {
+            let want = if facs & 0xf0 != 0 {
+                keyed
+            } else if facs & (1 << SKILLS_FAC) != 0 {
+                skills
+            } else {
+                whole
+            };
+            assert_eq!(fold_rule(facs, false), want, "{facs:08b}");
+            assert_eq!(fold_rule(facs, true), keyed, "{facs:08b}");
+        }
+        // The faculty numbers behind the bits.
+        assert_eq!(KEYED_FACULTIES, 0xf0);
+        assert_eq!(faculty_of(&Op::SkillForget { name: "s".into() }), SKILLS_FAC);
+        assert!(keyed.0 < skills.0 && skills.0 < whole.0 && keyed.1 > skills.1 && skills.1 > whole.1);
+    }
+
+    /// NXDB-58.5d: a tail of whole-read records (ledger here) in a body without keyed data waits for the looser
+    /// rule; once the body holds a competence outcome the tighter 58.5c rule holds, in the tail, after the fold
+    /// that carries it into the checkpoint, and after the writer opens again.
+    #[test]
+    fn a_tail_of_whole_read_records_folds_later_than_one_with_a_keyed_record() {
+        let d = tmp("fold-rule");
+        let mut b = Body::create(&d).unwrap();
+        assert!(!b.keyed_data);
+        let title = "t".repeat(400);
+        // Adds tasks until the writer folds on its own; returns the tail bytes it folded at.
+        let until_fold = |b: &mut Body| {
+            let from = b.status().unwrap().journal_bytes;
+            for _ in 0..1_000 {
+                b.task_add(None, &title, None, 1).unwrap();
+                let st = b.status().unwrap();
+                if st.tail_records == 0 {
+                    return st.journal_bytes - from;
+                }
+            }
+            panic!("no fold");
+        };
+        let whole = until_fold(&mut b);
+        assert!(whole >= AUTO_FOLD_WHOLE_MIN_BYTES, "{whole} bytes");
+        assert!(!b.keyed_data);
+        // The checkpoint now holds ~70 KB of tasks: the tight rule is 16 KiB, the loose one 64 KiB.
+        let tight = AUTO_FOLD_MIN_BYTES..AUTO_FOLD_WHOLE_MIN_BYTES;
+        let j = b.status().unwrap().journal_bytes;
+        b.competence_record("app:mail", true).unwrap();
+        // The tail the fold took holds the outcome record too.
+        let keyed = b.status().unwrap().journal_bytes - j + until_fold(&mut b);
+        assert!(tight.contains(&keyed), "{keyed} bytes");
+        assert!(b.keyed_data);
+        // Ledger records only from here, but the checkpoint holds the outcome.
+        let again = until_fold(&mut b);
+        assert!(tight.contains(&again), "{again} bytes");
+        drop(b);
+        let mut b = Body::open_rw(&d).unwrap();
+        assert!(b.keyed_data);
+        let reopened = until_fold(&mut b);
+        assert!(tight.contains(&reopened), "{reopened} bytes");
+        drop(b);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.5d: a fold keeps the bytes it wrote for every decoded faculty and copies them at the next fold
+    /// while that faculty has not changed; a change drops only its own copy, and the checkpoint still equals a
+    /// replay of the journal.
+    #[test]
+    fn a_fold_copies_the_encoding_of_a_faculty_that_did_not_change() {
+        let d = tmp("fold-clean");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        b.observe_tree("mail", &screen("Inbox (12)", &["Compose"])).unwrap();
+        b.task_add(None, "write", None, 1).unwrap();
+        b.fold().unwrap();
+        let clean = |b: &Body| b.fac.0.clean.iter().map(Option::is_some).collect::<Vec<_>>();
+        // Atlas and ledger were decoded by the writes; nothing else was, so nothing else is kept.
+        assert_eq!(clean(&b), [true, true, false, false, false, false, false, false]);
+        let atlas = b.fac.0.clean[0].clone();
+        b.task_add(None, "read", None, 1).unwrap();
+        assert_eq!(clean(&b)[..2], [true, false]);
+        b.fold().unwrap();
+        // The atlas bytes were copied, and they equal a fresh encoding of every faculty.
+        assert_eq!(b.fac.0.clean[0], atlas);
+        assert!(b.fac.0.segments(true).unwrap() == b.fac.0.segments(false).unwrap());
+        b.observe_tree("mail", &screen("Compose", &["Send"])).unwrap();
+        assert_eq!(clean(&b)[..2], [false, true]);
+        b.fold().unwrap();
+        assert!(b.fac.0.segments(true).unwrap() == b.fac.0.segments(false).unwrap());
+        drop(b);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches);
+        let b = Body::open(&d).unwrap();
+        assert_eq!(b.ledger().unwrap().tasks.len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 

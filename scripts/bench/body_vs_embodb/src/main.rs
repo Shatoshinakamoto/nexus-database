@@ -487,12 +487,28 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     }
     let list_n = body.skills().unwrap().list(None).len();
     let tail = body.status().unwrap().tail_records;
-    // NXDB-58.5c: a reader opening while the writer is still open replays the live tail.
-    let t = Instant::now();
-    let live = Body::open(&nb).unwrap();
-    let a_live = live.skills().unwrap().list(None).len();
-    let ta_live = us(t);
-    drop(live);
+    // Reopen to the first skill list; every time is the median of 7 fresh opens (NXDB-58.5d; was one open each).
+    let n_list = |n: &mut usize| {
+        med7(|| {
+            let t = Instant::now();
+            let b = Body::open(&nb).unwrap();
+            *n = b.skills().unwrap().list(None).len();
+            us(t)
+        })
+    };
+    let e_list = |n: &mut usize| {
+        med7(|| {
+            let t = Instant::now();
+            let l = ELib::open(&es).unwrap();
+            *n = l.list(None).unwrap().len();
+            us(t)
+        })
+    };
+    // NXDB-58.5c: a reader opening while the writer is still open replays the live tail (embodb: its library
+    // opened beside its open writer).
+    let (mut a_live, mut b_live) = (0usize, 0usize);
+    let ta_live = n_list(&mut a_live);
+    let tb_live = e_list(&mut b_live);
     let bytes_before = dir_bytes(&nb);
     // Closing the writer folds a tail worth folding (NXDB-58.5c), as SQLite checkpoints at the last close.
     let t = Instant::now();
@@ -501,30 +517,56 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     drop(lib);
     drop(emb);
     // Reopen to the first list (NXDB: the whole body; embodb: the skill library only).
-    let t = Instant::now();
-    let body = Body::open(&nb).unwrap();
-    let a = body.skills().unwrap().list(None).len();
-    let ta = us(t);
-    let tail_left = body.status().unwrap().tail_records;
-    let t = Instant::now();
-    let lib = ELib::open(&es).unwrap();
-    let b = lib.list(None).unwrap().len();
-    let tb = us(t);
+    let mut a = 0usize;
+    let ta = n_list(&mut a);
+    let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
+    let mut b = 0usize;
+    let tb = e_list(&mut b);
     // embodb with its atlas too (what a run needs), for a like-for-like open of both faculties.
-    let t = Instant::now();
-    let emb = EAtlas::open(&ea).unwrap();
-    let tb_atlas = tb + us(t);
-    drop((lib, emb));
+    let tb_atlas = med7(|| {
+        let t = Instant::now();
+        let l = ELib::open(&es).unwrap();
+        let n = l.list(None).unwrap().len();
+        let e = EAtlas::open(&ea).unwrap();
+        let x = us(t);
+        assert_eq!(n, b);
+        drop((l, e));
+        x
+    });
     // Fold (checkpoint the journal) whatever the close left, then open again.
-    drop(body);
     let mut w = Body::open_rw(&nb).unwrap();
     w.fold().unwrap();
     drop(w);
-    let t = Instant::now();
-    let body = Body::open(&nb).unwrap();
-    let a_fold = body.skills().unwrap().list(None).len();
-    let ta_fold = us(t);
-    drop(body);
+    let mut a_fold = 0usize;
+    let ta_fold = n_list(&mut a_fold);
+    // NXDB-58.5d: the worst live tail: a writer one record short of its in-session fold with skill records only
+    // (AUTO_FOLD_SKILLS_MIN_BYTES or 1/AUTO_FOLD_SKILLS_SHARE of the checkpoint), forgetting and importing its own
+    // skills again, so the list still holds the same skills as embodb's.
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.set_auto_fold(0);
+    let st = w.status().unwrap();
+    let (j0, limit) = (
+        st.journal_bytes,
+        nxdb::body::AUTO_FOLD_SKILLS_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_SKILLS_SHARE),
+    );
+    let mut c = 0usize;
+    loop {
+        let before = w.status().unwrap().journal_bytes;
+        let name = format!("s{c}");
+        if let Ok(e) = w.skills().unwrap().export(&name) {
+            w.skill_forget(&name).unwrap();
+            w.skill_import(&e, false).unwrap();
+        }
+        let after = w.status().unwrap().journal_bytes;
+        c = (c + 1) % chains;
+        if after - j0 + (after - before) >= limit {
+            break;
+        }
+    }
+    let worst_tail = w.status().unwrap().tail_records;
+    let mut a_worst = 0usize;
+    let ta_worst = n_list(&mut a_worst);
+    drop(w);
     let mut per = serde_json::Map::new();
     for (k, (a, b)) in lat {
         per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
@@ -532,10 +574,13 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     json!({"chains": chains, "steps_per_skill": LEN, "state_id_mismatches": state_mismatch,
            "skills": list_n, "suggested": suggested, "runs_done": done, "runs_diverged": diverged,
            "cross_imported": cross, "mismatches": mismatch,
-           "reopen_to_list_us": {"nxdb_live_tail": ta_live, "nxdb_as_left": ta, "nxdb_after_fold": ta_fold,
+           "reopen_to_list_us": {"nxdb_live_tail": ta_live, "embodb_live": tb_live, "nxdb_as_left": ta,
+                                 "nxdb_after_fold": ta_fold, "nxdb_live_tail_worst": ta_worst,
                                  "embodb_skills_only": tb, "embodb_skills_plus_atlas": tb_atlas,
-                                 "skills_nxdb_live": a_live, "skills_nxdb": a, "skills_nxdb_after_fold": a_fold,
-                                 "skills_embodb": b, "tail_records_live": tail, "tail_records_as_left": tail_left},
+                                 "skills_nxdb_live": a_live, "skills_embodb_live": b_live, "skills_nxdb": a,
+                                 "skills_nxdb_after_fold": a_fold, "skills_nxdb_live_worst": a_worst,
+                                 "skills_embodb": b, "tail_records_live": tail, "tail_records_as_left": tail_left,
+                                 "tail_records_live_worst": worst_tail, "median_of": 7},
            "close_us": fold_us,
            "bytes": {"nxdb_body_folder_live": bytes_before, "nxdb_body_folder_after_fold": dir_bytes(&nb),
                      "embodb_atlas_plus_skills": file_bytes(&ea) + file_bytes(&es)},

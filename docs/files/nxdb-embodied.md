@@ -15,7 +15,7 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 
 | Path | What | Written |
 |---|---|---|
-| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches 16 KiB or a 32nd of this file, whichever is larger (NXDB-58.5c; 64 KiB or an eighth in 58.5b), and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
+| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches, whichever is larger, 16 KiB or a 32nd of this file while the body holds data of a keyed faculty (competence, trails, waits, done: a keyed segment of another length than an empty body's, or a keyed record in the tail; NXDB-58.5c), else 32 KiB or a 16th when the tail has a skill record, else (atlas, ledger, code edits only) 64 KiB or an eighth (NXDB-58.5d; the 58.5b rule); and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
 | `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed; since NXDB-58.11c a trails `trail_end` is applied at once and appended (in its place, with its own time) in the same write as the next record, or by a fold, `close`, drop or `Body::flush_ends` (at most 64 wait); `Body::set_durable_ends(true)` writes it at once |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
 | `body.tail` | the tail index (NXDB-58.11d, [below](#tail-index-bodytail-nxdb-5811d)): a cache of what the journal records after the checkpoint changed in the trails, bound to the checkpoint and to the last record it covers, so a reader skips replaying them; never needed (missing, stale or damaged = the whole tail is scanned); not listed in catalogs | by a writer every 2 KiB of journal (or a 32nd of the last index, whichever is larger) and at close; temp `.body.tail.tmp-w` (created new) + rename, not synced; removed by `fold`, `trim` and `set_tail_index(false)` |
@@ -168,7 +168,10 @@ records naming that domain (records whose text starts `{"k":"competence_record",
 are skipped; every other form is parsed), so it never decodes the faculty. A fold copies the checked
 bytes of a faculty that was never decoded and has no tail records (current format only), so they must already be the
 encoding the faculty would write (sorted maps, no spaces): `verify` decodes every segment of both sides and compares
-encodings.
+encodings. Since NXDB-58.5d a writer also keeps, in memory, the bytes its last fold wrote for each faculty it had
+decoded and copies them at the next fold while no record of that faculty was applied since (any applied record drops
+them first, even one that then fails); they are the same bytes a fresh encoding gives (sorted maps), which `verify`
+checks the same way.
 
 | Atlas state key | Type | Meaning |
 |---|---|---|

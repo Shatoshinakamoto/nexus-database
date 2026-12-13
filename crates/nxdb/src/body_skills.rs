@@ -181,6 +181,16 @@ impl Skills {
     /// of the journal; with `None` (a checkpoint decoded on its own, NXDB-58.5b) only the shape is checked, in the
     /// same order, and `verify` proves the checkpoint equal to a replay that checked the states.
     pub(crate) fn check_add(&self, name: &str, r: &SkillRec, atlas: Option<&Atlas>) -> Result<(), String> {
+        self.check_shape(name, r, atlas)?;
+        if r.ok != 0 || r.fail != 0 {
+            return Err("bad_export".into());
+        }
+        Ok(())
+    }
+
+    /// [`Skills::check_add`] without its last rule (a new skill has no outcomes yet): a checkpoint's skills carry
+    /// their outcome counts and are checked by this in place (NXDB-58.5d: no copy of each record to zero them).
+    fn check_shape(&self, name: &str, r: &SkillRec, atlas: Option<&Atlas>) -> Result<(), String> {
         check_name(name)?;
         if self.skills.contains_key(name) {
             return Err("skill_exists".into());
@@ -218,9 +228,6 @@ impl Skills {
             prev = &s.expect_to;
         }
         if prev != r.goal_state {
-            return Err("bad_export".into());
-        }
-        if r.ok != 0 || r.fail != 0 {
             return Err("bad_export".into());
         }
         Ok(())
@@ -277,28 +284,11 @@ impl Skills {
         }
         let mut s = Skills::default();
         for (n, r) in c {
-            let (ok, fail, created, updated, peer) = (r.ok, r.fail, r.created_ms, r.updated_ms, r.peer);
-            s.check_add(
-                &n,
-                &SkillRec {
-                    ok: 0,
-                    fail: 0,
-                    ..r.clone()
-                },
-                None,
-            )
-            .map_err(|_| "skills checkpoint: bad skill".to_string())?;
-            s.skills.insert(
-                n,
-                SkillRec {
-                    ok,
-                    fail,
-                    created_ms: created,
-                    updated_ms: updated,
-                    peer,
-                    ..r
-                },
-            );
+            // SECURITY (CWE-20): every rule of a new skill but its zero outcome counts, checked on the record as
+            // stored (the counts, times and peer flag are kept as they are).
+            s.check_shape(&n, &r, None)
+                .map_err(|_| "skills checkpoint: bad skill".to_string())?;
+            s.skills.insert(n, r);
         }
         Ok(s)
     }

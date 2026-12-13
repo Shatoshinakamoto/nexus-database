@@ -74,11 +74,16 @@ flowchart LR
   `competence/kb`, `trails/kb`, `waits/kb` and `done/kb`: keyed blocks, NXDB-58.5c / 58.11 / 58.30 / 58.32; a checkpoint of format vN holds exactly the
   segments of vN;
   attributes: sequence, head, journal offset, base) through a temp file and an atomic rename. A writer folds by itself
-  every 20,000 records or when the journal tail reaches 16 KiB or a 32nd of the checkpoint, whichever is larger
-  (NXDB-58.5c; 64 KiB or an eighth in 58.5b), and when it closes (`close`, or drop) with a tail of at least 4 KiB or a
-  64th of the checkpoint, as SQLite checkpoints its log at the last close (`set_auto_fold`, 0 turns all three off);
-  the journal is kept whole, so history stays available. A faculty the writer never used is copied into the new
-  checkpoint as its checked bytes instead of decoded and encoded again.
+  every 20,000 records or when the journal tail reaches a size set by the cheapest read the body can serve
+  (NXDB-58.5d): 16 KiB or a 32nd of the checkpoint, whichever is larger, while the body holds data of a keyed faculty
+  (competence, trails, waits, done; in the checkpoint or the tail; the NXDB-58.5c rule), since every keyed read pays
+  the scan of every tail record; else 32 KiB or a 16th when the tail holds a skill record; else (atlas, ledger, code
+  edits only) 64 KiB or an eighth (the 58.5b rule). It also folds when it closes (`close`,
+  or drop) with a tail of at least 4 KiB or a 64th of the checkpoint, as SQLite checkpoints its log at the last close
+  (`set_auto_fold`, 0 turns all of them off); the journal is kept whole, so history stays available. A faculty the
+  writer never used is copied into the new checkpoint as its checked bytes instead of decoded and encoded again, and
+  since NXDB-58.5d a faculty the writer used but has not changed since its last fold is copied from the bytes that
+  fold wrote (kept in memory), so a fold encodes only what changed.
 * **Open** (NXDB-58.5b) reads the checkpoint's manifest and the journal tail after its offset; the first tail line
   must continue the checkpoint's head and every tail line is hash-checked. Nothing is decoded or parsed yet: each
   faculty is read (every chunk SHA-checked), decoded and given its tail records (parsed then, NXDB-58.5c) the first
@@ -202,9 +207,14 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   NXDB-58.11b about 0.7 us per record). Since NXDB-58.11d the trails skip it through the tail index (`body.tail`):
   only the records after the indexed one are scanned (worst live trails reopen 47-76 us vs embodb's 60-106); other
   faculties still scan their tail. The
-  in-session fold rewrites the whole checkpoint (4-6 ms for 1 MB), so frequent folds cost writes: NXDB stays 1.7x
-  (skill compile) to 7x (competence record) faster than embodb. A fold whose cost follows the change is row
-  NXDB-58.5d.
+  in-session fold rewrites the whole checkpoint (4-6 ms for 1 MB). Since NXDB-58.5d it encodes only the faculties
+  that changed and a body without keyed data lets a tail of atlas, ledger or skill records wait longer, so writes are
+  back near their 58.5b
+  cost ([research](../research/nxdb58-folds.md)); the write, `fdatasync` and rename of the whole file remain, so
+  write p99 still carries a fold.
+* **A writer keeps the last fold's encoding of every faculty it decoded** (NXDB-58.5d) until that faculty changes:
+  memory about the size of those segments of the checkpoint on top of the decoded state (about 0.8 MB for bench J's
+  200 skills and 1,800 screens).
 * **A long-lived reader keeps a handle on the checkpoint it opened** until each faculty is decoded, so a writer's fold
   renames a new checkpoint over a file still open. Linux allows it; on Windows `std::fs::rename` replaces an open file
   only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-10.
@@ -255,3 +265,7 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   `every_operation_tag_names_its_faculty`, `tail_records_written_another_way_read_the_same`,
   `a_writer_folds_when_it_closes`; benches J, K (3 seeds), default 1k and 10k:
   [research/nxdb58-keyed-blocks.md](../research/nxdb58-keyed-blocks.md).
+* Cheaper folds (NXDB-58.5d): `body::tests::{the_cheapest_read_sets_the_fold_rule,
+  a_tail_of_whole_read_records_folds_later_than_one_with_a_keyed_record,
+  a_fold_copies_the_encoding_of_a_faculty_that_did_not_change}`; benches J (median of 7 reopens, worst live tail),
+  default 1k and 10k, K, L, M, N: [research/nxdb58-folds.md](../research/nxdb58-folds.md).

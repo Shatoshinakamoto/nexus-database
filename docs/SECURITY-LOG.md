@@ -1,5 +1,32 @@
 # Security log
 
+## 2026-12-13 — Folds copy unchanged faculty encodings; fold rule follows the tail's faculties (NXDB-58.5d)
+- **Type:** accepted risk (more writer memory and a longer journal tail for some faculties, for write speed;
+  integrity unchanged)
+- **CVE / CWE / advisory:** none; considered CWE-400 (memory and replay bounds), CWE-20 (skills checkpoint checks),
+  CWE-662 (checkpoint equal to the journal)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`fold_rule`, `fold_due`, `Faculties::clean`, `apply`, `keep_clean`,
+  `segments`, `fold`), `crates/nxdb/src/body_skills.rs` (`check_add`, `check_shape`, `from_checkpoint`)
+- **What changed:** a writer keeps in memory the bytes its last fold wrote for each faculty it decoded and copies
+  them at the next fold while no record of that faculty was applied since; a body without competence, trails, waits
+  or done data folds a tail of only atlas, ledger and code-edit records at 64 KiB or an eighth of the checkpoint and
+  one with skill records at 32 KiB or a 16th (a body with keyed data keeps 16 KiB or a 32nd); a skills checkpoint is checked in place instead of through a copy of each skill.
+- **Why it is secure now:** the copied bytes come from this process's own encoding of the same state, are dropped
+  before any record of their faculty is applied (also one that then fails a rule), and are hashed into the new
+  checkpoint like any segment; `verify` still decodes every segment and proves the checkpoint equal to a replay of
+  the journal, and a test checks the copies equal a fresh encoding (NIST SI-7, CWE-662). The skills checkpoint passes
+  the same rules as before (names, caps, step chain, parameters; only the "new skill has no outcomes" rule does not
+  apply to stored counts, as before) (CWE-20). Bounds: the kept bytes are at most the size of the decoded faculties'
+  checkpoint segments (each capped at 1 GiB, as segments are); the longest tail a reader replays is the 58.5b bound
+  (64 KiB or an eighth of the checkpoint) and only for faculties whose read decodes everything anyway (CWE-400).
+- **Accepted:** a writer holds about the checkpoint size again in memory for the faculties it used (0.8 MB on bench
+  J); a reader opening beside a writer may replay up to an eighth of the checkpoint of atlas records (10k bench: open
+  plus first plan 53.2 ms with 1,166 tail records vs 53.0 folded; embodb 95 ms).
+- **Verification:** `cargo test -p nxdb` 300 / 300 pass; `cargo clippy -p nxdb --all-targets -- -D warnings` clean;
+  Windows type check of the body files; bench J / 1k / 10k / K / L / M / N with the same answers as embodb
+  (research/nxdb58-folds.md); gitleaks on the changed files clean.
+
 ## 2026-12-13 — Trails session ends written with the next record (NXDB-58.11c)
 - **Type:** accepted risk (durability of one low-value record kind relaxed for speed; integrity unchanged)
 - **CVE / CWE / advisory:** none; considered CWE-662 (crash consistency), CWE-400 (bounded waiting records)

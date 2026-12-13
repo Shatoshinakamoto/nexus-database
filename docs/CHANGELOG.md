@@ -2,6 +2,36 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.5d: folds that cost what changed)
+
+### Changed
+- `crates/nxdb/src/body.rs`: the in-session fold rule follows the cheapest read the body can serve (`fold_rule`):
+  while it holds competence, trails, waits or done data (checkpoint or tail) 16 KiB or a 32nd of the checkpoint (as
+  58.5c), else with a skill record in the tail 32 KiB or a 16th (`AUTO_FOLD_SKILLS_MIN_BYTES`,
+  `AUTO_FOLD_SKILLS_SHARE`), else 64 KiB or an eighth (`AUTO_FOLD_WHOLE_MIN_BYTES`, `AUTO_FOLD_WHOLE_SHARE`; the
+  58.5b rule); `KEYED_FACULTIES` names the first group.
+- `crates/nxdb/src/body.rs`: a writer keeps the bytes its last fold wrote for each decoded faculty and copies them at
+  the next fold while no record of that faculty was applied since (`Faculties::clean`, `keep_clean`), so a fold
+  encodes only what changed; same checkpoint bytes.
+- `crates/nxdb/src/body_skills.rs`: a skills checkpoint is checked in place (`check_shape`) instead of through a copy
+  of every skill with its counts zeroed; same rules.
+- `scripts/bench/body_vs_embodb`: bench J takes the median of 7 fresh opens for every reopen and adds
+  `embodb_live`, the worst live tail (`nxdb_live_tail_worst`, `tail_records_live_worst`) and the skills each list
+  returned.
+
+### Added
+- Tests `body::tests::{the_cheapest_read_sets_the_fold_rule,
+  a_tail_of_whole_read_records_folds_later_than_one_with_a_keyed_record,
+  a_fold_copies_the_encoding_of_a_faculty_that_did_not_change}`.
+- Docs: research/nxdb58-folds.md (+ data/nxdb58/folds-58.5d.json), files/nxdb-embodied.md (fold rule, kept
+  encodings), features/embodied-body.md, commands/body-vs-embodb.md (J fields), plan row 58.5d built.
+
+### Measured
+- Bench J (median of 7, 2 runs x 3 seeds, HEAD beside it): compile 318-414 us (HEAD 578-741, embodb 876-1,120),
+  import 289-396 (HEAD 481-547); reopen to the first list live 1.77-1.99 ms, worst live 1.89-2.13, as left
+  1.91-2.02, all under embodb (2.29-2.61); same skills, 0 mismatches. Default 1k atlas record 138-140 us (HEAD
+  177-182, p99 660-683 vs 3,250-3,363); 10k 130 us (HEAD 178). Kept encodings A/B: J compile 336-458 vs 427-506 us.
+
 ## 2026-12-13 (NXDB-58.11c: a trails session end is written with the next record)
 
 ### Changed
