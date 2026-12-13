@@ -1,9 +1,9 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v3`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v4`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
 
 **What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger, the code
-graph's edit journal and the skill library) in one hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
+graph's edit journal, the skill library and the competence ledger) in one hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
 (`crates/nxdb/src/body.rs`). **Read by:** the same, `nxdb db` (catalog members of kind `embodied`), later the
 runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 [features/embodied-body.md](../features/embodied-body.md).
@@ -26,7 +26,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v3` (written since NXDB-58.5); `nxdb-embodied-v2` and `-v1` are still read (see the segment rule below; the next fold writes v3) |
+| `body_format` | string | `nxdb-embodied-v4` (written since NXDB-58.10); `-v3`, `-v2` and `-v1` are still read (see the segment rule below; the next fold writes v4) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -36,11 +36,11 @@ left by a crash (exact name patterns only).
 Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are canonical (no sign, no leading zero).
 
 Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
-`{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3); strict JSON (unknown
-keys refused), at most 1 GiB each.
+`{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3), `competence/json` =
+`{domain: [[ok, weight, at], ...]}` (since v4); strict JSON (unknown keys refused), at most 1 GiB each.
 
 **Segment rule:** a checkpoint of format vN holds exactly the segments brought in up to vN (v1: atlas, ledger; v2:
-+ code; v3: + skills). A missing one of those, or one from a later version, is refused (a v2 checkpoint carrying
++ code; v3: + skills; v4: + competence). A missing one of those, or one from a later version, is refused (a v2 checkpoint carrying
 `skills/json` is damage, not an upgrade). Faculties a version does not have start empty.
 
 | Atlas state key | Type | Meaning |
@@ -97,6 +97,13 @@ keys refused), at most 1 GiB each.
 
 At most 10,000 skills. Open runs (and the text they type) are memory only and never written.
 
+| Competence entry (v4) | Type | Meaning |
+|---|---|---|
+| (map key) | string | domain, 1..128 bytes of `A-Z a-z 0-9 . _ : / -`, with a `:` that is not the first byte |
+| value | array of `[ok, weight, at]` | outcomes in recording order: bool, whole weight 1..1000, Unix ms (i64); 1..100,000 per domain |
+
+At most 10,000 domains and 5,000,000 outcomes per body.
+
 ## Journal line
 
 ```
@@ -125,6 +132,7 @@ At most 10,000 skills. Open runs (and the text they type) are memory only and ne
 | `skill_add` | `name, app, start_state, goal_state, steps, params, peer` | name free and valid, under 10,000 skills, steps / params caps, `app` = the start state's app, steps chain through states the atlas knows, actions allow-listed, `param` only on `type` steps (v3) |
 | `skill_count` | `name, ok` | skill known; one more whole run that succeeded (`ok: true`) or failed (v3) |
 | `skill_forget` | `name` | skill known; removed (history keeps it) (v3) |
+| `competence_record` | `domain, ok, weight, at` | domain valid; weight 1..1000; a new domain only under 10,000 domains; under 5,000,000 outcomes unless the domain is at its 100,000 cap (then its oldest outcome is dropped) (v4) |
 
 Unknown `k` values and unknown fields are refused.
 
@@ -151,8 +159,8 @@ permissions as the body.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v4`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v3 readers still read v1 and v2 bodies). A faculty added later (competence, trails, ...) adds its
+A new operation or field is a new format name (`nxdb-embodied-v5`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v4 readers still read v1..v3 bodies). A faculty added later (trails, waits, ...) adds its
 operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
 (`body.rs`), with a hostile-input test, a replay test and a verify test.
 

@@ -1,5 +1,24 @@
 # Security log
 
+## 2026-12-13 — Competence ledger: bounded, validated outcomes in the body journal (NXDB-58.10)
+- **Type:** hardening (new faculty fed by agents and models; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-190, CWE-209, CWE-345, CWE-400, CWE-770; OWASP LLM06
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/body_competence.rs`; `crates/nxdb/src/body.rs` (faculty `competence`, format v4);
+  `crates/nxdb/src/mcp_body.rs` (three tools, four codes); `nxdb body competence` in `crates/nxdb/src/bin/nxdb.rs`
+- **What changed:** domains are allow-listed (1..128 bytes of `A-Z a-z 0-9 . _ : / -`, a `:` not first) and weights
+  bounded (whole 1..1000) before anything is written, and again on every replay and checkpoint load (CWE-20). Caps:
+  100,000 outcomes per domain (oldest dropped), 10,000 domains, and 5,000,000 outcomes per body because NXDB keeps
+  them in memory (CWE-400, CWE-770). Ages use saturating arithmetic, so extreme times cannot overflow (CWE-190).
+  Outcomes are hash-chained journal records verified with the body (CWE-345). Over MCP the write tool exists only
+  with `--allow-write` (OWASP LLM06) and errors reach the model only as allow-listed codes (CWE-209).
+- **Why it is secure now:** a model can neither grow the body without bound nor slip malformed data into it, and
+  its track record cannot be edited without breaking the chain (NIST SI-7, AU-10). The advice is advisory only.
+- **Accepted risk:** a writer can record outcomes it did not achieve; the ledger measures what it is told. Executors
+  that record outcomes should do so from observed results, not from the model's claims.
+- **Verification:** `cargo test --release -p nxdb` (all suites pass, `tests/body_competence.rs` 5 / 5,
+  `body_competence::tests::caps_and_checks`); `cargo clippy -p nxdb --all-targets -- -D warnings` clean.
+
 ## 2026-12-13 — Skills: typed text kept out of files, imports digest- and atlas-checked (NXDB-58.5)
 - **Type:** hardening (new faculty that stores replayable UI routes and takes exports from other machines)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-209, CWE-312, CWE-330, CWE-345, CWE-359, CWE-400,

@@ -1,15 +1,16 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v2` folder holds every embodied
-//          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs and,
-//          since NXDB-58.3, the code edit journal of body_code.rs).
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v4` folder holds every embodied
+//          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
+//          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5) and the
+//          competence ledger of body_competence.rs (58.10)).
 //          Every change is ONE hash-chained journal record; the state is folded into a chunk-verified checkpoint
 //          partition now and then; opening reads the checkpoint plus the journal tail. One timeline gives crash
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v2`; v1 = the same without code edits, still read):
-//   body.nxdbp                  latest checkpoint (partition; segments atlas/json, ledger/json, code/json)
+// Folder layout (format `nxdb-embodied-v4`; v1..v3 = the same with fewer faculties, still read; see SEGMENTS):
+//   body.nxdbp                  latest checkpoint (partition; one `<faculty>/json` segment per faculty)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
@@ -43,6 +44,7 @@
 
 use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
 use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
+use crate::body_competence::{self, Assessment, Competence, Outcome};
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
@@ -56,20 +58,23 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v3";
+pub const FORMAT: &str = "nxdb-embodied-v4";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
 pub const FORMAT_V2: &str = "nxdb-embodied-v2";
+/// The format before NXDB-58.10 (no competence): still read.
+pub const FORMAT_V3: &str = "nxdb-embodied-v3";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] introduced at or before `n`; later faculties start empty.
-const FORMATS: [&str; 3] = [FORMAT_V1, FORMAT_V2, FORMAT];
+const FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT];
 /// Checkpoint segments and the format version that introduced each.
-const SEGMENTS: [(&str, usize); 4] = [
+const SEGMENTS: [(&str, usize); 5] = [
     ("atlas/json", 1),
     ("ledger/json", 1),
     ("code/json", 2),
     ("skills/json", 3),
+    ("competence/json", 4),
 ];
 /// Latest checkpoint file.
 pub const CHECKPOINT_FILE: &str = "body.nxdbp";
@@ -166,6 +171,14 @@ pub enum Op {
     SkillCount { name: String, ok: bool },
     /// A skill was removed.
     SkillForget { name: String },
+    /// One outcome in a competence domain (NXDB-58.10): weight 1..=1000, time `at` (Unix ms) as given by the
+    /// caller (the record time `t` is when it was written).
+    CompetenceRecord {
+        domain: String,
+        ok: bool,
+        weight: u32,
+        at: i64,
+    },
 }
 
 /// The faculties a journal changes.
@@ -174,6 +187,7 @@ struct Faculties {
     ledger: Ledger,
     code: CodeEdits,
     skills: Skills,
+    competence: Competence,
 }
 
 impl Faculties {
@@ -183,6 +197,7 @@ impl Faculties {
             ledger: Ledger::default(),
             code: CodeEdits::default(),
             skills: Skills::default(),
+            competence: Competence::default(),
         }
     }
 
@@ -259,6 +274,7 @@ impl Faculties {
             }
             Op::SkillCount { name, ok } => self.skills.apply_count(name, *ok, t),
             Op::SkillForget { name } => self.skills.apply_forget(name),
+            Op::CompetenceRecord { domain, ok, weight, at } => self.competence.apply_record(domain, *ok, *weight, *at),
         }
     }
 
@@ -270,6 +286,7 @@ impl Faculties {
             ("ledger/json", enc(serde_json::to_vec(&self.ledger.tasks))?),
             ("code/json", enc(serde_json::to_vec(&self.code.edits))?),
             ("skills/json", enc(serde_json::to_vec(&self.skills.skills))?),
+            ("competence/json", enc(serde_json::to_vec(&self.competence.domains))?),
         ];
         debug_assert!(v.iter().map(|x| x.0).eq(SEGMENTS.iter().map(|x| x.0)));
         Ok(v)
@@ -525,16 +542,19 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
             .map_err(|_| "the body checkpoint does not verify".to_string())?;
         Ok(v)
     };
-    let (aj, lj, cj, sj) = (
+    let (aj, lj, cj, sj, kj) = (
         seg("atlas/json")?,
         seg("ledger/json")?,
         seg("code/json")?,
         seg("skills/json")?,
+        seg("competence/json")?,
     );
     let ac: AtlasCheckpoint = serde_json::from_slice(&aj).map_err(|_| "bad body checkpoint".to_string())?;
     let lc: BTreeMap<u64, TaskRec> = serde_json::from_slice(&lj).map_err(|_| "bad body checkpoint".to_string())?;
     let cc: BTreeMap<u64, CodeEditRec> = serde_json::from_slice(&cj).map_err(|_| "bad body checkpoint".to_string())?;
     let sc: BTreeMap<String, SkillRec> = serde_json::from_slice(&sj).map_err(|_| "bad body checkpoint".to_string())?;
+    let kc: BTreeMap<String, std::collections::VecDeque<Outcome>> =
+        serde_json::from_slice(&kj).map_err(|_| "bad body checkpoint".to_string())?;
     let atlas = Atlas::from_checkpoint(ac)?;
     let skills = Skills::from_checkpoint(sc, &atlas)?;
     let f = Faculties {
@@ -542,6 +562,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         ledger: Ledger::from_checkpoint(lc)?,
         code: CodeEdits::from_checkpoint(cc)?,
         skills,
+        competence: Competence::from_checkpoint(kc)?,
     };
     Ok((c, f, r.file_len()))
 }
@@ -672,6 +693,8 @@ pub struct BodyStatus {
     pub code_edits: usize,
     /// Skills in the library (NXDB-58.5).
     pub skills: usize,
+    /// Competence domains with outcomes (NXDB-58.10).
+    pub competence_domains: usize,
 }
 
 /// An embodied body: faculties in memory, the journal on disk.
@@ -693,6 +716,8 @@ pub struct Body {
     rng: SystemRandom,
     /// Undo bytes kept for code edits (runtime setting, never journaled).
     undo_budget: u64,
+    /// Half-life of a competence outcome in ms (runtime setting, never journaled; NXDB-58.10).
+    half_life_ms: f64,
 }
 
 /// Open skill runs. Debug prints the count only, never the typed text a run holds (CWE-532).
@@ -843,6 +868,7 @@ impl Body {
             writer,
             poisoned: false,
             runs: Runs::default(),
+            half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
             auto_fold: DEFAULT_AUTO_FOLD,
             rng: SystemRandom::new(),
             undo_budget: MAX_UNDO_BYTES,
@@ -1287,6 +1313,137 @@ impl Body {
         )
     }
 
+    /// The competence ledger (read-only; assess with [`Body::competence_assess`]).
+    pub fn competence(&self) -> &Competence {
+        &self.fac.0.competence
+    }
+
+    /// Sets the half-life of competence outcomes (ms, finite and > 0; default 30 days). A runtime setting: never
+    /// journaled, read only when assessing.
+    ///
+    /// # Errors
+    /// `bad_half_life`.
+    pub fn set_competence_half_life(&mut self, ms: f64) -> Result<(), String> {
+        if !(ms.is_finite() && ms > 0.0) {
+            return Err("bad_half_life".into());
+        }
+        self.half_life_ms = ms;
+        Ok(())
+    }
+
+    /// Records one outcome in `domain` now (EMB-10 `record`).
+    ///
+    /// # Errors
+    /// `bad_domain`, `too_many_domains`, `too_many_outcomes`, `read_only`, journal errors.
+    pub fn competence_record(&mut self, domain: &str, ok: bool) -> Result<(), String> {
+        self.competence_record_weighted(domain, ok, 1)
+    }
+
+    /// Records one outcome now with weight 1..=1000.
+    ///
+    /// # Errors
+    /// As [`Body::competence_record_at`].
+    pub fn competence_record_weighted(&mut self, domain: &str, ok: bool, weight: u32) -> Result<(), String> {
+        let t = self.next_t();
+        self.competence_record_at(domain, ok, weight, i64::try_from(t).unwrap_or(i64::MAX))
+    }
+
+    /// Records one outcome with weight 1..=1000 (a seeded count carries its multiplicity) at time `at` (Unix ms).
+    /// The weight is a whole number so a replay rebuilds exactly the same sums (embodb takes any real 1..=1000).
+    ///
+    /// # Errors
+    /// `bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, `read_only`, journal errors.
+    pub fn competence_record_at(&mut self, domain: &str, ok: bool, weight: u32, at: i64) -> Result<(), String> {
+        self.fac.0.competence.check_record(domain, weight)?;
+        let op = Op::CompetenceRecord {
+            domain: domain.to_string(),
+            ok,
+            weight,
+            at,
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    /// Assesses `domain` now (conservative: Wilson 95 % lower bound of the decayed success rate, with advice).
+    ///
+    /// # Errors
+    /// `bad_domain`.
+    pub fn competence_assess(&self, domain: &str) -> Result<Assessment, String> {
+        self.competence_assess_at(domain, i64::try_from(now_ms()).unwrap_or(i64::MAX))
+    }
+
+    /// Assesses `domain` as of `now` (Unix ms).
+    ///
+    /// # Errors
+    /// `bad_domain`.
+    pub fn competence_assess_at(&self, domain: &str, now: i64) -> Result<Assessment, String> {
+        self.fac.0.competence.assess_at(domain, now, self.half_life_ms)
+    }
+
+    /// Every domain assessed now, weakest first.
+    pub fn competence_report(&self) -> Vec<Assessment> {
+        self.fac
+            .0
+            .competence
+            .report_at(i64::try_from(now_ms()).unwrap_or(i64::MAX), self.half_life_ms)
+    }
+
+    /// Seeds `app:<app>` from the atlas: for each of `states` in that app, each outgoing edge's ok / fail counts
+    /// become one weighted outcome each (weight capped at 1,000), in the atlas's affordance order. Adds; does not
+    /// replace. Returns the number of edges read.
+    ///
+    /// # Errors
+    /// As [`Body::competence_record_at`].
+    pub fn competence_seed_from_atlas(&mut self, app: &str, states: &[String]) -> Result<usize, String> {
+        let domain = format!("app:{app}");
+        let mut todo = Vec::new();
+        for s in states {
+            if self.fac.0.atlas.app_of(s) != Some(app) {
+                continue;
+            }
+            for step in self.fac.0.atlas.affordances(s) {
+                let (ok, fail) = self.fac.0.atlas.edge_counts(&step.from, &step.action, &step.to)?;
+                todo.push((ok, fail));
+            }
+        }
+        for &(ok, fail) in &todo {
+            let at = i64::try_from(self.next_t()).unwrap_or(i64::MAX);
+            if ok > 0 {
+                self.competence_record_at(&domain, true, ok.min(1000) as u32, at)?;
+            }
+            if fail > 0 {
+                self.competence_record_at(&domain, false, fail.min(1000) as u32, at)?;
+            }
+        }
+        Ok(todo.len())
+    }
+
+    /// Seeds `skill:<name>` for every skill from its whole-run counts. Returns the number of skills.
+    ///
+    /// # Errors
+    /// As [`Body::competence_record_at`].
+    pub fn competence_seed_from_skills(&mut self) -> Result<usize, String> {
+        let all: Vec<(String, u64, u64)> = self
+            .fac
+            .0
+            .skills
+            .list(None)
+            .into_iter()
+            .map(|k| (k.name, k.ok, k.fail))
+            .collect();
+        for (name, ok, fail) in &all {
+            let d = format!("skill:{name}");
+            let at = i64::try_from(self.next_t()).unwrap_or(i64::MAX);
+            if *ok > 0 {
+                self.competence_record_at(&d, true, (*ok).min(1000) as u32, at)?;
+            }
+            if *fail > 0 {
+                self.competence_record_at(&d, false, (*fail).min(1000) as u32, at)?;
+            }
+        }
+        Ok(all.len())
+    }
+
     /// The code edit journal (read-only: get, list).
     pub fn code_edits(&self) -> &CodeEdits {
         &self.fac.0.code
@@ -1510,6 +1667,7 @@ impl Body {
             tasks: self.fac.0.ledger.progress(),
             code_edits: self.fac.0.code.len(),
             skills: self.fac.0.skills.len(),
+            competence_domains: self.fac.0.competence.domains(),
         }
     }
 
@@ -1544,6 +1702,7 @@ impl Body {
             writer: None,
             poisoned: false,
             runs: Runs::default(),
+            half_life_ms: body_competence::DEFAULT_HALF_LIFE_MS,
             auto_fold: 0,
             rng: SystemRandom::new(),
             undo_budget: MAX_UNDO_BYTES,
@@ -1942,15 +2101,14 @@ mod tests {
             let (c, f, _) = read_checkpoint(&cp).unwrap();
             (c, f.segments().unwrap())
         };
-        // v1 (NXDB-58.0..58.2: atlas + ledger) and v2 (NXDB-58.3: + code) checkpoints open and verify.
-        for (format, names) in [
-            (FORMAT_V1, &["atlas/json", "ledger/json"][..]),
-            (FORMAT_V2, &["atlas/json", "ledger/json", "code/json"][..]),
-        ] {
-            rewrite_checkpoint(&cp, format, names, &good);
+        // Every older format (v1 atlas + ledger, v2 + code, v3 + skills, ...) opens and verifies with exactly its
+        // segments; the faculties it lacks start empty.
+        let upto = |v: usize| -> Vec<&str> { SEGMENTS.iter().filter(|(_, since)| *since <= v).map(|x| x.0).collect() };
+        for (i, format) in FORMATS[..FORMATS.len() - 1].iter().enumerate() {
+            rewrite_checkpoint(&cp, format, &upto(i + 1), &good);
             let b = Body::open(&dir).unwrap();
             assert_eq!(b.ledger().progress().pending, 1, "{format}");
-            assert!(b.code_edits().is_empty() && b.skills().is_empty());
+            assert!(b.code_edits().is_empty() && b.skills().is_empty() && b.competence().domains() == 0);
             assert!(Body::verify(&dir).is_ok(), "{format}");
         }
         let mut b = Body::open_rw(&dir).unwrap();
@@ -1969,12 +2127,13 @@ mod tests {
             let (c, f, _) = read_checkpoint(&cp).unwrap();
             (c, f.segments().unwrap())
         };
-        let all = ["atlas/json", "ledger/json", "code/json", "skills/json"];
-        rewrite_checkpoint(&cp, FORMAT, &all[..3], &good);
+        let all = upto(FORMATS.len());
+        let previous = FORMATS[FORMATS.len() - 2];
+        rewrite_checkpoint(&cp, FORMAT, &all[..all.len() - 1], &good);
         assert!(Body::open(&dir).is_err());
-        rewrite_checkpoint(&cp, FORMAT_V2, &all, &good);
+        rewrite_checkpoint(&cp, previous, &all, &good);
         assert!(Body::open(&dir).is_err());
-        rewrite_checkpoint(&cp, "nxdb-embodied-v9", &all, &good);
+        rewrite_checkpoint(&cp, "nxdb-embodied-v99", &all, &good);
         assert!(Body::open(&dir).is_err());
         rewrite_checkpoint(&cp, FORMAT, &all, &good);
         assert!(

@@ -2,6 +2,31 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.10: competence ledger on the body)
+
+### Added
+- `nxdb::body_competence` (`crates/nxdb/src/body_competence.rs`, EMB-10 carried into NXDB): outcomes per domain
+  (`app:`, `skill:`, `tool:`, `task:` ...), 30-day half-life, Wilson 95 % lower bound, advice `act` /
+  `act_with_checks` / `ask_person`; same caps and codes as nexus-embodb and the same numbers bit for bit (outcomes
+  summed in recording order).
+- Body faculty `competence`: operation `competence_record {domain, ok, weight, at}`, checkpoint segment
+  `competence/json`, format `nxdb-embodied-v4`; `status` gains `competence_domains`; `Body::competence_*` incl.
+  seeding from the body's own atlas and skills; `set_competence_half_life` (runtime setting).
+- MCP tools `competence_assess`, `competence_report`, `competence_record` with embodb's names, texts and answers
+  (27 body tools).
+- CLI `nxdb body competence assess [--at MOMENT] | report | record (--ok|--fail) [--weight N] | seed (--app|--skills)`;
+  `--at` answers from what the body knew at that moment (history replay).
+- `Atlas::states_of(app)`.
+- `tests/body_competence.rs` (5: embodb's competence tests mirrored + journal, MCP and CLI checks).
+- Bench workload K (`--competence OUTCOMES`, `--competence-only`): 600 assessments equal bit for bit; record 10.7x,
+  assess 27x, report 31x, seed 16x faster; reopen slower (4.1 vs 0.38 ms) -> fix row NXDB-58.5b moved ahead of the
+  rest of wave 1. Results in [research/nxdb58-competence.md](research/nxdb58-competence.md).
+
+### Changed
+- The body format test now walks every older format from the `FORMATS` / `SEGMENTS` tables, so a new faculty needs
+  no test edit to be covered.
+- Competence weights are whole numbers 1..1000 (embodb accepts fractions), so a replay rebuilds exactly the same sums.
+
 ## 2026-12-13 (NXDB-58.5: skills on the body)
 
 ### Added

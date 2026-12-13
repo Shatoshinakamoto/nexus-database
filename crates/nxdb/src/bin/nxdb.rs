@@ -103,6 +103,10 @@ const USAGE: &str = "usage:
   nxdb body skill export <body-dir> <name>
   nxdb body skill import <body-dir> <export.json> [--peer]
   nxdb body skill forget <body-dir> <name>
+  nxdb body competence assess <body-dir> <domain> [--at MOMENT]
+  nxdb body competence report <body-dir>
+  nxdb body competence record <body-dir> <domain> (--ok | --fail) [--weight 1..1000]
+  nxdb body competence seed <body-dir> (--app APP | --skills)
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
@@ -1427,7 +1431,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             use nxdb::body::Body;
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
-            let (sub, d) = if let Some(group @ ("task" | "skill")) = sub {
+            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence")) = sub {
                 (
                     args.get(2).map(|s| format!("{group} {s}")),
                     args.get(3)
@@ -1642,6 +1646,44 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     b.skill_forget(name).map_err(rt)?;
                     print(&serde_json::json!({ "forgotten": name })).map_err(rt)
                 }
+                // NXDB-58.10: the competence ledger (EMB-10). Domains and outcomes are checked by body_competence.
+                Some("competence assess") => {
+                    let domain = pos(4, "a domain")?;
+                    let a = match flag(args, "--at") {
+                        None => Body::open(d).map_err(rt)?.competence_assess(domain),
+                        Some(v) => {
+                            // Time travel: what the body knew at that moment, assessed as of that moment.
+                            let at = store::parse_moment(v).ok_or_else(|| {
+                                usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                            })?;
+                            Body::history_at(d, at)
+                                .map_err(rt)?
+                                .competence_assess_at(domain, i64::try_from(at).unwrap_or(i64::MAX))
+                        }
+                    };
+                    print(&a.map_err(rt)?).map_err(rt)
+                }
+                Some("competence report") => print(&Body::open(d).map_err(rt)?.competence_report()).map_err(rt),
+                Some("competence record") => {
+                    let domain = pos(4, "a domain")?;
+                    let ok = outcome()?;
+                    let weight = bounded("--weight", 1, 1, 1000)? as u32;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.competence_record_weighted(domain, ok, weight).map_err(rt)?;
+                    print(&b.competence_assess(domain).map_err(rt)?).map_err(rt)
+                }
+                Some("competence seed") => {
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let n = match (flag(args, "--app"), args.iter().any(|a| a == "--skills")) {
+                        (Some(app), false) => {
+                            let states = b.atlas().states_of(app);
+                            b.competence_seed_from_atlas(app, &states).map_err(rt)?
+                        }
+                        (None, true) => b.competence_seed_from_skills().map_err(rt)?,
+                        _ => return Err(usage("body competence seed needs exactly one of --app APP or --skills")),
+                    };
+                    print(&serde_json::json!({ "seeded": n })).map_err(rt)
+                }
                 Some("history") => {
                     // Read-only time travel: the body as it was at a moment (base state + every record up to it).
                     let at = match flag(args, "--at") {
@@ -1676,7 +1718,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 _ => Err(usage(
                     "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log, \
                      task add|dep|next|start|finish|recover|list|checklist or \
-                     skill list|compile|suggest|export|import|forget",
+                     skill list|compile|suggest|export|import|forget or competence assess|report|record|seed",
                 )),
             }
         }

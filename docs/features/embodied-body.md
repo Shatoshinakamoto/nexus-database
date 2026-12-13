@@ -1,4 +1,4 @@
-# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0 .. 58.5)
+# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0 .. 58.10)
 
 ## 1. Overview
 
@@ -7,8 +7,8 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v3` since NXDB-58.5;
-  v1 and v2 bodies still open and are written as v3 at their next fold) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v4` since NXDB-58.10;
+  v1..v3 bodies still open and are written as v4 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).
@@ -30,6 +30,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
   out one step at a time and check the screen after each; library changes are `skill_*` records of the same journal,
   runs (with the text to type) stay in memory. Exports are nexus-embodb's format and digest, so skills move both
   ways. Own page: [body-skills.md](body-skills.md).
+* **NXDB-58.10, competence** (`body_competence.rs`, EMB-10): outcomes per domain, aged with a half-life, assessed
+  by a Wilson lower bound into `act` / `act_with_checks` / `ask_person`; the same numbers as embodb, bit for bit, and
+  readable as of any moment. Own page: [body-competence.md](body-competence.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).
@@ -53,7 +56,7 @@ flowchart LR
   is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable). If the write
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
-* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`;
+* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`, `competence/json`;
   a checkpoint of format vN holds exactly the segments brought in up to vN; attributes: sequence, head,
   journal offset, base) through a temp file and an atomic rename. A writer folds by itself every 20,000 records
   (`set_auto_fold`); the journal is kept whole, so history stays available.
@@ -125,6 +128,7 @@ nxdb body task checklist ~/agent-body
 nxdb body skill compile ~/agent-body export_pdf --from HOME_ID --goal DIALOG_ID --min-successes 3
 nxdb body skill list ~/agent-body --app editor
 nxdb body skill export ~/agent-body export_pdf > export_pdf.skill.json
+nxdb body competence assess ~/agent-body app:editor
 
 nxdb body status ~/agent-body
 nxdb body verify ~/agent-body
@@ -139,7 +143,8 @@ nxdb db commit ~/db --add agent=bodies/agent             # a body as a catalog m
 From Rust: `nxdb::body::Body::{create, open, open_rw, history_at, verify, records}`, then `observe_tree`,
 `observe_pixels`, `record`, `label`, `task_add`, `task_dep`, `task_start`, `task_finish`, `task_recover`,
 `skill_compile`, `skill_import`, `skill_forget`, `skill_suggest`, `skill_begin`, `skill_observe`, `skill_abort`,
-`fold`, `trim`, and the read-only `atlas()` / `ledger()` / `skills()` views.
+`competence_record`, `competence_assess`, `competence_report`, `competence_seed_from_atlas`, `fold`, `trim`, and the
+read-only `atlas()` / `ledger()` / `skills()` / `competence()` views.
 
 ## 5. Dependencies
 
@@ -149,15 +154,16 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 ## 6. Limitations and known risks
 
-* **Wave 1 so far**: atlas, ledger, code graph, MCP tools and skills. Competence, trails, waits, done criteria and
-  explain trace (58.10, 58.11, 58.30, 58.32, 58.34) come next; packs, perception, voice, vault and sagas in waves
+* **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills and competence. Faster open (58.5b), then trails,
+  waits, done criteria and explain trace (58.11, 58.30, 58.32, 58.34) come next; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
   no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below).
 * **Open cost grows with the checkpoint**: the whole state is parsed and indexed in memory at open (JSON today).
   With 200 skills over a 1,800-screen atlas a folded body opens in 6.3 ms against embodb's 2.9 ms (SQLite opens
-  lazily): fix row NXDB-58.5b decodes faculty segments on first use and folds by journal bytes as well.
+  lazily; competence: 4.1 vs 0.38 ms): fix row NXDB-58.5b decodes faculty segments on first use and folds by
+  journal bytes as well.
 * **Single writer**: one process writes at a time (5 s wait); readers need no lock.
 * **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
 * **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
@@ -189,3 +195,5 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   [research/nxdb58-body-wave1.md](../research/nxdb58-body-wave1.md).
 * Skills (NXDB-58.5): `tests/body_skills.rs` (7) and `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`;
   bench J: [research/nxdb58-skills.md](../research/nxdb58-skills.md).
+* Competence (NXDB-58.10): `tests/body_competence.rs` (5); bench K:
+  [research/nxdb58-competence.md](../research/nxdb58-competence.md).

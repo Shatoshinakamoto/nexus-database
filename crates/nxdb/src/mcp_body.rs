@@ -92,6 +92,11 @@ const PASSED_CODES: &[&str] = &[
     "unknown_run",
     "bad_export",
     "digest_mismatch",
+    // competence
+    "bad_domain",
+    "bad_weight",
+    "too_many_domains",
+    "too_many_outcomes",
     // body
     "read_only",
     "body_poisoned",
@@ -224,6 +229,13 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "observed": state}), &["run", "observed"])),
         d("skill_abort", true, "skills", "Abandon a skill run (counted as a failure).",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}), &["run"])),
+        // NXDB-58.10 (EMB-10): competence.
+        d("competence_assess", false, "competence",
+          "How reliably have I done this before? Conservative estimate for a domain such as app:mail, skill:save-as, tool:cargo, with advice: act, act_with_checks or ask_person.",
+          schema(json!({"domain": {"type": "string", "maxLength": 128}}), &["domain"])),
+        d("competence_report", false, "competence", "Every known domain, weakest first.", schema(json!({}), &[])),
+        d("competence_record", true, "competence", "Record the outcome of one attempt in a domain.",
+          schema(json!({"domain": {"type": "string", "maxLength": 128}, "ok": {"type": "boolean"}}), &["domain", "ok"])),
     ]
 }
 
@@ -322,7 +334,7 @@ impl BodyTools {
 
     fn has(&self, faculty: &str) -> bool {
         match faculty {
-            "atlas" | "ledger" | "skills" => self.body.is_some(),
+            "atlas" | "ledger" | "skills" | "competence" => self.body.is_some(),
             "code" => self.code.is_some(),
             "code_edit" => self.code.is_some() && self.body.is_some(),
             _ => false,
@@ -573,6 +585,24 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!({"aborted": true}))
             }
+            "competence_assess" => {
+                let a = body
+                    .ok_or(McpError("not_configured"))?
+                    .competence_assess(req_s("domain")?)
+                    .map_err(fail)?;
+                Ok(json!(a))
+            }
+            "competence_report" => Ok(json!({"domains": body.ok_or(McpError("not_configured"))?.competence_report()})),
+            "competence_record" => {
+                let ok = args
+                    .get("ok")
+                    .and_then(Value::as_bool)
+                    .ok_or(McpError("bad_arguments"))?;
+                body.ok_or(McpError("not_configured"))?
+                    .competence_record(req_s("domain")?, ok)
+                    .map_err(fail)?;
+                Ok(json!({"recorded": true}))
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -628,7 +658,10 @@ mod tests {
                 "skill_compile",
                 "skill_begin",
                 "skill_observe",
-                "skill_abort"
+                "skill_abort",
+                "competence_assess",
+                "competence_report",
+                "competence_record"
             ]
         );
         for d in defs() {

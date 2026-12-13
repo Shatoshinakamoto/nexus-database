@@ -1,6 +1,6 @@
 //! File: scripts/bench/body_vs_embodb/src/main.rs
 //!
-//! Purpose: NXDB-58.0..58.5 measurement (plan section 2.16): the same embodied workloads on the NXDB body spine
+//! Purpose: NXDB-58.0..58.10 measurement (plan section 2.16): the same embodied workloads on the NXDB body spine
 //! (crates/nxdb/src/body*.rs) and on nexus-embodb (SQLite, crates/nexus-embodb in nexus-engine), with the same
 //! inputs, in the same process, on the same drive. Both sides write durably on every call (NXDB: one journal line
 //! + fdatasync; embodb: SQLite autocommit with its defaults, rollback journal + synchronous=FULL).
@@ -18,11 +18,14 @@
 //! answers compared; (J, NXDB-58.5, with --skills CHAINS) skills: CHAINS proven routes of 8 steps (every third a
 //! `type` step) recorded on both atlases, compiled into skills, each run once to the goal (every tenth diverges at
 //! its second step and gets a replan), exported, cross-imported (embodb export into NXDB and back), reopened;
-//! compiled skills, run statuses, replans and export digests compared, latency per call, bytes.
+//! compiled skills, run statuses, replans and export digests compared, latency per call, bytes; (K, NXDB-58.10,
+//! with --competence OUTCOMES) competence: OUTCOMES weighted outcomes over 200 domains spread over 400 days,
+//! every domain assessed (all numbers compared bit for bit), report, seeding from a 1,000-screen atlas, reopen.
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
 //!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
+//!        [--competence OUTCOMES [--competence-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -500,6 +503,142 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
            "calls": per})
 }
 
+/// (K) competence on both sides: the same weighted outcomes, every domain assessed, report, seed, reopen.
+fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
+    use nexus_embodb::competence::Competence as EComp;
+    const DOMAINS: usize = 200;
+    const DAY: i64 = 86_400_000;
+    let now: i64 = 1_800_000_000_000;
+    let nb = root.join("comp-nxdb-body");
+    let ef = root.join("comp-embodb.competence");
+    let mut body = Body::create(&nb).unwrap();
+    let emb = EComp::open(&ef).unwrap();
+    let mut rng = Rng(seed ^ 0x434f);
+    let kinds = ["app", "tool", "skill", "task"];
+    let dom = |i: usize| format!("{}:d{}", kinds[i % 4], letters(i));
+    let mut lat: Lat = Default::default();
+    let push = |lat: &mut Lat, k: &'static str, a: f64, b: f64| {
+        let e = lat.entry(k).or_default();
+        e.0.push(a);
+        e.1.push(b);
+    };
+    for _ in 0..outcomes {
+        let i = (rng.next() % DOMAINS as u64) as usize;
+        // Each domain has its own success rate (0.30 .. 0.99), so the advice spreads over all three answers.
+        let p = 30 + (i * 37) % 70;
+        let ok = (rng.next() % 100) < p as u64;
+        let w = 1 + (rng.next() % 5) as u32;
+        let at = now - (rng.next() % 400) as i64 * DAY - (rng.next() % DAY as u64) as i64;
+        let d = dom(i);
+        let t = Instant::now();
+        body.competence_record_at(&d, ok, w, at).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        emb.record_at(&d, ok, f64::from(w), at).unwrap();
+        push(&mut lat, "record", ta, us(t));
+    }
+    // Assess every domain: every number equal, bit for bit.
+    let (mut mismatch, mut max_diff) = (0usize, 0f64);
+    let mut advice: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    for i in 0..DOMAINS {
+        let d = dom(i);
+        let t = Instant::now();
+        let a = body.competence_assess_at(&d, now).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        let b = emb.assess_at(&d, now).unwrap();
+        push(&mut lat, "assess", ta, us(t));
+        let same = a.successes.to_bits() == b.successes.to_bits()
+            && a.total.to_bits() == b.total.to_bits()
+            && a.lower.to_bits() == b.lower.to_bits()
+            && a.rate.to_bits() == b.rate.to_bits()
+            && a.advice == b.advice;
+        mismatch += usize::from(!same);
+        max_diff = max_diff.max((a.lower - b.lower).abs());
+        *advice.entry(a.advice).or_default() += 1;
+    }
+    // Report: every domain, weakest first (assessed now on both sides).
+    let t = Instant::now();
+    let ra = body.competence_report();
+    let ta = us(t);
+    let t = Instant::now();
+    let rb = emb.report().unwrap();
+    push(&mut lat, "report", ta, us(t));
+    let report_same = ra.len() == rb.len() && ra.iter().zip(&rb).all(|(a, b)| a.domain == b.domain);
+    // Seed from an atlas of 1,000 screens (3 children each) recorded on both sides.
+    let ea = EAtlas::open(root.join("comp-embodb.atlas")).unwrap();
+    let mut ids = Vec::new();
+    for i in 0..1000 {
+        let v = screen(i);
+        let a = body.observe_tree("sim", &serde_json::from_value(v.clone()).unwrap()).unwrap();
+        ea.observe_tree("sim", &serde_json::from_value(v).unwrap()).unwrap();
+        ids.push(a.id);
+    }
+    for i in 0..1000usize {
+        for k in 1..=3 {
+            let c = 3 * i + k;
+            if c < 1000 {
+                let act_n = NAction { kind: "click".into(), target: format!("button:to{c}") };
+                let act_e = EAction { kind: "click".into(), target: format!("button:to{c}") };
+                for r in 0..(1 + c % 4) {
+                    let ok = (r + c) % 5 != 0;
+                    body.record(&ids[i], &act_n, &ids[c], ok).unwrap();
+                    ea.record(&ids[i], &act_e, &ids[c], ok).unwrap();
+                }
+            }
+        }
+    }
+    let t = Instant::now();
+    let na = body.competence_seed_from_atlas("sim", &ids).unwrap();
+    let seed_n = us(t);
+    let t = Instant::now();
+    let nb_ = emb.seed_from_atlas(&ea, "sim", &ids).unwrap();
+    let seed_e = us(t);
+    // Seeded outcomes carry the time of seeding on each side, so compare them undecayed (assessed at time 0).
+    let (sa, sb) = (
+        body.competence_assess_at("app:sim", 0).unwrap(),
+        emb.assess_at("app:sim", 0).unwrap(),
+    );
+    let seed_same = na == nb_ && sa.successes == sb.successes && sa.total == sb.total;
+    let tail = body.status().tail_records;
+    drop(body);
+    drop(emb);
+    drop(ea);
+    // Reopen to the first assessment.
+    let t = Instant::now();
+    let body = Body::open(&nb).unwrap();
+    let a = body.competence_assess_at(&dom(7), now).unwrap();
+    let ta = us(t);
+    let t = Instant::now();
+    let emb = EComp::open(&ef).unwrap();
+    let b = emb.assess_at(&dom(7), now).unwrap();
+    let tb = us(t);
+    let reopen_same = a.lower.to_bits() == b.lower.to_bits();
+    drop(body);
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.fold().unwrap();
+    drop(w);
+    let t = Instant::now();
+    let body = Body::open(&nb).unwrap();
+    let a = body.competence_assess_at(&dom(7), now).unwrap();
+    let ta_fold = us(t);
+    let fold_same = a.lower.to_bits() == b.lower.to_bits();
+    drop(body);
+    let mut per = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    json!({"outcomes": outcomes, "domains": DOMAINS, "assess_mismatches": mismatch, "max_lower_diff": max_diff,
+           "advice": advice, "report_same_order": report_same,
+           "seed": {"edges_nxdb": na, "edges_embodb": nb_, "same_counts": seed_same, "nxdb_us": seed_n,
+                    "embodb_us": seed_e},
+           "reopen_to_assess_us": {"nxdb_unfolded": ta, "nxdb_after_fold": ta_fold, "embodb": tb,
+                                   "tail_records_before_fold": tail, "same": reopen_same && fold_same},
+           "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
+                     "embodb_competence": file_bytes(&ef)},
+           "calls": per})
+}
+
 /// (H) the code graph on both sides over a copy of `tree`.
 fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let work = root.join("code-tree");
@@ -696,6 +835,13 @@ fn main() {
     if let Some(r) = arg(&args, "--mcp") {
         out.insert("I_mcp".into(), mcp_workload(&root, r.parse().unwrap(), seed));
         if args.iter().any(|a| a == "--mcp-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
+    if let Some(c) = arg(&args, "--competence") {
+        out.insert("K_competence".into(), competence_workload(&root, c.parse().unwrap(), seed));
+        if args.iter().any(|a| a == "--competence-only") {
             println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
             return;
         }

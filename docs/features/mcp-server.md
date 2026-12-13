@@ -58,7 +58,7 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 
 ### Body tools (NXDB-58.4)
 
-24 tools since NXDB-58.5 (skills added). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
+27 tools since NXDB-58.10 (skills and competence added). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
 lives in `crates/nxdb/src/mcp_body.rs`.
@@ -89,6 +89,9 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory |
 | `skill_observe` | body | yes | `run` (32 hex), `observed` (32 hex) | `{status: next, ...step}`, `{status: done, run, skill}` or `{status: diverged, run, expected, observed, replan}`; the end of a run is journaled as a count |
 | `skill_abort` | body | yes | `run` (32 hex) | `{aborted: true}`; counted as a failure |
+| `competence_assess` | body | | `domain` (<= 128) | `{domain, successes, total, rate, lower, advice}` (NXDB-58.10); advice `act`, `act_with_checks` or `ask_person` |
+| `competence_report` | body | | none | `{domains: [assessment]}`, weakest first |
+| `competence_record` | body | yes | `domain` (<= 128), `ok` | `{recorded: true}`; journaled |
 
 Read tools carry `readOnlyHint: true`; atlas and task writes `readOnlyHint: false, destructiveHint: false`;
 `code_replace` and `code_undo` `destructiveHint: true` (they overwrite source files; embodb marks them
@@ -101,7 +104,8 @@ faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_
 `unknown_symbol`, `unknown_file`, `unknown_edit`, `already_undone`, `changed_since`, `file_too_big`, `bad_path`,
 `bad_name`, `undo_expired`, `undo_damaged`, the skill codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`,
 `too_long`, `already_there`, `too_many_skills`, `bad_min`, `unknown_skill`, `wrong_start`, `missing_argument`,
-`bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, and `read_only`, `body_poisoned`,
+`bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, the competence codes (NXDB-58.10)
+`bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, and `read_only`, `body_poisoned`,
 `record_too_large`, `journal_full`, `io`; any other faculty error is answered `refused`.
 
 Skill runs live in the writing server's memory only (as in embodb): the text an agent types reaches the run through

@@ -38,6 +38,8 @@ pub mod body;
 pub mod body_atlas;
 /// NXDB-58.3: code graph (EMB-3 carried into NXDB); its edits are journaled in the body.
 pub mod body_code;
+/// NXDB-58.10: the competence ledger of a body (EMB-10).
+pub mod body_competence;
 /// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).
 pub mod body_ledger;
 /// NXDB-58.5: the skill library of a body (EMB-5).

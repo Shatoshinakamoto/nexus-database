@@ -816,6 +816,15 @@ impl Atlas {
         self.states.get(id).map(|s| s.app.as_str())
     }
 
+    /// Every state id of an app, sorted by id (NXDB-58.10: `nxdb body competence seed --app`).
+    pub fn states_of(&self, app: &str) -> Vec<String> {
+        self.states
+            .iter()
+            .filter(|(_, s)| s.app == app)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Labelled states of an app as `(id, label)`, sorted by label.
     pub fn labels(&self, app: &str) -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = self

@@ -168,8 +168,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
-| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v3`; v1 and v2 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
-| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits, skills}` |
+| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v4`; v1..v3 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
+| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits, skills, competence_domains}` |
 | `body verify <body-dir>` | folder | path | required | | Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; also every kept code-edit undo file (size and SHA-256 against the journal); prints `{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes, undo_files_checked, undo_files_expired}`; exit 1 on any damage |
 | `body fold <body-dir>` | folder | path | required | | Writes a checkpoint now (also automatic every 20,000 records); keeps the journal |
 | `body trim <body-dir>` | folder | path | required | | Folds, writes the state as the new base and starts an empty journal; **drops history before now** (`history --at` earlier moments then fails) |
@@ -215,6 +215,14 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body skill import <body-dir> <export.json>` | folder, file | | required | at most 1 MiB; untrusted | Checks the digest, names, caps, that the steps chain and that every state is known to this atlas; adds it with zero counts (journaled); prints it. Codes: `bad_export`, `digest_mismatch`, `unknown_state`, `skill_exists`, `too_long` |
 | | `--peer` | switch | off | | Marks it a peer skill (never re-shared by packs, EMB-15) |
 | `body skill forget <body-dir> <name>` | folder, name | | required | a known skill | Removes it (journaled; history keeps it); prints `{forgotten}` |
+| `body competence assess <body-dir> <domain>` | folder, domain | | required | `kind:name`, <= 128 bytes of `A-Z a-z 0-9 . _ : / -` | NXDB-58.10, read-only: `{domain, successes, total, rate, lower, advice}` ([feature](../features/body-competence.md)) |
+| | `--at MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | Assess what the body knew at that moment (history replay), as of that moment |
+| `body competence report <body-dir>` | folder | path | required | | Read-only: every domain assessed now, weakest first |
+| `body competence record <body-dir> <domain>` | folder, domain | | required | as above | Records one outcome now (journaled); prints the new assessment. Codes: `bad_domain`, `too_many_domains`, `too_many_outcomes` |
+| | `--ok` / `--fail` | switch | required | exactly one | Outcome |
+| | `--weight N` | int | 1 | 1..1,000 | How many attempts this outcome stands for |
+| `body competence seed <body-dir>` | folder | path | required | | Adds outcomes from the body itself; prints `{seeded}` (edges or skills read) |
+| | `--app APP` / `--skills` | string / switch | one required | | `app:<APP>` from every edge leaving that app's states (ok / fail counts, weight capped at 1,000), or `skill:<name>` from every skill's run counts |
 | `body history <body-dir>` | folder | path | required | | Read-only: the body as it was at a moment: `{at, status, checklist}` |
 | | `--at MOMENT` | time | required | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970, not before the last trim | The moment |
 | `body log <body-dir>` | folder | path | required | | Read-only: journal records `[{seq, t, h, op}]` (task text included; screen text never stored) |
@@ -291,6 +299,8 @@ nxdb body task add ~/agent-body "Ship it" && nxdb body verify ~/agent-body
 nxdb body skill compile ~/agent-body save_form --from HOME_ID --goal SAVED_ID --min-successes 3
 nxdb body skill export ~/agent-body save_form > save_form.json
 nxdb body skill import ~/other-body save_form.json --peer
+# competence (NXDB-58.10): how reliably has the agent done this before?
+nxdb body competence record ~/agent-body tool:cargo --ok && nxdb body competence assess ~/agent-body tool:cargo
 # code graph (NXDB-58.3): index, read one symbol, replace it (journaled in the body), undo
 nxdb code index ~/proj --index ~/proj-code.nxdbp
 nxdb code find ~/proj parse_config --index ~/proj-code.nxdbp
