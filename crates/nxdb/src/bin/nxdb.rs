@@ -78,6 +78,7 @@ const USAGE: &str = "usage:
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
+           [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
   nxdb db init <new-db-dir> --name NAME
   nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
   nxdb db verify <db-dir> [--generation N] [--full]
@@ -1317,7 +1318,22 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             if let Some(g) = flag(args, "--guards") {
                 reg.load_json(&read_json_file(g).map_err(rt)?).map_err(rt)?;
             }
-            let srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg).map_err(rt)?;
+            // NXDB-58.4: body tools. The operator names the body folder and the code root; write tools (and the
+            // body's writer lock) only with --allow-write (deny by default, OWASP LLM06).
+            let allow_write = args.iter().any(|a| a == "--allow-write");
+            if flag(args, "--code-index").is_some() && flag(args, "--code-root").is_none() {
+                return Err(usage("--code-index needs --code-root"));
+            }
+            let body_tools = nxdb::mcp_body::BodyTools::open(
+                flag(args, "--body").map(Path::new),
+                flag(args, "--code-root").map(Path::new),
+                flag(args, "--code-index").map(Path::new),
+                allow_write,
+            )
+            .map_err(rt)?;
+            let srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
+                .map_err(rt)?
+                .with_body(body_tools);
             mcp::serve(&srv, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| rt(e.to_string()))
         }
         Some("db") => {

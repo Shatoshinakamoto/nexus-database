@@ -1,4 +1,4 @@
-# `body-vs-embodb`: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.3)
+# `body-vs-embodb`: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.4)
 
 **Purpose:** measures wave 1 of plan section 2.16 the way its rows say ("each faculty measured against
 nexus-embodb on the same task"): the same inputs go to the NXDB body (`crates/nxdb/src/body*.rs`) and to
@@ -11,7 +11,7 @@ same routes and the same checklists while it times them.
 cd scripts/bench/body_vs_embodb
 CARGO_TARGET_DIR=/tmp/bodybench-target cargo build --release --offline
 /tmp/bodybench-target/release/body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] \
-    [--code-tree DIR [--code-only]] > result.json
+    [--code-tree DIR [--code-only]] [--mcp ROUNDS [--mcp-only]] > result.json
 ```
 
 **Privileges:** an ordinary user; writes only inside the new scratch folder (it refuses an existing one). No network.
@@ -29,6 +29,8 @@ so SQLite and the other shared crates are the versions nexus-engine pins); it is
 | `--seed S` | int | 58 | Seed of the plan pairs and frames (xorshift; test data only) |
 | `--code-tree DIR` | path | none | NXDB-58.3: also run workload `H_code` on a COPY of this source tree (copied into the scratch folder first, links, dot folders, `target` and `node_modules` skipped; the original is never edited) |
 | `--code-only` | switch | off | With `--code-tree`: run only `H_code` |
+| `--mcp ROUNDS` | int | none | NXDB-58.4: also run workload `I_mcp` with this many rounds (300 in the published run) |
+| `--mcp-only` | switch | off | With `--mcp`: run only `I_mcp` |
 
 **Workloads and output** (one JSON object of numbers; no screen or task text):
 
@@ -41,6 +43,7 @@ so SQLite and the other shared crates are the versions nexus-engine pins); it is
 | `E_ledger` | add / dep / start / finish latency; steps run; same checklist |
 | `F_bytes` | NXDB folder, checkpoint and journal; embodb atlas and ledger files |
 | `G_verify` | NXDB full verify (chain + replay) vs embodb ledger chain check (embodb's atlas has no chain) |
+| `I_mcp` | MCP servers: `nxdb mcp`'s server (body + code root, `--allow-write`) and `nexus-embodb mcp`'s server (atlas + ledger + code, `allow_write`) built in process over two copies of one generated 40-file Rust project; per round the same JSON-RPC calls (`atlas_observe`, `atlas_record`, `atlas_plan`, `task_add`, `task_next`, `task_start`, `task_finish`, `code_find`, `code_read`, `code_replace`, `code_undo`), whole-call latency per tool (parse, validate, act, answer), answers compared (state ids, routes, task ids, ready lists, handles, symbol text, final checklist), both trees checked back to the original; start time (open + index) |
 | `H_code` | code graph: index time; every file's outline (handle, kind, spans, hash) and 300 sampled names' references compared; reopen; outline / find / refs / read latency on 1,000 random picks; 200 replace + undo pairs (each side's edits journaled); bytes of each index; NXDB verify of the edit journal and undo files |
 
 Both sides write durably on every call: NXDB one journal line + `fdatasync`; embodb SQLite autocommit with its
@@ -56,6 +59,8 @@ task. **Environment variables:** none read.
 /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-1k --screens 1000 --pix 1000 --tasks 500 > bb-1k.json
 /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-10k --screens 10000 --pix 2000 --tasks 1000 > bb-10k.json
 /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-code --code-tree ../nexus-engine/crates --code-only > bb-code.json
+# NXDB-58.4: the two MCP servers, 300 rounds
+/tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-mcp --mcp 300 --mcp-only > bb-mcp.json
 ```
 
 **Security of `--code-tree`:** the tree is copied (regular files only) into the new scratch folder and every edit and

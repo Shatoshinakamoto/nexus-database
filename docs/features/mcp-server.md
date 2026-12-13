@@ -1,11 +1,14 @@
-# MCP server (`nxdb mcp`, NXDB-19)
+# MCP server (`nxdb mcp`, NXDB-19; body tools NXDB-58.4)
 
 ## 1. Overview
 
 `nxdb mcp` lets any MCP client (Claude Code, the NEXUS CLI, P2P-AI-IDE, NEXUS Desktop, or any other agent that
 speaks the [Model Context Protocol](https://modelcontextprotocol.io)) use NXDB as a tool. An agent can search a routed
 store, describe and verify partition files and their signatures, list the safety guards, and compute the physics
-bound for a model on a machine. Every tool is **read-only**: nothing an agent sends can write, delete or run anything.
+bound for a model on a machine. Every store tool is **read-only**: nothing an agent sends can write, delete or run
+anything. Since NXDB-58.4 the server also offers the **embodied body tools** (screen atlas, task ledger, code graph)
+when the operator names a body folder or a code root; their write tools exist only with `--allow-write`
+(see [Body tools](#body-tools-nxdb-584)).
 
 It is layer 6 of the [architecture plan](../roadmap/NXDB-ARCHITECTURE-PLAN.md) (row NXDB-19). Write tools
 (`teach`, `forget`, guard toggles) are not part of this server; they need an owner-only path and come with NXDB-9b.
@@ -50,8 +53,53 @@ flowchart LR
 | `nxdb_research_lookup` | `store` (a configured name), `url` (<= 2,048 bytes) | NXDB-38, read-only (no hit counted): `fresh` (title, topic, learned text, document ids, times, hits), `stale` or `missing` for a link ([feature](research-cache.md)); `bad_url` for a refused link, `research_unavailable` for a damaged cache or page |
 | `nxdb_bound` | `model` (`deepseek-v3`, `twil-8b`), `machine` (`low-end-laptop`, `desktop-5900x`, `gpu-24gb`), `bytes_per_param` 0.05..8, `hit` 0..1, `tokens_per_pass` | The [physics bound](../research/nxdb-physics-bounds.md) |
 
-Every tool is announced with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
+Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
 `openWorldHint: false`.
+
+### Body tools (NXDB-58.4)
+
+With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
+nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
+that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
+lives in `crates/nxdb/src/mcp_body.rs`.
+
+| Tool | Needs | Write | Arguments (all others refused) | Returns |
+|---|---|---|---|---|
+| `atlas_plan` | body | | `from` (32 hex), `goal` (32 hex) or `goal_label` (<= 128) with `app`, `min_reliability` 0..1 (0.2) | `{goal, route: {steps[{from, action{kind, target}, to, reliability}], probability} or null}` |
+| `atlas_affordances` | body | | `state` | `{actions: [step]}`, most reliable first |
+| `atlas_stats` | body | | none | `{apps, states, edges, labelled}` |
+| `task_next` | body | | `limit` 1..50 (5) | `{ready: [task]}`; a writing server first returns expired leases to pending (journaled), a read-only one cannot |
+| `task_status` | body | | none | `{checklist, progress{pending, running, done, failed, blocked}}` |
+| `code_outline` | code root | | `path` (<= 1,024) | `{symbols: [{name, kind, parent, lines, handle}]}` (compact: no bytes, path or hash) |
+| `code_find` | code root | | `name` (<= 256), `limit` 1..100 (20) | `{symbols: [symbol]}` |
+| `code_read` | code root | | `handle` (<= 2,048) | `{symbol, file_content}` (file content is data) |
+| `code_callers` | code root | | `name`, `limit` 1..500 (100) | `{callers: [{path, line, in, kind, handle, text}]}` |
+| `code_refs` | code root | | `name`, `limit` 1..500 (100) | `{refs: [{path, line}]}` |
+| `atlas_observe` | body | yes | `app` (1..64 of `A-Z a-z 0-9 . _ : -`), `tree` (accessibility tree) | `{id, app, source, label, seen, new}`; screen text hashed, never stored |
+| `atlas_record` | body | yes | `from`, `action{kind (enum), target (<= 256)}`, `to`, `ok` | `{recorded: true}` |
+| `atlas_label` | body | yes | `state`, `label` (<= 128) | `{labelled: true}` |
+| `task_add` | body | yes | `title` (<= 512), `parent`, `check` (<= 2,048), `needs` (<= 50 ids), `max_attempts` 1..20 (3) | `{id}` |
+| `task_start` | body | yes | `id`, `lease_seconds` 1..86,400 (1,800) | `{task, token, until_ms}` (only the token's hash is stored) |
+| `task_finish` | body | yes | `id`, `token` (32 hex), `ok`, `result` (<= 8,192) | `{task, next}` |
+| `code_replace` | code root + body | yes, destructive | `handle`, `sha256` (64 hex), `text` (<= 1 MiB) | `{edit, path, symbol}`; journaled in the body |
+| `code_undo` | code root + body | yes, destructive | `edit` | `{restored: path}`; journaled |
+
+Read tools carry `readOnlyHint: true`; atlas and task writes `readOnlyHint: false, destructiveHint: false`;
+`code_replace` and `code_undo` `destructiveHint: true` (they overwrite source files; embodb marks them
+non-destructive because they can be undone, NXDB is stricter so clients that confirm destructive tools ask the
+person). Body tool errors: `unknown_tool` (a write tool without `--allow-write`, or no body / code root configured),
+`not_configured` (the tool's faculty was not named, e.g. `code_replace` without `--body`), `bad_arguments`, and the
+faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_too_deep`, `tree_too_big`,
+`label_taken`, `cross_app`, `bad_label`, `bad_app`, `unknown_task`, `bad_text`, `bad_lease`, `bad_attempts`,
+`too_many_tasks`, `self_dependency`, `ancestor_dependency`, `cycle`, `parent_not_open`, `not_running`, `not_ready`,
+`unknown_symbol`, `unknown_file`, `unknown_edit`, `already_undone`, `changed_since`, `file_too_big`, `bad_path`,
+`bad_name`, `undo_expired`, `undo_damaged`, `read_only`, `body_poisoned`, `record_too_large`, `journal_full`, `io`;
+any other faculty error is answered `refused`.
+
+Without `--allow-write` the body is opened **read-only** (no writer lock, no journal write) and reopened whenever its
+checkpoint or journal changes on disk, so a read-only server sees what another writer (the CLI, the runtime) did.
+With `--allow-write` the server holds the body's writer lock until it exits; a second writer is refused meanwhile.
+The code root is indexed at start (as embodb does), into memory or into `--code-index FILE`.
 
 Error codes: `bad_arguments` (schema check failed: unknown or missing key, wrong type, out of range, too long, not in
 the enum), `unknown_tool`, `unknown_store`, `bad_file_name`, `outside_folder` (a symlink leads out of the folder), `not_found`,
@@ -131,7 +179,12 @@ see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2
 ## 6. Limitations and known risks
 
 - stdio only. There is no HTTP transport, so there is no network exposure, and no remote clients either.
-- Read-only. `teach`, `forget` and guard toggles need an owner-only path (NXDB-9b) and are not offered.
+- Store tools are read-only. `teach`, `forget` and guard toggles need an owner-only path (NXDB-9b) and are not
+  offered. Body write tools exist only with `--allow-write`; give the narrowest code root that covers the task.
+- A read-only body server does not return expired leases to pending (it cannot write): a step whose lease expired
+  shows again after a writer's `task_next` or `nxdb body task recover`.
+- A writing body server holds the body's lock for its whole life: stop it before using `nxdb body ...` write
+  commands or `nxdb db commit` on that body.
 - Guard evaluation is not a tool yet: locked guards fail closed without classifier scores, which an MCP caller cannot
   be trusted to supply. NXDB-9c adds the classifier, after which `nxdb_guards_eval` can run on the server side.
 - Stores are opened at start; a store rebuilt on disk needs a server restart.

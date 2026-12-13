@@ -56,6 +56,8 @@ pub mod feasibility;
 pub mod gguf;
 pub mod guards;
 pub mod mcp;
+/// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
+pub mod mcp_body;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
 pub mod partition;

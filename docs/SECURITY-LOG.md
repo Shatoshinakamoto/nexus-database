@@ -1,5 +1,32 @@
 # Security log
 
+## 2026-12-13 — MCP body tools: write tools only on the operator's flag, fixed error codes (NXDB-58.4)
+- **Type:** hardening (new write-capable tools for model-driven clients; deny by default)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-209, CWE-400, CWE-674, CWE-117; OWASP LLM06
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/mcp_body.rs`; `crates/nxdb/src/mcp.rs` (`with_body`, tools list, call
+  dispatch, argument check); `nxdb mcp` flags in `crates/nxdb/src/bin/nxdb.rs`
+- **What changed:** the body tools exist only when the operator names a body folder or a code root, and their write
+  tools only with `--allow-write`: without it they are neither listed nor accepted (`unknown_tool`, answered before
+  the arguments are read, so the answer does not depend on what the model sent) and the body is opened read-only
+  without its lock. Code replace / undo need the body as well, so every edit is journaled, and they are announced
+  `destructiveHint: true` (stricter than embodb). Arguments are checked against each tool's schema server-side:
+  unknown or missing keys, types, ranges, lengths, enums, nested action objects, id arrays (<= 50) and the fixed
+  id / hash / app patterns; a pattern the checker does not know refuses the value (fail closed); the nested check is
+  depth-bounded (CWE-674). Faculty errors reach the model only when they are one of the allow-listed codes; any other
+  text (paths, journal damage, internal messages) is answered `refused` (CWE-209). Refusals are still logged as
+  fixed tool names and codes only (CWE-117). Answers are bounded by clamped limits (CWE-400).
+- **Why it is secure now:** a model can only use the faculties and the access the operator granted at start (NIST
+  AC-6, OWASP LLM06), cannot learn internal details from errors, and every change it makes is in the body's
+  tamper-evident journal (NIST AU-2, AU-10).
+- **Accepted risk:** `code_read` and `code_callers` return source text to the model, and `atlas_*` returns state ids
+  and labels; this is the tools' purpose. Point `--code-root` at the narrowest folder the task needs, and keep
+  secrets out of it.
+- **Verification:** `cargo test --release -p nxdb`: unit tests incl. `errors_reach_the_model_only_as_allow_listed_codes`
+  and `tool_names_and_gates_match_embodb`, `tests/mcp_body.rs` 4 / 4 (deny by default incl. a hidden write tool with
+  bad arguments, pattern refusals, read-only server seeing another writer, the stdio CLI with a 4 MiB line), all
+  other suites pass; `cargo clippy -p nxdb --all-targets -- -D warnings` clean.
+
 ## 2026-12-13 — Code graph: confined, hash-checked symbol edits journaled in the body (NXDB-58.3)
 - **Type:** hardening (new feature that writes files an agent or model names; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-59, CWE-200, CWE-345, CWE-359, CWE-367, CWE-377,

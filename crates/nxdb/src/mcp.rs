@@ -3,15 +3,19 @@
 // Purpose: `nxdb mcp`, an MCP server (Model Context Protocol, JSON-RPC 2.0 over stdio, one message per line) that
 //          gives agents read-only access to NXDB (plan row NXDB-19): ask a routed store, list / verify partition
 //          files and their signatures, list the guards, and compute physics bounds. Any MCP client (Claude Code,
-//          NEXUS CLI, P2P-AI-IDE, the desktop) can plug it in.
+//          NEXUS CLI, P2P-AI-IDE, the desktop) can plug it in. NXDB-58.4 adds the embodied body's tools (screen
+//          atlas, task ledger, code graph; same names as nexus-embodb) from `mcp_body.rs` when the operator names a
+//          body folder or a code root.
 //
 // Inputs and trust boundaries: every message comes from an MCP client driven by a MODEL (untrusted, may carry
 //          prompt-injection text). The operator decides at start which stores, which partition folder and which
 //          signing keys exist (command-line flags); a model can only name those.
 // Outputs: JSON-RPC responses on stdout only.
 // Security controls:
-//   - Read-only by design: no tool writes, deletes or runs anything (OWASP LLM06 excessive agency, NIST AC-6);
-//     every tool carries `readOnlyHint: true`.
+//   - Read-only by default: no store tool writes, deletes or runs anything (OWASP LLM06 excessive agency, NIST
+//     AC-6). The only write tools are the body tools, and only when the operator starts the server with
+//     `--allow-write` (then they are listed with `readOnlyHint: false`; code replace / undo also
+//     `destructiveHint: true`). Nothing ever runs code.
 //   - Allow-listed resources: stores by operator-given name; partition files only inside the operator's folder,
 //     names checked component by component, then canonicalised and re-checked so a symlink cannot lead outside
 //     (CWE-22, CWE-59).
@@ -21,11 +25,13 @@
 //     characters, at most 1,000 segments listed (CWE-400).
 //   - Fixed error codes, never file contents or paths outside what the client sent (CWE-209).
 //   - Signature checks are deny by default: with no trusted keys configured, `signature_file` is refused.
-// Dependencies: serde_json (pinned); crate modules store, partition, sign, guards, feasibility. No new dependency.
+// Dependencies: serde_json (pinned); crate modules store, partition, sign, guards, feasibility, mcp_body. No new
+//          dependency.
 // =============================================================================
 
 use crate::feasibility;
 use crate::guards::Registry;
+use crate::mcp_body::{self, BodyTools};
 use crate::partition::PartitionReader;
 use crate::sign;
 use crate::store::Store;
@@ -33,6 +39,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// MCP protocol version spoken (same as nexus-engine's MCP servers).
 pub const PROTOCOL: &str = "2025-06-18";
@@ -61,6 +68,9 @@ pub struct Server {
     part_root: Option<PathBuf>,
     trusted: Vec<[u8; 32]>,
     guards: Registry,
+    /// NXDB-58.4 body tools (None = not configured). A mutex because tool calls arrive through `&self`; calls are
+    /// served one at a time.
+    body: Option<Mutex<BodyTools>>,
 }
 
 /// Store names: 1..32 of lower-case letters, digits, `_` and `-`.
@@ -94,7 +104,14 @@ impl Server {
             part_root,
             trusted,
             guards,
+            body: None,
         })
+    }
+
+    /// Adds the embodied body's tools (NXDB-58.4). An empty set (no body, no code root) adds nothing.
+    pub fn with_body(mut self, tools: BodyTools) -> Server {
+        self.body = (!tools.is_empty()).then(|| Mutex::new(tools));
+        self
     }
 
     fn defs(&self) -> Vec<ToolDef> {
@@ -172,18 +189,27 @@ impl Server {
         ]
     }
 
-    /// The `tools/list` result.
+    /// The `tools/list` result: the store tools, then the body tools the operator configured (write tools only
+    /// with `--allow-write`).
     pub fn tools(&self) -> Value {
-        Value::Array(
-            self.defs()
-                .into_iter()
-                .map(|d| {
+        let mut v: Vec<Value> = self
+            .defs()
+            .into_iter()
+            .map(|d| {
+                json!({"name": d.name, "description": d.description, "inputSchema": d.input,
+                       "annotations": {"readOnlyHint": true, "destructiveHint": false,
+                                       "idempotentHint": true, "openWorldHint": false}})
+            })
+            .collect();
+        if let Some(b) = self.body.as_ref().and_then(|m| m.lock().ok()) {
+            for d in mcp_body::defs().into_iter().filter(|d| b.offers(d)) {
+                v.push(
                     json!({"name": d.name, "description": d.description, "inputSchema": d.input,
-                           "annotations": {"readOnlyHint": true, "destructiveHint": false,
-                                           "idempotentHint": true, "openWorldHint": false}})
-                })
-                .collect(),
-        )
+                              "annotations": mcp_body::annotations(&d)}),
+                );
+            }
+        }
+        Value::Array(v)
     }
 
     /// Handles one JSON-RPC message; `None` for notifications (no `id`).
@@ -234,12 +260,28 @@ impl Server {
     fn known_tool(&self, name: &str) -> &'static str {
         self.defs()
             .into_iter()
-            .find(|d| d.name == name)
-            .map_or("unknown", |d| d.name)
+            .map(|d| d.name)
+            .chain(mcp_body::defs().into_iter().map(|d| d.name))
+            .find(|d| *d == name)
+            .unwrap_or("unknown")
     }
 
     /// Runs one tool after validating its arguments.
     pub fn call(&self, name: &str, args: &Map<String, Value>) -> Result<Value, McpError> {
+        // NXDB-58.4: body tools. Without a body or code root none exists (`unknown_tool`, as an unlisted tool).
+        if let Some(bdef) = mcp_body::defs().into_iter().find(|d| d.name == name) {
+            let mut b = self
+                .body
+                .as_ref()
+                .ok_or(McpError("unknown_tool"))?
+                .lock()
+                .map_err(|_| McpError("refused"))?;
+            // SECURITY: a write tool without --allow-write, or a faculty not configured, is refused before its
+            // arguments are even read (the answer does not depend on what the model sent).
+            b.gate(&bdef)?;
+            validate(&bdef.input, args)?;
+            return b.call(&bdef, args);
+        }
         let def = self
             .defs()
             .into_iter()
@@ -380,8 +422,9 @@ impl Server {
     }
 }
 
-/// Checks `args` against a tool's input schema (the subset used here: object properties with type, enum,
-/// minimum, maximum, maxLength; required; additionalProperties false).
+/// Checks `args` against a tool's input schema (the subset used here: object properties with type, enum, minimum,
+/// maximum, maxLength, pattern; nested objects with properties; arrays with items and maxItems; required;
+/// additionalProperties false).
 fn validate(schema: &Value, args: &Map<String, Value>) -> Result<(), McpError> {
     let bad = McpError("bad_arguments");
     let props = schema.get("properties").and_then(Value::as_object).ok_or(bad)?;
@@ -395,34 +438,84 @@ fn validate(schema: &Value, args: &Map<String, Value>) -> Result<(), McpError> {
         }
     }
     for (k, v) in args {
-        let p = &props[k.as_str()];
-        let ty = p.get("type").and_then(Value::as_str).unwrap_or("");
-        let type_ok = match ty {
-            "string" => v.is_string(),
-            "integer" => v.is_u64() || v.is_i64(),
-            "number" => v.as_f64().is_some_and(f64::is_finite),
-            "boolean" => v.is_boolean(),
-            _ => false,
-        };
-        if !type_ok {
+        check_value(&props[k.as_str()], v, 0)?;
+    }
+    Ok(())
+}
+
+/// The string patterns the tool schemas use. Only these are understood; any other pattern refuses the value (fail
+/// closed), so a schema can never promise a check the server does not make.
+fn pattern_ok(pattern: &str, s: &str) -> bool {
+    let hex = |n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    match pattern {
+        "^[0-9a-f]{32}$" => hex(32),
+        "^[0-9a-f]{64}$" => hex(64),
+        "^[A-Za-z0-9._:-]{1,64}$" => {
+            (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
+        }
+        _ => false,
+    }
+}
+
+/// Checks one value against its property schema. `depth` bounds the walk into nested schemas (CWE-674).
+fn check_value(p: &Value, v: &Value, depth: usize) -> Result<(), McpError> {
+    let bad = McpError("bad_arguments");
+    if depth > 4 {
+        return Err(bad);
+    }
+    let ty = p.get("type").and_then(Value::as_str).unwrap_or("");
+    let type_ok = match ty {
+        "string" => v.is_string(),
+        "integer" => v.is_u64() || v.is_i64(),
+        "number" => v.as_f64().is_some_and(f64::is_finite),
+        "boolean" => v.is_boolean(),
+        "object" => v.is_object(),
+        "array" => v.is_array(),
+        _ => false,
+    };
+    if !type_ok {
+        return Err(bad);
+    }
+    if let Some(e) = p.get("enum").and_then(Value::as_array) {
+        if !e.contains(v) {
             return Err(bad);
         }
-        if let Some(e) = p.get("enum").and_then(Value::as_array) {
-            if !e.contains(v) {
+    }
+    if let Some(s) = v.as_str() {
+        if p.get("maxLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| s.len() as u64 > max)
+        {
+            return Err(bad);
+        }
+        if let Some(pat) = p.get("pattern").and_then(Value::as_str) {
+            if !pattern_ok(pat, s) {
                 return Err(bad);
             }
         }
-        if let (Some(max), Some(s)) = (p.get("maxLength").and_then(Value::as_u64), v.as_str()) {
-            if s.len() as u64 > max {
-                return Err(bad);
-            }
+    }
+    if let Some(x) = v.as_f64() {
+        if p.get("minimum").and_then(Value::as_f64).is_some_and(|m| x < m)
+            || p.get("maximum").and_then(Value::as_f64).is_some_and(|m| x > m)
+        {
+            return Err(bad);
         }
-        if let Some(x) = v.as_f64() {
-            if p.get("minimum").and_then(Value::as_f64).is_some_and(|m| x < m)
-                || p.get("maximum").and_then(Value::as_f64).is_some_and(|m| x > m)
-            {
-                return Err(bad);
-            }
+    }
+    // A nested object with declared properties is checked like the arguments themselves (an object without
+    // `properties`, such as an accessibility tree, is left to its faculty, which bounds depth and size).
+    if let (Some(o), true) = (v.as_object(), p.get("properties").is_some()) {
+        validate(p, o)?;
+    }
+    if let Some(a) = v.as_array() {
+        if p.get("maxItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|m| a.len() as u64 > m)
+        {
+            return Err(bad);
+        }
+        let items = p.get("items").ok_or(bad)?;
+        for x in a {
+            check_value(items, x, depth + 1)?;
         }
     }
     Ok(())

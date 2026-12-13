@@ -23,6 +23,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
   graph is a `code_edit` / `code_undo` record of the same journal, and the bytes an undo restores are kept under
   `code-before/` and checked by `verify`. The code index itself is a separate, derived partition. Own page:
   [code-graph.md](code-graph.md).
+* **NXDB-58.4, MCP body tools** (`mcp_body.rs`, EMB-4): `nxdb mcp --body DIR [--code-root DIR] [--allow-write]`
+  offers the atlas, task and code tools under nexus-embodb's names; see
+  [mcp-server.md](mcp-server.md#body-tools-nxdb-584).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).

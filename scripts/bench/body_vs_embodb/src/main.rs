@@ -11,11 +11,15 @@
 //! again (lookup + sighting), ids compared; (E) task ledger: T tasks with dependencies, started and finished in
 //! ready order, checklists compared; (F) bytes on disk; (G) full verify; (H, NXDB-58.3, with --code-tree) the code
 //! graph: a copy of a source tree indexed by both, every file's outline and a sample of references compared, reopen,
-//! outline / find / refs / read latency, replace + undo of random symbols (journaled on both sides), bytes.
+//! outline / find / refs / read latency, replace + undo of random symbols (journaled on both sides), bytes;
+//! (I, NXDB-58.4, with --mcp ROUNDS) the MCP servers: the same JSON-RPC tool calls (observe, record, plan, task
+//! add / next / start / finish / status, code find / read / replace / undo) sent to `nxdb mcp`'s server and to
+//! `nexus-embodb mcp`'s server in process, per-tool latency of the whole call (parse, validate, act, answer),
+//! answers compared.
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
-//!        [--code-only]
+//!        [--code-only] [--mcp ROUNDS [--mcp-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -117,6 +121,157 @@ fn copy_tree(from: &Path, to: &Path) -> usize {
         }
     }
     n
+}
+
+/// One synthetic Rust file for workload I: `n` small functions, each calling the one before.
+fn rust_file(f: usize, n: usize) -> String {
+    let mut s = String::new();
+    for i in 0..n {
+        let prev = if i == 0 { "1".to_string() } else { format!("f{f}_{}(x)", i - 1) };
+        s.push_str(&format!("pub fn f{f}_{i}(x: i32) -> i32 {{\n    {prev} + x\n}}\n\n"));
+    }
+    s
+}
+
+/// Per-tool latencies: (NXDB, embodb).
+type Lat = std::collections::BTreeMap<&'static str, (Vec<f64>, Vec<f64>)>;
+
+/// Sends one tool call to each server (its own arguments each: lease tokens and edit ids differ), times the whole
+/// call, and returns both answers' structured content.
+fn both(
+    ns: &nxdb::mcp::Server,
+    es: &mut nexus_embodb::mcp::Server,
+    lat: &mut Lat,
+    tool: &'static str,
+    an: Value,
+    ae: Value,
+) -> (Value, Value) {
+    let msg = |args: Value| {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}})
+    };
+    let res = |r: Option<Value>| -> Value {
+        let r = r.unwrap();
+        assert_eq!(r["result"]["isError"], json!(false), "{tool}: {r}");
+        r["result"]["structuredContent"].clone()
+    };
+    let (mn, me) = (msg(an), msg(ae));
+    let t = Instant::now();
+    let a = res(ns.handle(&mn));
+    let ta = us(t);
+    let t = Instant::now();
+    let b = res(es.handle(&me));
+    let tb = us(t);
+    let e = lat.entry(tool).or_default();
+    e.0.push(ta);
+    e.1.push(tb);
+    (a, b)
+}
+
+/// (I) the MCP servers of both sides: the same tool calls, whole-call latency per tool, answers compared.
+fn mcp_workload(root: &Path, rounds: usize, seed: u64) -> Value {
+    use nexus_embodb::mcp::Server as EServer;
+    use nxdb::mcp::Server as NServer;
+    use nxdb::mcp_body::BodyTools;
+    // Two copies of one small project (both sides edit files).
+    let (nr, er) = (root.join("mcp-nxdb-root"), root.join("mcp-embodb-root"));
+    for r in [&nr, &er] {
+        std::fs::create_dir_all(r.join("src")).unwrap();
+        for f in 0..40 {
+            std::fs::write(r.join(format!("src/m{f}.rs")), rust_file(f, 20)).unwrap();
+        }
+    }
+    let nb = root.join("mcp-nxdb-body");
+    drop(Body::create(&nb).unwrap());
+    let t = Instant::now();
+    let tools = BodyTools::open(
+        Some(&nb),
+        Some(&nr),
+        Some(&root.join("mcp-nxdb-code.nxdbp")),
+        true,
+    )
+    .unwrap();
+    let ns = NServer::new(Default::default(), None, Vec::new(), nxdb::guards::Registry::new())
+        .unwrap()
+        .with_body(tools);
+    let n_start = us(t);
+    let t = Instant::now();
+    let ecode = ECode::open(&er, Some(&root.join("mcp-embodb-code.db"))).unwrap();
+    ecode.index().unwrap();
+    let mut es = EServer {
+        atlas: Some(EAtlas::open(root.join("mcp-embodb.atlas")).unwrap()),
+        ledger: Some(ELedger::open(root.join("mcp-embodb.ledger")).unwrap()),
+        code: Some(ecode),
+        allow_write: true,
+        ..Default::default()
+    };
+    let e_start = us(t);
+    let mut lat: Lat = Default::default();
+    let mut mismatch: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    let mut rng = Rng(seed ^ 0x4d43);
+    let mut prev: Option<String> = None;
+    let mut home = String::new();
+    for r in 0..rounds {
+        let same = |tool: &'static str, args: Value, lat: &mut Lat, es: &mut EServer| {
+            both(&ns, es, lat, tool, args.clone(), args)
+        };
+        let (a, b) = same("atlas_observe", json!({"app": "sim", "tree": screen(r)}), &mut lat, &mut es);
+        *mismatch.entry("atlas_observe").or_default() += usize::from(a["id"] != b["id"]);
+        let id = a["id"].as_str().unwrap().to_string();
+        if r == 0 {
+            home = id.clone();
+        }
+        if let Some(p) = &prev {
+            let act = json!({"kind": "click", "target": format!("button:to{r}")});
+            same("atlas_record", json!({"from": p, "action": act, "to": id, "ok": true}), &mut lat, &mut es);
+            let (a, b) = same("atlas_plan", json!({"from": home, "goal": id}), &mut lat, &mut es);
+            *mismatch.entry("atlas_plan").or_default() += usize::from(a["route"] != b["route"]);
+        }
+        prev = Some(id);
+        let (a, b) = same("task_add", json!({"title": format!("step {r}")}), &mut lat, &mut es);
+        *mismatch.entry("task_add").or_default() += usize::from(a["id"] != b["id"]);
+        let tid = a["id"].clone();
+        let (a, b) = same("task_next", json!({"limit": 5}), &mut lat, &mut es);
+        *mismatch.entry("task_next").or_default() += usize::from(a != b);
+        let (la, lb) = same("task_start", json!({"id": tid}), &mut lat, &mut es);
+        both(
+            &ns,
+            &mut es,
+            &mut lat,
+            "task_finish",
+            json!({"id": tid, "token": la["token"], "ok": true, "result": "done"}),
+            json!({"id": tid, "token": lb["token"], "ok": true, "result": "done"}),
+        );
+        // Code: one random function of one random file, read, replaced (same text + a space), undone.
+        let (f, i) = (rng.next() % 40, rng.next() % 20);
+        let (a, b) = same("code_find", json!({"name": format!("f{f}_{i}")}), &mut lat, &mut es);
+        *mismatch.entry("code_find").or_default() +=
+            usize::from(a["symbols"][0]["handle"] != b["symbols"][0]["handle"]);
+        let handle = a["symbols"][0]["handle"].clone();
+        let (a, b) = same("code_read", json!({"handle": handle}), &mut lat, &mut es);
+        *mismatch.entry("code_read").or_default() += usize::from(a["file_content"] != b["file_content"]);
+        let new_text = format!("{} ", a["file_content"].as_str().unwrap());
+        let (ra, rb) = same(
+            "code_replace",
+            json!({"handle": handle, "sha256": a["symbol"]["sha256"], "text": new_text}),
+            &mut lat,
+            &mut es,
+        );
+        both(&ns, &mut es, &mut lat, "code_undo", json!({"edit": ra["edit"]}), json!({"edit": rb["edit"]}));
+    }
+    let (a, b) = both(&ns, &mut es, &mut lat, "task_status", json!({}), json!({}));
+    *mismatch.entry("task_status").or_default() += usize::from(a["checklist"] != b["checklist"]);
+    let mut per_tool = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per_tool.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    // Same tree after every replace was undone, on both sides.
+    let same_files = (0..40).all(|f| {
+        let p = format!("src/m{f}.rs");
+        std::fs::read(nr.join(&p)).unwrap() == std::fs::read(er.join(&p)).unwrap()
+            && std::fs::read(nr.join(&p)).unwrap() == rust_file(f, 20).into_bytes()
+    });
+    json!({"rounds": rounds, "start_us": {"nxdb": n_start, "embodb": e_start}, "mismatches": mismatch,
+           "files_restored_on_both": same_files, "tools": per_tool})
 }
 
 /// (H) the code graph on both sides over a copy of `tree`.
@@ -312,6 +467,13 @@ fn main() {
         "config".into(),
         json!({"screens": n, "pix": m, "tasks": tasks, "seed": seed}),
     );
+    if let Some(r) = arg(&args, "--mcp") {
+        out.insert("I_mcp".into(), mcp_workload(&root, r.parse().unwrap(), seed));
+        if args.iter().any(|a| a == "--mcp-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
     if let Some(tree) = arg(&args, "--code-tree") {
         out.insert("H_code".into(), code_workload(&root, Path::new(&tree), seed));
         if args.iter().any(|a| a == "--code-only") {

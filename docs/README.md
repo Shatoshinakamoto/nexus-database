@@ -15,6 +15,7 @@
 | [research/nxdb9c-guard-model.md](research/nxdb9c-guard-model.md) | NXDB-9c: native Qwen3Guard-Gen-0.6B on 4,158 public guard prompts, F1 within 1 point of its report, 1.7 s per prompt on CPU, why it does not feed the built-in guards |
 | [research/nxdb38i-lazy-router.md](research/nxdb38i-lazy-router.md) | NXDB-38i: router word totals stored, word table read and checked per block when a query needs it: one-shot compose fresh 34.1 -> 18.1 ms p50 (catdb 42.1), after 2,000 learned pages 45.6 -> 29.1 (catdb 41.1), peak RAM 17.4 -> 9.1 MiB (catdb 9.0); same answers |
 | [research/nxdb58-body-wave1.md](research/nxdb58-body-wave1.md) | NXDB-58.0..58.2: the body spine against nexus-embodb on the same workloads (writes, routes, picture states, tasks, open, bytes, verify); same ids, routes and checklists |
+| [research/nxdb58-mcp-body.md](research/nxdb58-mcp-body.md) | NXDB-58.4: the body tools in `nxdb mcp` against nexus-embodb's MCP server: same 18 tools and answers, every tool 2.0-14.9x faster per call, start 8.8 vs 174 ms |
 | [research/nxdb58-code-graph.md](research/nxdb58-code-graph.md) | NXDB-58.3: code graph against nexus-embodb on a 1,155-file tree: same outlines and refs; index 1.1 vs 23 s, find 3 vs 26 us, replace 4.8 vs 32 ms, undo 3.4 vs 30 ms; reopen 146 vs 0.3 ms still behind (fix row 58.3b) |
 | [research/nxdb60-model-schema.md](research/nxdb60-model-schema.md) | NXDB-60a: Qwen2.5-Coder-1.5B GGUF converted into keyed records in 4.1 s and rebuilt with the exact SHA-256; verified row read 120 -> 56 us p50 after a partition-reader fix (memory map: under 1 us, unchecked) |
 | [research/nxdb39-chat-hook.md](research/nxdb39-chat-hook.md) | NXDB-39: `compose - --chat` for the NEXUS runtime's `nexus_nxdb` chat hook; chat messages (options, small talk) find the asked-about page 5.8 / 4.8 -> 97.2 / 97.1 % (catdb 16.3 / 1.3 %), bare and known questions unchanged; chat eval through the runtime |
@@ -46,7 +47,7 @@
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |
 | [features/partitions.md](features/partitions.md) | Partition files (chunk-verified segments, Merkle root) and GGUF split/join |
 | [features/router.md](features/router.md) | Partition router: word-pair sketches, topic fallback, read order by probability / cost |
-| [features/mcp-server.md](features/mcp-server.md) | `nxdb mcp`: read-only MCP tools for agents (store search, partition verify, guards, bounds) |
+| [features/mcp-server.md](features/mcp-server.md) | `nxdb mcp`: MCP tools for agents: read-only store search, partition verify, guards, bounds; embodied body tools (atlas, tasks, code; writes only with `--allow-write`, NXDB-58.4) |
 | [features/wear-budget.md](features/wear-budget.md) | Per-drive daily write-wear budget and the bounded write probe (`nxdb wear`, `probe-write`) |
 | [features/partition-cache.md](features/partition-cache.md) | Shared partition cache for concurrent agents (`--cache-mb`, `nxdb store concurrency`) |
 | [features/composer.md](features/composer.md) | Focal context composer: route, rank, compress, budget, provenance (`nxdb compose`) |
@@ -71,7 +72,7 @@
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |
-| [commands/body-vs-embodb.md](commands/body-vs-embodb.md) | `scripts/bench/body_vs_embodb`: NXDB body vs nexus-embodb on the same embodied workloads (NXDB-58.0..58.3) |
+| [commands/body-vs-embodb.md](commands/body-vs-embodb.md) | `scripts/bench/body_vs_embodb`: NXDB body vs nexus-embodb on the same embodied workloads (NXDB-58.0..58.4) |
 | [commands/prepare-dbpedia.md](commands/prepare-dbpedia.md) | Builds the router benchmark store and queries from DBpedia |
 | [commands/concurrency-grid.md](commands/concurrency-grid.md) | Runs the NXDB-18 cache benchmark grid (`scripts/bench/concurrency_grid.sh`) |
 | [commands/guard-eval-scripts.md](commands/guard-eval-scripts.md) | NXDB-9c guard-model evaluation scripts (`scripts/guards/`: prepare sets, score, tokenizer parity) |

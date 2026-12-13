@@ -2,6 +2,26 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.4: body tools in `nxdb mcp`)
+
+### Added
+- `nxdb::mcp_body` (`crates/nxdb/src/mcp_body.rs`, EMB-4 / 4b carried into NXDB): the 18 MCP tools of
+  nexus-embodb's server for the atlas, ledger and code graph (`atlas_plan / affordances / stats / observe / record /
+  label`, `task_next / status / add / start / finish`, `code_outline / find / read / callers / refs / replace /
+  undo`) with embodb's names, descriptions, input schemas and answer shapes, on the NXDB body and code graph.
+- `nxdb mcp --body BODY-DIR --code-root DIR [--code-index FILE] [--allow-write]`; `Server::with_body`.
+- `tests/mcp_body.rs`: embodb's 3 MCP tests mirrored (deny by default, agent flow, stdio CLI) + code edits need the
+  body / a writer holds the lock; unit tests for the error allow-list and the tool list.
+- Bench workload I in `scripts/bench/body_vs_embodb` (`--mcp ROUNDS`, `--mcp-only`): the same calls to both
+  servers; same answers, NXDB 2.0-14.9x faster per tool at the median, start 8.8 vs 174 ms. Results in
+  [research/nxdb58-mcp-body.md](research/nxdb58-mcp-body.md).
+
+### Changed
+- The MCP argument check also handles nested objects with properties, arrays (`items`, `maxItems`) and the fixed
+  `pattern`s the schemas use (32 / 64 hex, app names); an unknown pattern refuses the value.
+- `nxdb mcp` store tools are unchanged and stay read-only; the server is read-only unless `--allow-write` is given,
+  and then only the body tools write.
+
 ## 2026-12-13 (NXDB-58.3: code graph on the body)
 
 ### Added

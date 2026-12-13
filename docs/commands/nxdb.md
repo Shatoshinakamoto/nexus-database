@@ -239,7 +239,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `db show <db-dir>` | folder | path | required | | Read-only: a generation's members (`name, kind, path, router_root, files, bytes`) and roots |
 | | `--generation N` | int | current | | Which generation |
 | | `--files` | switch | off | | Also print every member's file list (`file_list`) |
-| `mcp` | | | | | MCP server over stdio for agents, read-only tools only ([feature](../features/mcp-server.md)); runs until stdin closes |
+| `mcp` | | | | | MCP server over stdio for agents ([feature](../features/mcp-server.md)): read-only store tools, plus the embodied body tools when `--body` / `--code-root` are given (write tools only with `--allow-write`); runs until stdin closes |
 | | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
 | | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
 | | `--trust HEX` | string, repeatable | none | 64 lowercase hex | Public key trusted for `signature_file` checks |
@@ -248,14 +248,19 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--sketch-ram-mb N` | int | 1024 | 0..1,048,576 | Sketch RAM cap per store, as for `store query` |
 | | `--sliced MODE` | word | auto | auto, one-shot, off, ram, disk | Sliced sketch use per store, as for `store query`; `nxdb_store_list` reports it as `sliced_sketch` |
 | | `--cache-mb N` | int | 0 (off) | 0..1,048,576 | Shared partition cache per store for the whole session (NXDB-18): repeated `nxdb_store_query` calls reuse verified, parsed partitions. RAM use is up to N MiB per `--store` |
+| | `--body BODY-DIR` | path | none | a body folder (`body init`) | NXDB-58.4: adds the atlas and task tools (embodb names); read-only and reopened on change unless `--allow-write` |
+| | `--code-root DIR` | path | none | a directory | NXDB-58.4: adds the code tools; the root is indexed at start |
+| | `--code-index FILE` | path | memory | a regular file, not a link; needs `--code-root` | Keeps the code index on disk (as `code --index`) |
+| | `--allow-write` | switch | off | | **Write tools**: `atlas_observe/record/label`, `task_add/start/finish`, and with `--body` + `--code-root` `code_replace/undo` (they overwrite source files under the root; every edit journaled, undoable). Holds the body's writer lock until exit. Leave off for agents that only need to read |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
 root alone does not prove who made a partition: use `sign` and `verify --sig` with keys you trust (no `--sig` means
 no origin check). The key folder holds a private key: keep it on your own machine, never in a shared folder or git. `gguf import` of a large model writes a
 second copy of it: check free space first (`nxdb detect`). No write subcommand overwrites an existing file. No flag disables a guard check; the locked `child-safety` guard cannot be removed by any input. `mcp` exposes only what its flags name: every
-tool is read-only, file names are confined to `--partitions` (symlinks that lead out are refused), and refusals are
-logged to stderr as JSON lines without arguments. Do not point `--partitions` at a folder holding keys or secrets. `probe-write` writes
+store tool is read-only, file names are confined to `--partitions` (symlinks that lead out are refused), body write
+tools exist only with `--allow-write` (code edits confined to `--code-root` and journaled in `--body`), and refusals
+are logged to stderr as JSON lines without arguments. Do not point `--partitions` at a folder holding keys or secrets. `probe-write` writes
 up to 65 MiB to the drive (wear) and refuses any existing path, so it can never overwrite or follow a symlink; run
 it only on drives you mean to measure. `--wear-ledger` without `--enforce-wear` only warns; background writers
 (caches, later rows) always enforce. `--cache-mb` uses up to that much RAM per store (per `--store` for `mcp`); the
@@ -336,6 +341,8 @@ nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --cach
 nxdb store concurrency ~/stores/dbpedia ~/rb-data/s200/queries-topical-eval.jsonl --threads 4 --per-thread 30 --read-topics
 nxdb store concurrency ~/stores/dbpedia ~/rb-data/s200/queries-topical-eval.jsonl --threads 4 --per-thread 30 --read-topics --cache-mb 1024
 nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --cache-mb 512
+# embodied body tools for a coding agent (NXDB-58.4): plan, tasks, symbol edits journaled in the body
+nxdb mcp --body ~/agent-body --code-root ~/proj --code-index ~/proj-code.nxdbp --allow-write
 # sliced sketch (NXDB-5c): build once, check parity, then lookups keep the sketch path even with no sketch RAM
 nxdb store slice ~/stores/dbpedia
 nxdb store slice-check ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl
