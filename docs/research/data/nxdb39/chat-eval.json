@@ -1,0 +1,228 @@
+{
+ "format": "nxdb-research-data-v1",
+ "row": "NXDB-39",
+ "what": "Qwen2.5-Coder-1.5B Q4_K_M answering 100 four-option fact questions through nexus-runtime /v1/chat/completions: no context, catdb context (nexus_catdb, k 4 / 4,000 chars) and NXDB context (nexus_nxdb, budget 1,024 tokens)",
+ "eval3": {
+  "note": "final binaries (compose sentence search + fit_to_gate fix), runtime NEXUS_MATVEC_POOL=rayon; seconds are indicative only: the box also ran NXDB-58.5/58.10 builds and benches",
+  "model": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+  "items": 100,
+  "budget_tokens": 1024,
+  "max_tokens": 48,
+  "free_form": false,
+  "conditions": {
+   "none": {
+    "right": 52,
+    "n": 100,
+    "pct": 52.0,
+    "ci95": [
+     42.3,
+     61.5
+    ],
+    "answered": 100,
+    "http_errors": 0,
+    "prompt_tokens_mean": 71.6,
+    "seconds_p50": 1.63
+   },
+   "catdb": {
+    "right": 57,
+    "n": 100,
+    "pct": 57.0,
+    "ci95": [
+     47.2,
+     66.3
+    ],
+    "answered": 97,
+    "http_errors": 3,
+    "prompt_tokens_mean": 806.3,
+    "seconds_p50": 25.46
+   },
+   "nxdb": {
+    "right": 94,
+    "n": 100,
+    "pct": 94.0,
+    "ci95": [
+     87.5,
+     97.2
+    ],
+    "answered": 100,
+    "http_errors": 0,
+    "prompt_tokens_mean": 1226.1,
+    "seconds_p50": 36.81,
+    "gold_in_context": 94,
+    "compose_ms_p50": 80.07,
+    "turns_with_passages_left_out": 12
+   }
+  },
+  "pairs": {
+   "nxdb_vs_none": {
+    "only_nxdb": 45,
+    "only_none": 3,
+    "mcnemar_p": 1.312585595769633e-10
+   },
+   "nxdb_vs_catdb": {
+    "only_nxdb": 40,
+    "only_catdb": 3,
+    "mcnemar_p": 3.0213413992896676e-09
+   },
+   "catdb_vs_none": {
+    "only_catdb": 20,
+    "only_none": 15,
+    "mcnemar_p": 0.49955983320251107
+   }
+  }
+ },
+ "run1": {
+  "note": "run 1, before the fit_to_gate fix: 12 NXDB turns refused by the runtime gate (context too long for the model window)",
+  "model": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+  "items": 100,
+  "budget_tokens": 1024,
+  "max_tokens": 48,
+  "free_form": false,
+  "conditions": {
+   "none": {
+    "right": 52,
+    "n": 100,
+    "pct": 52.0,
+    "ci95": [
+     42.3,
+     61.5
+    ],
+    "answered": 100,
+    "http_errors": 0,
+    "prompt_tokens_mean": 71.6,
+    "seconds_p50": 1.34
+   },
+   "catdb": {
+    "right": 57,
+    "n": 100,
+    "pct": 57.0,
+    "ci95": [
+     47.2,
+     66.3
+    ],
+    "answered": 97,
+    "http_errors": 3,
+    "prompt_tokens_mean": 806.3,
+    "seconds_p50": 20.28
+   },
+   "nxdb": {
+    "right": 82,
+    "n": 100,
+    "pct": 82.0,
+    "ci95": [
+     73.3,
+     88.3
+    ],
+    "answered": 88,
+    "http_errors": 12,
+    "prompt_tokens_mean": 1137.9,
+    "seconds_p50": 30.52,
+    "gold_in_context": 83,
+    "compose_ms_p50": 76.55
+   }
+  },
+  "pairs": {
+   "nxdb_vs_none": {
+    "only_nxdb": 38,
+    "only_none": 8,
+    "mcnemar_p": 9.24769992138863e-06
+   },
+   "nxdb_vs_catdb": {
+    "only_nxdb": 32,
+    "only_catdb": 7,
+    "mcnemar_p": 7.025478407740593e-05
+   },
+   "catdb_vs_none": {
+    "only_catdb": 20,
+    "only_none": 15,
+    "mcnemar_p": 0.49955983320251107
+   }
+  }
+ },
+ "free_form": {
+  "note": "free-form check, 20 items, answer judged by the gold name in the reply",
+  "model": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+  "items": 20,
+  "budget_tokens": 1024,
+  "max_tokens": 96,
+  "free_form": true,
+  "conditions": {
+   "none": {
+    "right": 4,
+    "n": 20,
+    "pct": 20.0,
+    "ci95": [
+     8.1,
+     41.6
+    ],
+    "answered": 20,
+    "http_errors": 0,
+    "prompt_tokens_mean": 36.3,
+    "seconds_p50": 8.45
+   },
+   "catdb": {
+    "right": 6,
+    "n": 20,
+    "pct": 30.0,
+    "ci95": [
+     14.5,
+     51.9
+    ],
+    "answered": 19,
+    "http_errors": 1,
+    "prompt_tokens_mean": 691.9,
+    "seconds_p50": 21.7
+   },
+   "nxdb": {
+    "right": 8,
+    "n": 20,
+    "pct": 40.0,
+    "ci95": [
+     21.9,
+     61.3
+    ],
+    "answered": 20,
+    "http_errors": 0,
+    "prompt_tokens_mean": 1568.3,
+    "seconds_p50": 57.74,
+    "gold_in_context": 19,
+    "compose_ms_p50": 18.6,
+    "turns_with_passages_left_out": 2
+   }
+  },
+  "pairs": {
+   "nxdb_vs_none": {
+    "only_nxdb": 5,
+    "only_none": 1,
+    "mcnemar_p": 0.21875
+   },
+   "nxdb_vs_catdb": {
+    "only_nxdb": 2,
+    "only_catdb": 0,
+    "mcnemar_p": 0.5
+   },
+   "catdb_vs_none": {
+    "only_catdb": 3,
+    "only_none": 1,
+    "mcnemar_p": 0.625
+   }
+  }
+ },
+ "eval3_vs_run1_nxdb": {
+  "right_now_wrong_before": 12,
+  "wrong_now_right_before": 0
+ },
+ "eval3_nxdb_misses": {
+  "total": 6,
+  "gold_in_context": 4,
+  "gold_not_in_context": 2
+ },
+ "eval3_catdb_refused_by_runtime": {
+  "turns": 3,
+  "reason": "runtime content screen (child-safety prompt rule) flagged the catdb context; build predates the 2026-12-13 switchable broad screen"
+ },
+ "eval2": {
+  "status": "invalid",
+  "reason": "runtime spin worker pool collapsed while cargo builds shared the CPU; run crawled and was stopped with partial output; replaced by eval3 with NEXUS_MATVEC_POOL=rayon"
+ }
+}

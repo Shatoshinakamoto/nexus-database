@@ -89,8 +89,31 @@ first and the topics fill the rest of the budget with their own `--partitions` r
 
 ## Chat eval (the model answering through the runtime)
 
-The 100-question run and the free-form check are running on the final binaries; their results are added with
-the evidence commit.
+Qwen2.5-Coder-1.5B (Q4_K_M) answers the 100 fact-eval items (four lettered options) through the runtime's
+`/v1/chat/completions` three ways: no context, catdb context (`nexus_catdb`, k 4, 4,000 characters) and NXDB context
+(`nexus_nxdb`, budget 1,024 tokens). Numbers: [chat-eval.json](data/nxdb39/chat-eval.json).
+
+| Run | none | catdb | NXDB |
+|---|---|---|---|
+| **Final binaries** (eval3) | 52 (42.3-61.5) | 57 (47.2-66.3) | **94 (87.5-97.2)** |
+| Run 1, before the `fit_to_gate` fix | 52 | 57 | 82 |
+| Free-form answers, 20 items | 4 | 6 | 8 |
+
+Right answers of 100, Wilson 95 % interval in brackets.
+
+* **NXDB against catdb:** 40 items right only with NXDB, 3 only with catdb (exact McNemar p = 3e-9). Against no
+  context: 45 against 3. catdb against no context is not significant (20 against 15, p = 0.50).
+* **Run 1 to eval3:** the 12 NXDB turns that run 1 lost were refused by the runtime's gate (the context did not fit
+  the model window). With `fit_to_gate` they are answered and all 12 are right; no item went from right to wrong.
+* **The 6 NXDB misses:** in 4 the asked-about page was in the context and the model still chose another option; in 2
+  the page was not in the context (94 of 100 turns had it).
+* **catdb's 3 unanswered turns:** the runtime's content screen refused the catdb context (child-safety prompt rule);
+  the runtime build predates the switchable broad screen (2026-12-13). NXDB's contexts were not refused.
+* **Cost:** NXDB prompts are longer (1,226 tokens mean against 806 for catdb and 72 for none), and compose took
+  80 ms p50 per turn. The seconds per turn (NXDB 36.8, catdb 25.5, none 1.6 p50) are indicative only: the machine was
+  also building and benchmarking NXDB-58 rows during the run.
+* **Run 2 is invalid:** the runtime's spin worker pool collapsed while cargo builds shared the CPU and the run crawled;
+  eval3 used `NEXUS_MATVEC_POOL=rayon`. Reported to the runtime owners.
 
 ## Limits
 

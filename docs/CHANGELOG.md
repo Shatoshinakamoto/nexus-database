@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-39: chat eval results)
+
+### Added
+- Chat eval through nexus-runtime on the final binaries ([research](research/nxdb39-chat-hook.md#chat-eval-the-model-answering-through-the-runtime),
+  [data](research/data/nxdb39/chat-eval.json)): Qwen2.5-Coder-1.5B answers 94 of 100 fact questions right with NXDB
+  context, against 57 with catdb context and 52 with none (run 1, before the `fit_to_gate` fix: 82). Run 2 marked
+  invalid (runtime spin pool collapsed under shared CPU).
+- Plan: NXDB-39 row and the capability tables carry the new numbers.
+
 ## 2026-12-13 (NXDB-58.10: competence ledger on the body)
 
 ### Added
