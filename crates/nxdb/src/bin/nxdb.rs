@@ -34,8 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    catalog, compose, decision, escalate, explain, feasibility, gguf, guards, mcp, placement, router, safeguards, sign,
-    sliced, storage, store, wear, write_probe,
+    catalog, compose, decision, escalate, explain, feasibility, gguf, guards, mcp, model, placement, router,
+    safeguards, sign, sliced, storage, store, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -60,6 +60,11 @@ const USAGE: &str = "usage:
   nxdb gguf info <model.gguf> [--tensors]
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
+  nxdb model import <model.gguf> <new-model-dir> [--wear-ledger FILE]
+  nxdb model export <model-dir> <new.gguf> [--wear-ledger FILE]
+  nxdb model verify <model-dir>
+  nxdb model show <model-dir> [--tensors] [--metadata]
+  nxdb model row <model-dir> <table> <row> [<row> ...] (at most 1024 rows)
   nxdb decide-eval <decide-output.jsonl>
   nxdb compose <store-dir> <question | - (stdin, at most 64 KiB)> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
@@ -359,6 +364,16 @@ fn edits_files_len(d: &Path) -> u64 {
 
 /// Bytes in the regular files of a store folder (the folder and its `parts/` sub-folder; symlinks not followed).
 fn store_bytes(dir: &Path) -> u64 {
+    folder_bytes(dir, "parts")
+}
+
+/// Bytes in the regular files of a model folder (the folder and its `layers/` sub-folder; symlinks not followed).
+fn model_bytes(dir: &Path) -> u64 {
+    folder_bytes(dir, "layers")
+}
+
+/// Bytes in the regular files of `dir` and of its sub-folder `sub` (at most 1,000,000 entries each, CWE-400).
+fn folder_bytes(dir: &Path, sub: &str) -> u64 {
     let sum = |d: &Path| -> u64 {
         std::fs::read_dir(d)
             .map(|rd| {
@@ -371,7 +386,7 @@ fn store_bytes(dir: &Path) -> u64 {
             })
             .unwrap_or(0)
     };
-    sum(dir).saturating_add(sum(&dir.join("parts")))
+    sum(dir).saturating_add(sum(&dir.join(sub)))
 }
 
 /// Parses a comma-separated list of numbers (at most 32).
@@ -981,6 +996,116 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             _ => Err(usage("gguf needs info, import or export")),
         },
+        Some("model") => {
+            // NXDB-60a: native model schema. A GGUF is converted into keyed records (schema, metadata, one partition
+            // per block, per-expert segments, row tables) and rebuilt byte for byte. Paths are operator input; the
+            // GGUF and the model folder are untrusted and checked by the model module (caps, allow-lists, hashes).
+            let d = args
+                .get(2)
+                .map(Path::new)
+                .ok_or_else(|| usage("model needs a subcommand and a path"))?;
+            match args.get(1).map(String::as_str) {
+                Some("import") => {
+                    let dst = args
+                        .get(3)
+                        .map(Path::new)
+                        .ok_or_else(|| usage("model import needs a new folder"))?;
+                    // Planned: the weights plus manifests, chunk hashes and alignment (settled to the real size).
+                    let n = file_len(d);
+                    let charge = wear_begin(args, dst, n.saturating_add(n / 100).saturating_add(16 << 20))?;
+                    let rep = model::import_gguf(d, dst).map_err(rt)?;
+                    wear_end(charge, model_bytes(dst));
+                    print(&rep).map_err(rt)
+                }
+                Some("export") => {
+                    let dst = args
+                        .get(3)
+                        .map(Path::new)
+                        .ok_or_else(|| usage("model export needs a new GGUF path"))?;
+                    let m = model::Model::open(d).map_err(rt)?;
+                    let charge = wear_begin(args, dst, m.schema.source.bytes)?;
+                    let rep = m.export_gguf(dst).map_err(rt)?;
+                    wear_end(charge, file_len(dst));
+                    print(&rep).map_err(rt)
+                }
+                Some("verify") => {
+                    // Rebuilds the source in a hashing sink (writes nothing) and proves it byte-identical.
+                    let m = model::Model::open(d).map_err(rt)?;
+                    print(&m.verify_rebuild().map_err(rt)?).map_err(rt)
+                }
+                Some("show") => {
+                    let m = model::Model::open(d).map_err(rt)?;
+                    let s = &m.schema;
+                    let mut kinds = std::collections::BTreeMap::<&str, (u64, u64)>::new();
+                    let mut types = std::collections::BTreeMap::<u32, (u64, u64)>::new();
+                    for t in &s.tensors {
+                        let k = kinds.entry(t.kind.as_str()).or_default();
+                        k.0 += 1;
+                        k.1 += t.bytes;
+                        let e = types.entry(t.ggml_type).or_default();
+                        e.0 += 1;
+                        e.1 += t.bytes;
+                    }
+                    let mut v = serde_json::json!({
+                        "format": s.format, "family": s.family, "layers": s.layers, "model_root": m.root,
+                        "source": {"format": s.source.format, "version": s.source.version, "bytes": s.source.bytes,
+                            "sha256": s.source.sha256, "alignment": s.source.alignment},
+                        "tensors": s.tensors.len(),
+                        "by_kind": kinds.iter().map(|(k, (n, b))| serde_json::json!({"kind": k, "tensors": n, "bytes": b})).collect::<Vec<_>>(),
+                        "by_ggml_type": types.iter().map(|(t, (n, b))| serde_json::json!({"ggml_type": t, "tensors": n, "bytes": b})).collect::<Vec<_>>(),
+                        "expert_tensors": s.tensors.iter().filter(|t| t.experts.is_some()).count(),
+                        "row_tables": s.tensors.iter().filter(|t| t.kind == "rows")
+                            .map(|t| serde_json::json!({"name": t.name, "rows": t.dims.last(), "row_bytes": t.bytes / t.dims.last().copied().unwrap_or(1).max(1)}))
+                            .collect::<Vec<_>>(),
+                        "metadata_keys": m.metadata.len(),
+                    });
+                    if args.iter().any(|a| a == "--tensors") {
+                        v["tensor_list"] = serde_json::to_value(&s.tensors).map_err(|e| rt(e.to_string()))?;
+                    }
+                    if args.iter().any(|a| a == "--metadata") {
+                        v["metadata"] = serde_json::Value::Array(
+                            m.metadata
+                                .iter()
+                                .map(|kv| serde_json::json!({"key": kv.key, "type": kv.ty, "value": model::display_value(kv)}))
+                                .collect(),
+                        );
+                    }
+                    print(&v).map_err(rt)
+                }
+                Some("row") => {
+                    let table = args.get(3).ok_or_else(|| usage("model row needs a table name"))?;
+                    let rows: Vec<u64> = args[4..]
+                        .iter()
+                        .take_while(|a| !a.starts_with("--"))
+                        .map(|a| a.parse::<u64>().map_err(|_| usage("rows are whole numbers")))
+                        .collect::<Result<_, _>>()?;
+                    if rows.is_empty() || rows.len() > 1024 {
+                        return Err(usage("model row needs 1..=1024 row numbers"));
+                    }
+                    let t0 = std::time::Instant::now();
+                    let m = model::Model::open(d).map_err(rt)?;
+                    let open_ms = t0.elapsed().as_secs_f64() * 1e3;
+                    let t1 = std::time::Instant::now();
+                    let mut tab = m.row_table(table).map_err(rt)?;
+                    let table_open_ms = t1.elapsed().as_secs_f64() * 1e3;
+                    let mut reads = Vec::with_capacity(rows.len());
+                    for r in rows {
+                        let t2 = std::time::Instant::now();
+                        let b = tab.read(r).map_err(rt)?;
+                        let micros = t2.elapsed().as_secs_f64() * 1e6;
+                        // SECURITY: only the row's hash and size are printed, never the weights.
+                        reads.push(serde_json::json!({"row": r, "bytes": b.len(),
+                            "sha256": model::sha256_hex(&b), "micros": micros}));
+                    }
+                    print(
+                        &serde_json::json!({"table": table, "rows": tab.rows, "row_bytes": tab.row_bytes,
+                        "model_open_ms": open_ms, "table_open_ms": table_open_ms, "reads": reads}),
+                    )
+                    .map_err(rt)
+                }
+                _ => Err(usage("model subcommands: import, export, verify, show, row")),
+            }
+        }
         Some("decide-eval") => {
             let p = args.get(1).ok_or_else(|| usage("decide-eval needs a JSONL file"))?;
             let (records, bad_lines) = decision::parse_jsonl(&read_json_file(p).map_err(rt)?);

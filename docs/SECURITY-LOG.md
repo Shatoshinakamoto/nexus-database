@@ -1,5 +1,29 @@
 # Security log
 
+## 2026-12-13 — Native model schema: GGUF converted into verified records (NXDB-60a)
+- **Type:** hardening (new parser of untrusted files and new file format, fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-73, CWE-129, CWE-190, CWE-345, CWE-400, CWE-532,
+  CWE-681, CWE-682, CWE-787
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/model.rs`, `nxdb model` in `crates/nxdb/src/bin/nxdb.rs`;
+  `crates/nxdb/src/partition.rs` (`read_range`, `copy_segment` find segments by index instead of cloning them)
+- **What changed:** GGUF headers are parsed by a bounded reader (header 512 MiB, strings 16 MiB, arrays 16 Mi items,
+  depth 2, 1 Mi keys, 65,535 tensors, 4 dims, 2^48 elements, 100,000 layers, 4,096 experts) with checked arithmetic;
+  unknown element types are refused; every tensor must be aligned, inside the data area, in order and without overlap.
+  Tensor names are allow-listed and partition paths come from a fixed pattern. Model folders are read through
+  chunk-verified partitions and a strict schema check; export publishes no-clobber only when the rebuilt SHA-256
+  equals the source's; row reads are range-checked and require evenly split row tables; reports print hashes, never
+  weights.
+- **Why it is secure now:** hostile files cannot drive unbounded allocation, out-of-file reads or path escapes
+  (CWE-400, CWE-787, CWE-22); changed records are detected before use and never exported (NIST SI-7); metadata
+  values keep their exact bits (CWE-681).
+- **Accepted risk:** converting does not change a licence (never publish non-redistributable weights); a folder
+  proves it rebuilds the source it names, not where that source came from (sign it when origin matters).
+- **Verification:** `cargo test --release -p nxdb`: 153 unit + 3 process tests pass (3 model tests: byte-identical
+  round trip with experts, padding and a row table; a changed byte stops export and verify; hostile inputs); clippy
+  `-D warnings` clean; real 1.1 GB GGUF converted and rebuilt with the exact SHA-256; 1,000 keyed rows equal the
+  GGUF's bytes; 300 store contexts identical before and after the reader change.
+
 ## 2026-12-13 — Database catalog: integrity over a database's split files (NXDB-59)
 - **Type:** hardening (new integrity control and new file format, fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-59, CWE-345, CWE-367, CWE-400, CWE-459, CWE-667

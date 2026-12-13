@@ -537,12 +537,24 @@ impl PartitionReader {
         self.manifest.segments.iter().find(|s| s.name == name)
     }
 
+    /// Index of segment `name` in the manifest.
+    fn segment_index(&self, name: &str) -> Result<usize> {
+        self.manifest
+            .segments
+            .iter()
+            .position(|s| s.name == name)
+            .ok_or_else(|| invalid("no such segment"))
+    }
+
     /// Reads `len` bytes at `offset` inside segment `name`, verifying every chunk the range touches.
     /// SECURITY: `len` is capped by the caller's `max_len` so a hostile request cannot allocate without bound.
     pub fn read_range(&mut self, name: &str, offset: u64, len: u64, max_len: u64) -> Result<Vec<u8>> {
-        let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?.clone();
+        // NXDB-60a: the segment is found by index, not cloned: a clone copied every chunk hash of the segment on
+        // each read (2,003 strings for a 131 MB row table), which cost more than the read itself.
+        let si = self.segment_index(name)?;
+        let (seg_offset, seg_length) = (self.manifest.segments[si].offset, self.manifest.segments[si].length);
         let end = offset.checked_add(len).ok_or_else(|| invalid("range overflow"))?;
-        if end > seg.length {
+        if end > seg_length {
             return Err(invalid("range past the end of the segment"));
         }
         if len > max_len {
@@ -558,15 +570,15 @@ impl PartitionReader {
         // NXDB-36: a long range is read in one call and its chunks are checked on several threads (same checks,
         // same result; opening a store reads ~10-20 MiB router / sketch segments this way).
         if last - first + 1 >= PAR_MIN_CHUNKS {
-            return self.read_range_par(&seg, offset, end, first, last);
+            return self.read_range_par(si, offset, end, first, last);
         }
         let mut buf = vec![0u8; cb as usize];
         for ci in first..=last {
             let c_start = ci * cb;
-            let c_len = cb.min(seg.length - c_start);
-            self.file.seek(SeekFrom::Start(seg.offset + c_start))?;
+            let c_len = cb.min(seg_length - c_start);
+            self.file.seek(SeekFrom::Start(seg_offset + c_start))?;
             self.file.read_exact(&mut buf[..c_len as usize])?;
-            if hex(&leaf_hash(&buf[..c_len as usize])) != seg.chunks[ci as usize] {
+            if hex(&leaf_hash(&buf[..c_len as usize])) != self.manifest.segments[si].chunks[ci as usize] {
                 return Err(PartitionError::Integrity(format!(
                     "segment chunk {ci} does not match its hash"
                 )));
@@ -584,8 +596,10 @@ impl PartitionReader {
     /// Security: identical guarantees to the sequential path: every returned byte belongs to a chunk whose SHA-256
     /// matched the manifest; the first mismatching chunk is named (NIST SI-7, CWE-345). The buffer is at most the
     /// requested length plus two chunks (the caller's `max_len` was already checked; CWE-400).
-    fn read_range_par(&mut self, seg: &SegmentEntry, offset: u64, end: u64, first: u64, last: u64) -> Result<Vec<u8>> {
+    fn read_range_par(&mut self, si: usize, offset: u64, end: u64, first: u64, last: u64) -> Result<Vec<u8>> {
         let cb = self.manifest.chunk_bytes;
+        // Field borrows: the manifest is read while the file handle is used (disjoint fields, no clone).
+        let seg = &self.manifest.segments[si];
         let span_start = first * cb;
         let span_end = ((last + 1) * cb).min(seg.length);
         let mut buf = vec![0u8; (span_end - span_start) as usize];
@@ -628,7 +642,8 @@ impl PartitionReader {
 
     /// Streams a whole segment to `out`, verifying every chunk. Returns the bytes written.
     pub fn copy_segment(&mut self, name: &str, out: &mut dyn Write) -> Result<u64> {
-        let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?.clone();
+        let si = self.segment_index(name)?;
+        let seg = &self.manifest.segments[si];
         let cb = self.manifest.chunk_bytes;
         let mut buf = vec![0u8; cb as usize];
         self.file.seek(SeekFrom::Start(seg.offset))?;

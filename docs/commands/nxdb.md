@@ -2,8 +2,8 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
-(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path, except the store editors (`store teach`, `forget`, `compact`, `index-ids`, `edit-bench`, NXDB-35; `research-remember`, a counted `research-lookup` and `import`, NXDB-38), which replace store files copy-on-write under an edit lock; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
+`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|model|db|explain|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
+(O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `model import/export`, `db init/commit`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path, except the store editors (`store teach`, `forget`, `compact`, `index-ids`, `edit-bench`, NXDB-35; `research-remember`, a counted `research-lookup` and `import`, NXDB-38), which replace store files copy-on-write under an edit lock; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
 
@@ -23,7 +23,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--endurance-tb N` | float | none | 0.001..1,000,000; needs `--over-years` | Rated endurance from the datasheet (TBW, or HDD workload TB/year x years) |
 | | `--over-years Y` | float | none | 0.1..50; needs `--endurance-tb` | Years the endurance covers (usually the warranty) |
 | | `--share-pct P` | float | 10 | 0.1..100 | NXDB's share of the rated daily endurance |
-| `pack`, `gguf import`, `gguf export`, `store build`, `store slice`, `probe-write` | `--wear-ledger FILE` | path | none | ledger file | Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging |
+| `pack`, `gguf import`, `gguf export`, `model import`, `model export`, `store build`, `store slice`, `probe-write` | `--wear-ledger FILE` | path | none | ledger file | Before writing, charge the planned bytes to the drive that holds the output; after, settle to the bytes really written; an existing output is refused before charging |
 | | `--enforce-wear` | switch | off | with `--wear-ledger` | Refuse the job (nothing written, nothing charged) when it would pass the day's budget; without it the job runs and warns |
 | `plan <input.json>` | file | path | required | <= 64 MiB, see files/placement-input.md | Prints the PlacementPlan |
 | `bound` | `--model X` | preset or JSON file | required | `deepseek-v3`, `twil-8b`, or a ModelShape file | Model shape |
@@ -65,6 +65,13 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `gguf import <model.gguf> <new.nxdbp>` | files | paths | required | output must not exist | Splits the GGUF into a partition (header + one segment per tensor); prints source SHA-256 and partition root |
 | | `--chunk-kb N` | int | automatic (1 MiB, larger for files over ~200 GB) | power of two, 64..65,536 | Chunk size in KiB |
 | `gguf export <part> <new.gguf>` | files | paths | required | output must not exist | Joins a GGUF split back; keeps the file only if its SHA-256 equals the source's |
+| `model import <model.gguf> <new-model-dir>` | files | paths | required | GGUF v2/v3; folder must not exist | NXDB-60a: converts the GGUF into a model folder of keyed records (`nxdb-model-v1`: schema, metadata, one partition per block, one segment per MoE expert, row tables); prints `{family, layers, tensors, layer_tensors, global_tensors, row_tables, expert_tensors, expert_segments, metadata_keys, source_bytes, source_sha256, partitions, model_root, seconds}` ([feature](../features/model-schema.md), [format](../files/nxdb-model.md)) |
+| `model export <model-dir> <new.gguf>` | folder, file | paths | required | output must not exist | Rebuilds the source GGUF from the records; publishes it only if size and SHA-256 equal the source's; prints `{bytes, sha256, matches_source, seconds}` |
+| `model verify <model-dir>` | folder | path | required | | Read-only: the same rebuild into a hashing sink (writes nothing); exit 1 when any record or the rebuilt hash differs |
+| `model show <model-dir>` | folder | path | required | | Read-only: format, family, layers, model root, source, tensors by kind and by element type, expert tensors, row tables (rows, bytes per row), metadata key count |
+| | `--tensors` | switch | off | | Also every tensor record (`tensor_list`) |
+| | `--metadata` | switch | off | | Also every metadata key with its type and a readable value (floats decoded from their bits, arrays as element type + length, strings over 200 characters cut and marked) |
+| `model row <model-dir> <table> <row> [<row> ...]` | folder, name, numbers | path, string, u64 | required | 1..1,024 rows, each below the table's row count | Read-only: opens the row table once and reads each row by id, verified; prints `{table, rows, row_bytes, model_open_ms, table_open_ms, reads[{row, bytes, sha256, micros}]}` (hashes only, never weights) |
 | `decide-eval <out.jsonl>` | file | path | required | <= 64 MiB of `nexus-runtime decide` output | Prints accuracy, ECE (10 bins), Brier, NLL, mean label mass, decision and generation timings, agreement, and a temperature fitted on the first half with the second half before/after ([research page](../research/nxdb27-decision-primitives.md)) |
 | `compose <store-dir> <question>` | folder, text | path, string | required | store from `store build`; question <= 64 KiB, no NUL; `-` reads the question from stdin (NXDB-39: UTF-8, at most 64 KiB, else usage error exit 2, so a prompt never shows in the process list, CWE-214) | NXDB-6, read-only: routes, reads a few partitions, ranks, compresses and fits a context into a token budget; prints `{path, span_words?, chunks[{source, shard, doc, partition_root, score, exact, tokens, compressed, text, cite?}], tokens, partitions_read, bytes_read, docs_scored, dropped_duplicates, dropped_budget, route_ms, compose_ms}`; `path` is `sketch`, `sketch+topics`, `span` (NXDB-38c: a document holds the question's rarest run of words, `span_words` long), `span+topics` (NXDB-39: a run found in one asking sentence of a chat message; its documents first, topics fill the rest) or `topics` ([feature](../features/composer.md)) |
 | | `--budget N` | int | 1024 | 64..32768 | Token budget (estimate: characters / 4) |
@@ -279,6 +286,10 @@ nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sket
 # NXDB-59: a database of several stores under one catalog, then check it
 nxdb db init ~/dbs/main --name main && mkdir -p ~/dbs/main/stores && nxdb store build corpus.jsonl ~/dbs/main/stores/wiki
 nxdb db commit ~/dbs/main --add wiki=stores/wiki && nxdb db verify ~/dbs/main --full && nxdb db log ~/dbs/main
+# NXDB-60a: convert a GGUF into keyed records, prove it rebuilds byte for byte, read embedding rows by key
+nxdb model import qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ~/models/coder-nxdb
+nxdb model verify ~/models/coder-nxdb && nxdb model show ~/models/coder-nxdb --metadata
+nxdb model row ~/models/coder-nxdb token_embd.weight 0 151643 151645
 # NXDB-40: why a question got its context; what the store had learned at a moment
 nxdb explain ~/stores/dbpedia "Who is Edwin Towler?"
 nxdb store history ~/stores/dbpedia --at 2026-12-12T12:00:00Z

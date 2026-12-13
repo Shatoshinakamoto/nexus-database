@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-60a: native model schema, GGUF converted into keyed records)
+
+### Added
+- `nxdb model import / export / verify / show / row` (`crates/nxdb/src/model.rs`): a GGUF becomes a model folder
+  (`nxdb-model-v1`) of records NXDB understands: the schema (family, layers, every tensor's kind, block, role, type,
+  shape, size, partition), exact metadata (floats as bits), one partition per block, one segment per MoE expert, row
+  tables for token and per-layer embeddings, and the source's padding. Export and verify rebuild the source and prove
+  it byte-identical by SHA-256; `RowTable` reads embedding rows by id, verified.
+- Format page [files/nxdb-model.md](files/nxdb-model.md), feature page
+  [features/model-schema.md](features/model-schema.md), results
+  [research/nxdb60-model-schema.md](research/nxdb60-model-schema.md).
+
+### Changed
+- `PartitionReader::read_range` and `copy_segment` no longer clone the segment's manifest entry (its whole chunk-hash
+  list) on every call: keyed row reads 120 -> 56 us p50 on a 131 MB table; 300 store contexts identical.
+- Plan: row NXDB-60 first step (GGUF) built; section 2.12 records the measured cost of a verified row read.
+
 ## 2026-12-13 (NXDB-59: database catalog over split files)
 
 ### Added

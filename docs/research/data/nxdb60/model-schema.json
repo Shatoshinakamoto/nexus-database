@@ -1,0 +1,176 @@
+{
+ "row": "NXDB-60a",
+ "date": "2026-12-13",
+ "machine": "cloud, 4 cores (sha_ni, avx2), ext4; a 1.5B model evaluation used about 3.4 cores during every run",
+ "model": {
+  "name": "Qwen2.5-Coder-1.5B-Instruct Q4_K_M GGUF",
+  "bytes": 1117320768,
+  "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046"
+ },
+ "import": {
+  "family": "qwen2",
+  "layers": 28,
+  "tensors": 339,
+  "layer_tensors": 336,
+  "global_tensors": 2,
+  "row_tables": 1,
+  "expert_tensors": 0,
+  "metadata_keys": 26,
+  "partitions": 31,
+  "model_root": "a854dc646bae029c2f4e51c1fb17e80adac9c047720bfd8987021a3a4cf13de1",
+  "seconds": 4.09,
+  "peak_rss_mib": 42.7
+ },
+ "folder_bytes": {
+  "model.nxdbp": 4255766,
+  "globals.nxdbp": 191531008,
+  "rows.nxdbp": 131485696,
+  "layers/": 791218176,
+  "total": 1118490646
+ },
+ "verify_rebuild": {
+  "seconds": 2.0,
+  "peak_rss_mib": 36.2,
+  "sha256_matches_source": true
+ },
+ "show": {
+  "seconds": 0.05,
+  "peak_rss_mib": 32.3
+ },
+ "row_table": {
+  "name": "token_embd.weight",
+  "rows": 151936,
+  "row_bytes": 864,
+  "chunk_bytes": 65536
+ },
+ "row_reads_one_off_per_read_open": {
+  "reads": 200,
+  "p50_us": 1185.0,
+  "p90_us": 1210.7,
+  "note": "each read opened the table (manifest parse) again"
+ },
+ "row_reads_ab_partition_reader": {
+  "reads_per_run": 1000,
+  "seed": 61,
+  "old_clone_per_read": [
+   {
+    "p50_us": 232.3,
+    "p90_us": 338.2,
+    "p99_us": 3336.7,
+    "table_open_ms": 4.33,
+    "model_open_ms": 41.7
+   },
+   {
+    "p50_us": 115.9,
+    "p90_us": 136.8,
+    "p99_us": 192.8,
+    "table_open_ms": 1.25,
+    "model_open_ms": 35.6
+   },
+   {
+    "p50_us": 118.1,
+    "p90_us": 138.4,
+    "p99_us": 174.9,
+    "table_open_ms": 1.26,
+    "model_open_ms": 35.7
+   },
+   {
+    "p50_us": 120.0,
+    "p90_us": 142.0,
+    "p99_us": 185.2,
+    "table_open_ms": 1.28,
+    "model_open_ms": 40.4
+   },
+   {
+    "p50_us": 121.6,
+    "p90_us": 144.7,
+    "p99_us": 181.6,
+    "table_open_ms": 1.33,
+    "model_open_ms": 37.0
+   },
+   {
+    "p50_us": 113.7,
+    "p90_us": 131.2,
+    "p99_us": 170.7,
+    "table_open_ms": 1.19,
+    "model_open_ms": 35.2
+   }
+  ],
+  "new_index_no_clone": [
+   {
+    "p50_us": 57.8,
+    "p90_us": 71.5,
+    "p99_us": 114.4,
+    "table_open_ms": 1.29,
+    "model_open_ms": 36.3
+   },
+   {
+    "p50_us": 54.8,
+    "p90_us": 63.1,
+    "p99_us": 107.8,
+    "table_open_ms": 1.19,
+    "model_open_ms": 35.9
+   },
+   {
+    "p50_us": 56.1,
+    "p90_us": 68.0,
+    "p99_us": 111.3,
+    "table_open_ms": 1.26,
+    "model_open_ms": 40.2
+   },
+   {
+    "p50_us": 56.5,
+    "p90_us": 69.4,
+    "p99_us": 110.4,
+    "table_open_ms": 1.26,
+    "model_open_ms": 41.0
+   },
+   {
+    "p50_us": 56.4,
+    "p90_us": 70.4,
+    "p99_us": 109.3,
+    "table_open_ms": 1.3,
+    "model_open_ms": 36.4
+   },
+   {
+    "p50_us": 53.9,
+    "p90_us": 60.9,
+    "p99_us": 106.3,
+    "table_open_ms": 1.2,
+    "model_open_ms": 34.8
+   }
+  ],
+  "rows_identical_old_vs_new": true,
+  "rows_equal_gguf_bytes": "1000/1000"
+ },
+ "baseline_gguf_pread_warm_python": {
+  "p50_us": [
+   0.93,
+   0.65,
+   0.5
+  ],
+  "p90_us": [
+   1.34,
+   0.93,
+   0.62
+  ],
+  "note": "os.pread of 864 bytes from the GGUF in the page cache, no checks; Python call overhead included"
+ },
+ "sha256_64kib_python_hashlib_us": 42.2,
+ "compose_batch_identity": {
+  "store": "fresh 241k DBpedia store (NXDB-38i)",
+  "questions": 300,
+  "identical_contexts": 300,
+  "compose_ms_median": {
+   "old": [
+    3.94,
+    3.8
+   ],
+   "new": [
+    3.68,
+    3.75
+   ]
+  },
+  "note": "order new-then-old, warm; an earlier cold first pair (old 6.39, new 3.72) is not counted"
+ }
+}

@@ -19,6 +19,7 @@
 //            - compose:     focal context composer: route, rank, dedupe, compress, provenance, token budget (NXDB-6)
 //            - explain:     why a question got its context: sketch, runs, topics and word pushes (NXDB-40a)
 //            - catalog:     database catalog over split files: genesis, generations, verify, chain log (NXDB-59)
+//            - model:       native model schema: GGUF converted into keyed NXDB records and back, byte-identical (NXDB-60a)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -45,6 +46,8 @@ pub mod feasibility;
 pub mod gguf;
 pub mod guards;
 pub mod mcp;
+/// NXDB-60a: native model schema (model, layer, global and row-table records).
+pub mod model;
 pub mod partition;
 pub mod placement;
 pub mod router;

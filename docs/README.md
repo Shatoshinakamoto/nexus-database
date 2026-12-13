@@ -14,6 +14,7 @@
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
 | [research/nxdb9c-guard-model.md](research/nxdb9c-guard-model.md) | NXDB-9c: native Qwen3Guard-Gen-0.6B on 4,158 public guard prompts, F1 within 1 point of its report, 1.7 s per prompt on CPU, why it does not feed the built-in guards |
 | [research/nxdb38i-lazy-router.md](research/nxdb38i-lazy-router.md) | NXDB-38i: router word totals stored, word table read and checked per block when a query needs it: one-shot compose fresh 34.1 -> 18.1 ms p50 (catdb 42.1), after 2,000 learned pages 45.6 -> 29.1 (catdb 41.1), peak RAM 17.4 -> 9.1 MiB (catdb 9.0); same answers |
+| [research/nxdb60-model-schema.md](research/nxdb60-model-schema.md) | NXDB-60a: Qwen2.5-Coder-1.5B GGUF converted into keyed records in 4.1 s and rebuilt with the exact SHA-256; verified row read 120 -> 56 us p50 after a partition-reader fix (memory map: under 1 us, unchecked) |
 | [research/nxdb39-chat-hook.md](research/nxdb39-chat-hook.md) | NXDB-39: `compose - --chat` for the NEXUS runtime's `nexus_nxdb` chat hook; chat messages (options, small talk) find the asked-about page 5.8 / 4.8 -> 97.2 / 97.1 % (catdb 16.3 / 1.3 %), bare and known questions unchanged; chat eval through the runtime |
 | [research/nxdb38j-lazy-edit-tables.md](research/nxdb38j-lazy-edit-tables.md) | NXDB-38j: edit word tables store their totals and are read per block; edited partitions' sketches read where the edit wrote them: compose after 2,000 learned pages 29.0 -> 25.8 ms p50 (catdb 38.3, fresh 18.2), remember unchanged; same answers; what is left = NXDB-38k |
 | [research/nxdb38h-lazy-edit-words.md](research/nxdb38h-lazy-edit-words.md) | NXDB-38h: word-major edit word tables looked up per query word + fixed vocabulary between compactions: one-shot compose after 2,000 learned pages 123 -> 45.5 ms p50 (catdb 42.9, mean 55.5 vs 62.5); same known and plain answers, topical 87.9 -> 88.65 % |
@@ -52,6 +53,7 @@
 | [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
 | [features/store-edits.md](features/store-edits.md) | Teach and forget one document in a store; append-only commit journal (NXDB-38e); compaction; crash recovery (`nxdb store teach / forget / compact`) |
 | [features/explain-and-history.md](features/explain-and-history.md) | Why a question got its context (`nxdb explain`) and what a store had learned at a moment (`nxdb store history --at`) |
+| [features/model-schema.md](features/model-schema.md) | Native model schema: a GGUF converted into keyed records (blocks, experts, row tables) and rebuilt byte for byte; keyed row reads (`nxdb model`) |
 | [features/database-catalog.md](features/database-catalog.md) | Database catalog: one root file over a database's split files, genesis and generations, verify and chain log (`nxdb db`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
@@ -59,6 +61,7 @@
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
 | [files/nxdb-research-cache.md](files/nxdb-research-cache.md) | `research.nxdbp` (v3 checkpoint: binary index + entry lines), `research.journal` and `research-hits.bin`: research cache entries (link, title, topic, document references, times, hits) and the store stamp |
 | [files/nxdb-store-edits.md](files/nxdb-store-edits.md) | Store edit files: `edits.journal` (NXDB-38e), `edits.nxdbp` checkpoint (`nxdb-edits-v2`, v1 read), `ids.nxdbp` (`nxdb-ids-v1`), `edits-log.jsonl`, `edit.lock`, `imports.nxdbp`, `.next` files |
+| [files/nxdb-model.md](files/nxdb-model.md) | Model folder (`nxdb-model-v1`): `model.nxdbp` schema / metadata / padding, `layers/lNNNNN.nxdbp`, `globals.nxdbp`, `rows.nxdbp` |
 | [files/nxdb-catalog.md](files/nxdb-catalog.md) | `catalog.nxdbp`, `catalogs/gNNNNNNNN.nxdbp`, `catalog.lock` (`nxdb-catalog-v1`): members, files, roots, generation chain |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
