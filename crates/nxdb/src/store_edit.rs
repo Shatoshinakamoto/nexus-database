@@ -16,10 +16,12 @@
 //          same bytes and Merkle root (same lines, same sketch, same writer).
 //
 //          Files (store folder):
-//            edits.nxdbp   checkpoint: segment `router/edits` (meta, JSON head, nxdb-edits-v2) + segment
-//                          `router/edit-words` (word count changes, nxdb-words-v1); attrs store_format,
-//                          edits_format, generation, base_router_root. A v1 file (words inside the JSON) is still
-//                          read and is replaced by a v2 checkpoint at the next edit.
+//            edits.nxdbp   checkpoint: segment `router/edits` (meta, JSON head) + the word count changes; attrs
+//                          store_format, edits_format, generation, base_router_root. Written now: nxdb-edits-v4
+//                          (NXDB-38j: segment `router/edit-table`, an `NXDBEWT2` edit word table with stored
+//                          totals, 64 KiB chunks, read per block by a full open; each `parts` entry records its
+//                          sketch's place and SHA-256). v1 (words in the JSON), v2 (`router/edit-words`) and v3
+//                          (`NXDBEWT1` table) are still read and are folded into v4 by the next edit.
 //            edits.journal NXDB-38e: hash-chained records of the edits made after the checkpoint (store_journal.rs)
 //            ids.nxdbp     segment `index/ids` (table): 12-byte records (id u64 LE, partition number u32 LE), sorted,
 //                          unique; attrs store_format, ids_format, router_root, partitions
@@ -86,25 +88,29 @@ pub const EDITS_FILE: &str = "edits.nxdbp";
 pub const IDS_FILE: &str = "ids.nxdbp";
 /// Advisory lock file name.
 pub const LOCK_FILE: &str = "edit.lock";
-/// Edits checkpoint format written now (NXDB-38h: head JSON + word-major edit word table; the journal holds later
-/// edits, also as word-major tables).
-pub const EDITS_FORMAT: &str = "nxdb-edits-v3";
+/// Edits checkpoint format written now (NXDB-38j: head JSON + word-major edit word table `NXDBEWT2`, with its
+/// stored totals, in 64 KiB chunks so an open reads only the blocks its lookups need; the journal holds later
+/// edits, also as `NXDBEWT2` tables).
+pub const EDITS_FORMAT: &str = "nxdb-edits-v4";
+/// NXDB-38h checkpoint format (table `NXDBEWT1`, 1 MiB chunks): still read (decoded whole), replaced by v4 at the
+/// next edit.
+pub const EDITS_FORMAT_V3: &str = "nxdb-edits-v3";
 /// NXDB-38e checkpoint format (topic-major word count segment): still read, replaced by v3 at the next fold.
 pub const EDITS_FORMAT_V2: &str = "nxdb-edits-v2";
 /// Edits file format before NXDB-38e (word counts in the JSON): still read, replaced at the next edit.
 pub const EDITS_FORMAT_V1: &str = "nxdb-edits-v1";
 /// NXDB-38e: v2 checkpoint segment holding the merged word count changes, topic-major (read only).
 const WORDS_SEGMENT: &str = "router/edit-words";
-/// NXDB-38h: v3 checkpoint segment holding the merged word count changes as an edit word table (edit_table.rs).
+/// NXDB-38h: v3 / v4 checkpoint segment holding the merged word count changes as an edit word table (edit_table.rs).
 const TABLE_SEGMENT: &str = "router/edit-table";
-/// NXDB-38h: scheme attribute of the v3 table segment.
-const TABLE_SCHEME: &str = "nxdb-ewt-v1";
+/// Scheme attribute of the table segment written now (NXDB-38j: `NXDBEWT2`; v3 files say `nxdb-ewt-v1`).
+const TABLE_SCHEME: &str = "nxdb-ewt-v2";
 /// NXDB-38e: the journal is folded into a new checkpoint once it holds more bytes than the checkpoint's word
 /// segment and at least this many (small in tests, so folds happen there too).
 #[cfg(not(test))]
 const FOLD_MIN_BYTES: u64 = 256 * 1024;
 #[cfg(test)]
-const FOLD_MIN_BYTES: u64 = 2 * 1024;
+const FOLD_MIN_BYTES: u64 = 4 * 1024;
 /// Id index format label.
 pub const IDS_FORMAT: &str = "nxdb-ids-v1";
 /// Largest document taught at once.
@@ -482,6 +488,22 @@ pub(crate) struct PartEdit {
     pub bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch_bytes: Option<u64>,
+    /// NXDB-38j: where the partition's `router/sketch` bytes (`sketch_bytes` long) are in the file at `root`, and
+    /// their SHA-256, so a full open reads and checks the sketch without parsing the file's manifest (None in edits
+    /// written before 38j).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch: Option<SketchRef>,
+}
+
+/// What writing a partition gives: its root, its sketch, and (NXDB-38j) the sketch's place and hash.
+type Written = (String, router::Bloom, SketchRef);
+
+/// NXDB-38j: a partition sketch's place in its file and the SHA-256 (hex) of its bytes, as the writer recorded them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SketchRef {
+    pub at: u64,
+    pub sha256: String,
 }
 
 /// Net edits since router.nxdbp was written. On disk: the checkpoint `edits.nxdbp` (`nxdb-edits-v2`: this head as
@@ -539,8 +561,10 @@ pub(crate) enum CheckpointWords {
     V1(std::sync::Arc<journal::WordCounts>),
     /// An `nxdb-edits-v2` file: segment `router/edit-words` (topic-major), read when needed (full open, fold).
     V2,
-    /// NXDB-38h: an `nxdb-edits-v3` file: segment `router/edit-table` (word-major), read when needed.
+    /// NXDB-38h: an `nxdb-edits-v3` file: segment `router/edit-table` (`NXDBEWT1`), read whole when needed.
     V3,
+    /// NXDB-38j: an `nxdb-edits-v4` file: segment `router/edit-table` (`NXDBEWT2`), read lazily by a full open.
+    V4,
 }
 
 /// NXDB-38e: where an `Edits` state is stored: the base the journal extends and what this handle read of it.
@@ -560,6 +584,12 @@ pub(crate) struct DiskState {
     /// then publish); a fold runs only after a publish. None (unknown: check every edited partition) for a v1
     /// checkpoint, whose commit point was the checkpoint itself.
     pub unpublished: Option<BTreeSet<String>>,
+    /// NXDB-38j: per journal record read at load, whether its word blob is an edit word table (the heads are
+    /// parsed once, by `load_for`; empty when unknown).
+    pub record_tables: Vec<bool>,
+    /// NXDB-38j: the v3 / v4 checkpoint's table segment, on the handle `load_for` verified (read on demand, so the
+    /// open neither reopens the checkpoint nor reads the table whole).
+    pub checkpoint_table: Option<std::sync::Arc<crate::partition::LazySegment>>,
 }
 
 /// Where edits are stored does not change what they are: two states with the same edits compare equal whatever
@@ -687,7 +717,7 @@ fn checkpoint_info(dir: &Path) -> Result<Option<(CheckpointInfo, PartitionReader
     let m = r.manifest();
     let a = &m.attrs;
     let format = a.get("edits_format").cloned().unwrap_or_default();
-    if ![EDITS_FORMAT, EDITS_FORMAT_V2, EDITS_FORMAT_V1].contains(&format.as_str())
+    if ![EDITS_FORMAT, EDITS_FORMAT_V3, EDITS_FORMAT_V2, EDITS_FORMAT_V1].contains(&format.as_str())
         || a.get("store_format").map(String::as_str) != Some(STORE_FORMAT)
     {
         return Err(format!("{EDITS_FILE} has an unknown format"));
@@ -697,7 +727,7 @@ fn checkpoint_info(dir: &Path) -> Result<Option<(CheckpointInfo, PartitionReader
         .and_then(|g| g.parse::<u64>().ok())
         .ok_or_else(|| format!("{EDITS_FILE} is not valid: generation"))?;
     let words_len = r
-        .segment(if format == EDITS_FORMAT {
+        .segment(if format == EDITS_FORMAT || format == EDITS_FORMAT_V3 {
             TABLE_SEGMENT
         } else {
             WORDS_SEGMENT
@@ -773,7 +803,7 @@ impl Edits {
     /// Schema checks on loaded edits (the file is untrusted input: CWE-20, CWE-22).
     fn validate(&self) -> Result<(), String> {
         let bad = |w: &str| Err(format!("{EDITS_FILE} is not valid: {w}"));
-        if ![EDITS_FORMAT, EDITS_FORMAT_V2, EDITS_FORMAT_V1].contains(&self.format.as_str())
+        if ![EDITS_FORMAT, EDITS_FORMAT_V3, EDITS_FORMAT_V2, EDITS_FORMAT_V1].contains(&self.format.as_str())
             || !is_root(&self.base_router_root)
         {
             return bad("format or router root");
@@ -785,6 +815,11 @@ impl Edits {
                 || check_leaf(&p.leaf).is_err()
                 || !valid_name(&p.shard)
                 || !p.shard.starts_with(&format!("{}/", p.leaf))
+                // NXDB-38j: a sketch place needs the sketch size; the hash is 64 hex characters, the place aligned
+                // as the partition format aligns segments (CWE-20).
+                || p.sketch.as_ref().is_some_and(|r| {
+                    p.sketch_bytes.is_none() || !is_root(&r.sha256) || r.at % crate::partition::ALIGN != 0
+                })
             {
                 return bad("partition entry");
             }
@@ -857,8 +892,16 @@ impl Edits {
                     if !e.words.is_empty() {
                         return Err(format!("{EDITS_FILE} is not valid: word counts outside their segment"));
                     }
-                    if info.format == EDITS_FORMAT {
-                        CheckpointWords::V3
+                    if info.format == EDITS_FORMAT || info.format == EDITS_FORMAT_V3 {
+                        // NXDB-38j: the table is read later, from this verified handle, only by a full open (an
+                        // edit-only open never reads it). No handle (a platform without positional reads): the
+                        // table is read whole when needed, as before.
+                        disk.checkpoint_table = r.lazy_segment(TABLE_SEGMENT).ok().map(std::sync::Arc::new);
+                        if info.format == EDITS_FORMAT {
+                            CheckpointWords::V4
+                        } else {
+                            CheckpointWords::V3
+                        }
                     } else {
                         CheckpointWords::V2
                     }
@@ -884,6 +927,7 @@ impl Edits {
         let v1 = matches!(disk.checkpoint_words, CheckpointWords::V1(_));
         let mut e = cp.unwrap_or_else(|| Edits::new(router_root, base.generation));
         let mut last_parts = BTreeSet::new();
+        let mut record_tables = Vec::with_capacity(j.records.len());
         for i in 0..j.records.len() {
             let h: JournalHead = serde_json::from_slice(j.head_of(i))
                 .map_err(|_| format!("{} is not valid JSON of the expected shape", journal::JOURNAL_FILE))?;
@@ -891,8 +935,10 @@ impl Edits {
                 return Err(format!("{} is not valid: generation", journal::JOURNAL_FILE));
             }
             last_parts = h.parts.keys().cloned().collect();
+            record_tables.push(h.word_table);
             e.apply_head(h);
         }
+        disk.record_tables = record_tables;
         e.validate()?;
         disk.unpublished = (!v1).then_some(last_parts);
         disk.base = Some(base);
@@ -931,7 +977,7 @@ impl Edits {
             return Err(changed_while_open());
         }
         let seg = match self.disk.checkpoint_words {
-            CheckpointWords::V3 => TABLE_SEGMENT,
+            CheckpointWords::V3 | CheckpointWords::V4 => TABLE_SEGMENT,
             _ => WORDS_SEGMENT,
         };
         read_segment(&mut r, seg, journal::MAX_WORDS_BYTES as u64)
@@ -939,6 +985,12 @@ impl Edits {
 
     /// NXDB-38h: whether journal record `i`'s word blob is an edit word table (else the 38e topic-major blob).
     fn record_is_table(&self, i: usize) -> Result<bool, String> {
+        // NXDB-38j: the flags `load_for` kept, while they describe this journal (records appended since are parsed).
+        if self.disk.record_tables.len() == self.disk.journal.records.len() {
+            if let Some(f) = self.disk.record_tables.get(i) {
+                return Ok(*f);
+            }
+        }
         serde_json::from_slice::<WordTableFlag>(self.disk.journal.head_of(i))
             .map(|f| f.word_table)
             .map_err(|_| format!("{} is not valid JSON of the expected shape", journal::JOURNAL_FILE))
@@ -953,13 +1005,28 @@ impl Edits {
         /// One table to decode: a word-major blob, or a 38e topic-major blob / v1 map to convert.
         enum Job<'a> {
             Table(std::borrow::Cow<'a, [u8]>),
+            /// NXDB-38j: the checkpoint's table, read on demand from its verified handle.
+            Segment(std::sync::Arc<crate::partition::LazySegment>),
             Legacy(std::borrow::Cow<'a, [u8]>),
             Map(&'a journal::WordCounts),
+        }
+        impl Job<'_> {
+            /// Whether the job decodes a whole table now (older formats); a v2 table is only indexed (NXDB-38j).
+            fn heavy(&self) -> bool {
+                match self {
+                    Job::Table(b) => !b.starts_with(crate::edit_table::EWT_MAGIC),
+                    Job::Segment(_) => false,
+                    Job::Legacy(_) | Job::Map(_) => true,
+                }
+            }
         }
         fn run(job: Job<'_>) -> Result<EditTable, String> {
             let convert = |w: &journal::WordCounts| EditTable::encode(w).and_then(EditTable::decode);
             match job {
-                Job::Table(b) => EditTable::decode(b.into_owned()),
+                // NXDB-38j: lazy (header and block index now, each block checked on first lookup); a v1 table is
+                // decoded whole by the same call.
+                Job::Table(b) => EditTable::decode_lazy(b.into_owned()),
+                Job::Segment(seg) => EditTable::decode_lazy_segment(seg),
                 Job::Map(m) => convert(m),
                 Job::Legacy(b) => {
                     let mut w = journal::WordCounts::new();
@@ -977,7 +1044,10 @@ impl Edits {
             CheckpointWords::None => {}
             CheckpointWords::V1(m) => jobs.push(Job::Map(m)),
             CheckpointWords::V2 => jobs.push(Job::Legacy(self.checkpoint_words_blob(dir)?.into())),
-            CheckpointWords::V3 => jobs.push(Job::Table(self.checkpoint_words_blob(dir)?.into())),
+            CheckpointWords::V3 | CheckpointWords::V4 => match &self.disk.checkpoint_table {
+                Some(seg) => jobs.push(Job::Segment(seg.clone())),
+                None => jobs.push(Job::Table(self.checkpoint_words_blob(dir)?.into())),
+            },
         }
         let j = &self.disk.journal;
         for i in 0..j.records.len() {
@@ -989,10 +1059,12 @@ impl Edits {
             }
         }
         // NXDB-38h: tables are validated on a few threads (52 journal records took 2.3 ms on one); order is kept.
+        // NXDB-38j: only tables decoded whole (older formats) are worth a thread; lazy ones take microseconds.
+        let heavy = jobs.iter().filter(|j| j.heavy()).count();
         let threads = std::thread::available_parallelism()
             .map_or(1, |t| t.get())
             .clamp(1, 4)
-            .min(jobs.len() / 4)
+            .min(heavy / 4)
             .max(1);
         if threads == 1 {
             return jobs.into_iter().map(run).collect();
@@ -1033,7 +1105,9 @@ impl Edits {
                 }
             }
             CheckpointWords::V2 => journal::decode_words(&self.checkpoint_words_blob(dir)?, &mut f)?,
-            CheckpointWords::V3 => for_each_in_table(&EditTable::decode(self.checkpoint_words_blob(dir)?)?, &mut f)?,
+            CheckpointWords::V3 | CheckpointWords::V4 => {
+                for_each_in_table(&EditTable::decode(self.checkpoint_words_blob(dir)?)?, &mut f)?
+            }
         }
         let j = &self.disk.journal;
         for i in 0..j.records.len() {
@@ -1124,7 +1198,8 @@ impl Edits {
             return Err("too many edits since the last compaction: run `nxdb store compact`".into());
         }
         let total = (json.len() + blob.len()) as u64;
-        let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (total >> 20) * 80)
+        // NXDB-38j: 64 KiB chunks (the format's smallest), so a lazy lookup reads and hashes little of the table.
+        let mut w = PartitionWriter::create_replacing(&path, 64 << 10, 16 * 1024 + ((total >> 16) + 4) * 80)
             .map_err(|e| e.to_string())?;
         w.set_attr("store_format", STORE_FORMAT);
         w.set_attr("edits_format", EDITS_FORMAT);
@@ -1212,8 +1287,24 @@ impl Edits {
         // converted at every full open (one-shot compose on a 2,000-page store 65.9 ms vs 45.5 ms in v3), so the
         // first edit by this version folds them. Records are appended in order and an older nxdb refuses a journal
         // holding table records (unknown head key), so only the first record can be the oldest format.
-        let old = matches!(self.disk.checkpoint_words, CheckpointWords::V1(_) | CheckpointWords::V2)
-            || (!self.disk.journal.records.is_empty() && !self.record_is_table(0)?);
+        // NXDB-38j: also a v3 checkpoint or a journal record whose table is `NXDBEWT1` (decoded whole at every full
+        // open, where a v2 table is read lazily). An older nxdb may append such a record after newer ones, so every
+        // record is checked (a magic comparison each).
+        let mut old = matches!(
+            self.disk.checkpoint_words,
+            CheckpointWords::V1(_) | CheckpointWords::V2 | CheckpointWords::V3
+        ) || (!self.disk.journal.records.is_empty() && !self.record_is_table(0)?);
+        for i in 0..self.disk.journal.records.len() {
+            if old {
+                break;
+            }
+            old = self.record_is_table(i)?
+                && self
+                    .disk
+                    .journal
+                    .words_of(i)?
+                    .starts_with(crate::edit_table::EWT_MAGIC_V1);
+        }
         let j = self.disk.journal.len();
         if !old && (j < FOLD_MIN_BYTES || j <= self.disk.checkpoint_words_len) {
             return Ok(0);
@@ -1231,9 +1322,12 @@ impl Edits {
             }),
             checkpoint_root: Some(root),
             checkpoint_words_len: words_len,
-            checkpoint_words: CheckpointWords::V3,
+            checkpoint_words: CheckpointWords::V4,
             journal: journal::Journal::default(),
             unpublished: Some(BTreeSet::new()),
+            record_tables: Vec::new(),
+            // The new checkpoint is read again (whole) if this handle needs its table: `checkpoint_words_blob`.
+            checkpoint_table: None,
         };
         journal::remove(dir)?;
         Ok(written)
@@ -1250,15 +1344,16 @@ impl Edits {
     }
 
     /// Records partition `name`'s new root; drops the entry when an existing partition is back at its base root.
-    /// `sizes`: the partition's `docs/jsonl` and `router/sketch` bytes at `root` (NXDB-38g).
+    /// `(shard, leaf)`: the partition's shard and topic. `sizes`: its `docs/jsonl` and `router/sketch` bytes at
+    /// `root` (NXDB-38g). `sketch`: where its sketch is in the file written, with its SHA-256 (NXDB-38j).
     fn set_part(
         &mut self,
         name: &str,
         current_root: Option<String>,
         root: String,
-        shard: &str,
-        leaf: &str,
+        (shard, leaf): (&str, &str),
         sizes: (u64, u64),
+        sketch: SketchRef,
     ) {
         let base_root = match self.parts.get(name) {
             Some(p) => p.base_root.clone(),
@@ -1276,6 +1371,7 @@ impl Edits {
                     leaf: leaf.to_string(),
                     bytes: Some(sizes.0),
                     sketch_bytes: Some(sizes.1),
+                    sketch: Some(sketch),
                 },
             );
         }
@@ -1780,7 +1876,7 @@ impl Store {
     }
 
     /// Writes `pNNNNNN.nxdbp.next` with `jsonl`, returns its root and sketch.
-    fn write_next(&self, name: &str, shard: &str, leaf: &str, jsonl: &[u8]) -> Result<(String, router::Bloom), String> {
+    fn write_next(&self, name: &str, shard: &str, leaf: &str, jsonl: &[u8]) -> Result<Written, String> {
         let path = self.dir.join("parts").join(name);
         clear_next(&path)?;
         let (grams, hashes) = grams_and_hashes(jsonl)?;
@@ -1803,7 +1899,7 @@ impl Store {
         old: Option<(router::Bloom, u64)>,
         added: &[Vec<u8>],
         hashes: Option<Vec<u8>>,
-    ) -> Result<(String, router::Bloom), String> {
+    ) -> Result<Written, String> {
         let Some((mut bloom, items)) = old else {
             return self.write_next(name, shard, leaf, jsonl);
         };
@@ -2099,7 +2195,7 @@ impl Store {
             let mut blooms = Vec::with_capacity(touched.len());
             for &k in &touched {
                 let s = &mut slots[k];
-                let (root, bloom) = self.write_next_appended(
+                let (root, bloom, sref) = self.write_next_appended(
                     &s.name,
                     &s.shard,
                     leaf,
@@ -2109,12 +2205,19 @@ impl Store {
                     s.hashes.take(),
                 )?;
                 roots[k] = root;
-                blooms.push(bloom);
+                blooms.push((bloom, sref));
             }
-            for (&k, bloom) in touched.iter().zip(&blooms) {
+            for (&k, (bloom, sref)) in touched.iter().zip(&blooms) {
                 let s = &slots[k];
                 let sizes = (s.bytes, bloom.encoded_len());
-                e.set_part(&s.name, s.base.clone(), roots[k].clone(), &s.shard, leaf, sizes);
+                e.set_part(
+                    &s.name,
+                    s.base.clone(),
+                    roots[k].clone(),
+                    (&s.shard, leaf),
+                    sizes,
+                    sref.clone(),
+                );
             }
             // SECURITY: audit entries first (synced), then the commit (NIST AU-2, AU-10).
             let items: Vec<LogItem<'_>> = plan
@@ -2153,7 +2256,7 @@ impl Store {
                     }
                 }
             }
-            for (&k, bloom) in touched.iter().zip(blooms) {
+            for (&k, (bloom, _)) in touched.iter().zip(blooms) {
                 let p = match slots[k].p {
                     Some(p) => p,
                     None => {
@@ -2376,14 +2479,14 @@ impl Store {
         let toks = tokens(&text);
         let leaf = self.index.leaves[self.index.partitions[p].leaf].clone();
         let shard = self.index.partitions[p].name.clone();
-        let (root, bloom) = self.write_next(&name, &shard, &leaf, &kept)?;
+        let (root, bloom, sref) = self.write_next(&name, &shard, &leaf, &kept)?;
         let mut e = self
             .edits
             .clone()
             .unwrap_or_else(|| Edits::new(&self.router_root, self.edits_folded));
         e.generation += 1;
         let sizes = (kept.len() as u64, bloom.encoded_len());
-        e.set_part(&name, Some(current_root), root.clone(), &shard, &leaf, sizes);
+        e.set_part(&name, Some(current_root), root.clone(), (&shard, &leaf), sizes, sref);
         e.add_doc(&leaf, &toks, -1);
         if e.ids_added.remove(&id).is_none() {
             e.ids_removed.insert(id);
@@ -3484,6 +3587,207 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
+    /// NXDB-38j: rewrites store `dir`'s edits as NXDB-38h / 38i wrote them (a v3 checkpoint holding an `NXDBEWT1`
+    /// table in 1 MiB chunks, journal records with `NXDBEWT1` tables), keeping their meaning.
+    fn rewrite_as_v3(dir: &Path) {
+        let rr = PartitionReader::open(&dir.join("router.nxdbp")).unwrap();
+        let e = Edits::load_for(dir, &rr.manifest().root, None).unwrap().unwrap();
+        let (info, mut r) = checkpoint_info(dir).unwrap().expect("a checkpoint");
+        assert_eq!(info.format, EDITS_FORMAT);
+        let mut head: serde_json::Value =
+            serde_json::from_slice(&read_segment(&mut r, "router/edits", MAX_EDITS_BYTES).unwrap()).unwrap();
+        head["format"] = EDITS_FORMAT_V3.into();
+        let head = serde_json::to_vec(&head).unwrap();
+        let blob = crate::edit_table::to_v1(&read_segment(&mut r, TABLE_SEGMENT, 1 << 30).unwrap());
+        drop(r);
+        let path = dir.join(EDITS_FILE);
+        let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024).unwrap();
+        w.set_attr("store_format", STORE_FORMAT);
+        w.set_attr("edits_format", EDITS_FORMAT_V3);
+        w.set_attr("generation", &info.generation.to_string());
+        w.set_attr("base_router_root", &info.base_router_root);
+        for (name, scheme, b) in [
+            ("router/edits", None, &head),
+            (TABLE_SEGMENT, Some("nxdb-ewt-v1"), &blob),
+        ] {
+            let mut attrs = BTreeMap::new();
+            if let Some(sc) = scheme {
+                attrs.insert("scheme".to_string(), sc.to_string());
+            }
+            w.add_segment(name, SegmentKind::Meta, attrs, &mut &b[..], b.len() as u64)
+                .unwrap();
+        }
+        let root = w.finish().unwrap().root;
+        let j = &e.disk.journal;
+        let old: Vec<(u64, Vec<u8>, Vec<u8>)> = (0..j.records.len())
+            .map(|i| {
+                let b = j.words_of(i).unwrap();
+                let b = if b.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::edit_table::to_v1(b)
+                };
+                (j.records[i].generation, j.head_of(i).to_vec(), b)
+            })
+            .collect();
+        assert!(!old.is_empty(), "the test needs journal records");
+        journal::remove(dir).unwrap();
+        let base = journal::Base {
+            generation: info.generation,
+            root,
+        };
+        let mut nj = journal::read(dir, &base, true).unwrap();
+        for (g, h, b) in &old {
+            nj.append(dir, &base, *g, h, b).unwrap();
+        }
+    }
+
+    #[test]
+    fn v3_edits_open_the_same_and_fold_to_v4() {
+        // NXDB-38j: a store whose edits NXDB-38h / 38i wrote (v3 checkpoint, NXDBEWT1 tables, decoded whole) opens
+        // with the same counts and answers as in v4 (tables read lazily), and the next edit folds it to v4.
+        let dir = store("legacy-v3");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let mut i = 0u64;
+        while !(dir.join(EDITS_FILE).exists()
+            && journal::read(dir.as_path(), &edits_of_base(&dir), true)
+                .unwrap()
+                .records
+                .len()
+                >= 2)
+        {
+            st.teach(
+                ["A/X/x1", "B/Z/z1"][i as usize % 2],
+                &format!("vthree page {i} word{i} apple river"),
+                None,
+            )
+            .unwrap();
+            i += 1;
+            assert!(i < 200, "no checkpoint with records");
+        }
+        let (want_counts, want_scores) = (counts(&st), scores(&st));
+        let want_found = found(&st, "vthree page 3");
+        drop(st);
+        let lazy = Store::open(&dir, 64).unwrap();
+        assert!(lazy.index.edit_word_stats().0 >= 3);
+        assert_eq!(
+            (counts(&lazy), scores(&lazy)),
+            (want_counts.clone(), want_scores.clone())
+        );
+        drop(lazy);
+        rewrite_as_v3(&dir);
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&re), want_counts);
+        assert_eq!(scores(&re), want_scores);
+        assert_eq!(found(&re, "vthree page 3"), want_found);
+        let mut st = re;
+        st.teach("A/X/x1", "upgrade page fold", None).unwrap();
+        let info = checkpoint_info(&dir).unwrap().unwrap().0;
+        assert_eq!(info.format, EDITS_FORMAT);
+        assert!(!dir.join(journal::JOURNAL_FILE).exists());
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&re), counts(&st));
+        assert_eq!(found(&re, "vthree page 3"), want_found);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn lazy_edit_tables_and_sketch_places_fail_closed() {
+        // NXDB-38j: with a sliced sketch, a full open takes edited partitions' sketches from the places the edits
+        // recorded (hash checked) and reads the checkpoint's edit word table block by block. Answers are the live
+        // handle's; a changed table chunk fails the query that needs it (and compaction); a changed sketch falls
+        // back to the file, whose root check refuses the open; a changed document byte is found when it is read.
+        let dir = store("lazy-edits");
+        crate::sliced::build(&dir, 4).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        for i in 0..14u64 {
+            let words: Vec<String> = (0..1400).map(|k| format!("zq{i:02}x{k:04}")).collect();
+            st.teach("A/X/x1", &format!("lazy page {i} {}", words.join(" ")), None)
+                .unwrap();
+        }
+        let (want_counts, want_scores) = (counts(&st), scores(&st));
+        let want = found(&st, "lazy page 3 zq03x0000 zq03x0001");
+        assert!(!want.is_empty());
+        drop(st);
+        let (_, mut r) = checkpoint_info(&dir).unwrap().expect("a checkpoint");
+        let table = read_segment(&mut r, TABLE_SEGMENT, 1 << 30).unwrap();
+        let seg = r.segment(TABLE_SEGMENT).unwrap().clone();
+        drop(r);
+        assert!(
+            table.len() > 2 * (64 << 10),
+            "the test needs a table over several chunks: {}",
+            table.len()
+        );
+        let mut last = String::new();
+        EditTable::decode(table)
+            .unwrap()
+            .for_each(|_, w, _| last = w.to_string());
+        let re = Store::open(&dir, 64).unwrap();
+        assert!(matches!(re.sliced.as_str(), "ram" | "disk"), "{}", re.sliced);
+        assert_eq!((counts(&re), scores(&re)), (want_counts.clone(), want_scores.clone()));
+        assert_eq!(found(&re, "lazy page 3 zq03x0000 zq03x0001"), want);
+        assert_eq!(re.index.word_table_error(), None);
+        drop(re);
+        // A changed byte in the table's last chunk: the store opens; the query that reads that block fails.
+        let ep = dir.join(EDITS_FILE);
+        let good = std::fs::read(&ep).unwrap();
+        let mut bad = good.clone();
+        bad[(seg.offset + seg.length - 3) as usize] ^= 1;
+        std::fs::write(&ep, &bad).unwrap();
+        let re = Store::open(&dir, 64).unwrap();
+        assert!(re.query("apple", 64, 3, 10, true).router_error.is_none());
+        let q = re.query(&last, 64, 3, 10, true);
+        let err = q.router_error.expect("the damaged block is reported");
+        // SECURITY: the chunk hash (or, for a well-formed hostile chunk, the block check) refuses it (CWE-354).
+        assert!(
+            err.contains("does not match its hash") || err.contains("not valid"),
+            "lookup of {last}: {err}"
+        );
+        assert!(crate::compose::compose(&re, &last, &crate::compose::ComposeCfg::default()).is_err());
+        drop(re);
+        assert!(compact(&dir, false).is_err());
+        std::fs::write(&ep, &good).unwrap();
+        // A changed byte in an edited partition's sketch: it no longer matches the recorded hash, so the sketch is
+        // read from the file instead, whose chunk hash refuses it: the open is refused, as before 38j.
+        let e = edits_of(&dir);
+        let has_page0 = |n: &String| {
+            std::fs::read(dir.join("parts").join(n))
+                .unwrap()
+                .windows(16)
+                .any(|w| w == b"lazy page 0 zq00")
+        };
+        let (name, pe) = e.parts.iter().find(|(n, _)| has_page0(n)).unwrap();
+        let sref = pe.sketch.clone().expect("38j edits record the sketch place");
+        let pp = dir.join("parts").join(name);
+        let part = std::fs::read(&pp).unwrap();
+        let mut changed = part.clone();
+        changed[sref.at as usize + 30] ^= 1;
+        std::fs::write(&pp, &changed).unwrap();
+        let err = Store::open(&dir, 64).err().expect("a changed sketch refuses the open");
+        assert!(
+            err.starts_with(&format!("{name}: ")) && err.contains("does not match its hash"),
+            "{err}"
+        );
+        // A changed document byte: the sketch still matches, so the store opens; the read finds the damage.
+        let doc_at = part.windows(16).position(|w| w == b"lazy page 0 zq00").unwrap();
+        let mut docs = part.clone();
+        docs[doc_at] ^= 0x20;
+        std::fs::write(&pp, &docs).unwrap();
+        let re = Store::open(&dir, 64).unwrap();
+        let q = re.query("lazy page 0 zq00x0000 zq00x0001", 64, 3, 10, true);
+        // SECURITY: the damaged partition is reported and none of its documents are served (NIST SI-7).
+        assert_eq!(q.partitions_unreadable.len(), 1, "{:?}", q.partitions_unreadable);
+        assert!(
+            q.matches.iter().all(|m| m.shard != q.partitions_unreadable[0]),
+            "damaged partition served"
+        );
+        drop(re);
+        std::fs::write(&pp, &part).unwrap();
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&re), want_counts);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
     /// The journal base of store `dir` (its checkpoint, or the router).
     fn edits_of_base(dir: &Path) -> journal::Base {
         let rr = PartitionReader::open(&dir.join("router.nxdbp")).unwrap();
@@ -3717,7 +4021,7 @@ mod tests {
             let mut w = PartitionReader::open(&path).unwrap();
             let shard = w.manifest().attrs["shard"].clone();
             let leaf = w.manifest().attrs["leaf"].clone();
-            let (rebuilt, _) = write_part(&check, &shard, &leaf, &jsonl, &grams, &hashes, 4).unwrap();
+            let (rebuilt, _, _) = write_part(&check, &shard, &leaf, &jsonl, &grams, &hashes, 4).unwrap();
             assert_eq!(rebuilt, root, "{name}");
             let h = read_hashes(&mut w, jsonl.len() as u64).unwrap().unwrap();
             assert_eq!(h.1.len(), jsonl.iter().filter(|c| **c == b'\n').count());

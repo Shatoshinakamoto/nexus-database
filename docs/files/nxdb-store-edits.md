@@ -1,4 +1,4 @@
-# Store edit files: `edits.journal`, `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock`, `imports.nxdbp` (NXDB-35, 38b, 38e, 38h)
+# Store edit files: `edits.journal`, `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock`, `imports.nxdbp` (NXDB-35, 38b, 38e, 38h, 38j)
 
 **What:** the files that let a routed store ([layout](nxdb-store-layout.md)) teach and forget single documents.
 **Written by:** `nxdb store build` (`ids.nxdbp`), `nxdb store teach / forget / research-remember / import`
@@ -7,7 +7,8 @@
 **Read by:** every store open (`crates/nxdb/src/store.rs`, `store_edit.rs`, `store_journal.rs`). Feature page:
 [features/store-edits.md](../features/store-edits.md). Added 2026-12-12 for NXDB-35 (owner goal: NXDB must do
 everything catdb does, better); journal added 2026-12-13 for NXDB-38e; word-major edit word tables (checkpoint v3,
-`word_table` journal records) added 2026-12-13 for NXDB-38h.
+`word_table` journal records) added 2026-12-13 for NXDB-38h; lazily read tables with stored totals (`NXDBEWT2`,
+checkpoint v4 in 64 KiB chunks) and recorded sketch places added 2026-12-13 for NXDB-38j.
 
 All `.nxdbp` files here are ordinary partition files ([nxdb-partition-format.md](nxdb-partition-format.md)):
 chunk SHA-256s and a Merkle root, so `nxdb verify`, `nxdb ls` and `nxdb sign` work on them.
@@ -28,8 +29,9 @@ flowchart LR
 * **Commit** of an edit = one record appended to `edits.journal` and data-synced (`fdatasync`). Before NXDB-38e
   the whole `edits.nxdbp` was rewritten instead, which grew with every earlier edit.
 * **Fold**: after a commit, when the journal holds at least 256 KiB and more bytes than the checkpoint's word
-  segment (or when the checkpoint is still a v1 file), the merged edits are written as a new v2 checkpoint (synced
-  temp file, rename, folder sync) and the journal is removed. Each byte of word counts is thus rewritten about
+  segment, the merged edits are written as a new checkpoint (v4 since NXDB-38j; synced temp file, rename, folder
+  sync) and the journal is removed. The first edit after an upgrade always folds when the checkpoint is v1, v2 or
+  v3 or a journal record holds an `NXDBEWT1` table, so older tables are rewritten in the lazily readable form. Each byte of word counts is thus rewritten about
   twice on average instead of once per edit. A fold that fails leaves the journal in force (the next edit tries
   again).
 * **Compaction** folds everything into `router.nxdbp` and `ids.nxdbp` and removes both files.
@@ -37,16 +39,28 @@ flowchart LR
   word table. It decodes and validates the checkpoint's edit word table and each record's (on up to 4 threads),
   adds their per-topic totals to the class totals, and keeps the tables. A query looks up only its own words: a
   word's counts are the router table's plus the sum of its changes in every table, per topic. Older blobs (v1 map,
-  v2 segment, 38e records) are converted to tables in memory and folded into a v3 checkpoint by the next edit.
+  v2 segment, 38e records) are converted to tables in memory and folded into a v4 checkpoint by the next edit.
+* **Reading the tables lazily (NXDB-38j):** an `NXDBEWT2` table stores its word count, pair count and per-topic
+  totals in its header, so a full open reads the header and block index only (the checkpoint's table through the
+  handle the open already verified, 64 KiB chunk by chunk). A block is SHA-checked (checkpoint chunk) and
+  validated when a query first looks up a word in it; a failure is kept as the store's router error and every
+  query surface fails closed. Fold and `store compact` decode every table whole with every check and compare the
+  stored words, pairs and totals with the computed ones. `NXDBEWT1` tables are still decoded whole at open.
+* **Edited partitions' sketches (NXDB-38j):** each `parts` entry records where the partition's `router/sketch`
+  segment starts in the file written and the SHA-256 of its bytes. A full open that may use the sliced sketch
+  reads those bytes there (on up to 4 threads) and uses them only when the hash matches; otherwise it opens the
+  file, checks the root against the committed one and reads the sketch through the file's chunk hashes (a mismatch
+  refuses the open, as before). The file's root is then checked when a query first reads the partition's
+  documents, as for listed partitions (NXDB-36) and edit-only opens (NXDB-38g).
 
-## `edits.nxdbp` checkpoint (`nxdb-edits-v3`; `nxdb-edits-v2` and `nxdb-edits-v1` still read)
+## `edits.nxdbp` checkpoint (`nxdb-edits-v4`; `nxdb-edits-v3`, `-v2` and `-v1` still read)
 
 Present only while edits are in force and a fold (or a pre-38e edit) wrote it.
 
 | Attribute | Value |
 |---|---|
 | `store_format` | `nxdb-store-v1` |
-| `edits_format` | `nxdb-edits-v3` (written since NXDB-38h), `nxdb-edits-v2` (NXDB-38e to 38g) or `nxdb-edits-v1` (before NXDB-38e). v1 and v2 are read, and the next edit folds them (and any journal records from before NXDB-38h) into a v3 checkpoint |
+| `edits_format` | `nxdb-edits-v4` (written since NXDB-38j: table `nxdb-ewt-v2`, 64 KiB chunks), `nxdb-edits-v3` (NXDB-38h / 38i: table `nxdb-ewt-v1`, 1 MiB chunks), `nxdb-edits-v2` (NXDB-38e to 38g) or `nxdb-edits-v1` (before NXDB-38e). v1 to v3 are read, and the next edit folds them (and any journal records from before NXDB-38j) into a v4 checkpoint |
 | `generation` | edit counter of the last edit folded in (raised by one per edit; continues after a compaction) |
 | `base_router_root` | Merkle root of the `router.nxdbp` these edits apply to |
 | `ids_base` (NXDB-38b, optional) | first id above every id in `ids.nxdbp`, once a teach read it: a hint that spares the next teach reading the id index. An unparsable value is ignored (the index is read instead) |
@@ -60,7 +74,7 @@ Segment `router/edits` (kind `meta`): JSON with exactly these keys (unknown keys
 | `format` | string | as the attribute | must equal the attribute |
 | `generation` | u64 | as the attribute | must equal the attribute |
 | `base_router_root` | 64 hex | router these edits apply to | must equal the current router root, unless `generation` <= the router's `edits_generation` (then the file is already folded and ignored) |
-| `parts` | object: file name -> `{base_root, root, shard, leaf, bytes, sketch_bytes}` | every partition changed since the router was written; `base_root` null for a partition created by teach; `bytes` / `sketch_bytes` (NXDB-38g, optional) its `docs/jsonl` and `router/sketch` sizes at `root`, so an edit-only open does not open the file | names match `pNNNNNN.nxdbp`; roots 64 hex; topic 1 to 6 allow-listed non-empty levels (three before NXDB-37); shard under its topic |
+| `parts` | object: file name -> `{base_root, root, shard, leaf, bytes, sketch_bytes, sketch}` | every partition changed since the router was written; `base_root` null for a partition created by teach; `bytes` / `sketch_bytes` (NXDB-38g, optional) its `docs/jsonl` and `router/sketch` sizes at `root`, so an edit-only open does not open the file; `sketch` (NXDB-38j, optional) `{at, sha256}`: byte offset of the `router/sketch` segment in the file at `root` and the SHA-256 of its `sketch_bytes` bytes, so a full open reads the sketch without parsing the file's manifest | names match `pNNNNNN.nxdbp`; roots 64 hex; topic 1 to 6 allow-listed non-empty levels (three before NXDB-37); shard under its topic; `sketch` (unknown keys refused) only with `sketch_bytes`, `sha256` 64 hex, `at` a multiple of the partition alignment |
 | `leaf_docs` | object: topic -> i64 | net document count change | no zero entries; result never below zero |
 | `words` | object: topic -> object: word -> i64 | v1 only: net word count change | v2 / v3: must be absent (counts outside their segment are refused). v1: no zero entries; words are single tokens <= 1 KiB; result never below zero |
 | `words_topics` | array of topics | v2 / v3: the topics whose word counts the checkpoint changes | allow-listed topics |
@@ -69,15 +83,17 @@ Segment `router/edits` (kind `meta`): JSON with exactly these keys (unknown keys
 | `ids_removed` | array of ids | documents of the id index that were forgotten | |
 | `next_id` | u64 | smallest id a teach without `--id` may take | |
 
-v3 segment `router/edit-table` (kind `meta`, attribute `scheme=nxdb-ewt-v1`, at most 32 MiB): the net word count
-changes as one edit word table (below). v2 segment `router/edit-words` (kind `meta`, attribute
+v4 / v3 segment `router/edit-table` (kind `meta`, attribute `scheme=nxdb-ewt-v2` in v4, `nxdb-ewt-v1` in v3, at
+most 32 MiB): the net word count changes as one edit word table (below). A v4 file is written in 64 KiB chunks
+(v3: 1 MiB) so a lookup reads and checks one small chunk. v2 segment `router/edit-words` (kind `meta`, attribute
 `scheme=nxdb-words-v1`, at most 32 MiB; read only): the same changes topic-major (below).
 
-Example head (v3, shortened, placeholder roots):
+Example head (v4, shortened, placeholder roots):
 
 ```json
-{"format":"nxdb-edits-v3","generation":3,"base_router_root":"<64 hex>",
- "parts":{"p000412.nxdbp":{"base_root":"<64 hex>","root":"<64 hex>","shard":"Place/Stream/River/s000","leaf":"Place/Stream/River"}},
+{"format":"nxdb-edits-v4","generation":3,"base_router_root":"<64 hex>",
+ "parts":{"p000412.nxdbp":{"base_root":"<64 hex>","root":"<64 hex>","shard":"Place/Stream/River/s000","leaf":"Place/Stream/River",
+   "bytes":51125,"sketch_bytes":8212,"sketch":{"at":53248,"sha256":"<64 hex>"}}},
  "leaf_docs":{"Place/Stream/River":1},"words_topics":["Place/Stream/River"],
  "ids_added":{"900000001":"p000412.nxdbp"},"ids_removed":[],"next_id":900000002}
 ```
@@ -85,16 +101,19 @@ Example head (v3, shortened, placeholder roots):
 Size cap 256 MiB for the head (then `store compact` is required). It holds word counts, roots and ids only, never
 document text.
 
-### Edit word table (`nxdb-ewt-v1`, NXDB-38h)
+### Edit word table (`nxdb-ewt-v2`, NXDB-38j; `nxdb-ewt-v1`, NXDB-38h, still read)
 
-Used by the v3 checkpoint segment and by journal records whose head has `word_table: true`. Sorted by **word**, so
-a query reads only the entries of its own words. Code: `crates/nxdb/src/edit_table.rs`. Little-endian:
+Used by the checkpoint's `router/edit-table` segment and by journal records whose head has `word_table: true`.
+Sorted by **word**, so a query reads only the entries of its own words. Code: `crates/nxdb/src/edit_table.rs`.
+Little-endian:
 
 | Part | Bytes | Content |
 |---|---|---|
-| magic | 8 | `NXDBEWT1` |
+| magic | 8 | `NXDBEWT2` (written now) or `NXDBEWT1` (read; decoded whole) |
 | topic count T | 4 | u32, at most the router's leaf cap (0 for an edit without word changes), checked against the bytes left |
 | topics | T x (2 + n) | u16 length, then the UTF-8 topic name (1 to 256 bytes, allow-listed); names strictly increasing |
+| words, pairs | 8 + 8 | `NXDBEWT2` only: u64 number of words and of (topic, word) entries in the data |
+| totals | T x 8 | `NXDBEWT2` only: i64 signed sum of the changes per topic, in topic order |
 | index length | 4 | u32 |
 | index | index length | a `router/word-index` blob ([nxdb-store-layout.md](nxdb-store-layout.md)): magic `NXDBWRD2`, block count, data length, first word and offset of every block of 64 words |
 | data | the rest | a `router/words` blob: per word (strictly increasing), its entries `(topic position, zigzag(change))` |
@@ -107,6 +126,12 @@ position range, non-zero counts) while it sums each topic's signed total with ch
 topic the router does not have, or whose totals would take a topic's word total below zero, is refused at open.
 A single word's summed count that would fall below zero (only possible with damaged or hostile files that still
 pass their hashes) is clamped to zero, counted (`Index::edit_word_stats`), and makes `store compact` refuse.
+
+A lazy `NXDBEWT2` read (full store open) checks the header, topics and block index, and that the stored word and
+pair counts fit the index, then uses the stored totals; each block passes the same checks as above when a lookup
+first reads it. The stored words, pairs and totals are compared with the computed ones only when the whole table
+is decoded (fold, compaction): until then a hostile file that passes its chunk hashes could carry wrong totals,
+which only changes smoothing weights (accepted risk, docs/SECURITY-LOG.md 2026-12-13 NXDB-38j).
 
 ### Word count encoding (`nxdb-words-v1`, read only since NXDB-38h)
 
@@ -139,7 +164,7 @@ Binary, little-endian, at most 64 MiB (a fold keeps it far smaller):
 | words SHA-256 | 32 | of the word bytes |
 | digest | 32 | SHA-256(previous digest || the record's first 84 bytes); the first record chains from SHA-256(`nxdb-journal-v1` || header) |
 | head | head length | JSON, keys refused when unknown: `generation`, `parts` (file name -> entry, or null = no longer edited), `leaf_docs` (topic -> count, or null), `ids_added` (id -> file name, or null), `text_keys` (NXDB-38g: id -> key, or null), `ids_removed` (id -> true: now forgotten / false: no longer forgotten), `next_id`, `ids_base` (optional), `words_topics`, `word_table` (NXDB-38h: true = the words blob is an edit word table; absent = `nxdb-words-v1`) |
-| words | words length | this edit's word count changes: an edit word table (`nxdb-ewt-v1`) when the head has `word_table: true`, else `nxdb-words-v1` |
+| words | words length | this edit's word count changes: an edit word table (`nxdb-ewt-v2` since NXDB-38j, `nxdb-ewt-v1` before) when the head has `word_table: true`, else `nxdb-words-v1`. The `parts` entries of records written since NXDB-38j carry `sketch` (see the checkpoint's `parts`) |
 
 Rules applied on every open (fail closed, NIST SI-7):
 
@@ -268,3 +293,7 @@ these files by hand: any byte change breaks the chunk hash.
 * NXDB-38h: an nxdb older than 38h refuses a v3 checkpoint (`unknown format`) and a journal record with
   `word_table` (unknown key), so it cannot misread the word-major blobs; run `store compact` before opening such a
   store with an older binary.
+* NXDB-38j: an nxdb older than 38j refuses a v4 checkpoint (`unknown format`), a `parts` entry with `sketch`
+  (unknown key) and an `NXDBEWT2` table (bad magic); run `store compact` before opening such a store with an older
+  binary. The first edit by 38j or later folds an older checkpoint (one fold of about 80 ms on a store with 2,000
+  learned pages).

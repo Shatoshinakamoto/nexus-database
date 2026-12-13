@@ -58,7 +58,7 @@ the enum), `unknown_tool`, `unknown_store`, `bad_file_name`, `outside_folder` (a
 `no_partition_folder`, `bad_partition`,
 `integrity_failed`, `no_trusted_keys`, `root_mismatch`, the [signature codes](../files/nxdb-partition-signature.md),
 `unknown_model`, `unknown_machine`, `store_damaged` (NXDB-38i: `nxdb_store_query` met a router word-table chunk
-or block that failed its hash or checks, read lazily after open; the store answers no query until it is reopened
+or block, or since NXDB-38j an edit word-table block, that failed its hash or checks, read lazily after open; the store answers no query until it is reopened
 from good files), `internal`.
 
 ## 3. How it is secure

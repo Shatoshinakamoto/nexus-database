@@ -764,7 +764,7 @@ impl LazySegment {
 
 /// Reads exactly `buf.len()` bytes at `pos` without moving a shared file offset (NXDB-38i).
 #[cfg(unix)]
-fn read_exact_at(f: &File, buf: &mut [u8], pos: u64) -> std::io::Result<()> {
+pub(crate) fn read_exact_at(f: &File, buf: &mut [u8], pos: u64) -> std::io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(f, buf, pos)
 }
 
@@ -772,7 +772,7 @@ fn read_exact_at(f: &File, buf: &mut [u8], pos: u64) -> std::io::Result<()> {
 /// also moves the handle's file pointer, which a duplicated handle shares. That is harmless: `PartitionReader` seeks
 /// to an explicit offset before every read, and every read here passes its own offset.
 #[cfg(windows)]
-fn read_exact_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<()> {
+pub(crate) fn read_exact_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<()> {
     while !buf.is_empty() {
         match std::os::windows::fs::FileExt::seek_read(f, buf, pos) {
             Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
@@ -789,7 +789,7 @@ fn read_exact_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<
 
 /// Platforms without positional reads: `lazy_segment` refuses before any read.
 #[cfg(not(any(unix, windows)))]
-fn read_exact_at(_f: &File, _buf: &mut [u8], _pos: u64) -> std::io::Result<()> {
+pub(crate) fn read_exact_at(_f: &File, _buf: &mut [u8], _pos: u64) -> std::io::Result<()> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 

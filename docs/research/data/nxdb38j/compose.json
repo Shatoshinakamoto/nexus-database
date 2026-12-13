@@ -1,0 +1,124 @@
+{
+ "what": "one-shot `nxdb compose STORE QUESTION --render` vs `nexus-catdb --db FILE context QUESTION`, one process per question, median and mean wall ms over 100 plain questions (p38c q-plain set); 4-core cloud box; all files in the OS page cache",
+ "final_shuffled_order": {
+  "order": "variants shuffled per question (seed 38)",
+  "stores": {
+   "i_learned": "38i binary, store with 2,000 remembered pages written by 38i (checkpoint v3 + journal)",
+   "j_learned_v3": "38j binary, same store, not yet folded (v3 tables decoded whole)",
+   "j_learned_v4": "38j binary, same store after one teach + forget folded it to v4 (same documents)",
+   "j_learned_own": "38j binary, store with 2,000 remembered pages written by the 38j (J2) build",
+   "i_fresh": "38i binary, fresh bench store",
+   "j_fresh": "38j binary, fresh bench store",
+   "catdb": "catdb file with the same 2,000 remembered pages"
+  },
+  "ms": {
+   "i_learned": {
+    "p50": 29.02,
+    "mean": 38.54
+   },
+   "j_learned_v3": {
+    "p50": 29.45,
+    "mean": 38.82
+   },
+   "j_learned_v4": {
+    "p50": 25.76,
+    "mean": 34.83
+   },
+   "j_learned_own": {
+    "p50": 24.82,
+    "mean": 34.18
+   },
+   "i_fresh": {
+    "p50": 18.04,
+    "mean": 27.23
+   },
+   "j_fresh": {
+    "p50": 18.24,
+    "mean": 27.27
+   },
+   "catdb": {
+    "p50": 38.28,
+    "mean": 39.29
+   }
+  }
+ },
+ "final_fixed_order": {
+  "order": "fixed order per question (as in 38h/38i); shows an order bias of about 2 ms on the fresh store (i_fresh runs after another store, j_fresh right after i_fresh)",
+  "ms": {
+   "i_learned": {
+    "p50": 30.83,
+    "mean": 41.54
+   },
+   "j_learned_v3": {
+    "p50": 29.3,
+    "mean": 39.02
+   },
+   "j_learned_v4": {
+    "p50": 27.8,
+    "mean": 38.19
+   },
+   "j_learned_own": {
+    "p50": 25.88,
+    "mean": 36.87
+   },
+   "i_fresh": {
+    "p50": 20.04,
+    "mean": 29.67
+   },
+   "j_fresh": {
+    "p50": 17.76,
+    "mean": 26.73
+   },
+   "catdb": {
+    "p50": 42.69,
+    "mean": 62.44
+   }
+  }
+ },
+ "j1_build": {
+  "note": "each binary on the store its own build wrote",
+  "ms": {
+   "n38i": {
+    "p50": 31.56,
+    "mean": 41.52
+   },
+   "j1": {
+    "p50": 28.67,
+    "mean": 38.76
+   },
+   "j1fresh": {
+    "p50": 19.34,
+    "mean": 29.17
+   },
+   "catdb": {
+    "p50": 45.51,
+    "mean": 61.69
+   }
+  }
+ },
+ "j2_build": {
+  "note": "each binary on the store its own build wrote",
+  "ms": {
+   "n38i": {
+    "p50": 31.84,
+    "mean": 42.13
+   },
+   "j1": {
+    "p50": 29.3,
+    "mean": 39.79
+   },
+   "j2": {
+    "p50": 27.56,
+    "mean": 37.59
+   },
+   "j2fresh": {
+    "p50": 19.71,
+    "mean": 29.96
+   },
+   "catdb": {
+    "p50": 42.33,
+    "mean": 63.04
+   }
+  }
+ }
+}

@@ -1,5 +1,49 @@
 # Security log
 
+## 2026-12-13 — Edit word tables read per block; edited partitions' sketches read at recorded places (NXDB-38j)
+- **Type:** hardening (integrity checks for two new formats, moved from open to first use, fail closed) and
+  accepted risk
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-354, CWE-400
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/edit_table.rs` (`NXDBEWT2`, `decode_lazy`, `decode_lazy_segment`,
+  `make_resident`), `words.rs` (`LazySrc`, signed lazy tables), `router.rs`, `store_edit.rs` (checkpoint
+  `nxdb-edits-v4`, `PartEdit.sketch`, `SketchRef`), `store.rs` (`read_sketch_refs`, `write_part` returns the sketch
+  place), `partition.rs` (`read_exact_at` visibility); store files `edits.nxdbp`, `edits.journal`
+- **What changed:** (1) Edit word tables now store their word count, pair count and signed per-topic totals
+  (`NXDBEWT2`). A full open checks the header (magic, topic count against the bytes left and the leaf cap, topic
+  names allow-listed and strictly increasing), the block index, and that the stored counts fit the index, then uses
+  the stored totals. A block is used only after the bytes it spans passed their hash (checkpoint: 64 KiB chunk
+  SHA-256 from the manifest verified at open, read positionally through the handle the open verified; journal
+  record: the record's SHA-256 and hash chain) and the block passed the full table checks (bounds, UTF-8, order,
+  topic positions, non-zero counts, checked sums). A failure is sticky and every query surface fails closed
+  (`router_error`, MCP `store_damaged`, compose / batch / concurrency errors). Fold and `store compact` decode
+  every table whole and refuse when the stored words, pairs or totals differ from the computed ones. (2) Each edit
+  records where the partition it wrote keeps its `router/sketch` segment and the SHA-256 of those bytes. A full open
+  that may use the sliced sketch reads exactly `sketch_bytes` bytes there (length capped before allocating,
+  positional bounded read) and uses them only when the hash matches the committed one; otherwise it opens the
+  file, refuses it unless its root is the committed one, and reads the sketch through the file's chunk hashes (a
+  mismatch refuses the open, as before). The schema check refuses a `sketch` entry without `sketch_bytes`, with a
+  hash that is not 64 hex digits, with unknown keys, or with an offset not on the partition alignment.
+- **Why it is secure now:** no byte of an edit word table or of an edited partition's sketch is used before it
+  matched a SHA-256 that comes from the hash-chained journal or the chunk-verified checkpoint (NIST SI-7, CWE-345,
+  CWE-354); every length and count is bounded and checked with checked arithmetic before use (CWE-20, CWE-125,
+  CWE-190, CWE-400); damage is reported, never skipped (CWE-636 avoided). Older nxdb binaries refuse the new
+  checkpoint format, the `sketch` key and the `NXDBEWT2` magic instead of misreading them (unknown format / key /
+  magic).
+- **Accepted risk:** (a) the stored totals of a lazily read table are compared with its entries only at fold and
+  compaction; a hostile edits file with valid hashes (its writer can already write any valid edits) can skew
+  smoothing weights until then, but cannot read out of bounds or serve another document's text. (b) An edited
+  partition's root is now checked when a query first reads its documents rather than at open (as already for
+  listed partitions since NXDB-36): a partition whose documents were changed after the edit but whose sketch bytes
+  were not is opened, then reported in `partitions_unreadable` and never served when read (tested). `nxdb verify`
+  on each file still hashes everything.
+- **Verification:** `cargo test --release -p nxdb` passes 140 unit + 2 process tests, including hostile and
+  wrong-total `NXDBEWT2` blobs, lazy tables read from a segment, a v3 store folded to v4, a changed byte in the
+  checkpoint table's last chunk (lookup, compose and compact refuse), a changed sketch byte (open refused with the
+  partition named) and a changed document byte (reported unreadable, not served). `cargo clippy --release -p nxdb
+  --all-targets -- -D warnings` is clean; `gitleaks detect --no-git` on docs/research/data/nxdb38j found no leaks.
+  No dependency was added or changed.
+
 ## 2026-12-13 — Router word table verified per block when first read (NXDB-38i)
 - **Type:** hardening (integrity checks moved from open to first use, fail closed) and accepted risk
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-367, CWE-400

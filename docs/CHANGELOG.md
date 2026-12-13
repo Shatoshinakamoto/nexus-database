@@ -2,6 +2,37 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-38j: edit word tables read per block; edited partitions' sketches read where the edit wrote them)
+
+### Added
+- Edit word table format `nxdb-ewt-v2` (magic `NXDBEWT2`): the header also stores the word count, the pair count
+  and the signed total per topic. `EditTable::decode_lazy`, `decode_lazy_segment`, `error` and `make_resident`
+  (`edit_table.rs`); `words::LazySrc` (a lazy word table over a file segment or bytes) and signed lazy tables.
+- Checkpoint format `nxdb-edits-v4` (table `nxdb-ewt-v2`, written in 64 KiB chunks).
+- `parts` entries of the edits (checkpoint and journal records) carry `sketch: {at, sha256}`, the place and
+  SHA-256 of the partition's `router/sketch` bytes in the file written (`store_edit.rs` `SketchRef`).
+- `store.rs` `read_sketch_refs`: a full open reads those bytes on up to 4 threads and checks the hash.
+- Tests `edit_table::tests::v2_lazy_tables_match_whole_ones_and_fail_closed`,
+  `v2_tables_read_from_a_segment_on_demand`, `store::edit::tests::v3_edits_open_the_same_and_fold_to_v4` and
+  `lazy_edit_tables_and_sketch_places_fail_closed`. Total: 140 unit + 2 process tests.
+- docs/research/nxdb38j-lazy-edit-tables.md with data/nxdb38j/{compose,profile,identity,rss,remember,scale2000,
+  bench-a,bench-b}.json.
+- Plan row NXDB-38k (what is left of the learned-store open cost).
+
+### Changed
+- A full open reads each `NXDBEWT2` table's header and block index only; blocks are hash-checked and validated when
+  a lookup first needs them (the checkpoint's table through the handle the open verified). Edit tables at open:
+  4.2 -> 1.1 ms on a store with 2,000 remembered pages.
+- A full open no longer opens and parses the manifest of every edited partition to get its sketch when the edits
+  recorded the sketch's place.
+- One-shot compose on the same 2,000-page store (variants in shuffled order): 29.0 -> 25.8 ms p50 after the first
+  38j edit folded it (catdb 38.3; fresh store 18.2, unchanged). NXDB-38 bench research questions 22.7 -> 20.9 ms,
+  phrases 15.9 -> 14.1 ms (catdb 50 / 34). Remember unchanged (interleaved: 15.2 vs 15.4 ms). Peak RAM of one
+  learned compose 15.2 -> 14.0 MiB (catdb 14.1). Contexts identical to 38i: 15,000 of 15,000.
+- The first edit by 38j folds a v1 to v3 checkpoint, or journal records holding `NXDBEWT1` tables, into v4 (one
+  fold: about 80 ms on a 2,000-page store). An nxdb older than 38j refuses a v4 store: run `store compact` first.
+- Test-only: the fold threshold under `cfg(test)` is 4 KiB (was 2 KiB), since records are larger.
+
 ## 2026-12-13 (NXDB-38i: router word table read per block when a query needs it)
 
 ### Added

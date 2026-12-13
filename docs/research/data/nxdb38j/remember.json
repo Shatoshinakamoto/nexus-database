@@ -1,0 +1,15 @@
+{
+ "what": "research-remember, 38i and 38j interleaved (shuffled per page) on two copies of the 38i-written 2,000-page store; 2,000-word pages from the scale generator (seed 9); first 5 not counted (38j folds v3 to v4 on its first edit)",
+ "ms": {
+  "i": {
+   "p50": 15.23,
+   "mean": 16.56,
+   "n": 120
+  },
+  "j": {
+   "p50": 15.4,
+   "mean": 16.62,
+   "n": 120
+  }
+ }
+}

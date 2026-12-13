@@ -1,0 +1,14 @@
+{
+ "what": "nxdb compose-batch, every field but compose_ms compared per question",
+ "questions": {
+  "known": 2000,
+  "topical": 2000,
+  "plain": 1000
+ },
+ "identical": {
+  "fresh_38i_vs_38j": 5000,
+  "learned_38i_vs_38j_unfolded_v3": 5000,
+  "learned_38i_vs_38j_folded_v4": 5000
+ },
+ "errors": 0
+}

@@ -1,0 +1,246 @@
+{
+ "seed": 38,
+ "document": {
+  "markdown_bytes": 205967,
+  "sections": 120,
+  "docx_bytes": 71609,
+  "pdf_bytes": 355056
+ },
+ "convert_only": {
+  "docx": {
+   "seconds": 0.021,
+   "ok": true,
+   "markdown_bytes": 205966
+  },
+  "pdf": {
+   "seconds": 0.155,
+   "ok": true,
+   "markdown_bytes": 206001
+  }
+ },
+ "import": {
+  "docx": {
+   "nxdb_first": {
+    "exit": 0,
+    "seconds": 0.056,
+    "rss_mib": 12.3,
+    "parts": 120,
+    "new": 120,
+    "teach_ms": 28.1
+   },
+   "catdb_first": {
+    "exit": 0,
+    "seconds": 1.338,
+    "rss_mib": 12.3,
+    "parts": 120,
+    "new": 120
+   },
+   "nxdb_again": {
+    "exit": 0,
+    "seconds": 0.003,
+    "rss_mib": 12.3,
+    "parts": 120,
+    "new": 0,
+    "teach_ms": 0.3
+   },
+   "catdb_again": {
+    "exit": 0,
+    "seconds": 0.035,
+    "rss_mib": 12.3,
+    "parts": 120,
+    "new": 0
+   }
+  },
+  "pdf": {
+   "nxdb_first": {
+    "exit": 0,
+    "seconds": 0.198,
+    "rss_mib": 19.1,
+    "parts": 120,
+    "new": 120,
+    "teach_ms": 27.9
+   },
+   "catdb_first": {
+    "exit": 0,
+    "seconds": 0.769,
+    "rss_mib": 18.1,
+    "parts": 120,
+    "new": 120
+   },
+   "nxdb_again": {
+    "exit": 0,
+    "seconds": 0.004,
+    "rss_mib": 12.3,
+    "parts": 120,
+    "new": 0,
+    "teach_ms": 0.5
+   },
+   "catdb_again": {
+    "exit": 0,
+    "seconds": 0.175,
+    "rss_mib": 18.3,
+    "parts": 120,
+    "new": 0
+   }
+  }
+ },
+ "document_recall": {
+  "question": {
+   "nxdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0229,
+     "min": 0.018,
+     "max": 0.0297
+    },
+    "questions": 40
+   },
+   "catdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.05,
+     "min": 0.0485,
+     "max": 0.056
+    },
+    "questions": 40
+   }
+  },
+  "phrase": {
+   "nxdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0165,
+     "min": 0.0119,
+     "max": 0.0206
+    },
+    "questions": 40
+   },
+   "catdb": {
+    "answer": 40,
+    "cited": 40,
+    "seconds": {
+     "n": 40,
+     "p50": 0.0339,
+     "min": 0.0325,
+     "max": 0.0366
+    },
+    "questions": 40
+   }
+  }
+ },
+ "pages": {
+  "count": 60,
+  "bytes_p50": 14683.0,
+  "fact_paragraph_p50": 12.0
+ },
+ "research": {
+  "remember_seconds": {
+   "nxdb": {
+    "n": 60,
+    "p50": 0.0108,
+    "min": 0.0094,
+    "max": 0.0133
+   },
+   "catdb": {
+    "n": 60,
+    "p50": 0.0122,
+    "min": 0.0103,
+    "max": 0.018
+   }
+  },
+  "remember_rss_mib": {
+   "nxdb": {
+    "n": 60,
+    "p50": 12.125,
+    "min": 12.1211,
+    "max": 12.125
+   },
+   "catdb": {
+    "n": 60,
+    "p50": 12.125,
+    "min": 12.125,
+    "max": 12.125
+   }
+  },
+  "lookup_seconds": {
+   "nxdb": {
+    "n": 60,
+    "p50": 0.0028,
+    "min": 0.0025,
+    "max": 0.0047
+   },
+   "catdb": {
+    "n": 60,
+    "p50": 0.0038,
+    "min": 0.0032,
+    "max": 0.0052
+   }
+  },
+  "fresh": {
+   "nxdb": 60,
+   "catdb": 60
+  }
+ },
+ "research_recall": {
+  "question": {
+   "nxdb": {
+    "answer": 60,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0209,
+     "min": 0.02,
+     "max": 0.0228
+    },
+    "questions": 60
+   },
+   "catdb": {
+    "answer": 8,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0502,
+     "min": 0.0477,
+     "max": 0.0544
+    },
+    "questions": 60
+   }
+  },
+  "phrase": {
+   "nxdb": {
+    "answer": 60,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0141,
+     "min": 0.0121,
+     "max": 0.0174
+    },
+    "questions": 60
+   },
+   "catdb": {
+    "answer": 8,
+    "cited": 60,
+    "seconds": {
+     "n": 60,
+     "p50": 0.0339,
+     "min": 0.0322,
+     "max": 0.0423
+    },
+    "questions": 60
+   }
+  }
+ },
+ "changed_pages": {
+  "nxdb_one_copy": 10,
+  "catdb_passages_before": 241242,
+  "catdb_passages_after": 241242,
+  "changed": 10
+ }
+}

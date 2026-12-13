@@ -1016,13 +1016,25 @@ impl Index {
     /// and refuse the result when it is set (`Store::query`, `compose`, `batch` and the MCP server do; fail closed,
     /// NIST SI-7).
     pub fn word_table_error(&self) -> Option<String> {
-        self.words.error()
+        // NXDB-38j: the committed edit word tables are checked lazily too: a failure in any of them refuses the
+        // query the same way (fail closed).
+        self.words.error().or_else(|| {
+            self.edits
+                .as_ref()
+                .and_then(|e| e.tables.iter().find_map(|(t, _)| t.error()))
+        })
     }
 
     /// NXDB-38i: reads and checks the whole router word table (and its stored totals) and keeps it in RAM: needed
     /// before anything walks every word (compaction). No-op for a resident table.
     pub(crate) fn make_words_resident(&mut self) -> Result<(), String> {
         self.words.make_resident()?;
+        // NXDB-38j: the committed edit word tables too (read whole, stored totals compared).
+        if let Some(e) = &mut self.edits {
+            for (t, _) in &mut e.tables {
+                t.make_resident()?;
+            }
+        }
         // The index keeps its own class totals (`leaf_total`, edits applied); the table's copy is not used.
         self.words.leaf_total = Vec::new();
         Ok(())

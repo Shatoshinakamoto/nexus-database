@@ -114,11 +114,14 @@ flowchart TB
   record's head. Since NXDB-38h the word count changes are stored word-major (an *edit word table* per checkpoint
   and per record) and a full open keeps them as they are: it validates them, adds their per-topic totals to the
   class totals, and a query adds a word's changes when it looks that word up (before, the open replayed every change
-  into the word table overlay: 63 ms of a 128 ms one-shot compose after 2,000 remembered pages). An edit-only open
-  reads no word counts at all.
+  into the word table overlay: 63 ms of a 128 ms one-shot compose after 2,000 remembered pages). Since NXDB-38j a
+  table stores its word count and per-topic totals (`NXDBEWT2`), so a full open reads only each table's header and
+  block index; a block is checked when a lookup first needs it (the checkpoint's table 64 KiB chunk by chunk
+  through the handle the open verified). An edit-only open reads no word counts at all.
 * **Fold:** after a commit, when the journal holds at least 256 KiB and more bytes than the checkpoint's word
-  segment (or the checkpoint is a v1 file from before NXDB-38e), the merged edits are written as a new checkpoint
-  and the journal is removed. A word count byte is rewritten about twice on average, not once per later edit.
+  segment, the merged edits are written as a new checkpoint and the journal is removed. A word count byte is
+  rewritten about twice on average, not once per later edit. The first edit by a newer nxdb also folds when the
+  checkpoint or a record uses an older table format (since NXDB-38j: anything before v4 / `NXDBEWT2`).
 * **The id index** (`ids.nxdbp`) maps every document id of the router's state to its partition: forget finds a
   document by reading one partition, not the store. It is bound to the router root; stores built before NXDB-35
   get one with `nxdb store index-ids`.
@@ -131,7 +134,9 @@ flowchart TB
   `store compact` recounts it. Measured after 2,000 remembered pages: known-item and plain-question contexts
   identical, topical hits 1,758 -> 1,773 of 2,000 ([research](../research/nxdb38h-lazy-edit-words.md)). Each edited
   partition gets a new sketch; with a sliced sketch file (NXDB-5c) the edited partitions' own sketches override
-  their stale rows, and new partitions are tested with their own sketch.
+  their stale rows, and new partitions are tested with their own sketch. Since NXDB-38j each edit records where
+  that sketch is in the file it wrote and its SHA-256: a full open reads those bytes there and uses them only when
+  the hash matches (else it opens the file as before), and checks the file's root when a query reads it.
 * **Compaction** writes a new v2 router with the folded word table, the partition list with every partition's
   expected root (the roots the store expects, never those of files as found), and attribute `edits_generation`,
   then the id index, removes the edits files and rebuilds the sliced sketch if there was one and edits were folded
@@ -145,11 +150,12 @@ flowchart TB
   another topic is a new document.
 
 Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `compact`, `index_ids`,
-`edit_bench`, `Edits`, `Edits::commit`, `Edits::maybe_fold`, `Edits::word_tables`, `IdIndex`), `store_journal.rs`
-(journal file, legacy word count codec), `edit_table.rs` (NXDB-38h edit word tables), `router.rs` (`apply_doc`,
+`edit_bench`, `Edits`, `Edits::commit`, `Edits::maybe_fold`, `Edits::word_tables`, `IdIndex`, NXDB-38j
+`SketchRef`), `store_journal.rs` (journal file, legacy word count codec), `edit_table.rs` (NXDB-38h edit word
+tables; NXDB-38j `decode_lazy`, `decode_lazy_segment`, `make_resident`), `words.rs` (`LazySrc`), `router.rs` (`apply_doc`,
 `shift_word`, `add_leaf`, `push_partition`, `set_edit_words`, `current`, `merged_table`),
 `store.rs` (`open_with` applies edits and rolls forward; NXDB-38h `open_parts` opens edited partitions on up to 4
-threads when there are 32 or more), `cache.rs` (`invalidate`).
+threads when there are 32 or more; NXDB-38j `read_sketch_refs`), `cache.rs` (`invalidate`).
 
 ## 3. How it is secure
 
@@ -163,7 +169,9 @@ threads when there are 32 or more), `cache.rs` (`invalidate`).
 | Malformed journal or word segment (NXDB-38e) | journal <= 64 MiB, head <= 16 MiB, word blob <= 32 MiB; varints <= 10 bytes; every count checked against the bytes left before a loop; topics allow-listed, words single tokens of 1 to 1,024 bytes, strictly increasing, no zero change; record heads JSON with unknown keys refused and the merged result validated like the checkpoint | `store_journal.rs` `decode_words`, `store_edit.rs` `Edits::validate` | CWE-20, CWE-400, CWE-190, CWE-129 |
 | Malformed edit word table (NXDB-38h) | `EditTable::decode` checks magic, topic count against the bytes left and the leaf cap, topic names (allow-listed, 1 to 256 bytes, strictly increasing), index length, then the whole table (block bounds, UTF-8, word order, topic positions in range, no zero count) and sums each topic's change with checked arithmetic; at open a table naming an unknown topic, or totals taking a class below zero or past u64, are refused and nothing is changed. Writes refuse changes that do not fit 32-bit zigzag counts | `edit_table.rs`, `words.rs` `load_signed`, `router.rs` `set_edit_words` | CWE-20, CWE-125, CWE-190, CWE-400 |
 | A word count below zero from hash-valid but hostile edits (NXDB-38h) | the sum of a word's changes is clamped to 0..u32::MAX per topic (never wrapped), each clamp is counted (`Index::edit_word_stats`), and `store compact` refuses to fold such edits | `router.rs` `add_changes`, `current`, `merged_table` | CWE-190, CWE-682 |
-| An older binary misreads the new blobs (NXDB-38h) | v3 checkpoints carry a new `edits_format`, word-major journal records the head key `word_table`; older readers refuse both (unknown format / unknown key) instead of decoding them as topic-major counts | `store_edit.rs` | NIST SI-7, CWE-20 |
+| An older binary misreads the new blobs (NXDB-38h) | v3 checkpoints carry a new `edits_format`, word-major journal records the head key `word_table`; older readers refuse both (unknown format / unknown key) instead of decoding them as topic-major counts. NXDB-38j: v4 checkpoints, the `parts` key `sketch` and the `NXDBEWT2` magic are refused the same way by older readers | `store_edit.rs`, `edit_table.rs` | NIST SI-7, CWE-20 |
+| A damaged edit word table block met after open (NXDB-38j) | a lazily read table checks its header, topics, block index and that the stored counts fit the index at open; a block is used only after its checkpoint chunk passed SHA-256 (or the journal record's hash) and the block passed the full table checks; a failure is sticky (`Index::word_table_error`) and makes every query surface fail closed (`router_error`, MCP `store_damaged`, compose / batch errors); fold and compaction decode the whole table and compare the stored words, pairs and totals with the computed ones | `edit_table.rs` `decode_lazy*`, `make_resident`, `words.rs` `LazySrc`, `router.rs` | NIST SI-7, CWE-20, CWE-354, CWE-636 avoided |
+| A changed sketch of an edited partition (NXDB-38j) | the bytes read at the recorded place are used only when their SHA-256 equals the one in the committed edit (hash-chained journal or chunk-verified checkpoint), the length is capped before allocating, reads are positional and bounded; otherwise the file is opened, its root compared with the committed one and the sketch read through its chunk hashes (a mismatch refuses the open). The file's root is checked when its documents are read | `store.rs` `read_sketch_refs`, `open_inner` | NIST SI-7, CWE-345, CWE-400, CWE-125 |
 | Damaged or tampered edits or id files | both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions | `store_edit.rs` `Edits::validate`, `IdIndex::load` | CWE-20, CWE-191, CWE-129, CWE-345 |
 | A damaged partition hides a duplicate (NXDB-37) | a candidate partition that fails its root or chunk check stops the teach with an error instead of being skipped | `store_edit.rs` `find_duplicate` | NIST SI-7, CWE-345 |
 | A hash collision merges two texts (NXDB-38b) | an 8-byte key match is only a candidate: the line is read from the verified partition and compared byte for byte | `store_edit.rs` `hash_match` | CWE-328, CWE-345 |
@@ -254,7 +262,9 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   topic, as before.
 * NXDB-38g: edits written by this version carry `bytes`, `sketch_bytes` and `text_keys`, which an older binary
   refuses (unknown keys): run `store compact` before opening such a store with an older nxdb. A full open (queries)
-  still opens every edited partition and reads its sketch (since NXDB-38h on up to 4 threads; row NXDB-38j).
+  still opens every edited partition and reads its sketch (since NXDB-38h on up to 4 threads). NXDB-38j: a full
+  open reads only the edited partitions' sketch bytes, at the places the edits recorded (2.1 ms for 286 partitions
+  on 4 threads, mostly SHA-256 and memory faults; row NXDB-38k).
 * NXDB-38h: the smoothing vocabulary size is fixed between compactions, so a store with many edits ranks a little
   differently from the same corpus built fresh (measured: topical hits +15 of 2,000, known and plain answers the
   same) until `store compact`. The first edit by 38h folds edits written by an older nxdb into a v3 checkpoint (one
@@ -262,6 +272,12 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   older than 38h:
   compact first. A query word is looked up in every edit word table in force (one per journal record plus the
   checkpoint's; a fold merges them into one), so a long journal costs one lookup per record and query word.
+* NXDB-38j: after 2,000 remembered pages a one-shot compose takes 25.8 ms p50 (catdb 38.3; the same binary on the
+  fresh store 18.2); still 7.5 ms over fresh: the edits head JSON (190 KB, 1.7 ms), the edited partitions' sketches
+  (2.1 ms) and freeing them at exit are row NXDB-38k. A v4 checkpoint, a `sketch` entry or an `NXDBEWT2` table is
+  refused by an nxdb older than 38j: compact first. The stored totals of a lazily read table are compared with its
+  entries only at fold and compaction (accepted risk: a hostile file that passes its hashes could skew smoothing
+  weights until then; docs/SECURITY-LOG.md).
 
 ## 7. Troubleshooting
 
@@ -325,3 +341,12 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   and `forget_base_new_topic_sliced_overrides_and_compact` now compare with the fixed vocabulary size;
   `cargo test --release -p nxdb` 134 + 2 pass, clippy `--all-targets -D warnings` clean. Benchmarks:
   [research/nxdb38h-lazy-edit-words.md](../research/nxdb38h-lazy-edit-words.md).
+* NXDB-38j (2026-12-13): `edit_table::tests::v2_lazy_tables_match_whole_ones_and_fail_closed`,
+  `v2_tables_read_from_a_segment_on_demand`, `store::edit::tests::v3_edits_open_the_same_and_fold_to_v4` (a store
+  rewritten as a 38i v3 checkpoint with `NXDBEWT1` tables opens with the same counts, scores and answers, and one
+  teach folds it to v4 with no journal left), `lazy_edit_tables_and_sketch_places_fail_closed` (a changed byte in
+  the table's last chunk fails the lookup that reads it, compose and compaction; a changed sketch byte refuses the
+  open; a changed document byte is reported unreadable and never served; restored files open with the same
+  counts); `cargo test --release -p nxdb` 140 + 2 pass, clippy `--all-targets -D warnings` clean. Compose
+  contexts identical to 38i on 15,000 of 15,000 questions (fresh, learned v3, folded v4). Benchmarks:
+  [research/nxdb38j-lazy-edit-tables.md](../research/nxdb38j-lazy-edit-tables.md).

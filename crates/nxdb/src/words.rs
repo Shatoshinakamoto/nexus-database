@@ -21,6 +21,8 @@
 //          segment's chunks are read and SHA-256 checked when a lookup first needs them, and each block gets the
 //          same checks as `load` when first used (`load_lazy`, `block`); a failure is kept and makes the caller
 //          refuse the query (`error`). `make_resident` reads and checks everything (compaction).
+//          NXDB-38j: the same lazy checks for SIGNED tables (edit word tables, edit_table.rs) whose data is in
+//          memory (a hash-chained journal record) or in a checkpoint segment at an offset (`LazySrc`).
 // Dependencies: std only (and partition.rs for checked lazy reads).
 // =============================================================================
 
@@ -247,11 +249,73 @@ pub(crate) struct Sums {
     pub leaf_total: Vec<u64>,
 }
 
+/// NXDB-38i / 38j: where a lazily checked table's data is.
+#[derive(Debug)]
+pub(crate) enum LazySrc {
+    /// `len` bytes from `base` in a partition segment, read on demand (chunks SHA-256 checked on first read).
+    Segment { seg: Arc<LazySegment>, base: u64, len: u64 },
+    /// In memory, already integrity checked as a whole by its source (a hash-chained journal record): only the
+    /// block checks are deferred.
+    Bytes(Vec<u8>),
+}
+
+impl LazySrc {
+    /// The router's whole `router/words` segment.
+    pub(crate) fn segment(seg: LazySegment) -> LazySrc {
+        let len = seg.len();
+        LazySrc::Segment {
+            seg: Arc::new(seg),
+            base: 0,
+            len,
+        }
+    }
+
+    /// Data length in bytes.
+    fn len(&self) -> u64 {
+        match self {
+            LazySrc::Segment { len, .. } => *len,
+            LazySrc::Bytes(b) => b.len() as u64,
+        }
+    }
+
+    /// Bytes `start..end` of the data (checked chunks for a segment; borrowed for memory).
+    fn read(&self, start: u64, end: u64) -> Result<Cow<'_, [u8]>, String> {
+        match self {
+            LazySrc::Segment { seg, base, len } => {
+                if start > end || end > *len {
+                    return Err("range past the end of the table".into());
+                }
+                let at = |x: u64| {
+                    base.checked_add(x)
+                        .ok_or_else(|| "range past the end of the table".to_string())
+                };
+                seg.read(at(start)?, at(end)?).map(Cow::Owned)
+            }
+            LazySrc::Bytes(b) => usize::try_from(start)
+                .ok()
+                .zip(usize::try_from(end).ok())
+                .and_then(|(a, z)| b.get(a..z))
+                .map(Cow::Borrowed)
+                .ok_or_else(|| "range past the end of the table".into()),
+        }
+    }
+
+    /// RAM held for the data so far.
+    fn loaded_bytes(&self) -> usize {
+        match self {
+            LazySrc::Segment { seg, .. } => seg.loaded_bytes(),
+            LazySrc::Bytes(b) => b.len(),
+        }
+    }
+}
+
 /// NXDB-38i: the data of a table read on demand: the segment (chunks read and SHA-256 checked on first use) and
 /// one check result per block (decided on first use, then kept).
 #[derive(Debug)]
 struct LazyWords {
-    seg: LazySegment,
+    src: LazySrc,
+    /// NXDB-38j: counts are zigzag(change) (an edit word table), checked as in `load_signed`.
+    signed: bool,
     leaves: usize,
     /// The totals as the router stores them (compared with the computed ones by `make_resident`).
     stored: Sums,
@@ -298,7 +362,7 @@ impl WordTable {
     /// Length of the data (`router/words`) in bytes, resident or not.
     fn data_len(&self) -> usize {
         match &self.lazy {
-            Some(l) => usize::try_from(l.seg.len()).unwrap_or(usize::MAX),
+            Some(l) => usize::try_from(l.src.len()).unwrap_or(usize::MAX),
             None => self.data.len(),
         }
     }
@@ -428,9 +492,18 @@ impl WordTable {
     /// and every block passes the `load` checks when first used (`block`), so a lookup never uses unchecked bytes
     /// (CWE-20, CWE-125, CWE-345, CWE-400). Totals that are well formed but disagree with the table (only a hostile
     /// writer can make that, as it can make any count) are caught by `make_resident` (compaction).
-    pub(crate) fn load_lazy(index: &[u8], seg: LazySegment, leaves: usize, sums: Sums) -> Result<WordTable, String> {
+    ///
+    /// NXDB-38j: `signed` loads an edit word table (counts are zigzag(change), checked like `load_signed`); its
+    /// per-topic totals are signed and kept by the caller, so `sums.leaf_total` must then be empty.
+    pub(crate) fn load_lazy(
+        index: &[u8],
+        src: LazySrc,
+        leaves: usize,
+        sums: Sums,
+        signed: bool,
+    ) -> Result<WordTable, String> {
         let bad = |w: &str| Err(format!("router word table is not valid: {w}"));
-        let blocks = parse_index(index, seg.len())?;
+        let blocks = parse_index(index, src.len())?;
         if !blocks.windows(2).all(|w| w[0].1 < w[1].1) {
             return bad("index words not sorted");
         }
@@ -441,7 +514,7 @@ impl WordTable {
         };
         if !words_fit
             || sums.words > MAX_WORDS
-            || sums.leaf_total.len() != leaves
+            || sums.leaf_total.len() != if signed { 0 } else { leaves }
             || sums.pairs < sums.words
             || sums.pairs > sums.words.saturating_mul(leaves as u64)
         {
@@ -451,7 +524,8 @@ impl WordTable {
         Ok(WordTable {
             data: Vec::new(),
             lazy: Some(Arc::new(LazyWords {
-                seg,
+                src,
+                signed,
                 leaves,
                 stored: sums.clone(),
                 checked,
@@ -477,9 +551,11 @@ impl WordTable {
         if let Some(e) = lz.error.get() {
             return Err(e.clone());
         }
-        let data = lz.seg.read(0, lz.seg.len())?;
-        let full = WordTable::load(&self.index_bytes(), data, lz.leaves)?;
-        if full.sums() != lz.stored {
+        let data = lz.src.read(0, lz.src.len())?.into_owned();
+        let (full, _) = WordTable::load_with(&self.index_bytes(), data, lz.leaves, lz.signed)?;
+        if (full.words, full.pairs) != (lz.stored.words, lz.stored.pairs)
+            || (!lz.signed && full.leaf_total != lz.stored.leaf_total)
+        {
             return Err("router word totals do not match its word table; the store is inconsistent".into());
         }
         *self = full;
@@ -495,23 +571,23 @@ impl WordTable {
             return self.data.get(start..end).map(Cow::Borrowed);
         };
         let end = self.blocks.get(bi + 1).map_or(self.data_len(), |b| b.0);
-        let got = lz.seg.read(start as u64, end as u64).and_then(|d| {
+        let got = lz.src.read(start as u64, end as u64).and_then(|d| {
             lz.checked[bi]
                 .get_or_init(|| {
                     let mut sums = BlockSums {
                         words: 0,
                         pairs: 0,
-                        leaf_total: vec![0; lz.leaves],
-                        signed_total: Vec::new(),
+                        leaf_total: if lz.signed { Vec::new() } else { vec![0; lz.leaves] },
+                        signed_total: if lz.signed { vec![0; lz.leaves] } else { Vec::new() },
                     };
                     let next = self.blocks.get(bi + 1).map(|b| &*b.1);
-                    check_block(&d, &self.blocks[bi].1, next, lz.leaves, false, &mut sums)
+                    check_block(&d, &self.blocks[bi].1, next, lz.leaves, lz.signed, &mut sums)
                 })
                 .map_err(|w| format!("router word table is not valid: {w}"))?;
             Ok(d)
         });
         match got {
-            Ok(d) => Some(Cow::Owned(d)),
+            Ok(d) => Some(d),
             Err(e) => {
                 // SECURITY: fail closed: the failure is kept so the query that needed this block is refused by its
                 // caller (`Index::word_table_error`), and every later use of the block fails too (NIST SI-7).
@@ -565,7 +641,7 @@ impl WordTable {
     /// RAM held by the table, bytes (a lazy table counts the chunks read so far).
     pub(crate) fn bytes(&self) -> usize {
         let data = match &self.lazy {
-            Some(l) => l.seg.loaded_bytes(),
+            Some(l) => l.src.loaded_bytes(),
             None => self.data.len(),
         };
         data + self.blocks.iter().map(|(_, w)| w.len() + 24).sum::<usize>()
@@ -819,7 +895,7 @@ mod tests {
             1 << 30,
         );
         let seg = r.lazy_segment("router/words").unwrap();
-        WordTable::load_lazy(&ix.unwrap(), seg, leaves, sums)
+        WordTable::load_lazy(&ix.unwrap(), LazySrc::segment(seg), leaves, sums, false)
     }
 
     #[test]

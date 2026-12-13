@@ -26,7 +26,10 @@ router:
 * open reads only `router.nxdbp` (and `edits.nxdbp` / `edits.journal` when edits are in force): a partition file is
   opened when a question reads it, and its Merkle root must equal the root the router (or the committed edits) lists
   for it, or it is refused and named in `partitions_unreadable`. A whole file swapped for another valid partition is
-  caught this way.
+  caught this way. Edited partitions are the exception at a full open that uses the sliced sketch: their own
+  `router/sketch` bytes are read there, at the offset the committed edit recorded, and used only when they match
+  the recorded SHA-256 (NXDB-38j; else the file is opened and its root and chunks checked at open, as before);
+  their root is checked when a question reads them ([nxdb-store-edits.md](nxdb-store-edits.md)).
 * a `pNNNNNN.nxdbp` file that neither the router nor the edits list makes open fail (`not listed by the
   router`): a planted partition is never picked up.
 * a listed file that is missing keeps its place and is reported unreadable when a question needs it.

@@ -48,7 +48,11 @@
 //     (NIST SI-7, CWE-345). A partition file in `parts/` that neither the router nor the edits list makes open
 //     fail (no planted partitions). The word table is fully validated (words.rs) and topic totals saturate
 //     (CWE-20, CWE-190, CWE-400).
-// Dependencies: partition.rs, router.rs, storage.rs, cache.rs; serde_json (pinned). No new dependency.
+//   - NXDB-38j: a full open takes an edited partition's sketch from the place its committed edit recorded, only
+//     when the bytes' SHA-256 equals the recorded one (`read_sketch_refs`: length capped before allocating,
+//     positional bounded reads); otherwise the file is opened, its root compared with the committed one and the
+//     sketch read through its chunk hashes. Its root is checked when a query reads it (NIST SI-7, CWE-345, CWE-400).
+// Dependencies: partition.rs, router.rs, storage.rs, cache.rs; serde_json and sha2 (pinned). No new dependency.
 // =============================================================================
 
 #[path = "store_edit.rs"]
@@ -89,6 +93,7 @@ use crate::sliced::{SlicedSketch, SlicedUse};
 use crate::storage::{self, DeviceClass};
 use crate::words::WordTable;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -237,7 +242,7 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
     let mut records = Vec::with_capacity(n);
     for (i, (shard, (leaf, jsonl, grams, doc_ids, hashes))) in shards.into_iter().enumerate() {
         let path = parts_dir.join(part_file(i));
-        let (root, bloom) = write_part(&path, &shard, &leaf, &jsonl, &grams, &hashes, sketch_bits)?;
+        let (root, bloom, _) = write_part(&path, &shard, &leaf, &jsonl, &grams, &hashes, sketch_bits)?;
         written += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         ids.extend(doc_ids.into_iter().map(|d| (d, i as u32)));
         records.push(PartRecord {
@@ -276,8 +281,8 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
 
 /// Writes one shard partition: `docs/jsonl`, the word-pair sketch of `grams` and (NXDB-38b) the text hashes of its
 /// documents (`hashes`: [`HASH_RECORD`]-byte records in line order, see [`push_hash`]). Used by `build` and by teach /
-/// forget (NXDB-35), so the same documents always give the same bytes and the same Merkle root. Returns the root
-/// and the sketch.
+/// forget (NXDB-35), so the same documents always give the same bytes and the same Merkle root. Returns the root,
+/// the sketch and (NXDB-38j) where the sketch is in the file with its SHA-256.
 pub(crate) fn write_part(
     path: &Path,
     shard: &str,
@@ -286,7 +291,7 @@ pub(crate) fn write_part(
     grams: &[Vec<u8>],
     hashes: &[u8],
     sketch_bits: u32,
-) -> Result<(String, router::Bloom), String> {
+) -> Result<(String, router::Bloom, edit::SketchRef), String> {
     write_part_sketched(
         path,
         shard,
@@ -312,7 +317,7 @@ pub(crate) fn write_part_sketched(
     items: u64,
     hashes: &[u8],
     sketch_bits: u32,
-) -> Result<(String, router::Bloom), String> {
+) -> Result<(String, router::Bloom, edit::SketchRef), String> {
     let sketch = bloom.to_bytes();
     let reserve =
         16 * 1024 + (jsonl.len() as u64 / CHUNK + sketch.len() as u64 / CHUNK + hashes.len() as u64 / CHUNK + 3) * 80;
@@ -349,7 +354,20 @@ pub(crate) fn write_part_sketched(
         hashes.len() as u64,
     )
     .map_err(|e| e.to_string())?;
-    Ok((w.finish().map_err(|e| e.to_string())?.root, bloom))
+    let m = w.finish().map_err(|e| e.to_string())?;
+    // NXDB-38j: where the sketch is and its SHA-256, for the edit that records this file: a full store open then
+    // reads the sketch at that position and checks the hash instead of parsing the file's manifest.
+    let at = m
+        .segments
+        .iter()
+        .find(|s| s.name == "router/sketch")
+        .map(|s| s.offset)
+        .ok_or("partition written without a sketch")?;
+    let sref = edit::SketchRef {
+        at,
+        sha256: crate::partition::hex(&Sha256::digest(&sketch)),
+    };
+    Ok((m.root, bloom, sref))
 }
 
 /// NXDB-38b: segment holding one record per document line: the first 8 bytes of SHA-256 of the document's text, then
@@ -607,7 +625,7 @@ fn read_router(rr: &mut PartitionReader) -> Result<RouterState, String> {
                         return Err("segment router/words is larger than its cap".into());
                     }
                     let sums = read_word_sums(rr, l.leaves.len())?;
-                    WordTable::load_lazy(&index, seg, l.leaves.len(), sums)?
+                    WordTable::load_lazy(&index, crate::words::LazySrc::segment(seg), l.leaves.len(), sums, false)?
                 }
                 None => {
                     let data = read_segment(rr, "router/words", MAX_TOPICS_BYTES)?;
@@ -735,6 +753,52 @@ fn open_parts(parts: &Path, todo: &[(String, bool)]) -> HashMap<String, Result<O
         hs.into_iter()
             // A panicking thread loses only its results: those files are opened again on the caller's thread.
             .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
+}
+
+/// NXDB-38j: reads the sketches `todo` names, each `(partition position, place, length)` in `files`, on up to
+/// MAX_OPEN_THREADS threads: the bytes at the recorded place, accepted only when their SHA-256 is the one the
+/// committed edit recorded (then parsed). Results are in `todo` order; an error means "read the file instead".
+///
+/// Security: the expected hash comes from the hash-chained journal or the chunk-verified checkpoint, so the bytes
+/// used are exactly the sketch the edit wrote (NIST SI-7, CWE-345); the length is capped before allocating
+/// (CWE-400); reads are positional and bounded (CWE-125). The file's root is checked when its documents are read.
+fn read_sketch_refs(files: &[PathBuf], todo: &[(usize, edit::SketchRef, u64)]) -> Vec<Result<router::Bloom, String>> {
+    let one = |(p, r, len): &(usize, edit::SketchRef, u64)| -> Result<router::Bloom, String> {
+        if *len > MAX_SKETCH_BYTES || *len == 0 {
+            return Err("sketch size out of range".into());
+        }
+        let path = files.get(*p).ok_or("no such partition")?;
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; *len as usize];
+        crate::partition::read_exact_at(&f, &mut buf, r.at).map_err(|e| e.to_string())?;
+        // SECURITY: only the exact bytes the edit recorded are used (NIST SI-7).
+        if crate::partition::hex(&Sha256::digest(&buf)) != r.sha256 {
+            return Err("sketch does not match its recorded hash".into());
+        }
+        router::Bloom::from_bytes(&buf)
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .clamp(1, MAX_OPEN_THREADS)
+        .min(todo.len() / PARALLEL_OPEN_MIN)
+        .max(1);
+    if threads == 1 {
+        return todo.iter().map(one).collect();
+    }
+    let per = todo.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let hs: Vec<_> = todo
+            .chunks(per)
+            .map(|c| (c.len(), s.spawn(move || c.iter().map(one).collect::<Vec<_>>())))
+            .collect();
+        hs.into_iter()
+            // A panicking thread loses only its results: those sketches are read from their files instead.
+            .flat_map(|(n, h)| {
+                h.join()
+                    .unwrap_or_else(|_| (0..n).map(|_| Err("read thread failed".to_string())).collect())
+            })
             .collect()
     })
 }
@@ -952,14 +1016,21 @@ impl Store {
         // list) are opened on a few threads first: 11 ms for 286 edited partitions on one thread, mostly the
         // SHA-256 check of the chunk holding each sketch. The loop below then takes their results in order; a file
         // whose root is not the committed one is handled there as before (roll forward or refuse).
-        let lazy_edit = |n: &str, pe: Option<&edit::PartEdit>| {
-            pe.is_some_and(|pe| {
-                !models
-                    && unpublished.is_some_and(|u| !u.contains(n))
-                    && pe.bytes.is_some()
-                    && pe.sketch_bytes.is_some()
-            })
+        // NXDB-38j: a full open that may use the sliced sketch needs each edited partition's own sketch (its sliced
+        // rows are stale). When the committed edit recorded where that sketch is and its SHA-256, it is read there
+        // and checked (`read_sketch_refs`) instead of opening the file and parsing its manifest: 3.8 ms for 286
+        // edited partitions on 4 threads. The file's root is then checked when a query reads it, as for listed
+        // partitions (NXDB-36) and edit-only opens (NXDB-38g).
+        let quick_sketch = models && (prefer_sliced || matches!(sliced_use, SlicedUse::Ram | SlicedUse::Disk));
+        let take_from_edit = |n: &str, pe: &edit::PartEdit| {
+            (!models || (quick_sketch && pe.sketch.is_some()))
+                && unpublished.is_some_and(|u| !u.contains(n))
+                && pe.bytes.is_some()
+                && pe.sketch_bytes.is_some()
         };
+        let lazy_edit = |n: &str, pe: Option<&edit::PartEdit>| pe.is_some_and(|pe| take_from_edit(n, pe));
+        // NXDB-38j: (partition position, sketch place, sketch bytes) read after the loop.
+        let mut quick: Vec<(usize, edit::SketchRef, u64)> = Vec::new();
         // With a router list (v2), only edited partitions can need a read (every other name is listed); a v1
         // router lists none, so every file is read.
         let todo: Vec<(String, bool)> = match (&listed, &edits) {
@@ -987,7 +1058,7 @@ impl Store {
             // publish is known to be finished: the file is not opened here. Its root is checked when it is read
             // (`open_part`, `read_raw_sketch`: a partition that does not have the committed root is refused).
             if let Some((pe, bytes, sk)) = pe
-                .filter(|_| !models && unpublished.is_some_and(|u| !u.contains(&n)))
+                .filter(|pe| take_from_edit(&n, pe))
                 .and_then(|pe| Some((pe, pe.bytes?, pe.sketch_bytes?)))
             {
                 let leaf = leaf_of
@@ -998,7 +1069,10 @@ impl Store {
                     base_roots.push((n.clone(), b.clone()));
                 }
                 sketch_bytes = sketch_bytes.saturating_add(sk);
-                deferred.push(index.partitions.len());
+                match (&pe.sketch, models) {
+                    (Some(r), true) => quick.push((index.partitions.len(), r.clone(), sk)),
+                    _ => deferred.push(index.partitions.len()),
+                }
                 index.push_partition(PartitionInfo {
                     name: pe.shard.clone(),
                     leaf,
@@ -1083,6 +1157,29 @@ impl Store {
                 sketch_bytes: seg_len,
             });
             files.push(path);
+        }
+        // NXDB-38j: the edited partitions' own sketches from the places the edits recorded; one that cannot be read
+        // there or does not match its hash is read from the file after the file's root check, as before 38j.
+        for ((p, _, _), got) in quick.iter().zip(read_sketch_refs(&files, &quick)) {
+            let own = match got {
+                Ok(b) => b,
+                Err(_) => {
+                    // Errors name the partition file (never the folder), as the pre-38j path did.
+                    let n = files[*p]
+                        .file_name()
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let mut r = PartitionReader::open(&files[*p]).map_err(|e| format!("{n}: {e}"))?;
+                    // SECURITY: the file must be the committed one (NIST SI-7, CWE-345); its chunk hashes then
+                    // refuse changed sketch bytes (CWE-354).
+                    if r.manifest().root != metas[*p].root {
+                        return Err("an edited partition changed while the store was opened; open it again".into());
+                    }
+                    let b = read_segment(&mut r, "router/sketch", MAX_SKETCH_BYTES).map_err(|e| format!("{n}: {e}"))?;
+                    router::Bloom::from_bytes(&b).map_err(|e| format!("{n}: {e}"))?
+                }
+            };
+            overrides.push((*p, own));
         }
         // NXDB-38b: an edit-only handle uses sketches only to look for a duplicate in a topic of more than 64
         // partitions (smaller topics are checked through the partitions' own records); without such a topic it

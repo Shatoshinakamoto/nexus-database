@@ -1,0 +1,56 @@
+{
+ "what": "median of 30 one-shot composes, ms since the start of Store::open (cumulative), scratch timers (not committed); learned = 2,000 remembered pages written by the J2 build; 286 edited partitions",
+ "before_38j_learned": {
+  "edits_load": 1.9,
+  "edits_apply_word_tables": 4.2,
+  "open_286_edited_partitions": 3.6
+ },
+ "j1_learned": {
+  "edits_apply_word_tables": 1.1
+ },
+ "j2": {
+  "fresh": {
+   "read_router": 2.34,
+   "edits_load": 2.38,
+   "edits_apply": 2.38,
+   "list_parts": 2.86,
+   "open_parts": 3.19,
+   "loop": 3.73,
+   "sketch_reads": 3.77,
+   "sliced": 4.16,
+   "device_class": 4.3
+  },
+  "learned": {
+   "read_router": 2.32,
+   "edits_load": 4.01,
+   "edits_apply": 4.66,
+   "list_parts": 5.25,
+   "open_parts": 5.76,
+   "loop": 6.42,
+   "sketch_reads": 8.54,
+   "sliced": 9.04,
+   "device_class": 9.18
+  }
+ },
+ "j2_learned_sketch_reads_cpu_ms_summed_over_4_threads": {
+  "open": 0.47,
+  "read": 0.67,
+  "sha256": 2.21,
+  "parse": 1.43,
+  "close": 0.15
+ },
+ "sha256_one_core_286_x_8212_bytes_ms": {
+  "sha2_0_10_9": 1.55,
+  "ring_0_17_14": 1.54
+ },
+ "drop_store_at_exit_ms": {
+  "fresh": 0.3,
+  "learned": 0.74
+ },
+ "edits_head_json_bytes_learned": {
+  "total": 189923,
+  "parts": 86904,
+  "ids_added": 53541,
+  "text_keys": 62260
+ }
+}
