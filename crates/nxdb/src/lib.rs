@@ -18,6 +18,7 @@
 //            - cache:       shared parsed-partition cache: single-flight loads, byte cap, use-count admission (NXDB-18)
 //            - compose:     focal context composer: route, rank, dedupe, compress, provenance, token budget (NXDB-6)
 //            - explain:     why a question got its context: sketch, runs, topics and word pushes (NXDB-40a)
+//            - catalog:     database catalog over split files: genesis, generations, verify, chain log (NXDB-59)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -31,6 +32,8 @@
 // =============================================================================
 
 pub mod cache;
+/// NXDB-59: the database catalog, one root file over a database's split files.
+pub mod catalog;
 pub mod compose;
 pub mod decision;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).

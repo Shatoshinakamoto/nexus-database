@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-59: database catalog over split files)
+
+### Added
+- `nxdb db init / commit / verify / log / show` (`crates/nxdb/src/catalog.rs`): a database folder with one root file,
+  `catalog.nxdbp`, listing every file of every member store with its size and Merkle root or SHA-256; each commit
+  writes generation `catalogs/gNNNNNNNN.nxdbp` naming the previous root, back to the genesis catalog, whose root is
+  the database's identity. Verify reports missing, changed and unlisted (planted) files; log checks the chain.
+- Format page [files/nxdb-catalog.md](files/nxdb-catalog.md), feature page
+  [features/database-catalog.md](features/database-catalog.md).
+
+### Changed
+- Plan: owner decision O-1 recorded (NXDB's own API over HTTPS first, 2026-12-13 09:02Z); row NXDB-59 first step
+  built.
+
 ## 2026-12-13 (Plan: true conversion, database-driven execution, NXDB server)
 
 ### Added

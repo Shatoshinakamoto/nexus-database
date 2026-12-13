@@ -1,5 +1,28 @@
 # Security log
 
+## 2026-12-13 — Database catalog: integrity over a database's split files (NXDB-59)
+- **Type:** hardening (new integrity control and new file format, fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-59, CWE-345, CWE-367, CWE-400, CWE-459, CWE-667
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/catalog.rs`, `nxdb db` in `crates/nxdb/src/bin/nxdb.rs`; `store::edit` made
+  crate-visible so a commit can hold a store's edit lock
+- **What changed:** a database folder gets `catalog.nxdbp` (a chunk-verified partition) listing every member file
+  with size and Merkle root or SHA-256, chained per generation back to the genesis catalog. Commit reads every
+  partition fully under the store's edit lock and refuses links, special files, unfinished writes, files that do not
+  verify, overlapping or out-of-folder members, and a current catalog that differs from the newest generation file
+  (no forked or rolled-back chain). Verify reports missing, changed and unlisted files; log stops at the first
+  generation that does not link. Caps: 256 MiB catalog, 4,096 members, 1,000,000 files per member, 4,000,000 in all.
+- **Why it is secure now:** a changed, removed or planted file anywhere in the database is detected against a
+  verified root (NIST SI-7, AU-10); paths are allow-listed and links never followed (CWE-22, CWE-59); commits are
+  serialised and atomic (CWE-367, CWE-459, CWE-667).
+- **Accepted risk:** the catalog proves consistency, not origin, unless it is signed (`nxdb sign`); old generations
+  name files that later edits may have rewritten (reported by `verify --generation N`; content-addressed snapshots
+  are a later step); `created_unix_ms` is the committer's clock.
+- **Verification:** `cargo test --release -p nxdb`: 4 new catalog tests (genesis / commit / verify / log chain;
+  planted, changed and missing files; a rewritten generation and a rolled-back current catalog; bad names, paths,
+  links, overlaps and unfinished writes) plus the full suite; clippy `-D warnings` clean; a real two-store database
+  (2,922 files, 517 MB): planted partition reported `unlisted`, removed one `missing`, exit 1.
+
 ## 2026-12-13 — Chat hook interface of `nxdb compose` and the sentence search (NXDB-39)
 - **Type:** hardening (new input path, bounded) and accepted risk
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-74, CWE-214, CWE-400

@@ -56,7 +56,7 @@
 // =============================================================================
 
 #[path = "store_edit.rs"]
-mod edit;
+pub(crate) mod edit;
 #[path = "store_import.rs"]
 mod import;
 #[path = "store_journal.rs"]

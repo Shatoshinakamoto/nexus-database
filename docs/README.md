@@ -52,12 +52,14 @@
 | [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
 | [features/store-edits.md](features/store-edits.md) | Teach and forget one document in a store; append-only commit journal (NXDB-38e); compaction; crash recovery (`nxdb store teach / forget / compact`) |
 | [features/explain-and-history.md](features/explain-and-history.md) | Why a question got its context (`nxdb explain`) and what a store had learned at a moment (`nxdb store history --at`) |
+| [features/database-catalog.md](features/database-catalog.md) | Database catalog: one root file over a database's split files, genesis and generations, verify and chain log (`nxdb db`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
 | [files/nxdb-research-cache.md](files/nxdb-research-cache.md) | `research.nxdbp` (v3 checkpoint: binary index + entry lines), `research.journal` and `research-hits.bin`: research cache entries (link, title, topic, document references, times, hits) and the store stamp |
 | [files/nxdb-store-edits.md](files/nxdb-store-edits.md) | Store edit files: `edits.journal` (NXDB-38e), `edits.nxdbp` checkpoint (`nxdb-edits-v2`, v1 read), `ids.nxdbp` (`nxdb-ids-v1`), `edits-log.jsonl`, `edit.lock`, `imports.nxdbp`, `.next` files |
+| [files/nxdb-catalog.md](files/nxdb-catalog.md) | `catalog.nxdbp`, `catalogs/gNNNNNNNN.nxdbp`, `catalog.lock` (`nxdb-catalog-v1`): members, files, roots, generation chain |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
 | [commands/nxdb.md](commands/nxdb.md) | Every `nxdb` subcommand and flag |

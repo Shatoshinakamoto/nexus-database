@@ -34,8 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    compose, decision, escalate, explain, feasibility, gguf, guards, mcp, placement, router, safeguards, sign, sliced,
-    storage, store, wear, write_probe,
+    catalog, compose, decision, escalate, explain, feasibility, gguf, guards, mcp, placement, router, safeguards, sign,
+    sliced, storage, store, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -73,6 +73,11 @@ const USAGE: &str = "usage:
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
+  nxdb db init <new-db-dir> --name NAME
+  nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
+  nxdb db verify <db-dir> [--generation N] [--full]
+  nxdb db log <db-dir> [--last N]
+  nxdb db show <db-dir> [--generation N] [--files]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
@@ -1166,6 +1171,84 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             let srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg).map_err(rt)?;
             mcp::serve(&srv, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| rt(e.to_string()))
+        }
+        Some("db") => {
+            // NXDB-59: the database catalog, one root file over a database's split files (genesis, generations,
+            // verify, chain log). Paths and names are checked by the catalog module (allow-lists, no links).
+            let d = args
+                .get(2)
+                .map(Path::new)
+                .ok_or_else(|| usage("db needs a subcommand and a database folder"))?;
+            let gen_flag =
+                || -> Result<Option<u64>, (u8, String)> { num::<u64>(args, "--generation").map_err(|e| usage(&e)) };
+            match args.get(1).map(String::as_str) {
+                Some("init") => {
+                    let name = flag(args, "--name").ok_or_else(|| usage("db init needs --name NAME"))?;
+                    print(&catalog::init(d, name).map_err(rt)?).map_err(rt)
+                }
+                Some("commit") => {
+                    let mut add = Vec::new();
+                    for spec in flags_all(args, "--add") {
+                        let (n, p) = spec
+                            .split_once('=')
+                            .ok_or_else(|| usage("--add needs NAME=RELATIVE-PATH"))?;
+                        add.push((n.to_string(), p.to_string()));
+                    }
+                    let remove: Vec<String> = flags_all(args, "--remove").into_iter().map(str::to_string).collect();
+                    if add.len() + remove.len() > 4096 {
+                        return Err(usage("at most 4096 --add / --remove flags"));
+                    }
+                    print(&catalog::commit(d, &add, &remove).map_err(rt)?).map_err(rt)
+                }
+                Some("verify") => {
+                    let full = args.iter().any(|a| a == "--full");
+                    let v = catalog::verify(d, gen_flag()?, full).map_err(rt)?;
+                    print(&v).map_err(rt)?;
+                    if v.ok {
+                        Ok(())
+                    } else {
+                        Err(rt("files differ from the catalog".to_string()))
+                    }
+                }
+                Some("log") => {
+                    let last = match num::<usize>(args, "--last").map_err(|e| usage(&e))? {
+                        None => 20,
+                        Some(v) if v <= 100_000 => v,
+                        Some(_) => return Err(usage("--last must be in 0..=100000")),
+                    };
+                    let l = catalog::log(d, last).map_err(rt)?;
+                    print(&l).map_err(rt)?;
+                    if l.chain_ok && l.current_is_latest {
+                        Ok(())
+                    } else {
+                        Err(rt(
+                            "the catalog chain is broken or catalog.nxdbp is not the newest generation".to_string(),
+                        ))
+                    }
+                }
+                Some("show") => {
+                    let (mut c, root) = catalog::load(d, gen_flag()?).map_err(rt)?;
+                    let files = args.iter().any(|a| a == "--files");
+                    let summary: Vec<serde_json::Value> = c
+                        .members
+                        .iter_mut()
+                        .map(|m| {
+                            let bytes: u64 = m.files.iter().map(|f| f.bytes).sum();
+                            let mut v = serde_json::json!({"name": m.name, "kind": m.kind, "path": m.path,
+                                "router_root": m.router_root, "files": m.files.len(), "bytes": bytes});
+                            if files {
+                                v["file_list"] = serde_json::to_value(std::mem::take(&mut m.files)).unwrap_or_default();
+                            }
+                            v
+                        })
+                        .collect();
+                    print(&serde_json::json!({"database": c.database, "generation": c.generation,
+                        "catalog_root": root, "genesis_root": c.genesis_root, "prev_root": c.prev_root,
+                        "created_unix_ms": c.created_unix_ms, "members": summary}))
+                    .map_err(rt)
+                }
+                _ => Err(usage("db subcommands: init, commit, verify, log, show")),
+            }
         }
         Some("store") => {
             // Bounded numeric flags (CWE-20, CWE-400).

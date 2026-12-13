@@ -161,6 +161,19 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
+| `db init <new-db-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-59: creates a database folder with `catalogs/` and the genesis catalog (generation 0, no members); prints `{database, generation, catalog_root, genesis_root, members, files, bytes, seconds}` ([feature](../features/database-catalog.md), [format](../files/nxdb-catalog.md)) |
+| | `--name NAME` | string | required | 1..64 of `[A-Za-z0-9._-]`, not starting with `.` | Database name, kept in every generation |
+| `db commit <db-dir>` | folder | path | required | a database from `db init` | Writes the next generation: every member captured under its store's edit lock (each partition read and checked, other files hashed); links, unfinished writes (`.next`, temp files), files that do not verify and overlapping members are refused; prints the same report as `init` |
+| | `--add NAME=PATH` | string, repeatable | none | NAME 1..32 of `[a-z0-9_-]`; PATH relative, 1..4 parts of `[A-Za-z0-9._-]`, an `nxdb-store-v1` folder inside the database | Adds a member (at most 4,096 `--add` / `--remove` in all) |
+| | `--remove NAME` | string, repeatable | none | an existing member | Drops a member from the new generation (its files are not touched) |
+| `db verify <db-dir>` | folder | path | required | | Read-only: compares today's files with a generation; prints `{database, generation, catalog_root, genesis_root, full, ok, members[{name, files, missing, changed, unlisted, missing_paths, changed_paths, unlisted_paths}], seconds}` (100 paths per list); exit 1 when anything differs |
+| | `--generation N` | int | current | an existing generation | Check against an older generation |
+| | `--full` | switch | off | | Also read every chunk of every partition (default: manifests, sizes, other files' SHA-256) |
+| `db log <db-dir>` | folder | path | required | | Read-only: walks `catalogs/` from genesis and checks the chain; prints `{database, generations, chain_ok, first_bad_generation, genesis_root, current_root, current_is_latest, tail[{generation, root, created_unix_ms, members, files}]}`; exit 1 when the chain breaks or `catalog.nxdbp` is not the newest generation |
+| | `--last N` | int | 20 | 0..100,000 | Entries shown in `tail` |
+| `db show <db-dir>` | folder | path | required | | Read-only: a generation's members (`name, kind, path, router_root, files, bytes`) and roots |
+| | `--generation N` | int | current | | Which generation |
+| | `--files` | switch | off | | Also print every member's file list (`file_list`) |
 | `mcp` | | | | | MCP server over stdio for agents, read-only tools only ([feature](../features/mcp-server.md)); runs until stdin closes |
 | | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
 | | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
@@ -263,6 +276,9 @@ nxdb store log ~/stores/dbpedia --last 5
 nxdb store compact ~/stores/dbpedia
 cp -r ~/stores/dbpedia /tmp/copy && nxdb store edit-bench /tmp/copy ~/rb-data/s200/corpus.jsonl --n 200
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sketch-ram-mb 0
+# NXDB-59: a database of several stores under one catalog, then check it
+nxdb db init ~/dbs/main --name main && mkdir -p ~/dbs/main/stores && nxdb store build corpus.jsonl ~/dbs/main/stores/wiki
+nxdb db commit ~/dbs/main --add wiki=stores/wiki && nxdb db verify ~/dbs/main --full && nxdb db log ~/dbs/main
 # NXDB-40: why a question got its context; what the store had learned at a moment
 nxdb explain ~/stores/dbpedia "Who is Edwin Towler?"
 nxdb store history ~/stores/dbpedia --at 2026-12-12T12:00:00Z
