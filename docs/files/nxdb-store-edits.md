@@ -1,55 +1,125 @@
-# Store edit files: `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock`, `imports.nxdbp` (NXDB-35, 38b)
+# Store edit files: `edits.journal`, `edits.nxdbp`, `ids.nxdbp`, `edits-log.jsonl`, `edit.lock`, `imports.nxdbp` (NXDB-35, 38b, 38e)
 
 **What:** the files that let a routed store ([layout](nxdb-store-layout.md)) teach and forget single documents.
-**Written by:** `nxdb store build` (`ids.nxdbp`), `nxdb store teach / forget` (`edits.nxdbp`, one partition,
-`edit.lock`), `nxdb store compact` (`router.nxdbp`, `ids.nxdbp`, removes `edits.nxdbp`), `nxdb store index-ids`
-(`ids.nxdbp`). **Read by:** every store open (`crates/nxdb/src/store.rs`, `store_edit.rs`). Feature page:
+**Written by:** `nxdb store build` (`ids.nxdbp`), `nxdb store teach / forget / research-remember / import`
+(`edits.journal`, sometimes `edits.nxdbp`, one partition per document, `edit.lock`), `nxdb store compact`
+(`router.nxdbp`, `ids.nxdbp`, removes `edits.nxdbp` and `edits.journal`), `nxdb store index-ids` (`ids.nxdbp`).
+**Read by:** every store open (`crates/nxdb/src/store.rs`, `store_edit.rs`, `store_journal.rs`). Feature page:
 [features/store-edits.md](../features/store-edits.md). Added 2026-12-12 for NXDB-35 (owner goal: NXDB must do
-everything catdb does, better).
+everything catdb does, better); journal added 2026-12-13 for NXDB-38e.
 
 All `.nxdbp` files here are ordinary partition files ([nxdb-partition-format.md](nxdb-partition-format.md)):
 chunk SHA-256s and a Merkle root, so `nxdb verify`, `nxdb ls` and `nxdb sign` work on them.
 
-## `edits.nxdbp` (`nxdb-edits-v1`)
+## How the edits in force are stored (NXDB-38e)
 
-Present only while edits are in force (between the first edit and the next `store compact`).
+The edits since the router was last written are the **checkpoint** `edits.nxdbp` (optional) plus the records of
+**`edits.journal`** (optional) replayed over it, in order:
+
+```mermaid
+flowchart LR
+  R[router.nxdbp<br/>edits_generation G0] --> C[edits.nxdbp checkpoint<br/>generation G1, root C]
+  C --> J1[journal record G1+1]
+  J1 --> J2[journal record G1+2]
+  J2 --> Jn[... last committed record]
+```
+
+* **Commit** of an edit = one record appended to `edits.journal` and data-synced (`fdatasync`). Before NXDB-38e
+  the whole `edits.nxdbp` was rewritten instead, which grew with every earlier edit.
+* **Fold**: after a commit, when the journal holds at least 256 KiB and more bytes than the checkpoint's word
+  segment (or when the checkpoint is still a v1 file), the merged edits are written as a new v2 checkpoint (synced
+  temp file, rename, folder sync) and the journal is removed. Each byte of word counts is thus rewritten about
+  twice on average instead of once per edit. A fold that fails leaves the journal in force (the next edit tries
+  again).
+* **Compaction** folds everything into `router.nxdbp` and `ids.nxdbp` and removes both files.
+
+## `edits.nxdbp` checkpoint (`nxdb-edits-v2`; `nxdb-edits-v1` still read)
+
+Present only while edits are in force and a fold (or a pre-38e edit) wrote it.
 
 | Attribute | Value |
 |---|---|
 | `store_format` | `nxdb-store-v1` |
-| `edits_format` | `nxdb-edits-v1` |
-| `generation` | edit counter (raised by one per edit; continues after a compaction) |
+| `edits_format` | `nxdb-edits-v2` (written now) or `nxdb-edits-v1` (written before NXDB-38e: read, then replaced by a v2 checkpoint at the next edit) |
+| `generation` | edit counter of the last edit folded in (raised by one per edit; continues after a compaction) |
 | `base_router_root` | Merkle root of the `router.nxdbp` these edits apply to |
 | `ids_base` (NXDB-38b, optional) | first id above every id in `ids.nxdbp`, once a teach read it: a hint that spares the next teach reading the id index. An unparsable value is ignored (the index is read instead) |
 
-Since NXDB-38b the file is replaced atomically: a synced temp file renamed over `edits.nxdbp`, then the folder
-synced. A batch (an import, a page's parts) is one commit.
+The file is replaced atomically: a synced temp file renamed over `edits.nxdbp`, then the folder synced.
 
-One segment `router/edits` (kind `meta`), JSON with exactly these keys (unknown keys refused):
+Segment `router/edits` (kind `meta`): JSON with exactly these keys (unknown keys refused):
 
 | Key | Type | Meaning | Checks on load |
 |---|---|---|---|
-| `format` | string | `nxdb-edits-v1` | must match |
-| `generation` | u64 | as the attribute | |
+| `format` | string | as the attribute | must equal the attribute |
+| `generation` | u64 | as the attribute | must equal the attribute |
 | `base_router_root` | 64 hex | router these edits apply to | must equal the current router root, unless `generation` <= the router's `edits_generation` (then the file is already folded and ignored) |
 | `parts` | object: file name -> `{base_root, root, shard, leaf}` | every partition changed since the router was written; `base_root` null for a partition created by teach | names match `pNNNNNN.nxdbp`; roots 64 hex; topic 1 to 6 allow-listed non-empty levels (three before NXDB-37); shard under its topic |
 | `leaf_docs` | object: topic -> i64 | net document count change | no zero entries; result never below zero |
-| `words` | object: topic -> object: word -> i64 | net word count change | no zero entries; words are single tokens <= 1 KiB; result never below zero |
+| `words` | object: topic -> object: word -> i64 | v1 only: net word count change | v2: must be absent (counts outside their segment are refused). v1: no zero entries; words are single tokens <= 1 KiB; result never below zero |
+| `words_topics` | array of topics | v2: the topics whose word counts the checkpoint changes | allow-listed topics |
 | `ids_added` | object: id -> file name | documents taught since the router was written | names match `pNNNNNN.nxdbp` |
 | `ids_removed` | array of ids | documents of the id index that were forgotten | |
 | `next_id` | u64 | smallest id a teach without `--id` may take | |
 
-Example (shortened, placeholder roots):
+v2 segment `router/edit-words` (kind `meta`, attribute `scheme=nxdb-words-v1`, at most 32 MiB): the net word count
+changes, binary, in the canonical encoding below.
+
+Example head (v2, shortened, placeholder roots):
 
 ```json
-{"format":"nxdb-edits-v1","generation":3,"base_router_root":"<64 hex>",
+{"format":"nxdb-edits-v2","generation":3,"base_router_root":"<64 hex>",
  "parts":{"p000412.nxdbp":{"base_root":"<64 hex>","root":"<64 hex>","shard":"Place/Stream/River/s000","leaf":"Place/Stream/River"}},
- "leaf_docs":{"Place/Stream/River":1},
- "words":{"Place/Stream/River":{"gunnison":2,"tomichi":1}},
+ "leaf_docs":{"Place/Stream/River":1},"words_topics":["Place/Stream/River"],
  "ids_added":{"900000001":"p000412.nxdbp"},"ids_removed":[],"next_id":900000002}
 ```
 
-Size cap 256 MiB (then `store compact` is required). It holds word counts, roots and ids only, never document text.
+Size cap 256 MiB for the head (then `store compact` is required). It holds word counts, roots and ids only, never
+document text.
+
+### Word count encoding (`nxdb-words-v1`)
+
+Used by the checkpoint segment and by each journal record. All integers are LEB128 varints (at most 10 bytes):
+
+```
+topics | per topic: len, topic bytes, words | per word: len, word bytes, zigzag(change)
+```
+
+Topics and words are strictly increasing in byte order and no change is 0, so a map has exactly one encoding.
+Topics must pass the topic allow-list, words must be single tokens (what the router's tokenizer produces) of 1 to
+1,024 bytes; every count is checked against the bytes left before a loop runs.
+
+## `edits.journal` (NXDB-38e)
+
+Present only while edits made after the checkpoint (or after the router, when there is no checkpoint) are in force.
+Binary, little-endian, at most 64 MiB (a fold keeps it far smaller):
+
+| Part | Bytes | Content |
+|---|---|---|
+| header magic | 8 | `NXDBJ001` |
+| base generation | 8 | generation of the state the journal extends: the checkpoint's, or the router's `edits_generation` (0 if none) |
+| base root | 32 | raw Merkle root of that state: the checkpoint's root, or the router's root |
+| record magic | 4 | `NXR1` |
+| head length | 4 | u32, at most 16 MiB |
+| words length | 4 | u32, at most 32 MiB |
+| generation | 8 | the edit's generation: strictly above the previous record's (and the base's) |
+| head SHA-256 | 32 | of the head bytes |
+| words SHA-256 | 32 | of the word bytes |
+| digest | 32 | SHA-256(previous digest || the record's first 84 bytes); the first record chains from SHA-256(`nxdb-journal-v1` || header) |
+| head | head length | JSON, keys refused when unknown: `generation`, `parts` (file name -> entry, or null = no longer edited), `leaf_docs` (topic -> count, or null), `ids_added` (id -> file name, or null), `ids_removed` (id -> true: now forgotten / false: no longer forgotten), `next_id`, `ids_base` (optional), `words_topics` |
+| words | words length | this edit's word count changes (`nxdb-words-v1`) |
+
+Rules applied on every open (fail closed, NIST SI-7):
+
+* **Torn tail:** a last record that is cut short or whose hashes fail, with nothing after it, is an append that a
+  crash interrupted: it was never committed (its partition was never published), so it is ignored, and the next
+  writer cuts it off before appending.
+* **Damage:** a bad record with bytes after it is refused ("damaged"); the store does not open.
+* **Wrong base:** a journal whose base is not the checkpoint (or router) in force is ignored when every record's
+  generation is at or below the base generation (a fold that crashed before removing the journal: all of it is in
+  the checkpoint already); otherwise it is refused ("does not extend the edits in force").
+* A new journal is written whole (synced temp file `.edits.journal.tmp-<pid>`, rename, folder sync on Unix); each
+  append is one write followed by a data sync, under the edit lock.
 
 ## `ids.nxdbp` (`nxdb-ids-v1`)
 
@@ -65,7 +135,7 @@ free id without reading the index; files without it are read from their last rec
 
 One segment `index/ids` (kind `table`): 12-byte little-endian records `(id u64, partition number u32)`, strictly
 increasing by id (unique). Partition number = position in the sorted `parts/` listing, below `partitions`. Size
-cap 1 GiB (about 89 million documents). Edits since the router was written live in `edits.nxdbp`
+cap 1 GiB (about 89 million documents). Edits since the router was written live in the checkpoint and journal
 (`ids_added`, `ids_removed`), not here.
 
 ## `edits-log.jsonl` (NXDB-35b audit log)
@@ -105,8 +175,8 @@ edits is harmless.
 ## `*.next` files
 
 `parts/pNNNNNN.nxdbp.next`, `edits.nxdbp.next`, `router.nxdbp.next`, `ids.nxdbp.next`: files being written.
-Before the commit (the rename of `edits.nxdbp.next`, or of `router.nxdbp.next` in a compaction) they are ignored
-and removed by the next edit. After the commit, `open` finishes an interrupted partition rename from its `.next`
+Before the commit (since NXDB-38e the synced journal append; the rename of `router.nxdbp.next` in a compaction)
+they are ignored and removed by the next edit. After the commit, `open` finishes an interrupted partition rename from its `.next`
 file if that file has exactly the committed root; otherwise the store refuses to open.
 
 ## `imports.nxdbp` (`nxdb-imports-v1`, NXDB-38b)
@@ -145,9 +215,12 @@ these files by hand: any byte change breaks the chunk hash.
 
 * Copying a partition from another store, or restoring an old one, makes its root differ from the committed one:
   the store refuses to open (by design). Restore the whole folder instead.
-* Restoring an old `router.nxdbp` without its `ids.nxdbp` and `edits.nxdbp` leaves them bound to another root:
-  run `nxdb store index-ids` (no edits in force) or restore all three together.
+* Restoring an old `router.nxdbp` without its `ids.nxdbp`, `edits.nxdbp` and `edits.journal` leaves them bound to
+  another root: run `nxdb store index-ids` (no edits in force) or restore all of them together.
 * Deleting or truncating `edits-log.jsonl` loses the audit trail (a truncated tail stops edits; a deleted log
   starts a new chain): keep copies or forward entries to a central log where removals must stay accountable.
-* Removing `edits.nxdbp` while edits are in force silently drops them from routing while the edited partitions
-  stay: never delete it by hand; run `nxdb store compact`.
+* Removing `edits.nxdbp` or `edits.journal` while edits are in force drops them while the edited partitions stay:
+  the store then refuses to open (an edited partition's root no longer matches) or, for edits whose partitions were
+  forgotten back, routes on stale counts. Never delete them by hand; run `nxdb store compact`.
+* Copying an `edits.journal` from another store or another moment: its chain starts from another base root, so it
+  is refused (or ignored when every record is older than the checkpoint in force).

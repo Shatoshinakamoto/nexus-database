@@ -2,25 +2,31 @@
 // File: crates/nxdb/src/store_edit.rs   (module `store::edit`)
 // Purpose: Teach and forget one document in a routed store (plan row NXDB-35), the capability catdb had and NXDB
 //          lacked (NXDB-34 head-to-head). Partitions stay immutable, signed-able files; an edit replaces ONE partition
-//          copy-on-write and records the net change since the router was last written in `edits.nxdbp`:
-//            * teach: append the document to the topic's smallest partition (or start a new one past 512 KiB),
+//          copy-on-write and records the net change since the router was last written. NXDB-38e: the change is
+//          appended to `edits.journal` (only what this commit changed), and the journal is folded into the
+//          `edits.nxdbp` checkpoint once it outgrows it, so a commit no longer rewrites every earlier edit:
+//            * teach: append the document to the topic's smallest partition (or start a new one past 64 KiB),
 //              rebuild that partition's sketch, add the words to the topic counts;
 //            * forget: remove the document's line from its partition, rebuild the sketch, subtract the words;
-//            * compact: fold the edits into router.nxdbp and the id index, delete edits.nxdbp, rebuild the sliced
-//              sketch;
+//            * compact: fold the edits into router.nxdbp and the id index, delete edits.nxdbp and edits.journal,
+//              rebuild the sliced sketch;
 //            * index-ids: write the document id index for a store built before NXDB-35.
 //          Exactness: the topic models are updated with integer counts (router.rs `apply_doc`), so teach + forget
 //          of a document leaves every routing score bit-identical, and the partition it touched is rewritten to the
 //          same bytes and Merkle root (same lines, same sketch, same writer).
 //
 //          Files (store folder):
-//            edits.nxdbp   segment `router/edits` (meta, JSON, nxdb-edits-v1); attrs store_format, edits_format,
-//                          generation, base_router_root
+//            edits.nxdbp   checkpoint: segment `router/edits` (meta, JSON head, nxdb-edits-v2) + segment
+//                          `router/edit-words` (word count changes, nxdb-words-v1); attrs store_format,
+//                          edits_format, generation, base_router_root. A v1 file (words inside the JSON) is still
+//                          read and is replaced by a v2 checkpoint at the next edit.
+//            edits.journal NXDB-38e: hash-chained records of the edits made after the checkpoint (store_journal.rs)
 //            ids.nxdbp     segment `index/ids` (table): 12-byte records (id u64 LE, partition number u32 LE), sorted,
 //                          unique; attrs store_format, ids_format, router_root, partitions
 //            edit.lock     advisory lock file (one writer at a time)
 //            edits-log.jsonl  append-only, hash-chained log of every edit and compaction (NXDB-35b audit trail)
-//            parts/pNNNNNN.nxdbp.next, edits.nxdbp.next, router.nxdbp.next, ids.nxdbp.next: files being written
+//            parts/pNNNNNN.nxdbp.next, edits.nxdbp.next, router.nxdbp.next, ids.nxdbp.next, .edits.journal.tmp-*:
+//                          files being written
 //
 // Inputs:  document text and topic from the operator or an agent (untrusted), store files (untrusted: every read is
 //          chunk-verified, the edits JSON is schema-checked with unknown keys refused).
@@ -29,16 +35,21 @@
 //   - One writer at a time: an OS advisory lock on `edit.lock` (std File::try_lock); an editor also refuses to write
 //     when the store changed since it opened it (router root or edits generation differ), so two processes never
 //     overwrite each other's edits (CWE-362, CWE-367).
-//   - Commit order: new partition written and synced as `.next`; new edits file written, synced and renamed into
-//     place (the commit point); then the partition renamed over the old one and the folder synced. `open` checks
-//     every edited partition's root against the committed edits: a crash after the commit is finished from the
-//     `.next` file, anything else is refused, never guessed (NIST SI-7, CWE-345, CWE-662).
+//   - Commit order: new partition written and synced as `.next`; the edit's record appended to `edits.journal` and
+//     fdatasync'd (the commit point; each record carries the SHA-256 of its parts and a digest chained to the
+//     record before it and to the checkpoint or router it extends); then the partition renamed over the old one
+//     and the folder synced. A last record cut short by a crash is not committed and is cut by the next append; a
+//     bad record with bytes after it, or a journal that does not extend the edits in force, is refused. A fold
+//     writes the merged checkpoint through `create_replacing` (synced, renamed) before it removes the journal.
+//     `open` checks every edited partition's root against the committed edits: a crash after the commit is
+//     finished from the `.next` file, anything else is refused, never guessed (NIST SI-7, CWE-345, CWE-662).
 //   - NXDB-37: teach refuses to store the same text twice in one topic (catdb's rule): the candidates are the
 //     topic's partitions whose word-pair sketch holds the text's first word pairs (no false negatives), and their
 //     verified documents are compared byte for byte; a partition that fails its check stops the teach instead of
 //     being skipped (fail closed, CWE-345).
 //   - Caps before work: document text 64 KiB, topic names allow-listed with 1 to 6 levels (NXDB-37), edits file
-//     256 MiB, id index 1 GiB, partition documents 1 GiB (CWE-20, CWE-400); integer counts are checked so a forget
+//     256 MiB, journal 64 MiB (record head 16 MiB, words 32 MiB), id index 1 GiB, partition documents 1 GiB
+//     (CWE-20, CWE-400); integer counts are checked so a forget
 //     can never drive a count below zero (CWE-191).
 //   - File names come from the allow-listed `pNNNNNN.nxdbp` pattern only, never from file contents (CWE-22).
 //   - Every teach, forget and compaction is appended to `edits-log.jsonl` before its commit, with a UTC time, the
@@ -46,9 +57,11 @@
 //     a changed or deleted entry is detected by `nxdb store log` (NIST AU-2, AU-9, AU-10; CWE-117 n/a: JSON only).
 //   - Forget removes the text from the live partition file at once (the old file is replaced). On SSDs and copy-on-
 //     write file systems old blocks may survive until the device reuses them, as with any file deletion.
-// Dependencies: partition.rs, router.rs, sliced.rs, std (File::try_lock, Rust >= 1.89); serde / serde_json (pinned).
+// Dependencies: partition.rs, router.rs, sliced.rs, store_journal.rs, std (File::try_lock, Rust >= 1.89);
+//               serde / serde_json (pinned).
 // =============================================================================
 
+use super::journal;
 use super::{
     is_part_file, list_parts, parse_hashes, part_file, push_hash, read_segment, text_key, write_part,
     write_part_sketched, DocLine, Store, HASHES_SCHEME, HASHES_SEGMENT, MAX_DOCS_BYTES, STORE_FORMAT,
@@ -72,8 +85,20 @@ pub const EDITS_FILE: &str = "edits.nxdbp";
 pub const IDS_FILE: &str = "ids.nxdbp";
 /// Advisory lock file name.
 pub const LOCK_FILE: &str = "edit.lock";
-/// Edits format label.
-pub const EDITS_FORMAT: &str = "nxdb-edits-v1";
+/// Edits checkpoint format written now (NXDB-38e: head JSON + word count segment; the journal holds later edits).
+pub const EDITS_FORMAT: &str = "nxdb-edits-v2";
+/// Edits file format before NXDB-38e (word counts in the JSON): still read, replaced by v2 at the next edit.
+pub const EDITS_FORMAT_V1: &str = "nxdb-edits-v1";
+/// NXDB-38e: checkpoint segment holding the merged word count changes.
+const WORDS_SEGMENT: &str = "router/edit-words";
+/// NXDB-38e: encoding of the word count segment and of journal word blobs (store_journal.rs).
+const WORDS_SCHEME: &str = "nxdb-words-v1";
+/// NXDB-38e: the journal is folded into a new checkpoint once it holds more bytes than the checkpoint's word
+/// segment and at least this many (small in tests, so folds happen there too).
+#[cfg(not(test))]
+const FOLD_MIN_BYTES: u64 = 256 * 1024;
+#[cfg(test)]
+const FOLD_MIN_BYTES: u64 = 2 * 1024;
 /// Id index format label.
 pub const IDS_FORMAT: &str = "nxdb-ids-v1";
 /// Largest document taught at once.
@@ -81,7 +106,11 @@ pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 /// NXDB-38: longest document source (citation label: a link up to 2,048 bytes plus `#part-N`, or a file name).
 pub const MAX_SOURCE_BYTES: usize = 4096;
 /// Teach appends to a topic's smallest partition while its documents are under this size, else starts a new one.
-pub const MAX_APPEND_BYTES: u64 = 512 * 1024;
+/// NXDB-38e: 64 KiB (was 512 KiB). Every teach rewrites its partition whole (copy-on-write), and a one-shot compose
+/// of a learned page reads and checks its whole partition, so small learned partitions are faster on both paths
+/// (measured in docs/research/nxdb38e-commit-journal.md).
+/// Built partitions (often larger than this) are no longer appended to; they keep their size.
+pub const MAX_APPEND_BYTES: u64 = 64 * 1024;
 /// Largest edits file read (fold them with `store compact` long before this).
 const MAX_EDITS_BYTES: u64 = 256 << 20;
 /// Largest id index read (about 89 million documents).
@@ -443,7 +472,9 @@ pub(crate) struct PartEdit {
     pub leaf: String,
 }
 
-/// Net edits since router.nxdbp was written (`nxdb-edits-v1`).
+/// Net edits since router.nxdbp was written. On disk: the checkpoint `edits.nxdbp` (`nxdb-edits-v2`: this head as
+/// JSON in segment `router/edits`, the merged word counts in segment `router/edit-words`; `nxdb-edits-v1` files, with
+/// the word counts in the JSON, are still read) plus the records of `edits.journal` replayed over it (NXDB-38e).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Edits {
@@ -455,8 +486,14 @@ pub(crate) struct Edits {
     pub parts: BTreeMap<String, PartEdit>,
     /// Net document count change per topic.
     pub leaf_docs: BTreeMap<String, i64>,
-    /// Net word count change per topic.
+    /// Net word count change per topic: in `nxdb-edits-v1` files only. In memory it is empty, except in the merged
+    /// view a fold builds ([`Edits::load_merged`]); the counts live in the checkpoint's word segment and the journal.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub words: BTreeMap<String, BTreeMap<String, i64>>,
+    /// NXDB-38e: topics whose word counts the checkpoint or the journal change (a superset of the topics with net
+    /// changes until the next fold); `add_topics_to` adds them like the topics of `leaf_docs` and `parts`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub words_topics: BTreeSet<String>,
     /// Documents taught since the router was written: id -> partition file.
     pub ids_added: BTreeMap<u64, String>,
     /// Documents of the id index that were forgotten.
@@ -467,6 +504,101 @@ pub(crate) struct Edits {
     /// JSON, so the edits format is unchanged) once a teach read it; None = not known yet.
     #[serde(skip)]
     pub ids_base: Option<u64>,
+    /// NXDB-38e: word count changes of the edit being made (written in its journal record, then cleared).
+    #[serde(skip)]
+    pub pending: journal::WordCounts,
+    /// NXDB-38e: where these edits are stored (checkpoint, journal); not part of their meaning.
+    #[serde(skip)]
+    pub disk: DiskState,
+}
+
+/// Word counts of the checkpoint in force.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum CheckpointWords {
+    /// No checkpoint: the journal extends the router.
+    #[default]
+    None,
+    /// An `nxdb-edits-v1` file: the counts were in its JSON (parsed at open).
+    V1(std::sync::Arc<journal::WordCounts>),
+    /// An `nxdb-edits-v2` file: segment `router/edit-words`, read when needed (full open, fold).
+    V2,
+}
+
+/// NXDB-38e: where an `Edits` state is stored: the base the journal extends and what this handle read of it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DiskState {
+    /// The checkpoint in force (generation and root), or the router when there is none.
+    pub base: Option<journal::Base>,
+    /// Root of the checkpoint file in force (None: no checkpoint).
+    pub checkpoint_root: Option<String>,
+    /// Bytes of the checkpoint's word segment (fold threshold).
+    pub checkpoint_words_len: u64,
+    pub checkpoint_words: CheckpointWords,
+    pub journal: journal::Journal,
+}
+
+/// Where edits are stored does not change what they are: two states with the same edits compare equal whatever
+/// checkpoint and journal records hold them.
+impl PartialEq for DiskState {
+    fn eq(&self, _: &DiskState) -> bool {
+        true
+    }
+}
+
+/// NXDB-38e: one journal record's head: what one edit changed in the edits head (absolute new values, `None` =
+/// removed), its generation, the next free id and the topics whose word counts it changes (the counts themselves
+/// follow in the record's word blob).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JournalHead {
+    generation: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parts: BTreeMap<String, Option<PartEdit>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    leaf_docs: BTreeMap<String, Option<i64>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ids_added: BTreeMap<u64, Option<String>>,
+    /// id -> true: now forgotten from the id index; false: no longer listed as forgotten.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ids_removed: BTreeMap<u64, bool>,
+    next_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ids_base: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    words_topics: BTreeSet<String>,
+}
+
+/// Changes from `old` to `new` of a sorted map, as (key, Some(new value) | None = removed).
+fn map_diff<K: Ord + Clone, V: PartialEq + Clone>(
+    old: &BTreeMap<K, V>,
+    new: &BTreeMap<K, V>,
+) -> BTreeMap<K, Option<V>> {
+    let mut out = BTreeMap::new();
+    for (k, v) in new {
+        if old.get(k) != Some(v) {
+            out.insert(k.clone(), Some(v.clone()));
+        }
+    }
+    for k in old.keys() {
+        if !new.contains_key(k) {
+            out.insert(k.clone(), None);
+        }
+    }
+    out
+}
+
+/// Applies a `map_diff` result.
+fn map_apply<K: Ord, V>(m: &mut BTreeMap<K, V>, d: BTreeMap<K, Option<V>>) {
+    for (k, v) in d {
+        match v {
+            Some(v) => {
+                m.insert(k, v);
+            }
+            None => {
+                m.remove(&k);
+            }
+        }
+    }
 }
 
 fn is_root(s: &str) -> bool {
@@ -485,6 +617,77 @@ fn check_leaf(leaf: &str) -> Result<(), String> {
 /// this prefix finds every candidate while keeping sliced-sketch row reads bounded for long texts (NXDB-37).
 const DEDUPE_PREFIX_WORDS: usize = 33;
 
+/// The checkpoint file's light facts (manifest only): format, generation, router root, `ids_base`, its root.
+struct CheckpointInfo {
+    format: String,
+    generation: u64,
+    base_router_root: String,
+    ids_base: Option<u64>,
+    root: String,
+    words_len: u64,
+}
+
+/// Reads the checkpoint's manifest (None: no file). Errors: unreadable or foreign file.
+fn checkpoint_info(dir: &Path) -> Result<Option<(CheckpointInfo, PartitionReader)>, String> {
+    let path = dir.join(EDITS_FILE);
+    let r = match PartitionReader::open(&path) {
+        Ok(r) => r,
+        Err(_) if !path.exists() => return Ok(None),
+        Err(e) => return Err(format!("{EDITS_FILE}: {e}")),
+    };
+    let m = r.manifest();
+    let a = &m.attrs;
+    let format = a.get("edits_format").cloned().unwrap_or_default();
+    if (format != EDITS_FORMAT && format != EDITS_FORMAT_V1)
+        || a.get("store_format").map(String::as_str) != Some(STORE_FORMAT)
+    {
+        return Err(format!("{EDITS_FILE} has an unknown format"));
+    }
+    let generation = a
+        .get("generation")
+        .and_then(|g| g.parse::<u64>().ok())
+        .ok_or_else(|| format!("{EDITS_FILE} is not valid: generation"))?;
+    let info = CheckpointInfo {
+        format,
+        generation,
+        base_router_root: a.get("base_router_root").cloned().unwrap_or_default(),
+        // NXDB-38b: a hint only (an unparsable value is ignored: the id index is read instead).
+        ids_base: a.get("ids_base").and_then(|b| b.parse::<u64>().ok()),
+        root: m.root.clone(),
+        words_len: r.segment(WORDS_SEGMENT).map_or(0, |s| s.length),
+    };
+    Ok(Some((info, r)))
+}
+
+/// NXDB-38e: the edits state in force read light (checkpoint manifest, journal record headers: no JSON parsed):
+/// (checkpoint root, generation in force). For the optimistic concurrency check of an editor and the research
+/// lookup's stamp. Errors as [`Edits::load_for`] for files that do not belong to this router state.
+pub(crate) fn edits_state(dir: &Path, router_root: &str, folded: Option<u64>) -> Result<(Option<String>, u64), String> {
+    let cp = checkpoint_info(dir)?
+        .map(|(i, _)| i)
+        .filter(|i| folded.is_none_or(|g| i.generation > g));
+    if let Some(i) = &cp {
+        if i.base_router_root != router_root {
+            return Err(format!(
+                "{EDITS_FILE} belongs to another router state; the store is inconsistent"
+            ));
+        }
+    }
+    let base = match &cp {
+        Some(i) => journal::Base {
+            generation: i.generation,
+            root: i.root.clone(),
+        },
+        None => journal::Base {
+            generation: folded.unwrap_or(0),
+            root: router_root.to_string(),
+        },
+    };
+    let j = journal::read(dir, &base, false)?;
+    let generation = if j.active { j.last_generation } else { base.generation };
+    Ok((cp.map(|i| i.root), generation))
+}
+
 impl Edits {
     fn new(router_root: &str, generation: u64) -> Edits {
         Edits {
@@ -495,16 +698,25 @@ impl Edits {
             parts: BTreeMap::new(),
             leaf_docs: BTreeMap::new(),
             words: BTreeMap::new(),
+            words_topics: BTreeSet::new(),
             ids_added: BTreeMap::new(),
             ids_removed: BTreeSet::new(),
             next_id: 0,
+            pending: journal::WordCounts::new(),
+            disk: DiskState {
+                base: Some(journal::Base {
+                    generation,
+                    root: router_root.to_string(),
+                }),
+                ..DiskState::default()
+            },
         }
     }
 
     /// Schema checks on loaded edits (the file is untrusted input: CWE-20, CWE-22).
     fn validate(&self) -> Result<(), String> {
         let bad = |w: &str| Err(format!("{EDITS_FILE} is not valid: {w}"));
-        if self.format != EDITS_FORMAT || !is_root(&self.base_router_root) {
+        if (self.format != EDITS_FORMAT && self.format != EDITS_FORMAT_V1) || !is_root(&self.base_router_root) {
             return bad("format or router root");
         }
         for (n, p) in &self.parts {
@@ -528,10 +740,14 @@ impl Edits {
                 return bad("topic word counts");
             }
             for (w, d) in ws {
-                if *d == 0 || w.len() > 1024 || tokens(w) != [w.clone()] {
+                // NXDB-38e: `is_token` gives the answer `tokens(w) == [w]` gave, without allocating.
+                if *d == 0 || w.len() > 1024 || !journal::is_token(w) {
                     return bad("word count");
                 }
             }
+        }
+        if self.words_topics.iter().any(|t| check_leaf(t).is_err()) {
+            return bad("word count topic");
         }
         if self.ids_added.values().any(|n| !is_part_file(n)) {
             return bad("id entry");
@@ -540,52 +756,182 @@ impl Edits {
     }
 
     /// Loads the edits in force for a store whose router has `router_root` and (after a compaction)
-    /// `edits_generation = folded`. None: no edits file, or its edits are already folded into the router.
+    /// `edits_generation = folded`: the checkpoint's head and every journal record's head replayed over it. Word
+    /// counts are not read (see [`Edits::apply_to`], [`Edits::load_merged`]). None: no edits in force.
+    ///
+    /// Security: both files are untrusted: the checkpoint is chunk-verified and schema-checked, journal records are
+    /// chain-checked from the checkpoint's root and schema-checked; the merged head is validated again (NIST SI-7,
+    /// CWE-20, CWE-345). Edits made against another router state are never applied.
     pub(crate) fn load_for(dir: &Path, router_root: &str, folded: Option<u64>) -> Result<Option<Edits>, String> {
-        let path = dir.join(EDITS_FILE);
-        if !path.exists() {
+        let mut cp: Option<Edits> = None;
+        let mut disk = DiskState::default();
+        if let Some((info, mut r)) = checkpoint_info(dir)? {
+            if folded.is_none_or(|g| info.generation > g) {
+                let mut e: Edits = serde_json::from_slice(&read_segment(&mut r, "router/edits", MAX_EDITS_BYTES)?)
+                    .map_err(|_| format!("{EDITS_FILE} is not valid JSON of the expected shape"))?;
+                if e.format != info.format || e.generation != info.generation {
+                    return Err(format!("{EDITS_FILE} is not valid: header and contents differ"));
+                }
+                e.validate()?;
+                if e.base_router_root != router_root || info.base_router_root != router_root {
+                    // SECURITY: edits made against another router state are never applied (NIST SI-7).
+                    return Err(format!(
+                        "{EDITS_FILE} belongs to another router state; the store is inconsistent"
+                    ));
+                }
+                e.ids_base = info.ids_base;
+                disk.checkpoint_words = if info.format == EDITS_FORMAT_V1 {
+                    // A v1 file carries its counts in the JSON: kept aside (the next edit folds them into v2).
+                    e.words_topics = e.words.keys().cloned().collect();
+                    CheckpointWords::V1(std::sync::Arc::new(std::mem::take(&mut e.words)))
+                } else {
+                    if !e.words.is_empty() {
+                        return Err(format!("{EDITS_FILE} is not valid: word counts outside their segment"));
+                    }
+                    CheckpointWords::V2
+                };
+                e.format = EDITS_FORMAT.into();
+                disk.checkpoint_root = Some(info.root.clone());
+                disk.checkpoint_words_len = info.words_len;
+                disk.base = Some(journal::Base {
+                    generation: info.generation,
+                    root: info.root,
+                });
+                cp = Some(e);
+            }
+        }
+        let base = disk.base.clone().unwrap_or_else(|| journal::Base {
+            generation: folded.unwrap_or(0),
+            root: router_root.to_string(),
+        });
+        let j = journal::read(dir, &base, true)?;
+        if cp.is_none() && j.records.is_empty() {
             return Ok(None);
         }
-        let mut r = PartitionReader::open(&path).map_err(|e| format!("{EDITS_FILE}: {e}"))?;
-        let a = &r.manifest().attrs;
-        if a.get("edits_format").map(String::as_str) != Some(EDITS_FORMAT)
-            || a.get("store_format").map(String::as_str) != Some(STORE_FORMAT)
-        {
-            return Err(format!("{EDITS_FILE} has an unknown format"));
+        let mut e = cp.unwrap_or_else(|| Edits::new(router_root, base.generation));
+        for i in 0..j.records.len() {
+            let h: JournalHead = serde_json::from_slice(j.head_of(i))
+                .map_err(|_| format!("{} is not valid JSON of the expected shape", journal::JOURNAL_FILE))?;
+            if h.generation != j.records[i].generation {
+                return Err(format!("{} is not valid: generation", journal::JOURNAL_FILE));
+            }
+            e.apply_head(h);
         }
-        // NXDB-38b: a hint only (an unparsable value is ignored: the id index is read instead).
-        let ids_base = a.get("ids_base").and_then(|b| b.parse::<u64>().ok());
-        let mut e: Edits = serde_json::from_slice(&read_segment(&mut r, "router/edits", MAX_EDITS_BYTES)?)
-            .map_err(|_| format!("{EDITS_FILE} is not valid JSON of the expected shape"))?;
         e.validate()?;
-        e.ids_base = ids_base;
-        if folded.is_some_and(|g| g >= e.generation) {
-            return Ok(None); // compacted: the router already holds these edits
-        }
-        if e.base_router_root != router_root {
-            // SECURITY: edits made against another router state are never applied (NIST SI-7).
-            return Err(format!(
-                "{EDITS_FILE} belongs to another router state; the store is inconsistent"
-            ));
-        }
+        disk.base = Some(base);
+        disk.journal = j;
+        e.disk = disk;
         Ok(Some(e))
+    }
+
+    /// Replays one journal head (generations were checked to increase by `journal::read`).
+    fn apply_head(&mut self, h: JournalHead) {
+        self.generation = h.generation;
+        map_apply(&mut self.parts, h.parts);
+        map_apply(&mut self.leaf_docs, h.leaf_docs);
+        map_apply(&mut self.ids_added, h.ids_added);
+        for (id, now) in h.ids_removed {
+            if now {
+                self.ids_removed.insert(id);
+            } else {
+                self.ids_removed.remove(&id);
+            }
+        }
+        self.next_id = h.next_id;
+        if h.ids_base.is_some() {
+            self.ids_base = h.ids_base;
+        }
+        self.words_topics.extend(h.words_topics);
+    }
+
+    /// The checkpoint's word segment, read from the checkpoint this state was loaded from.
+    ///
+    /// Errors: the checkpoint was replaced since (a fold or compaction by another process: open again), or damage.
+    fn checkpoint_words_blob(&self, dir: &Path) -> Result<Vec<u8>, String> {
+        let (_, mut r) = checkpoint_info(dir)?.ok_or_else(changed_while_open)?;
+        if Some(&r.manifest().root) != self.disk.checkpoint_root.as_ref() {
+            return Err(changed_while_open());
+        }
+        read_segment(&mut r, WORDS_SEGMENT, journal::MAX_WORDS_BYTES as u64)
+    }
+
+    /// Calls `f(topic, word, change)` for every word count change in force: the checkpoint's, then each journal
+    /// record's in order (each prefix is a state the store was in, so no count ever goes below zero on the way).
+    fn for_each_word(
+        &self,
+        dir: &Path,
+        mut f: impl FnMut(&str, &str, i64) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match &self.disk.checkpoint_words {
+            CheckpointWords::None => {}
+            CheckpointWords::V1(m) => {
+                for (t, ws) in m.iter() {
+                    for (w, d) in ws {
+                        f(t, w, *d)?;
+                    }
+                }
+            }
+            CheckpointWords::V2 => journal::decode_words(&self.checkpoint_words_blob(dir)?, &mut f)?,
+        }
+        let j = &self.disk.journal;
+        for i in 0..j.records.len() {
+            journal::decode_words(j.words_of(i)?, &mut f)?;
+        }
+        Ok(())
+    }
+
+    /// NXDB-38e: these edits with `words` holding the merged word counts in force (fold, compaction, tests).
+    /// Records this handle appended after loading are read back from the journal file (chain-checked).
+    pub(crate) fn load_merged(&self, dir: &Path) -> Result<Edits, String> {
+        let mut e = self.clone();
+        if e.disk.journal.appended > 0 {
+            // Re-read the journal: the records this handle appended are on disk, not in the bytes it read.
+            let base = e.disk.base.clone().ok_or_else(changed_while_open)?;
+            let j = journal::read(dir, &base, true)?;
+            if j.last_digest != e.disk.journal.last_digest {
+                return Err(changed_while_open());
+            }
+            e.disk.journal = j;
+        }
+        let mut words = journal::WordCounts::new();
+        e.for_each_word(dir, |t, w, d| {
+            let ws = words.entry(t.to_string()).or_default();
+            let c = ws.entry(w.to_string()).or_insert(0);
+            *c = c.checked_add(d).ok_or("word count overflow")?;
+            if *c == 0 {
+                ws.remove(w);
+            }
+            Ok(())
+        })?;
+        words.retain(|_, ws| !ws.is_empty());
+        e.words_topics = words.keys().cloned().collect();
+        e.words = words;
+        e.pending.clear();
+        Ok(e)
     }
 
     /// Applies the net edits to the topic models read from router.nxdbp (open path). New topics (also those of
     /// partitions teach created) are appended in name order; a count that would go below zero refuses the store.
-    pub(crate) fn apply_to(&self, ix: &mut Index) -> Result<(), String> {
+    pub(crate) fn apply_to(&self, ix: &mut Index, dir: &Path) -> Result<(), String> {
         self.add_topics_to(ix)?;
         let bad = || format!("{EDITS_FILE} removes more than the router holds; the store is inconsistent");
         for (l, d) in &self.leaf_docs {
             let i = ix.leaf_index(l).ok_or_else(bad)?;
             ix.shift_docs(i, *d).map_err(|_| bad())?;
         }
-        for (l, ws) in &self.words {
-            let i = ix.leaf_index(l).ok_or_else(bad)?;
-            for (w, d) in ws {
-                ix.shift_word(i, w, *d).map_err(|_| bad())?;
-            }
-        }
+        // NXDB-38e: word counts streamed from the checkpoint segment and the journal (no merged map built).
+        let mut last: Option<(String, usize)> = None;
+        self.for_each_word(dir, |t, w, d| {
+            let i = match &last {
+                Some((name, i)) if name == t => *i,
+                _ => {
+                    let i = ix.leaf_index(t).ok_or_else(bad)?;
+                    last = Some((t.to_string(), i));
+                    i
+                }
+            };
+            ix.shift_word(i, w, d).map_err(|_| bad())
+        })?;
         ix.refresh_models();
         Ok(())
     }
@@ -597,6 +943,7 @@ impl Edits {
             .leaf_docs
             .keys()
             .chain(self.words.keys())
+            .chain(self.words_topics.iter())
             .chain(self.parts.values().map(|p| &p.leaf))
             .collect();
         for n in names {
@@ -605,17 +952,21 @@ impl Edits {
         Ok(())
     }
 
-    /// Writes the edits file (the commit point of an edit). NXDB-38b: to a synced temp file renamed over
-    /// edits.nxdbp, then the folder synced: the same commit point with one folder sync fewer than the `.next` +
-    /// hard link + rename path (a leftover `edits.nxdbp.next` from an older nxdb is removed first).
-    fn save(&self, dir: &Path) -> Result<(), String> {
+    /// Writes a checkpoint (`nxdb-edits-v2`): this head as JSON and `words` (merged counts) as the word segment,
+    /// to a synced temp file renamed over edits.nxdbp, folder synced. Returns the file's root and word bytes.
+    fn write_checkpoint(&self, dir: &Path, words: &journal::WordCounts) -> Result<(String, u64), String> {
         let path = dir.join(EDITS_FILE);
         clear_next(&path)?;
-        let json = serde_json::to_vec(self).map_err(|_| "cannot encode the edits".to_string())?;
-        if json.len() as u64 > MAX_EDITS_BYTES {
+        let mut head = self.clone();
+        head.words.clear();
+        head.words_topics = words.keys().cloned().collect();
+        let json = serde_json::to_vec(&head).map_err(|_| "cannot encode the edits".to_string())?;
+        let blob = journal::encode_words(words);
+        if json.len() as u64 > MAX_EDITS_BYTES || blob.len() > journal::MAX_WORDS_BYTES {
             return Err("too many edits since the last compaction: run `nxdb store compact`".into());
         }
-        let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
+        let total = (json.len() + blob.len()) as u64;
+        let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (total >> 20) * 80)
             .map_err(|e| e.to_string())?;
         w.set_attr("store_format", STORE_FORMAT);
         w.set_attr("edits_format", EDITS_FORMAT);
@@ -633,8 +984,92 @@ impl Edits {
             json.len() as u64,
         )
         .map_err(|e| e.to_string())?;
-        w.finish().map_err(|e| e.to_string())?;
-        Ok(())
+        let mut attrs = BTreeMap::new();
+        attrs.insert("scheme".to_string(), WORDS_SCHEME.to_string());
+        w.add_segment(
+            WORDS_SEGMENT,
+            SegmentKind::Meta,
+            attrs,
+            &mut &blob[..],
+            blob.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
+        let m = w.finish().map_err(|e| e.to_string())?;
+        Ok((m.root, blob.len() as u64))
+    }
+
+    /// NXDB-38e: commits this edit: appends one journal record (what changed since `before`, the state this edit
+    /// started from, and the word count changes in `pending`) and syncs it. The append is the commit point. Returns
+    /// the bytes written.
+    ///
+    /// Errors: I/O or caps; nothing is committed then.
+    fn commit(&mut self, dir: &Path, before: Option<&Edits>) -> Result<u64, String> {
+        let empty;
+        let old = match before {
+            Some(b) => b,
+            None => {
+                empty = Edits::new(&self.base_router_root, 0);
+                &empty
+            }
+        };
+        let topics: BTreeSet<String> = self.pending.keys().cloned().collect();
+        let mut ids_removed = BTreeMap::new();
+        for id in self.ids_removed.difference(&old.ids_removed) {
+            ids_removed.insert(*id, true);
+        }
+        for id in old.ids_removed.difference(&self.ids_removed) {
+            ids_removed.insert(*id, false);
+        }
+        let head = JournalHead {
+            generation: self.generation,
+            parts: map_diff(&old.parts, &self.parts),
+            leaf_docs: map_diff(&old.leaf_docs, &self.leaf_docs),
+            ids_added: map_diff(&old.ids_added, &self.ids_added),
+            ids_removed,
+            next_id: self.next_id,
+            ids_base: self.ids_base.filter(|b| old.ids_base != Some(*b)),
+            words_topics: topics.clone(),
+        };
+        let json = serde_json::to_vec(&head).map_err(|_| "cannot encode the edit".to_string())?;
+        let words = journal::encode_words(&self.pending);
+        let base = self.disk.base.clone().ok_or("edits without a base state")?;
+        let n = self.disk.journal.append(dir, &base, self.generation, &json, &words)?;
+        self.words_topics.extend(topics);
+        self.pending.clear();
+        Ok(n)
+    }
+
+    /// NXDB-38e: folds the journal into a new checkpoint when it outgrew it (more bytes than the checkpoint's word
+    /// segment and at least `FOLD_MIN_BYTES`), or when the checkpoint is a v1 file. Call after an edit committed and
+    /// published, under the edit lock. Returns the bytes written (0: no fold).
+    ///
+    /// Crash safety: the new checkpoint (same generation as the last record) is published atomically, then the
+    /// journal is removed; a journal left behind extends the old base with records all folded, which `read`
+    /// recognises and the next writer replaces (CWE-662).
+    fn maybe_fold(&mut self, dir: &Path) -> Result<u64, String> {
+        let v1 = matches!(self.disk.checkpoint_words, CheckpointWords::V1(_));
+        let j = self.disk.journal.len();
+        if !v1 && (j < FOLD_MIN_BYTES || j <= self.disk.checkpoint_words_len) {
+            return Ok(0);
+        }
+        let merged = self.load_merged(dir)?;
+        let (root, words_len) = merged.write_checkpoint(dir, &merged.words)?;
+        let written = file_len(&dir.join(EDITS_FILE));
+        // The checkpoint is in force from here: this handle follows it even if removing the journal fails (a
+        // journal left behind is recognised as folded and replaced by the next append).
+        self.words_topics = merged.words_topics;
+        self.disk = DiskState {
+            base: Some(journal::Base {
+                generation: self.generation,
+                root: root.clone(),
+            }),
+            checkpoint_root: Some(root),
+            checkpoint_words_len: words_len,
+            checkpoint_words: CheckpointWords::V2,
+            journal: journal::Journal::default(),
+        };
+        journal::remove(dir)?;
+        Ok(written)
     }
 
     fn add_doc(&mut self, leaf: &str, toks: &[String], sign: i64) {
@@ -643,17 +1078,8 @@ impl Edits {
         if *d == 0 {
             self.leaf_docs.remove(leaf);
         }
-        let ws = self.words.entry(leaf.to_string()).or_default();
-        for t in toks {
-            let c = ws.entry(t.clone()).or_insert(0);
-            *c += sign;
-            if *c == 0 {
-                ws.remove(t);
-            }
-        }
-        if ws.is_empty() {
-            self.words.remove(leaf);
-        }
+        // NXDB-38e: this edit's word changes go to its journal record.
+        journal::add_tokens(&mut self.pending, leaf, toks, sign);
     }
 
     /// Records partition `name`'s new root; drops the entry when an existing partition is back at its base root.
@@ -676,6 +1102,16 @@ impl Edits {
             );
         }
     }
+}
+
+/// Error for a store whose edits files changed while a handle was using them.
+fn changed_while_open() -> String {
+    "the store changed since it was opened (another writer or a compaction); open it again".into()
+}
+
+/// Size of a file (0 when absent).
+fn file_len(p: &Path) -> u64 {
+    std::fs::metadata(p).map_or(0, |m| m.len())
 }
 
 /// Document id index: sorted (id, partition number) pairs.
@@ -1053,19 +1489,36 @@ impl Store {
     /// edits) and checks that the store is still the one this handle opened. NXDB-38b: the id index is no longer
     /// loaded here; a teach with a new id reads only its highest id (`ids_base`), an explicit id or a forget loads
     /// it (`locate`).
+    /// NXDB-38e: after a committed edit, folds the journal into a new checkpoint when it is due. Best effort: the
+    /// edit is committed either way; a failed fold leaves the journal in force (the next edit tries again).
+    fn fold_if_due(&mut self) {
+        if let Some(e) = self.edits.as_mut() {
+            if let Ok(n) = e.maybe_fold(&self.dir) {
+                self.edits_written = self.edits_written.saturating_add(n);
+            }
+        }
+    }
+
+    /// NXDB-38e: bytes this handle wrote to the edits journal and checkpoint so far (journal records, a new
+    /// journal's header, folded checkpoints). Partition rewrites are reported by each edit; this is the rest, for
+    /// the wear ledger (NXDB-25).
+    pub fn edits_bytes_written(&self) -> u64 {
+        self.edits_written
+    }
+
     fn begin_edit(&mut self) -> Result<Option<EditLock>, String> {
         let l = lock_once(&self.dir)?;
         let rr = PartitionReader::open(&self.dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
-        let now_gen = match PartitionReader::open(&self.dir.join(EDITS_FILE)) {
-            Ok(r) => r.manifest().attrs.get("generation").and_then(|g| g.parse::<u64>().ok()),
-            Err(_) => None,
-        };
-        let mine = self.edits.as_ref().map(|e| e.generation);
-        // A folded edits file (generation <= router's edits_generation) counts as none.
-        let now_gen = now_gen.filter(|g| *g > self.edits_folded);
-        // SECURITY: optimistic concurrency: never write over another writer's edits (CWE-362).
-        if rr.manifest().root != self.router_root || now_gen != mine {
-            return Err("the store changed since it was opened (another writer or a compaction); open it again".into());
+        // SECURITY: optimistic concurrency: never write over another writer's edits (CWE-362). NXDB-38e: the state
+        // is the router root, the checkpoint in force and the generation of the last journal record (every edit
+        // raises it; a fold keeps it but replaces the checkpoint).
+        if rr.manifest().root != self.router_root {
+            return Err(changed_while_open());
+        }
+        let (now_cp, now_gen) = edits_state(&self.dir, &self.router_root, Some(self.edits_folded))?;
+        let mine_cp = self.edits.as_ref().and_then(|e| e.disk.checkpoint_root.clone());
+        if now_gen != self.generation() || now_cp != mine_cp {
+            return Err(changed_while_open());
         }
         if self.edits.is_none() && self.dir.join(EDITS_FILE).exists() {
             std::fs::remove_file(self.dir.join(EDITS_FILE)).map_err(|_| "cannot remove folded edits".to_string())?;
@@ -1501,7 +1954,9 @@ impl Store {
                 })
                 .collect();
             log_append_many(&self.dir, &items)?;
-            e.save(&self.dir)?; // commit point
+            // NXDB-38e: one journal record appended and synced: the commit point.
+            let n = e.commit(&self.dir, self.edits.as_ref())?;
+            self.edits_written = self.edits_written.saturating_add(n);
             for &k in &touched {
                 publish_committed(&self.dir.join("parts").join(&slots[k].name))?;
             }
@@ -1537,6 +1992,7 @@ impl Store {
                 self.after_write(p, slots[k].bytes, &roots[k], bloom, ready);
             }
             self.edits = Some(e);
+            self.fold_if_due();
         }
         let ms = t0.elapsed().as_secs_f64() * 1e3;
         Ok(plan
@@ -1737,7 +2193,8 @@ impl Store {
             Some(&text),
             toks.len() as u64,
         )?;
-        e.save(&self.dir)?; // commit point
+        let n = e.commit(&self.dir, self.edits.as_ref())?; // commit point (NXDB-38e: journal append)
+        self.edits_written = self.edits_written.saturating_add(n);
         publish_committed(&self.dir.join("parts").join(&name))?;
         let ready = self.index.sketches_ready();
         let l = self.index.partitions[p].leaf;
@@ -1745,6 +2202,7 @@ impl Store {
         self.after_write(p, kept.len() as u64, &root, bloom, ready);
         let generation = e.generation;
         self.edits = Some(e);
+        self.fold_if_due();
         Ok(EditReport {
             op: "forget".into(),
             id,
@@ -1793,6 +2251,11 @@ impl EditStore {
     /// [`Store::teach`].
     pub fn teach(&mut self, leaf: &str, text: &str, id: Option<u64>) -> Result<EditReport, String> {
         self.st.teach(leaf, text, id)
+    }
+
+    /// [`Store::edits_bytes_written`].
+    pub fn edits_bytes_written(&self) -> u64 {
+        self.st.edits_bytes_written()
     }
 
     /// [`Store::teach_with_source`].
@@ -1962,7 +2425,14 @@ pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
         write_ids(dir, &mut v, &new_root, st.files.len())?;
     }
     if e.is_some() {
-        std::fs::remove_file(dir.join(EDITS_FILE)).map_err(|_| "cannot remove the folded edits file".to_string())?;
+        // NXDB-38e: the edits may live in the checkpoint, the journal or both; both are folded now. A file left by
+        // a crash here has a generation <= the router's `edits_generation` and counts as folded.
+        match std::fs::remove_file(dir.join(EDITS_FILE)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("cannot remove the folded edits file".into()),
+        }
+        journal::remove(dir)?;
     }
     sync_dir(dir)?;
     let sliced_path = dir.join(sliced::SLICED_FILE);
@@ -2142,7 +2612,8 @@ pub fn edit_bench(
         probe_same_documents,
         teach_forget_exact,
         generation: st.generation(),
-        edits_file_bytes: std::fs::metadata(dir.join(EDITS_FILE)).map(|m| m.len()).unwrap_or(0),
+        // NXDB-38e: checkpoint plus journal.
+        edits_file_bytes: file_len(&dir.join(EDITS_FILE)) + journal::file_len(dir),
         open_seconds: st.open_seconds,
         sliced: st.sliced.clone(),
     })
@@ -2500,7 +2971,12 @@ mod tests {
             .contains("changed since it was opened"));
         assert!(b.forget(101).is_err());
         assert!(index_ids(&dir).unwrap_err().contains("compact"));
-        // Edits file damaged on disk: refused at open.
+        // Edits checkpoint damaged on disk: refused at open (NXDB-38e: edits until a fold writes one).
+        let mut i = 0;
+        while !dir.join(EDITS_FILE).exists() {
+            a.teach("A/X/x1", &format!("checkpoint filler {i}"), None).unwrap();
+            i += 1;
+        }
         let e = dir.join(EDITS_FILE);
         let mut bytes = std::fs::read(&e).unwrap();
         let n = bytes.windows(9).position(|w| w == b"\"next_id\"").unwrap();
@@ -2565,10 +3041,193 @@ mod tests {
         v
     }
 
-    /// The edits in force of store `dir`.
+    /// The edits in force of store `dir`, with the merged word counts (NXDB-38e: however checkpoint and journal
+    /// hold them).
     fn edits_of(dir: &Path) -> Edits {
         let rr = PartitionReader::open(&dir.join("router.nxdbp")).unwrap();
-        Edits::load_for(dir, &rr.manifest().root, None).unwrap().unwrap()
+        let e = Edits::load_for(dir, &rr.manifest().root, None).unwrap().unwrap();
+        e.load_merged(dir).unwrap()
+    }
+
+    /// Every topic count of a handle: topics, documents per topic, the merged word table (NXDB-38e checks).
+    type Counts = (Vec<String>, Vec<u64>, Vec<(String, Vec<(u32, u32)>)>);
+    fn counts(st: &Store) -> Counts {
+        let mut words = Vec::new();
+        st.index
+            .merged_table()
+            .unwrap()
+            .for_each(|w, p| words.push((w.to_string(), p)));
+        (st.index.leaves.clone(), st.index.leaf_docs().to_vec(), words)
+    }
+
+    #[test]
+    fn journal_commits_replay_and_fold_exactly() {
+        // NXDB-38e: edits are journal records over a checkpoint; at every step a fresh full open (checkpoint +
+        // journal replay) has the counts the live handle has, through folds, a reopen, an edit-only handle and a
+        // compaction.
+        let dir = store("journal");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let (mut journal_only, mut folded) = (false, false);
+        let mut taught = Vec::new();
+        for i in 0..24u64 {
+            let topic = ["A/X/x1", "B/Z/z1", "C/New/n1"][i as usize % 3];
+            let r = st
+                .teach(
+                    topic,
+                    &format!("journal page {i} word{i} shared river apple w{}", i % 5),
+                    None,
+                )
+                .unwrap();
+            taught.push(r.id);
+            if i % 4 == 3 {
+                st.forget(taught[i as usize - 2]).unwrap();
+            }
+            if i == 9 {
+                st.forget(104).unwrap();
+            }
+            let jl = journal::file_len(&dir);
+            journal_only |= jl > 0 && !dir.join(EDITS_FILE).exists();
+            folded |= dir.join(EDITS_FILE).exists();
+            let re = Store::open(&dir, 64).unwrap();
+            assert_eq!(counts(&re), counts(&st), "step {i}");
+            assert_eq!(re.generation(), st.generation());
+            assert_eq!(re.edits, st.edits);
+        }
+        assert!(journal_only && folded);
+        // An edit-only handle appends to the same journal; a full open sees its edit.
+        let mut light = EditStore::open(&dir).unwrap();
+        let (cp0, j0) = (file_len(&dir.join(EDITS_FILE)), journal::file_len(&dir));
+        let t = light.teach("A/X/x1", "light handle quince", None).unwrap();
+        // The wear count is exactly what this handle added to the edits files (a record, or a fold's checkpoint).
+        let (cp1, j1) = (file_len(&dir.join(EDITS_FILE)), journal::file_len(&dir));
+        if j1 > j0 && cp1 == cp0 {
+            assert_eq!(light.edits_bytes_written(), j1 - j0);
+        } else {
+            assert!(light.edits_bytes_written() >= cp1);
+        }
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(found(&re, "light handle quince"), vec![t.id]);
+        // A crash after a fold wrote its checkpoint but before it removed the journal: the old journal is folded
+        // already and ignored; the next edit replaces it.
+        let mut st = Store::open(&dir, 64).unwrap();
+        let mut i = 100;
+        let old = loop {
+            let before = std::fs::read(dir.join(journal::JOURNAL_FILE)).ok();
+            let cp = std::fs::read(dir.join(EDITS_FILE)).ok();
+            st.teach("B/Z/z2", &format!("fold crash filler {i}"), None).unwrap();
+            i += 1;
+            if std::fs::read(dir.join(EDITS_FILE)).ok() != cp && !dir.join(journal::JOURNAL_FILE).exists() {
+                break before.unwrap();
+            }
+        };
+        std::fs::write(dir.join(journal::JOURNAL_FILE), &old).unwrap();
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!((counts(&re), re.generation()), (counts(&st), st.generation()));
+        let mut st = re;
+        st.teach("B/Z/z2", "after the crash", None).unwrap();
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&re), counts(&st));
+        // A compaction folds checkpoint and journal into the router and removes both.
+        let before = counts(&re);
+        drop((st, re));
+        compact(&dir, false).unwrap();
+        assert!(!dir.join(EDITS_FILE).exists() && !dir.join(journal::JOURNAL_FILE).exists());
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&re), before);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn torn_journal_tails_are_not_committed_and_damage_is_refused() {
+        // NXDB-38e: an interrupted append (torn tail) is not an edit: the store opens at the last whole record and
+        // the next edit cuts the tail; a damaged record with another after it refuses the store.
+        let dir = store("torn");
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.teach("A/X/x1", "first journal record", None).unwrap();
+        st.teach("A/X/x1", "second journal record", None).unwrap();
+        let (g, c) = (st.generation(), counts(&st));
+        drop(st);
+        let jp = dir.join(journal::JOURNAL_FILE);
+        let good = std::fs::read(&jp).unwrap();
+        let mut torn = good.clone();
+        torn.extend_from_slice(&good[journal::HEADER_BYTES..journal::HEADER_BYTES + 40]);
+        std::fs::write(&jp, &torn).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        assert_eq!((st.generation(), counts(&st)), (g, c));
+        st.teach("A/X/x1", "third journal record", None).unwrap();
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!((re.generation(), counts(&re)), (g + 1, counts(&st)));
+        // Damage in the first record (two follow it): refused.
+        let mut bad = std::fs::read(&jp).unwrap();
+        let n = bad.windows(9).position(|w| w == b"\"next_id\"").unwrap();
+        bad[n + 1] ^= 1;
+        std::fs::write(&jp, &bad).unwrap();
+        assert!(Store::open(&dir, 64).err().unwrap().contains("damaged"));
+        // A journal that extends another state with newer records (here: a checkpoint of generation 1 appeared
+        // under a journal written over the router): refused.
+        std::fs::write(&jp, &good).unwrap();
+        let mut e = edits_of(&dir);
+        e.generation = 1;
+        write_v1(&dir, &e);
+        assert!(Store::open(&dir, 64).err().unwrap().contains("does not extend"));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// Writes `e` (merged view) as an `nxdb-edits-v1` file, as nxdb wrote before NXDB-38e.
+    fn write_v1(dir: &Path, e: &Edits) {
+        let mut v1 = e.clone();
+        v1.format = EDITS_FORMAT_V1.into();
+        v1.words_topics.clear();
+        let json = serde_json::to_vec(&v1).unwrap();
+        let path = dir.join(EDITS_FILE);
+        let _ = std::fs::remove_file(&path);
+        let mut w = PartitionWriter::create(&path, 1 << 20, 16 * 1024).unwrap();
+        w.set_attr("store_format", STORE_FORMAT);
+        w.set_attr("edits_format", EDITS_FORMAT_V1);
+        w.set_attr("generation", &e.generation.to_string());
+        w.set_attr("base_router_root", &e.base_router_root);
+        if let Some(b) = e.ids_base {
+            w.set_attr("ids_base", &b.to_string());
+        }
+        w.add_segment(
+            "router/edits",
+            SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &json[..],
+            json.len() as u64,
+        )
+        .unwrap();
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn v1_edits_files_are_read_and_upgraded_by_the_next_edit() {
+        // NXDB-38e: stores edited before the journal have a v1 edits file (word counts in its JSON): it opens with
+        // the same counts, and the next edit folds it into a v2 checkpoint.
+        let dir = store("v1");
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.teach("A/X/x1", "plum tree fruit orchard", None).unwrap();
+        st.teach("C/New/n1", "brand new topic words", None).unwrap();
+        st.forget(104).unwrap();
+        let c = counts(&st);
+        let merged = edits_of(&dir);
+        drop(st);
+        write_v1(&dir, &merged);
+        journal::remove(&dir).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&st), c);
+        assert_eq!(edits_of(&dir), merged);
+        assert!(matches!(
+            st.edits.as_ref().unwrap().disk.checkpoint_words,
+            CheckpointWords::V1(_)
+        ));
+        st.teach("A/X/x2", "after the upgrade", None).unwrap();
+        let r = PartitionReader::open(&dir.join(EDITS_FILE)).unwrap();
+        assert_eq!(r.manifest().attrs["edits_format"], EDITS_FORMAT);
+        assert!(!dir.join(journal::JOURNAL_FILE).exists());
+        let re = Store::open(&dir, 64).unwrap();
+        assert_eq!(counts(&re), counts(&st));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

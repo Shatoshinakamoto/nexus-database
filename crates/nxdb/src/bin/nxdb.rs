@@ -306,6 +306,11 @@ fn file_len(p: &Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
 
+/// NXDB-38e: bytes of a store's edits checkpoint and journal (the edits a commit or fold may rewrite).
+fn edits_files_len(d: &Path) -> u64 {
+    file_len(&d.join(store::EDITS_FILE)) + file_len(&d.join(store::JOURNAL_FILE))
+}
+
 /// Bytes in the regular files of a store folder (the folder and its `parts/` sub-folder; symlinks not followed).
 fn store_bytes(dir: &Path) -> u64 {
     let sum = |d: &Path| -> u64 {
@@ -1222,13 +1227,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     // mode (one edit per process: sliced rows are read per lookup, not loaded).
                     let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
-                    // Planned: one partition rewrite (<= 1 MiB after the append cap) plus the edits file.
-                    let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
+                    // Planned: one partition rewrite (<= 1 MiB after the append cap) plus the edits files (a
+                    // journal record, or a fold that rewrites the checkpoint).
+                    let planned = (2 << 20) + edits_files_len(d).saturating_mul(2);
                     let charge = wear_begin(args, d, planned)?;
                     let r = st.teach(leaf, &text, id).map_err(rt)?;
+                    // NXDB-38e: the edits bytes this process really wrote (journal record, any fold).
                     wear_end(
                         charge,
-                        file_len(&d.join("parts").join(&r.partition)) + file_len(&d.join("edits.nxdbp")),
+                        file_len(&d.join("parts").join(&r.partition)) + st.edits_bytes_written(),
                     );
                     print(&r).map_err(rt)
                 }
@@ -1260,16 +1267,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let text = read_text_capped(src, store::MAX_PAGE_BYTES).map_err(rt)?;
                     let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
-                    // Planned: a rewrite per part and per old part forgotten (<= 1 MiB each) plus the edits file.
+                    // Planned: a rewrite per part and per old part forgotten (<= 1 MiB each) plus the edits files.
                     let parts = (text.len() / store::DEFAULT_CHUNK_CHARS + 1) as u64 * 2;
-                    let planned = parts.saturating_mul((2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2));
+                    let planned = parts.saturating_mul((2 << 20) + edits_files_len(d).saturating_mul(2));
                     let charge = wear_begin(args, d, planned)?;
                     let r = st
                         .research_remember(url, title, &text, leaf, (ttl > 0).then_some(ttl))
                         .map_err(rt)?;
-                    // NXDB-38b: the new parts are one commit (one edits file write), each forget one more.
-                    let edits = file_len(&d.join("edits.nxdbp")) * (r.forgotten + usize::from(r.new > 0)) as u64;
-                    wear_end(charge, r.bytes_written + edits);
+                    // NXDB-38e: the new parts are one journal record, each forget one more (plus any fold).
+                    wear_end(charge, r.bytes_written + st.edits_bytes_written());
                     print(&r).map_err(rt)
                 }
                 Some("import") => {
@@ -1330,15 +1336,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
                     let parts = (markdown.len() / chunk + 1).min(store::MAX_DOC_CHUNKS) as u64;
-                    let planned = parts.saturating_mul((2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2));
+                    let planned = parts.saturating_mul((2 << 20) + edits_files_len(d).saturating_mul(2));
                     let charge = wear_begin(args, d, planned)?;
                     let r = st.import_document_keyed(leaf, name, &markdown, chunk, key.as_deref()).map_err(rt)?;
-                    // NXDB-38b: one commit for the whole document (one edits file write) and the import record.
+                    // NXDB-38b / 38e: one journal record for the whole document (plus any fold) and the import
+                    // record.
                     wear_end(
                         charge,
-                        r.bytes_written
-                            + file_len(&d.join("edits.nxdbp")) * u64::from(r.new > 0)
-                            + file_len(&d.join(store::IMPORTS_FILE)),
+                        r.bytes_written + st.edits_bytes_written() + file_len(&d.join(store::IMPORTS_FILE)),
                     );
                     print(&r).map_err(rt)
                 }
@@ -1350,12 +1355,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .ok_or_else(|| usage("store forget needs a document id"))?;
                     let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
                         .map_err(rt)?;
-                    let planned = (2 << 20) + file_len(&d.join("edits.nxdbp")).saturating_mul(2);
+                    let planned = (2 << 20) + edits_files_len(d).saturating_mul(2);
                     let charge = wear_begin(args, d, planned)?;
                     let r = st.forget(id).map_err(rt)?;
                     wear_end(
                         charge,
-                        file_len(&d.join("parts").join(&r.partition)) + file_len(&d.join("edits.nxdbp")),
+                        file_len(&d.join("parts").join(&r.partition)) + st.edits_bytes_written(),
                     );
                     print(&r).map_err(rt)
                 }

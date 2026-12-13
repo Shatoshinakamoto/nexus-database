@@ -1,4 +1,4 @@
-# Store edits: teach and forget one document (`nxdb store teach / forget / compact`, NXDB-35)
+# Store edits: teach and forget one document (`nxdb store teach / forget / compact`, NXDB-35, 38b, 38e)
 
 ## 1. Overview
 
@@ -51,6 +51,21 @@ NXDB-38b makes one-shot edits cheap ([research/nxdb38b-one-shot-writes.md](../re
 * **Atomic replace**: the edits file (and the research cache and import record files) are written as a synced temp
   file renamed over the old one with one folder sync (`PartitionWriter::create_replacing`).
 
+NXDB-38e makes the cost of an edit stop growing with the edits before it
+([research/nxdb38e-commit-journal.md](../research/nxdb38e-commit-journal.md)):
+
+* **Append-only commit journal**: an edit appends one hash-chained record (only what it changed) to
+  `edits.journal` and syncs it; that append is the commit point. `edits.nxdbp` becomes a checkpoint (format
+  `nxdb-edits-v2`: the JSON head without word counts, plus a binary word count segment) that is rewritten only when
+  the journal outgrows it (a fold) or by `compact`. Before, every edit rewrote the whole edits file: 593 KB after
+  400 remembered pages, 26 of a remember's 38 ms.
+* **Smaller learned partitions**: teach appends to a topic's partition while it holds under **64 KiB** (was
+  512 KiB). Every edit rewrites its partition whole and a one-shot compose of a learned page reads and checks its
+  whole partition, so both got faster (remember 11.0-11.3 vs catdb 11.9-12.2 ms; learned-page questions 38 vs
+  catdb 50 ms, before 67 ms). Built partitions keep their size; taught documents go to new partitions next to them.
+* `Store::edits_bytes_written` / `EditStore::edits_bytes_written`: bytes this handle wrote to the journal and
+  checkpoint, used by the CLI's wear accounting.
+
 ## 2. How it works
 
 ```mermaid
@@ -60,25 +75,35 @@ flowchart TB
   L --> P[read the partition, chunk-verified]
   P --> G[append + sync a hash-chained entry to edits-log.jsonl]
   G --> N[write parts/pNNNNNN.nxdbp.next: new lines + new sketch, synced]
-  N --> E[edits.nxdbp.next: net topic-count deltas, partition roots, ids; synced]
-  E -->|rename = commit| C[edits.nxdbp]
+  N --> E[append one record to edits.journal: what this edit changed; chained digest]
+  E -->|fdatasync = commit| C[record committed]
   C --> R[rename .next over the partition, sync folder]
   R --> M[update the open index in RAM: counts, sketch, cache entry]
-  O[Store::open] --> A[router counts + edits deltas]
+  M --> FD{journal >= 256 KiB and larger than the checkpoint's word counts?}
+  FD -->|yes| FO[fold: write merged edits.nxdbp v2 atomically, remove the journal]
+  O[Store::open] --> A[router counts + checkpoint + journal records replayed]
   O --> V{each edited partition has the committed root?}
   V -->|no, .next has it| RF[finish the rename: roll forward]
   V -->|no| X[refuse to open]
   K[store compact] --> KR[router.nxdbp with folded counts + edits_generation = commit]
-  KR --> KI[ids.nxdbp rewritten, edits.nxdbp removed, sliced sketch rebuilt]
+  KR --> KI[ids.nxdbp rewritten, edits.nxdbp and edits.journal removed, sliced sketch rebuilt]
 ```
 
-* **Where a taught document goes:** the topic's smallest partition while it holds under 512 KiB of documents
-  (ties: lowest number), else a new partition `parts/pNNNNNN.nxdbp` with shard name `<topic>/nNNNNNN`. Only that one
-  file is rewritten (copy-on-write); other partitions, their roots and signatures stay as they were.
-* **The edits file** (`edits.nxdbp`, format [nxdb-store-edits.md](../files/nxdb-store-edits.md)) holds the *net*
-  change since the router was written: per topic the document count and word count deltas, per edited partition
-  its base root and current root, ids taught and ids forgotten, a generation number and the root of the router
-  it applies to. A partition back at its base root (taught then forgotten) drops out of the file.
+* **Where a taught document goes:** the topic's smallest partition while it holds under 64 KiB of documents
+  (NXDB-38e; 512 KiB before; ties: lowest number), else a new partition `parts/pNNNNNN.nxdbp` with shard name
+  `<topic>/nNNNNNN`. Only that one file is rewritten (copy-on-write); other partitions, their roots and signatures
+  stay as they were.
+* **The edits in force** (format [nxdb-store-edits.md](../files/nxdb-store-edits.md)) are the *net* change since
+  the router was written: per topic the document count and word count deltas, per edited partition its base root
+  and current root, ids taught and ids forgotten, a generation number and the root of the router it applies to. A
+  partition back at its base root (taught then forgotten) drops out. NXDB-38e stores them as the checkpoint
+  `edits.nxdbp` plus the records of `edits.journal` after it: a record holds only the entries its edit changed
+  (null = entry removed) and that edit's word count changes. Open reads the checkpoint's head, replays each record's
+  head, and streams the checkpoint's word counts and each record's into the word table overlay. An edit-only open
+  reads no word counts at all.
+* **Fold:** after a commit, when the journal holds at least 256 KiB and more bytes than the checkpoint's word
+  segment (or the checkpoint is a v1 file from before NXDB-38e), the merged edits are written as a new checkpoint
+  and the journal is removed. A word count byte is rewritten about twice on average, not once per later edit.
 * **The id index** (`ids.nxdbp`) maps every document id of the router's state to its partition: forget finds a
   document by reading one partition, not the store. It is bound to the router root; stores built before NXDB-35
   get one with `nxdb store index-ids`.
@@ -90,7 +115,7 @@ flowchart TB
   their stale rows, and new partitions are tested with their own sketch.
 * **Compaction** writes a new v2 router with the folded word table, the partition list with every partition's
   expected root (the roots the store expects, never those of files as found), and attribute `edits_generation`,
-  then the id index, removes the edits file and rebuilds the sliced sketch if there was one and edits were folded
+  then the id index, removes the edits files and rebuilds the sliced sketch if there was one and edits were folded
   (`--no-slice` skips that). A store with
   edits in force refuses `store slice` and `store index-ids` until it is compacted.
 * **No duplicate text in a topic** (NXDB-37): before writing, teach walks the topic's partitions. A partition with
@@ -101,7 +126,8 @@ flowchart TB
   another topic is a new document.
 
 Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `compact`, `index_ids`,
-`edit_bench`, `Edits`, `IdIndex`), `router.rs` (`apply_doc`, `shift_word`, `add_leaf`, `push_partition`,
+`edit_bench`, `Edits`, `Edits::commit`, `Edits::maybe_fold`, `IdIndex`), `store_journal.rs` (journal file, word
+count codec), `router.rs` (`apply_doc`, `shift_word`, `add_leaf`, `push_partition`,
 `merged_table`),
 `store.rs` (`open_with` applies edits and rolls forward), `cache.rs` (`invalidate`).
 
@@ -111,18 +137,21 @@ Key code: `crates/nxdb/src/store_edit.rs` (`Store::teach`, `Store::forget`, `com
 |---|---|---|---|
 | Two writers overwrite each other's edits | OS advisory lock on `edit.lock` (`File::try_lock`, released by the OS if the holder dies; 5 s wait then refuse); an editor also refuses when the router root or edits generation changed since it opened the store. NXDB-38: a research remember or document import holds the lock across all its teaches and forgets (the thread records which store folder it holds, so a teach inside it does not wait for itself, and a lock on one store never skips locking another) | `store_edit.rs` `lock`, `lock_once`, `begin_edit` | CWE-362, CWE-367, CWE-667 |
 | Unbounded citation labels (NXDB-38) | `teach_with_source`: a document's `source` is 1 to 4,096 bytes without control characters; `compose` neutralises it like the text | `store_edit.rs` `teach_with_source`, `compose.rs` `render` | CWE-20, CWE-74 |
-| A crash leaves a half-applied edit | fixed order: partition `.next` synced; edits `.next` synced and renamed (commit); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its `.next` file if that has the right root, else the store is refused | `store_edit.rs`, `store.rs` | NIST SI-7, CWE-345, CWE-662 |
+| A crash leaves a half-applied edit | fixed order: partition `.next` synced; journal record appended and data-synced (commit; NXDB-38e, before: edits `.next` renamed); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its `.next` file if that has the right root, else the store is refused | `store_edit.rs`, `store.rs` | NIST SI-7, CWE-345, CWE-662 |
+| A crash during an append (NXDB-38e) | a last record that is short or fails its hashes, with nothing after it, was never committed (its partition was never published): it is ignored and cut by the next append. Should a committed last record be damaged instead, its partition (already published) no longer matches the edits in force: the store refuses to open, or reports that partition unreadable when it is read | `store_journal.rs` `read`, `Journal::append` | CWE-662, NIST SI-7 |
+| Changed, dropped, reordered or foreign journal records (NXDB-38e) | each record carries the SHA-256 of its head and word bytes and a digest chained from SHA-256 of the journal header, which names the base generation and Merkle root it extends: a bad record with bytes after it is refused; a journal for another base is refused unless every record is already folded; generations must rise | `store_journal.rs` `read` | NIST SI-7, CWE-345, CWE-353 |
+| Malformed journal or word segment (NXDB-38e) | journal <= 64 MiB, head <= 16 MiB, word blob <= 32 MiB; varints <= 10 bytes; every count checked against the bytes left before a loop; topics allow-listed, words single tokens of 1 to 1,024 bytes, strictly increasing, no zero change; record heads JSON with unknown keys refused and the merged result validated like the checkpoint | `store_journal.rs` `decode_words`, `store_edit.rs` `Edits::validate` | CWE-20, CWE-400, CWE-190, CWE-129 |
 | Damaged or tampered edits or id files | both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions | `store_edit.rs` `Edits::validate`, `IdIndex::load` | CWE-20, CWE-191, CWE-129, CWE-345 |
 | A damaged partition hides a duplicate (NXDB-37) | a candidate partition that fails its root or chunk check stops the teach with an error instead of being skipped | `store_edit.rs` `find_duplicate` | NIST SI-7, CWE-345 |
 | A hash collision merges two texts (NXDB-38b) | an 8-byte key match is only a candidate: the line is read from the verified partition and compared byte for byte | `store_edit.rs` `hash_match` | CWE-328, CWE-345 |
 | Malformed hash records | the segment is inside the partition's Merkle root; a record count other than the line count, a size not a multiple of 16, or offsets not strictly rising inside the documents make the records count as absent (old check used) | `store.rs` `parse_hashes`, `store_edit.rs` `read_hashes` | CWE-20, CWE-129 |
-| A crash during a file replace | synced temp file, rename, folder sync (Unix); the edits file's commit is the rename, so a reader sees the old or the new file, never half of one | `partition.rs` `create_replacing` | CWE-367, CWE-662 |
+| A crash during a file replace | synced temp file, rename, folder sync (Unix): a reader sees the old or the new file, never half of one. A fold publishes the new checkpoint before it removes the journal; a journal left behind by a crash between the two is recognised as folded (every record at or below the checkpoint's generation) and replaced by the next append | `partition.rs` `create_replacing`, `store_edit.rs` `maybe_fold` | CWE-367, CWE-662 |
 | Edit-only handle skipping checks | `EditStore` still checks the router manifest, the edits file and every partition it reads by root; it only skips files an edit does not need (word table, sketches of small topics) | `store.rs` `open_inner`, `store_edit.rs` | NIST SI-7 |
-| Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file <= 256 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
+| Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file <= 256 MiB, journal <= 64 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `store_journal.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
-| Forgotten text kept somewhere | the partition is replaced at once; the edits file holds only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
+| Forgotten text kept somewhere | the partition is replaced at once; the edits files (checkpoint and journal) hold only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
 | Edits without accountability (who removed what, when) | each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; `store log` finds the first changed or removed entry | `store_edit.rs` `log_append`, `read_log` | NIST AU-2, AU-3, AU-9, AU-10 |
-| Disk wear from many small edits | `teach`, `forget`, `compact` take `--wear-ledger` like other writers (teach / forget plan 2 MiB plus twice the edits file; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written) | `bin/nxdb.rs` | NXDB-25 |
+| Disk wear from many small edits | `teach`, `forget`, `compact` take `--wear-ledger` like other writers (teach / forget plan 2 MiB plus twice the edits files; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written: since NXDB-38e the partition plus the journal and checkpoint bytes the handle wrote, `edits_bytes_written`) | `bin/nxdb.rs` | NXDB-25 |
 
 Forget removes the text from the live file. As with any file deletion, SSDs and copy-on-write file systems may
 keep old blocks until the device reuses them; a store whose forgotten text must not be recoverable from the raw
@@ -165,10 +194,13 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 
 ## 6. Limitations and known risks
 
-* Each edit rewrites one partition (on the DBpedia bench about 140 KiB) and the whole edits file, so the edits
-  file and the edit time grow with the number of edits since the last compaction; run `store compact` from time
-  to time. Measured in NXDB-38b: 400 remembered pages grow the edits file to 596 KiB and a remember from 20 to
-  47 ms (catdb 18 to 29 ms); fix row NXDB-38e (append-only commit journal). Measured numbers: [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
+* Each edit rewrites one partition (since NXDB-38e at most 64 KiB plus one document for a taught partition; a
+  forget in a built DBpedia partition rewrites about 140 KiB). Since NXDB-38e the edits cost no longer grows with
+  every earlier edit: 400 remembered pages take a remember from 10.1 to 14.8 ms (catdb 15.2 to 24.8 ms); before,
+  20 to 47 ms. What still grows is the research cache file (rewritten whole per remember: 198 KB after 400 pages)
+  and the word table overlay at a full open; run `store compact` from time to time. The checkpoint plus journal take
+  up to about twice the net edits on disk (817 KB after 400 pages). Older measured numbers:
+  [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
   (NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
   1.7 s ([research/nxdb36-fast-open.md](../research/nxdb36-fast-open.md)).
 * Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
@@ -179,6 +211,13 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   runs on Unix only (`#[cfg(unix)]`); crash recovery is tested on Linux. A Windows crash test is a PC check.
 * Stores built before NXDB-38b have no hash records until a partition is rewritten (an edit) or the store is
   rebuilt; their duplicate check is the NXDB-37 one.
+* NXDB-38e: a smaller append cap means more partition files for taught text (400 pages of about 12 KB added 58
+  partitions to 1,313). `compact` does not merge small partitions; each adds one router entry (about 190 bytes of
+  JSON read at open). A store that learns gigabytes should be rebuilt from its corpus now and then.
+* NXDB-38e: a binary that predates the journal refuses a v2 checkpoint (`unknown format`) and does not read
+  `edits.journal`: with a journal in force it misses those edits, so a partition the journal created makes its open
+  fail (`not listed by the router`) and a rewritten one is reported unreadable. Run `store compact` before opening
+  a store edited by this version with an older binary.
 * The log may hold an entry for an edit that crashed before its commit; `store log` counts these as
   `uncommitted` (a later entry repeats the generation). The log has no size cap while writing; reading it is
   capped at 1 GiB. A log can be deleted by anyone who can delete store files (detect that by keeping signed
@@ -198,6 +237,11 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 | `partition ... does not have the root the edits require` | a partition changed outside NXDB or was damaged | restore it from a copy or rebuild the store |
 | `the edit log's last entry does not match its hash` | `edits-log.jsonl` was changed or damaged | inspect with `nxdb store log`; restore the log from a copy (edits stay stopped until the tail is valid) |
 | `too many edits since the last compaction` | edits file would pass 256 MiB | `nxdb store compact <dir>` |
+| `edits.journal is damaged ...` | a journal record failed its hash or chain with bytes after it (disk damage or tampering) | restore the store folder from a copy; never cut the file by hand |
+| `too many edits since the last compaction` on a teach (NXDB-38e) | the journal would pass 64 MiB (folds keep it far smaller unless the merged edits passed the checkpoint caps) | `nxdb store compact <dir>` |
+| `edits.journal is too large; the store is inconsistent` | a journal over 64 MiB, which NXDB never writes | restore the store folder from a copy |
+| `edits.journal does not extend the edits in force` | the journal belongs to another checkpoint or router (files restored separately) | restore the whole folder from one copy |
+| `edits.journal shrank since it was read; open the store again` | another process changed the journal while this handle was open (should not happen under the edit lock) | rerun the command |
 | `topic must be 1 to 6 levels like Place/Stream/River` | topic name format | use 1 to 6 non-empty `/`-separated parts of letters, digits, `_` |
 | report has `duplicate_of` | the topic already holds exactly this text (NXDB-37); nothing was written | nothing to do; forget that id first to store it again, or teach it to another topic |
 | `partition ... of this topic failed its check; cannot look for a duplicate` | a partition of the topic is damaged, so a duplicate could be hidden | `nxdb verify` the store's partitions; restore the damaged one from a copy or rebuild |
@@ -222,3 +266,11 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   `partition::tests::replacing_writer_swaps_the_file_in_one_step`; `cargo test --release -p nxdb` 121 + 2 pass,
   clippy `--all-targets -D warnings` clean. Benchmarks:
   [research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).
+* NXDB-38e (2026-12-13): `journal_commits_replay_and_fold_exactly` (24 teaches and forgets across three topics: after
+  every step a fresh open has the live handle's counts, generation and edits, journal-only and folded states both
+  reached, an edit-only handle's append seen by a full open, its wear count equal to the bytes it added, a crash
+  between a fold's checkpoint and the journal removal recovered, compaction equal),
+  `torn_journal_tails_are_not_committed_and_damage_is_refused`, `v1_edits_files_are_read_and_upgraded_by_the_next_edit`,
+  `store::journal::tests::words_round_trip_canonically_and_refuse_bad_blobs`,
+  `appends_chain_from_the_base_and_torn_tails_are_cut`; `cargo test --release -p nxdb` 126 + 2 pass, clippy
+  `--all-targets -D warnings` clean. Benchmarks: [research/nxdb38e-commit-journal.md](../research/nxdb38e-commit-journal.md).

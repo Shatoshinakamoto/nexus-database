@@ -23,7 +23,8 @@ N}`, entries sorted by key, unknown keys refused at every level. `state` and `ep
 
 * `state` (the store-state stamp): `{"router_root": 64 hex, "generation": u64, "roots": {partition file: 64 hex}}`,
   the store state the entries were last checked against, with the root of every partition the entries cite. When
-  the router root and the edits generation (read from the two manifests only) still match, a lookup trusts the
+  the router root and the edits generation (read from the router and checkpoint manifests and, since NXDB-38e, the
+  journal's record headers, no JSON parsed) still match, a lookup trusts the
   cited partitions' roots from here and reads nothing else of the store. Otherwise it takes the slow path (the
   router's partition list and the edits), which gives the same answer, and a counted lookup writes a new stamp.
 * `epoch` (u64): the hit-log epoch (below).

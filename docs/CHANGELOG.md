@@ -2,6 +2,44 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-38e: append-only commit journal; NXDB-38f closed)
+
+### Added
+- `edits.journal` (`crates/nxdb/src/store_journal.rs`, module `store::journal`): an edit appends ONE hash-chained
+  record (what it changed: partition entries, document counts, ids, next id, its word count changes) and
+  data-syncs it; the append is the commit point. Header `NXDBJ001` + the base generation and Merkle root the journal
+  extends; record `NXR1` with head / word SHA-256s and a digest chained from the header. A torn last record is not
+  committed and is cut by the next append; a bad record with bytes after it, or a journal for another base with
+  newer records, is refused. Caps: journal 64 MiB (also enforced at append), head 16 MiB, word blob 32 MiB.
+- Edits checkpoint format `nxdb-edits-v2`: the JSON head without word counts (`words_topics` lists the topics) plus
+  segment `router/edit-words` (scheme `nxdb-words-v1`, varint, canonical). Written only by a fold: after a commit,
+  when the journal holds >= 256 KiB and more bytes than the checkpoint's word counts, or when the checkpoint is v1.
+- `Store::edits_bytes_written` / `EditStore::edits_bytes_written` (journal and checkpoint bytes this handle wrote);
+  `store::JOURNAL_FILE` and `store::EDITS_FILE` are public.
+- Tests `journal_commits_replay_and_fold_exactly`, `torn_journal_tails_are_not_committed_and_damage_is_refused`,
+  `v1_edits_files_are_read_and_upgraded_by_the_next_edit`, `words_round_trip_canonically_and_refuse_bad_blobs`,
+  `appends_chain_from_the_base_and_torn_tails_are_cut`; 126 unit + 2 process tests.
+- docs/research/nxdb38e-commit-journal.md with data/nxdb38e/{bench-a,bench-b,bench-c,scale,experiments}.json. Plan
+  row NXDB-38g (journal for the research cache and import record files).
+
+### Changed
+- Teach, forget, research remember and import commit through the journal instead of rewriting the whole edits file.
+  Research remember on the 241k store: 11.0-11.3 ms vs catdb 11.9-12.2 ms (NXDB-38b 14.8 ms). After 50 / 400
+  remembered pages: 10.1 / 14.8 ms vs catdb 15.2 / 24.8 ms (before 20 / 47 ms).
+- Teach append cap `MAX_APPEND_BYTES` 512 KiB -> 64 KiB: smaller partition rewrites and smaller reads for a
+  one-shot compose of learned text. Learned-page questions 65.6 -> 38.2-38.5 ms plain (catdb 50.1-50.8), 58.7 ->
+  32.1-32.5 ms phrase (catdb 33.7-34.0); handbook 38.4-39.4 / 32.2-32.6 ms vs catdb 49.9-50.7 / 34.1-34.6. Row
+  NXDB-38f done. Taught text uses more, smaller partitions (400 pages: +58 partitions).
+- Open reads the checkpoint head and replays the journal heads; word counts are streamed into the word table
+  overlay at a full open and not read at all by an edit-only open.
+- `v1` edits files are still read; the next edit folds them into a v2 checkpoint (one slower edit: 54 ms on a
+  400-page store). Binaries older than this one cannot read a v2 checkpoint or the journal: compact first.
+- CLI wear accounting (`--wear-ledger`) for teach, forget, research-remember and import settles to the partition
+  bytes plus the journal / checkpoint bytes really written; plans count both edits files.
+- `scripts/bench/nxdb38b_scale.py` reports checkpoint + journal bytes (`nxdb_edits_bytes`), `nxdb_journal_bytes`
+  and `nxdb_partitions`.
+- `compact` also removes `edits.journal`.
+
 ## 2026-12-13 (NXDB-38b: one-shot writes)
 
 ### Added

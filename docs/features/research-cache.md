@@ -103,11 +103,12 @@ pinned and checked with OSV on 2026-12-12 (no advisories). `normalize_url` is po
 
 ## 6. Limitations and known risks
 
-* One-shot `research-remember` takes 12-16 ms on the 241k store against catdb's 13.4 ms (NXDB-38b; it was 48 ms),
-  and it grows with what the store learned: 20 ms after 50 distinct pages, 47 ms after 400 (catdb 18 -> 29 ms),
-  because each commit rewrites the whole edits and cache files. Fix row NXDB-38e (append-only commit journal).
-* The cache file is rewritten whole on every remember (about 0.5 KB per cached link), so it costs more as it grows;
-  also NXDB-38e.
+* One-shot `research-remember` takes 11.0-11.3 ms on the 241k store against catdb's 11.9-12.2 ms (NXDB-38e; 48 ms
+  in NXDB-38, 14.8 ms in NXDB-38b). It still grows a little with what the store learned: 10.1 ms after 50 distinct
+  pages, 14.8 ms after 400 (catdb 15.2 -> 24.8 ms; before the NXDB-38e edits journal 20 -> 47 ms)
+  ([research](../research/nxdb38e-commit-journal.md)).
+* The cache file is rewritten whole on every remember (about 0.5 KB per cached link; 198 KB after 400 pages, about
+  4 ms of a remember), so it costs more as it grows: fix row NXDB-38g (journal for the cache file).
 * A second link with the same text in the same topic shares the first link's document; `compose` cites the first
   link.
 * Forgotten text leaves the live partition file at once; on SSDs and copy-on-write file systems old blocks may

@@ -1,0 +1,694 @@
+// =============================================================================
+// File: crates/nxdb/src/store_journal.rs   (module `store::journal`)
+// Purpose: NXDB-38e append-only commit journal for store edits. Before it, every teach, forget, research remember
+//          and import rewrote the whole edits file (`edits.nxdbp`): the net word counts of every topic and every id
+//          added since the router was written. After 400 remembered pages that file held 593 KB (98 % word counts)
+//          and reading, copying and rewriting it took 26 of a remember's 38 ms, while catdb appends to SQLite pages.
+//          Now an edit APPENDS one record (what this edit changed) to `edits.journal` and syncs it: that append is
+//          the commit point. `edits.nxdbp` becomes a checkpoint, rewritten only when the journal outgrows it (a
+//          fold) and by `compact`. An open reads the checkpoint and replays the journal over it.
+//
+//          File `edits.journal` (binary, little-endian):
+//            header  "NXDBJ001" (8) | base generation u64 (8) | base root (32 raw bytes)
+//                    The base is the state the journal extends: the checkpoint in force (its generation and Merkle
+//                    root), or, with no checkpoint, the router (its edits generation and Merkle root).
+//            record  "NXR1" (4) | head length u32 | words length u32 | generation u64 | SHA-256(head) (32)
+//                    | SHA-256(words) (32) | digest (32) | head bytes | words bytes
+//                    head  = JSON `JournalHead` (store_edit.rs): the partitions, document counts and ids this edit
+//                            changed, the next free id, the topics whose word counts changed;
+//                    words = this edit's word count changes (`encode_words`, below);
+//                    digest = SHA-256(previous digest || the record's first 84 bytes), the first previous digest
+//                            being SHA-256("nxdb-journal-v1" || header): a hash chain from the base, so a record
+//                            that was changed, dropped or moved breaks every digest after it.
+//
+//          Word counts (journal records and the checkpoint's `router/edit-words` segment, scheme nxdb-words-v1):
+//            varint topics | per topic: varint length, topic | varint words | per word: varint length, word,
+//            varint zigzag(count change). Topics and words strictly increasing (byte order), changes never 0:
+//            one canonical encoding per map, so a fold writes the same bytes for the same counts.
+//
+// Inputs:  store files (untrusted: every length is checked before use, every payload is hashed against its
+//          record, the chain is checked from the base); edit deltas from store_edit.rs (trusted, built in process).
+// Outputs: the journal file (append + data sync), decoded record views and word count maps.
+// Security controls:
+//   - Integrity (NIST SI-7, CWE-345): the hash chain starts from the base's Merkle root, so a journal can only be
+//     replayed over the exact state it was written for; a record whose digest or payload hash fails stops the
+//     open (fail closed) unless it is the torn tail of an interrupted append (nothing valid after it), which is
+//     not committed by definition and is cut by the next writer (CWE-662).
+//   - Bounded parsing (CWE-20, CWE-400, CWE-190): the file is read up to 64 MiB, each head up to 16 MiB, each word
+//     blob up to 32 MiB; counts are checked against the bytes left before any loop; varints are at most 10 bytes;
+//     words must be single tokens (what `router::tokens` produces) of 1 to 1,024 bytes, topics allow-listed.
+//   - Durability (CWE-662): a new journal is written to a synced temp file renamed into place (folder synced on
+//     Unix); an append is one write followed by a data sync, under the store's edit lock (CWE-362).
+//   - No secrets or document text: records hold ids, partition names, roots, counts and words (as the edits file
+//     did before), never document text.
+// Dependencies: sha2 =0.10.9 (pinned, already used by the partition format); std only otherwise.
+// =============================================================================
+
+use crate::router::valid_topic;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::Path;
+
+/// Journal file name in the store folder.
+pub const JOURNAL_FILE: &str = "edits.journal";
+/// File magic and version.
+const FILE_MAGIC: &[u8; 8] = b"NXDBJ001";
+/// Header bytes: magic, base generation, base root.
+pub(crate) const HEADER_BYTES: usize = 8 + 8 + 32;
+/// Record magic.
+const RECORD_MAGIC: &[u8; 4] = b"NXR1";
+/// Record bytes covered by the digest: magic, lengths, generation, payload hashes.
+const RECORD_SIGNED: usize = 4 + 4 + 4 + 8 + 32 + 32;
+/// Record header bytes (signed part + digest).
+const RECORD_HEADER: usize = RECORD_SIGNED + 32;
+/// Largest journal read (a fold keeps it far smaller; `compact` empties it).
+const MAX_JOURNAL_BYTES: u64 = 64 << 20;
+/// Largest record head.
+const MAX_HEAD_BYTES: usize = 16 << 20;
+/// Largest record word blob (also the checkpoint's word segment cap).
+pub(crate) const MAX_WORDS_BYTES: usize = 32 << 20;
+/// Longest word accepted in a word count blob (as in the edits file before).
+const MAX_WORD_BYTES: usize = 1024;
+
+/// Word count changes per topic: topic -> word -> change (never 0).
+pub(crate) type WordCounts = BTreeMap<String, BTreeMap<String, i64>>;
+
+/// The state a journal extends: the checkpoint in force, or the router when there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Base {
+    /// Generation of the base (the checkpoint's, or the router's `edits_generation`, 0 if none).
+    pub generation: u64,
+    /// Merkle root of the base file (64 hex digits).
+    pub root: String,
+}
+
+/// One committed record, as found in the journal bytes this handle read.
+#[derive(Debug, Clone)]
+pub(crate) struct Record {
+    pub generation: u64,
+    /// Head JSON range in `Journal::bytes`.
+    pub head: std::ops::Range<usize>,
+    /// Word blob range in `Journal::bytes`.
+    pub words: std::ops::Range<usize>,
+    /// SHA-256 of the word blob, as the (chain-checked) record header states it.
+    pub words_sha: [u8; 32],
+}
+
+/// The journal as one handle read it (or wrote it since).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Journal {
+    /// The file existed and extends the base (records below are committed edits).
+    pub active: bool,
+    /// File bytes as read (header and valid records; a torn tail is not kept).
+    pub bytes: std::sync::Arc<Vec<u8>>,
+    /// Committed records in order (only those inside `bytes`: records this handle appended later are not listed).
+    pub records: Vec<Record>,
+    /// End of the last committed record: a writer cuts anything after it (a torn append) before appending.
+    pub valid_len: u64,
+    /// Digest of the last committed record (the next record chains from it).
+    pub last_digest: [u8; 32],
+    /// Generation of the last committed record.
+    pub last_generation: u64,
+    /// Records this handle appended after reading (a fold reads them back from the file).
+    pub appended: usize,
+}
+
+/// SHA-256 helper.
+fn sha(parts: &[&[u8]]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+
+/// 64 hex digits -> 32 bytes (None for anything else).
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// Header bytes for `base`.
+fn header(base: &Base) -> Result<Vec<u8>, String> {
+    let root = unhex32(&base.root).ok_or("journal base root is not 64 hex digits")?;
+    let mut h = Vec::with_capacity(HEADER_BYTES);
+    h.extend_from_slice(FILE_MAGIC);
+    h.extend_from_slice(&base.generation.to_le_bytes());
+    h.extend_from_slice(&root);
+    Ok(h)
+}
+
+/// First "previous digest" of a journal with header bytes `h`.
+fn seed(h: &[u8]) -> [u8; 32] {
+    sha(&[b"nxdb-journal-v1", h])
+}
+
+/// Reads the journal of store `dir` for the edits state `base`.
+///
+/// Returns an inactive journal when there is no file, or when the file extends an older base whose records are all
+/// folded already (generation <= `base.generation`: a fold or compaction finished but the old journal was not yet
+/// removed; the next writer replaces it). With `verify_heads`, every record head is hashed against its record
+/// (callers that parse heads); word blobs are hashed when used ([`Journal::words_of`]).
+///
+/// Errors (the store is refused, never guessed): a file that is not a journal, larger than 64 MiB, damaged before
+/// its last record, with generations that do not increase, or extending another state with newer records.
+///
+/// Security: every length is checked against the bytes left before slicing (CWE-20, CWE-125); the chain from the
+/// base's root binds the records to that state (NIST SI-7, CWE-345).
+pub(crate) fn read(dir: &Path, base: &Base, verify_heads: bool) -> Result<Journal, String> {
+    let path = dir.join(JOURNAL_FILE);
+    let mut f = match File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Journal::default()),
+        Err(_) => return Err(format!("cannot read {JOURNAL_FILE}")),
+    };
+    let len = f.metadata().map_err(|_| format!("cannot read {JOURNAL_FILE}"))?.len();
+    if len > MAX_JOURNAL_BYTES {
+        // Appends never pass the cap (`append`), so a larger file was not written by NXDB.
+        return Err(format!("{JOURNAL_FILE} is too large; the store is inconsistent"));
+    }
+    let mut b = Vec::with_capacity(len as usize);
+    Read::by_ref(&mut f)
+        .take(MAX_JOURNAL_BYTES + 1)
+        .read_to_end(&mut b)
+        .map_err(|_| format!("cannot read {JOURNAL_FILE}"))?;
+    // A journal is only ever published whole (temp file + rename), so a short or foreign header is damage.
+    if b.len() < HEADER_BYTES || &b[..8] != FILE_MAGIC {
+        return Err(format!(
+            "{JOURNAL_FILE} is damaged (no valid header); the store is inconsistent"
+        ));
+    }
+    let file_base_gen = u64::from_le_bytes(b[8..16].try_into().expect("8 bytes"));
+    let file_base_root = crate::partition::hex(&b[16..48]);
+    let mut prev = seed(&b[..HEADER_BYTES]);
+    let mut last_gen = file_base_gen;
+    let mut pos = HEADER_BYTES;
+    let mut records = Vec::new();
+    while pos < b.len() {
+        let rest = b.len() - pos;
+        // A record header that does not fit, or does not start with the magic, is a torn append (nothing valid
+        // can follow it: a writer cuts the tail before appending).
+        if rest < RECORD_HEADER || &b[pos..pos + 4] != RECORD_MAGIC {
+            break;
+        }
+        let r = &b[pos..pos + RECORD_HEADER];
+        let head_len = u32::from_le_bytes(r[4..8].try_into().expect("4 bytes")) as usize;
+        let words_len = u32::from_le_bytes(r[8..12].try_into().expect("4 bytes")) as usize;
+        let generation = u64::from_le_bytes(r[12..20].try_into().expect("8 bytes"));
+        let head_sha: [u8; 32] = r[20..52].try_into().expect("32 bytes");
+        let words_sha: [u8; 32] = r[52..84].try_into().expect("32 bytes");
+        let digest: [u8; 32] = r[84..116].try_into().expect("32 bytes");
+        let total = RECORD_HEADER as u64 + head_len as u64 + words_len as u64;
+        if head_len > MAX_HEAD_BYTES || words_len > MAX_WORDS_BYTES || total > rest as u64 {
+            break; // lengths past the end: torn
+        }
+        let end = pos + total as usize;
+        let head = pos + RECORD_HEADER..pos + RECORD_HEADER + head_len;
+        let ok =
+            sha(&[&prev, &r[..RECORD_SIGNED]]) == digest && (!verify_heads || sha(&[&b[head.clone()]]) == head_sha);
+        if !ok {
+            if end < b.len() {
+                // SECURITY: a bad record with bytes after it is damage, not a torn append (NIST SI-7).
+                return Err(format!("{JOURNAL_FILE} is damaged; the store is inconsistent"));
+            }
+            break;
+        }
+        if generation <= last_gen {
+            return Err(format!(
+                "{JOURNAL_FILE} has generations out of order; the store is inconsistent"
+            ));
+        }
+        records.push(Record {
+            generation,
+            head,
+            words: pos + RECORD_HEADER + head_len..end,
+            words_sha,
+        });
+        prev = digest;
+        last_gen = generation;
+        pos = end;
+    }
+    let valid_len = pos;
+    b.truncate(valid_len);
+    if file_base_gen != base.generation || file_base_root != base.root {
+        // An older journal whose every record is already folded into the base: not in force.
+        if last_gen <= base.generation {
+            return Ok(Journal::default());
+        }
+        return Err(format!(
+            "{JOURNAL_FILE} does not extend the edits in force; the store is inconsistent"
+        ));
+    }
+    Ok(Journal {
+        active: true,
+        bytes: std::sync::Arc::new(b),
+        records,
+        valid_len: valid_len as u64,
+        last_digest: prev,
+        last_generation: last_gen,
+        appended: 0,
+    })
+}
+
+impl Journal {
+    /// The head JSON of record `i` (hashed by [`read`] with `verify_heads`).
+    pub(crate) fn head_of(&self, i: usize) -> &[u8] {
+        &self.bytes[self.records[i].head.clone()]
+    }
+
+    /// The word blob of record `i`, checked against the record's hash.
+    ///
+    /// Security: the hash comes from the chain-checked header, so a changed blob is refused (NIST SI-7).
+    pub(crate) fn words_of(&self, i: usize) -> Result<&[u8], String> {
+        let r = &self.records[i];
+        let w = &self.bytes[r.words.clone()];
+        if sha(&[w]) != r.words_sha {
+            return Err(format!(
+                "{JOURNAL_FILE} is damaged (word counts); the store is inconsistent"
+            ));
+        }
+        Ok(w)
+    }
+
+    /// Bytes the journal file holds (0 when it is not in force).
+    pub(crate) fn len(&self) -> u64 {
+        if self.active {
+            self.valid_len
+        } else {
+            0
+        }
+    }
+
+    /// Appends one record (the commit point of an edit) and syncs it. A journal not in force (absent, or left by an
+    /// older base) is replaced first by a new one for `base`, published atomically. Caller holds the edit lock and
+    /// has checked that the store did not change since this journal was read.
+    ///
+    /// Returns the bytes written (the record, plus the header when a new journal was started).
+    ///
+    /// Errors: I/O, a record over the caps, a generation not above the last one.
+    ///
+    /// Security: a torn tail left by a crashed writer is cut before appending, so every record stays reachable
+    /// through the chain (CWE-662); the data sync makes the commit durable before the caller publishes partitions.
+    pub(crate) fn append(
+        &mut self,
+        dir: &Path,
+        base: &Base,
+        generation: u64,
+        head: &[u8],
+        words: &[u8],
+    ) -> Result<u64, String> {
+        let err = |_| format!("cannot write {JOURNAL_FILE}");
+        if head.len() > MAX_HEAD_BYTES || words.len() > MAX_WORDS_BYTES {
+            return Err("this edit is too large for one journal record".into());
+        }
+        let path = dir.join(JOURNAL_FILE);
+        // Bytes this call writes (a new journal's header counts too): the caller's wear accounting.
+        let mut written = 0u64;
+        if !self.active {
+            let h = header(base)?;
+            written += h.len() as u64;
+            // SECURITY: a new journal appears whole or not at all (synced temp file, rename, folder sync).
+            let mut w = NewFile::create(&path)?;
+            w.write(&h)?;
+            w.publish()?;
+            *self = Journal {
+                active: true,
+                bytes: std::sync::Arc::new(h.clone()),
+                records: Vec::new(),
+                valid_len: h.len() as u64,
+                last_digest: seed(&h),
+                last_generation: base.generation,
+                appended: 0,
+            };
+        }
+        if generation <= self.last_generation {
+            return Err("journal generations must increase".into());
+        }
+        // SECURITY: never write a journal that `read` would refuse, so the store (and `compact`) can always open
+        // it (CWE-400). A fold normally keeps the journal far below this; it can only be reached when folds fail
+        // because the merged edits passed the checkpoint caps.
+        let rec_len = (RECORD_HEADER + head.len() + words.len()) as u64;
+        if self.valid_len.saturating_add(rec_len) > MAX_JOURNAL_BYTES {
+            return Err("too many edits since the last compaction: run `nxdb store compact`".into());
+        }
+        let mut rec = Vec::with_capacity(RECORD_HEADER + head.len() + words.len());
+        rec.extend_from_slice(RECORD_MAGIC);
+        rec.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        rec.extend_from_slice(&(words.len() as u32).to_le_bytes());
+        rec.extend_from_slice(&generation.to_le_bytes());
+        rec.extend_from_slice(&sha(&[head]));
+        rec.extend_from_slice(&sha(&[words]));
+        let digest = sha(&[&self.last_digest, &rec[..RECORD_SIGNED]]);
+        rec.extend_from_slice(&digest);
+        rec.extend_from_slice(head);
+        rec.extend_from_slice(words);
+        let mut f = OpenOptions::new().write(true).open(&path).map_err(err)?;
+        let on_disk = f.metadata().map_err(err)?.len();
+        if on_disk < self.valid_len {
+            return Err(format!("{JOURNAL_FILE} shrank since it was read; open the store again"));
+        }
+        if on_disk > self.valid_len {
+            // A torn append from a crashed writer: not committed, cut so the chain stays contiguous.
+            f.set_len(self.valid_len).map_err(err)?;
+        }
+        use std::io::{Seek, SeekFrom};
+        f.seek(SeekFrom::Start(self.valid_len)).map_err(err)?;
+        f.write_all(&rec).map_err(err)?;
+        // SECURITY: the commit point: the record is durable before any partition is published (CWE-662).
+        f.sync_data().map_err(err)?;
+        self.valid_len += rec.len() as u64;
+        self.last_digest = digest;
+        self.last_generation = generation;
+        self.appended += 1;
+        Ok(written + rec.len() as u64)
+    }
+}
+
+/// A new file written whole: temp file in the same folder, synced, then renamed over `path` (folder synced on Unix).
+struct NewFile {
+    tmp: std::path::PathBuf,
+    dest: std::path::PathBuf,
+    f: File,
+}
+
+impl NewFile {
+    fn create(dest: &Path) -> Result<NewFile, String> {
+        let tmp = crate::partition::temp_path_for(dest).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&tmp);
+        // SECURITY: create_new never follows or reuses an existing path (CWE-59, CWE-367).
+        let f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|_| format!("cannot write {JOURNAL_FILE}"))?;
+        Ok(NewFile {
+            tmp,
+            dest: dest.to_path_buf(),
+            f,
+        })
+    }
+
+    fn write(&mut self, b: &[u8]) -> Result<(), String> {
+        self.f.write_all(b).map_err(|_| format!("cannot write {JOURNAL_FILE}"))
+    }
+
+    fn publish(self) -> Result<(), String> {
+        let err = |_| format!("cannot write {JOURNAL_FILE}");
+        self.f.sync_all().map_err(err)?;
+        drop(self.f);
+        std::fs::rename(&self.tmp, &self.dest).map_err(err)?;
+        #[cfg(unix)]
+        if let Some(d) = self.dest.parent() {
+            File::open(d).and_then(|d| d.sync_all()).map_err(err)?;
+        }
+        Ok(())
+    }
+}
+
+/// Removes the journal (after a fold or compaction). A crash before this leaves an old journal that [`read`] then
+/// recognises as folded.
+pub(crate) fn remove(dir: &Path) -> Result<(), String> {
+    match std::fs::remove_file(dir.join(JOURNAL_FILE)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(format!("cannot remove {JOURNAL_FILE}")),
+    }
+}
+
+/// Size of the journal file (0 when absent), for reports and wear accounting.
+pub(crate) fn file_len(dir: &Path) -> u64 {
+    std::fs::metadata(dir.join(JOURNAL_FILE)).map_or(0, |m| m.len())
+}
+
+// ----------------------------------------------------------------------------------------------------------------
+// Word count blobs
+// ----------------------------------------------------------------------------------------------------------------
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn zigzag(v: i64) -> u64 {
+    ((v << 1) ^ (v >> 63)) as u64
+}
+
+fn unzigzag(v: u64) -> i64 {
+    ((v >> 1) as i64) ^ -((v & 1) as i64)
+}
+
+/// Encodes word count changes canonically (sorted maps, zero changes skipped).
+pub(crate) fn encode_words(w: &WordCounts) -> Vec<u8> {
+    let mut out = Vec::new();
+    let topics: Vec<(&String, &BTreeMap<String, i64>)> =
+        w.iter().filter(|(_, ws)| ws.values().any(|d| *d != 0)).collect();
+    put_varint(&mut out, topics.len() as u64);
+    for (t, ws) in topics {
+        put_varint(&mut out, t.len() as u64);
+        out.extend_from_slice(t.as_bytes());
+        put_varint(&mut out, ws.values().filter(|d| **d != 0).count() as u64);
+        for (word, d) in ws.iter().filter(|(_, d)| **d != 0) {
+            put_varint(&mut out, word.len() as u64);
+            out.extend_from_slice(word.as_bytes());
+            put_varint(&mut out, zigzag(*d));
+        }
+    }
+    out
+}
+
+/// A cursor over a word count blob.
+struct Cursor<'a> {
+    b: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn varint(&mut self) -> Result<u64, String> {
+        let mut v = 0u64;
+        for i in 0..10 {
+            let byte = *self.b.get(self.pos).ok_or_else(bad_words)?;
+            self.pos += 1;
+            // SECURITY: the 10th byte may only carry the top bit of a u64 (CWE-190).
+            if i == 9 && byte > 1 {
+                return Err(bad_words());
+            }
+            v |= u64::from(byte & 0x7f) << (7 * i);
+            if byte & 0x80 == 0 {
+                return Ok(v);
+            }
+        }
+        Err(bad_words())
+    }
+
+    fn str(&mut self, max: usize) -> Result<&'a str, String> {
+        let n = self.varint()?;
+        if n == 0 || n > max as u64 || n > (self.b.len() - self.pos) as u64 {
+            return Err(bad_words());
+        }
+        let s = &self.b[self.pos..self.pos + n as usize];
+        self.pos += n as usize;
+        std::str::from_utf8(s).map_err(|_| bad_words())
+    }
+
+    fn left(&self) -> u64 {
+        (self.b.len() - self.pos) as u64
+    }
+}
+
+fn bad_words() -> String {
+    "edit word counts are not valid; the store is inconsistent".into()
+}
+
+/// True when `w` is a single token as `router::tokens` produces it: alphanumeric characters, already lower case.
+/// Same answer as `tokens(w) == [w]` without allocating (the edits file checked words that way before).
+pub(crate) fn is_token(w: &str) -> bool {
+    if w.is_empty() {
+        return false;
+    }
+    if w.is_ascii() {
+        return w.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    }
+    w.chars().all(char::is_alphanumeric) && w.chars().flat_map(char::to_lowercase).eq(w.chars())
+}
+
+/// Decodes a word count blob, calling `f(topic, word, change)` for every entry in order.
+///
+/// Security: the blob is untrusted even after its hash matched (it could be a well-formed hostile file): counts are
+/// checked against the bytes left (CWE-400), topics against the allow-list, words must be single tokens of at most
+/// 1,024 bytes, strictly increasing (no duplicates), changes non-zero; trailing bytes are refused (CWE-20).
+pub(crate) fn decode_words(b: &[u8], mut f: impl FnMut(&str, &str, i64) -> Result<(), String>) -> Result<(), String> {
+    let mut c = Cursor { b, pos: 0 };
+    let topics = c.varint()?;
+    // Each topic takes at least 4 bytes (length, one character, word count, one word needs more).
+    if topics > c.left() / 4 + 1 {
+        return Err(bad_words());
+    }
+    let mut last_topic: Option<&str> = None;
+    for _ in 0..topics {
+        let t = c.str(256)?;
+        if !valid_topic(t) || last_topic.is_some_and(|l| l >= t) {
+            return Err(bad_words());
+        }
+        last_topic = Some(t);
+        let n = c.varint()?;
+        // Each word takes at least 3 bytes (length, one byte, change).
+        if n == 0 || n > c.left() / 3 {
+            return Err(bad_words());
+        }
+        let mut last: Option<&str> = None;
+        for _ in 0..n {
+            let w = c.str(MAX_WORD_BYTES)?;
+            if !is_token(w) || last.is_some_and(|l| l >= w) {
+                return Err(bad_words());
+            }
+            last = Some(w);
+            let d = unzigzag(c.varint()?);
+            if d == 0 {
+                return Err(bad_words());
+            }
+            f(t, w, d)?;
+        }
+    }
+    if c.pos != b.len() {
+        return Err(bad_words());
+    }
+    Ok(())
+}
+
+/// Adds the changes of blob `b` to `into` (entries that reach 0 are removed).
+///
+/// Errors: as [`decode_words`], or a count that overflows (CWE-190).
+#[cfg(test)]
+pub(crate) fn merge_words(into: &mut WordCounts, b: &[u8]) -> Result<(), String> {
+    decode_words(b, |t, w, d| {
+        let ws = into.entry(t.to_string()).or_default();
+        let e = ws.entry(w.to_string()).or_insert(0);
+        *e = e.checked_add(d).ok_or_else(bad_words)?;
+        if *e == 0 {
+            ws.remove(w);
+        }
+        Ok(())
+    })?;
+    into.retain(|_, ws| !ws.is_empty());
+    Ok(())
+}
+
+/// Adds `d` to `into[topic][word]` for every token (in-process deltas; entries at 0 are removed).
+pub(crate) fn add_tokens(into: &mut WordCounts, topic: &str, toks: &[String], d: i64) {
+    let ws = into.entry(topic.to_string()).or_default();
+    for t in toks {
+        let c = ws.entry(t.clone()).or_insert(0);
+        *c += d;
+        if *c == 0 {
+            ws.remove(t);
+        }
+    }
+    if ws.is_empty() {
+        into.remove(topic);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-journal-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn base(g: u64) -> Base {
+        Base {
+            generation: g,
+            root: "ab".repeat(32),
+        }
+    }
+
+    #[test]
+    fn words_round_trip_canonically_and_refuse_bad_blobs() {
+        let mut w = WordCounts::new();
+        add_tokens(&mut w, "A/X/x1", &["river".into(), "delta".into(), "river".into()], 1);
+        add_tokens(&mut w, "B/Y", &["ünïcode".into(), "42".into()], -1);
+        let b = encode_words(&w);
+        let mut back = WordCounts::new();
+        merge_words(&mut back, &b).unwrap();
+        assert_eq!(back, w);
+        assert_eq!(encode_words(&back), b);
+        merge_words(&mut back, &encode_words(&w)).unwrap();
+        assert_eq!(back["A/X/x1"]["river"], 4);
+        // Refusals: trailing byte, a non-token word, unsorted words, a zero change, a huge count.
+        let mut t = b.clone();
+        t.push(0);
+        assert!(merge_words(&mut WordCounts::new(), &t).is_err());
+        for bad in [
+            vec![1, 1, b'A', 1, 2, b'R', b'x', 2],
+            vec![1, 1, b'A', 2, 1, b'b', 2, 1, b'a', 2],
+            vec![1, 1, b'A', 1, 1, b'a', 0],
+            vec![1, 1, b'A', 0xff, 0xff, 0xff, 0xff, 0x0f],
+            vec![0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+        ] {
+            assert!(merge_words(&mut WordCounts::new(), &bad).is_err(), "{bad:?}");
+        }
+        assert!(is_token("abc1") && is_token("ünïcode") && !is_token("Abc") && !is_token("a-b") && !is_token(""));
+        for w in ["İ", "ǅ", "ﬀ", "x\u{0307}"] {
+            assert_eq!(is_token(w), crate::router::tokens(w) == [w.to_string()], "{w}");
+        }
+    }
+
+    #[test]
+    fn appends_chain_from_the_base_and_torn_tails_are_cut() {
+        let d = tmp("chain");
+        let b = base(5);
+        let mut j = read(&d, &b, true).unwrap();
+        assert!(!j.active);
+        j.append(&d, &b, 6, b"{\"a\":1}", b"\x00").unwrap();
+        j.append(&d, &b, 7, b"{\"b\":2}", b"\x00").unwrap();
+        let r = read(&d, &b, true).unwrap();
+        assert_eq!((r.records.len(), r.last_generation), (2, 7));
+        assert_eq!(r.head_of(1), b"{\"b\":2}");
+        assert_eq!(r.words_of(0).unwrap(), b"\x00");
+        // Another base: newer records refuse it, folded ones are ignored.
+        assert!(read(&d, &base(6), true).is_err());
+        assert!(!read(&d, &base(7), true).unwrap().active);
+        // A torn tail is not committed and is cut by the next append.
+        let p = d.join(JOURNAL_FILE);
+        let full = std::fs::read(&p).unwrap();
+        let mut f = OpenOptions::new().append(true).open(&p).unwrap();
+        f.write_all(&full[HEADER_BYTES..HEADER_BYTES + 30]).unwrap();
+        drop(f);
+        let mut r = read(&d, &b, true).unwrap();
+        assert_eq!(r.records.len(), 2);
+        r.append(&d, &b, 8, b"{}", b"\x00").unwrap();
+        let r = read(&d, &b, true).unwrap();
+        assert_eq!((r.records.len(), r.last_generation), (3, 8));
+        // Damage inside (a changed head byte with records after it) is refused; a changed word blob is found
+        // when the words are used.
+        let mut bad = std::fs::read(&p).unwrap();
+        let at = HEADER_BYTES + RECORD_HEADER + 2;
+        bad[at] ^= 1;
+        std::fs::write(&p, &bad).unwrap();
+        assert!(read(&d, &b, true).unwrap_err().contains("damaged"));
+        let mut bad = full.clone();
+        let w0 = HEADER_BYTES + RECORD_HEADER + 7;
+        bad[w0] ^= 1;
+        std::fs::write(&p, &bad).unwrap();
+        assert!(read(&d, &b, true).unwrap().words_of(0).is_err());
+        // Generations must increase; a short file is damage.
+        std::fs::write(&p, &full[..HEADER_BYTES - 1]).unwrap();
+        assert!(read(&d, &b, true).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

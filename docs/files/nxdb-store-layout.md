@@ -12,7 +12,8 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 | `parts/p000000.nxdbp` ... | one partition per shard (numbered in shard-name order); attributes `shard` (e.g. `Place/Stream/River/s000`, or `<topic>/nNNNNNN` for a partition `store teach` created) and `leaf` (its topic) |
 | `sketch-sliced.nxdbp` (optional) | the sliced sketch written by `nxdb store slice` (NXDB-5c): every partition's sketch as rows, bound to this store state ([format](nxdb-sliced-sketch.md)) |
 | `ids.nxdbp` | document id index (id -> partition), bound to the router root; written by `store build` (since NXDB-35), `store index-ids`, `store compact` ([format](nxdb-store-edits.md)) |
-| `edits.nxdbp` (while edits are in force) | net teach / forget changes since the router was written; the commit point of each edit ([format](nxdb-store-edits.md)) |
+| `edits.nxdbp` (while edits are in force) | checkpoint of the net teach / forget changes since the router was written (since NXDB-38e rewritten only by a fold) ([format](nxdb-store-edits.md)) |
+| `edits.journal` (while edits are in force) | NXDB-38e: hash-chained records of the edits made after the checkpoint; appending one is the commit point of each edit ([format](nxdb-store-edits.md#editsjournal-nxdb-38e)) |
 | `edit.lock` | advisory lock file, one editor at a time ([format](nxdb-store-edits.md)) |
 | `research.nxdbp` (optional) | NXDB-38 research cache: cached links and the documents learned from them ([format](nxdb-research-cache.md)) |
 | `research-hits.bin` (optional) | NXDB-38b: counted research lookups since the cache file was last written (40-byte records; folded back by the next remember) ([format](nxdb-research-cache.md)) |
@@ -21,11 +22,11 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2
 router:
 
-* open reads only `router.nxdbp` (and `edits.nxdbp` when edits are in force): a partition file is opened when a
-  question reads it, and its Merkle root must equal the root the router (or the committed edits) lists for it, or it
-  is refused and named in `partitions_unreadable`. A whole file swapped for another valid partition is caught this
-  way.
-* a `pNNNNNN.nxdbp` file that neither the router nor the edits file lists makes open fail (`not listed by the
+* open reads only `router.nxdbp` (and `edits.nxdbp` / `edits.journal` when edits are in force): a partition file is
+  opened when a question reads it, and its Merkle root must equal the root the router (or the committed edits) lists
+  for it, or it is refused and named in `partitions_unreadable`. A whole file swapped for another valid partition is
+  caught this way.
+* a `pNNNNNN.nxdbp` file that neither the router nor the edits list makes open fail (`not listed by the
   router`): a planted partition is never picked up.
 * a listed file that is missing keeps its place and is reported unreadable when a question needs it.
 
@@ -87,8 +88,9 @@ count (u64), pair count (u32), pairs of (word id u32, count u32) with strictly i
 
 ## Edits (NXDB-35)
 
-`store teach` and `store forget` replace one partition file copy-on-write and record the net change in
-`edits.nxdbp`; `open` applies it to the word table (as an overlay of changed words) and checks every edited
+`store teach` and `store forget` replace one partition file copy-on-write and record the change: since NXDB-38e
+one record appended to `edits.journal`, folded into the `edits.nxdbp` checkpoint when the journal outgrows it;
+`open` applies checkpoint and journal to the word table (as an overlay of changed words) and checks every edited
 partition's root ([features/store-edits.md](../features/store-edits.md)). `store compact` folds the edits into a new
 v2 `router.nxdbp`; on a v1 store it also upgrades the router when there are no edits.
 

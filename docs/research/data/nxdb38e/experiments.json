@@ -1,0 +1,176 @@
+{
+ "note": "NXDB-38e measurements (milliseconds unless named). Cloud box, 4 cores, files in OS page cache; NXDB-34 store (240,942 DBpedia documents, nxdb37-fresh v2) and catdb full.catdb copies; numbers only.",
+ "profile_400_pages_v1_edits_remember": {
+  "before_38e": {
+   "edits_load": [
+    17,
+    20
+   ],
+   "edits_json_parse": 11,
+   "edits_validate": 4,
+   "edits_clone": 3.5,
+   "edits_save": 4.5,
+   "edits_drop": 3,
+   "edits_json_bytes": 593000,
+   "words_bytes": 581000,
+   "ids_added_bytes": 10000
+  },
+  "after_38e": {
+   "first_remember_upgrade_fold": 54,
+   "remember_p50_60_runs": 13.6,
+   "edits_load": 0.3,
+   "commit": [
+    0.2,
+    0.35
+   ],
+   "router_read": [
+    1.7,
+    2.4
+   ],
+   "research_cache_load": 2.7,
+   "research_cache_save": [
+    1.6,
+    2.0
+   ],
+   "partition_write": [
+    2.6,
+    3.5
+   ]
+  }
+ },
+ "strace_one_remember_ms": {
+  "partition_next_fsync": 1.07,
+  "parts_dir_fsync": 0.37,
+  "partition_rename_over_old": 1.56,
+  "edits_log_fdatasync": 0.31,
+  "journal_fdatasync": 0.2,
+  "research_cache_fsync": 0.48,
+  "research_cache_rename": 0.6,
+  "research_cache_dir_fsync": 0.18
+ },
+ "append_cap_ab_80_remembers": {
+  "512KiB": {
+   "p50": 10.84,
+   "mean": 11.72
+  },
+  "128KiB": {
+   "p50": 9.89,
+   "mean": 10.4
+  }
+ },
+ "append_cap_nxdb38_bench": {
+  "columns": [
+   "remember_nxdb",
+   "remember_catdb",
+   "page_q_nxdb",
+   "page_q_catdb",
+   "page_phrase_nxdb",
+   "page_phrase_catdb",
+   "doc_q_nxdb",
+   "doc_q_catdb",
+   "doc_phrase_nxdb",
+   "doc_phrase_catdb"
+  ],
+  "512KiB_run1": [
+   12.1,
+   12.4,
+   67.5,
+   51.8,
+   61.8,
+   35.5,
+   51.1,
+   51.4,
+   44.4,
+   35.3
+  ],
+  "512KiB_run2": [
+   12.0,
+   12.2,
+   67.1,
+   49.9,
+   60.7,
+   34.3,
+   50.9,
+   50.3,
+   44.0,
+   33.9
+  ],
+  "512KiB_run3": [
+   11.9,
+   11.8,
+   66.7,
+   51.8,
+   60.3,
+   34.7,
+   49.5,
+   50.3,
+   42.6,
+   33.2
+  ],
+  "128KiB_run1": [
+   11.8,
+   12.3,
+   41.6,
+   51.0,
+   35.9,
+   34.7,
+   46.0,
+   50.1,
+   39.2,
+   34.4
+  ],
+  "128KiB_run2": [
+   11.6,
+   12.1,
+   42.0,
+   50.7,
+   36.2,
+   34.7,
+   45.9,
+   51.5,
+   39.7,
+   35.0
+  ],
+  "64KiB_run1": [
+   11.4,
+   12.7,
+   38.6,
+   50.9,
+   32.8,
+   32.9,
+   39.2,
+   51.1,
+   32.9,
+   34.1
+  ],
+  "answers_every_run": {
+   "page_nxdb": 60,
+   "page_catdb": 8,
+   "doc_nxdb": 40,
+   "doc_catdb": 40
+  },
+  "partitions_after_64KiB": 1333
+ },
+ "scale_512KiB_cap_journal_build_edits_checkpoint_only": [
+  [
+   50,
+   11.46,
+   15.36
+  ],
+  [
+   100,
+   11.92,
+   18.98
+  ],
+  [
+   200,
+   12.44,
+   21.83
+  ],
+  [
+   400,
+   14.62,
+   25.85
+  ]
+ ]
+}

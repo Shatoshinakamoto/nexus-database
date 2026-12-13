@@ -4,9 +4,11 @@
 
 Remembers many distinct research pages into copies of an NXDB store and a catdb file, one database after the other
 for each page, through each one's command line. Prints one JSON object with, per block of pages, the median wall
-time of one remember for each database and the size of NXDB's `edits.nxdbp` and `research.nxdbp`. It shows how the
-cost of one write grows with what the store has learned. Results:
-[research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md).
+time of one remember for each database, the size of NXDB's edits files (`edits.nxdbp` checkpoint plus, since
+NXDB-38e, `edits.journal`) and `research.nxdbp`, and NXDB's partition count. It shows how the cost of one write
+grows with what the store has learned. Results:
+[research/nxdb38b-one-shot-writes.md](../research/nxdb38b-one-shot-writes.md),
+[research/nxdb38e-commit-journal.md](../research/nxdb38e-commit-journal.md).
 
 ```
 python3 -I scripts/bench/nxdb38b_scale.py --nxdb BIN --catdb BIN --nxdb-store STORE_DIR --catdb-file CATDB_FILE \
@@ -42,9 +44,17 @@ web/scale --file WORK/page.txt`, timing each. The page file is removed at the en
 
 ```json
 {"pages": 400, "words": 2000, "vocab": 60000, "seed": 7,
- "blocks": [{"pages": 50, "nxdb_ms_p50": 20.06, "catdb_ms_p50": 17.88, "nxdb_edits_bytes": 243611,
-             "nxdb_research_bytes": 42278}]}
+ "blocks": [{"pages": 50, "nxdb_ms_p50": 10.13, "catdb_ms_p50": 15.17, "nxdb_edits_bytes": 272526,
+             "nxdb_journal_bytes": 125395, "nxdb_research_bytes": 42786, "nxdb_partitions": 1321}]}
 ```
+
+| Key | Meaning |
+|---|---|
+| `nxdb_ms_p50`, `catdb_ms_p50` | median wall time of one remember over the block's pages (process start included) |
+| `nxdb_edits_bytes` | `edits.nxdbp` + `edits.journal` (NXDB-38e; either may be absent, counted as 0). Before NXDB-38e the script counted `edits.nxdbp` only |
+| `nxdb_journal_bytes` | `edits.journal` alone (0 right after a fold) |
+| `nxdb_research_bytes` | `research.nxdbp` |
+| `nxdb_partitions` | `.nxdbp` files in the copy's `parts/` |
 
 **Environment variables:** none read.
 

@@ -467,8 +467,8 @@ fn drop_hits(dir: &Path) {
 }
 
 /// NXDB-38b: the store's committed state (router root, edits generation in force), read from the router's and the
-/// edits file's manifests only. None when an edits file belongs to another router state (the slow path then
-/// reports the inconsistency).
+/// edits checkpoint's manifests and the journal's record headers only (NXDB-38e). None when the edits files do not
+/// belong to this router state (the slow path then reports the inconsistency).
 fn store_state(dir: &Path) -> Result<Option<(String, u64)>, String> {
     let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
     let a = &rr.manifest().attrs;
@@ -480,21 +480,9 @@ fn store_state(dir: &Path) -> Result<Option<(String, u64)>, String> {
         .get("edits_generation")
         .and_then(|g| g.parse::<u64>().ok())
         .unwrap_or(0);
-    let generation = match PartitionReader::open(&dir.join(super::edit::EDITS_FILE)) {
-        Ok(er) => {
-            let ea = &er.manifest().attrs;
-            match ea.get("generation").and_then(|g| g.parse::<u64>().ok()) {
-                Some(g) if g > folded => {
-                    if ea.get("base_router_root") != Some(&root) {
-                        return Ok(None);
-                    }
-                    g
-                }
-                Some(_) => folded,
-                None => return Ok(None),
-            }
-        }
-        Err(_) if !dir.join(super::edit::EDITS_FILE).exists() => folded,
+    // NXDB-38e: the generation in force is the last journal record's (or the checkpoint's): read light, no JSON.
+    let generation = match super::edit::edits_state(dir, &root, Some(folded)) {
+        Ok((_, g)) => g,
         Err(_) => return Ok(None),
     };
     Ok(Some((root, generation)))

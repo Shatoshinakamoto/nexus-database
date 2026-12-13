@@ -55,6 +55,10 @@
 mod edit;
 #[path = "store_import.rs"]
 mod import;
+#[path = "store_journal.rs"]
+mod journal;
+/// NXDB-38e: name of the edits journal file in a store folder.
+pub use journal::JOURNAL_FILE;
 #[path = "store_research.rs"]
 mod research;
 pub(crate) use edit::edits_in_force;
@@ -73,7 +77,7 @@ pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
 pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
     compact, edit_bench, index_ids, read_log, CompactReport, EditBench, EditReport, EditStore, IdsReport, LogEntry,
-    LogReport,
+    LogReport, EDITS_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
@@ -650,6 +654,9 @@ pub struct Store {
     /// NXDB-38b: highest document id in ids.nxdbp (read from its header on the first teach; None = not read yet,
     /// Some(None) = the index is empty).
     ids_max: Option<Option<u64>>,
+    /// NXDB-38e: bytes this handle wrote to edits.journal and edits.nxdbp (commits and folds), for the CLI's wear
+    /// accounting (`--wear-ledger`).
+    edits_written: u64,
 }
 
 /// One exact match.
@@ -743,7 +750,7 @@ impl Store {
         let edits = edit::Edits::load_for(dir, &router_root, folded)?;
         if let Some(e) = &edits {
             if models {
-                e.apply_to(&mut index)?;
+                e.apply_to(&mut index, dir)?;
             } else {
                 e.add_topics_to(&mut index)?;
             }
@@ -970,6 +977,7 @@ impl Store {
             router_format,
             models,
             ids_max: None,
+            edits_written: 0,
         })
     }
 

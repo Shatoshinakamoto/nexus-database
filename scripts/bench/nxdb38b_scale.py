@@ -4,12 +4,13 @@
 # Purpose: NXDB-38b / NXDB-38e scale check: research remember of many distinct pages, NXDB against catdb, one after
 #          the other through each one's CLI on COPIES of the NXDB-34 stores (241k DBpedia documents). Shows how the
 #          cost of one remember grows with what the store has learned (edits, research cache). Results:
-#          docs/research/nxdb38b-one-shot-writes.md.
+#          docs/research/nxdb38b-one-shot-writes.md, docs/research/nxdb38e-commit-journal.md.
 # Inputs:  paths to the binaries (nxdb, nexus-catdb), an NXDB store and a catdb file to COPY (never written), a new
 #          work folder, the page count.
-# Outputs: one JSON object on stdout: per block of pages, the median wall time of one remember for each database and
-#          the size of NXDB's edits and research files. No page text is printed or kept (the pages are synthetic:
-#          made-up words "v<N>" drawn from a fixed-seed Zipf-like list, no third-party text).
+# Outputs: one JSON object on stdout: per block of pages, the median wall time of one remember for each database,
+#          the size of NXDB's edits (checkpoint + journal, NXDB-38e) and research files, and its partition count.
+#          No page text is printed or kept (the pages are synthetic: made-up words "v<N>" drawn from a fixed-seed
+#          Zipf-like list, no third-party text).
 # Security: every command runs with an argument list (no shell, CWE-78); the work folder must not exist and is
 #          created with mode 0700; only copies are written; development tooling only, nothing here ships.
 # Dependencies: Python 3 standard library only.
@@ -33,6 +34,14 @@ def timed(argv):
     t0 = time.perf_counter()
     p = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     return p.returncode, time.perf_counter() - t0
+
+
+def size(path):
+    """Bytes of a file, 0 when it does not exist (NXDB-38e: the journal is absent right after a fold)."""
+    try:
+        return os.path.getsize(path)
+    except FileNotFoundError:
+        return 0
 
 
 def main():
@@ -82,8 +91,11 @@ def main():
                 "pages": i + 1,
                 "nxdb_ms_p50": round(statistics.median(times["nxdb"][-a.block:]) * 1e3, 2),
                 "catdb_ms_p50": round(statistics.median(times["catdb"][-a.block:]) * 1e3, 2),
-                "nxdb_edits_bytes": os.path.getsize(os.path.join(nx, "edits.nxdbp")),
-                "nxdb_research_bytes": os.path.getsize(os.path.join(nx, "research.nxdbp")),
+                # NXDB-38e: edits = checkpoint (edits.nxdbp) + journal (edits.journal); either may be absent.
+                "nxdb_edits_bytes": size(os.path.join(nx, "edits.nxdbp")) + size(os.path.join(nx, "edits.journal")),
+                "nxdb_journal_bytes": size(os.path.join(nx, "edits.journal")),
+                "nxdb_research_bytes": size(os.path.join(nx, "research.nxdbp")),
+                "nxdb_partitions": sum(1 for f in os.listdir(os.path.join(nx, "parts")) if f.endswith(".nxdbp")),
             })
     os.remove(page)
     print(json.dumps({"pages": a.pages, "words": a.words, "vocab": a.vocab, "seed": a.seed, "blocks": blocks},

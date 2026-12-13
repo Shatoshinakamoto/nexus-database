@@ -1,5 +1,53 @@
 # Security log
 
+## 2026-12-13 — Append-only commit journal for store edits (NXDB-38e)
+- **Type:** hardening (new on-disk file and commit point, built with its integrity checks) + accepted risk (a
+  damaged last record looks like a torn append)
+- **CVE / CWE / advisory:** none; CWE-345 / CWE-353 / NIST SI-7 (hash chain bound to the base state), CWE-662 /
+  CWE-367 (commit order, torn tails, fold crash), CWE-20 / CWE-129 / CWE-190 / CWE-400 (bounded binary parsing),
+  CWE-362 (one writer)
+- **Severity:** n/a (new feature, no known vulnerability fixed)
+- **Affected:** crates/nxdb `store_journal.rs` (new: `read`, `Journal::append`, `encode_words`, `decode_words`),
+  `store_edit.rs` (`Edits::load_for`, `commit`, `maybe_fold`, `write_checkpoint`, `edits_state`, `begin_edit`,
+  `MAX_APPEND_BYTES` 512 -> 64 KiB), `store.rs` (open applies checkpoint + journal), `store_research.rs` (store
+  stamp), `bin/nxdb.rs` (wear accounting)
+- **What changed:**
+  - The commit point of an edit is now one record appended to `edits.journal` and data-synced, under the edit
+    lock, after the partition's `.next` file is synced and before it is published. Each record carries the SHA-256
+    of its JSON head and of its word count blob and a digest = SHA-256(previous digest || the record's first 84
+    bytes); the chain starts at SHA-256(`nxdb-journal-v1` || header) and the header names the generation and Merkle
+    root of the checkpoint (or router) the journal extends. A changed, dropped, reordered or foreign record breaks
+    the chain; generations must rise.
+  - Fail closed on open: a bad record with bytes after it is refused ("damaged"); a journal for another base is
+    refused unless every record is at or below the base generation (a fold that crashed after publishing its
+    checkpoint and before removing the journal); a last record cut short or failing its hashes is an interrupted
+    append (never committed, its partition never published) and the next writer cuts it before appending.
+  - Bounded parsing of untrusted bytes: file <= 64 MiB (appends refuse to pass it, so a store and `compact` always
+    open), head <= 16 MiB, word blob <= 32 MiB, varints <= 10 bytes, every count checked against the bytes left
+    before a loop, topics allow-listed, words single tokens of 1 to 1,024 bytes in strictly increasing order with
+    no zero change; heads are JSON with unknown keys refused and the merged edits are validated like a checkpoint.
+  - The checkpoint (`nxdb-edits-v2`) stays a partition file (chunk SHA-256s + Merkle root) written through
+    `create_replacing` (synced temp file, rename, folder sync); v2 refuses word counts in its JSON. A new journal is
+    a synced temp file renamed into place with `create_new` (no symlink follow, CWE-59).
+  - The optimistic concurrency check (`begin_edit`) now compares the router root, the checkpoint root and the
+    generation of the last journal record, so a writer never appends over another writer's records (CWE-362).
+  - The journal holds ids, partition names, roots, counts and words, never document text (as the edits file did).
+- **Why it is secure now:** the journal can only be replayed over the exact state it was written for, every byte
+  read is hashed against its record and chained, every length is checked before use, and every crash point leaves
+  either the old or the new committed state (NIST SI-7, SC-24 fail in known state; CWE-345, CWE-662).
+- **Accepted risk:** a committed LAST record that is later damaged on disk cannot be told from a torn append and is
+  treated as not committed. Its partition was already published, so it no longer matches the edits in force: the
+  store refuses to open (an edited or new partition) or reports that partition unreadable when a question or edit
+  reads it (a built partition the record had changed). Detection, not silent use of bad data; restore from a copy.
+  An old binary (before NXDB-38e) refuses the v2 checkpoint and does not read the journal: run `store compact`
+  before opening such a store with one.
+- **Verification:** `cargo test --release -p nxdb`: 126 unit + 2 process tests pass, including
+  `torn_journal_tails_are_not_committed_and_damage_is_refused`, `appends_chain_from_the_base_and_torn_tails_are_cut`,
+  `words_round_trip_canonically_and_refuse_bad_blobs`, `journal_commits_replay_and_fold_exactly`,
+  `v1_edits_files_are_read_and_upgraded_by_the_next_edit`; `cargo clippy --release -p nxdb --all-targets -- -D
+  warnings` clean. No dependency added (sha2 =0.10.9 already pinned). Evidence:
+  docs/research/nxdb38e-commit-journal.md (no HistoryTest folder in this repository).
+
 ## 2026-12-13 — One-shot writes: hash records, import records, hit log, atomic replace (NXDB-38b)
 - **Type:** hardening (new files and fast paths, built with their checks) + patch (Windows folder sync) + accepted
   risk (hit log counters)
