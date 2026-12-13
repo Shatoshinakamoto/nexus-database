@@ -54,11 +54,12 @@ Segment `router/edits` (kind `meta`): JSON with exactly these keys (unknown keys
 | `format` | string | as the attribute | must equal the attribute |
 | `generation` | u64 | as the attribute | must equal the attribute |
 | `base_router_root` | 64 hex | router these edits apply to | must equal the current router root, unless `generation` <= the router's `edits_generation` (then the file is already folded and ignored) |
-| `parts` | object: file name -> `{base_root, root, shard, leaf}` | every partition changed since the router was written; `base_root` null for a partition created by teach | names match `pNNNNNN.nxdbp`; roots 64 hex; topic 1 to 6 allow-listed non-empty levels (three before NXDB-37); shard under its topic |
+| `parts` | object: file name -> `{base_root, root, shard, leaf, bytes, sketch_bytes}` | every partition changed since the router was written; `base_root` null for a partition created by teach; `bytes` / `sketch_bytes` (NXDB-38g, optional) its `docs/jsonl` and `router/sketch` sizes at `root`, so an edit-only open does not open the file | names match `pNNNNNN.nxdbp`; roots 64 hex; topic 1 to 6 allow-listed non-empty levels (three before NXDB-37); shard under its topic |
 | `leaf_docs` | object: topic -> i64 | net document count change | no zero entries; result never below zero |
 | `words` | object: topic -> object: word -> i64 | v1 only: net word count change | v2: must be absent (counts outside their segment are refused). v1: no zero entries; words are single tokens <= 1 KiB; result never below zero |
 | `words_topics` | array of topics | v2: the topics whose word counts the checkpoint changes | allow-listed topics |
 | `ids_added` | object: id -> file name | documents taught since the router was written | names match `pNNNNNN.nxdbp` |
+| `text_keys` | object: id -> u64 (NXDB-38g, optional) | 64-bit text key (first 8 bytes of SHA-256, little-endian) of each document in `ids_added`: an edit-only handle finds the edited partitions that may hold a duplicate text by key instead of reading their sketches | every id must be in `ids_added`; used only when every `ids_added` id has one (edits written before 38g: the sketches are read as before) |
 | `ids_removed` | array of ids | documents of the id index that were forgotten | |
 | `next_id` | u64 | smallest id a teach without `--id` may take | |
 
@@ -106,7 +107,7 @@ Binary, little-endian, at most 64 MiB (a fold keeps it far smaller):
 | head SHA-256 | 32 | of the head bytes |
 | words SHA-256 | 32 | of the word bytes |
 | digest | 32 | SHA-256(previous digest || the record's first 84 bytes); the first record chains from SHA-256(`nxdb-journal-v1` || header) |
-| head | head length | JSON, keys refused when unknown: `generation`, `parts` (file name -> entry, or null = no longer edited), `leaf_docs` (topic -> count, or null), `ids_added` (id -> file name, or null), `ids_removed` (id -> true: now forgotten / false: no longer forgotten), `next_id`, `ids_base` (optional), `words_topics` |
+| head | head length | JSON, keys refused when unknown: `generation`, `parts` (file name -> entry, or null = no longer edited), `leaf_docs` (topic -> count, or null), `ids_added` (id -> file name, or null), `text_keys` (NXDB-38g: id -> key, or null), `ids_removed` (id -> true: now forgotten / false: no longer forgotten), `next_id`, `ids_base` (optional), `words_topics` |
 | words | words length | this edit's word count changes (`nxdb-words-v1`) |
 
 Rules applied on every open (fail closed, NIST SI-7):
@@ -120,6 +121,15 @@ Rules applied on every open (fail closed, NIST SI-7):
   the checkpoint already); otherwise it is refused ("does not extend the edits in force").
 * A new journal is written whole (synced temp file `.edits.journal.tmp-<pid>`, rename, folder sync on Unix); each
   append is one write followed by a data sync, under the edit lock.
+* **Unpublished partitions (NXDB-38g):** an edit appends its record, then publishes its partitions (renames their
+  `.next` files). Every writer opens the store before its own commit, and an open finishes any rename the last
+  record left behind; a fold runs only after a publish. So only the **last** record's partitions can be
+  unpublished, and an edit-only open opens just those (a v1 checkpoint, whose commit point was the checkpoint, still
+  opens every edited partition). Other edited partitions are taken from `parts` and their root is checked when they
+  are read.
+
+The research cache journal `research.journal` (NXDB-38g) uses this same record layout with its own magic
+(`NXDBRJ01`) and chain seed; see [nxdb-research-cache.md](nxdb-research-cache.md).
 
 ## `ids.nxdbp` (`nxdb-ids-v1`)
 

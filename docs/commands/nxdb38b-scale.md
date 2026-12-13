@@ -53,7 +53,8 @@ web/scale --file WORK/page.txt`, timing each. The page file is removed at the en
 | `nxdb_ms_p50`, `catdb_ms_p50` | median wall time of one remember over the block's pages (process start included) |
 | `nxdb_edits_bytes` | `edits.nxdbp` + `edits.journal` (NXDB-38e; either may be absent, counted as 0). Before NXDB-38e the script counted `edits.nxdbp` only |
 | `nxdb_journal_bytes` | `edits.journal` alone (0 right after a fold) |
-| `nxdb_research_bytes` | `research.nxdbp` |
+| `nxdb_research_bytes` | `research.nxdbp` (NXDB-38g: the v3 checkpoint, written by a fold; 0 before the first fold) |
+| `nxdb_research_journal_bytes` | `research.journal` (NXDB-38g; 0 right after a fold). Absent in outputs from before NXDB-38g |
 | `nxdb_partitions` | `.nxdbp` files in the copy's `parts/` |
 
 **Environment variables:** none read.

@@ -53,8 +53,40 @@ use std::path::Path;
 
 /// Journal file name in the store folder.
 pub const JOURNAL_FILE: &str = "edits.journal";
-/// File magic and version.
-const FILE_MAGIC: &[u8; 8] = b"NXDBJ001";
+/// NXDB-38g: research cache journal file name in the store folder.
+pub const RESEARCH_JOURNAL_FILE: &str = "research.journal";
+
+/// NXDB-38g: what a journal records. The record layout and chain are the same for every kind; the file name, the
+/// file magic and the chain seed differ, so a journal of one kind can never be read as another.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Kind {
+    /// File name in the store folder.
+    pub file: &'static str,
+    /// File magic and version (8 bytes).
+    magic: &'static [u8; 8],
+    /// Domain label hashed into the first "previous digest".
+    seed: &'static [u8],
+    /// What the journal extends, for error messages.
+    base_name: &'static str,
+}
+
+/// The store edits journal (NXDB-38e).
+pub(crate) static EDITS: Kind = Kind {
+    file: JOURNAL_FILE,
+    magic: b"NXDBJ001",
+    seed: b"nxdb-journal-v1",
+    base_name: "the edits in force",
+};
+
+/// The research cache journal (NXDB-38g): each record's head is the JSON of the cache entries it writes, its second
+/// part the binary store stamp, cited partitions and 32-byte link keys of those entries (so an open finds a key
+/// without parsing JSON; layout in store_research_view.rs).
+pub(crate) static RESEARCH: Kind = Kind {
+    file: RESEARCH_JOURNAL_FILE,
+    magic: b"NXDBRJ01",
+    seed: b"nxdb-research-journal-v1",
+    base_name: "the research cache checkpoint",
+};
 /// Header bytes: magic, base generation, base root.
 pub(crate) const HEADER_BYTES: usize = 8 + 8 + 32;
 /// Record magic.
@@ -94,11 +126,15 @@ pub(crate) struct Record {
     pub words: std::ops::Range<usize>,
     /// SHA-256 of the word blob, as the (chain-checked) record header states it.
     pub words_sha: [u8; 32],
+    /// NXDB-38g: SHA-256 of the head, as the record header states it (checked by `head_checked`).
+    pub head_sha: [u8; 32],
 }
 
 /// The journal as one handle read it (or wrote it since).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Journal {
+    /// NXDB-38g: which journal this is (edits or research cache).
+    pub kind: &'static Kind,
     /// The file existed and extends the base (records below are committed edits).
     pub active: bool,
     /// File bytes as read (header and valid records; a torn tail is not kept).
@@ -115,6 +151,29 @@ pub(crate) struct Journal {
     pub appended: usize,
 }
 
+impl Default for Journal {
+    /// An edits journal that is not in force.
+    fn default() -> Journal {
+        Journal::inactive(&EDITS)
+    }
+}
+
+impl Journal {
+    /// A journal of `kind` that is not in force (no file, or a file whose records are all folded).
+    pub(crate) fn inactive(kind: &'static Kind) -> Journal {
+        Journal {
+            kind,
+            active: false,
+            bytes: std::sync::Arc::new(Vec::new()),
+            records: Vec::new(),
+            valid_len: 0,
+            last_digest: [0; 32],
+            last_generation: 0,
+            appended: 0,
+        }
+    }
+}
+
 /// SHA-256 helper.
 fn sha(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -125,7 +184,7 @@ fn sha(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 /// 64 hex digits -> 32 bytes (None for anything else).
-fn unhex32(s: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex32(s: &str) -> Option<[u8; 32]> {
     if s.len() != 64 {
         return None;
     }
@@ -136,19 +195,19 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-/// Header bytes for `base`.
-fn header(base: &Base) -> Result<Vec<u8>, String> {
+/// Header bytes of a `kind` journal for `base`.
+fn header(kind: &Kind, base: &Base) -> Result<Vec<u8>, String> {
     let root = unhex32(&base.root).ok_or("journal base root is not 64 hex digits")?;
     let mut h = Vec::with_capacity(HEADER_BYTES);
-    h.extend_from_slice(FILE_MAGIC);
+    h.extend_from_slice(kind.magic);
     h.extend_from_slice(&base.generation.to_le_bytes());
     h.extend_from_slice(&root);
     Ok(h)
 }
 
-/// First "previous digest" of a journal with header bytes `h`.
-fn seed(h: &[u8]) -> [u8; 32] {
-    sha(&[b"nxdb-journal-v1", h])
+/// First "previous digest" of a `kind` journal with header bytes `h`.
+fn seed(kind: &Kind, h: &[u8]) -> [u8; 32] {
+    sha(&[kind.seed, h])
 }
 
 /// Reads the journal of store `dir` for the edits state `base`.
@@ -164,31 +223,58 @@ fn seed(h: &[u8]) -> [u8; 32] {
 /// Security: every length is checked against the bytes left before slicing (CWE-20, CWE-125); the chain from the
 /// base's root binds the records to that state (NIST SI-7, CWE-345).
 pub(crate) fn read(dir: &Path, base: &Base, verify_heads: bool) -> Result<Journal, String> {
-    let path = dir.join(JOURNAL_FILE);
+    read_kind(&EDITS, dir, base, verify_heads)
+}
+
+/// [`read`] for a journal of `kind` (NXDB-38g).
+pub(crate) fn read_kind(kind: &'static Kind, dir: &Path, base: &Base, verify_heads: bool) -> Result<Journal, String> {
+    match read_bytes(kind, dir)? {
+        Some(b) => parse(kind, b, base, verify_heads),
+        None => Ok(Journal::inactive(kind)),
+    }
+}
+
+/// NXDB-38g: the raw bytes of the `kind` journal of `dir` (None when there is none), checked by [`parse`] later.
+/// The research cache reads its journal BEFORE its checkpoint, so a fold that runs in between (new checkpoint,
+/// journal removed) is seen as "journal already folded" instead of a checkpoint without its newest records.
+///
+/// Security: at most 64 MiB is read (CWE-400).
+pub(crate) fn read_bytes(kind: &'static Kind, dir: &Path) -> Result<Option<Vec<u8>>, String> {
+    let file = kind.file;
+    let path = dir.join(file);
     let mut f = match File::open(&path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Journal::default()),
-        Err(_) => return Err(format!("cannot read {JOURNAL_FILE}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("cannot read {file}")),
     };
-    let len = f.metadata().map_err(|_| format!("cannot read {JOURNAL_FILE}"))?.len();
+    let len = f.metadata().map_err(|_| format!("cannot read {file}"))?.len();
     if len > MAX_JOURNAL_BYTES {
         // Appends never pass the cap (`append`), so a larger file was not written by NXDB.
-        return Err(format!("{JOURNAL_FILE} is too large; the store is inconsistent"));
+        return Err(format!("{file} is too large; the store is inconsistent"));
     }
     let mut b = Vec::with_capacity(len as usize);
     Read::by_ref(&mut f)
         .take(MAX_JOURNAL_BYTES + 1)
         .read_to_end(&mut b)
-        .map_err(|_| format!("cannot read {JOURNAL_FILE}"))?;
+        .map_err(|_| format!("cannot read {file}"))?;
+    if b.len() as u64 > MAX_JOURNAL_BYTES {
+        return Err(format!("{file} is too large; the store is inconsistent"));
+    }
+    Ok(Some(b))
+}
+
+/// NXDB-38g: checks journal bytes `b` of `kind` against `base` (the rules of [`read`]).
+pub(crate) fn parse(kind: &'static Kind, mut b: Vec<u8>, base: &Base, verify_heads: bool) -> Result<Journal, String> {
+    let file = kind.file;
     // A journal is only ever published whole (temp file + rename), so a short or foreign header is damage.
-    if b.len() < HEADER_BYTES || &b[..8] != FILE_MAGIC {
+    if b.len() < HEADER_BYTES || &b[..8] != kind.magic {
         return Err(format!(
-            "{JOURNAL_FILE} is damaged (no valid header); the store is inconsistent"
+            "{file} is damaged (no valid header); the store is inconsistent"
         ));
     }
     let file_base_gen = u64::from_le_bytes(b[8..16].try_into().expect("8 bytes"));
     let file_base_root = crate::partition::hex(&b[16..48]);
-    let mut prev = seed(&b[..HEADER_BYTES]);
+    let mut prev = seed(kind, &b[..HEADER_BYTES]);
     let mut last_gen = file_base_gen;
     let mut pos = HEADER_BYTES;
     let mut records = Vec::new();
@@ -217,13 +303,13 @@ pub(crate) fn read(dir: &Path, base: &Base, verify_heads: bool) -> Result<Journa
         if !ok {
             if end < b.len() {
                 // SECURITY: a bad record with bytes after it is damage, not a torn append (NIST SI-7).
-                return Err(format!("{JOURNAL_FILE} is damaged; the store is inconsistent"));
+                return Err(format!("{file} is damaged; the store is inconsistent"));
             }
             break;
         }
         if generation <= last_gen {
             return Err(format!(
-                "{JOURNAL_FILE} has generations out of order; the store is inconsistent"
+                "{file} has generations out of order; the store is inconsistent"
             ));
         }
         records.push(Record {
@@ -231,6 +317,7 @@ pub(crate) fn read(dir: &Path, base: &Base, verify_heads: bool) -> Result<Journa
             head,
             words: pos + RECORD_HEADER + head_len..end,
             words_sha,
+            head_sha,
         });
         prev = digest;
         last_gen = generation;
@@ -241,13 +328,15 @@ pub(crate) fn read(dir: &Path, base: &Base, verify_heads: bool) -> Result<Journa
     if file_base_gen != base.generation || file_base_root != base.root {
         // An older journal whose every record is already folded into the base: not in force.
         if last_gen <= base.generation {
-            return Ok(Journal::default());
+            return Ok(Journal::inactive(kind));
         }
         return Err(format!(
-            "{JOURNAL_FILE} does not extend the edits in force; the store is inconsistent"
+            "{file} does not extend {}; the store is inconsistent",
+            kind.base_name
         ));
     }
     Ok(Journal {
+        kind,
         active: true,
         bytes: std::sync::Arc::new(b),
         records,
@@ -264,6 +353,22 @@ impl Journal {
         &self.bytes[self.records[i].head.clone()]
     }
 
+    /// NXDB-38g: the head of record `i`, checked against the record's hash (for journals read without
+    /// `verify_heads`, whose heads are parsed one at a time).
+    ///
+    /// Security: the hash comes from the chain-checked header, so a changed head is refused (NIST SI-7).
+    pub(crate) fn head_checked(&self, i: usize) -> Result<&[u8], String> {
+        let r = &self.records[i];
+        let h = &self.bytes[r.head.clone()];
+        if sha(&[h]) != r.head_sha {
+            return Err(format!(
+                "{} is damaged (record head); the store is inconsistent",
+                self.kind.file
+            ));
+        }
+        Ok(h)
+    }
+
     /// The word blob of record `i`, checked against the record's hash.
     ///
     /// Security: the hash comes from the chain-checked header, so a changed blob is refused (NIST SI-7).
@@ -272,7 +377,8 @@ impl Journal {
         let w = &self.bytes[r.words.clone()];
         if sha(&[w]) != r.words_sha {
             return Err(format!(
-                "{JOURNAL_FILE} is damaged (word counts); the store is inconsistent"
+                "{} is damaged (record data); the store is inconsistent",
+                self.kind.file
             ));
         }
         Ok(w)
@@ -305,26 +411,28 @@ impl Journal {
         head: &[u8],
         words: &[u8],
     ) -> Result<u64, String> {
-        let err = |_| format!("cannot write {JOURNAL_FILE}");
+        let file = self.kind.file;
+        let err = |_| format!("cannot write {file}");
         if head.len() > MAX_HEAD_BYTES || words.len() > MAX_WORDS_BYTES {
             return Err("this edit is too large for one journal record".into());
         }
-        let path = dir.join(JOURNAL_FILE);
+        let path = dir.join(file);
         // Bytes this call writes (a new journal's header counts too): the caller's wear accounting.
         let mut written = 0u64;
         if !self.active {
-            let h = header(base)?;
+            let h = header(self.kind, base)?;
             written += h.len() as u64;
             // SECURITY: a new journal appears whole or not at all (synced temp file, rename, folder sync).
             let mut w = NewFile::create(&path)?;
             w.write(&h)?;
             w.publish()?;
             *self = Journal {
+                kind: self.kind,
                 active: true,
                 bytes: std::sync::Arc::new(h.clone()),
                 records: Vec::new(),
                 valid_len: h.len() as u64,
-                last_digest: seed(&h),
+                last_digest: seed(self.kind, &h),
                 last_generation: base.generation,
                 appended: 0,
             };
@@ -353,7 +461,7 @@ impl Journal {
         let mut f = OpenOptions::new().write(true).open(&path).map_err(err)?;
         let on_disk = f.metadata().map_err(err)?.len();
         if on_disk < self.valid_len {
-            return Err(format!("{JOURNAL_FILE} shrank since it was read; open the store again"));
+            return Err(format!("{file} shrank since it was read; open the store again"));
         }
         if on_disk > self.valid_len {
             // A torn append from a crashed writer: not committed, cut so the chain stays contiguous.
@@ -388,7 +496,7 @@ impl NewFile {
             .write(true)
             .create_new(true)
             .open(&tmp)
-            .map_err(|_| format!("cannot write {JOURNAL_FILE}"))?;
+            .map_err(|_| format!("cannot write {}", name_of(dest)))?;
         Ok(NewFile {
             tmp,
             dest: dest.to_path_buf(),
@@ -397,11 +505,13 @@ impl NewFile {
     }
 
     fn write(&mut self, b: &[u8]) -> Result<(), String> {
-        self.f.write_all(b).map_err(|_| format!("cannot write {JOURNAL_FILE}"))
+        self.f
+            .write_all(b)
+            .map_err(|_| format!("cannot write {}", name_of(&self.dest)))
     }
 
     fn publish(self) -> Result<(), String> {
-        let err = |_| format!("cannot write {JOURNAL_FILE}");
+        let err = |_| format!("cannot write {}", name_of(&self.dest));
         self.f.sync_all().map_err(err)?;
         drop(self.f);
         std::fs::rename(&self.tmp, &self.dest).map_err(err)?;
@@ -413,19 +523,35 @@ impl NewFile {
     }
 }
 
-/// Removes the journal (after a fold or compaction). A crash before this leaves an old journal that [`read`] then
-/// recognises as folded.
+/// File name of `p` for messages (never a full path: CWE-209).
+fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// Removes the edits journal (after a fold or compaction). A crash before this leaves an old journal that [`read`]
+/// then recognises as folded.
 pub(crate) fn remove(dir: &Path) -> Result<(), String> {
-    match std::fs::remove_file(dir.join(JOURNAL_FILE)) {
+    remove_kind(&EDITS, dir)
+}
+
+/// [`remove`] for a journal of `kind` (NXDB-38g).
+pub(crate) fn remove_kind(kind: &Kind, dir: &Path) -> Result<(), String> {
+    match std::fs::remove_file(dir.join(kind.file)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(format!("cannot remove {JOURNAL_FILE}")),
+        Err(_) => Err(format!("cannot remove {}", kind.file)),
     }
 }
 
-/// Size of the journal file (0 when absent), for reports and wear accounting.
+/// Size of the edits journal file (0 when absent), for reports and wear accounting.
 pub(crate) fn file_len(dir: &Path) -> u64 {
-    std::fs::metadata(dir.join(JOURNAL_FILE)).map_or(0, |m| m.len())
+    file_len_kind(&EDITS, dir)
+}
+
+/// [`file_len`] for a journal of `kind` (NXDB-38g).
+pub(crate) fn file_len_kind(kind: &Kind, dir: &Path) -> u64 {
+    std::fs::metadata(dir.join(kind.file)).map_or(0, |m| m.len())
 }
 
 // ----------------------------------------------------------------------------------------------------------------

@@ -95,6 +95,8 @@ def main():
                 "nxdb_edits_bytes": size(os.path.join(nx, "edits.nxdbp")) + size(os.path.join(nx, "edits.journal")),
                 "nxdb_journal_bytes": size(os.path.join(nx, "edits.journal")),
                 "nxdb_research_bytes": size(os.path.join(nx, "research.nxdbp")),
+                # NXDB-38g: the research cache journal (folded into research.nxdbp at 256 KiB).
+                "nxdb_research_journal_bytes": size(os.path.join(nx, "research.journal")),
                 "nxdb_partitions": sum(1 for f in os.listdir(os.path.join(nx, "parts")) if f.endswith(".nxdbp")),
             })
     os.remove(page)

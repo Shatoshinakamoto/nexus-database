@@ -1,0 +1,9 @@
+{
+  "what": "NXDB-38g remember phases (ms, p50 of 30 remembers of 2,000-word pages) on the 241k bench store, probe build of the 38g code; before = fd1fd5e probe at 2,000 pages",
+  "before_2000_pages": {"open_total": 16.6, "router": 1.7, "edits_load": 0.94, "part_loop": 4.9, "deferred_sketches": 8.3, "sliced_open": 0.45, "cache_load": 7.58, "cache_save": 5.16, "stamp": 0.49, "teach_many": 5.86},
+  "after": {
+    "pages_0":    {"wall": 9.08,  "open_total": 2.86, "router": 1.72, "edits_load": 0.25, "part_loop": 0.74, "sketches_sliced": 0.0,  "view_open": 0.11, "view_get": 0.0,  "teach_many": 3.61, "append": 0.17},
+    "pages_430":  {"wall": 11.59, "open_total": 3.52, "router": 1.74, "edits_load": 0.71, "part_loop": 0.80, "sketches_sliced": 0.0,  "view_open": 0.44, "view_get": 0.02, "teach_many": 4.83, "append": 0.19},
+    "pages_1660": {"wall": 14.63, "open_total": 4.80, "router": 1.75, "edits_load": 1.59, "part_loop": 0.86, "sketches_sliced": 0.40, "view_open": 1.09, "view_get": 0.11, "teach_many": 5.55, "append": 0.24}
+  }
+}

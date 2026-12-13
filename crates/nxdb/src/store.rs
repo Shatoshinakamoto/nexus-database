@@ -58,7 +58,7 @@ mod import;
 #[path = "store_journal.rs"]
 mod journal;
 /// NXDB-38e: name of the edits journal file in a store folder.
-pub use journal::JOURNAL_FILE;
+pub use journal::{JOURNAL_FILE, RESEARCH_JOURNAL_FILE};
 #[path = "store_research.rs"]
 mod research;
 pub(crate) use edit::edits_in_force;
@@ -657,6 +657,9 @@ pub struct Store {
     /// NXDB-38e: bytes this handle wrote to edits.journal and edits.nxdbp (commits and folds), for the CLI's wear
     /// accounting (`--wear-ledger`).
     edits_written: u64,
+    /// NXDB-38g: edit-only handle whose edited partitions have no sketch in RAM: `find_duplicate` adds the edited
+    /// partitions holding a taught document with the text's key (the edits' `text_keys`) to the sliced candidates.
+    dup_keys: bool,
 }
 
 /// One exact match.
@@ -803,9 +806,41 @@ impl Store {
         let mut overrides: Vec<(usize, router::Bloom)> = Vec::new();
         // NXDB-38b: edited partitions whose own sketch an edit-only open reads only if it needs sketches at all.
         let mut deferred: Vec<usize> = Vec::new();
+        // NXDB-38g: partitions a crash may have left unpublished (the last journal record's); None = unknown.
+        let unpublished = edits.as_ref().and_then(|e| e.disk.unpublished.as_ref());
         for n in names {
             let path = dir.join("parts").join(&n);
             let pe = edits.as_ref().and_then(|e| e.parts.get(&n));
+            // NXDB-38g: an edit-only open takes an edited partition's shard, topic and sizes from the committed edits
+            // (like NXDB-36 takes an unedited one's from the router list) when the edit recorded them and its
+            // publish is known to be finished: the file is not opened here. Its root is checked when it is read
+            // (`open_part`, `read_raw_sketch`: a partition that does not have the committed root is refused).
+            if let Some((pe, bytes, sk)) = pe
+                .filter(|_| !models && unpublished.is_some_and(|u| !u.contains(&n)))
+                .and_then(|pe| Some((pe, pe.bytes?, pe.sketch_bytes?)))
+            {
+                let leaf = leaf_of
+                    .get(&pe.leaf)
+                    .copied()
+                    .ok_or_else(|| format!("{n}: unknown topic"))?;
+                if let Some(b) = &pe.base_root {
+                    base_roots.push((n.clone(), b.clone()));
+                }
+                sketch_bytes = sketch_bytes.saturating_add(sk);
+                deferred.push(index.partitions.len());
+                index.push_partition(PartitionInfo {
+                    name: pe.shard.clone(),
+                    leaf,
+                    bytes,
+                    sketch: None,
+                })?;
+                metas.push(PartMeta {
+                    root: pe.root.clone(),
+                    sketch_bytes: sk,
+                });
+                files.push(path);
+                continue;
+            }
             if let (None, Some(rec)) = (pe, listed_by.get(n.as_str())) {
                 // NXDB-36: everything the router needs is in its list, so the file is not opened here; its root is
                 // checked when a query reads it.
@@ -882,8 +917,14 @@ impl Store {
         // partitions (smaller topics are checked through the partitions' own records); without such a topic it
         // reads no sketch at all (saves the sliced file's open and the edited partitions' sketches).
         let no_sketches = !models && index.by_leaf.iter().all(|v| v.len() <= edit::OWN_SKETCH_TOPIC_PARTS);
+        // NXDB-38g: with a text key for every document taught since the router, an edit-only handle finds the
+        // edited partitions that may hold a duplicate by key (`find_duplicate`), so their sketches are not read
+        // (8.3 ms of a 38 ms remember with 290 edited partitions). Base rows still come from the sliced sketch.
+        let dup_keys = !models && prefer_sliced && edits.as_ref().is_none_or(|e| e.keys_complete());
         if no_sketches {
             keep = false;
+        } else if dup_keys {
+            // Sketches of edited partitions stay unread (sliced rows cover the base partitions).
         } else {
             for p in deferred {
                 let mut r = PartitionReader::open(&files[p]).map_err(|e| e.to_string())?;
@@ -947,7 +988,8 @@ impl Store {
                 }
             }
         };
-        if index.sliced().is_some() {
+        let index_uses_sliced = index.sliced().is_some();
+        if index_uses_sliced {
             for (p, b) in overrides {
                 index.partitions[p].sketch = Some(b);
             }
@@ -978,6 +1020,7 @@ impl Store {
             models,
             ids_max: None,
             edits_written: 0,
+            dup_keys: dup_keys && index_uses_sliced,
         })
     }
 

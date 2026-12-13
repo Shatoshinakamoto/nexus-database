@@ -1269,12 +1269,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .map_err(rt)?;
                     // Planned: a rewrite per part and per old part forgotten (<= 1 MiB each) plus the edits files.
                     let parts = (text.len() / store::DEFAULT_CHUNK_CHARS + 1) as u64 * 2;
-                    let planned = parts.saturating_mul((2 << 20) + edits_files_len(d).saturating_mul(2));
+                    // NXDB-38g: plus one research checkpoint (a fold rewrites it every 256 KiB of journal).
+                    let planned = parts
+                        .saturating_mul((2 << 20) + edits_files_len(d).saturating_mul(2))
+                        .saturating_add(file_len(&d.join(store::RESEARCH_FILE)));
                     let charge = wear_begin(args, d, planned)?;
                     let r = st
                         .research_remember(url, title, &text, leaf, (ttl > 0).then_some(ttl))
                         .map_err(rt)?;
-                    // NXDB-38e: the new parts are one journal record, each forget one more (plus any fold).
+                    // NXDB-38e: the new parts are one journal record, each forget one more (plus any fold);
+                    // NXDB-38g: `bytes_written` counts the research journal record (and a research fold).
                     wear_end(charge, r.bytes_written + st.edits_bytes_written());
                     print(&r).map_err(rt)
                 }

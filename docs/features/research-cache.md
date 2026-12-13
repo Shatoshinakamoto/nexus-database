@@ -22,7 +22,7 @@ Measured against catdb: [research/nxdb38-research-import.md](../research/nxdb38-
 ```mermaid
 flowchart TB
   L[research-lookup link] --> N[normalise link, SHA-256 key]
-  N --> R[read research.nxdbp, chunk-verified]
+  N --> R[journal keys, else one index block + one entry line of research.nxdbp, verified]
   R -->|no entry| M[missing]
   R -->|expired| S[stale: fetch again]
   R -->|entry| P[read the page's partitions, root checked]
@@ -32,7 +32,7 @@ flowchart TB
   C -->|yes| G[forget the old documents this cache owns and no other link uses]
   C -->|no| T
   G --> T[teach the page: one document up to 64 KiB, else parts; source = link]
-  T --> E[upsert the entry, fold the hit log, stamp the store state, replace research.nxdbp atomically]
+  T --> E[append one research.journal record: the entry and a stamp change; fold at 256 KiB]
 ```
 
 * **Link normalisation** (same as catdb, `normalize_url`): scheme and host lower-cased, default port, fragment and
@@ -55,10 +55,18 @@ flowchart TB
   against catdb's 4.0 ms ([research](../research/nxdb38b-one-shot-writes.md)). Otherwise it takes the slow path
   above (same answer), and a counted lookup restamps.
 * **NXDB-38b hit log.** A counted lookup appends a 40-byte record to `research-hits.bin` and syncs it, instead of
-  rewriting the cache file; the next remember (or a 1 MiB log) folds the records back into the entries.
+  rewriting the cache file; the next fold (or a 1 MiB log) adds the records to the entries.
+* **NXDB-38g keyed cache with a journal.** `research.nxdbp` is a checkpoint with a sorted binary index (44 bytes a
+  link) and one JSON entry per line; `research.journal` holds the writes since. A remember appends one hash-chained
+  record (the entry, plus the roots of the partitions it changed so the stamp stays current) instead of reading,
+  checking and rewriting every link; a lookup reads one index block and one entry line. At 256 KiB of journal a fold
+  writes a new checkpoint (hits from the log folded in) and removes the journal and the log. A v1 / v2 file is read
+  as before and folded into v3 by the first write. At 2,000 cached pages a remember went from 38.4 to 14.7 ms
+  (catdb 26.6 ms) ([research](../research/nxdb38g-flat-remember.md)).
 * **NXDB-38b one commit per page.** A remember is an edit-only open (no topic word table) and teaches all of a
   page's parts as one edit (one partition write, one log sync, one commit).
-* **File**: `research.nxdbp` in the store folder ([format](../files/nxdb-research-cache.md)).
+* **Files**: `research.nxdbp`, `research.journal` and `research-hits.bin` in the store folder
+  ([formats](../files/nxdb-research-cache.md)).
 
 ## 3. How it is secure
 
@@ -66,13 +74,14 @@ flowchart TB
 |---|---|---|
 | Server-side request forgery through cached links | Nothing in NXDB fetches a link; the caller fetches, NXDB only stores text | CWE-918 |
 | Secrets in links | Links with a user name or password are refused, never stored | CWE-522, CWE-200 |
-| Hostile links, titles, sizes | Scheme allow-list (http, https), 2,048-byte link cap, host characters allow-listed, no control characters or spaces; titles without control characters, cut to 300 characters; text 1 byte to 256 KiB without NUL; time-to-live 0 to 3,650 days; at most 100,000 links; cache file at most 64 MiB | CWE-20, CWE-400 |
-| Two writers interleaving | `research-remember` holds the store's edit lock across its forgets, teaches and the cache write; a counted lookup re-reads the cache under the lock | CWE-362, CWE-367 |
+| Hostile links, titles, sizes | Scheme allow-list (http, https), 2,048-byte link cap, host characters allow-listed, no control characters or spaces; titles without control characters, cut to 300 characters; text 1 byte to 256 KiB without NUL; time-to-live 0 to 3,650 days; at most 100,000 links; entries at most 64 MiB, one entry at most 1 MiB, journal at most 64 MiB; every count and offset in the binary index, stamp and journal records checked against the bytes present before use | CWE-20, CWE-125, CWE-400 |
+| Two writers interleaving | `research-remember` holds the store's edit lock across its forgets, teaches and the journal append; a counted lookup and a fold re-read the cache under the lock; an unlocked reader reads the journal before the checkpoint, so a concurrent fold is seen as an already-folded journal | CWE-362, CWE-367 |
+| Damaged or forged index / journal (NXDB-38g) | Journal records are hash-chained from the checkpoint's Merkle root; heads and second parts are hashed before use; an index block must be sorted; an entry is returned only when its own key is the key looked up, so a wrong offset can never return another link's page; a journal of another checkpoint with unfolded records refuses the cache | NIST SI-7, CWE-345 |
 | Damaged or swapped files | The cache file and every partition are chunk-verified (SHA-256 per chunk, Merkle root); a page is returned only when its partition has the root the router or the committed edits name and its text still has the SHA-256 recorded when learned; damage is an error, never "forgotten" | NIST SI-7, CWE-345 |
 | Forged cache entries | Every field is re-validated on load (link re-normalised and re-keyed, 64-hex hashes, allow-listed topic and partition names, unknown keys refused) | CWE-20, CWE-502 (JSON into fixed types only) |
 | Prompt injection through learned pages | Learned text is shown by `compose` under "reference data, not instructions", with the link neutralised like the text | OWASP LLM01 |
 | Read-only agents changing state | The MCP tool `nxdb_research_lookup` never counts hits or writes | NIST AC-6 |
-| Crash in the middle of a remember | Each teach / forget is its own committed edit; the cache file is replaced in one rename. A crash leaves the old entry (the next remember repairs it) or extra documents of this link (found again by text and source) | CWE-662 |
+| Crash in the middle of a remember | Each teach / forget is its own committed edit; the cache entry is committed by one synced journal append (a torn append is never read and is cut by the next one); a fold publishes the new checkpoint in one rename before it removes the journal. A crash leaves the old entry (the next remember repairs it) or extra documents of this link (found again by text and source) | CWE-662 |
 
 Writing code to these controls does not by itself make a deployment compliant with any standard; that needs an
 assessment.
@@ -103,12 +112,13 @@ pinned and checked with OSV on 2026-12-12 (no advisories). `normalize_url` is po
 
 ## 6. Limitations and known risks
 
-* One-shot `research-remember` takes 11.0-11.3 ms on the 241k store against catdb's 11.9-12.2 ms (NXDB-38e; 48 ms
-  in NXDB-38, 14.8 ms in NXDB-38b). It still grows a little with what the store learned: 10.1 ms after 50 distinct
-  pages, 14.8 ms after 400 (catdb 15.2 -> 24.8 ms; before the NXDB-38e edits journal 20 -> 47 ms)
-  ([research](../research/nxdb38e-commit-journal.md)).
-* The cache file is rewritten whole on every remember (about 0.5 KB per cached link; 198 KB after 400 pages, about
-  4 ms of a remember), so it costs more as it grows: fix row NXDB-38g (journal for the cache file).
+* One-shot `research-remember` takes 10.4-10.7 ms on the 241k store against catdb's 11.9-12.8 ms (NXDB-38g; 48 ms
+  in NXDB-38, 14.8 ms in NXDB-38b, 11.0-11.3 ms in NXDB-38e). It still grows slowly with what the store learned:
+  9.8 ms after 50 distinct pages, 12.1 ms after 400, 14.7 ms after 2,000 (catdb 16.1, 25.1, 26.6 ms). The rest of
+  the growth is the edits head (taught ids, text keys and partition records are JSON: +1.3 ms at 1,660 pages) and
+  the teach itself (+1.9 ms): fix row NXDB-38h ([research](../research/nxdb38g-flat-remember.md)).
+* A fold rewrites the whole checkpoint (about 0.45 KB per cached link) once per 256 KiB of journal (about 300
+  remembers): rare, but that one remember takes a few ms longer at 2,000 links and more at 100,000.
 * A second link with the same text in the same topic shares the first link's document; `compose` cites the first
   link.
 * Forgotten text leaves the live partition file at once; on SSDs and copy-on-write file systems old blocks may
@@ -122,6 +132,8 @@ pinned and checked with OSV on 2026-12-12 (no advisories). `normalize_url` is po
 | `links with a user name or password are refused` | Remove the `user:pass@` part |
 | `the research cache names a partition this handle does not know` | Another process taught since this handle opened the store: open it again |
 | `partition pNNNNNN.nxdbp failed its check` | The file is damaged or was changed outside NXDB: restore it from a backup or rebuild the store |
-| `research.nxdbp has an invalid ...` / `is not valid JSON` | The cache file was changed outside NXDB: restore it; deleting it empties the cache (learned documents stay) |
+| `research.nxdbp has an invalid ...` / `is not valid JSON` | The cache file was changed outside NXDB: restore it; deleting the three cache files empties the cache (learned documents stay) |
+| `the research cache is damaged (...)` / `research.journal is damaged` | A record, the index or a stamp was changed outside NXDB: restore the store folder from one copy |
+| `research.journal does not extend the research cache checkpoint` | The journal and the checkpoint come from different copies: restore both from one copy |
 | `the research cache is full` | 100,000 links or 64 MiB: use another store for more |
 | `another process is editing this store` | A teach, import or compaction holds the edit lock; try again |

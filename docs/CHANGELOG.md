@@ -2,6 +2,39 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-38g: keyed research cache with a journal; edit-only open without edited partitions)
+
+### Added
+- `research.journal` and research cache checkpoint format `nxdb-research-v3` (`crates/nxdb/src/store_research_view.rs`,
+  module `store::research::view`): `research.nxdbp` holds a sorted binary index (44 bytes a link: key, offset,
+  length), one JSON entry per line, a binary store stamp and the cited partitions; a remember appends ONE
+  hash-chained record (store journal layout, magic `NXDBRJ01`, own chain seed) with its entries, the link count, a
+  stamp change (full / delta / clear), cited partitions and keys. A lookup reads one index block and one entry
+  line. A fold (journal >= 256 KiB, or hit log > 1 MiB) writes a new checkpoint with the logged hits folded in and
+  removes the journal and the log. `store::RESEARCH_JOURNAL_FILE` is public.
+- Edits: `parts` entries carry `bytes` / `sketch_bytes`, and `text_keys` (id -> 64-bit text key) lists the key of
+  every taught document (journal heads carry `text_keys` diffs). `store_journal.rs`: journal kinds (`Kind`:
+  file, magic, chain seed), `read_bytes` + `parse`, `head_checked`.
+- Tests `keyed_cache_folds_converts_v2_and_refuses_damage`, `state_and_tail_round_trip_and_refuse_damage`,
+  `deltas_extend_a_matching_stamp_and_replace_any_other`,
+  `edit_only_open_skips_edited_partitions_and_finds_duplicates_by_key`; 130 unit + 2 process tests.
+- `nxdb38b_scale.py` reports `nxdb_research_journal_bytes`.
+- docs/research/nxdb38g-flat-remember.md with data/nxdb38g/{scale2000-before,scale2000,scale400,bench-a,bench-b,
+  profile}.json. Plan row NXDB-38h (binary edits head, teach growth, query-side edited sketches).
+
+### Changed
+- Research remember no longer reads, checks and rewrites every cached link: at 2,000 remembered pages 38.4 ->
+  14.7 ms (catdb 26.6 ms); after 50 / 400 pages 9.8 / 12.1 ms (catdb 16.1 / 25.1). NXDB-38 bench: remember
+  10.4-10.7 vs catdb 11.9-12.8 ms, all other measures unchanged.
+- A remember no longer folds the hit log (a fold does); counted lookups with a stale stamp append a full stamp
+  record instead of rewriting `research.nxdbp`. v1 / v2 cache files are read and folded into v3 by the first write.
+- Edit-only open (`EditStore`): edited partitions are taken from the edits (sizes, shard, topic, root) instead of
+  being opened; only the last journal record's partitions are opened (and rolled forward). With text keys for every
+  taught document and a sliced sketch, a large topic's duplicate check takes candidates from the sliced rows plus
+  the edited partitions holding the text's key, and no edited partition's sketch is read.
+- `nxdb store research-remember` plans its wear charge with the research checkpoint size (a fold may rewrite it).
+- The journal error for a foreign base names the journal kind ("does not extend the research cache checkpoint").
+
 ## 2026-12-13 (NXDB-38e: append-only commit journal; NXDB-38f closed)
 
 ### Added

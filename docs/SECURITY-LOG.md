@@ -1,5 +1,33 @@
 # Security log
 
+## 2026-12-13 — Keyed research cache journal and lazy edited partitions (NXDB-38g)
+- **Type:** hardening (integrity checks for the new formats) and accepted risk
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-345, CWE-362, CWE-367, CWE-400, CWE-662
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/store_research.rs`, new `crates/nxdb/src/store_research_view.rs`,
+  `store_journal.rs`, `store_edit.rs`, `store.rs`, `bin/nxdb.rs`; files `research.nxdbp` (v3), `research.journal`,
+  `edits.nxdbp` / `edits.journal` heads
+- **What changed:** the research cache is a checkpoint with a binary index plus a hash-chained journal (own magic and
+  chain seed, so an edits journal can never be read as a research journal). Every count, offset and length in the
+  index, stamp and record second parts is checked against the bytes present before it is used (no allocation from a
+  forged count); partition numbers must be below 1,000,000 and increasing; record heads are hashed before parsing;
+  an index block must be sorted; an entry is used only after `check_entry` and only when its key is the key looked
+  up. Writers hold the edit lock; unlocked readers read the journal before the checkpoint. An edit-only store open
+  no longer opens edited partitions other than the last journal record's: their root is checked when they are read
+  (duplicate check, teach append, and now also forget, which gained an explicit root check). The large-topic
+  duplicate check by text key is used only when every taught document has a key; a key naming an unknown partition
+  is an error (fail closed).
+- **Why it is secure now:** integrity of every byte used is still verified (chunk hashes, Merkle roots, record
+  chain: NIST SI-7); a damaged or forged index can make a link look missing but never return another link's page;
+  crash consistency keeps the commit point at one synced append (CWE-662).
+- **Accepted risk:** a damaged last research journal record looks like a torn append and is dropped (the link
+  appears not remembered; the next remember repairs it), as for `edits.journal`. An edit-only open does not detect
+  damage in an edited partition it does not read; the read that needs it fails closed, and a full open or `nxdb
+  verify` finds it.
+- **Verification:** `cargo test --release -p nxdb` (130 unit + 2 process tests pass, including corrupted index,
+  record and tail cases); `cargo clippy --release -p nxdb --all-targets -- -D warnings` clean; no dependency
+  added or changed.
+
 ## 2026-12-13 — Append-only commit journal for store edits (NXDB-38e)
 - **Type:** hardening (new on-disk file and commit point, built with its integrity checks) + accepted risk (a
   damaged last record looks like a torn append)

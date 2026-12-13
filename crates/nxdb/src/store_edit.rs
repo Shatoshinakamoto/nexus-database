@@ -470,6 +470,12 @@ pub(crate) struct PartEdit {
     pub root: String,
     pub shard: String,
     pub leaf: String,
+    /// NXDB-38g: bytes of the partition's `docs/jsonl` and of its `router/sketch` at `root`, so an edit-only open
+    /// takes its sizes from the committed edits instead of opening the file (None in edits written before 38g).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch_bytes: Option<u64>,
 }
 
 /// Net edits since router.nxdbp was written. On disk: the checkpoint `edits.nxdbp` (`nxdb-edits-v2`: this head as
@@ -496,6 +502,11 @@ pub(crate) struct Edits {
     pub words_topics: BTreeSet<String>,
     /// Documents taught since the router was written: id -> partition file.
     pub ids_added: BTreeMap<u64, String>,
+    /// NXDB-38g: id -> 64-bit text key (`text_key`) of documents in `ids_added`, so an edit-only handle finds the
+    /// edited partitions that may hold a duplicate without reading their sketches. Complete when every id of
+    /// `ids_added` has one ([`Edits::keys_complete`]); edits written before 38g have none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub text_keys: BTreeMap<u64, u64>,
     /// Documents of the id index that were forgotten.
     pub ids_removed: BTreeSet<u64>,
     /// Smallest id a teach without an id may take.
@@ -535,6 +546,12 @@ pub(crate) struct DiskState {
     pub checkpoint_words_len: u64,
     pub checkpoint_words: CheckpointWords,
     pub journal: journal::Journal,
+    /// NXDB-38g: partition files whose publish (rename of `.next`) a crash may have left unfinished: those the last
+    /// journal record names. Every earlier record's partitions were published or rolled forward before the next
+    /// record was appended (a writer opens the store, which finishes them, and the commit order is journal append
+    /// then publish); a fold runs only after a publish. None (unknown: check every edited partition) for a v1
+    /// checkpoint, whose commit point was the checkpoint itself.
+    pub unpublished: Option<BTreeSet<String>>,
 }
 
 /// Where edits are stored does not change what they are: two states with the same edits compare equal whatever
@@ -558,6 +575,8 @@ struct JournalHead {
     leaf_docs: BTreeMap<String, Option<i64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ids_added: BTreeMap<u64, Option<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    text_keys: BTreeMap<u64, Option<u64>>,
     /// id -> true: now forgotten from the id index; false: no longer listed as forgotten.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ids_removed: BTreeMap<u64, bool>,
@@ -700,6 +719,7 @@ impl Edits {
             words: BTreeMap::new(),
             words_topics: BTreeSet::new(),
             ids_added: BTreeMap::new(),
+            text_keys: BTreeMap::new(),
             ids_removed: BTreeSet::new(),
             next_id: 0,
             pending: journal::WordCounts::new(),
@@ -752,7 +772,17 @@ impl Edits {
         if self.ids_added.values().any(|n| !is_part_file(n)) {
             return bad("id entry");
         }
+        // NXDB-38g: a text key belongs to a taught document (keys and ids are added and removed together).
+        if self.text_keys.keys().any(|id| !self.ids_added.contains_key(id)) {
+            return bad("text key entry");
+        }
         Ok(())
+    }
+
+    /// NXDB-38g: true when every document taught since the router has its text key (edits written before 38g, or
+    /// by an older nxdb, do not): only then may an edit-only open skip the edited partitions' sketches.
+    pub(crate) fn keys_complete(&self) -> bool {
+        self.ids_added.len() == self.text_keys.len()
     }
 
     /// Loads the edits in force for a store whose router has `router_root` and (after a compaction)
@@ -808,16 +838,20 @@ impl Edits {
         if cp.is_none() && j.records.is_empty() {
             return Ok(None);
         }
+        let v1 = matches!(disk.checkpoint_words, CheckpointWords::V1(_));
         let mut e = cp.unwrap_or_else(|| Edits::new(router_root, base.generation));
+        let mut last_parts = BTreeSet::new();
         for i in 0..j.records.len() {
             let h: JournalHead = serde_json::from_slice(j.head_of(i))
                 .map_err(|_| format!("{} is not valid JSON of the expected shape", journal::JOURNAL_FILE))?;
             if h.generation != j.records[i].generation {
                 return Err(format!("{} is not valid: generation", journal::JOURNAL_FILE));
             }
+            last_parts = h.parts.keys().cloned().collect();
             e.apply_head(h);
         }
         e.validate()?;
+        disk.unpublished = (!v1).then_some(last_parts);
         disk.base = Some(base);
         disk.journal = j;
         e.disk = disk;
@@ -830,6 +864,7 @@ impl Edits {
         map_apply(&mut self.parts, h.parts);
         map_apply(&mut self.leaf_docs, h.leaf_docs);
         map_apply(&mut self.ids_added, h.ids_added);
+        map_apply(&mut self.text_keys, h.text_keys);
         for (id, now) in h.ids_removed {
             if now {
                 self.ids_removed.insert(id);
@@ -1025,6 +1060,7 @@ impl Edits {
             parts: map_diff(&old.parts, &self.parts),
             leaf_docs: map_diff(&old.leaf_docs, &self.leaf_docs),
             ids_added: map_diff(&old.ids_added, &self.ids_added),
+            text_keys: map_diff(&old.text_keys, &self.text_keys),
             ids_removed,
             next_id: self.next_id,
             ids_base: self.ids_base.filter(|b| old.ids_base != Some(*b)),
@@ -1067,6 +1103,7 @@ impl Edits {
             checkpoint_words_len: words_len,
             checkpoint_words: CheckpointWords::V2,
             journal: journal::Journal::default(),
+            unpublished: Some(BTreeSet::new()),
         };
         journal::remove(dir)?;
         Ok(written)
@@ -1083,7 +1120,16 @@ impl Edits {
     }
 
     /// Records partition `name`'s new root; drops the entry when an existing partition is back at its base root.
-    fn set_part(&mut self, name: &str, current_root: Option<String>, root: String, shard: &str, leaf: &str) {
+    /// `sizes`: the partition's `docs/jsonl` and `router/sketch` bytes at `root` (NXDB-38g).
+    fn set_part(
+        &mut self,
+        name: &str,
+        current_root: Option<String>,
+        root: String,
+        shard: &str,
+        leaf: &str,
+        sizes: (u64, u64),
+    ) {
         let base_root = match self.parts.get(name) {
             Some(p) => p.base_root.clone(),
             None => current_root,
@@ -1098,6 +1144,8 @@ impl Edits {
                     root,
                     shard: shard.to_string(),
                     leaf: leaf.to_string(),
+                    bytes: Some(sizes.0),
+                    sketch_bytes: Some(sizes.1),
                 },
             );
         }
@@ -1897,6 +1945,7 @@ impl Store {
             e.generation += 1;
             e.add_doc(leaf, &toks_all[i], 1);
             e.ids_added.insert(id, slots[k].name.clone());
+            e.text_keys.insert(id, super::text_key(d.text));
             e.next_id = e.next_id.max(id + 1);
             seen.insert(d.text, (id, k, off));
             plan.push(Planned {
@@ -1932,9 +1981,10 @@ impl Store {
                 roots[k] = root;
                 blooms.push(bloom);
             }
-            for &k in &touched {
+            for (&k, bloom) in touched.iter().zip(&blooms) {
                 let s = &slots[k];
-                e.set_part(&s.name, s.base.clone(), roots[k].clone(), &s.shard, leaf);
+                let sizes = (s.bytes, bloom.encoded_len());
+                e.set_part(&s.name, s.base.clone(), roots[k].clone(), &s.shard, leaf, sizes);
             }
             // SECURITY: audit entries first (synced), then the commit (NIST AU-2, AU-10).
             let items: Vec<LogItem<'_>> = plan
@@ -2052,6 +2102,27 @@ impl Store {
         let small = parts.len() <= OWN_SKETCH_TOPIC_PARTS;
         let cands: Vec<usize> = if small {
             parts.clone()
+        } else if self.dup_keys {
+            // NXDB-38g: sliced rows describe every partition as the router wrote it (an edited partition's base
+            // state; a new partition has none) and every document taught since has its text key in the edits, so a
+            // partition holding this text passes one of the two. Merged in topic order (the first document wins).
+            let mut c = self.index.sketch_pass_items(&grams, Some(parts));
+            if let Some(e) = &self.edits {
+                for (id, _) in e.text_keys.iter().filter(|(_, k)| **k == key) {
+                    // SECURITY: a key naming a partition this handle does not know is an inconsistent store, not a
+                    // "no" (a missed candidate could hide the duplicate; fail closed, NIST SI-7).
+                    let p = e
+                        .ids_added
+                        .get(id)
+                        .and_then(|n| self.file_index(n))
+                        .ok_or("the edits name a partition that is not in the store")?;
+                    if parts.contains(&p) && !c.contains(&p) {
+                        c.push(p);
+                    }
+                }
+                c.sort_by_key(|p| parts.iter().position(|x| x == p));
+            }
+            c
         } else {
             self.index.sketch_pass_items(&grams, Some(parts))
         };
@@ -2155,6 +2226,11 @@ impl Store {
             .file_index(&name)
             .ok_or("the id index names a partition that is not in the store")?;
         let (raw, current_root) = read_raw(&self.files[p])?;
+        // SECURITY: forget only from the partition state the store committed (NIST SI-7, CWE-345; NXDB-38g: an
+        // edit-only open no longer opens edited partitions, so this read is where their root is checked).
+        if current_root != self.metas[p].root {
+            return Err(format!("partition {name} failed its check"));
+        }
         let mut kept = Vec::with_capacity(raw.len());
         let mut text = None;
         for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
@@ -2176,11 +2252,13 @@ impl Store {
             .clone()
             .unwrap_or_else(|| Edits::new(&self.router_root, self.edits_folded));
         e.generation += 1;
-        e.set_part(&name, Some(current_root), root.clone(), &shard, &leaf);
+        let sizes = (kept.len() as u64, bloom.encoded_len());
+        e.set_part(&name, Some(current_root), root.clone(), &shard, &leaf, sizes);
         e.add_doc(&leaf, &toks, -1);
         if e.ids_added.remove(&id).is_none() {
             e.ids_removed.insert(id);
         }
+        e.text_keys.remove(&id);
         // SECURITY: who removed what stays accountable: the text's hash (not the text) is logged (NIST AU-2).
         log_append(
             &self.dir,
@@ -2871,6 +2949,71 @@ mod tests {
             .teach("B/Z/z2", "desert sand dune dry heat", None)
             .unwrap_err()
             .contains("failed its check"));
+    }
+
+    #[test]
+    fn edit_only_open_skips_edited_partitions_and_finds_duplicates_by_key() {
+        // NXDB-38g: an edit-only handle takes edited partitions from the edits (no file opened, no sketch read) and
+        // finds a large topic's duplicates through the sliced rows plus the edits' text keys.
+        let d = tmp("dupkeys");
+        let mut s = String::new();
+        for i in 0..70 {
+            s.push_str(&format!(
+                "{{\"id\":{i},\"l1\":\"Big\",\"l2\":\"T\",\"l3\":\"t\",\"shard\":\"Big/T/t/s{i:03}\",\
+                 \"text\":\"base{i} alpha beta gamma delta\"}}\n"
+            ));
+        }
+        s.push_str("{\"id\":1000,\"l1\":\"Small\",\"l2\":\"S\",\"l3\":\"s\",\"shard\":\"Small/S/s/s000\",\"text\":\"lonely small topic text\"}\n");
+        std::fs::write(d.join("corpus.jsonl"), &s).unwrap();
+        build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        let dir = d.join("store");
+        crate::sliced::build(&dir, 4).unwrap();
+        let ta = "zebra quokka unique taught text one";
+        let tb = "okapi narwhal unique taught text two";
+        let mut st = EditStore::open(&dir).unwrap();
+        let a = st.teach("Big/T/t", ta, None).unwrap();
+        let pb = dir
+            .join("parts")
+            .join(part_file(a.partition[1..7].parse::<usize>().unwrap() + 1));
+        let before_b = std::fs::read(&pb).unwrap();
+        let b = st.teach("Big/T/t", tb, None).unwrap();
+        assert!(a.duplicate_of.is_none() && b.duplicate_of.is_none());
+        assert_eq!(dir.join("parts").join(&b.partition), pb);
+        drop(st);
+        // A crash after b's commit, before its publish: the old file is back and the new one waits as `.next`. b's
+        // partition is in the last journal record, so the edit-only open finishes it as a full open does.
+        std::fs::rename(&pb, next_of(&pb)).unwrap();
+        std::fs::write(&pb, &before_b).unwrap();
+        let mut st = EditStore::open(&dir).unwrap();
+        assert!(st.st.dup_keys);
+        assert!(!next_of(&pb).exists());
+        // The taught texts are found by key (their partitions' sliced rows predate them), base texts by rows.
+        assert_eq!(st.teach("Big/T/t", ta, None).unwrap().duplicate_of, Some(a.id));
+        assert_eq!(st.teach("Big/T/t", tb, None).unwrap().duplicate_of, Some(b.id));
+        assert_eq!(
+            st.teach("Big/T/t", "base7 alpha beta gamma delta", None)
+                .unwrap()
+                .duplicate_of,
+            Some(7)
+        );
+        // A forgotten document's key goes with it: the text can be taught again.
+        st.forget(a.id).unwrap();
+        let again = st.teach("Big/T/t", ta, None).unwrap();
+        assert_eq!(again.duplicate_of, None);
+        drop(st);
+        let mut st = EditStore::open(&dir).unwrap();
+        assert_eq!(st.teach("Big/T/t", ta, None).unwrap().duplicate_of, Some(again.id));
+        drop(st);
+        // Damage to an edited partition that an earlier record names: the edit-only open does not read it, and the
+        // duplicate check that needs it refuses (fail closed; a full open finds it when a query reads it).
+        let pa = dir.join("parts").join(&again.partition);
+        let mut bytes = std::fs::read(&pa).unwrap();
+        let at = bytes.windows(5).position(|w| w == b"zebra").unwrap();
+        bytes[at] ^= 0x20;
+        std::fs::write(&pa, &bytes).unwrap();
+        st = EditStore::open(&dir).unwrap();
+        assert!(st.teach("Big/T/t", ta, None).unwrap_err().contains("failed its check"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

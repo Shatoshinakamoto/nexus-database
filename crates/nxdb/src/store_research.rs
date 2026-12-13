@@ -10,10 +10,11 @@
 //              it; and it can forget a passage a person taught by hand with the same text);
 //            * a page over 64 KiB is learned as heading-aware parts (`link#part-N`) instead of one huge passage.
 //
-//          File: `research.nxdbp` in the store folder: one partition file (chunk SHA-256 + Merkle root, like every
-//          NXDB file) with attrs store_format, research_format (`nxdb-research-v1`), entries, and one JSON segment
-//          `research/entries`: {"entries": [Entry...]} sorted by key. Written copy-on-write (`.next`, synced,
-//          renamed) under the store's edit lock.
+//          Files (NXDB-38g, formats in store_research_view.rs): `research.nxdbp`, a checkpoint (one partition file:
+//          chunk SHA-256 + Merkle root) with a sorted binary index and one JSON entry per line; `research.journal`,
+//          one hash-chained record per remember since the checkpoint; `research-hits.bin`, counted lookups. A fold
+//          writes a new checkpoint (synced temp file renamed into place) under the store's edit lock. v1 / v2 files
+//          (one JSON segment) are still read and folded into v3 by the first write.
 //
 // Inputs:  links, titles, page text and topics from agents or tools (untrusted); research.nxdbp (untrusted: chunk-
 //          verified, schema-checked with unknown keys refused, every value re-validated).
@@ -24,37 +25,46 @@
 //   - CWE-20: scheme allow-list (http, https), 2,048-byte link cap, host characters allow-listed, no control
 //     characters or spaces; titles without control characters (cut to 300 characters); time-to-live 0..=3650 days;
 //     page text 1 byte..=256 KiB without NUL; at most 100,000 links; research.nxdbp at most 64 MiB (CWE-400).
-//   - CWE-362 / CWE-367: remember holds the store's edit lock across its forgets, teaches and the file write, so two
-//     writers never interleave; a lookup that counts a hit re-reads the file under the lock.
+//   - CWE-362 / CWE-367: remember holds the store's edit lock across its forgets, teaches and the journal append, so
+//     two writers never interleave; a lookup that counts a hit re-reads the cache under the lock.
 //   - NIST SI-7 / CWE-345: a cached document is only returned when its partition passes its Merkle root check and
 //     its text still has the SHA-256 recorded when it was learned; a damaged partition is an error (fail closed).
 //   - Crash safety: an interrupted remember leaves either the old entry (the next remember repairs it) or extra
-//     documents of this link (the next remember finds them by their text and source); never a half-written file.
+//     documents of this link (the next remember finds them by their text and source); a torn journal append is
+//     never read, a checkpoint appears whole or not at all.
 // Dependencies: sha2 (pinned, FIPS 180-4 SHA-256), serde / serde_json (pinned), store_edit.rs, store_import.rs.
 //          `normalize_url` is ported from nexus-engine crates/nexus-catdb/src/research.rs (same owner, same licence
 //          MIT OR Apache-2.0) so both databases give one link the same key.
 // =============================================================================
 
-use super::edit::{clear_next, lock_once, roll_forward, Edits, NewDoc, MAX_TEXT_BYTES};
+use super::edit::{lock_once, roll_forward, Edits, NewDoc, MAX_TEXT_BYTES};
 use super::import::{chunk_markdown, DEFAULT_CHUNK_CHARS, MAX_DOC_CHUNKS};
 use super::{
     is_part_file, read_leaves_and_parts, read_segment, DocLine, SlicedUse, Store, MAX_DOCS_BYTES, ROUTER_FORMAT,
     STORE_FORMAT,
 };
-use crate::partition::{hex, PartitionReader, PartitionWriter, SegmentKind};
+use crate::partition::{hex, PartitionReader};
 use crate::router::valid_topic;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "store_research_view.rs"]
+mod view;
+use view::{fold, StateRec, View};
+
 /// The research cache file in a store folder.
 pub const RESEARCH_FILE: &str = "research.nxdbp";
-/// Format tag of research.nxdbp written now (NXDB-38b: v2 adds the store-state stamp and the hit-log epoch).
-pub const RESEARCH_FORMAT: &str = "nxdb-research-v2";
+/// Format tag of research.nxdbp written now (NXDB-38g: v3 = sorted binary index + one entry per line, with
+/// research.journal beside it; layout in store_research_view.rs).
+pub const RESEARCH_FORMAT: &str = "nxdb-research-v3";
+/// Format tag of research.nxdbp from NXDB-38b to NXDB-38e (still read: one JSON segment with the store-state stamp
+/// and the hit-log epoch; the first write folds it into v3).
+const RESEARCH_FORMAT_V2: &str = "nxdb-research-v2";
 /// Format tag of research.nxdbp before NXDB-38b (still read: no stamp, epoch 0).
 const RESEARCH_FORMAT_V1: &str = "nxdb-research-v1";
 /// NXDB-38b: hit log beside research.nxdbp: 40-byte records (32-byte link key, 8-byte epoch LE), appended and synced
@@ -280,34 +290,13 @@ pub struct ResearchReport {
     pub ms: f64,
 }
 
-/// Reads and validates research.nxdbp (an absent file is an empty cache).
+/// Reads a v1 / v2 research.nxdbp (before NXDB-38g) whole. Duplicate links and the stamp are checked here; every
+/// entry is checked by `check_entry` when it is used ([`View::get`], [`View::all`]).
 ///
-/// Security: chunk-verified read, size cap, unknown keys refused, every value re-checked (CWE-20, CWE-502 n/a: JSON
-/// into fixed types only, NIST SI-7).
-fn load(dir: &Path) -> Result<Cache, String> {
-    load_checked(dir, None)
-}
-
-/// `load`; with `only` = Some(key) the per-entry checks (link normalisation, key hash, title, topic, documents) run
-/// for that entry alone (NXDB-38b: a lookup returns one entry; checking every link cost 0.5 ms of a 4 ms lookup).
-/// Duplicate keys and the stamp are always checked. A counted lookup that rewrites the file writes the other
-/// entries back unchanged (they came from the same verified file and are never shown).
-fn load_checked(dir: &Path, only: Option<&str>) -> Result<Cache, String> {
-    let path = dir.join(RESEARCH_FILE);
-    if !path.exists() {
-        return Ok(Cache::default());
-    }
-    let mut r = PartitionReader::open(&path).map_err(|e| format!("{RESEARCH_FILE}: {e}"))?;
-    let a = &r.manifest().attrs;
-    let v1 = match a.get("research_format").map(String::as_str) {
-        Some(RESEARCH_FORMAT) => false,
-        Some(RESEARCH_FORMAT_V1) => true,
-        _ => return Err(format!("{RESEARCH_FILE} has an unknown format")),
-    };
-    if a.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
-        return Err(format!("{RESEARCH_FILE} has an unknown format"));
-    }
-    let f: EntriesFile = serde_json::from_slice(&read_segment(&mut r, "research/entries", MAX_FILE_BYTES)?)
+/// Security: chunk-verified read, size cap, unknown keys refused (CWE-20, CWE-502 n/a: JSON into fixed types only,
+/// NIST SI-7).
+fn load_legacy(r: &mut PartitionReader, v1: bool) -> Result<Cache, String> {
+    let f: EntriesFile = serde_json::from_slice(&read_segment(r, "research/entries", MAX_FILE_BYTES)?)
         .map_err(|_| format!("{RESEARCH_FILE} is not valid JSON of the expected shape"))?;
     if f.entries.len() > MAX_ENTRIES {
         return Err(format!("{RESEARCH_FILE} holds too many links"));
@@ -326,32 +315,6 @@ fn load_checked(dir: &Path, only: Option<&str>) -> Result<Cache, String> {
     }
     let mut out = BTreeMap::new();
     for e in f.entries {
-        if only.is_some_and(|k| k != e.key) {
-            if out.insert(e.key.clone(), e).is_some() {
-                return bad("duplicate link");
-            }
-            continue;
-        }
-        if normalize_url(&e.url).ok().as_deref() != Some(e.url.as_str()) || url_key(&e.url) != e.key {
-            return bad("link");
-        }
-        if e.title.chars().any(char::is_control) || e.title.chars().count() > MAX_TITLE_CHARS + 1 {
-            return bad("title");
-        }
-        if !is_hex64(&e.content_sha256) || !valid_topic(&e.topic) {
-            return bad("entry");
-        }
-        if e.docs.is_empty()
-            || e.docs.len() > MAX_DOC_CHUNKS
-            || e.docs
-                .iter()
-                .any(|d| !is_part_file(&d.partition) || !is_hex64(&d.sha256))
-        {
-            return bad("document list");
-        }
-        if e.expires_at.is_some_and(|x| x < e.fetched_at) {
-            return bad("time-to-live");
-        }
         if out.insert(e.key.clone(), e).is_some() {
             return bad("duplicate link");
         }
@@ -363,35 +326,32 @@ fn load_checked(dir: &Path, only: Option<&str>) -> Result<Cache, String> {
     })
 }
 
-/// Writes research.nxdbp copy-on-write. Caller holds the edit lock.
-fn save(dir: &Path, c: &Cache) -> Result<(), String> {
-    let path = dir.join(RESEARCH_FILE);
-    clear_next(&path)?;
-    let entries = &c.entries;
-    let f = EntriesFile {
-        entries: entries.values().cloned().collect(),
-        state: c.state.clone(),
-        epoch: c.epoch,
-    };
-    let json = serde_json::to_vec(&f).map_err(|_| "cannot encode the research cache".to_string())?;
-    if json.len() as u64 > MAX_FILE_BYTES {
-        return Err("the research cache is full".into());
+/// Checks one cache entry read from a file (untrusted): normalised link whose key is the entry's key, title, content
+/// hash, topic, document list and time-to-live.
+///
+/// Security: every value is re-validated before it is used or shown (CWE-20, CWE-22: partition names allow-listed).
+fn check_entry(e: &Entry) -> Result<(), String> {
+    let bad = |what: &str| Err(format!("{RESEARCH_FILE} has an invalid {what}"));
+    if normalize_url(&e.url).ok().as_deref() != Some(e.url.as_str()) || url_key(&e.url) != e.key {
+        return bad("link");
     }
-    // NXDB-38b: synced temp file renamed over research.nxdbp, folder synced (one folder sync instead of two).
-    let mut w = PartitionWriter::create_replacing(&path, 1 << 20, 16 * 1024 + (json.len() as u64 >> 20) * 80)
-        .map_err(|e| e.to_string())?;
-    w.set_attr("store_format", STORE_FORMAT);
-    w.set_attr("research_format", RESEARCH_FORMAT);
-    w.set_attr("entries", &entries.len().to_string());
-    w.add_segment(
-        "research/entries",
-        SegmentKind::Meta,
-        BTreeMap::new(),
-        &mut &json[..],
-        json.len() as u64,
-    )
-    .map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())?;
+    if e.title.chars().any(char::is_control) || e.title.chars().count() > MAX_TITLE_CHARS + 1 {
+        return bad("title");
+    }
+    if !is_hex64(&e.content_sha256) || !valid_topic(&e.topic) {
+        return bad("entry");
+    }
+    if e.docs.is_empty()
+        || e.docs.len() > MAX_DOC_CHUNKS
+        || e.docs
+            .iter()
+            .any(|d| !is_part_file(&d.partition) || !is_hex64(&d.sha256))
+    {
+        return bad("document list");
+    }
+    if e.expires_at.is_some_and(|x| x < e.fetched_at) {
+        return bad("time-to-live");
+    }
     Ok(())
 }
 
@@ -446,19 +406,6 @@ fn append_hit(dir: &Path, key: &str, epoch: u64) -> Result<u64, String> {
     }
     f.write_all(&rec).and_then(|_| f.sync_data()).map_err(err)?;
     f.metadata().map(|m| m.len()).map_err(err)
-}
-
-/// NXDB-38b: adds the hit log's hits (current epoch) to the entries and starts a new epoch; the caller saves the
-/// cache, then removes the log (`drop_hits`). A crash before the save keeps the old file and its log; after it, the
-/// leftover records carry the old epoch and are ignored.
-fn fold_hits(dir: &Path, c: &mut Cache) -> Result<(), String> {
-    for (k, n) in read_hits(dir, c.epoch)? {
-        if let Some(e) = c.entries.get_mut(&k) {
-            e.hits = e.hits.saturating_add(n);
-        }
-    }
-    c.epoch = c.epoch.wrapping_add(1);
-    Ok(())
 }
 
 /// Removes the hit log after its hits were folded and saved (best effort: stale records are ignored anyway).
@@ -606,22 +553,22 @@ fn ids_by_part(docs: &[DocRef]) -> HashMap<&str, std::collections::HashSet<u64>>
 }
 
 /// The lookup shared by the open-store path and the light path. `slow` returns a page's document texts (None when
-/// one was forgotten) and a fresh stamp of the store. Counting appends to the hit log under the edit lock; a cache
-/// whose stamp is missing or stale is rewritten once with a fresh stamp (and its hits folded), so the next lookups
-/// take the fast path.
+/// one was forgotten) and a fresh stamp of the store for partition files `names`. Counting appends to the hit log
+/// under the edit lock; a cache whose stamp is missing or stale gets one journal record with a fresh stamp
+/// (NXDB-38g: no rewrite of research.nxdbp), so the next lookups take the fast path.
 fn lookup_with(
     dir: &Path,
     url: &str,
     count_hit: bool,
     now: i64,
-    slow: impl FnOnce(&[DocRef], &Cache) -> Result<(Option<Vec<String>>, Option<Stamp>), String>,
+    slow: impl FnOnce(&[DocRef], &BTreeSet<String>) -> Result<(Option<Vec<String>>, Option<Stamp>), String>,
     try_fast: bool,
 ) -> Result<ResearchLookup, String> {
     let norm = normalize_url(url)?;
     let key = url_key(&norm);
     let _lock = if count_hit { lock_once(dir)? } else { None };
-    let mut c = load_checked(dir, Some(&key))?;
-    let Some(e) = c.entries.get(&key) else {
+    let mut v = View::open(dir)?;
+    let Some(e) = v.get(&key)? else {
         return Ok(ResearchLookup::Missing { url: norm });
     };
     if e.expires_at.is_some_and(|x| x <= now) {
@@ -630,37 +577,36 @@ fn lookup_with(
             fetched_at: e.fetched_at,
         });
     }
-    let docs = e.docs.clone();
     let fast = if try_fast {
-        fast_texts(dir, c.state.as_ref(), &docs)?
+        fast_texts(dir, v.stamp.as_ref(), &e.docs)?
     } else {
         None
     };
     let (texts, restamp) = match fast {
         Some(t) => (t, None),
-        None => slow(&docs, &c)?,
+        None => {
+            // The stamp names every cited partition (and this page's, in case it is not listed yet).
+            let mut names = v.cited.clone();
+            names.extend(e.docs.iter().map(|d| d.partition.clone()));
+            slow(&e.docs, &names)?
+        }
     };
-    let logged = read_hits(dir, c.epoch)?.get(&key).copied().unwrap_or(0);
-    let mut hits = c.entries[&key].hits.saturating_add(logged);
+    let logged = read_hits(dir, v.epoch)?.get(&key).copied().unwrap_or(0);
+    let mut hits = e.hits.saturating_add(logged);
     if count_hit {
         hits = hits.saturating_add(1);
-        let rewrite = restamp.is_some() && restamp != c.state;
-        if rewrite {
-            // One rewrite: hits folded (this one included), fresh stamp, new epoch.
-            fold_hits(dir, &mut c)?;
-            if let Some(e) = c.entries.get_mut(&key) {
-                e.hits = e.hits.saturating_add(1);
+        if let Some(st) = restamp.filter(|st| v.stamp.as_ref() != Some(st)) {
+            if v.is_legacy() {
+                fold(dir)?;
+                v = View::open(dir)?;
             }
-            c.state = restamp;
-            save(dir, &c)?;
-            drop_hits(dir);
-        } else if append_hit(dir, &key, c.epoch)? > MAX_HITS_BYTES {
-            fold_hits(dir, &mut c)?;
-            save(dir, &c)?;
-            drop_hits(dir);
+            let count = v.len();
+            v.append(dir, &[], &StateRec::Full(st), count)?;
+        }
+        if append_hit(dir, &key, v.epoch)? > MAX_HITS_BYTES || v.fold_due() {
+            fold(dir)?;
         }
     }
-    let e = &c.entries[&key];
     Ok(ResearchLookup::Fresh {
         url: norm,
         title: e.title.clone(),
@@ -674,18 +620,16 @@ fn lookup_with(
     })
 }
 
-/// The stamp for `entries` given the root of each partition file (`root_of`); None when one is unknown.
-fn stamp_with(
+/// The stamp for partition files `names` given the root of each (`root_of`); None when one is unknown.
+fn stamp_with<'a>(
     router_root: &str,
     generation: u64,
-    entries: &BTreeMap<String, Entry>,
+    names: impl IntoIterator<Item = &'a String>,
     root_of: impl Fn(&str) -> Option<String>,
 ) -> Option<Stamp> {
     let mut roots = BTreeMap::new();
-    for d in entries.values().flat_map(|e| &e.docs) {
-        if !roots.contains_key(&d.partition) {
-            roots.insert(d.partition.clone(), root_of(&d.partition)?);
-        }
+    for n in names {
+        roots.insert(n.clone(), root_of(n)?);
     }
     Some(Stamp {
         router_root: router_root.to_string(),
@@ -797,14 +741,14 @@ pub fn research_lookup_dir(dir: &Path, url: &str, count_hit: bool) -> Result<Res
         url,
         count_hit,
         now_secs(),
-        |docs, c| match LightRoots::load(dir)? {
+        |docs, names| match LightRoots::load(dir)? {
             Some(l) => {
-                let stamp = stamp_with(&l.router_root, l.generation, &c.entries, |n| l.root(n));
+                let stamp = stamp_with(&l.router_root, l.generation, names, |n| l.root(n));
                 Ok((l.texts(docs)?, stamp))
             }
             None => {
                 let st = Store::open_with(dir, 0, SlicedUse::OneShot)?;
-                Ok((st.page_texts(docs)?, st.stamp(&c.entries)))
+                Ok((st.page_texts(docs)?, st.stamp_names(names)))
             }
         },
         true,
@@ -829,21 +773,21 @@ impl Store {
             url,
             count_hit,
             now,
-            |docs, c| Ok((self.page_texts(docs)?, self.stamp(&c.entries))),
+            |docs, names| Ok((self.page_texts(docs)?, self.stamp_names(names))),
             false,
         )
     }
 
-    /// NXDB-38b: the research cache stamp for `entries` as this handle sees the store (None when an entry names a
-    /// partition this handle does not know).
-    fn stamp(&self, entries: &BTreeMap<String, Entry>) -> Option<Stamp> {
+    /// NXDB-38b: the research cache stamp for partition files `names` as this handle sees the store (None when one
+    /// is a partition this handle does not know).
+    fn stamp_names<'a>(&self, names: impl IntoIterator<Item = &'a String>) -> Option<Stamp> {
         let by_name: HashMap<&str, usize> = self
             .files
             .iter()
             .enumerate()
             .filter_map(|(i, f)| Some((f.file_name()?.to_str()?, i)))
             .collect();
-        stamp_with(&self.router_root, self.generation(), entries, |n| {
+        stamp_with(&self.router_root, self.generation(), names, |n| {
             by_name.get(n).map(|&i| self.metas[i].root.clone())
         })
     }
@@ -926,28 +870,45 @@ impl Store {
         let sha = sha_hex(content);
         // SECURITY: one writer for the whole remember: forgets, teaches and the cache file (CWE-362).
         let _lock = lock_once(&self.dir)?;
-        let mut cache = load(&self.dir)?;
-        // NXDB-38b: counted hits since the last write are folded in (this write starts a new hit-log epoch).
-        fold_hits(&self.dir, &mut cache)?;
-        let entries = &mut cache.entries;
-        if !entries.contains_key(&key) && entries.len() >= MAX_ENTRIES {
+        let mut written = 0u64;
+        // NXDB-38g: one entry is read (index + journal), not the whole cache; a v1 / v2 file is folded into v3 once.
+        let mut v = View::open(&self.dir)?;
+        if v.is_legacy() {
+            written += fold(&self.dir)?;
+            v = View::open(&self.dir)?;
+        }
+        // Counted hits since the last fold stay in the hit log (same epoch); the report adds them.
+        let logged = read_hits(&self.dir, v.epoch)?.get(&key).copied().unwrap_or(0);
+        let old = v.get(&key)?;
+        if old.is_none() && v.len() >= MAX_ENTRIES {
             return Err("the research cache is full".into());
         }
-        let old = entries.get(&key).cloned();
+        let gen0 = self.generation();
+        let root0 = self.router_root.clone();
+        // Partition files this remember changes (their roots go into the stamp change).
+        let mut touched: BTreeSet<String> = BTreeSet::new();
+        // Other links whose entries change (they take over ownership of a shared document).
+        let mut others: BTreeMap<String, Entry> = BTreeMap::new();
         let mut forgotten = 0;
-        let mut written = 0u64;
         if let Some(o) = old.as_ref().filter(|o| o.content_sha256 != sha) {
+            // A changed page (rare): every link is read to find documents another link still uses.
+            let mut all = v.all()?;
             for d in &o.docs {
                 // A document another cached link still uses stays; that link takes over ownership if this one
                 // taught it, so it is forgotten when the last link using it changes.
                 let mut shared = false;
-                for (k, other) in entries.iter_mut() {
+                for (k, other) in all.iter_mut() {
                     if *k == key {
                         continue;
                     }
+                    let mut changed = false;
                     for r in other.docs.iter_mut().filter(|r| r.id == d.id) {
+                        changed |= d.owned && !r.owned;
                         r.owned |= d.owned;
                         shared = true;
+                    }
+                    if changed {
+                        others.insert(k.clone(), other.clone());
                     }
                 }
                 if shared || !d.owned {
@@ -957,6 +918,7 @@ impl Store {
                     Ok(r) => {
                         forgotten += 1;
                         written += r.partition_doc_bytes;
+                        touched.insert(r.partition);
                     }
                     // Forgotten in between (by hand, or a crash after an earlier forget): nothing left to do.
                     Err(e) if e.starts_with("no document with id") => {}
@@ -1008,6 +970,7 @@ impl Store {
                     new += 1;
                     let b = rewritten.entry(r.partition.as_str()).or_insert(0);
                     *b = (*b).max(r.partition_doc_bytes);
+                    touched.insert(r.partition.clone());
                     true
                 }
                 // The topic already held this text: owned only if it carries this link (taught by this cache
@@ -1030,26 +993,48 @@ impl Store {
             Some(d) if d > 0 => Some(now + i64::from(d) * 86_400),
             _ => None,
         };
-        let hits = old.as_ref().map_or(0, |o| o.hits);
+        let stored_hits = old.as_ref().map_or(0, |o| o.hits);
+        let hits = stored_hits.saturating_add(logged);
         let ids = docs.iter().map(|d| d.id).collect();
-        entries.insert(
-            key.clone(),
-            Entry {
-                key: key.clone(),
-                url: norm.clone(),
-                title,
-                content_sha256: sha,
-                topic: topic.to_string(),
-                docs,
-                fetched_at: now,
-                expires_at,
-                hits,
-            },
-        );
-        cache.state = self.stamp(&cache.entries);
-        save(&self.dir, &cache)?;
-        drop_hits(&self.dir);
-        written += std::fs::metadata(self.dir.join(RESEARCH_FILE)).map_or(0, |m| m.len());
+        let mut write: Vec<Entry> = others.into_values().collect();
+        write.push(Entry {
+            key: key.clone(),
+            url: norm.clone(),
+            title,
+            content_sha256: sha,
+            topic: topic.to_string(),
+            docs,
+            fetched_at: now,
+            expires_at,
+            hits: stored_hits,
+        });
+        // NXDB-38g: the stamp change. When the stamp in force was taken right before this remember, only the
+        // partitions it changed or cites need new roots (a few, not every cited partition: flat at any size).
+        let cites: BTreeSet<String> = write
+            .iter()
+            .flat_map(|e| &e.docs)
+            .map(|d| d.partition.clone())
+            .collect();
+        let continues = root0 == self.router_root
+            && v.stamp
+                .as_ref()
+                .is_some_and(|st| st.router_root == root0 && st.generation == gen0);
+        let state = if continues {
+            match self.stamp_names(touched.union(&cites)) {
+                Some(st) => StateRec::Delta { from: gen0, stamp: st },
+                None => StateRec::Clear,
+            }
+        } else {
+            match self.stamp_names(v.cited.union(&cites)) {
+                Some(st) => StateRec::Full(st),
+                None => StateRec::Clear,
+            }
+        };
+        let count = v.len() + usize::from(old.is_none());
+        written += v.append(&self.dir, &write, &state, count)?;
+        if v.fold_due() {
+            written += fold(&self.dir)?;
+        }
         Ok(ResearchReport {
             url: norm,
             key,
@@ -1068,7 +1053,7 @@ impl Store {
 
     /// Number of cached links (0 without a research cache).
     pub fn research_entries(&self) -> Result<usize, String> {
-        load(&self.dir).map(|c| c.entries.len())
+        View::open(&self.dir).map(|v| v.len())
     }
 
     /// Test helper: true when a document with `id` is in any partition this handle knows.
@@ -1080,8 +1065,8 @@ impl Store {
     /// Test helper: the partition file of a cached link's first document.
     #[cfg(test)]
     fn research_part_for_test(&self, url: &str) -> String {
-        let e = load(&self.dir).unwrap();
-        e.entries[&url_key(&normalize_url(url).unwrap())].docs[0]
+        let mut v = View::open(&self.dir).unwrap();
+        v.get(&url_key(&normalize_url(url).unwrap())).unwrap().unwrap().docs[0]
             .partition
             .clone()
     }
@@ -1413,12 +1398,15 @@ pub(crate) mod tests {
         st.research_remember(u2, "Two", "delta epsilon zeta page two text", "science/space", None)
             .unwrap();
         drop(st);
-        // Counted lookups through the light path: the hit log grows by whole records, the file is not rewritten.
-        let before = std::fs::read(dir.join(RESEARCH_FILE)).unwrap();
+        // Counted lookups through the light path: the hit log grows by whole records, neither the checkpoint nor the
+        // journal is written (the remembers left a stamp that matches the store).
+        let files =
+            || [RESEARCH_FILE, super::super::journal::RESEARCH_JOURNAL_FILE].map(|f| std::fs::read(dir.join(f)).ok());
+        let before = files();
         for _ in 0..3 {
             research_lookup_dir(&dir, u2, true).unwrap();
         }
-        assert_eq!(std::fs::read(dir.join(RESEARCH_FILE)).unwrap(), before);
+        assert_eq!(files(), before);
         assert_eq!(
             std::fs::metadata(dir.join(HITS_FILE)).unwrap().len(),
             3 * HIT_RECORD as u64
@@ -1437,7 +1425,8 @@ pub(crate) mod tests {
             std::fs::metadata(dir.join(HITS_FILE)).unwrap().len(),
             4 * HIT_RECORD as u64
         );
-        // A remember folds the log into the file: counts kept, log gone.
+        // NXDB-38g: a remember appends one journal record and keeps the log (counts kept); a fold moves the log's
+        // hits into a new checkpoint (counts kept, log and journal gone).
         let mut st = super::super::EditStore::open(&dir).unwrap();
         st.research_remember(
             "https://e.org/three",
@@ -1448,7 +1437,10 @@ pub(crate) mod tests {
         )
         .unwrap();
         drop(st);
+        assert_eq!(fresh(research_lookup_dir(&dir, u2, false).unwrap()).2, 4);
+        fold(&dir).unwrap();
         assert!(!dir.join(HITS_FILE).exists());
+        assert!(!dir.join(super::super::journal::RESEARCH_JOURNAL_FILE).exists());
         assert_eq!(fresh(research_lookup_dir(&dir, u2, false).unwrap()).2, 4);
         // An edit the cache did not make (page one's text forgotten by hand) moves page two's line and changes the
         // store state: the stamp no longer matches, answers stay exact, a counted lookup restamps, and the moved line
@@ -1460,8 +1452,7 @@ pub(crate) mod tests {
         assert_eq!((topic, text), (None, None));
         let (_, text, hits, _) = fresh(research_lookup_dir(&dir, u2, true).unwrap());
         assert_eq!((text.as_deref(), hits), (Some("delta epsilon zeta page two text"), 5));
-        let c = load(&dir).unwrap();
-        let state = c.state.clone().unwrap();
+        let state = View::open(&dir).unwrap().stamp.clone().unwrap();
         assert_eq!(
             store_state(&dir).unwrap(),
             Some((state.router_root.clone(), state.generation))
@@ -1473,6 +1464,107 @@ pub(crate) mod tests {
             research_lookup_dir(&dir, u2, false).unwrap(),
             full.research_lookup(u2, false).unwrap()
         );
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// NXDB-38g: many remembers (the test fold size is 2 KiB, so several folds run) keep every link, its hits and
+    /// the fast path; a v2 file from before 38g is read and folded into v3 by the first write; a changed journal
+    /// record is refused, a torn last record ignored.
+    #[test]
+    fn keyed_cache_folds_converts_v2_and_refuses_damage() {
+        use super::super::journal::RESEARCH_JOURNAL_FILE;
+        let dir = small_store("keyed");
+        let url = |i: usize| format!("https://k{i}.org/page");
+        let page = |i: usize| format!("kappa page number {i} about orbit rockets");
+        // A v2 file (as NXDB-38b..38e wrote it) with two links and an epoch whose hit-log records still count.
+        let mut st = Store::open(&dir, 64).unwrap();
+        for i in 0..2 {
+            st.research_remember(&url(i), "K", &page(i), "science/space", None)
+                .unwrap();
+        }
+        let mut v = View::open(&dir).unwrap();
+        let mut entries = v.all().unwrap();
+        entries.get_mut(&url_key(&url(0))).unwrap().hits = 5;
+        drop(v);
+        let _ = std::fs::remove_file(dir.join(RESEARCH_JOURNAL_FILE));
+        let _ = std::fs::remove_file(dir.join(RESEARCH_FILE));
+        let json = serde_json::to_vec(&EntriesFile {
+            entries: entries.values().cloned().collect(),
+            state: None,
+            epoch: 3,
+        })
+        .unwrap();
+        let mut w =
+            crate::partition::PartitionWriter::create_replacing(&dir.join(RESEARCH_FILE), 1 << 20, 16 * 1024).unwrap();
+        w.set_attr("store_format", STORE_FORMAT);
+        w.set_attr("research_format", RESEARCH_FORMAT_V2);
+        w.set_attr("entries", "2");
+        w.add_segment(
+            "research/entries",
+            crate::partition::SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &json[..],
+            json.len() as u64,
+        )
+        .unwrap();
+        w.finish().unwrap();
+        append_hit(&dir, &url_key(&url(0)), 3).unwrap();
+        // Read as v2: same answers, hits from the file plus the log.
+        assert_eq!(fresh(research_lookup_dir(&dir, &url(0), false).unwrap()).2, 6);
+        assert_eq!(st.research_entries().unwrap(), 2);
+        // Many remembers: the first folds the v2 file into v3, later ones fold the journal several times.
+        for i in 2..40 {
+            st.research_remember(&url(i), "K", &page(i), "science/space", None)
+                .unwrap();
+        }
+        let mut v = View::open(&dir).unwrap();
+        assert!(!v.is_legacy());
+        assert_eq!((v.len(), v.all().unwrap().len()), (40, 40));
+        drop(v);
+        for i in 0..40 {
+            let (_, text, _, _) = fresh(research_lookup_dir(&dir, &url(i), false).unwrap());
+            assert_eq!(text.as_deref(), Some(page(i).as_str()), "link {i}");
+        }
+        assert_eq!(fresh(research_lookup_dir(&dir, &url(0), false).unwrap()).2, 6);
+        // The stamp kept up with every remember: lookups take the fast path (a counted one writes no record).
+        let jlen = |d: &Path| std::fs::metadata(d.join(RESEARCH_JOURNAL_FILE)).map_or(0, |m| m.len());
+        let before = jlen(&dir);
+        assert_eq!(fresh(research_lookup_dir(&dir, &url(39), true).unwrap()).2, 1);
+        assert_eq!(jlen(&dir), before);
+        // A changed page whose old text another link also holds: ownership moves in one record, answers exact.
+        st.research_remember(&url(40), "K", &page(39), "science/space", None)
+            .unwrap();
+        let r = st
+            .research_remember(&url(39), "K", "a new text for page thirty nine", "science/space", None)
+            .unwrap();
+        assert_eq!(r.forgotten, 0);
+        let (_, text, _, _) = fresh(research_lookup_dir(&dir, &url(40), false).unwrap());
+        assert_eq!(text.as_deref(), Some(page(39).as_str()));
+        let mut v = View::open(&dir).unwrap();
+        assert!(v.get(&url_key(&url(40))).unwrap().unwrap().docs[0].owned);
+        drop(v);
+        // Damage: one changed byte in a journal record's entries is refused (record heads are hashed before use).
+        // After an explicit fold the journal holds exactly the next remember's record.
+        fold(&dir).unwrap();
+        st.research_remember(&url(41), "K", &page(41), "science/space", None)
+            .unwrap();
+        let jp = dir.join(RESEARCH_JOURNAL_FILE);
+        let good = std::fs::read(&jp).unwrap();
+        let at = good.windows(7).rposition(|w| w == b"k41.org").unwrap();
+        let mut bad = good.clone();
+        bad[at] ^= 1;
+        std::fs::write(&jp, &bad).unwrap();
+        assert!(research_lookup_dir(&dir, &url(41), false)
+            .unwrap_err()
+            .contains("damaged"));
+        // A torn last record (a crash mid-append) is not committed: the link is simply not there yet.
+        std::fs::write(&jp, &good[..good.len() - 3]).unwrap();
+        assert!(matches!(
+            research_lookup_dir(&dir, &url(41), false).unwrap(),
+            ResearchLookup::Missing { .. }
+        ));
+        std::fs::write(&jp, &good).unwrap();
+        assert!(fresh(research_lookup_dir(&dir, &url(41), false).unwrap()).1.is_some());
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

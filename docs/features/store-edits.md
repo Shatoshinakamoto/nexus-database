@@ -37,6 +37,15 @@ NXDB-38b makes one-shot edits cheap ([research/nxdb38b-one-shot-writes.md](../re
   no sketch at all when no topic has more than 64 partitions. The CLI's teach, forget, research remember and
   import use it. A forget loads the word table, because it checks the topic counts before taking words away.
   `EditStore::into_store` turns the handle into a full one.
+* **NXDB-38g: edited partitions are not opened.** Each edited partition's entry in the edits carries its document
+  and sketch sizes, so an edit-only open takes it from the edits (as it takes unedited ones from the router list)
+  and checks its root only when it reads it. Only the last journal record's partitions are opened, because only an
+  edit whose publish a crash interrupted can leave a partition behind its committed root (the open finishes it from
+  its `.next` file). Every taught document's 64-bit text key is kept in the edits too (`text_keys`), so a large
+  topic's duplicate check takes its candidates from the sliced sketch rows (the router's state) plus the edited
+  partitions holding that key, and reads no edited partition's sketch. At 2,000 remembered pages these two steps
+  saved 13 ms of a remember (290 edited partitions). Edits written before 38g have no keys or sizes: their stores
+  open as before until `store compact`.
 * **Batches (`teach_many`)**: several documents are ONE edit: each changed partition is written once, the log
   synced once, the edits file committed once. The files, roots, ids, duplicates and edits equal those of teaching
   the documents one by one.
@@ -146,7 +155,8 @@ count codec), `router.rs` (`apply_doc`, `shift_word`, `add_leaf`, `push_partitio
 | A hash collision merges two texts (NXDB-38b) | an 8-byte key match is only a candidate: the line is read from the verified partition and compared byte for byte | `store_edit.rs` `hash_match` | CWE-328, CWE-345 |
 | Malformed hash records | the segment is inside the partition's Merkle root; a record count other than the line count, a size not a multiple of 16, or offsets not strictly rising inside the documents make the records count as absent (old check used) | `store.rs` `parse_hashes`, `store_edit.rs` `read_hashes` | CWE-20, CWE-129 |
 | A crash during a file replace | synced temp file, rename, folder sync (Unix): a reader sees the old or the new file, never half of one. A fold publishes the new checkpoint before it removes the journal; a journal left behind by a crash between the two is recognised as folded (every record at or below the checkpoint's generation) and replaced by the next append | `partition.rs` `create_replacing`, `store_edit.rs` `maybe_fold` | CWE-367, CWE-662 |
-| Edit-only handle skipping checks | `EditStore` still checks the router manifest, the edits file and every partition it reads by root; it only skips files an edit does not need (word table, sketches of small topics) | `store.rs` `open_inner`, `store_edit.rs` | NIST SI-7 |
+| Edit-only handle skipping checks | `EditStore` still checks the router manifest, the edits file and every partition it reads by root; it only skips files an edit does not need (word table, sketches of small topics; since NXDB-38g edited partitions' manifests and sketches, except the last record's partitions, which are opened and rolled forward) | `store.rs` `open_inner`, `store_edit.rs` | NIST SI-7 |
+| Duplicate hidden by the key path (NXDB-38g) | Used only when every document taught since the router has a text key; a key naming a partition the handle does not know is an error; candidates are confirmed by reading the partition (root and chunks checked) and comparing the text byte for byte; forget checks the partition's root before rewriting it | `store_edit.rs` `find_duplicate`, `forget` | NIST SI-7, CWE-345 |
 | Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file <= 256 MiB, journal <= 64 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `store_journal.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
 | Forgotten text kept somewhere | the partition is replaced at once; the edits files (checkpoint and journal) hold only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
@@ -196,9 +206,11 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
 
 * Each edit rewrites one partition (since NXDB-38e at most 64 KiB plus one document for a taught partition; a
   forget in a built DBpedia partition rewrites about 140 KiB). Since NXDB-38e the edits cost no longer grows with
-  every earlier edit: 400 remembered pages take a remember from 10.1 to 14.8 ms (catdb 15.2 to 24.8 ms); before,
-  20 to 47 ms. What still grows is the research cache file (rewritten whole per remember: 198 KB after 400 pages)
-  and the word table overlay at a full open; run `store compact` from time to time. The checkpoint plus journal take
+  every earlier edit, and since NXDB-38g an edit-only open no longer opens every edited partition: a remember takes
+  9.8 ms after 50 remembered pages, 12.1 ms after 400 and 14.7 ms after 2,000 (catdb 16.1, 25.1, 26.6 ms;
+  [research/nxdb38g-flat-remember.md](../research/nxdb38g-flat-remember.md)). What still grows is the edits head
+  (taught ids, text keys and partition entries are JSON, parsed at every open: 1.6 ms at 1,660 pages; fix row
+  NXDB-38h) and the word table overlay at a full open; run `store compact` from time to time. The checkpoint plus journal take
   up to about twice the net edits on disk (817 KB after 400 pages). Older measured numbers:
   [research/nxdb34-vs-catdb.md](../research/nxdb34-vs-catdb.md); with the v2 router
   (NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
@@ -224,6 +236,9 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   copies or shipping entries elsewhere: NIST AU-9 (2)).
 * A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
   topic, as before.
+* NXDB-38g: edits written by this version carry `bytes`, `sketch_bytes` and `text_keys`, which an older binary
+  refuses (unknown keys): run `store compact` before opening such a store with an older nxdb. A full open (queries)
+  still opens every edited partition and reads its sketch (row NXDB-38h).
 
 ## 7. Troubleshooting
 
@@ -274,3 +289,8 @@ to 1.89. Uses `sha2` =0.10.9, `serde` =1.0.230, `serde_json` =1.0.157 (pinned; O
   `store::journal::tests::words_round_trip_canonically_and_refuse_bad_blobs`,
   `appends_chain_from_the_base_and_torn_tails_are_cut`; `cargo test --release -p nxdb` 126 + 2 pass, clippy
   `--all-targets -D warnings` clean. Benchmarks: [research/nxdb38e-commit-journal.md](../research/nxdb38e-commit-journal.md).
+* NXDB-38g (2026-12-13): `edit_only_open_skips_edited_partitions_and_finds_duplicates_by_key` (a 70-partition topic
+  with a sliced sketch: texts taught earlier found by key across reopens, base texts by sliced rows, a crash between
+  commit and publish of the last record finished by the edit-only open, a forgotten text's key removed, a damaged
+  edited partition refused by the duplicate check); `cargo test --release -p nxdb` 130 + 2 pass, clippy
+  `--all-targets -D warnings` clean. Benchmarks: [research/nxdb38g-flat-remember.md](../research/nxdb38g-flat-remember.md).

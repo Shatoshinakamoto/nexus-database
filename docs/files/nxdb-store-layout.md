@@ -15,8 +15,9 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 | `edits.nxdbp` (while edits are in force) | checkpoint of the net teach / forget changes since the router was written (since NXDB-38e rewritten only by a fold) ([format](nxdb-store-edits.md)) |
 | `edits.journal` (while edits are in force) | NXDB-38e: hash-chained records of the edits made after the checkpoint; appending one is the commit point of each edit ([format](nxdb-store-edits.md#editsjournal-nxdb-38e)) |
 | `edit.lock` | advisory lock file, one editor at a time ([format](nxdb-store-edits.md)) |
-| `research.nxdbp` (optional) | NXDB-38 research cache: cached links and the documents learned from them ([format](nxdb-research-cache.md)) |
-| `research-hits.bin` (optional) | NXDB-38b: counted research lookups since the cache file was last written (40-byte records; folded back by the next remember) ([format](nxdb-research-cache.md)) |
+| `research.nxdbp` (optional) | NXDB-38 research cache checkpoint: cached links (NXDB-38g v3: sorted binary index + one entry per line) and the documents learned from them ([format](nxdb-research-cache.md)) |
+| `research.journal` (optional) | NXDB-38g: research cache writes since the checkpoint (one hash-chained record per remember; folded into `research.nxdbp` at 256 KiB) ([format](nxdb-research-cache.md)) |
+| `research-hits.bin` (optional) | NXDB-38b: counted research lookups since the last fold (40-byte records) ([format](nxdb-research-cache.md)) |
 | `imports.nxdbp` (optional) | NXDB-38b: finished document imports by key, so an unchanged file is not converted again ([format](nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)) |
 
 Only files named `p` + 6 digits + `.nxdbp` directly in `parts/` are considered; anything else is ignored. With a v2

@@ -1,0 +1,80 @@
+{
+ "pages": 2000,
+ "words": 2000,
+ "vocab": 60000,
+ "seed": 7,
+ "blocks": [
+  {
+   "pages": 250,
+   "nxdb_ms_p50": 10.36,
+   "catdb_ms_p50": 20.65,
+   "nxdb_edits_bytes": 680422,
+   "nxdb_journal_bytes": 299430,
+   "nxdb_research_bytes": 0,
+   "nxdb_partitions": 1349
+  },
+  {
+   "pages": 500,
+   "nxdb_ms_p50": 12.0,
+   "catdb_ms_p50": 25.36,
+   "nxdb_edits_bytes": 841282,
+   "nxdb_journal_bytes": 355809,
+   "nxdb_research_bytes": 205020,
+   "nxdb_partitions": 1385
+  },
+  {
+   "pages": 750,
+   "nxdb_ms_p50": 12.9,
+   "catdb_ms_p50": 26.48,
+   "nxdb_edits_bytes": 655149,
+   "nxdb_journal_bytes": 117601,
+   "nxdb_research_bytes": 381360,
+   "nxdb_partitions": 1421
+  },
+  {
+   "pages": 1000,
+   "nxdb_ms_p50": 12.92,
+   "catdb_ms_p50": 26.36,
+   "nxdb_edits_bytes": 814214,
+   "nxdb_journal_bytes": 246721,
+   "nxdb_research_bytes": 381360,
+   "nxdb_partitions": 1456
+  },
+  {
+   "pages": 1250,
+   "nxdb_ms_p50": 13.59,
+   "catdb_ms_p50": 26.65,
+   "nxdb_edits_bytes": 932873,
+   "nxdb_journal_bytes": 340519,
+   "nxdb_research_bytes": 561796,
+   "nxdb_partitions": 1492
+  },
+  {
+   "pages": 1500,
+   "nxdb_ms_p50": 14.31,
+   "catdb_ms_p50": 26.82,
+   "nxdb_edits_bytes": 1028471,
+   "nxdb_journal_bytes": 417568,
+   "nxdb_research_bytes": 738136,
+   "nxdb_partitions": 1528
+  },
+  {
+   "pages": 1750,
+   "nxdb_ms_p50": 14.06,
+   "catdb_ms_p50": 26.52,
+   "nxdb_edits_bytes": 652914,
+   "nxdb_journal_bytes": 15766,
+   "nxdb_research_bytes": 738136,
+   "nxdb_partitions": 1563
+  },
+  {
+   "pages": 2000,
+   "nxdb_ms_p50": 14.73,
+   "catdb_ms_p50": 26.55,
+   "nxdb_edits_bytes": 738148,
+   "nxdb_journal_bytes": 79619,
+   "nxdb_research_bytes": 922668,
+   "nxdb_partitions": 1599
+  }
+ ]
+}

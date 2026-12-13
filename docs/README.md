@@ -13,6 +13,7 @@
 | [research/nxdb6-composer.md](research/nxdb6-composer.md) | NXDB-6 composer: ranking + topic spread 90 % vs 79 % topic hit, compression at tight budgets, dedupe no gain here |
 | [research/nxdb7-escalation.md](research/nxdb7-escalation.md) | NXDB-7: escalate-once policy; confidence catches wrong answers at ~2x random; temperatures make thresholds honest but do not rank better |
 | [research/nxdb9c-guard-model.md](research/nxdb9c-guard-model.md) | NXDB-9c: native Qwen3Guard-Gen-0.6B on 4,158 public guard prompts, F1 within 1 point of its report, 1.7 s per prompt on CPU, why it does not feed the built-in guards |
+| [research/nxdb38g-flat-remember.md](research/nxdb38g-flat-remember.md) | NXDB-38g: keyed research cache with a journal + edit-only open without edited partitions: remember at 2,000 learned pages 38.4 -> 14.7 ms (catdb 26.6), 400 pages 12.1 ms (catdb 25.1); NXDB-38 bench unchanged or better |
 | [research/nxdb38e-commit-journal.md](research/nxdb38e-commit-journal.md) | NXDB-38e: append-only commit journal + 64 KiB learned partitions: NXDB ahead of catdb on every NXDB-38 bench measure (remember 11.0-11.3 vs 11.9-12.2 ms, learned-page questions 38 vs 50 ms, phrase 32 vs 34 ms); 400-page remember 14.8 vs 24.8 ms (was 47) |
 | [research/nxdb38b-one-shot-writes.md](research/nxdb38b-one-shot-writes.md) | NXDB-38b: edit-only open, one commit per batch, hash-record duplicate check, re-import fast path: import 0.08 s vs catdb 1.0 s, re-import 4 vs 35 ms, lookup 2.7 vs 4.0 ms; remember 14.8 vs 13.4 ms still behind, and grows with what the store learned (fix row 38e) |
 | [research/nxdb38d-long-documents.md](research/nxdb38d-long-documents.md) | NXDB-38d: long documents that hold the question are cut to their answer instead of dropped: research pages 0 / 60 -> 60 / 60 (catdb 8 / 60), DBpedia unchanged |
@@ -50,7 +51,7 @@
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |
-| [files/nxdb-research-cache.md](files/nxdb-research-cache.md) | `research.nxdbp`: research cache entries (link, title, topic, document references, times, hits) |
+| [files/nxdb-research-cache.md](files/nxdb-research-cache.md) | `research.nxdbp` (v3 checkpoint: binary index + entry lines), `research.journal` and `research-hits.bin`: research cache entries (link, title, topic, document references, times, hits) and the store stamp |
 | [files/nxdb-store-edits.md](files/nxdb-store-edits.md) | Store edit files: `edits.journal` (NXDB-38e), `edits.nxdbp` checkpoint (`nxdb-edits-v2`, v1 read), `ids.nxdbp` (`nxdb-ids-v1`), `edits-log.jsonl`, `edit.lock`, `imports.nxdbp`, `.next` files |
 | [files/nxdb-wear-ledger.md](files/nxdb-wear-ledger.md) | Wear ledger format: drive ratings, shares, bytes per day |
 | [files/nxdb-temperatures.md](files/nxdb-temperatures.md) | Temperatures file (`nxdb-temperatures-v1`): one temperature per model and decision kind |
