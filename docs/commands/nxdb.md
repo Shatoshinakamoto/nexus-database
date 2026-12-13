@@ -227,7 +227,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body competence seed <body-dir>` | folder | path | required | | Adds outcomes from the body itself; prints `{seeded}` (edges or skills read) |
 | | `--app APP` / `--skills` | string / switch | one required | | `app:<APP>` from every edge leaving that app's states (ok / fail counts, weight capped at 1,000), or `skill:<name>` from every skill's run counts |
 | `body trail touch <body-dir> <session> <item>` | folder, session, item | | required | session: 1..64 of `A-Z a-z 0-9 . _ -`; item: `kind:rest`, kind in `symbol state task passage url file skill sound`, <= 1 KiB, no control characters | NXDB-58.11: links the item to the session's last 16 items (journaled; a new session starts a window); prints `{touched: true}` ([feature](../features/body-trails.md)). Codes: `bad_name`, `bad_ref` |
-| `body trail end <body-dir> <session>` | folder, session | | required | as above | Forgets the session's window (links stay); journaled only when the session was open; prints `{ended: true or false}` |
+| `body trail end <body-dir> <session>` | folder, session | | required | as above | Forgets the session's window (links stay); journaled only when the session was open (written and synced before the command exits; in a long-lived writer an end waits for the next record, NXDB-58.11c); prints `{ended: true or false}` |
 | `body trail recall <body-dir> <item>` | folder, item | | required | as above | Read-only: `{associates: [{item, strength}], trails: [{name, title}]}`, strongest first |
 | | `--kind KIND` | string | all | a reference kind | Only associates of that kind |
 | | `--limit N` | int | 10 | 1..100 | Most associates returned |

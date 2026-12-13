@@ -84,8 +84,8 @@ Probe totals (seed-59 body, 35-record live tail): open 62 -> 46 us, first recall
 
 * **NXDB-58.11b, live tail.** Done with NXDB-58.11d (below): the live reopen is at or under embodb's since 58.11b,
   and the worst live tail (about 100 records) since the tail index of 58.11d.
-* **NXDB-58.11c, end session.** 109 us vs 3 us: embodb does not persist it. Options: write the end in the next
-  record of the same session, or no fsync for an end (a lost end only leaves a window that the next touch extends).
+* **NXDB-58.11c, end session.** Done (below): the end is written with the next record, 9 us p50 vs 120-130 before
+  and embodb's 3.
 * Competence (bench K) also reads KB2 blocks after its next fold; its numbers with the median-of-7 reopen are in
   [nxdb58-keyed-blocks.md](nxdb58-keyed-blocks.md).
 
@@ -246,7 +246,55 @@ K record p99 2.00 / 2.08 / 2.04 ms (58.11b 2.22-2.27), M observe 1.50 / 1.50 / 1
   a loss.
 * A cheaper index write (only the changed blocks, appended) would take the p90 cost away; not built, since write
   p50 / p99 are level and embodb's p50 is 40x NXDB's p90.
-* 58.11c (ending a session, 109 vs 3 us) and 58.5d (fold cost, which sets every write p99) are still open.
+* 58.11c (ending a session) is done (below); 58.5d (fold cost, which sets every write p99) is still open.
+
+## NXDB-58.11c: ending a session (2026-12-13)
+
+Row NXDB-58.11c: "end session p50 under 10 us on bench L with sessions still surviving a restart". Data:
+[data/nxdb58/trails-58.11c.json](data/nxdb58/trails-58.11c.json) (numbers only).
+
+Before: `trail_end` was one journal record written and synced like every other, 120-130 us p50 (p99 0.44-1.7 ms,
+max up to 6.7 ms when it set off a fold), where embodb drops an in-memory window (3 us) that is gone after a restart.
+
+### First try, not kept: write the end at once without its own sync
+
+The end was written to the journal and synced by the next record. Bench L: 26-29 us p50 (two runs of 3 seeds). A
+probe showed why it stayed far above the 4 us the same call takes in a tight loop: in bench L the end runs right
+after embodb's SQLite commit, which leaves the CPU caches cold, and a cold `pwrite` of 110 bytes costs about 12 us
+(0.34 us warm; after a 64 MiB cache sweep 11.9 us), the whole cold end 25-28 us.
+
+| Probe (us, p50) | warm loop | right after an embodb touch | after a 64 MiB cache sweep |
+|---|---|---|---|
+| end written, not synced | 4.2 | 28.1 | 25.2 |
+| end written with the next record (built) | 2.0 | 9.1 | 6.6 |
+
+### Built: the end is written with the next record
+
+* `trail_end` checks the session, applies the end to the writer's state at once (a second end of the same session is
+  refused at once, the window is gone for every read of this writer), and keeps the record, with its time, in a list
+  of waiting ends (at most 64; the 65th writes them).
+* The next record of any faculty writes the waiting ends first, each chained in its place with its own time, then
+  itself, in one write and one sync. A fold writes them before it builds the checkpoint, and `close`, drop and
+  `Body::flush_ends` write them too, so a checkpoint or tail index never holds an end the journal lacks. The command
+  line (`nxdb body trail end`) closes before it answers, so its end is on disk when it exits.
+* Lost only in a crash, and only the ends made since the last write: that session's window then stays open, and the
+  next touch of that session extends it (tested by cutting the end off a journal). embodb forgets every window at a
+  restart; NXDB windows still survive a restart, as before.
+* Readers in other processes see the end with the next record (their recalls do not depend on windows).
+* `Body::set_durable_ends(true)` writes and syncs each end at once, as before.
+
+### Bench L, two runs of 3 seeds (us; answers equal on every run)
+
+| End session | run 1 (59 / 60 / 61) | run 2 | before (58.11d runs) | embodb |
+|---|---|---|---|---|
+| p50 | **9.2 / 9.2 / 9.6** | **9.6 / 9.6 / 8.8** | 120-130 | 2.9-3.3 |
+| p99 | 20.3 / 12.2 / 13.5 | 25.0 / 23.0 / 12.9 | 438-1,695 | 5.0-6.0 |
+| max | 26.7 / 13.4 / 14.5 | 42.2 / 24.1 / 14.9 | 458-6,726 | |
+
+The touch that follows writes the end with itself: touch p50 150-156 us and p99 2.54-3.08 ms, as in the 58.11d runs
+(137-159, 2.36-3.03). Still about three times embodb's 3 us: what is left is cold-cache work in memory (name check,
+two map operations, the change set), measured at 2 us warm. Reopens unchanged (worst live tail 48-79 vs embodb
+64-97); 1,500 / 1,500 recalls in embodb's order per run.
 
 ## Reproduce
 

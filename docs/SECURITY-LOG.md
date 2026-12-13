@@ -1,5 +1,31 @@
 # Security log
 
+## 2026-12-13 — Trails session ends written with the next record (NXDB-58.11c)
+- **Type:** accepted risk (durability of one low-value record kind relaxed for speed; integrity unchanged)
+- **CVE / CWE / advisory:** none; considered CWE-662 (crash consistency), CWE-400 (bounded waiting records)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`trail_end`, `write_records`, `flush_ends`, `fold`, `close`, `Drop`,
+  `mark_tail`), `crates/nxdb/src/bin/nxdb.rs` (`body trail end`)
+- **What changed:** a `trail_end` record is no longer written and synced by its own call; the end is applied to the
+  writer's memory at once and its record is written, in order and with its own time, in the same write and sync as
+  the next record (or by a fold, `close`, drop or `flush_ends`).
+- **Why it is secure now:** integrity is unchanged: every line is chained and SHA-256-hashed as before, and the ends
+  are written before any later record, so the journal order is the order the state changed in (NIST SI-7, AU-10).
+  Crash consistency: a fold writes waiting ends before it builds a checkpoint and a tail index is never written while
+  ends wait, so neither can hold state the journal lacks (CWE-662); a failed write poisons the writer as before (fail
+  closed). Bounds: at most 64 ends wait, and room for them is kept under the 4 GiB journal cap, so writing them later
+  cannot fail on size with the state already ahead of the journal (CWE-400). The command line closes before it answers.
+- **Accepted risk:** a crash (process kill or power loss) loses the session ends made since the writer's last write;
+  those windows stay open after a restart and the next touch of such a session extends it. No other record kind is
+  affected, ends carry no secrets or permissions, and embodb (the baseline) loses every window at a restart.
+  `Body::set_durable_ends(true)` restores a synced write per end. Readers in other processes see an end with the next
+  record.
+- **Verification:** `cargo test -p nxdb` 297 / 297 (new test: order and time kept, a second end refused at once, nothing ahead
+  of the journal in a checkpoint or tail index, fold / close / drop / `flush_ends` write the ends, at most 64 wait,
+  durable ends, an end cut off the journal leaves the window open and the next touch extends it, verify passes);
+  clippy `-D warnings`; Windows type check of the body files; gitleaks on the changed files; bench L same answers as
+  embodb on every run.
+
 ## 2026-12-13 — Body tail index: a cache that is used only when bound and checked (NXDB-58.11d)
 - **Type:** hardening (new on-disk cache read from untrusted bytes; fail closed to the plain journal scan)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-59, CWE-345, CWE-367, CWE-400, CWE-732, CWE-770

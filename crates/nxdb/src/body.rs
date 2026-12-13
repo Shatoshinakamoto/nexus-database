@@ -35,7 +35,10 @@
 //   - Integrity (NIST SI-7, CWE-345, CWE-353): every record is chained by SHA-256; a changed, missing, reordered
 //     or inserted record breaks the chain; checkpoints are chunk-verified partitions whose state `verify` proves
 //     equal to a replay of the journal.
-//   - Crash safety (CWE-662): each record is written then `sync_data`-ed before the call returns; a torn last line
+//   - Crash safety (CWE-662): each record is written then `sync_data`-ed before the call returns (except a trails
+//     session end, NXDB-58.11c: applied at once and written with the next record, a fold, close or drop, so a crash
+//     can lose only ends made since the last write, which leaves those windows open; `set_durable_ends(true)`
+//     writes it at once); a torn last line
 //     (no newline) is ignored by readers and cut by the next writer; a checkpoint is written to a temp file and
 //     renamed over (readers see the old or the new one); `trim` writes new files first and removes old ones last.
 //   - One writer (CWE-362, CWE-667): OS advisory lock on body.lock, released by the OS if the writer dies.
@@ -169,6 +172,10 @@ const TAIL_MARK_SHARE: u64 = 32;
 const MAX_TAIL_INDEX_BYTES: u64 = 64 << 20;
 /// Faculty number of the trails (`faculty_of`), the only faculty the tail index answers for now.
 const TRAILS_FAC: usize = 5;
+/// NXDB-58.11c: session ends held in memory before they are written anyway (bounds the memory and the loss).
+const MAX_PENDING_ENDS: usize = 64;
+/// NXDB-58.11c: an upper bound of one session-end journal line (sequence, time, two hashes, a 64-byte name).
+const MAX_END_LINE: u64 = 512;
 /// How long a writer waits for another writer.
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
@@ -2276,6 +2283,8 @@ impl Drop for Body {
         if std::thread::panicking() {
             return;
         }
+        // NXDB-58.11c: session ends not written yet are written before the writer lets go.
+        let _ = self.flush_ends();
         if self.close_fold_due() {
             let _ = self.fold();
         } else {
@@ -2321,6 +2330,11 @@ pub struct Body {
     /// both; set by `commit`).
     last_start: u64,
     last_prev: String,
+    /// NXDB-58.11c: session ends applied in memory and not yet written (oldest first, with their times); written
+    /// with the next record, or by a fold, `close`, drop or [`Body::flush_ends`]. At most [`MAX_PENDING_ENDS`].
+    pending_ends: Vec<(Op, u64)>,
+    /// NXDB-58.11c: session ends are synced like every other record (runtime setting, never journaled; default off).
+    durable_ends: bool,
 }
 
 /// Open skill runs. Debug prints the count only, never the typed text a run holds (CWE-532).
@@ -2545,6 +2559,8 @@ impl Body {
             rng: SystemRandom::new(),
             undo_budget: MAX_UNDO_BYTES,
             tail_on: true,
+            pending_ends: Vec::new(),
+            durable_ends: false,
             tail_facs: facs,
             tail_ix_bytes: 0,
             tail_seq,
@@ -2634,8 +2650,10 @@ impl Body {
     /// record, so nothing is lost either way).
     ///
     /// # Errors
-    /// The fold failed (disk full, damaged faculty); the body is unchanged and opens as before.
+    /// The fold failed (disk full, damaged faculty), or writing the waiting session ends failed; the body opens as
+    /// before (a session end not written only leaves that session's window open).
     pub fn close(mut self) -> Result<(), String> {
+        self.flush_ends()?;
         if self.close_fold_due() {
             self.fold()?;
         } else {
@@ -2677,43 +2695,82 @@ impl Body {
     /// A write or sync failure poisons the body: memory may hold a change the disk lacks, so every later write is
     /// refused until it is opened again (fail closed).
     fn commit(&mut self, op: &Op, t: u64) -> Result<(), String> {
+        self.write_records(Some((op, t)))
+    }
+
+    /// Writes the waiting session ends (NXDB-58.11c, oldest first) and then `new` (applied first under the faculty
+    /// rules, nothing written when they refuse it) as chained lines in one write, then syncs.
+    ///
+    /// # Security
+    /// Every line is chained and hashed as before; the ends keep the times they were made at, and are written
+    /// before any later record, so the journal order is the order the state changed in. A write or sync failure
+    /// poisons the body (memory may hold changes the disk lacks; fail closed).
+    fn write_records(&mut self, new: Option<(&Op, u64)>) -> Result<(), String> {
         if self.writer.is_none() {
             return Err("read_only".into());
         }
         if self.poisoned {
             return Err("body_poisoned: open it again".into());
         }
-        let opj = serde_json::to_string(op).map_err(|_| "cannot encode a body record".to_string())?;
-        let seq = self.seq + 1;
-        let h = record_hash(seq, t, &self.head, &opj);
-        let line = format!("{seq} {t} {} {h} {opj}\n", self.head);
-        if line.len() > MAX_RECORD_BYTES {
-            return Err("record_too_large".into());
+        if new.is_none() && self.pending_ends.is_empty() {
+            return Ok(());
         }
-        if self.journal_len + line.len() as u64 > MAX_JOURNAL_BYTES {
+        let enc = |op: &Op| serde_json::to_string(op).map_err(|_| "cannot encode a body record".to_string());
+        let mut ops = Vec::with_capacity(self.pending_ends.len() + 1);
+        for (op, t) in &self.pending_ends {
+            ops.push((enc(op)?, *t));
+        }
+        if let Some((op, t)) = new {
+            ops.push((enc(op)?, t));
+        }
+        let (mut seq, mut head, mut len) = (self.seq, self.head.clone(), self.journal_len);
+        let (mut last_start, mut last_prev) = (self.last_start, self.last_prev.clone());
+        let mut buf = String::new();
+        for (opj, t) in &ops {
+            seq += 1;
+            let h = record_hash(seq, *t, &head, opj);
+            let line = format!("{seq} {t} {head} {h} {opj}\n");
+            if line.len() > MAX_RECORD_BYTES {
+                return Err("record_too_large".into());
+            }
+            last_start = len;
+            last_prev = std::mem::replace(&mut head, h);
+            len += line.len() as u64;
+            buf.push_str(&line);
+        }
+        if len > MAX_JOURNAL_BYTES {
             return Err("journal_full: run `nxdb body trim`".into());
         }
-        self.fac.0.apply(op, t)?;
+        if let Some((op, t)) = new {
+            self.fac.0.apply(op, t)?;
+        }
         let w = self.writer.as_mut().ok_or("read_only")?;
         let wrote = w
             .journal
             .seek(SeekFrom::Start(self.journal_len))
-            .and_then(|_| w.journal.write_all(line.as_bytes()))
+            .and_then(|_| w.journal.write_all(buf.as_bytes()))
             .and_then(|()| w.journal.sync_data());
         if wrote.is_err() {
             self.poisoned = true;
             return Err("cannot write the body journal".into());
         }
         self.seq = seq;
-        self.last_prev = std::mem::replace(&mut self.head, h);
-        self.last_t = t;
-        self.last_start = self.journal_len;
-        self.journal_len += line.len() as u64;
-        self.tail_facs |= 1 << faculty_of(op);
-        if self.fold_due() {
-            self.fold()?;
-        } else {
-            self.mark_tail(false);
+        self.head = head;
+        self.last_prev = last_prev;
+        self.last_start = last_start;
+        self.journal_len = len;
+        if !self.pending_ends.is_empty() {
+            self.tail_facs |= 1 << TRAILS_FAC;
+            self.pending_ends.clear();
+        }
+        if let Some((op, t)) = new {
+            self.last_t = t;
+            self.tail_facs |= 1 << faculty_of(op);
+            if self.fold_due() {
+                self.fold()?;
+            } else {
+                self.mark_tail(false);
+            }
         }
         Ok(())
     }
@@ -2732,6 +2789,7 @@ impl Body {
         if !self.tail_on
             || self.writer.is_none()
             || self.poisoned
+            || !self.pending_ends.is_empty()
             || self.seq <= self.ckpt.seq
             || self.tail_facs & trails == 0
             || self.journal_len <= self.tail_mark_len
@@ -2794,6 +2852,22 @@ impl Body {
             remove_tail(&self.dir);
             self.tail_seq = 0;
         }
+    }
+
+    /// NXDB-58.11c: when on, `trail_end` writes and syncs its record at once like every other write (about 100 us
+    /// per end); default off: an end is applied at once and written with the next record, a fold, `close`, drop
+    /// or [`Body::flush_ends`]. A runtime setting: never journaled.
+    pub fn set_durable_ends(&mut self, on: bool) {
+        self.durable_ends = on;
+    }
+
+    /// NXDB-58.11c: writes (and syncs) the session ends not written yet, if any.
+    ///
+    /// # Errors
+    /// `read_only`, `body_poisoned`; a failed write poisons the body (memory is ahead of the disk), as for any
+    /// write.
+    pub fn flush_ends(&mut self) -> Result<(), String> {
+        self.write_records(None)
     }
 
     // ----------------------------------------------------------------------------------------------- atlas
@@ -3566,12 +3640,35 @@ impl Body {
         if !self.fac.0.trails()?.has_session(session) {
             return Ok(false);
         }
-        self.commit(
-            &Op::TrailEnd {
-                session: session.to_string(),
-            },
-            self.next_t(),
-        )?;
+        let op = Op::TrailEnd {
+            session: session.to_string(),
+        };
+        let t = self.next_t();
+        if self.durable_ends {
+            self.commit(&op, t)?;
+            return Ok(true);
+        }
+        // NXDB-58.11c: the end is applied now and written with the next record (see `write_records`): an end lost
+        // in a crash only leaves the session's window open, and the next touch extends it, where embodb forgets
+        // every window at restart.
+        if self.writer.is_none() {
+            return Err("read_only".into());
+        }
+        if self.poisoned {
+            return Err("body_poisoned: open it again".into());
+        }
+        // SECURITY: bounded (CWE-400); room for every waiting end is kept under the journal cap, so writing them
+        // later cannot fail on size with the state already ahead of the journal.
+        if self.pending_ends.len() >= MAX_PENDING_ENDS {
+            self.flush_ends()?;
+        }
+        let room = (self.pending_ends.len() as u64 + 1) * MAX_END_LINE;
+        if self.journal_len + room > MAX_JOURNAL_BYTES {
+            return Err("journal_full: run `nxdb body trim`".into());
+        }
+        self.fac.0.apply(&op, t)?;
+        self.last_t = t;
+        self.pending_ends.push((op, t));
         Ok(true)
     }
 
@@ -3852,6 +3949,8 @@ impl Body {
         if self.poisoned {
             return Err("body_poisoned: open it again".into());
         }
+        // NXDB-58.11c: the checkpoint holds the state, so the session ends in it must be on the journal first.
+        self.flush_ends()?;
         if self.seq == self.ckpt.seq {
             return Ok(());
         }
@@ -3992,6 +4091,8 @@ impl Body {
             rng: SystemRandom::new(),
             undo_budget: MAX_UNDO_BYTES,
             tail_on: false,
+            pending_ends: Vec::new(),
+            durable_ends: false,
             tail_mark_len: end.end,
             tail_facs: 0,
             tail_ix_bytes: 0,
@@ -5952,6 +6053,123 @@ mod tests {
 
     /// NXDB-58.11d: the index is written every few KiB of journal and at close, removed by a fold or `trim`, and
     /// turned off per writer; a reader reports the record it used.
+    /// NXDB-58.11c: a session end is applied at once and written with the next record (or by a fold, close, drop
+    /// or `flush_ends`), in its place in the chain with its own time; a tail index or checkpoint never holds an end
+    /// the journal lacks; an end lost in a crash (cut off the journal here) only leaves the window open, and the
+    /// next touch extends it.
+    #[test]
+    fn a_session_end_is_written_with_the_next_record() {
+        let d = tmp("end-later");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        let t0 = 1_700_000_000_000i64;
+        b.trail_touch_at("s", "file:a", t0).unwrap();
+        b.trail_touch_at("s", "file:b", t0 + 1).unwrap();
+        let (seq, len) = (b.seq, b.journal_len);
+        assert!(b.trail_end("s").unwrap());
+        assert!(!b.trail_end("s").unwrap(), "ended at once for this writer");
+        assert_eq!(
+            (b.seq, b.journal_len, b.pending_ends.len()),
+            (seq, len, 1),
+            "nothing written yet"
+        );
+        assert!(!b.fac.0.trails().unwrap().has_session("s"));
+        assert!(
+            Body::open(&d).unwrap().fac.0.trails().unwrap().has_session("s"),
+            "readers see it once written"
+        );
+        let end_t = b.last_t;
+        b.trail_touch_at("s2", "file:c", t0 + 2).unwrap();
+        assert!(b.pending_ends.is_empty());
+        assert_eq!(b.seq, seq + 2, "the end, then the touch");
+        let r = Body::open(&d).unwrap();
+        assert!(!r.fac.0.trails().unwrap().has_session("s"));
+        assert!(r.fac.0.trails().unwrap().has_session("s2"));
+        drop(r);
+        let log = Body::records(&d, 0, u64::MAX, 100).unwrap();
+        let end = log.iter().find(|e| e.seq == seq + 1).unwrap();
+        assert!(matches!(&end.op, Op::TrailEnd { session } if session == "s"));
+        assert_eq!(end.t, end_t, "the end keeps the time it was made at");
+        // A tail index is never written with an end waiting; one written later holds it.
+        let tp = d.join(TAIL_FILE);
+        let mut k = 0i64;
+        while !tp.exists() {
+            b.trail_touch_at("s3", &format!("file:x{}", k % 30), t0 + 10 + k)
+                .unwrap();
+            k += 1;
+            assert!(k < 200);
+        }
+        let ix = b.tail_seq;
+        assert!(b.trail_end("s3").unwrap());
+        assert_eq!(b.tail_seq, ix);
+        b.trail_touch_at("s4", "file:y", t0 + 500).unwrap();
+        // A fold writes waiting ends first.
+        assert!(b.trail_end("s4").unwrap());
+        b.fold().unwrap();
+        assert!(b.pending_ends.is_empty());
+        assert!(!Body::open(&d).unwrap().fac.0.trails().unwrap().has_session("s4"));
+        // Close writes them; so does drop; the body verifies and equals a replay.
+        b.trail_touch_at("s5", "file:a", t0 + 2000).unwrap();
+        assert!(b.trail_end("s5").unwrap());
+        b.close().unwrap();
+        assert!(!Body::open(&d).unwrap().fac.0.trails().unwrap().has_session("s5"));
+        let mut b = Body::open_rw(&d).unwrap();
+        b.set_auto_fold(0);
+        b.trail_touch_at("s6", "file:a", t0 + 2500).unwrap();
+        assert!(b.trail_end("s6").unwrap());
+        drop(b);
+        assert!(!Body::open(&d).unwrap().fac.0.trails().unwrap().has_session("s6"));
+        assert_eq!(Body::verify(&d).unwrap().tail_index, "ok");
+        // Many ends in a row: at most MAX_PENDING_ENDS wait.
+        let mut b = Body::open_rw(&d).unwrap();
+        b.set_auto_fold(0);
+        for i in 0..(MAX_PENDING_ENDS + 5) {
+            b.trail_touch_at(&format!("m{i}"), "file:a", t0 + 3000 + i as i64)
+                .unwrap();
+        }
+        for i in 0..(MAX_PENDING_ENDS + 5) {
+            assert!(b.trail_end(&format!("m{i}")).unwrap());
+            assert!(b.pending_ends.len() <= MAX_PENDING_ENDS);
+        }
+        b.flush_ends().unwrap();
+        assert!(b.pending_ends.is_empty());
+        // Durable ends: written at once.
+        b.set_durable_ends(true);
+        b.trail_touch_at("s7", "file:a", t0 + 4000).unwrap();
+        let seq = b.seq;
+        assert!(b.trail_end("s7").unwrap());
+        assert_eq!(b.seq, seq + 1);
+        // An end lost in a crash: cut it off the journal as a crash before the write would have.
+        b.set_durable_ends(false);
+        b.trail_touch_at("s8", "file:a", t0 + 5000).unwrap();
+        b.trail_touch_at("s8", "file:b", t0 + 5001).unwrap();
+        let len_before_end = b.journal_len;
+        let jp = d.join(b.ckpt.journal_name());
+        assert!(b.trail_end("s8").unwrap());
+        drop(b);
+        let f = OpenOptions::new().write(true).open(&jp).unwrap();
+        f.set_len(len_before_end).unwrap();
+        drop(f);
+        assert_eq!(
+            Body::verify(&d).unwrap().tail_index,
+            "unused",
+            "the index past the cut is not used"
+        );
+        let mut b = Body::open_rw(&d).unwrap();
+        assert!(
+            b.fac.0.trails().unwrap().has_session("s8"),
+            "the lost end leaves the window open"
+        );
+        b.trail_touch_at("s8", "file:c", t0 + 6000).unwrap();
+        assert_eq!(
+            b.trail_recall_at("file:c", None, 10, t0 + 6000).unwrap().len(),
+            2,
+            "the next touch extends it"
+        );
+        drop(b);
+        assert!(Body::verify(&d).is_ok());
+    }
+
     #[test]
     fn the_tail_index_follows_the_writer() {
         let d = tmp("tail-follow");

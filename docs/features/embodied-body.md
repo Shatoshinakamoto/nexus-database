@@ -65,7 +65,9 @@ flowchart LR
 * **A write** (any `observe`, `record`, `label`, `task_*`) is checked by the faculty's rules on the in-memory state
   first. A refused call writes nothing. An accepted one becomes one journal line
   `<seq> <t> <prev> <h> <op json>`, where `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`) and `prev`
-  is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable). If the write
+  is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable; NXDB-58.11c: a
+  trails session end is applied at once and written with the next record, a fold, `close` or drop instead, so a crash
+  before then can lose only such ends, which leaves their windows open). If the write
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
 * **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`,
@@ -125,7 +127,7 @@ Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 
 | A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused when its faculty is first used (`body_damaged`, on every use) and by verify. Skills read from a checkpoint or the journal tail get shape checks only (whether their screens are in the atlas was checked when written); verify replays in journal order with every check | CWE-20, CWE-639, CWE-835 |
 | A tail index (`body.tail`) that is stale, torn, swapped in from another body or edited | Used only when its SHA-256 header checks, it names the checkpoint just read (root, sequence, journal length) and the record it names lies at its offset with its sequence, time and hash; blocks hashed when read; any failure = full tail scan; the records it skips are chain-checked whenever anything else reads them; `verify` compares it with a replay byte for byte and fails on a mismatch; written only after its record is synced, never by a poisoned writer, created new and owner-only | NIST SI-7, CWE-345, CWE-367, CWE-59, CWE-732 |
 | A damaged checkpoint chunk | Each faculty's chunks are SHA-checked against the verified manifest when first read; a failure is `body_damaged` on every use, never an empty faculty; a fold refuses to carry damaged bytes on; other faculties keep working | NIST SI-7, CWE-345 |
-| A killed writer | Write + `fdatasync` per record; a torn last line is ignored and cut; checkpoints are replaced atomically; trim writes new files before it removes old ones | CWE-662 |
+| A killed writer | Write + `fdatasync` per record (a trails session end: written with the next record, a fold or close, NXDB-58.11c; a checkpoint or tail index is written only after the ends it holds are on the journal); a torn last line is ignored and cut; checkpoints are replaced atomically; trim writes new files before it removes old ones | CWE-662 |
 | Two writers | OS advisory lock on `body.lock`, released by the OS when a writer dies; a second writer waits 5 s, then fails | CWE-362, CWE-667 |
 | Finishing someone else's step | Only the lease holder's token finishes a step; the files hold only a hash of it, so reading them does not help | CWE-639, CWE-522, CWE-256 |
 | Weak tokens | 128-bit tokens from the OS CSPRNG | CWE-330, CWE-338 |

@@ -16,7 +16,7 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 | Path | What | Written |
 |---|---|---|
 | `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches 16 KiB or a 32nd of this file, whichever is larger (NXDB-58.5c; 64 KiB or an eighth in 58.5b), and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
-| `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed |
+| `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed; since NXDB-58.11c a trails `trail_end` is applied at once and appended (in its place, with its own time) in the same write as the next record, or by a fold, `close`, drop or `Body::flush_ends` (at most 64 wait); `Body::set_durable_ends(true)` writes it at once |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
 | `body.tail` | the tail index (NXDB-58.11d, [below](#tail-index-bodytail-nxdb-5811d)): a cache of what the journal records after the checkpoint changed in the trails, bound to the checkpoint and to the last record it covers, so a reader skips replaying them; never needed (missing, stale or damaged = the whole tail is scanned); not listed in catalogs | by a writer every 2 KiB of journal (or a 32nd of the last index, whichever is larger) and at close; temp `.body.tail.tmp-w` (created new) + rename, not synced; removed by `fold`, `trim` and `set_tail_index(false)` |
 | `code-before/<20 digits>.before` | the bytes code edit `<id>` replaced (the whole file before the edit), for its undo; checked against `before_len` / `before_sha` before use | by `nxdb code replace` (temp `.<name>.tmp-<pid>` + rename); oldest dropped past the undo budget (64 MiB); files no edit names are removed by the next writer |
@@ -315,7 +315,10 @@ journal").
   `prev`: `h` of the line before (or `base_head`); `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`), 64
   lower-case hex.
 * A line is at most 32 KiB; the journal at most 4 GiB.
-* A final line without `\n` is an unfinished write (ignored; cut by the next writer). Any other line that does not
+* A final line without `\n` is an unfinished write (ignored; cut by the next writer). Since NXDB-58.11c a
+  `trail_end` waits in the writer's memory until the next write, so readers see it then, and a crash before that loses
+  it (and only it: a checkpoint or tail index is written only after the ends are on the journal); that session's
+  window then stays open and the next touch extends it, where embodb forgets every window at restart. Any other line that does not
   parse, chain or hash is damage: the body does not open and `verify` fails.
 
 | `op.k` | Fields | Faculty rule applied on write and on every replay |

@@ -54,6 +54,10 @@ flowchart LR
   a reopen, `recall` reads only the item's block and replays the waiting journal-tail trails records for that item;
   `trails_through` and `trail_get` read their blocks the same way. Layout and checks:
   [files/nxdb-embodied.md](../files/nxdb-embodied.md).
+* Ending a session (NXDB-58.11c): the window is dropped at once and the `trail_end` record waits in the writer's
+  memory until the next record, which writes both in one write and one sync (also a fold, `close`, drop or
+  `Body::flush_ends`; at most 64 wait). Readers in other processes see the end then. `Body::set_durable_ends(true)`
+  writes each end at once (about 100 us).
 * Tail index `body.tail` (NXDB-58.11d): a writer tracks which links, sessions and trails changed since its last fold
   and, every 2 KiB of journal and at close, writes them as keyed blocks to `body.tail`, bound to the checkpoint and to
   the last record they cover. A reader that finds a valid one scans only the journal after that record, and a keyed
@@ -119,8 +123,10 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   (paged keyed blocks, a cheaper open) a reopen is 30-50 us after a fold and 50-98 us live, under embodb's 62-110 on 5
   of 6 runs; since NXDB-58.11d (tail index) a reopen with nearly a fold's worth of records (about 100) is 47-76 us
   (median 51 / 49 / 76 over 15 runs) against embodb's 60 / 74 / 85 (106-127 without the index). The index costs the
-  writer about 155 us every 2 KiB of journal (touch p90 316-348 us instead of 199-238; p50 and p99 level). Ending a
-  session costs one journal record, 109 us, where embodb keeps windows in memory only (row NXDB-58.11c). Numbers:
+  writer about 155 us every 2 KiB of journal (touch p90 316-348 us instead of 199-238; p50 and p99 level). Since
+  NXDB-58.11c ending a session takes 8.8-9.6 us p50 (was 120-130; embodb 3 us, whose windows are lost at restart):
+  the end is written with the next record, so a crash can lose ends made since the last write (their windows stay
+  open; the next touch extends them), and readers in other processes see an end with the next record. Numbers:
   [research](../research/nxdb58-trails.md).
 
 ## 7. Troubleshooting
@@ -149,6 +155,9 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   `body::tests::word_newline_search_equals_the_byte_search`,
   `tests/body_trails.rs` (embodb's MCP trails flow, read-only server, CLI), `tests/mcp_body.rs` (31 tools). 249 nxdb
   tests pass; clippy `-D warnings` clean; Windows type check of the body files passes.
+* NXDB-58.11c: `body::tests::a_session_end_is_written_with_the_next_record` (order and time kept, a second end
+  refused at once, no tail index or checkpoint ahead of the journal, fold / close / drop / `flush_ends` write ends,
+  at most 64 wait, durable ends, an end cut off the journal leaves the window open and the next touch extends it).
 * NXDB-58.11d tail index: `body_trails::tests::{the_tail_index_over_the_checkpoint_is_the_state_now,
   past_the_change_cap_there_is_no_tail_index, tail_index_entries_are_checked_and_merged}`,
   `body::tests::{a_tail_index_answers_as_a_replay_of_the_whole_tail, a_bad_tail_index_never_changes_an_answer,

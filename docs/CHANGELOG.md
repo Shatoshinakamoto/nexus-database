@@ -2,6 +2,27 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.11c: a trails session end is written with the next record)
+
+### Changed
+- `crates/nxdb/src/body.rs`: `trail_end` applies the end to the writer's state at once and keeps the record (with its
+  time) until the next record, which writes the waiting ends and itself as chained lines in one write and one sync
+  (`write_records`); a fold writes them first, `close` and drop write them, at most 64 wait (`MAX_PENDING_ENDS`); a
+  tail index is never written while ends wait. New `Body::flush_ends()` and `Body::set_durable_ends(bool)` (on =
+  each end written and synced at once, as before).
+- `crates/nxdb/src/bin/nxdb.rs`: `nxdb body trail end` closes the body (writing the end) before it answers, so a
+  failure is reported.
+
+### Added
+- Test `body::tests::a_session_end_is_written_with_the_next_record`.
+- Docs: research/nxdb58-trails.md section 58.11c (+ data/nxdb58/trails-58.11c.json), files/nxdb-embodied.md (journal
+  writes), features body-trails and embodied-body, commands/nxdb.md (`body trail end`), plan row 58.11c built.
+
+### Measured
+- Bench L, two runs of 3 seeds: end session p50 8.8-9.6 us (was 120-130; embodb 2.9-3.3), p99 12-25 us (was
+  0.44-1.7 ms); touch p50 / p99 unchanged; same answers. A first try (the end written at once without its own sync)
+  gave 26-29 us: right after embodb's SQLite commit a cold 110-byte `pwrite` costs about 12 us (0.34 warm).
+
 ## 2026-12-13 (NXDB-58.11d: indexed tail; worst live-tail reopen now ahead of embodb)
 
 ### Added

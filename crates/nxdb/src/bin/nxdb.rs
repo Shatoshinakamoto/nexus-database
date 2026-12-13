@@ -1770,6 +1770,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some("trail end") => {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     let ended = b.trail_end(pos(4, "a session")?).map_err(rt)?;
+                    // NXDB-58.11c: the end waits for the next record; `close` writes it now and reports a failure.
+                    b.close().map_err(rt)?;
                     print(&serde_json::json!({ "ended": ended })).map_err(rt)
                 }
                 Some("trail recall") => {
