@@ -1286,8 +1286,10 @@ fn explain_workload(root: &Path, tasks: usize, seed: u64) -> Value {
         body.task_finish(id, &la.token, ok, "r").unwrap();
         led.finish(id as i64, &lb.token, ok, "r").unwrap();
         if ok && k % 7 == 0 {
-            body.competence_record("app:mail", rng.next() % 5 != 0).unwrap();
-            comp.record("app:mail", true).unwrap();
+            // The same outcome goes to both stores (one draw, so the call ids drawn later are unchanged).
+            let o = rng.next() % 5 != 0;
+            body.competence_record("app:mail", o).unwrap();
+            comp.record("app:mail", o).unwrap();
         }
         k += 1;
         if k == tasks / 2 {
@@ -1298,6 +1300,8 @@ fn explain_workload(root: &Path, tasks: usize, seed: u64) -> Value {
     }
     let mut lat: Lat = Default::default();
     let (mut same, mut advice_n, mut advice_e, mut events) = (0usize, 0usize, 0usize, 0usize);
+    // Advice equal: same domain and advice label, decayed totals within 0.1 % (the two reads are ms apart).
+    let mut advice_same = 0usize;
     let calls = 300usize;
     let ids: Vec<u64> = (0..calls).map(|_| 1 + rng.next() % tasks as u64).collect();
     let same_rep = |a: &nxdb::body_explain::ExplainReport, b: &nexus_embodb::explain::ExplainReport| {
@@ -1319,6 +1323,10 @@ fn explain_workload(root: &Path, tasks: usize, seed: u64) -> Value {
         same += usize::from(same_rep(&a, &b));
         advice_n += usize::from(a.competence_advice.is_some());
         advice_e += usize::from(b.competence_advice.is_some());
+        if let (Some(x), Some(y)) = (&a.competence_advice, &b.competence_advice) {
+            let close = (x.total - y.total).abs() <= 1e-3 * x.total.max(1.0);
+            advice_same += usize::from(x.domain == y.domain && x.advice == y.advice && close);
+        }
         events += a.events.len();
     }
     let st = body.status().unwrap();
@@ -1362,7 +1370,7 @@ fn explain_workload(root: &Path, tasks: usize, seed: u64) -> Value {
         per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
     }
     json!({"tasks": tasks, "steps_run": k, "journal_records": records, "calls": calls, "reports_same": same,
-           "competence_advice_given": {"nxdb": advice_n, "embodb": advice_e},
+           "competence_advice_given": {"nxdb": advice_n, "embodb": advice_e}, "competence_advice_same": advice_same,
            "events_per_report_mean": events as f64 / calls as f64,
            "reopen_to_explain_us": {"nxdb_live_tail": ta_live, "nxdb_as_left": ta_left, "nxdb_after_fold": ta_fold,
                                     "embodb": tb, "tail_records_live": tail},

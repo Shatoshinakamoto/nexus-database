@@ -1,0 +1,137 @@
+{
+ "row": "NXDB-58.34",
+ "bench": "scripts/bench/body_vs_embodb workload O (--explain TASKS --explain-only), TASKS = 3000",
+ "date": "2026-12-13",
+ "notes": "numbers only; re-run after the nexus-embodb explain fix (competence asked for app:<app>, not the bare app name) and a bench fix (the same competence outcome now goes to both stores; the first run gave embodb only successes). competence_advice_same = same domain and advice label, decayed totals within 0.1 %. First run kept in explain-58.34.json.",
+ "runs": {
+  "seed_59": {
+   "calls": 300,
+   "calls_us": {
+    "explain": {
+     "embodb": {
+      "max_us": 22103.093,
+      "mean_us": 19271.53705999999,
+      "n": 300,
+      "p50_us": 19221.014000000003,
+      "p90_us": 19865.992,
+      "p99_us": 21184.118,
+      "total_s": 5.781461117999997
+     },
+     "nxdb": {
+      "max_us": 9704.989000000001,
+      "mean_us": 7597.060166666668,
+      "n": 300,
+      "p50_us": 7566.166,
+      "p90_us": 8201.480000000001,
+      "p99_us": 8529.686,
+      "total_s": 2.27911805
+     }
+    }
+   },
+   "competence_advice_given": {
+    "embodb": 300,
+    "nxdb": 300
+   },
+   "competence_advice_same": 300,
+   "events_per_report_mean": 3.466666666666667,
+   "journal_records": 10127,
+   "nxdb_explain_at_past_moment_us": 15802.902,
+   "reopen_to_explain_us": {
+    "embodb": 19512.969,
+    "nxdb_after_fold": 11123.66,
+    "nxdb_as_left": 11240.01,
+    "nxdb_live_tail": 11256.33,
+    "tail_records_live": 43
+   },
+   "reports_same": 300,
+   "steps_run": 2970,
+   "tasks": 3000
+  },
+  "seed_60": {
+   "calls": 300,
+   "calls_us": {
+    "explain": {
+     "embodb": {
+      "max_us": 24487.996000000003,
+      "mean_us": 19380.76581333334,
+      "n": 300,
+      "p50_us": 19315.786,
+      "p90_us": 19805.093999999997,
+      "p99_us": 20687.782,
+      "total_s": 5.814229744000002
+     },
+     "nxdb": {
+      "max_us": 8771.738,
+      "mean_us": 7584.510830000001,
+      "n": 300,
+      "p50_us": 7604.617,
+      "p90_us": 8129.175,
+      "p99_us": 8378.982,
+      "total_s": 2.275353249
+     }
+    }
+   },
+   "competence_advice_given": {
+    "embodb": 300,
+    "nxdb": 300
+   },
+   "competence_advice_same": 300,
+   "events_per_report_mean": 3.58,
+   "journal_records": 10127,
+   "nxdb_explain_at_past_moment_us": 13859.908000000001,
+   "reopen_to_explain_us": {
+    "embodb": 20227.599,
+    "nxdb_after_fold": 9903.735,
+    "nxdb_as_left": 10091.887,
+    "nxdb_live_tail": 10110.717,
+    "tail_records_live": 41
+   },
+   "reports_same": 300,
+   "steps_run": 2970,
+   "tasks": 3000
+  },
+  "seed_61": {
+   "calls": 300,
+   "calls_us": {
+    "explain": {
+     "embodb": {
+      "max_us": 24019.528,
+      "mean_us": 19451.35645666666,
+      "n": 300,
+      "p50_us": 19279.364999999998,
+      "p90_us": 20029.43,
+      "p99_us": 21679.762000000002,
+      "total_s": 5.835406936999998
+     },
+     "nxdb": {
+      "max_us": 8994.291,
+      "mean_us": 7618.338126666664,
+      "n": 300,
+      "p50_us": 7588.184,
+      "p90_us": 8181.38,
+      "p99_us": 8685.468,
+      "total_s": 2.285501437999999
+     }
+    }
+   },
+   "competence_advice_given": {
+    "embodb": 300,
+    "nxdb": 300
+   },
+   "competence_advice_same": 300,
+   "events_per_report_mean": 3.5833333333333335,
+   "journal_records": 10127,
+   "nxdb_explain_at_past_moment_us": 13857.65,
+   "reopen_to_explain_us": {
+    "embodb": 20239.73,
+    "nxdb_after_fold": 10103.116,
+    "nxdb_as_left": 10463.066,
+    "nxdb_live_tail": 10537.289,
+    "tail_records_live": 39
+   },
+   "reports_same": 300,
+   "steps_run": 2970,
+   "tasks": 3000
+  }
+ }
+}

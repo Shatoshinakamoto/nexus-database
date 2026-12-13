@@ -3,8 +3,9 @@
 ## 2026-12-13 — Explain a task: read-only report from the verified journal (NXDB-58.34)
 - **Type:** hardening (new read path over an untrusted folder and model input; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-200, CWE-209, CWE-345, CWE-400, CWE-532
-- **Severity:** n/a (no vulnerability fixed in NXDB). Found in nexus-embodb (not a security flaw): its explain asks
-  competence about the bare app name, which is never a valid domain, so its advice list is always empty.
+- **Severity:** n/a (no vulnerability fixed in NXDB). Found in nexus-embodb (not a security flaw): its explain asked
+  competence about the bare app name, which is never a valid domain, so its advice was always empty (fixed in
+  nexus-engine 1d4dbedbf, row EMB-34b).
 - **Affected:** `crates/nxdb/src/body_explain.rs` (new), `body.rs` (`task_events`, `explain_task`, `explain_task_at`,
   `done_rules`), `body_ledger.rs` (`children_summary`, `created_ms`), `mcp_body.rs` (`explain_task`, code
   `history_trimmed`), `bin/nxdb.rs` (`body explain`)

@@ -18,8 +18,13 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - Docs: features/body-explain.md, research/nxdb58-explain.md (+ data); plan row NXDB-58.34 built, new row 58.34b.
 
 ### Fixed
-- Competence advice in explain uses the `app:<app>` domain; embodb's explain assesses the bare app name, which is
-  never a valid domain, so it never gave advice for a plain app name (noted for the embodied plan).
+- Competence advice in explain uses the `app:<app>` domain; embodb's explain assessed the bare app name, which is
+  never a valid domain, so it never gave advice for a plain app name. Fixed in nexus-embodb the same day (nexus-engine
+  1d4dbedbf, row EMB-34b).
+- Bench O: the same competence outcome now goes to both stores (the first run gave embodb only successes; nothing
+  compared the advice then, as embodb gave none) and the advice is compared (`competence_advice_same`). Re-run after
+  the embodb fix, 3 seeds: advice given and equal 300 of 300, explain p50 7.6 vs 19.3 ms, reopen 9.9-11.1 vs
+  19.5-20.2 ms (`research/data/nxdb58/explain-58.34-rerun.json`; the first run's file is kept).
 
 ## 2026-12-13 (NXDB-58.32: done criteria on the body)
 

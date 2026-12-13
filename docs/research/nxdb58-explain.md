@@ -6,14 +6,15 @@ trace test and a trace at a past moment. Code: `crates/nxdb/src/body_explain.rs`
 `crates/nxdb/src/body.rs` (`Body::{explain_task, explain_task_at, task_events, done_rules}`),
 `crates/nxdb/src/mcp_body.rs` (`explain_task`), `crates/nxdb/src/bin/nxdb.rs` (`nxdb body explain`). Feature page:
 [features/body-explain.md](../features/body-explain.md). Data (numbers only):
-[data/nxdb58/explain-58.34.json](data/nxdb58/explain-58.34.json).
+[data/nxdb58/explain-58.34-rerun.json](data/nxdb58/explain-58.34-rerun.json) (after the embodb fix below; first run
+[data/nxdb58/explain-58.34.json](data/nxdb58/explain-58.34.json)).
 
 ## What the two answer
 
 | Part of the report | embodb | NXDB |
 |---|---|---|
 | task, parent title, children, summary line | yes | the same (compared below) |
-| competence advice for the app | **never for a plain app name**: it assesses the bare app (`mail`), which is not a valid competence domain (a domain needs a `:`), so the lookup fails and the field is empty | assesses `app:mail`, the domain both stores' atlas seeding writes |
+| competence advice for the app | before its fix (nexus-engine, 2026-12-13): **never for a plain app name**, because it assessed the bare app (`mail`), which is not a valid competence domain (a domain needs a `:`), so the lookup failed and the field was empty. Now `app:mail`, as NXDB | assesses `app:mail`, the domain both stores' atlas seeding writes |
 | skills of the app | yes | yes |
 | preferences, affordances, saga steps, receipts | from their own databases | empty lists (those faculties reach the body in waves 2-4); `not_on_body` names them |
 | the task's history: added, dependencies, each start, finish, checked finish, recovery, with sequence and time | no (the ledger keeps only the current row) | `events`, from the hash-chained journal (lease ids left out) |
@@ -53,8 +54,30 @@ chain- and SHA-256-checked, and only the task records after the task was added a
 NXDB-58.34b would start the pass near the task's creation instead (study first; only if real bodies need it,
 because NXDB already wins here).
 
+## Re-run after the embodb fix (same day)
+
+This bench found the embodb bug above. It was fixed in nexus-embodb (explain asks `app:<app>`; regression test
+`emb34_explain_asks_competence_for_the_app_domain` in `crates/nexus-embodb/tests/part2.rs`). The bench had a bug of
+its own: it recorded mixed competence outcomes on the body but only successes in embodb. Nothing compared the advice
+then, because embodb gave none. Now one outcome goes to both, and the bench also compares the advice (same domain and
+advice label, decayed totals within 0.1 %). The same 3 seeds, same tasks and calls:
+
+| Check (seeds 59 / 60 / 61) | NXDB | embodb |
+|---|---|---|
+| reports equal (task, parent title, children, summary) | 300 of 300 each | |
+| competence advice given | 300 of 300 | 300 of 300 |
+| competence advice equal | 300 of 300 each | |
+| explain on an open store, p50 (us) | 7,566 / 7,605 / 7,588 | 19,221 / 19,316 / 19,279 |
+| explain on an open store, p99 (us) | 8,530 / 8,379 / 8,685 | 21,184 / 20,688 / 21,680 |
+| reopen to the first explain, after a fold (us) | 11,124 / 9,904 / 10,103 | 19,513 / 20,228 / 20,240 |
+| explain as of the halfway moment (us) | 15,803 / 13,860 / 13,858 | (not possible) |
+
+With embodb fixed, the advice is equal on every call, and NXDB still answers 2.5x faster and reopens about 1.9x
+faster. The first run's figures (above) stay as they were measured.
+
 ## Verdict
 
-Built. Every compared field is equal to embodb's. The gain is accuracy: competence advice that embodb never gives
-for a plain app name, the task's real history, and the proof that closed it. Explain is also 2.5-2.8x faster, a
+Built. Every compared field is equal to embodb's, competence advice included once embodb's bug was fixed. The gain
+is accuracy: the task's real history and the proof that closed it (and, until the fix, competence advice that embodb
+never gave for a plain app name). Explain is also 2.5-2.8x faster, a
 reopen to the first answer about 2x faster, and a past moment can be explained at all.

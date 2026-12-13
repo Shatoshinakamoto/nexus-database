@@ -21,10 +21,10 @@ What NXDB adds:
   fields that closed it.
 * **A past moment** (`at`): the same report as the body knew it then (task state, events, rules, competence as of
   that moment).
-* **Correct competence advice.** embodb assesses the bare app name (`mail`). That is never a valid competence domain,
-  so embodb's advice is always empty for a plain app name. NXDB assesses `app:mail`, the domain atlas seeding records
-  under.
-* **Faster:** 7.6-8.5 ms against embodb's 19-24 ms on a 3,000-task ledger, and a reopen to the first answer about
+* **Competence advice for the app.** NXDB assesses `app:mail`, the domain atlas seeding records under. embodb
+  assessed the bare app name (`mail`), never a valid competence domain, so its advice was always empty; this bench
+  found it and embodb was fixed the same day (nexus-engine row EMB-34b). Both now give equal advice.
+* **Faster:** 7.6 ms against embodb's 19.3 ms on a 3,000-task ledger (after the embodb fix), and a reopen to the first answer about
   2x faster ([research](../research/nxdb58-explain.md)).
 
 ## 2. How it works
@@ -104,6 +104,7 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   (embodb's `tests/part2.rs` EMB-34 assertion, children, `app:` competence, events in order without lease ids, done
   rules and kept proof, refusals, the trace at a past moment), `body_explain::tests`, `tests/body_explain.rs` (embodb's
   answer fields over MCP, read-only server, `at`, refusals, no write, CLI), `tests/mcp_body.rs` (35 tools).
-* Bench O against nexus-embodb, 3 seeds: 300 of 300 reports equal, competence advice 300 vs 0, explain 2.5-2.8x
-  faster: [research/nxdb58-explain.md](../research/nxdb58-explain.md),
-  [data](../research/data/nxdb58/explain-58.34.json).
+* Bench O against nexus-embodb, 3 seeds: 300 of 300 reports equal; competence advice 300 vs 0 before embodb's fix,
+  then given and equal 300 of 300; explain 2.5x faster: [research/nxdb58-explain.md](../research/nxdb58-explain.md),
+  [data](../research/data/nxdb58/explain-58.34-rerun.json) (first run
+  [data](../research/data/nxdb58/explain-58.34.json)).

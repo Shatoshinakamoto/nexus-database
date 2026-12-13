@@ -84,9 +84,9 @@ pub const NOT_ON_BODY: [&str; 4] = ["relevant_preferences", "affordances", "saga
 
 /// The competence domain explain assesses for `app`: `app:<app>`, the domain the atlas seeding writes.
 ///
-/// nexus-embodb assesses the bare app name, which is never a valid domain (a domain needs a `:` that is not its first
-/// byte), so its `competence_advice` is empty for every plain app name; NXDB reads the domain the agent's outcomes
-/// for that app are recorded under.
+/// nexus-embodb assessed the bare app name, which is never a valid domain (a domain needs a `:` that is not its first
+/// byte), so its `competence_advice` was empty for every plain app name; found by bench O and fixed there the same
+/// day (nexus-engine 1d4dbedbf, row EMB-34b), so both now read the domain the app's outcomes are recorded under.
 pub fn app_domain(app: &str) -> String {
     format!("app:{app}")
 }
