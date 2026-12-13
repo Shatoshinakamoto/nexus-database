@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-39b: NXDB stores card in NEXUS Desktop)
+
+### Added
+- NEXUS Desktop **Model Workshop › NXDB stores** (nexus-engine 12c509d3e): switch NXDB chat context on or off,
+  automatic use for bound models, context budget, register and remove store folders, helper and per-store status, and
+  a question preview with sources. Runtime hooks only; no change to the NXDB format or the `nxdb` binary.
+- Plan: row NXDB-39b marked built; PC check NXDB-PC-9 (desktop window check of the card).
+
+### Changed
+- nexus-engine `POST /v1/nexus/nxdb/config` is now a patch applied under one lock (a switch can no longer wipe the
+  registered stores), and the preview route runs the same content-gate step as a chat.
+
 ## 2026-12-13 (Plan: every model type, format, NEXUS model feature and `.dbrt` capability)
 
 ### Added
