@@ -113,6 +113,8 @@ const USAGE: &str = "usage:
   nxdb body trail save <body-dir> <name> <title> <steps.json>
   nxdb body trail get <body-dir> <name>
   nxdb body trail forget <body-dir> <item>
+  nxdb body wait observe <body-dir> <app> <edge-key> <settle-ms 1..10000>
+  nxdb body wait recommend <body-dir> <app> <edge-key> [--at MOMENT]
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
@@ -1431,14 +1433,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
         }
         Some("body") => {
-            // NXDB-58.0..58.11: the embodied body spine (atlas, ledger, code edits, skills, competence and trails in one
-            // hash-chained journal).
+            // NXDB-58.0..58.30: the embodied body spine (atlas, ledger, code edits, skills, competence, trails and
+            // learned waits in one hash-chained journal).
             // Paths are operator input; the folder and every JSON input are untrusted and checked by the body
             // modules (caps, allow-lists, chain, faculty rules). Writes take the body's writer lock.
             use nxdb::body::Body;
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
-            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence" | "trail")) = sub {
+            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence" | "trail" | "wait")) = sub {
                 (
                     args.get(2).map(|s| format!("{group} {s}")),
                     args.get(3)
@@ -1785,6 +1787,32 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     let n = b.trail_forget(pos(4, "an item")?).map_err(rt)?;
                     print(&serde_json::json!({ "links_removed": n })).map_err(rt)
+                }
+                // NXDB-58.30: learned settle waits (EMB-30). App names and edge keys are checked by body_waits
+                // (printable, length caps) and the time range-checked before anything is written.
+                Some("wait observe") => {
+                    let (app, edge) = (pos(4, "an app")?, pos(5, "an edge key")?);
+                    let ms = id_at(6, "a settle time in ms")?;
+                    if !(1..=10_000).contains(&ms) {
+                        return Err(usage("the settle time must be in 1..=10000 ms"));
+                    }
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.wait_observe(app, edge, ms as u32).map_err(rt)?;
+                    print(&b.wait_recommend(app, edge).map_err(rt)?).map_err(rt)
+                }
+                Some("wait recommend") => {
+                    let (app, edge) = (pos(4, "an app")?, pos(5, "an edge key")?);
+                    let b = match flag(args, "--at") {
+                        None => Body::open(d).map_err(rt)?,
+                        Some(v) => {
+                            // Time travel: the wait the body would have recommended at that moment.
+                            let at = store::parse_moment(v).ok_or_else(|| {
+                                usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                            })?;
+                            Body::history_at(d, at).map_err(rt)?
+                        }
+                    };
+                    print(&b.wait_recommend(app, edge).map_err(rt)?).map_err(rt)
                 }
                 Some("history") => {
                     // Read-only time travel: the body as it was at a moment (base state + every record up to it).

@@ -48,6 +48,8 @@ pub mod body_ledger;
 pub mod body_skills;
 /// NXDB-58.11: associative trails of a body (EMB-11): learned links and named trails.
 pub mod body_trails;
+/// NXDB-58.30: learned settle waits of a body (EMB-30): per (app, edge) settle samples, p95 + margin.
+pub mod body_waits;
 pub mod cache;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;

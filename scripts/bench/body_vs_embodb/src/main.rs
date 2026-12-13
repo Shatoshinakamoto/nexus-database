@@ -24,12 +24,15 @@
 //! (L, NXDB-58.11, with --trails TOUCHES) trails: TOUCHES touches of 600 items in 30 topics over working sessions
 //! (each on one or two topics, 20..80 touches, then ended), 200 named trails saved, 500 recalls compared (order
 //! and strengths), trails through items compared, 50 forgets, reopen to the first recall (live tail, as left,
-//! after a fold, worst live tail).
+//! after a fold, worst live tail); (M, NXDB-58.30, with --waits EPISODES [--wait-edges E]) learned settle waits:
+//! the EMB-30 flaky-wait study run on both real stores (EPISODES actions over E edges, default 10; recommend, count
+//! a flaky step when the screen settles later, observe), every recommendation compared, latency, reopen, bytes.
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
 //!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
 //!        [--competence OUTCOMES [--competence-only]] [--trails TOUCHES [--trails-only]]
+//!        [--waits EPISODES [--wait-edges E] [--waits-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -937,6 +940,138 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
            "calls": per})
 }
 
+/// (M) learned settle waits on both sides (NXDB-58.30): the EMB-30 study (embodb examples/emb_part2_studies.rs
+/// `study_emb30_learned_waits`: half the edges settle in 45 ms + 0..90 jitter, half in 380 ms + 0..90; each episode
+/// asks for a wait, counts a flaky step when the screen settles later, then records the settle time) run on the
+/// real stores instead of in memory, with fixed 150 ms and 500 ms sleeps beside it. Every recommendation is compared
+/// field by field; recommend and observe latency; reopen to the first recommendation (live tail, as left, after a
+/// fold, worst live tail; median of 7 fresh opens); bytes.
+fn waits_workload(root: &Path, episodes: usize, edges: usize, seed: u64) -> Value {
+    use nexus_embodb::waits::WaitBook;
+    let nb = root.join("waits-nxdb-body");
+    let ef = root.join("waits-embodb.waits");
+    let mut body = Body::create(&nb).unwrap();
+    let emb = WaitBook::open(&ef).unwrap();
+    let mut rng = Rng(seed ^ 0x5741);
+    let mut lat: Lat = Default::default();
+    let push = |lat: &mut Lat, k: &'static str, a: f64, b: f64| {
+        let e = lat.entry(k).or_default();
+        e.0.push(a);
+        e.1.push(b);
+    };
+    let apps = ["mail", "calc", "browser", "editor"];
+    let edge = |e: usize| (apps[e % 4], format!("click:button:{}", letters(e)));
+    let base = |e: usize| if e % 2 == 0 { 45u32 } else { 380 };
+    let same_rec = |a: &nxdb::body_waits::WaitRecommendation, b: &nexus_embodb::waits::WaitRecommendation| {
+        (a.wait_ms, a.p50_ms, a.p95_ms, a.sample_count) == (b.wait_ms, b.p50_ms, b.p95_ms, b.sample_count)
+    };
+    let (mut same, mut flaky_learned, mut flaky_150, mut flaky_500) = (0usize, 0usize, 0usize, 0usize);
+    let mut wait_learned = 0u64;
+    for _ in 0..episodes {
+        let e = (rng.next() % edges as u64) as usize;
+        let (app, key) = edge(e);
+        let actual = base(e) + (rng.next() % 90) as u32;
+        let t0 = Instant::now();
+        let a = body.wait_recommend(app, &key).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let b = emb.recommend(app, &key).unwrap();
+        push(&mut lat, "recommend", ta, us(t0));
+        same += usize::from(same_rec(&a, &b));
+        flaky_learned += usize::from(actual > a.wait_ms);
+        wait_learned += u64::from(a.wait_ms);
+        flaky_150 += usize::from(actual > 150);
+        flaky_500 += usize::from(actual > 500);
+        let t0 = Instant::now();
+        body.wait_observe(app, &key, actual).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        emb.observe(app, &key, actual).unwrap();
+        push(&mut lat, "observe", ta, us(t0));
+    }
+    let st = body.status().unwrap();
+    let (edges_seen, tail) = (st.wait_edges, st.tail_records);
+    let (papp, pkey) = edge(1);
+    // Reopen to the first recommendation; each time is the median of 7 fresh opens.
+    let n_first = |a: &mut Option<nxdb::body_waits::WaitRecommendation>| {
+        med7(|| {
+            let t0 = Instant::now();
+            let b = Body::open(&nb).unwrap();
+            *a = Some(b.wait_recommend(papp, &pkey).unwrap());
+            us(t0)
+        })
+    };
+    let e_first = |b: &mut Option<nexus_embodb::waits::WaitRecommendation>| {
+        med7(|| {
+            let t0 = Instant::now();
+            let e = WaitBook::open(&ef).unwrap();
+            *b = Some(e.recommend(papp, &pkey).unwrap());
+            us(t0)
+        })
+    };
+    let (mut a, mut b) = (None, None);
+    let ta_live = n_first(&mut a);
+    let tb_live = e_first(&mut b);
+    let same_ab = |a: &Option<_>, b: &Option<_>| same_rec(a.as_ref().unwrap(), b.as_ref().unwrap());
+    let live_same = same_ab(&a, &b);
+    let t0 = Instant::now();
+    body.close().unwrap();
+    let close_us = us(t0);
+    drop(emb);
+    let ta_left = n_first(&mut a);
+    let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
+    let tb = e_first(&mut b);
+    let left_same = same_ab(&a, &b);
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.fold().unwrap();
+    drop(w);
+    let ta_fold = n_first(&mut a);
+    let fold_same = same_ab(&a, &b);
+    // The worst live tail: a writer one record short of its in-session fold, observing other edges (the probe's
+    // samples do not change, so its answer still equals embodb's).
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.set_auto_fold(0);
+    let st = w.status().unwrap();
+    let (j0, limit) = (
+        st.journal_bytes,
+        nxdb::body::AUTO_FOLD_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_CHECKPOINT_SHARE),
+    );
+    let mut k = 0usize;
+    loop {
+        let before = w.status().unwrap().journal_bytes;
+        let (app, key) = edge(edges + k % 50);
+        w.wait_observe(app, &key, 100 + (k % 300) as u32).unwrap();
+        let after = w.status().unwrap().journal_bytes;
+        k += 1;
+        if after - j0 + (after - before) >= limit {
+            break;
+        }
+    }
+    let worst_tail = w.status().unwrap().tail_records;
+    let ta_worst = n_first(&mut a);
+    let worst_same = same_ab(&a, &b);
+    w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
+    drop(w);
+    let mut per = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    json!({"episodes": episodes, "edges": edges, "edges_seen": edges_seen,
+           "recommend_same": same,
+           "flaky_steps": {"learned": flaky_learned, "fixed_150ms": flaky_150, "fixed_500ms": flaky_500},
+           "total_wait_s": {"learned": wait_learned as f64 / 1000.0, "fixed_150ms": (episodes * 150) as f64 / 1000.0,
+                            "fixed_500ms": (episodes * 500) as f64 / 1000.0},
+           "reopen_to_recommend_us": {"nxdb_live_tail": ta_live, "embodb_live": tb_live, "nxdb_as_left": ta_left,
+                                      "nxdb_after_fold": ta_fold, "embodb": tb, "tail_records_live": tail,
+                                      "tail_records_as_left": tail_left, "nxdb_live_tail_worst": ta_worst,
+                                      "tail_records_live_worst": worst_tail,
+                                      "same": live_same && left_same && fold_same && worst_same},
+           "close_us": close_us,
+           "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
+                     "embodb_waits": file_bytes(&ef)},
+           "calls": per})
+}
+
 /// (H) the code graph on both sides over a copy of `tree`.
 fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let work = root.join("code-tree");
@@ -1147,6 +1282,14 @@ fn main() {
     if let Some(c) = arg(&args, "--trails") {
         out.insert("L_trails".into(), trails_workload(&root, c.parse().unwrap(), seed));
         if args.iter().any(|a| a == "--trails-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
+    if let Some(c) = arg(&args, "--waits") {
+        let edges: usize = arg(&args, "--wait-edges").map_or(10, |v| v.parse().unwrap());
+        out.insert("M_waits".into(), waits_workload(&root, c.parse().unwrap(), edges, seed));
+        if args.iter().any(|a| a == "--waits-only") {
             println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
             return;
         }

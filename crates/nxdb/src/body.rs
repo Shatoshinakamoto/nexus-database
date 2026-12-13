@@ -1,18 +1,20 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v6` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v7` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
-//          competence ledger of body_competence.rs (58.10) and the associative trails of body_trails.rs (58.11)).
+//          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11) and
+//          the learned settle waits of body_waits.rs (58.30)).
 //          Every change is ONE hash-chained journal record; the state is folded into a chunk-verified checkpoint
 //          partition now and then; opening reads the checkpoint plus the journal tail. One timeline gives crash
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v6`; v1..v5 still read; see SEGMENTS):
+// Folder layout (format `nxdb-embodied-v7`; v1..v6 still read; see SEGMENTS):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
-//                               `competence/json` in v4; and trails: `trails/kb` keyed blocks since v6)
+//                               `competence/json` in v4; trails: `trails/kb` keyed blocks since v6; waits:
+//                               `waits/kb` keyed blocks since v7)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
@@ -53,6 +55,7 @@ use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
+use crate::body_waits::{self, WaitRecommendation, Waits};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -65,7 +68,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v6";
+pub const FORMAT: &str = "nxdb-embodied-v7";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
@@ -76,13 +79,15 @@ pub const FORMAT_V3: &str = "nxdb-embodied-v3";
 pub const FORMAT_V4: &str = "nxdb-embodied-v4";
 /// The format before NXDB-58.11 (no trails): still read.
 pub const FORMAT_V5: &str = "nxdb-embodied-v5";
+/// The format before NXDB-58.30 (no learned waits): still read.
+pub const FORMAT_V6: &str = "nxdb-embodied-v6";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 6] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT];
+const FORMATS: [&str; 7] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
 /// Checkpoint segments: name, the format version that brought it in, the last version that holds it.
-const SEGMENTS: [(&str, usize, usize); 7] = [
+const SEGMENTS: [(&str, usize, usize); 8] = [
     ("atlas/json", 1, NOW),
     ("ledger/json", 1, NOW),
     ("code/json", 2, NOW),
@@ -90,6 +95,7 @@ const SEGMENTS: [(&str, usize, usize); 7] = [
     ("competence/json", 4, 4),
     ("competence/kb", 5, NOW),
     ("trails/kb", 6, NOW),
+    ("waits/kb", 7, NOW),
 ];
 /// Longest competence domain name (bytes), as `body_competence::check_domain` allows.
 const MAX_DOMAIN_BYTES: usize = 128;
@@ -220,6 +226,8 @@ pub enum Op {
     },
     /// An item was forgotten everywhere (links, trail steps, session windows).
     TrailForget { item: String },
+    /// A settle time measured after an action on edge `edge` of app `app` (ms, 1..=10,000; NXDB-58.30).
+    WaitObserve { app: String, edge: String, ms: u32 },
 }
 
 /// Journal-tail operations one faculty may hold before it is decoded (bytes of their journal lines). Past this the
@@ -629,7 +637,28 @@ fn load_atlas(l: &Lazy<Atlas>, radius: Option<u32>) -> Result<&Atlas, String> {
     l.get(&|b, ops| dec_atlas(b, ops, radius))
 }
 
-/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails.
+/// Learned waits from a v7 `waits/kb` segment (keyed blocks, NXDB-58.30); an older body (no segment) has none.
+fn dec_waits(b: &[u8], ops: &[(Op, u64)]) -> Result<Waits, String> {
+    let w = if b == b"{}" {
+        Waits::default()
+    } else {
+        Waits::from_checkpoint(body_kb::decode_all::<VecDeque<u32>>(
+            b,
+            body_waits::MAX_EDGES,
+            body_waits::MAX_KEY_BYTES,
+        )?)?
+    };
+    with_ops(w, ops, waits_op)
+}
+
+fn waits_op(w: &mut Waits, op: &Op, _t: u64) -> Result<(), String> {
+    match op {
+        Op::WaitObserve { app, edge, ms } => w.apply_observe(app, edge, *ms),
+        _ => Err("not a waits operation".into()),
+    }
+}
+
+/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails, 6 waits.
 fn faculty_of(op: &Op) -> usize {
     match op {
         Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } => 0,
@@ -642,6 +671,7 @@ fn faculty_of(op: &Op) -> usize {
         Op::SkillAdd { .. } | Op::SkillCount { .. } | Op::SkillForget { .. } => 3,
         Op::CompetenceRecord { .. } => 4,
         Op::TrailTouch { .. } | Op::TrailEnd { .. } | Op::TrailSave { .. } | Op::TrailForget { .. } => 5,
+        Op::WaitObserve { .. } => 6,
     }
 }
 
@@ -653,6 +683,7 @@ struct Faculties {
     skills: Lazy<Skills>,
     competence: Lazy<Competence>,
     trails: Lazy<Trails>,
+    waits: Lazy<Waits>,
     /// Picture-match radius set before the atlas was decoded (runtime setting, applied when it is).
     radius: Option<u32>,
     /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
@@ -671,6 +702,7 @@ impl Faculties {
             skills: Lazy::ready(Skills::default()),
             competence: Lazy::ready(Competence::default()),
             trails: Lazy::ready(Trails::default()),
+            waits: Lazy::ready(Waits::default()),
             radius: None,
             competence_kb: true,
             current_format: true,
@@ -897,6 +929,71 @@ impl Faculties {
         })
     }
 
+    fn waits(&self) -> Result<&Waits, String> {
+        self.waits.get(&dec_waits)
+    }
+
+    /// One edge's settle samples without decoding the waits faculty (NXDB-58.30): the block that holds the edge is
+    /// read and checked, and the edge's journal-tail records waiting for the faculty are applied on top (the checks
+    /// a checkpoint gets; `verify` replays with every check). `None` when the faculty is decoded or the body has no
+    /// waits segment (an older format): use the faculty.
+    ///
+    /// # Security
+    /// The block index is checked against its manifest attribute and the block against its SHA-256 before use
+    /// (NIST SI-7); the edge's samples are shape-checked (`check_checkpoint_edge`) and each waiting sample range-
+    /// checked. A record naming another edge (`wait_key_of`, exact) was chain- and hash-checked at open; it is parsed
+    /// and checked when the faculty is decoded and by `verify`.
+    fn waits_keyed(&self, app: &str, edge: &str) -> Result<Option<VecDeque<u32>>, String> {
+        let dmg = |e: String| format!("body_damaged: {e}");
+        let k = body_waits::key(app, edge);
+        self.waits
+            .with_src(|src| {
+                let Some(seg) = src.seg.as_ref() else {
+                    return Ok(None);
+                };
+                if src.kb_index.is_none() {
+                    src.kb_index = Some(
+                        body_kb::read_index(
+                            seg,
+                            body_waits::MAX_EDGES,
+                            body_waits::MAX_KEY_BYTES,
+                            src.kb_index_sha.as_deref(),
+                        )
+                        .map_err(dmg)?,
+                    );
+                }
+                let src = &*src;
+                let ix = src.kb_index.as_ref().ok_or("body_damaged: a faculty is unusable")?;
+                let mut q = match body_kb::read_one::<VecDeque<u32>>(seg, ix, &k).map_err(dmg)? {
+                    Some(q) => {
+                        // SECURITY: a stored edge is checked as a full checkpoint would check it (CWE-20).
+                        body_waits::check_checkpoint_edge(&k, &q).map_err(dmg)?;
+                        q
+                    }
+                    None => VecDeque::new(),
+                };
+                for o in &src.ops {
+                    // A waiting record whose text names another edge is not this read's (exact, see `wait_key_of`).
+                    if wait_key_of(src.text(o)?).is_some_and(|ae| ae != (app, edge)) {
+                        continue;
+                    }
+                    if let Op::WaitObserve { app: a, edge: e, ms } = src.parse(o).map_err(dmg)? {
+                        if a == app && e == edge {
+                            if !(1..=body_waits::MAX_WAIT_MS).contains(&ms) {
+                                return Err(dmg("bad_settle_ms".into()));
+                            }
+                            q.push_back(ms);
+                            if q.len() > body_waits::MAX_SAMPLES_PER_EDGE {
+                                q.pop_front();
+                            }
+                        }
+                    }
+                }
+                Ok(Some(q))
+            })
+            .map(Option::flatten)
+    }
+
     fn set_radius(&mut self, radius: u32) {
         self.radius = Some(radius);
         if let Some(a) = self.atlas.cell.get_mut() {
@@ -904,8 +1001,8 @@ impl Faculties {
         }
     }
 
-    /// Which faculties are decoded (atlas, ledger, code, skills, competence, trails).
-    fn loaded(&self) -> [bool; 6] {
+    /// Which faculties are decoded (atlas, ledger, code, skills, competence, trails, waits).
+    fn loaded(&self) -> [bool; 7] {
         [
             self.atlas.is_loaded(),
             self.ledger.is_loaded(),
@@ -913,6 +1010,7 @@ impl Faculties {
             self.skills.is_loaded(),
             self.competence.is_loaded(),
             self.trails.is_loaded(),
+            self.waits.is_loaded(),
         ]
     }
 
@@ -929,7 +1027,8 @@ impl Faculties {
                 skills_op(s, op, t, Some(atlas))
             }
             4 => competence_op(self.competence_mut()?, op, t),
-            _ => trails_op(self.trails.get_mut(&dec_trails)?, op, t),
+            5 => trails_op(self.trails.get_mut(&dec_trails)?, op, t),
+            _ => waits_op(self.waits.get_mut(&dec_waits)?, op, t),
         }
     }
 
@@ -953,7 +1052,8 @@ impl Faculties {
             2 => self.code.defer(line, bytes)?,
             3 => self.skills.defer(line, bytes)?,
             4 => self.competence.defer(line, bytes)?,
-            _ => self.trails.defer(line, bytes)?,
+            5 => self.trails.defer(line, bytes)?,
+            _ => self.waits.defer(line, bytes)?,
         };
         if kept {
             return Ok(());
@@ -996,6 +1096,10 @@ impl Faculties {
             Some(b) => b,
             None => self.trails()?.encode()?,
         };
+        let waits = match if pass { self.waits.raw()? } else { None } {
+            Some(b) => b,
+            None => body_kb::encode(&self.waits()?.edges)?,
+        };
         let v = vec![
             ("atlas/json", atlas),
             ("ledger/json", ledger),
@@ -1003,6 +1107,7 @@ impl Faculties {
             ("skills/json", skills),
             ("competence/kb", competence),
             ("trails/kb", trails),
+            ("waits/kb", waits),
         ];
         debug_assert!(v
             .iter()
@@ -1122,6 +1227,7 @@ fn tag_faculty(op: &str) -> Option<usize> {
         ("skill_", 3),
         ("competence_", 4),
         ("trail_", 5),
+        ("wait_", 6),
     ]
     .iter()
     .find(|(p, _)| tag.starts_with(p))
@@ -1135,6 +1241,16 @@ fn competence_domain_of(op: &str) -> Option<&str> {
     let rest = op.strip_prefix(r#"{"k":"competence_record","domain":""#)?;
     let d = &rest[..rest.find('"')?];
     (!d.contains('\\')).then_some(d)
+}
+
+/// The (app, edge) a `wait_observe` record's text names, read without parsing, when the text starts the way this
+/// code writes it (`{"k":"wait_observe","app":"<app>","edge":"<edge>",...`, no escapes); `None` = parse it to know
+/// (NXDB-58.30). Exact: serde refuses a second `app`, `edge` or `k`, so a text that parses names this edge.
+fn wait_key_of(op: &str) -> Option<(&str, &str)> {
+    let rest = op.strip_prefix(r#"{"k":"wait_observe","app":""#)?;
+    let (app, rest) = rest.split_once('"')?;
+    let (edge, _) = rest.strip_prefix(r#","edge":""#)?.split_once('"')?;
+    (!app.contains('\\') && !edge.contains('\\')).then_some((app, edge))
 }
 
 /// Leading text of the trails operations as this code writes them (exact: serde refuses a second `k`, so a text that
@@ -1420,6 +1536,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
             Lazy::pending(lazy("competence/json")?, 4)
         },
         trails: Lazy::pending_kb(lazy("trails/kb")?, 5, kb_sha("trails/kb")),
+        waits: Lazy::pending_kb(lazy("waits/kb")?, 6, kb_sha("waits/kb")),
         radius: None,
         competence_kb: version >= 5,
         current_format: version == FORMATS.len(),
@@ -1567,6 +1684,8 @@ pub struct BodyStatus {
     pub trail_sessions: usize,
     /// Named trails.
     pub trails: usize,
+    /// (app, edge) pairs with learned settle waits (NXDB-58.30).
+    pub wait_edges: usize,
 }
 
 /// A writer left without [`Body::close`] folds as `close` does, best effort (NXDB-58.5c).
@@ -2673,6 +2792,48 @@ impl Body {
         Ok(b)
     }
 
+    // ------------------------------------------------------------------------------------------------ waits
+
+    /// The learned settle waits (read-only), decoded on first use (NXDB-58.30).
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn waits(&self) -> Result<&Waits, String> {
+        self.fac.0.waits()
+    }
+
+    /// Records that the screen of `app` settled `settle_ms` after an action on edge `edge_key` (EMB-30
+    /// `wait_observe`). The time is clamped to 1..=10,000 ms as embodb clamps it; the last 64 per edge are kept.
+    ///
+    /// # Errors
+    /// `bad_app`, `bad_edge`, `too_many_waits` (100,000 edges), `read_only`, journal errors.
+    pub fn wait_observe(&mut self, app: &str, edge_key: &str, settle_ms: u32) -> Result<(), String> {
+        let ms = body_waits::clamp_ms(settle_ms);
+        // SECURITY: names and the edge cap are checked before anything is written (CWE-20, CWE-400).
+        self.fac.0.waits()?.check_observe(app, edge_key, ms)?;
+        let op = Op::WaitObserve {
+            app: app.to_string(),
+            edge: edge_key.to_string(),
+            ms,
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    /// The wait to use after an action on edge `edge_key` of `app`: p95 of the kept settle times + 15 ms, clamped
+    /// to 40..=10,000 ms; 250 ms with no samples (EMB-30 `wait_recommend`). Before the faculty is decoded only the
+    /// edge's block is read.
+    ///
+    /// # Errors
+    /// `bad_app`, `bad_edge`, damage.
+    pub fn wait_recommend(&self, app: &str, edge_key: &str) -> Result<WaitRecommendation, String> {
+        body_waits::check_app(app)?;
+        body_waits::check_edge(edge_key)?;
+        if let Some(q) = self.fac.0.waits_keyed(app, edge_key)? {
+            return Ok(body_waits::recommend_samples(app, edge_key, q.into_iter()));
+        }
+        self.fac.0.waits()?.recommend(app, edge_key)
+    }
+
     // ----------------------------------------------------------------------------------------------- spine
 
     /// Folds the journal into a new checkpoint (no-op when nothing changed since the last one). The journal is
@@ -2769,6 +2930,7 @@ impl Body {
             trail_links: self.fac.0.trails()?.links(),
             trail_sessions: self.fac.0.trails()?.sessions(),
             trails: self.fac.0.trails()?.trails(),
+            wait_edges: self.fac.0.waits()?.edges(),
         })
     }
 
@@ -3252,6 +3414,7 @@ mod tests {
                 b.code_edits().unwrap().is_empty()
                     && b.skills().unwrap().is_empty()
                     && b.competence().unwrap().domains() == 0
+                    && b.waits().unwrap().edges() == 0
             );
             assert!(Body::verify(&dir).is_ok(), "{format}");
         }
@@ -3318,7 +3481,8 @@ mod tests {
     }
 
     /// A body with every faculty filled: two atlas states and an edge proven 3 times, a skill over it, two tasks,
-    /// competence outcomes, two linked items and a named trail. Folded; returns (dir, skill start state).
+    /// competence outcomes, two linked items, a named trail and two settle times. Folded; returns (dir, skill start
+    /// state).
     fn full_body(name: &str) -> (PathBuf, String) {
         let d = tmp(name);
         let mut b = Body::create(&d).unwrap();
@@ -3336,6 +3500,8 @@ mod tests {
         b.trail_touch_at("w", "file:docs/a.md", 1_700_000_000_001).unwrap();
         b.trail_save("t1", "how", &[step("file:docs/a.md", Some("why"))])
             .unwrap();
+        b.wait_observe("mail", "click:button:Compose", 120).unwrap();
+        b.wait_observe("mail", "click:button:Compose", 180).unwrap();
         b.fold().unwrap();
         (d, s1.id)
     }
@@ -3345,23 +3511,23 @@ mod tests {
         let (d, _) = full_body("lazy");
         let eager = Body::open(&d).unwrap().status().unwrap();
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 6], "open decodes nothing");
+        assert_eq!(b.fac.0.loaded(), [false; 7], "open decodes nothing");
         assert_eq!(b.skills().unwrap().len(), 1);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false],
+            [false, false, false, true, false, false, false],
             "a skill list never decodes the atlas"
         );
         assert!(b.competence_assess("app:mail").unwrap().total > 0.0);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false],
+            [false, false, false, true, false, false, false],
             "one domain is read from its block"
         );
         assert_eq!(b.status().unwrap(), eager, "lazy answers equal eager ones");
-        assert_eq!(b.fac.0.loaded(), [true; 6]);
+        assert_eq!(b.fac.0.loaded(), [true; 7]);
         // Debug names what is decoded, never the content.
-        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true])"));
+        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true, true])"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3410,7 +3576,7 @@ mod tests {
         w.fold().unwrap();
         assert_eq!(
             w.fac.0.loaded(),
-            [false, false, false, false, true, false],
+            [false, false, false, false, true, false, false],
             "only the changed faculty decoded"
         );
         drop(w);
@@ -3438,13 +3604,13 @@ mod tests {
             w.skill_forget("open_compose").unwrap();
         }
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 6], "tail records are not applied at open");
+        assert_eq!(b.fac.0.loaded(), [false; 7], "tail records are not applied at open");
         assert_eq!(b.seq - b.ckpt.seq, 5);
         assert!(
             b.skills().unwrap().is_empty(),
             "a deferred forget is applied on first use"
         );
-        assert_eq!(b.fac.0.loaded(), [false, false, false, true, false, false]);
+        assert_eq!(b.fac.0.loaded(), [false, false, false, true, false, false, false]);
         assert_eq!(b.ledger().unwrap().progress().pending, 3);
         let lazy = b.status().unwrap();
         // The same body replayed record by record (history at the end of time) gives the same state.
@@ -3523,7 +3689,7 @@ mod tests {
             "an unknown domain is no evidence"
         );
         assert_eq!(b.competence_assess_at("no-colon", now).unwrap_err(), "bad_domain");
-        assert_eq!(b.fac.0.loaded(), [false; 6], "no faculty decoded for keyed reads");
+        assert_eq!(b.fac.0.loaded(), [false; 7], "no faculty decoded for keyed reads");
         // Tail records for a domain count in a keyed read, as in a replay.
         {
             let mut w = Body::open_rw(&d).unwrap();
@@ -3753,8 +3919,13 @@ mod tests {
                 }],
             },
             Op::TrailForget { item: "file:a".into() },
+            Op::WaitObserve {
+                app: "app".into(),
+                edge: "a->b".into(),
+                ms: 120,
+            },
         ];
-        let mut seen = [false; 18];
+        let mut seen = [false; 19];
         for op in &ops {
             seen[match op {
                 Op::AtlasState { .. } => 0,
@@ -3775,6 +3946,7 @@ mod tests {
                 Op::TrailEnd { .. } => 15,
                 Op::TrailSave { .. } => 16,
                 Op::TrailForget { .. } => 17,
+                Op::WaitObserve { .. } => 18,
             }] = true;
             let text = serde_json::to_string(op).unwrap();
             assert_eq!(tag_faculty(&text), Some(faculty_of(op)), "{text}");
@@ -3800,6 +3972,26 @@ mod tests {
             competence_domain_of(r#"{"k":"competence_record","ok":true,"domain":"app:x"}"#),
             None
         );
+        // The edge of a wait record is read from the text serde writes (exact), else parsed (NXDB-58.30).
+        let rec = serde_json::to_string(&ops[18]).unwrap();
+        assert_eq!(wait_key_of(&rec), Some(("app", "a->b")));
+        let quoted = Op::WaitObserve {
+            app: "say \"hi\"".into(),
+            edge: "e".into(),
+            ms: 1,
+        };
+        assert_eq!(
+            wait_key_of(&serde_json::to_string(&quoted).unwrap()),
+            None,
+            "escapes are parsed"
+        );
+        for text in [
+            r#"{"k":"wait_observe","edge":"e","app":"app","ms":1}"#,
+            r#"{"k":"wait_observe","app":"ap\u0070","edge":"e","ms":1}"#,
+            r#"{"k":"wait_observe","app":"app","ms":1,"edge":"e"}"#,
+        ] {
+            assert_eq!(wait_key_of(text), None, "{text}");
+        }
         // A waiting record filed under the wrong faculty is refused, never applied.
         let mut src = Src {
             fac: 4,
@@ -3947,7 +4139,7 @@ mod tests {
             "How the login bug was tracked down"
         );
         assert_eq!(b.trails_through(parse).unwrap()[0].0, "login-bug");
-        assert_eq!(b.fac.0.loaded(), [false; 6], "keyed reads decode nothing");
+        assert_eq!(b.fac.0.loaded(), [false; 7], "keyed reads decode nothing");
         drop(b);
         let mut w = Body::open_rw(&d).unwrap();
         w.trail_touch_at("work", "file:docs/new.md", now + 5).unwrap();
@@ -4210,6 +4402,114 @@ mod tests {
             .unwrap()
             .trail_recall_at("file:f00", None, 100, now)
             .is_ok());
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// nexus-embodb tests/part2.rs EMB-30 (WaitBook p95 recommendation) on a journaled body, plus the NXDB parts:
+    /// clamps and refusals before a record, the 64-sample window, history and verify.
+    #[test]
+    fn learned_waits_answer_as_embodb_on_the_body() {
+        let d = tmp("waits");
+        let mut b = Body::create(&d).unwrap();
+        assert_eq!(
+            b.wait_recommend("browser", "open-dialog").unwrap().wait_ms,
+            250,
+            "no samples: embodb's default"
+        );
+        for ms in [40u32, 50, 420] {
+            b.wait_observe("browser", "open-dialog", ms).unwrap();
+        }
+        let w = b.wait_recommend("browser", "open-dialog").unwrap();
+        assert_eq!(
+            w.wait_ms,
+            50 + 15,
+            "((3-1)*95)/100 == idx 1 == 50 ms when sorted [40,50,420]"
+        );
+        let t3 = b.status().unwrap().last_t;
+        // Records share a millisecond when written within one: step past it so `t3` ends at the third.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        b.wait_observe("browser", "open-dialog", 430).unwrap();
+        assert!(b.wait_recommend("browser", "open-dialog").unwrap().p95_ms >= 420);
+        // Clamped as embodb clamps on write.
+        b.wait_observe("browser", "slow", 999_999).unwrap();
+        b.wait_observe("browser", "instant", 0).unwrap();
+        assert_eq!(b.wait_recommend("browser", "slow").unwrap().p95_ms, 10_000);
+        assert_eq!(b.wait_recommend("browser", "instant").unwrap().wait_ms, 40);
+        // SECURITY: bad names are refused before anything is written (CWE-20).
+        let seq = b.status().unwrap().seq;
+        assert_eq!(b.wait_observe("", "e", 5).unwrap_err(), "bad_app");
+        assert_eq!(b.wait_observe("a", "x\ny", 5).unwrap_err(), "bad_edge");
+        assert_eq!(b.wait_observe("a", &"e".repeat(257), 5).unwrap_err(), "bad_edge");
+        assert_eq!(b.wait_recommend("a\u{7}", "e").unwrap_err(), "bad_app");
+        assert_eq!(b.status().unwrap().seq, seq, "a refused write leaves no record");
+        // The last 64 settle times per edge are kept.
+        for i in 0..100 {
+            b.wait_observe("browser", "many", 100 + i).unwrap();
+        }
+        let r = b.wait_recommend("browser", "many").unwrap();
+        assert_eq!((r.sample_count, r.p50_ms, r.p95_ms, r.wait_ms), (64, 167, 195, 210));
+        assert_eq!(b.status().unwrap().wait_edges, 4);
+        drop(b);
+        // What the body would have recommended then.
+        let then = Body::history_at(&d, t3).unwrap();
+        assert_eq!(then.wait_recommend("browser", "open-dialog").unwrap().wait_ms, 65);
+        assert_eq!(then.wait_recommend("browser", "many").unwrap().sample_count, 0);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A keyed wait read (one edge's block plus the waiting tail records for it) equals the decoded faculty and a
+    /// full replay, with tail records written by this code and in other valid forms (NXDB-58.30).
+    #[test]
+    fn keyed_wait_reads_equal_the_decoded_faculty() {
+        let d = tmp("waits-keyed");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut rnd = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let edges: Vec<String> = (0..40).map(|i| format!("click:button:{i}")).collect();
+        for _ in 0..3_000 {
+            let e = &edges[rnd(edges.len() as u64) as usize];
+            b.wait_observe(["mail", "calc"][rnd(2) as usize], e, 1 + rnd(900) as u32)
+                .unwrap();
+        }
+        b.fold().unwrap();
+        for _ in 0..90 {
+            let e = &edges[rnd(8) as usize];
+            b.wait_observe("mail", e, 1 + rnd(900) as u32).unwrap();
+        }
+        b.wait_observe("mail", "say \"hi\"", 77).unwrap();
+        drop(b);
+        // Valid records in forms this code never writes: fields reordered, an escaped edge.
+        append_line(
+            &d,
+            r#"{"ms":901,"edge":"click:button:3","app":"mail","k":"wait_observe"}"#,
+        );
+        append_line(
+            &d,
+            r#"{"k":"wait_observe","app":"mail","edge":"click:button:\u0034","ms":902}"#,
+        );
+        let keyed = Body::open(&d).unwrap();
+        assert!(keyed.seq > keyed.ckpt.seq, "a live tail");
+        let full = Body::open(&d).unwrap();
+        full.waits().unwrap();
+        let replay = Body::history_at(&d, u64::MAX).unwrap();
+        for app in ["mail", "calc", "none"] {
+            for e in edges.iter().map(String::as_str).chain(["say \"hi\"", "unknown"]) {
+                let k = keyed.wait_recommend(app, e).unwrap();
+                assert_eq!(k, full.wait_recommend(app, e).unwrap(), "{app} {e}");
+                assert_eq!(k, replay.wait_recommend(app, e).unwrap(), "{app} {e}");
+            }
+        }
+        assert!(!keyed.fac.0.waits.is_loaded(), "recommend reads one edge's block");
+        assert_eq!(keyed.fac.0.loaded(), [false; 7]);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         let _ = std::fs::remove_dir_all(&d);
     }

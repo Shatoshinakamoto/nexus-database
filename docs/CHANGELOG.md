@@ -2,6 +2,29 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.30: learned settle waits on the body)
+
+### Added
+- Waits faculty (`crates/nxdb/src/body_waits.rs`, EMB-30 of nexus-embodb): the last 64 settle times of every (app,
+  atlas edge), clamped to 1..10,000 ms, and a recommended wait of p95 + 15 ms (40..10,000; 250 with no samples).
+  Operation `wait_observe`; checkpoint segment `waits/kb` (keyed blocks); body format `nxdb-embodied-v7` (v1..v6 still
+  read; the next fold writes v7). At most 100,000 edges (`too_many_waits`).
+- `nxdb body wait observe|recommend` (recommend `--at`); MCP `wait_recommend` (read) and `wait_observe`
+  (`--allow-write`), embodb's names, schemas and answers (33 body tools); `Body::{wait_observe, wait_recommend,
+  waits}`, status `wait_edges`.
+- Keyed wait reads after a reopen: one edge's block plus the waiting records for that edge (records naming another
+  edge skipped by their exact leading text, any other form parsed).
+- Bench workload M (`--waits EPISODES [--wait-edges E] [--waits-only]`): the EMB-30 flaky-wait study on both real
+  stores.
+- Tests: waits faculty (embodb's percentiles, checks, caps, hostile checkpoint entries), embodb's EMB-30 and MCP waits
+  tests mirrored, keyed reads equal the decoded faculty and a replay, wait record key read equals the parse; 257 nxdb
+  tests.
+- Docs: features/body-waits.md, research/nxdb58-waits.md (+ data); plan row NXDB-58.30 built; new rows 58.0b
+  (journal bytes) and 58.30b (small-sample waits).
+
+### Fixed
+- docs/features/mcp-server.md listed no trails error codes (NXDB-58.11); trails and waits codes added.
+
 ## 2026-12-13 (NXDB-58.11: associative trails on the body)
 
 ### Added

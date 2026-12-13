@@ -1,0 +1,409 @@
+{
+ "row": "NXDB-58.30",
+ "bench": "scripts/bench/body_vs_embodb workload M (--waits EPISODES --wait-edges E --waits-only)",
+ "date": "2026-12-13",
+ "runs": {
+  "study_400x10": {
+   "seed_59": {
+    "episodes": 400,
+    "edges": 10,
+    "edges_seen": 10,
+    "recommend_same": 400,
+    "flaky_steps": {
+     "fixed_150ms": 190,
+     "fixed_500ms": 0,
+     "learned": 29
+    },
+    "total_wait_s": {
+     "fixed_150ms": 60.0,
+     "fixed_500ms": 200.0,
+     "learned": 116.01
+    },
+    "bytes": {
+     "embodb_waits": 53248,
+     "nxdb_body_folder": 150984,
+     "nxdb_checkpoint": 48531
+    },
+    "reopen_to_recommend_us_median_of_7": {
+     "embodb": 65.1,
+     "embodb_live": 79.7,
+     "nxdb_after_fold": 26.3,
+     "nxdb_as_left": 38.3,
+     "nxdb_live_tail": 43.2,
+     "nxdb_live_tail_worst": 71.3,
+     "same": true,
+     "tail_records_as_left": 18,
+     "tail_records_live": 18,
+     "tail_records_live_worst": 75
+    },
+    "close_us": 10.9,
+    "calls": {
+     "observe": {
+      "nxdb": {
+       "p50_us": 85.81,
+       "p90_us": 128.05,
+       "p99_us": 603.57,
+       "mean_us": 106.75
+      },
+      "embodb": {
+       "p50_us": 602.55,
+       "p90_us": 696.5,
+       "p99_us": 1017.05,
+       "mean_us": 618.31
+      }
+     },
+     "recommend": {
+      "nxdb": {
+       "p50_us": 1.69,
+       "p90_us": 2.27,
+       "p99_us": 5.24,
+       "mean_us": 1.82
+      },
+      "embodb": {
+       "p50_us": 20.34,
+       "p90_us": 24.66,
+       "p99_us": 40.66,
+       "mean_us": 20.47
+      }
+     }
+    }
+   },
+   "seed_60": {
+    "episodes": 400,
+    "edges": 10,
+    "edges_seen": 10,
+    "recommend_same": 400,
+    "flaky_steps": {
+     "fixed_150ms": 201,
+     "fixed_500ms": 0,
+     "learned": 35
+    },
+    "total_wait_s": {
+     "fixed_150ms": 60.0,
+     "fixed_500ms": 200.0,
+     "learned": 118.197
+    },
+    "bytes": {
+     "embodb_waits": 53248,
+     "nxdb_body_folder": 150976,
+     "nxdb_checkpoint": 48537
+    },
+    "reopen_to_recommend_us_median_of_7": {
+     "embodb": 67.2,
+     "embodb_live": 73.8,
+     "nxdb_after_fold": 26.4,
+     "nxdb_as_left": 36.1,
+     "nxdb_live_tail": 37.3,
+     "nxdb_live_tail_worst": 71.1,
+     "same": true,
+     "tail_records_as_left": 17,
+     "tail_records_live": 17,
+     "tail_records_live_worst": 75
+    },
+    "close_us": 10.7,
+    "calls": {
+     "observe": {
+      "nxdb": {
+       "p50_us": 60.97,
+       "p90_us": 133.38,
+       "p99_us": 731.87,
+       "mean_us": 94.95
+      },
+      "embodb": {
+       "p50_us": 493.07,
+       "p90_us": 640.76,
+       "p99_us": 990.71,
+       "mean_us": 518.54
+      }
+     },
+     "recommend": {
+      "nxdb": {
+       "p50_us": 1.9,
+       "p90_us": 2.55,
+       "p99_us": 8.0,
+       "mean_us": 2.17
+      },
+      "embodb": {
+       "p50_us": 20.45,
+       "p90_us": 25.73,
+       "p99_us": 44.43,
+       "mean_us": 21.31
+      }
+     }
+    }
+   },
+   "seed_61": {
+    "episodes": 400,
+    "edges": 10,
+    "edges_seen": 10,
+    "recommend_same": 400,
+    "flaky_steps": {
+     "fixed_150ms": 211,
+     "fixed_500ms": 0,
+     "learned": 29
+    },
+    "total_wait_s": {
+     "fixed_150ms": 60.0,
+     "fixed_500ms": 200.0,
+     "learned": 122.797
+    },
+    "bytes": {
+     "embodb_waits": 53248,
+     "nxdb_body_folder": 150988,
+     "nxdb_checkpoint": 48544
+    },
+    "reopen_to_recommend_us_median_of_7": {
+     "embodb": 72.0,
+     "embodb_live": 73.5,
+     "nxdb_after_fold": 27.2,
+     "nxdb_as_left": 40.4,
+     "nxdb_live_tail": 41.9,
+     "nxdb_live_tail_worst": 68.0,
+     "same": true,
+     "tail_records_as_left": 18,
+     "tail_records_live": 18,
+     "tail_records_live_worst": 75
+    },
+    "close_us": 9.1,
+    "calls": {
+     "observe": {
+      "nxdb": {
+       "p50_us": 90.17,
+       "p90_us": 195.48,
+       "p99_us": 831.42,
+       "mean_us": 124.02
+      },
+      "embodb": {
+       "p50_us": 642.38,
+       "p90_us": 881.93,
+       "p99_us": 1758.83,
+       "mean_us": 709.41
+      }
+     },
+     "recommend": {
+      "nxdb": {
+       "p50_us": 1.81,
+       "p90_us": 3.09,
+       "p99_us": 21.65,
+       "mean_us": 2.43
+      },
+      "embodb": {
+       "p50_us": 20.38,
+       "p90_us": 27.89,
+       "p99_us": 48.27,
+       "mean_us": 21.65
+      }
+     }
+    }
+   }
+  },
+  "scale_20000x1000": {
+   "seed_59": {
+    "episodes": 20000,
+    "edges": 1000,
+    "edges_seen": 1000,
+    "recommend_same": 20000,
+    "flaky_steps": {
+     "fixed_150ms": 10070,
+     "fixed_500ms": 0,
+     "learned": 2640
+    },
+    "total_wait_s": {
+     "fixed_150ms": 3000.0,
+     "fixed_500ms": 10000.0,
+     "learned": 5879.178
+    },
+    "bytes": {
+     "embodb_waits": 1548288,
+     "nxdb_body_folder": 4540462,
+     "nxdb_checkpoint": 150314
+    },
+    "reopen_to_recommend_us_median_of_7": {
+     "embodb": 91.1,
+     "embodb_live": 80.6,
+     "nxdb_after_fold": 34.6,
+     "nxdb_as_left": 38.3,
+     "nxdb_live_tail": 42.3,
+     "nxdb_live_tail_worst": 81.6,
+     "same": true,
+     "tail_records_as_left": 4,
+     "tail_records_live": 4,
+     "tail_records_live_worst": 74
+    },
+    "close_us": 111.2,
+    "calls": {
+     "observe": {
+      "nxdb": {
+       "p50_us": 99.66,
+       "p90_us": 165.05,
+       "p99_us": 1333.56,
+       "mean_us": 135.41
+      },
+      "embodb": {
+       "p50_us": 620.45,
+       "p90_us": 801.01,
+       "p99_us": 1219.45,
+       "mean_us": 653.11
+      }
+     },
+     "recommend": {
+      "nxdb": {
+       "p50_us": 2.27,
+       "p90_us": 3.55,
+       "p99_us": 5.77,
+       "mean_us": 2.59
+      },
+      "embodb": {
+       "p50_us": 23.51,
+       "p90_us": 36.22,
+       "p99_us": 59.51,
+       "mean_us": 25.59
+      }
+     }
+    }
+   },
+   "seed_60": {
+    "episodes": 20000,
+    "edges": 1000,
+    "edges_seen": 1000,
+    "recommend_same": 20000,
+    "flaky_steps": {
+     "fixed_150ms": 9985,
+     "fixed_500ms": 0,
+     "learned": 2667
+    },
+    "total_wait_s": {
+     "fixed_150ms": 3000.0,
+     "fixed_500ms": 10000.0,
+     "learned": 5850.171
+    },
+    "bytes": {
+     "embodb_waits": 1564672,
+     "nxdb_body_folder": 4540373,
+     "nxdb_checkpoint": 150227
+    },
+    "reopen_to_recommend_us_median_of_7": {
+     "embodb": 77.4,
+     "embodb_live": 68.1,
+     "nxdb_after_fold": 43.0,
+     "nxdb_as_left": 43.7,
+     "nxdb_live_tail": 46.4,
+     "nxdb_live_tail_worst": 84.0,
+     "same": true,
+     "tail_records_as_left": 11,
+     "tail_records_live": 11,
+     "tail_records_live_worst": 74
+    },
+    "close_us": 110.5,
+    "calls": {
+     "observe": {
+      "nxdb": {
+       "p50_us": 101.55,
+       "p90_us": 179.34,
+       "p99_us": 1355.44,
+       "mean_us": 142.23
+      },
+      "embodb": {
+       "p50_us": 642.89,
+       "p90_us": 871.49,
+       "p99_us": 1460.96,
+       "mean_us": 690.6
+      }
+     },
+     "recommend": {
+      "nxdb": {
+       "p50_us": 2.4,
+       "p90_us": 3.68,
+       "p99_us": 7.12,
+       "mean_us": 2.73
+      },
+      "embodb": {
+       "p50_us": 25.05,
+       "p90_us": 38.02,
+       "p99_us": 63.16,
+       "mean_us": 26.88
+      }
+     }
+    }
+   },
+   "seed_61": {
+    "episodes": 20000,
+    "edges": 1000,
+    "edges_seen": 1000,
+    "recommend_same": 20000,
+    "flaky_steps": {
+     "fixed_150ms": 9926,
+     "fixed_500ms": 0,
+     "learned": 2651
+    },
+    "total_wait_s": {
+     "fixed_150ms": 3000.0,
+     "fixed_500ms": 10000.0,
+     "learned": 5820.515
+    },
+    "bytes": {
+     "embodb_waits": 1560576,
+     "nxdb_body_folder": 4540048,
+     "nxdb_checkpoint": 150238
+    },
+    "reopen_to_recommend_us_median_of_7": {
+     "embodb": 63.6,
+     "embodb_live": 82.0,
+     "nxdb_after_fold": 34.1,
+     "nxdb_as_left": 37.0,
+     "nxdb_live_tail": 42.3,
+     "nxdb_live_tail_worst": 77.3,
+     "same": true,
+     "tail_records_as_left": 4,
+     "tail_records_live": 4,
+     "tail_records_live_worst": 74
+    },
+    "close_us": 89.6,
+    "calls": {
+     "observe": {
+      "nxdb": {
+       "p50_us": 95.95,
+       "p90_us": 166.81,
+       "p99_us": 1338.14,
+       "mean_us": 133.93
+      },
+      "embodb": {
+       "p50_us": 624.7,
+       "p90_us": 809.32,
+       "p99_us": 1219.79,
+       "mean_us": 657.94
+      }
+     },
+     "recommend": {
+      "nxdb": {
+       "p50_us": 2.25,
+       "p90_us": 3.46,
+       "p99_us": 5.82,
+       "mean_us": 2.54
+      },
+      "embodb": {
+       "p50_us": 23.93,
+       "p90_us": 35.53,
+       "p99_us": 62.18,
+       "mean_us": 25.81
+      }
+     }
+    }
+   }
+  }
+ },
+ "after_trim_bytes_scale_seed_59": {
+  "nxdb_body_folder": 300628,
+  "embodb_waits": 1548288
+ },
+ "embodb_published_study_reproduced": {
+  "learned_flaky": 19,
+  "fixed_150ms_flaky": 400,
+  "episodes": 400,
+  "learned_wait_s": 187.477,
+  "edge_parities_drawn": [
+   1
+  ],
+  "note": "LCG low bit alternates; two draws per episode so every edge index is odd (heavy)"
+ }
+}

@@ -105,6 +105,10 @@ const PASSED_CODES: &[&str] = &[
     "bad_trail",
     "too_many_trails",
     "unknown_trail",
+    // waits (NXDB-58.30; `bad_app` above)
+    "bad_edge",
+    "bad_settle_ms",
+    "too_many_waits",
     // body
     "read_only",
     "body_poisoned",
@@ -264,6 +268,14 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
                                                  "note": {"type": "string", "maxLength": 1024}},
                                   "required": ["item"], "additionalProperties": false}}}),
                  &["name", "title", "steps"])),
+        // NXDB-58.30 (EMB-30): learned settle waits.
+        d("wait_recommend", false, "waits",
+          "Recommend learned p95 + margin settle wait budget for an atlas edge.",
+          schema(json!({"app": app, "edge_key": {"type": "string", "maxLength": 256}}), &["app", "edge_key"])),
+        d("wait_observe", true, "waits", "Record observed settle latency for an atlas edge.",
+          schema(json!({"app": app, "edge_key": {"type": "string", "maxLength": 256},
+                        "settle_ms": {"type": "integer", "minimum": 1, "maximum": 10000}}),
+                 &["app", "edge_key", "settle_ms"])),
     ]
 }
 
@@ -362,7 +374,7 @@ impl BodyTools {
 
     fn has(&self, faculty: &str) -> bool {
         match faculty {
-            "atlas" | "ledger" | "skills" | "competence" | "trails" => self.body.is_some(),
+            "atlas" | "ledger" | "skills" | "competence" | "trails" | "waits" => self.body.is_some(),
             "code" => self.code.is_some(),
             "code_edit" => self.code.is_some() && self.body.is_some(),
             _ => false,
@@ -696,6 +708,22 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!({"saved": true}))
             }
+            "wait_recommend" => {
+                let w = body
+                    .ok_or(McpError("not_configured"))?
+                    .wait_recommend(req_s("app")?, req_s("edge_key")?)
+                    .map_err(fail)?;
+                Ok(json!(w))
+            }
+            "wait_observe" => {
+                // The schema check (mcp.rs) already refused a time outside 1..=10,000 ms; clamped again as embodb
+                // does, so no other value reaches the journal (CWE-20).
+                let ms = req_u("settle_ms")?.clamp(1, 10_000) as u32;
+                body.ok_or(McpError("not_configured"))?
+                    .wait_observe(req_s("app")?, req_s("edge_key")?, ms)
+                    .map_err(fail)?;
+                Ok(json!({"recorded": true}))
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -758,7 +786,9 @@ mod tests {
                 "trail_recall",
                 "trail_get",
                 "trail_touch",
-                "trail_save"
+                "trail_save",
+                "wait_recommend",
+                "wait_observe"
             ]
         );
         for d in defs() {

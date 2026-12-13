@@ -1,4 +1,4 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v6`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v7`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
 
@@ -27,7 +27,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v6` (written since NXDB-58.11; v5 since NXDB-58.5c); `-v5` .. `-v1` are still read (see the segment rule below; the next fold writes v6) |
+| `body_format` | string | `nxdb-embodied-v7` (written since NXDB-58.30; v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v6` .. `-v1` are still read (see the segment rule below; the next fold writes v7) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -39,17 +39,18 @@ Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are 
 Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
 `{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3), `competence/json` =
 `{domain: [[ok, weight, at], ...]}` (v4 only), `competence/kb` = the same map as keyed blocks (since v5, below),
-`trails/kb` = the trails faculty as keyed blocks (since v6, below); strict JSON (unknown keys refused), at most 1 GiB
-each.
+`trails/kb` = the trails faculty as keyed blocks (since v6, below), `waits/kb` = the learned waits as keyed blocks
+(since v7, below); strict JSON (unknown keys refused), at most 1 GiB each.
 
 **Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
-+ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`).
++ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`).
 A missing one, or
 one from another version, is refused (a v2 checkpoint carrying `skills/json` is damage, not an upgrade). Faculties a
 version does not have start empty.
 
-**Keyed blocks (`competence/kb` NXDB-58.5c, `trails/kb` NXDB-58.11, `crates/nxdb/src/body_kb.rs`):** one key's value
-(one competence domain, one trails item) can be read without decoding the others.
+**Keyed blocks (`competence/kb` NXDB-58.5c, `trails/kb` NXDB-58.11, `waits/kb` NXDB-58.30,
+`crates/nxdb/src/body_kb.rs`):** one key's value (one competence domain, one trails item, one wait edge) can be read
+without decoding the others.
 
 | Part | Bytes | Meaning |
 |---|---|---|
@@ -98,6 +99,14 @@ adds), the faculty is decoded instead, because what a cap drops depends on every
 item's `x` list and each listed trail's block (which must hold the item), with waiting saves and forgets applied;
 `trail_get` reads one `t:` block and applies them. Cross-entry checks (both directions, counts, the `x` index) run when
 the faculty is decoded and in `verify`.
+
+**Waits keys (`waits/kb`, v7, `crates/nxdb/src/body_waits.rs`):** key `<app>\n<edge>` (app 1..128 bytes, edge
+1..256 bytes, no control characters, so the newline is unambiguous), value `[ms, ...]`: 1..64 settle times of
+1..10,000 ms, oldest first. At most 100,000 keys. A keyed `wait_recommend` reads the key's block and applies the
+waiting `wait_observe` records for that edge; a record whose text starts `{"k":"wait_observe","app":"<a>","edge":"<e>"`
+with no escapes and names another edge is skipped (serde refuses a second `app`, `edge` or `k`, so such a text that
+parses names that edge); any other form is parsed. Skipped records are checked when the faculty is decoded and by
+`verify`.
 
 **Reading (NXDB-58.5b, 58.5c):** an open checks the attributes, the segment rule and each segment's size, and keeps one
 handle on the file; a segment's chunks are read and SHA-checked against the manifest, and the segment decoded, only
@@ -207,6 +216,7 @@ At most 10,000 domains and 5,000,000 outcomes per body.
 | `trail_end` | `session` | name valid; the session's window is dropped (links stay) (v6) |
 | `trail_save` | `name, title, steps` | trail rules above; a new name only under 10,000 trails; `created_ms` = the record time (v6) |
 | `trail_forget` | `item` | reference valid; its links (both ways), its steps (a trail left empty goes) and its place in every window removed (v6) |
+| `wait_observe` | `app, edge, ms` | app and edge valid; `ms` 1..10,000 (writers clamp before writing); a new edge only under 100,000 edges; the edge keeps its last 64 (v7) |
 
 Unknown `k` values and unknown fields are refused.
 
@@ -233,9 +243,9 @@ permissions as the body.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v7`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v6 readers still read v1..v5 bodies). A segment that changes encoding gets a new name with a span in
-`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (waits, done criteria, ...) adds its
+A new operation or field is a new format name (`nxdb-embodied-v8`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v7 readers still read v1..v6 bodies). A segment that changes encoding gets a new name with a span in
+`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (done criteria, ...) adds its
 operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
 (`body.rs`), with a hostile-input test, a replay test and a verify test.
 

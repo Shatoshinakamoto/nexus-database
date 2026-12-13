@@ -36,6 +36,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.11, trails** (`body_trails.rs`, EMB-11): links learned between items touched in one working session,
   recall of an item's strongest associates, named trails and forget; the same recalls as embodb, fixed-point strengths,
   windows that survive a restart. Own page: [body-trails.md](body-trails.md).
+* **NXDB-58.30, learned waits** (`body_waits.rs`, EMB-30): the last 64 settle times of every (app, atlas edge) and a
+  recommended wait (p95 + 15 ms) instead of a fixed sleep; the same recommendations as embodb, one edge's block read
+  after a reopen. Own page: [body-waits.md](body-waits.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).
@@ -60,7 +63,7 @@ flowchart LR
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
 * **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`,
-  `competence/kb` and `trails/kb`: keyed blocks, NXDB-58.5c / 58.11; a checkpoint of format vN holds exactly the
+  `competence/kb`, `trails/kb` and `waits/kb`: keyed blocks, NXDB-58.5c / 58.11 / 58.30; a checkpoint of format vN holds exactly the
   segments of vN;
   attributes: sequence, head, journal offset, base) through a temp file and an atomic rename. A writer folds by itself
   every 20,000 records or when the journal tail reaches 16 KiB or a 32nd of the checkpoint, whichever is larger

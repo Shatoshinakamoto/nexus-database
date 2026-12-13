@@ -1,5 +1,30 @@
 # Security log
 
+## 2026-12-13 — Learned waits faculty: bounded, validated settle times in the body journal (NXDB-58.30)
+- **Type:** hardening (new faculty parsed from an untrusted folder and from model input; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-209, CWE-345, CWE-400, CWE-770, CWE-1284
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_waits.rs` (new), `body.rs` (format v7, `wait_observe`, keyed wait read,
+  `wait_key_of`), `mcp_body.rs` (2 tools, 3 codes), `bin/nxdb.rs` (`body wait`)
+- **What changed:** app names (1..128 bytes) and edge keys (1..256 bytes) must have no control characters (so the
+  `app\nedge` key is unambiguous); over MCP the app must match `^[A-Za-z0-9._:-]{1,64}$` and the time 1..10,000 ms;
+  writers clamp times to 1..10,000 ms; checked before a write and again on every replay and checkpoint read (a stored
+  sample out of range is damage). Caps: 64 samples per edge, 100,000 edges, one record <= 32 KiB. The write tool
+  exists only with `--allow-write`; errors are allow-listed codes. A keyed read skips a tail record for another edge
+  only when its text has the exact form this code writes (no escapes), which serde would parse to that edge (test).
+- **Why it is secure now:** hostile names and times are refused or clamped before anything is stored (CWE-20,
+  CWE-1284); memory and disk stay bounded (CWE-400, CWE-770); no checkpoint byte is used before its block hash
+  matched an index that matched the verified manifest (NIST SI-7, CWE-345); a model needs the operator's
+  `--allow-write` to change the agent's timings (NIST AC-6).
+- **Accepted risk:** a recommended wait is advice; the executor confirms the screen state before acting. A skipped
+  tail record is parsed and checked at full decode and in `verify`. App names and edge keys are clear text
+  (owner-only files).
+- **Verification:** `cargo test -p nxdb` (257 pass; new: hostile waits entries, caps, refusals before a record, keyed
+  reads equal the decoded faculty and a replay, wait record key read equals the parse, MCP read-only server and
+  schema refusals, CLI refusals); `cargo clippy -p nxdb --all-targets -- -D warnings` clean; Windows type check
+  (`cargo check --target x86_64-pc-windows-msvc`) of the body files passes; dependencies unchanged (OSV check
+  2026-12-12 clean).
+
 ## 2026-12-13 — Trails faculty, keyed blocks v2 with per-block hashes, text-read tail touches (NXDB-58.11)
 - **Type:** hardening (new faculty and on-disk structure parsed from an untrusted folder and from model input;
   integrity checks moved from chunks to blocks without weakening them; fail closed)
