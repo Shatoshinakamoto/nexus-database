@@ -1,6 +1,6 @@
 //! File: scripts/bench/body_vs_embodb/src/main.rs
 //!
-//! Purpose: NXDB-58.0..58.2 measurement (plan section 2.16): the same embodied workloads on the NXDB body spine
+//! Purpose: NXDB-58.0..58.5 measurement (plan section 2.16): the same embodied workloads on the NXDB body spine
 //! (crates/nxdb/src/body*.rs) and on nexus-embodb (SQLite, crates/nexus-embodb in nexus-engine), with the same
 //! inputs, in the same process, on the same drive. Both sides write durably on every call (NXDB: one journal line
 //! + fdatasync; embodb: SQLite autocommit with its defaults, rollback journal + synchronous=FULL).
@@ -15,11 +15,14 @@
 //! (I, NXDB-58.4, with --mcp ROUNDS) the MCP servers: the same JSON-RPC tool calls (observe, record, plan, task
 //! add / next / start / finish / status, code find / read / replace / undo) sent to `nxdb mcp`'s server and to
 //! `nexus-embodb mcp`'s server in process, per-tool latency of the whole call (parse, validate, act, answer),
-//! answers compared.
+//! answers compared; (J, NXDB-58.5, with --skills CHAINS) skills: CHAINS proven routes of 8 steps (every third a
+//! `type` step) recorded on both atlases, compiled into skills, each run once to the goal (every tenth diverges at
+//! its second step and gets a replan), exported, cross-imported (embodb export into NXDB and back), reopened;
+//! compiled skills, run statuses, replans and export digests compared, latency per call, bytes.
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
-//!        [--code-only] [--mcp ROUNDS [--mcp-only]]
+//!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -274,6 +277,229 @@ fn mcp_workload(root: &Path, rounds: usize, seed: u64) -> Value {
            "files_restored_on_both": same_files, "tools": per_tool})
 }
 
+/// Run status as JSON without the run id (random on both sides, so never compared).
+fn status_key(v: Value) -> Value {
+    let mut v = v;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("run");
+    }
+    v
+}
+
+/// (J) skills on both sides: compile, run, diverge + replan, export, cross-import, reopen. Same atlas inputs.
+fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
+    use nexus_embodb::skills::SkillLibrary as ELib;
+    const LEN: usize = 8;
+    let nb = root.join("skills-nxdb-body");
+    let (ea, es) = (root.join("skills-embodb.atlas"), root.join("skills-embodb.skills"));
+    let mut body = Body::create(&nb).unwrap();
+    let emb = EAtlas::open(&ea).unwrap();
+    let mut lib = ELib::open(&es).unwrap();
+    // Atlas: chain c = screens c*(LEN+1) .. c*(LEN+1)+LEN; step j is `type` when j % 3 == 1, else a click; every
+    // edge succeeds twice and every fourth also fails once (reliability 0.6, still above the 0.5 bar).
+    let mut ids: Vec<Vec<String>> = Vec::with_capacity(chains);
+    let mut state_mismatch = 0usize;
+    for c in 0..chains {
+        let mut chain = Vec::with_capacity(LEN + 1);
+        for j in 0..=LEN {
+            let v = screen(c * (LEN + 1) + j);
+            let a = body.observe_tree("sim", &serde_json::from_value(v.clone()).unwrap()).unwrap();
+            let b = emb.observe_tree("sim", &serde_json::from_value(v).unwrap()).unwrap();
+            state_mismatch += usize::from(a.id != b.id);
+            chain.push(a.id);
+        }
+        for j in 0..LEN {
+            let (kind, target) = if j % 3 == 1 {
+                ("type", "textbox:field".to_string())
+            } else {
+                ("click", format!("button:next{}", letters(j)))
+            };
+            let na = NAction { kind: kind.into(), target: target.clone() };
+            let ea_ = EAction { kind: kind.into(), target };
+            let mut oks = vec![true, true];
+            if (c * LEN + j) % 4 == 0 {
+                oks.push(false);
+            }
+            for ok in oks {
+                body.record(&chain[j], &na, &chain[j + 1], ok).unwrap();
+                emb.record(&chain[j], &ea_, &chain[j + 1], ok).unwrap();
+            }
+        }
+        ids.push(chain);
+    }
+    // Labels on the first 20 chains' ends, for suggest.
+    for (c, chain) in ids.iter().enumerate().take(20) {
+        for (end, id) in [("start", &chain[0]), ("goal", &chain[LEN])] {
+            let l = format!("{end} {}", letters(c));
+            body.label(id, &l).unwrap();
+            emb.label(id, &l).unwrap();
+        }
+    }
+    let mut lat: Lat = Default::default();
+    let push = |lat: &mut Lat, k: &'static str, a: f64, b: f64| {
+        let e = lat.entry(k).or_default();
+        e.0.push(a);
+        e.1.push(b);
+    };
+    let mut mismatch: std::collections::BTreeMap<&'static str, usize> = Default::default();
+    // Compile.
+    for (c, chain) in ids.iter().enumerate() {
+        let name = format!("s{c}");
+        let t = Instant::now();
+        let a = body.skill_compile(&name, &chain[0], &chain[LEN], 2).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        let b = lib.compile(&emb, &name, &chain[0], &chain[LEN], 2).unwrap();
+        push(&mut lat, "compile", ta, us(t));
+        let (va, vb) = (serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap());
+        *mismatch.entry("compile").or_default() += usize::from(va != vb);
+    }
+    // Suggest (labelled pairs with a proven route).
+    let t = Instant::now();
+    let sa = body.skill_suggest("sim", 2).unwrap();
+    let ta = us(t);
+    let t = Instant::now();
+    let sb = lib.suggest(&emb, "sim", 2).unwrap();
+    push(&mut lat, "suggest", ta, us(t));
+    *mismatch.entry("suggest").or_default() += usize::from(sa != sb);
+    let suggested = sa.len();
+    // Run every skill once; every tenth reports the start screen again at step 2 (diverges, gets a replan).
+    let (mut done, mut diverged) = (0usize, 0usize);
+    let mut rng = Rng(seed ^ 0x534b);
+    for (c, chain) in ids.iter().enumerate() {
+        let name = format!("s{c}");
+        let mut args_n = std::collections::BTreeMap::new();
+        let mut args_e = std::collections::HashMap::new();
+        for p in body.skills().get(&name).unwrap().params {
+            let v = format!("typed {}", rng.next());
+            args_n.insert(p.clone(), v.clone());
+            args_e.insert(p, v);
+        }
+        let t = Instant::now();
+        let a = body.skill_begin(&name, &chain[0], args_n).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        let b = lib.begin(&name, &chain[0], args_e).unwrap();
+        push(&mut lat, "begin", ta, us(t));
+        let (ra, rb) = (a.run.clone(), b.run.clone());
+        *mismatch.entry("begin").or_default() +=
+            usize::from(status_key(serde_json::to_value(&a).unwrap()) != status_key(serde_json::to_value(&b).unwrap()));
+        for j in 1..=LEN {
+            let seen = if c % 10 == 0 && j == 2 { &chain[0] } else { &chain[j] };
+            let t = Instant::now();
+            let a = body.skill_observe(&ra, seen).unwrap();
+            let ta = us(t);
+            let t = Instant::now();
+            let b = lib.observe(&emb, &rb, seen).unwrap();
+            push(&mut lat, "observe", ta, us(t));
+            let (va, vb) = (serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap());
+            let (va, vb) = (status_key(va), status_key(vb));
+            // The next step nests its own run id.
+            let strip = |mut v: Value| {
+                if let Some(o) = v.as_object_mut() {
+                    for x in o.values_mut() {
+                        if let Some(xo) = x.as_object_mut() {
+                            xo.remove("run");
+                        }
+                    }
+                }
+                v
+            };
+            *mismatch.entry("observe").or_default() += usize::from(strip(va.clone()) != strip(vb));
+            match va["status"].as_str() {
+                Some("done") => {
+                    done += 1;
+                    break;
+                }
+                Some("diverged") => {
+                    diverged += 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    // Export: same digest on both sides.
+    let mut exports = Vec::with_capacity(chains);
+    for c in 0..chains {
+        let name = format!("s{c}");
+        let t = Instant::now();
+        let a = body.skills().export(&name).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        let b = lib.export(&name).unwrap();
+        push(&mut lat, "export", ta, us(t));
+        *mismatch.entry("export").or_default() += usize::from(a != b);
+        exports.push((a, b));
+    }
+    // Cross-import on every fifth skill: NXDB takes embodb's export, embodb takes NXDB's; re-exports must match.
+    let mut cross = 0usize;
+    for c in (0..chains).step_by(5) {
+        let name = format!("s{c}");
+        let t = Instant::now();
+        body.skill_forget(&name).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        lib.forget(&name).unwrap();
+        push(&mut lat, "forget", ta, us(t));
+        let (a, b) = &exports[c];
+        let t = Instant::now();
+        body.skill_import(b, true).unwrap();
+        let ta = us(t);
+        let t = Instant::now();
+        lib.import_peer(&emb, a).unwrap();
+        push(&mut lat, "import", ta, us(t));
+        let same = body.skills().export(&name).unwrap() == *a && lib.export(&name).unwrap() == *b;
+        *mismatch.entry("cross_import").or_default() += usize::from(!same);
+        cross += 1;
+    }
+    let list_n = body.skills().list(None).len();
+    drop(body);
+    drop(lib);
+    drop(emb);
+    // Reopen to the first list (NXDB: the whole body; embodb: the skill library only).
+    let t = Instant::now();
+    let body = Body::open(&nb).unwrap();
+    let a = body.skills().list(None).len();
+    let ta = us(t);
+    let t = Instant::now();
+    let lib = ELib::open(&es).unwrap();
+    let b = lib.list(None).unwrap().len();
+    let tb = us(t);
+    // embodb with its atlas too (what a run needs), for a like-for-like open of both faculties.
+    let t = Instant::now();
+    let emb = EAtlas::open(&ea).unwrap();
+    let tb_atlas = tb + us(t);
+    drop((lib, emb));
+    let bytes_before = dir_bytes(&nb);
+    // Fold (checkpoint the journal), then open again: the normal state after 20k records or `nxdb body fold`.
+    drop(body);
+    let mut w = Body::open_rw(&nb).unwrap();
+    let t = Instant::now();
+    w.fold().unwrap();
+    let fold_us = us(t);
+    drop(w);
+    let t = Instant::now();
+    let body = Body::open(&nb).unwrap();
+    let a_fold = body.skills().list(None).len();
+    let ta_fold = us(t);
+    drop(body);
+    let mut per = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    json!({"chains": chains, "steps_per_skill": LEN, "state_id_mismatches": state_mismatch,
+           "skills": list_n, "suggested": suggested, "runs_done": done, "runs_diverged": diverged,
+           "cross_imported": cross, "mismatches": mismatch,
+           "reopen_to_list_us": {"nxdb_unfolded": ta, "nxdb_after_fold": ta_fold, "embodb_skills_only": tb,
+                                 "embodb_skills_plus_atlas": tb_atlas, "skills_nxdb": a, "skills_nxdb_after_fold": a_fold,
+                                 "skills_embodb": b},
+           "fold_us": fold_us,
+           "bytes": {"nxdb_body_folder_unfolded": bytes_before, "nxdb_body_folder_after_fold": dir_bytes(&nb),
+                     "embodb_atlas_plus_skills": file_bytes(&ea) + file_bytes(&es)},
+           "calls": per})
+}
+
 /// (H) the code graph on both sides over a copy of `tree`.
 fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let work = root.join("code-tree");
@@ -470,6 +696,13 @@ fn main() {
     if let Some(r) = arg(&args, "--mcp") {
         out.insert("I_mcp".into(), mcp_workload(&root, r.parse().unwrap(), seed));
         if args.iter().any(|a| a == "--mcp-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
+    if let Some(c) = arg(&args, "--skills") {
+        out.insert("J_skills".into(), skills_workload(&root, c.parse().unwrap(), seed));
+        if args.iter().any(|a| a == "--skills-only") {
             println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
             return;
         }

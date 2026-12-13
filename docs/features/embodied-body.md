@@ -1,4 +1,4 @@
-# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0, 58.1, 58.2, 58.3)
+# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0 .. 58.5)
 
 ## 1. Overview
 
@@ -7,8 +7,8 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v2` since NXDB-58.3;
-  v1 bodies still open and are written as v2 at their next fold) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v3` since NXDB-58.5;
+  v1 and v2 bodies still open and are written as v3 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).
@@ -26,6 +26,10 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.4, MCP body tools** (`mcp_body.rs`, EMB-4): `nxdb mcp --body DIR [--code-root DIR] [--allow-write]`
   offers the atlas, task and code tools under nexus-embodb's names; see
   [mcp-server.md](mcp-server.md#body-tools-nxdb-584).
+* **NXDB-58.5, skills** (`body_skills.rs`, EMB-5): proven atlas routes become named, parameterised skills that hand
+  out one step at a time and check the screen after each; library changes are `skill_*` records of the same journal,
+  runs (with the text to type) stay in memory. Exports are nexus-embodb's format and digest, so skills move both
+  ways. Own page: [body-skills.md](body-skills.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).
@@ -49,7 +53,8 @@ flowchart LR
   is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable). If the write
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
-* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`; attributes: sequence, head,
+* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`;
+  a checkpoint of format vN holds exactly the segments brought in up to vN; attributes: sequence, head,
   journal offset, base) through a temp file and an atomic rename. A writer folds by itself every 20,000 records
   (`set_auto_fold`); the journal is kept whole, so history stays available.
 * **Open** reads the checkpoint (every chunk checked) and replays only the journal tail after its offset; the first
@@ -117,6 +122,10 @@ nxdb body task finish ~/agent-body 2 --token TOKEN --ok --result "42 passed"
 nxdb body task recover ~/agent-body                      # expired leases back to pending
 nxdb body task checklist ~/agent-body
 
+nxdb body skill compile ~/agent-body export_pdf --from HOME_ID --goal DIALOG_ID --min-successes 3
+nxdb body skill list ~/agent-body --app editor
+nxdb body skill export ~/agent-body export_pdf > export_pdf.skill.json
+
 nxdb body status ~/agent-body
 nxdb body verify ~/agent-body
 nxdb body history ~/agent-body --at 2026-12-13T09:00:00Z
@@ -128,8 +137,9 @@ nxdb db commit ~/db --add agent=bodies/agent             # a body as a catalog m
 ```
 
 From Rust: `nxdb::body::Body::{create, open, open_rw, history_at, verify, records}`, then `observe_tree`,
-`observe_pixels`, `record`, `label`, `task_add`, `task_dep`, `task_start`, `task_finish`, `task_recover`, `fold`,
-`trim`, and the read-only `atlas()` / `ledger()` views.
+`observe_pixels`, `record`, `label`, `task_add`, `task_dep`, `task_start`, `task_finish`, `task_recover`,
+`skill_compile`, `skill_import`, `skill_forget`, `skill_suggest`, `skill_begin`, `skill_observe`, `skill_abort`,
+`fold`, `trim`, and the read-only `atlas()` / `ledger()` / `skills()` views.
 
 ## 5. Dependencies
 
@@ -139,14 +149,15 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 ## 6. Limitations and known risks
 
-* **Wave 1 only**: atlas and ledger. The code graph, MCP tools, skills, competence, trails, waits, done criteria and
-  explain trace (58.3, 58.4, 58.5, 58.10, 58.11, 58.30, 58.32, 58.34) come next; packs, perception, voice, vault and
-  sagas in waves 2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
+* **Wave 1 so far**: atlas, ledger, code graph, MCP tools and skills. Competence, trails, waits, done criteria and
+  explain trace (58.10, 58.11, 58.30, 58.32, 58.34) come next; packs, perception, voice, vault and sagas in waves
+  2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
   no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below).
 * **Open cost grows with the checkpoint**: the whole state is parsed and indexed in memory at open (JSON today).
-  Measured below against embodb; a binary checkpoint is the next step if bigger atlases show it matters.
+  With 200 skills over a 1,800-screen atlas a folded body opens in 6.3 ms against embodb's 2.9 ms (SQLite opens
+  lazily): fix row NXDB-58.5b decodes faculty segments on first use and folds by journal bytes as well.
 * **Single writer**: one process writes at a time (5 s wait); readers need no lock.
 * **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
 * **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
@@ -176,3 +187,5 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   an_embodied_body_is_a_member_and_its_new_records_show_as_changes`.
 * Side by side with nexus-embodb (`scripts/bench/body_vs_embodb`, same inputs, same process, same drive):
   [research/nxdb58-body-wave1.md](../research/nxdb58-body-wave1.md).
+* Skills (NXDB-58.5): `tests/body_skills.rs` (7) and `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`;
+  bench J: [research/nxdb58-skills.md](../research/nxdb58-skills.md).

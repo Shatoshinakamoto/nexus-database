@@ -147,7 +147,7 @@ fn agent_flow_over_all_faculties() {
     Body::create(&b.0).unwrap();
     let s = server(Some(&b.0), Some(&root.0), true);
     let n = names(&s);
-    assert_eq!(n.len(), 18, "{n:?}");
+    assert_eq!(n.len(), 24, "{n:?}");
     // Code edits change source files: marked destructive so a client can ask the person.
     let tools = s
         .handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
@@ -387,7 +387,9 @@ fn cli_stdio_server() {
             "atlas_affordances",
             "atlas_stats",
             "task_next",
-            "task_status"
+            "task_status",
+            "skill_list",
+            "skill_suggest"
         ]
     );
     assert_eq!(

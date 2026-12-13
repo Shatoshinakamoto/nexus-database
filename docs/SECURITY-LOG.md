@@ -1,5 +1,32 @@
 # Security log
 
+## 2026-12-13 — Skills: typed text kept out of files, imports digest- and atlas-checked (NXDB-58.5)
+- **Type:** hardening (new faculty that stores replayable UI routes and takes exports from other machines)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-209, CWE-312, CWE-330, CWE-345, CWE-359, CWE-400,
+  CWE-532, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/body_skills.rs`; `crates/nxdb/src/body.rs` (faculty `skills`, format v3,
+  segment table, runs); `crates/nxdb/src/mcp_body.rs` (six tools, error allow-list); `crates/nxdb/src/mcp.rs` (name
+  pattern); `nxdb body skill` in `crates/nxdb/src/bin/nxdb.rs`
+- **What changed:** skills store parameter slots, never text; the text to type comes in with `skill_begin`, lives
+  only in the in-memory run (its `Debug` prints only the run count) and is never journaled, checkpointed or logged
+  (CWE-359, CWE-312, CWE-532). Run ids are 128 bits from the OS CSPRNG (CWE-330). Imports need the SHA-256 of the
+  canonical content, strict fields, steps that chain from start to goal through states this atlas already knows, and
+  parameters only on `type` steps; counts start at zero (CWE-345, CWE-20). Every `skill_*` record is re-checked on
+  open, verify and time travel. Caps: 64 steps, 16 parameters, 4 KiB per argument (no NUL), 10,000 skills, 256 open
+  runs, 1 MiB export file on the CLI (CWE-400, CWE-770). A checkpoint of format vN must hold exactly vN's segments,
+  so a segment slipped into an older checkpoint is refused rather than read. Over MCP the skill writes need
+  `--allow-write` and their errors reach the model only as allow-listed codes (CWE-209).
+- **Why it is secure now:** what the agent types never reaches disk; a skill from elsewhere cannot name screens this
+  machine has not seen or carry a changed step without failing its digest; and every library change is in the body's
+  tamper-evident journal (NIST AU-10, SI-7); the typed text is minimised away rather than protected at rest.
+- **Accepted risk:** a skill hands out actions an executor may perform; the library checks the screen after every
+  step but does not decide whether an action is allowed. Executors keep their own approvals (plan section 2.16:
+  executors stay outside NXDB).
+- **Verification:** `cargo test --release -p nxdb` (all suites pass: 169 unit, 7 body_skills incl. a grep of every
+  body file for the typed text, 18 body_faculties, 11 body_code, 4 mcp_body, process tests); `cargo clippy -p nxdb
+  --all-targets -- -D warnings` clean; bench J cross-imports 40 skills each way per seed with equal re-exports.
+
 ## 2026-12-13 — MCP body tools: write tools only on the operator's flag, fixed error codes (NXDB-58.4)
 - **Type:** hardening (new write-capable tools for model-driven clients; deny by default)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-209, CWE-400, CWE-674, CWE-117; OWASP LLM06

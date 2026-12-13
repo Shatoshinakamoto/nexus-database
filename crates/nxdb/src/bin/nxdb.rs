@@ -97,6 +97,12 @@ const USAGE: &str = "usage:
   nxdb body task finish <body-dir> <id> --token TOKEN (--ok | --fail) [--result TEXT]
   nxdb body task recover <body-dir> [--now MOMENT]
   nxdb body task list|checklist <body-dir>
+  nxdb body skill list <body-dir> [--app APP]
+  nxdb body skill compile <body-dir> <name> --from ID --goal ID [--min-successes 1..1000]
+  nxdb body skill suggest <body-dir> --app APP [--min-successes 1..1000]
+  nxdb body skill export <body-dir> <name>
+  nxdb body skill import <body-dir> <export.json> [--peer]
+  nxdb body skill forget <body-dir> <name>
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
@@ -1415,17 +1421,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
         }
         Some("body") => {
-            // NXDB-58.0..58.2: the embodied body spine (screen atlas + task ledger in one hash-chained journal).
+            // NXDB-58.0..58.5: the embodied body spine (atlas, ledger, skills in one hash-chained journal).
             // Paths are operator input; the folder and every JSON input are untrusted and checked by the body
             // modules (caps, allow-lists, chain, faculty rules). Writes take the body's writer lock.
             use nxdb::body::Body;
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
-            let (sub, d) = if sub == Some("task") {
+            let (sub, d) = if let Some(group @ ("task" | "skill")) = sub {
                 (
-                    args.get(2).map(|s| format!("task {s}")),
+                    args.get(2).map(|s| format!("{group} {s}")),
                     args.get(3)
-                        .ok_or_else(|| usage("body task needs a subcommand and a body folder"))?,
+                        .ok_or_else(|| usage(&format!("body {group} needs a subcommand and a body folder")))?,
                 )
             } else {
                 (
@@ -1588,6 +1594,54 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     print!("{}", Body::open(d).map_err(rt)?.ledger().render_checklist());
                     Ok(())
                 }
+                // NXDB-58.5: the skill library (EMB-5). Runs are agent work and stay on the MCP tools (skill_begin /
+                // observe / abort); the CLI keeps the library itself: list, compile, suggest, export, import, forget.
+                Some("skill list") => print(&Body::open(d).map_err(rt)?.skills().list(flag(args, "--app"))).map_err(rt),
+                Some("skill compile") => {
+                    let name = pos(4, "a skill name")?;
+                    let from = flag(args, "--from").ok_or_else(|| usage("body skill compile needs --from"))?;
+                    let goal = flag(args, "--goal").ok_or_else(|| usage("body skill compile needs --goal"))?;
+                    let min = bounded("--min-successes", 3, 1, 1000)?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    print(&b.skill_compile(name, from, goal, min).map_err(rt)?).map_err(rt)
+                }
+                Some("skill suggest") => {
+                    let app = flag(args, "--app").ok_or_else(|| usage("body skill suggest needs --app"))?;
+                    let min = bounded("--min-successes", 3, 1, 1000)?;
+                    let v: Vec<_> = Body::open(d)
+                        .map_err(rt)?
+                        .skill_suggest(app, min)
+                        .map_err(rt)?
+                        .into_iter()
+                        .map(|(f, t, n)| serde_json::json!({"from_label": f, "to_label": t, "steps": n}))
+                        .collect();
+                    print(&v).map_err(rt)
+                }
+                Some("skill export") => {
+                    let name = pos(4, "a skill name")?;
+                    print(&Body::open(d).map_err(rt)?.skills().export(name).map_err(rt)?).map_err(rt)
+                }
+                Some("skill import") => {
+                    // SECURITY: the export file is untrusted (it may come from another machine): size cap before
+                    // reading (CWE-400), then the body checks the digest, names, caps and that every state is known
+                    // to this atlas (CWE-20, CWE-345). `--peer` marks it as a peer skill that is never re-shared.
+                    let f = pos(4, "an export file")?;
+                    let len = std::fs::metadata(f).map_err(|_| rt(format!("cannot read {f}")))?.len();
+                    if len > 1 << 20 {
+                        return Err(usage("a skill export file must be at most 1 MiB"));
+                    }
+                    let v: serde_json::Value =
+                        serde_json::from_str(&read_json_file(f).map_err(rt)?).map_err(|_| rt("bad_export".into()))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let name = b.skill_import(&v, args.iter().any(|a| a == "--peer")).map_err(rt)?;
+                    print(&b.skills().get(&name)).map_err(rt)
+                }
+                Some("skill forget") => {
+                    let name = pos(4, "a skill name")?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.skill_forget(name).map_err(rt)?;
+                    print(&serde_json::json!({ "forgotten": name })).map_err(rt)
+                }
                 Some("history") => {
                     // Read-only time travel: the body as it was at a moment (base state + every record up to it).
                     let at = match flag(args, "--at") {
@@ -1620,8 +1674,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     print(&v).map_err(rt)
                 }
                 _ => Err(usage(
-                    "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log or \
-                     task add|dep|next|start|finish|recover|list|checklist",
+                    "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log, \
+                     task add|dep|next|start|finish|recover|list|checklist or \
+                     skill list|compile|suggest|export|import|forget",
                 )),
             }
         }

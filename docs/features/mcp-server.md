@@ -58,7 +58,7 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 
 ### Body tools (NXDB-58.4)
 
-With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
+24 tools since NXDB-58.5 (skills added). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
 lives in `crates/nxdb/src/mcp_body.rs`.
@@ -83,6 +83,12 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `task_finish` | body | yes | `id`, `token` (32 hex), `ok`, `result` (<= 8,192) | `{task, next}` |
 | `code_replace` | code root + body | yes, destructive | `handle`, `sha256` (64 hex), `text` (<= 1 MiB) | `{edit, path, symbol}`; journaled in the body |
 | `code_undo` | code root + body | yes, destructive | `edit` | `{restored: path}`; journaled |
+| `skill_list` | body | | `app` | `{skills: [{name, app, steps (count), params, reliability, ok, fail}]}` (NXDB-58.5) |
+| `skill_suggest` | body | | `app`, `min_successes` 1..1,000 (3) | `{candidates: [{from_label, to_label, steps}]}`; nothing stored |
+| `skill_compile` | body | yes | `name` (1..64 of `A-Z a-z 0-9 . _ -`), `from`, `goal` (32 hex), `min_successes` 1..1,000 (3) | `{name, steps (count), params}`; journaled |
+| `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory |
+| `skill_observe` | body | yes | `run` (32 hex), `observed` (32 hex) | `{status: next, ...step}`, `{status: done, run, skill}` or `{status: diverged, run, expected, observed, replan}`; the end of a run is journaled as a count |
+| `skill_abort` | body | yes | `run` (32 hex) | `{aborted: true}`; counted as a failure |
 
 Read tools carry `readOnlyHint: true`; atlas and task writes `readOnlyHint: false, destructiveHint: false`;
 `code_replace` and `code_undo` `destructiveHint: true` (they overwrite source files; embodb marks them
@@ -93,8 +99,15 @@ faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_
 `label_taken`, `cross_app`, `bad_label`, `bad_app`, `unknown_task`, `bad_text`, `bad_lease`, `bad_attempts`,
 `too_many_tasks`, `self_dependency`, `ancestor_dependency`, `cycle`, `parent_not_open`, `not_running`, `not_ready`,
 `unknown_symbol`, `unknown_file`, `unknown_edit`, `already_undone`, `changed_since`, `file_too_big`, `bad_path`,
-`bad_name`, `undo_expired`, `undo_damaged`, `read_only`, `body_poisoned`, `record_too_large`, `journal_full`, `io`;
-any other faculty error is answered `refused`.
+`bad_name`, `undo_expired`, `undo_damaged`, the skill codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`,
+`too_long`, `already_there`, `too_many_skills`, `bad_min`, `unknown_skill`, `wrong_start`, `missing_argument`,
+`bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, and `read_only`, `body_poisoned`,
+`record_too_large`, `journal_full`, `io`; any other faculty error is answered `refused`.
+
+Skill runs live in the writing server's memory only (as in embodb): the text an agent types reaches the run through
+`args` and comes back in the step that types it, and is never written to the journal, a checkpoint or a log
+(CWE-359). The tool texts tell the model to replay a skill one step at a time in its executor rather than paste whole
+skills into a prompt.
 
 Without `--allow-write` the body is opened **read-only** (no writer lock, no journal write) and reopened whenever its
 checkpoint or journal changes on disk, so a read-only server sees what another writer (the CLI, the runtime) did.

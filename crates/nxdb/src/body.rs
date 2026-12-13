@@ -44,6 +44,7 @@
 use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
 use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
+use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -54,10 +55,22 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Folder format name (checkpoint attribute `body_format`).
-pub const FORMAT: &str = "nxdb-embodied-v2";
-/// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is `nxdb-embodied-v2`.
+/// Folder format name (checkpoint attribute `body_format`) written now.
+pub const FORMAT: &str = "nxdb-embodied-v3";
+/// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
+/// The format before NXDB-58.5 (no skills): still read.
+pub const FORMAT_V2: &str = "nxdb-embodied-v2";
+/// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
+/// of [`SEGMENTS`] introduced at or before `n`; later faculties start empty.
+const FORMATS: [&str; 3] = [FORMAT_V1, FORMAT_V2, FORMAT];
+/// Checkpoint segments and the format version that introduced each.
+const SEGMENTS: [(&str, usize); 4] = [
+    ("atlas/json", 1),
+    ("ledger/json", 1),
+    ("code/json", 2),
+    ("skills/json", 3),
+];
 /// Latest checkpoint file.
 pub const CHECKPOINT_FILE: &str = "body.nxdbp";
 /// Writer lock file.
@@ -138,6 +151,21 @@ pub enum Op {
     },
     /// A code graph edit was undone.
     CodeUndo { id: u64 },
+    /// A skill was compiled or imported (NXDB-58.5); counts start at zero. Typed text is never part of it.
+    SkillAdd {
+        name: String,
+        app: String,
+        start_state: String,
+        goal_state: String,
+        steps: Vec<SkillStep>,
+        params: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        peer: bool,
+    },
+    /// A whole run of a skill ended: reached its goal (`ok`) or diverged / was aborted.
+    SkillCount { name: String, ok: bool },
+    /// A skill was removed.
+    SkillForget { name: String },
 }
 
 /// The faculties a journal changes.
@@ -145,6 +173,7 @@ struct Faculties {
     atlas: Atlas,
     ledger: Ledger,
     code: CodeEdits,
+    skills: Skills,
 }
 
 impl Faculties {
@@ -153,6 +182,7 @@ impl Faculties {
             atlas: Atlas::new(),
             ledger: Ledger::default(),
             code: CodeEdits::default(),
+            skills: Skills::default(),
         }
     }
 
@@ -204,20 +234,47 @@ impl Faculties {
                 },
             ),
             Op::CodeUndo { id } => self.code.apply_undo(*id),
+            Op::SkillAdd {
+                name,
+                app,
+                start_state,
+                goal_state,
+                steps,
+                params,
+                peer,
+            } => {
+                let r = SkillRec {
+                    app: app.clone(),
+                    start_state: start_state.clone(),
+                    goal_state: goal_state.clone(),
+                    steps: steps.clone(),
+                    params: params.clone(),
+                    ok: 0,
+                    fail: 0,
+                    created_ms: t,
+                    updated_ms: t,
+                    peer: *peer,
+                };
+                self.skills.apply_add(name, r, &self.atlas, t)
+            }
+            Op::SkillCount { name, ok } => self.skills.apply_count(name, *ok, t),
+            Op::SkillForget { name } => self.skills.apply_forget(name),
         }
     }
 
     /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes).
-    fn segments(&self) -> Result<Segments, String> {
-        let a = serde_json::to_vec(&self.atlas.checkpoint()).map_err(|_| "cannot encode the atlas".to_string())?;
-        let l = serde_json::to_vec(&self.ledger.tasks).map_err(|_| "cannot encode the ledger".to_string())?;
-        let c = serde_json::to_vec(&self.code.edits).map_err(|_| "cannot encode the code edits".to_string())?;
-        Ok((a, l, c))
+    fn segments(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+        let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode the body checkpoint".to_string());
+        let v = vec![
+            ("atlas/json", enc(serde_json::to_vec(&self.atlas.checkpoint()))?),
+            ("ledger/json", enc(serde_json::to_vec(&self.ledger.tasks))?),
+            ("code/json", enc(serde_json::to_vec(&self.code.edits))?),
+            ("skills/json", enc(serde_json::to_vec(&self.skills.skills))?),
+        ];
+        debug_assert!(v.iter().map(|x| x.0).eq(SEGMENTS.iter().map(|x| x.0)));
+        Ok(v)
     }
 }
-
-/// Serialised checkpoint segments: atlas, ledger, code edits.
-type Segments = (Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// Checkpoint attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,11 +477,11 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     let mut r = PartitionReader::open(path).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
-    let v1 = match get("body_format") {
-        Some(FORMAT) => false,
-        Some(FORMAT_V1) => true,
-        _ => return Err("not an nxdb body checkpoint (or a newer format)".into()),
-    };
+    // Format version, 1-based (FORMATS lists every format this code reads).
+    let version = get("body_format")
+        .and_then(|f| FORMATS.iter().position(|x| *x == f))
+        .map(|i| i + 1)
+        .ok_or_else(|| "not an nxdb body checkpoint (or a newer format)".to_string())?;
     let num = |k: &str| {
         get(k)
             .and_then(parse_dec)
@@ -448,8 +505,17 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     if c.base_seq > c.seq || (c.base_seq == 0 && c.base_head != genesis_head()) || c.journal_len > MAX_JOURNAL_BYTES {
         return Err("bad body checkpoint".into());
     }
-    let has_code = r.segment("code/json").is_some();
+    // A checkpoint carries exactly the segments of its version: a missing one, or one from a later version, is
+    // refused (a later faculty starts empty when an older body is read).
+    for (name, since) in SEGMENTS {
+        if r.segment(name).is_some() != (since <= version) {
+            return Err("bad body checkpoint".into());
+        }
+    }
     let mut seg = |name: &str| -> Result<Vec<u8>, String> {
+        if r.segment(name).is_none() {
+            return Ok(b"{}".to_vec());
+        }
         let len = r.segment(name).map(|s| s.length).ok_or("bad body checkpoint")?;
         if len > MAX_SEGMENT_BYTES {
             return Err("body checkpoint segment above the 1 GiB cap".into());
@@ -459,33 +525,35 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
             .map_err(|_| "the body checkpoint does not verify".to_string())?;
         Ok(v)
     };
-    let (aj, lj) = (seg("atlas/json")?, seg("ledger/json")?);
-    // NXDB-58.3 (format v2) added the `code/json` segment; a v1 checkpoint has no code edits.
-    let cj = match (v1, has_code) {
-        (false, true) => seg("code/json")?,
-        (true, false) => b"{}".to_vec(),
-        _ => return Err("bad body checkpoint".into()),
-    };
+    let (aj, lj, cj, sj) = (
+        seg("atlas/json")?,
+        seg("ledger/json")?,
+        seg("code/json")?,
+        seg("skills/json")?,
+    );
     let ac: AtlasCheckpoint = serde_json::from_slice(&aj).map_err(|_| "bad body checkpoint".to_string())?;
     let lc: BTreeMap<u64, TaskRec> = serde_json::from_slice(&lj).map_err(|_| "bad body checkpoint".to_string())?;
     let cc: BTreeMap<u64, CodeEditRec> = serde_json::from_slice(&cj).map_err(|_| "bad body checkpoint".to_string())?;
+    let sc: BTreeMap<String, SkillRec> = serde_json::from_slice(&sj).map_err(|_| "bad body checkpoint".to_string())?;
+    let atlas = Atlas::from_checkpoint(ac)?;
+    let skills = Skills::from_checkpoint(sc, &atlas)?;
     let f = Faculties {
-        atlas: Atlas::from_checkpoint(ac)?,
+        atlas,
         ledger: Ledger::from_checkpoint(lc)?,
         code: CodeEdits::from_checkpoint(cc)?,
+        skills,
     };
     Ok((c, f, r.file_len()))
 }
 
 /// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one).
 fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> {
-    let (a, l, cd) = f.segments()?;
-    if [&a, &l, &cd].iter().any(|v| v.len() as u64 > MAX_SEGMENT_BYTES) {
+    let segs = f.segments()?;
+    if segs.iter().any(|(_, v)| v.len() as u64 > MAX_SEGMENT_BYTES) {
         return Err("body checkpoint segment above the 1 GiB cap".into());
     }
     // Manifest space: one 64-hex chunk hash (plus JSON punctuation) per chunk, plus attributes.
-    let chunks =
-        (a.len() as u64).div_ceil(CHUNK) + (l.len() as u64).div_ceil(CHUNK) + (cd.len() as u64).div_ceil(CHUNK) + 3;
+    let chunks: u64 = segs.iter().map(|(_, v)| (v.len() as u64).div_ceil(CHUNK)).sum::<u64>() + 4;
     let reserve = 16 * 1024 + chunks * 72;
     let err = |_| "cannot write the body checkpoint".to_string();
     let mut w = PartitionWriter::create_replacing(dest, CHUNK, reserve).map_err(err)?;
@@ -501,30 +569,10 @@ fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> 
     ] {
         w.set_attr(k, &v);
     }
-    w.add_segment(
-        "atlas/json",
-        SegmentKind::Table,
-        BTreeMap::new(),
-        &mut &a[..],
-        a.len() as u64,
-    )
-    .map_err(err)?;
-    w.add_segment(
-        "ledger/json",
-        SegmentKind::Table,
-        BTreeMap::new(),
-        &mut &l[..],
-        l.len() as u64,
-    )
-    .map_err(err)?;
-    w.add_segment(
-        "code/json",
-        SegmentKind::Table,
-        BTreeMap::new(),
-        &mut &cd[..],
-        cd.len() as u64,
-    )
-    .map_err(err)?;
+    for (name, v) in &segs {
+        w.add_segment(name, SegmentKind::Table, BTreeMap::new(), &mut &v[..], v.len() as u64)
+            .map_err(err)?;
+    }
     w.finish().map_err(err)?;
     restrict_file(dest)
 }
@@ -622,6 +670,8 @@ pub struct BodyStatus {
     pub tasks: Progress,
     /// Code edits journaled (NXDB-58.3).
     pub code_edits: usize,
+    /// Skills in the library (NXDB-58.5).
+    pub skills: usize,
 }
 
 /// An embodied body: faculties in memory, the journal on disk.
@@ -637,10 +687,22 @@ pub struct Body {
     journal_len: u64,
     writer: Option<Writer>,
     poisoned: bool,
+    /// Open skill runs (NXDB-58.5): memory only, never journaled (they hold the text an agent types).
+    runs: Runs,
     auto_fold: u64,
     rng: SystemRandom,
     /// Undo bytes kept for code edits (runtime setting, never journaled).
     undo_budget: u64,
+}
+
+/// Open skill runs. Debug prints the count only, never the typed text a run holds (CWE-532).
+#[derive(Default)]
+struct Runs(BTreeMap<String, Run>);
+
+impl std::fmt::Debug for Runs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Runs({})", self.0.len())
+    }
 }
 
 /// Debug-printable holder (faculties can be large; Debug prints counts only).
@@ -780,6 +842,7 @@ impl Body {
             ckpt: c,
             writer,
             poisoned: false,
+            runs: Runs::default(),
             auto_fold: DEFAULT_AUTO_FOLD,
             rng: SystemRandom::new(),
             undo_budget: MAX_UNDO_BYTES,
@@ -1059,6 +1122,170 @@ impl Body {
     }
 
     // ------------------------------------------------------------------------------------------------- code
+    // ------------------------------------------------------------------------------------------------- skills
+
+    /// The skill library (NXDB-58.5).
+    pub fn skills(&self) -> &Skills {
+        &self.fac.0.skills
+    }
+
+    /// Compiles the most reliable proven route `from` -> `goal` into skill `name` (EMB-5 `compile`): every edge
+    /// at least `min_successes` (1..=1000) successes and reliability >= 0.5; `type` steps get `text_1`, ...
+    ///
+    /// # Errors
+    /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
+    /// `not_proven`, `unknown_state`, `read_only`, journal errors.
+    pub fn skill_compile(&mut self, name: &str, from: &str, goal: &str, min_successes: u64) -> Result<Skill, String> {
+        let r = self
+            .fac
+            .0
+            .skills
+            .compile(&self.fac.0.atlas, name, from, goal, min_successes)?;
+        self.skill_add(name, r, false)?;
+        self.fac.0.skills.get(name).ok_or_else(|| "unknown_skill".into())
+    }
+
+    fn skill_add(&mut self, name: &str, r: SkillRec, peer: bool) -> Result<(), String> {
+        self.fac.0.skills.check_add(name, &r, &self.fac.0.atlas)?;
+        let op = Op::SkillAdd {
+            name: name.to_string(),
+            app: r.app,
+            start_state: r.start_state,
+            goal_state: r.goal_state,
+            steps: r.steps,
+            params: r.params,
+            peer,
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    /// Imports an exported skill (from nexus-embodb or NXDB, same format): digest checked, every state must be
+    /// known to this atlas, counts start at zero. `peer` marks a skill from a peer pack (never re-shared, EMB-15).
+    ///
+    /// # Errors
+    /// `bad_export`, `digest_mismatch`, `bad_name`, `too_long`, `unknown_state`, `skill_exists`,
+    /// `too_many_skills`, `read_only`, journal errors (`record_too_large` for a skill above 32 KiB of JSON).
+    pub fn skill_import(&mut self, v: &serde_json::Value, peer: bool) -> Result<String, String> {
+        let (name, r) = Skills::parse_import(v)?;
+        self.skill_add(&name, r, peer)?;
+        Ok(name)
+    }
+
+    /// Removes a skill; its open runs end uncounted.
+    ///
+    /// # Errors
+    /// `unknown_skill`, `read_only`, journal errors.
+    pub fn skill_forget(&mut self, name: &str) -> Result<(), String> {
+        self.fac.0.skills.check_known(name)?;
+        self.commit(&Op::SkillForget { name: name.to_string() }, self.next_t())?;
+        self.runs.0.retain(|_, r| r.name != name);
+        Ok(())
+    }
+
+    /// Proven multi-step routes between labelled states of `app` that could become skills (nothing stored).
+    pub fn skill_suggest(&self, app: &str, min_successes: u64) -> Result<Vec<(String, String, usize)>, String> {
+        self.fac.0.skills.suggest(&self.fac.0.atlas, app, min_successes)
+    }
+
+    /// Starts a run of skill `name` from screen `current` with values for its parameters; returns the first step.
+    /// The values live only in this in-memory run (never journaled, CWE-359).
+    ///
+    /// # Errors
+    /// `read_only` (a run's outcome must be journaled), `unknown_skill`, `wrong_start`, `bad_argument` (unknown
+    /// name, above 4 KiB, or a NUL byte), `missing_argument`, `too_many_runs`.
+    pub fn skill_begin(
+        &mut self,
+        name: &str,
+        current: &str,
+        args: BTreeMap<String, String>,
+    ) -> Result<NextStep, String> {
+        if self.writer.is_none() {
+            return Err("read_only".into());
+        }
+        let skill = self.fac.0.skills.get(name).ok_or("unknown_skill")?;
+        if current != skill.start_state {
+            return Err("wrong_start".into());
+        }
+        for (k, v) in &args {
+            if !skill.params.contains(k) || v.len() > body_skills::MAX_ARGUMENT_BYTES || v.contains('\0') {
+                return Err("bad_argument".into());
+            }
+        }
+        if skill.params.iter().any(|p| !args.contains_key(p)) {
+            return Err("missing_argument".into());
+        }
+        if self.runs.0.len() >= body_skills::MAX_RUNS {
+            return Err("too_many_runs".into());
+        }
+        let mut raw = [0u8; 16];
+        // SECURITY: run ids from the OS CSPRNG, so a model cannot guess another agent's run (CWE-330).
+        self.rng.fill(&mut raw).map_err(|_| "no randomness".to_string())?;
+        let id = hex(&raw);
+        let run = Run {
+            name: name.to_string(),
+            skill,
+            index: 0,
+            args,
+        };
+        let next = body_skills::step_of(&id, &run);
+        self.runs.0.insert(id, run);
+        Ok(next)
+    }
+
+    /// Reports the screen seen after the current step: the next step, done (counted ok), or diverged (counted as a
+    /// failure, with a fresh route from `observed` to the goal when the atlas knows one).
+    ///
+    /// # Errors
+    /// `unknown_run`, journal errors.
+    pub fn skill_observe(&mut self, run: &str, observed: &str) -> Result<RunStatus, String> {
+        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
+        let expected = r.skill.steps[r.index].expect_to.clone();
+        if observed != expected {
+            let r = self.runs.0.remove(run).ok_or("unknown_run")?;
+            self.skill_counted(&r.name, false)?;
+            let replan = if self.fac.0.atlas.app_of(observed).is_some() {
+                self.fac.0.atlas.plan(observed, &r.skill.goal_state, 0.2)?
+            } else {
+                None
+            };
+            return Ok(RunStatus::Diverged {
+                run: run.to_string(),
+                expected,
+                observed: observed.to_string(),
+                replan,
+            });
+        }
+        r.index += 1;
+        if r.index == r.skill.steps.len() {
+            let r = self.runs.0.remove(run).ok_or("unknown_run")?;
+            self.skill_counted(&r.name, true)?;
+            return Ok(RunStatus::Done {
+                run: run.to_string(),
+                skill: r.name,
+            });
+        }
+        Ok(RunStatus::Next(body_skills::step_of(run, r)))
+    }
+
+    /// Abandons a run (counted as a failure).
+    ///
+    /// # Errors
+    /// `unknown_run`, journal errors.
+    pub fn skill_abort(&mut self, run: &str) -> Result<(), String> {
+        let r = self.runs.0.remove(run).ok_or("unknown_run")?;
+        self.skill_counted(&r.name, false)
+    }
+
+    fn skill_counted(&mut self, name: &str, ok: bool) -> Result<(), String> {
+        self.fac.0.skills.check_known(name)?;
+        self.commit(
+            &Op::SkillCount {
+                name: name.to_string(),
+                ok,
+            },
+            self.next_t(),
+        )
+    }
 
     /// The code edit journal (read-only: get, list).
     pub fn code_edits(&self) -> &CodeEdits {
@@ -1282,6 +1509,7 @@ impl Body {
             atlas: self.fac.0.atlas.stats(),
             tasks: self.fac.0.ledger.progress(),
             code_edits: self.fac.0.code.len(),
+            skills: self.fac.0.skills.len(),
         }
     }
 
@@ -1315,6 +1543,7 @@ impl Body {
             ckpt: c,
             writer: None,
             poisoned: false,
+            runs: Runs::default(),
             auto_fold: 0,
             rng: SystemRandom::new(),
             undo_budget: MAX_UNDO_BYTES,
@@ -1672,82 +1901,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Rewrites the checkpoint at `cp` with `format` and only the named segments (as an older writer did).
+    fn rewrite_checkpoint(cp: &Path, format: &str, names: &[&str], good: &(Ckpt, Vec<(&str, Vec<u8>)>)) {
+        let (c, segs) = good;
+        let mut w = PartitionWriter::create_replacing(cp, CHUNK, 64 * 1024).unwrap();
+        w.set_attr("body_format", format);
+        for (k, v) in [
+            ("seq", c.seq.to_string()),
+            ("head", c.head.clone()),
+            ("t", c.t.to_string()),
+            ("journal_len", c.journal_len.to_string()),
+            ("base_seq", c.base_seq.to_string()),
+            ("base_head", c.base_head.clone()),
+            ("base_t", c.base_t.to_string()),
+        ] {
+            w.set_attr(k, &v);
+        }
+        for (name, bytes) in segs.iter().filter(|(n, _)| names.contains(n)) {
+            w.add_segment(
+                name,
+                SegmentKind::Table,
+                BTreeMap::new(),
+                &mut &bytes[..],
+                bytes.len() as u64,
+            )
+            .unwrap();
+        }
+        w.finish().unwrap();
+    }
+
     #[test]
-    fn a_v1_checkpoint_still_opens_and_the_next_fold_writes_v2() {
+    fn older_checkpoints_still_open_and_the_next_fold_writes_the_current_format() {
         let dir = tmp("v1");
         let mut b = Body::create(&dir).unwrap();
         b.task_add(None, "one", None, 3).unwrap();
         b.fold().unwrap();
         drop(b);
-        let d = (dir.clone(),);
-        // Rewrite the checkpoint as NXDB-58.0..58.2 wrote it: format v1, no code segment.
-        let cp = d.0.join(CHECKPOINT_FILE);
-        let (c, f, _) = read_checkpoint(&cp).unwrap();
-        let (a, l, _) = f.segments().unwrap();
-        let mut w = PartitionWriter::create_replacing(&cp, CHUNK, 64 * 1024).unwrap();
-        w.set_attr("body_format", FORMAT_V1);
-        for (k, v) in [
-            ("seq", c.seq.to_string()),
-            ("head", c.head.clone()),
-            ("t", c.t.to_string()),
-            ("journal_len", c.journal_len.to_string()),
-            ("base_seq", c.base_seq.to_string()),
-            ("base_head", c.base_head.clone()),
-            ("base_t", c.base_t.to_string()),
+        let cp = dir.join(CHECKPOINT_FILE);
+        let good = {
+            let (c, f, _) = read_checkpoint(&cp).unwrap();
+            (c, f.segments().unwrap())
+        };
+        // v1 (NXDB-58.0..58.2: atlas + ledger) and v2 (NXDB-58.3: + code) checkpoints open and verify.
+        for (format, names) in [
+            (FORMAT_V1, &["atlas/json", "ledger/json"][..]),
+            (FORMAT_V2, &["atlas/json", "ledger/json", "code/json"][..]),
         ] {
-            w.set_attr(k, &v);
+            rewrite_checkpoint(&cp, format, names, &good);
+            let b = Body::open(&dir).unwrap();
+            assert_eq!(b.ledger().progress().pending, 1, "{format}");
+            assert!(b.code_edits().is_empty() && b.skills().is_empty());
+            assert!(Body::verify(&dir).is_ok(), "{format}");
         }
-        for (name, bytes) in [("atlas/json", &a), ("ledger/json", &l)] {
-            w.add_segment(
-                name,
-                SegmentKind::Table,
-                BTreeMap::new(),
-                &mut &bytes[..],
-                bytes.len() as u64,
-            )
-            .unwrap();
-        }
-        w.finish().unwrap();
-        let b = Body::open(&d.0).unwrap();
-        assert_eq!(b.ledger().progress().pending, 1);
-        assert!(b.code_edits().is_empty());
-        assert!(Body::verify(&d.0).is_ok());
-        drop(b);
-        let mut b = Body::open_rw(&d.0).unwrap();
+        let mut b = Body::open_rw(&dir).unwrap();
         b.task_add(None, "two", None, 3).unwrap();
         b.fold().unwrap();
         drop(b);
         let r = PartitionReader::open(&cp).unwrap();
         assert_eq!(r.manifest().attrs.get("body_format").map(String::as_str), Some(FORMAT));
-        assert!(r.segment("code/json").is_some());
-        // A v2 checkpoint without its code segment is refused (no silent loss of the edit history).
-        let (c, f, _) = read_checkpoint(&cp).unwrap();
-        let (a, l, _) = f.segments().unwrap();
-        let mut w = PartitionWriter::create_replacing(&cp, CHUNK, 64 * 1024).unwrap();
-        w.set_attr("body_format", FORMAT);
-        for (k, v) in [
-            ("seq", c.seq.to_string()),
-            ("head", c.head.clone()),
-            ("t", c.t.to_string()),
-            ("journal_len", c.journal_len.to_string()),
-            ("base_seq", c.base_seq.to_string()),
-            ("base_head", c.base_head.clone()),
-            ("base_t", c.base_t.to_string()),
-        ] {
-            w.set_attr(k, &v);
+        for (name, _) in SEGMENTS {
+            assert!(r.segment(name).is_some(), "{name}");
         }
-        for (name, bytes) in [("atlas/json", &a), ("ledger/json", &l)] {
-            w.add_segment(
-                name,
-                SegmentKind::Table,
-                BTreeMap::new(),
-                &mut &bytes[..],
-                bytes.len() as u64,
-            )
-            .unwrap();
-        }
-        w.finish().unwrap();
-        assert!(Body::open(&d.0).is_err());
+        drop(r);
+        // A checkpoint missing a segment of its version, or holding one of a later version, is refused (no silent
+        // loss of a faculty, no data an older reader would drop).
+        let good = {
+            let (c, f, _) = read_checkpoint(&cp).unwrap();
+            (c, f.segments().unwrap())
+        };
+        let all = ["atlas/json", "ledger/json", "code/json", "skills/json"];
+        rewrite_checkpoint(&cp, FORMAT, &all[..3], &good);
+        assert!(Body::open(&dir).is_err());
+        rewrite_checkpoint(&cp, FORMAT_V2, &all, &good);
+        assert!(Body::open(&dir).is_err());
+        rewrite_checkpoint(&cp, "nxdb-embodied-v9", &all, &good);
+        assert!(Body::open(&dir).is_err());
+        rewrite_checkpoint(&cp, FORMAT, &all, &good);
+        assert!(
+            Body::open(&dir).is_ok(),
+            "the same segments under the right format open again"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

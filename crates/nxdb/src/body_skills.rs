@@ -1,0 +1,533 @@
+// =============================================================================
+// File: crates/nxdb/src/body_skills.rs
+// Purpose: NXDB-58.5 (EMB-5 carried into NXDB, plan section 2.16): the skill library of an embodied body. Motor
+//          skills in the spirit of Soar "chunking": a route through the screen atlas that has proven itself (every
+//          edge succeeded at least `min_successes` times) becomes a named, parameterised skill with a start-state
+//          precondition and a goal-state postcondition. Running a skill hands out one step at a time and checks the
+//          screen after every step; a different screen ends the run (`diverged`) with a fresh route from where the
+//          agent really is. Whole-run outcomes are counted, so a skill that stops working loses reliability.
+//          Same rules, error codes, answers and export format (`nexus-embodb-skill-v1`, same SHA-256 digest) as
+//          nexus-embodb `skills.rs`, so skills move between the two.
+//          What NXDB changes: the library is a faculty of the body: `skill_add`, `skill_count` and
+//          `skill_forget` records in the body's hash-chained journal (time travel, verify) instead of rows in a
+//          separate SQLite file; every record is re-checked against the atlas on replay.
+// Inputs:  names, arguments and observed states from an agent or a model (UNTRUSTED); exported skills from a peer
+//          (UNTRUSTED). The library never acts on the computer; it hands out steps and checks results.
+// Outputs: skills, next steps, run outcomes, exports.
+// Security controls:
+//   - Privacy (CWE-359): text an agent types comes in as run arguments, lives only in the in-memory run (body.rs)
+//     and is never journaled; skills store `{param}` slots instead.
+//   - Only proven routes become skills, and every step is checked against the expected screen before the next
+//     one is handed out.
+//   - Input validation on write and on every replay (CWE-20): name and parameter names 1..64 of
+//     `A-Z a-z 0-9 . _ -`; app = the app of the start state; steps chain from the start to the goal through states
+//     the atlas knows; actions allow-listed; a parameter only on a `type` step and only one the skill declares.
+//   - Integrity (CWE-345): an import must carry the SHA-256 of its canonical content; a mismatch is refused.
+//     Canonical JSON sorts every object's keys, so the digest does not depend on a JSON library's key order.
+//   - Bounds (CWE-400, CWE-770): <= 64 steps, <= 16 parameters, argument <= 4 KiB, <= 10,000 skills, <= 256 open
+//     runs per body.
+// Dependencies: serde / serde_json (pinned); crate::body_atlas.
+// =============================================================================
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::body_atlas::{sha256_hex, Action, Atlas, Route};
+
+/// Kind tag of an exported skill (JSON); the same as nexus-embodb's, so exports move both ways.
+pub const EXPORT_KIND: &str = "nexus-embodb-skill-v1";
+/// Most steps in one skill.
+pub const MAX_STEPS: usize = 64;
+/// Most parameters in one skill.
+pub const MAX_PARAMS: usize = 16;
+/// Most skills in a body.
+pub const MAX_SKILLS: usize = 10_000;
+/// Most runs open at once.
+pub const MAX_RUNS: usize = 256;
+/// Largest run argument (bytes).
+pub const MAX_ARGUMENT_BYTES: usize = 4096;
+
+/// One step of a skill.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SkillStep {
+    /// Screen the step starts on.
+    pub expect_from: String,
+    pub action: Action,
+    /// Screen the step must lead to.
+    pub expect_to: String,
+    /// For `type` steps: the parameter whose value is typed (never a literal).
+    pub param: Option<String>,
+}
+
+/// One stored skill (checkpoint form).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRec {
+    pub app: String,
+    pub start_state: String,
+    pub goal_state: String,
+    pub steps: Vec<SkillStep>,
+    pub params: Vec<String>,
+    pub ok: u64,
+    pub fail: u64,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    /// Came from a peer pack: never re-shared (EMB-15). Absent = false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peer: bool,
+}
+
+/// A skill as returned to callers.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Skill {
+    pub name: String,
+    pub app: String,
+    pub start_state: String,
+    pub goal_state: String,
+    pub steps: Vec<SkillStep>,
+    pub params: Vec<String>,
+    pub ok: u64,
+    pub fail: u64,
+    /// Laplace reliability (ok+1)/(ok+fail+2) of whole runs.
+    pub reliability: f64,
+}
+
+/// What the agent must do next in a run.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NextStep {
+    pub run: String,
+    pub index: usize,
+    pub of: usize,
+    pub action: Action,
+    /// Text to type for a `type` step (from the run's arguments; never stored).
+    pub text: Option<String>,
+    /// Screen the agent should see after the action.
+    pub expect: String,
+}
+
+/// Outcome of reporting the screen after a step.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RunStatus {
+    /// Step matched; here is the next one.
+    Next(NextStep),
+    /// The goal screen was reached.
+    Done { run: String, skill: String },
+    /// The screen was not the expected one; the run ended. `replan` is a fresh atlas route to the goal, if any.
+    Diverged {
+        run: String,
+        expected: String,
+        observed: String,
+        replan: Option<Route>,
+    },
+}
+
+/// An open run (memory only: it holds the typed text).
+#[derive(Debug)]
+pub(crate) struct Run {
+    pub(crate) name: String,
+    pub(crate) skill: Skill,
+    pub(crate) index: usize,
+    pub(crate) args: BTreeMap<String, String>,
+}
+
+/// Skill and parameter names: 1..64 of `A-Z a-z 0-9 . _ -`.
+pub fn check_name(n: &str) -> Result<(), String> {
+    if !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        Ok(())
+    } else {
+        Err("bad_name".into())
+    }
+}
+
+/// The skill faculty.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Skills {
+    pub(crate) skills: BTreeMap<String, SkillRec>,
+}
+
+impl Skills {
+    /// One skill with its reliability.
+    pub fn get(&self, name: &str) -> Option<Skill> {
+        self.skills.get(name).map(|r| skill_of(name, r))
+    }
+
+    /// Skills, optionally of one app, sorted by name.
+    pub fn list(&self, app: Option<&str>) -> Vec<Skill> {
+        self.skills
+            .iter()
+            .filter(|(_, r)| app.is_none_or(|a| r.app == a))
+            .map(|(n, r)| skill_of(n, r))
+            .collect()
+    }
+
+    /// True when the skill came from a peer pack.
+    pub fn is_peer(&self, name: &str) -> bool {
+        self.skills.get(name).is_some_and(|r| r.peer)
+    }
+
+    pub fn len(&self) -> usize {
+        self.skills.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.skills.is_empty()
+    }
+
+    /// Checks a new skill (on write and on every replay, CWE-20). States must be known to `atlas` at this point
+    /// of the journal.
+    pub(crate) fn check_add(&self, name: &str, r: &SkillRec, atlas: &Atlas) -> Result<(), String> {
+        check_name(name)?;
+        if self.skills.contains_key(name) {
+            return Err("skill_exists".into());
+        }
+        if self.skills.len() >= MAX_SKILLS {
+            return Err("too_many_skills".into());
+        }
+        if r.steps.is_empty() {
+            return Err("bad_export".into());
+        }
+        if r.steps.len() > MAX_STEPS || r.params.len() > MAX_PARAMS {
+            return Err("too_long".into());
+        }
+        for (i, p) in r.params.iter().enumerate() {
+            check_name(p)?;
+            if r.params[..i].contains(p) {
+                return Err("bad_export".into());
+            }
+        }
+        if atlas.app_of(&r.start_state) != Some(r.app.as_str()) {
+            return Err("unknown_state".into());
+        }
+        let mut prev = r.start_state.as_str();
+        for s in &r.steps {
+            s.action.key()?;
+            if s.expect_from != prev || atlas.app_of(&s.expect_from).is_none() || atlas.app_of(&s.expect_to).is_none() {
+                return Err("unknown_state".into());
+            }
+            if let Some(p) = &s.param {
+                if !r.params.contains(p) || s.action.kind != "type" {
+                    return Err("bad_export".into());
+                }
+            }
+            prev = &s.expect_to;
+        }
+        if prev != r.goal_state {
+            return Err("bad_export".into());
+        }
+        if r.ok != 0 || r.fail != 0 {
+            return Err("bad_export".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_add(&mut self, name: &str, mut r: SkillRec, atlas: &Atlas, t: u64) -> Result<(), String> {
+        self.check_add(name, &r, atlas)?;
+        r.created_ms = t;
+        r.updated_ms = t;
+        self.skills.insert(name.to_string(), r);
+        Ok(())
+    }
+
+    pub(crate) fn check_known(&self, name: &str) -> Result<(), String> {
+        if self.skills.contains_key(name) {
+            Ok(())
+        } else {
+            Err("unknown_skill".into())
+        }
+    }
+
+    pub(crate) fn apply_count(&mut self, name: &str, ok: bool, t: u64) -> Result<(), String> {
+        let r = self.skills.get_mut(name).ok_or("unknown_skill")?;
+        if ok {
+            r.ok = r.ok.saturating_add(1);
+        } else {
+            r.fail = r.fail.saturating_add(1);
+        }
+        r.updated_ms = t;
+        Ok(())
+    }
+
+    pub(crate) fn apply_forget(&mut self, name: &str) -> Result<(), String> {
+        self.skills
+            .remove(name)
+            .map(|_| ())
+            .ok_or_else(|| "unknown_skill".into())
+    }
+
+    /// Rebuilds the faculty from a checkpoint (shape checks; the atlas checks were made when each skill was added
+    /// and the atlas never forgets a state).
+    pub(crate) fn from_checkpoint(c: BTreeMap<String, SkillRec>, atlas: &Atlas) -> Result<Self, String> {
+        if c.len() > MAX_SKILLS {
+            return Err("skills checkpoint above the caps".into());
+        }
+        let mut s = Skills::default();
+        for (n, r) in c {
+            let (ok, fail, created, updated, peer) = (r.ok, r.fail, r.created_ms, r.updated_ms, r.peer);
+            s.check_add(
+                &n,
+                &SkillRec {
+                    ok: 0,
+                    fail: 0,
+                    ..r.clone()
+                },
+                atlas,
+            )
+            .map_err(|_| "skills checkpoint: bad skill".to_string())?;
+            s.skills.insert(
+                n,
+                SkillRec {
+                    ok,
+                    fail,
+                    created_ms: created,
+                    updated_ms: updated,
+                    peer,
+                    ..r
+                },
+            );
+        }
+        Ok(s)
+    }
+
+    /// The new skill of a compile: the most reliable route `from` -> `goal` with every edge at least
+    /// `min_successes` (1..=1000) and reliability >= 0.5; `type` steps get parameters `text_1`, `text_2`, ...
+    ///
+    /// # Errors
+    /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
+    /// `not_proven`, `unknown_state`.
+    pub(crate) fn compile(
+        &self,
+        atlas: &Atlas,
+        name: &str,
+        from: &str,
+        goal: &str,
+        min_successes: u64,
+    ) -> Result<SkillRec, String> {
+        check_name(name)?;
+        if !(1..=1000).contains(&min_successes) {
+            return Err("bad_min".into());
+        }
+        if self.skills.contains_key(name) {
+            return Err("skill_exists".into());
+        }
+        if self.skills.len() >= MAX_SKILLS {
+            return Err("too_many_skills".into());
+        }
+        let route = atlas.plan(from, goal, 0.5)?.ok_or("no_route")?;
+        if route.steps.is_empty() {
+            return Err("already_there".into());
+        }
+        if route.steps.len() > MAX_STEPS {
+            return Err("too_long".into());
+        }
+        let (mut steps, mut params) = (Vec::new(), Vec::new());
+        for s in &route.steps {
+            // Chunk only what has been seen to work repeatedly.
+            if atlas.edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
+                return Err("not_proven".into());
+            }
+            let param = if s.action.kind == "type" {
+                if params.len() >= MAX_PARAMS {
+                    return Err("too_long".into());
+                }
+                let p = format!("text_{}", params.len() + 1);
+                params.push(p.clone());
+                Some(p)
+            } else {
+                None
+            };
+            steps.push(SkillStep {
+                expect_from: s.from.clone(),
+                action: s.action.clone(),
+                expect_to: s.to.clone(),
+                param,
+            });
+        }
+        Ok(SkillRec {
+            app: atlas.app_of(from).ok_or("unknown_state")?.to_string(),
+            start_state: from.to_string(),
+            goal_state: goal.to_string(),
+            steps,
+            params,
+            ok: 0,
+            fail: 0,
+            created_ms: 0,
+            updated_ms: 0,
+            peer: false,
+        })
+    }
+
+    /// Proposes skills: proven multi-step routes between labelled states of `app`. Returns
+    /// `(from_label, to_label, steps)`; nothing is stored.
+    pub fn suggest(
+        &self,
+        atlas: &Atlas,
+        app: &str,
+        min_successes: u64,
+    ) -> Result<Vec<(String, String, usize)>, String> {
+        let labels = atlas.labels(app);
+        let mut out = Vec::new();
+        for (fid, fl) in &labels {
+            for (tid, tl) in &labels {
+                if fid == tid {
+                    continue;
+                }
+                if let Some(r) = atlas.plan(fid, tid, 0.5)? {
+                    let mut proven = r.steps.len() > 1;
+                    for s in &r.steps {
+                        if atlas.edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
+                            proven = false;
+                        }
+                    }
+                    if proven {
+                        out.push((fl.clone(), tl.clone(), r.steps.len()));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Exports a skill as JSON with a SHA-256 digest over its canonical content (counts excluded); the same bytes
+    /// and digest nexus-embodb's `export` gives.
+    ///
+    /// # Errors
+    /// `unknown_skill`.
+    pub fn export(&self, name: &str) -> Result<Value, String> {
+        let s = self.skills.get(name).ok_or("unknown_skill")?;
+        let body = serde_json::json!({"kind": EXPORT_KIND, "name": name, "app": s.app, "start_state": s.start_state,
+            "goal_state": s.goal_state, "steps": s.steps, "params": s.params});
+        let digest = sha256_hex(canonical(&body).as_bytes());
+        Ok(serde_json::json!({"skill": body, "sha256": digest}))
+    }
+
+    /// Checks an exported skill (digest, shape) and returns its name and record (zero counts). The atlas and
+    /// library checks follow in [`Skills::check_add`] when it is journaled.
+    ///
+    /// # Errors
+    /// `bad_export`, `digest_mismatch`, `bad_name`, `too_long`.
+    pub(crate) fn parse_import(v: &Value) -> Result<(String, SkillRec), String> {
+        let body = v.get("skill").ok_or("bad_export")?;
+        let want = v.get("sha256").and_then(Value::as_str).ok_or("bad_export")?;
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Body {
+            kind: String,
+            name: String,
+            app: String,
+            start_state: String,
+            goal_state: String,
+            steps: Vec<SkillStep>,
+            params: Vec<String>,
+        }
+        let b: Body = serde_json::from_value(body.clone()).map_err(|_| "bad_export".to_string())?;
+        // SECURITY: digest over the canonical re-serialisation of the typed content (CWE-345).
+        let canon = serde_json::json!({"kind": b.kind, "name": b.name, "app": b.app, "start_state": b.start_state,
+            "goal_state": b.goal_state, "steps": b.steps, "params": b.params});
+        if sha256_hex(canonical(&canon).as_bytes()) != want {
+            return Err("digest_mismatch".into());
+        }
+        if b.kind != EXPORT_KIND || b.steps.is_empty() {
+            return Err("bad_export".into());
+        }
+        check_name(&b.name)?;
+        if b.steps.len() > MAX_STEPS || b.params.len() > MAX_PARAMS {
+            return Err("too_long".into());
+        }
+        Ok((
+            b.name,
+            SkillRec {
+                app: b.app,
+                start_state: b.start_state,
+                goal_state: b.goal_state,
+                steps: b.steps,
+                params: b.params,
+                ok: 0,
+                fail: 0,
+                created_ms: 0,
+                updated_ms: 0,
+                peer: false,
+            },
+        ))
+    }
+}
+
+fn skill_of(name: &str, r: &SkillRec) -> Skill {
+    Skill {
+        name: name.to_string(),
+        app: r.app.clone(),
+        start_state: r.start_state.clone(),
+        goal_state: r.goal_state.clone(),
+        steps: r.steps.clone(),
+        params: r.params.clone(),
+        ok: r.ok,
+        fail: r.fail,
+        reliability: (r.ok as f64 + 1.0) / ((r.ok + r.fail) as f64 + 2.0),
+    }
+}
+
+/// Compact JSON with every object's keys sorted (the digest input; independent of a JSON library's key order).
+pub fn canonical(v: &Value) -> String {
+    let mut out = String::new();
+    write_canonical(v, &mut out);
+    out
+}
+
+fn write_canonical(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(k.clone()).to_string());
+                out.push(':');
+                write_canonical(&m[k.as_str()], out);
+            }
+            out.push('}');
+        }
+        Value::Array(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(x, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// The next step of a run.
+pub(crate) fn step_of(id: &str, run: &Run) -> NextStep {
+    let s = &run.skill.steps[run.index];
+    NextStep {
+        run: id.to_string(),
+        index: run.index,
+        of: run.skill.steps.len(),
+        action: s.action.clone(),
+        text: s.param.as_ref().and_then(|p| run.args.get(p).cloned()),
+        expect: s.expect_to.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_json_sorts_keys_at_every_level() {
+        let v = serde_json::json!({"b": [{"z": 1, "a": null}], "a": "x\"y"});
+        assert_eq!(canonical(&v), r#"{"a":"x\"y","b":[{"a":null,"z":1}]}"#);
+        // Equal to serde_json's own output when its maps are sorted (the default build), as nexus-embodb hashes.
+        assert_eq!(canonical(&v), v.to_string());
+    }
+}

@@ -2,6 +2,30 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.5: skills on the body)
+
+### Added
+- `nxdb::body_skills` (`crates/nxdb/src/body_skills.rs`, EMB-5 carried into NXDB): compile a proven atlas route
+  (every edge `min_successes` successes, reliability >= 0.5) into a named skill with `type` parameters; suggest
+  candidates between labelled screens; run a skill one checked step at a time (`begin` / `observe` / `abort`; a
+  different screen ends the run `diverged` with a fresh route); whole-run counts; export / import in nexus-embodb's
+  format (`nexus-embodb-skill-v1`) with the same SHA-256 digest (canonical JSON with sorted keys), peer flag.
+- Body faculty `skills`: operations `skill_add`, `skill_count`, `skill_forget`; checkpoint segment `skills/json`;
+  format `nxdb-embodied-v3`; `status` gains `skills`. Runs and their typed text stay in memory.
+- MCP tools `skill_list`, `skill_suggest`, `skill_compile`, `skill_begin`, `skill_observe`, `skill_abort` with
+  embodb's names, texts and answers (24 body tools in all); pattern `^[A-Za-z0-9._-]{1,64}$` in the argument check.
+- CLI `nxdb body skill list | compile | suggest | export | import [--peer] | forget`.
+- `tests/body_skills.rs` (7: embodb's skill tests mirrored + journal, privacy, MCP and CLI checks) and a format test that
+  opens v1 / v2 bodies, folds them to v3 and refuses checkpoints with a missing or out-of-version segment.
+- Bench workload J in `scripts/bench/body_vs_embodb` (`--skills CHAINS`, `--skills-only`): same skills, runs,
+  replans and exports on both sides, cross-imports both ways; NXDB faster on every library call (compile 4.5x, begin
+  11x, import 7x, suggest 47x); reopen slower (6.3 vs 2.9 ms after a fold) -> fix row NXDB-58.5b. Results in
+  [research/nxdb58-skills.md](research/nxdb58-skills.md).
+
+### Changed
+- `body.rs` writes and reads checkpoint segments from one table (`FORMATS`, `SEGMENTS`): a checkpoint of version n
+  must hold exactly the segments brought in up to n; adding a faculty is one line in each.
+
 ## 2026-12-13 (NXDB-58.4: body tools in `nxdb mcp`)
 
 ### Added

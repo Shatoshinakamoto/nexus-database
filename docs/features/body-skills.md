@@ -1,0 +1,131 @@
+# Skills on the body (NXDB-58.5)
+
+## 1. Overview
+
+A skill is a route through the screen atlas that has proven itself, kept under a name so an agent can repeat it:
+"open the export dialog and save as PDF" becomes `export_pdf`, with the text it types as parameters. It is EMB-5 of
+nexus-embodb carried into NXDB (owner ask 2026-12-13 09:32Z, plan section 2.16), in the spirit of Soar's
+"chunking": experience that worked becomes one reusable unit.
+
+* **Compile** only what is proven: every edge of the route succeeded at least `min_successes` times (1..1,000) with
+  reliability >= 0.5.
+* **Run** one step at a time: the library hands out an action, the agent acts and reports the screen it sees; the
+  next step comes only if that screen is the expected one. A different screen ends the run (`diverged`) with a fresh
+  route from where the agent really is.
+* **Count** whole runs: a skill that stops working loses reliability (Laplace (ok+1)/(ok+fail+2)).
+* **Move** skills between machines: the export format and digest are nexus-embodb's, so a skill exported by either
+  imports into the other.
+
+What NXDB changes: the library lives in the agent's body ([embodied-body.md](embodied-body.md)). Adding, counting and
+forgetting a skill are records of the body's hash-chained journal (verify, time travel, re-checked on every replay)
+instead of rows in a separate SQLite file. Code: `crates/nxdb/src/body_skills.rs`, `body.rs` (`skill_*`),
+`mcp_body.rs` (six tools), `nxdb body skill ...`.
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+  A[atlas: states + edges<br/>ok / fail counts] -->|compile: most reliable route,<br/>every edge proven| S[skill_add record<br/>journal]
+  E[export from embodb or NXDB<br/>sha256 checked] -->|import| S
+  S --> L[skill library<br/>in memory]
+  L -->|begin: start screen + args| R[run in memory<br/>typed text here only]
+  R -->|next step| G[agent / executor]
+  G -->|observe: screen seen| R
+  R -->|done / diverged / abort| C[skill_count record]
+  R -->|diverged| P[fresh atlas route<br/>from the seen screen]
+```
+
+* **Compile** (`skill_compile`, `nxdb body skill compile`): plans the most reliable route `from` -> `goal` in the
+  atlas (the same planner as `atlas_plan`), checks every edge against the bar and turns `type` steps into slots
+  `text_1`, `text_2`, ... The skill stores the slot name, never text.
+* **Suggest** (`skill_suggest`): proven multi-step routes between labelled screens of an app; nothing is stored.
+* **Begin** (`skill_begin`): the agent must be on the start screen (`wrong_start` otherwise) and must give every
+  parameter (`missing_argument`); unknown names, values over 4 KiB or with a NUL byte are refused (`bad_argument`).
+  The run id is 128 bits from the OS random source. At most 256 runs at once.
+* **Observe** (`skill_observe`): the expected screen -> the next step (or `done` at the goal, counted as a success);
+  another screen -> `diverged` with `expected`, `observed` and `replan` (a fresh route to the goal, or `null`),
+  counted as a failure. **Abort** (`skill_abort`) ends a run as a failure.
+* **Export / import**: `{skill: {kind: "nexus-embodb-skill-v1", name, app, start_state, goal_state, steps, params},
+  sha256}` where `sha256` is over the canonical JSON of `skill` (keys sorted at every level, as serde_json writes it
+  in nexus-embodb). Import checks the digest, names, caps, that steps chain from start to goal, that `param` appears
+  only on `type` steps, and that every state is known to this atlas; counts start at zero; `--peer` marks a skill
+  from a peer pack so packs never re-share it.
+* **Journal**: `skill_add {name, app, start_state, goal_state, steps, params, peer}`, `skill_count {name, ok}`,
+  `skill_forget {name}`; checkpoint segment `skills/json` (format `nxdb-embodied-v3`;
+  [format page](../files/nxdb-embodied.md)). Replays re-run every check against the atlas as it was at that record.
+
+## 3. How it is secure
+
+| Threat | Control | Reference |
+|---|---|---|
+| Typed text (names, addresses, secrets) leaking into files | Skills store parameter slots; the text comes in with `begin`, lives only in the in-memory run and leaves only in the step that types it; never journaled, checkpointed or logged; `Debug` of the runs prints only their count | CWE-359, CWE-532, CWE-312 |
+| A tampered or forged export | SHA-256 over canonical content must match; strict fields (unknown keys refused); every state must already be known to this atlas; steps must chain from start to goal | CWE-345, CWE-20 |
+| A skill that clicks on in the wrong place | Steps are handed out one at a time and the screen is checked after each; a different screen ends the run | CWE-841 |
+| An unproven or flaky route replayed blindly | Compile needs `min_successes` successes and reliability >= 0.5 on every edge; whole-run counts lower a skill that stops working | NIST SI-10 |
+| Guessing or taking over another run | Run ids are 128 bits from the OS CSPRNG (ring `SystemRandom`) | CWE-330 |
+| A forged journal record (a skill over unknown states, a slot on a click) | Every `skill_*` record is re-checked on open, `verify` and `history --at`; the body refuses to open | CWE-20, NIST SI-7 |
+| Hostile sizes | <= 64 steps, <= 16 parameters, argument <= 4 KiB, <= 10,000 skills, <= 256 open runs, record <= 32 KiB, export file <= 1 MiB (CLI) | CWE-400, CWE-770 |
+| A model approving its own writes | Over MCP, compile / begin / observe / abort need `--allow-write`; a read-only server offers only `skill_list` and `skill_suggest` | NIST AC-6 |
+| Leaking internals in errors | Allow-listed short codes only (`not_proven`, `wrong_start`, `digest_mismatch`, ...) | CWE-209 |
+
+The library never acts on the computer: it hands out steps; executors and their approvals stay outside NXDB.
+
+## 4. How to use it
+
+```sh
+# After an agent has recorded the same route a few times (nxdb body record ... --ok):
+nxdb body skill suggest ~/agent-body --app editor --min-successes 3
+nxdb body skill compile ~/agent-body export_pdf --from HOME_ID --goal SAVED_ID --min-successes 3
+nxdb body skill list ~/agent-body --app editor
+
+# Move it to another machine (nexus-embodb imports the same file):
+nxdb body skill export ~/agent-body export_pdf > export_pdf.json
+nxdb body skill import ~/other-body export_pdf.json --peer
+nxdb body skill forget ~/agent-body export_pdf
+```
+
+Runs are agent work and go through the MCP tools (`nxdb mcp --body ~/agent-body --allow-write`):
+`skill_begin {name, current, args: {text_1: "report.pdf"}}` -> first step; after each action
+`skill_observe {run, observed}` -> next step, `done` or `diverged` (+ `replan`); `skill_abort {run}`. From Rust:
+`Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_abort}` and
+`body.skills().{list, get, export}`.
+
+## 5. Dependencies
+
+No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (`SystemRandom`) as pinned in
+`crates/nxdb/Cargo.toml` (OSV check 2026-12-12, clean).
+
+## 6. Limitations and known risks
+
+* **Runs are memory only**: a server restart ends open runs (uncounted); the agent begins again.
+* **Open cost**: a body parses every faculty at open; with 200 skills over a 1,800-screen atlas a folded body opens
+  in 6.3 ms against embodb's 2.9 ms (fix row NXDB-58.5b, [research](../research/nxdb58-skills.md)).
+* **Same atlas needed for imports**: an import is refused (`unknown_state`) until this machine has seen the skill's
+  screens; packs that carry atlas and skills together come with NXDB-58.14.
+* Skill names and the app are stored in clear text (owner-only files): do not put secrets in skill names.
+
+## 7. Troubleshooting
+
+| Code | Cause | Fix |
+|---|---|---|
+| `no_route` | no route from `from` to `goal` in the atlas | Record the steps first (`body record ... --ok`) |
+| `not_proven` | an edge has fewer than `min_successes` successes or reliability < 0.5 | Repeat the route, or lower `--min-successes` |
+| `already_there` | `from` = `goal` | Pick another goal |
+| `skill_exists` | the name is taken | `skill forget` it first, or pick another name |
+| `wrong_start` | the agent is not on the skill's start screen | Plan to the start screen first (`atlas_plan`) |
+| `missing_argument` / `bad_argument` | a parameter missing, unknown, over 4 KiB or with a NUL byte | Give exactly the skill's `params` |
+| `unknown_state` (import) | this atlas has not seen one of the skill's screens | Observe those screens first, or import a pack with the atlas |
+| `digest_mismatch` / `bad_export` | the export was changed or is not a skill export | Export it again from the source |
+| `too_many_runs` | 256 runs open | Finish or `skill_abort` old runs |
+| `unknown_run` | the run ended (done / diverged / aborted) or the server restarted | `skill_begin` again |
+
+## 8. Test evidence
+
+* `cargo test --release -p nxdb` (2026-12-13): `tests/body_skills.rs` 7 / 7 (embodb's skill tests mirrored: compile
+  only proven routes, a full run with the typed text absent from every body file, divergence + replan + abort,
+  export / import digest and peer flag, skills in the journal with verify and time travel, the six MCP tools, and
+  the CLI: compile / export / forget / import `--peer` / list, a tampered export and a file over 1 MiB refused),
+  `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`,
+  `body_skills::tests::canonical_json_sorts_keys_at_every_level`, `tests/mcp_body.rs` 4 / 4 (24 tools).
+* Bench J against nexus-embodb, same answers and exports both ways:
+  [research/nxdb58-skills.md](../research/nxdb58-skills.md).

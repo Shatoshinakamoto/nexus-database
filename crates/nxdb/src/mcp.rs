@@ -453,6 +453,9 @@ fn pattern_ok(pattern: &str, s: &str) -> bool {
         "^[A-Za-z0-9._:-]{1,64}$" => {
             (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
         }
+        "^[A-Za-z0-9._-]{1,64}$" => {
+            (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        }
         _ => false,
     }
 }

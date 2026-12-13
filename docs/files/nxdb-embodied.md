@@ -1,9 +1,9 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v2`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v3`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
 
-**What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger and the code
-graph's edit journal) in one hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
+**What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger, the code
+graph's edit journal and the skill library) in one hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
 (`crates/nxdb/src/body.rs`). **Read by:** the same, `nxdb db` (catalog members of kind `embodied`), later the
 runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 [features/embodied-body.md](../features/embodied-body.md).
@@ -26,7 +26,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v2` (written); `nxdb-embodied-v1` is still read (a v1 checkpoint has no `code/json` segment; the next fold writes v2) |
+| `body_format` | string | `nxdb-embodied-v3` (written since NXDB-58.5); `nxdb-embodied-v2` and `-v1` are still read (see the segment rule below; the next fold writes v3) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -36,8 +36,12 @@ left by a crash (exact name patterns only).
 Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are canonical (no sign, no leading zero).
 
 Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
-`{id: task}`, `code/json` = `{id: edit}` (v2 only, required there); strict JSON (unknown keys refused), at most
-1 GiB each.
+`{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3); strict JSON (unknown
+keys refused), at most 1 GiB each.
+
+**Segment rule:** a checkpoint of format vN holds exactly the segments brought in up to vN (v1: atlas, ledger; v2:
++ code; v3: + skills). A missing one of those, or one from a later version, is refused (a v2 checkpoint carrying
+`skills/json` is damage, not an upgrade). Faculties a version does not have start empty.
 
 | Atlas state key | Type | Meaning |
 |---|---|---|
@@ -80,6 +84,19 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 | `at_ms` | u64 | time |
 | `undone` | bool | the edit was undone |
 
+| Skill key (v3) | Type | Meaning |
+|---|---|---|
+| (map key) | string | skill name, 1..64 of `A-Z a-z 0-9 . _ -` |
+| `app` | string | the app of `start_state` |
+| `start_state`, `goal_state` | 32 hex | precondition and postcondition screens (known to the atlas) |
+| `steps` | array, 1..64 | `{expect_from, action: {kind, target}, expect_to, param}`: the steps chain from `start_state` to `goal_state` through known states; action allow-listed as atlas edges; `param` (or `null`) only on a `type` step and one of `params` |
+| `params` | array of strings, <= 16 | parameter names (`text_1`, ... for compiled skills), unique, same character rule as names; the text itself is never stored |
+| `ok`, `fail` | u64 | whole runs that reached the goal / diverged or were aborted |
+| `created_ms`, `updated_ms` | u64 | times |
+| `peer` | bool | imported from a peer pack (never re-shared, EMB-15); absent = false |
+
+At most 10,000 skills. Open runs (and the text they type) are memory only and never written.
+
 ## Journal line
 
 ```
@@ -105,6 +122,9 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 | `task_recover` | `ids, now` | every id running with a lease that expired before `now` |
 | `code_edit` | `id, root, path, handle, before_sha, after_sha, before_len` | `id` = next edit id; hash shapes; path relative and confined; handle printable; `before_len` <= 2 MiB (v2) |
 | `code_undo` | `id` | edit known and not undone (v2) |
+| `skill_add` | `name, app, start_state, goal_state, steps, params, peer` | name free and valid, under 10,000 skills, steps / params caps, `app` = the start state's app, steps chain through states the atlas knows, actions allow-listed, `param` only on `type` steps (v3) |
+| `skill_count` | `name, ok` | skill known; one more whole run that succeeded (`ok: true`) or failed (v3) |
+| `skill_forget` | `name` | skill known; removed (history keeps it) (v3) |
 
 Unknown `k` values and unknown fields are refused.
 
@@ -131,9 +151,10 @@ permissions as the body.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v3`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v2 readers still read v1 bodies). Faculties added in later waves (skills, ...) add operations and
-checkpoint segments under a new format name, with a hostile-input test, a replay test and a verify test.
+A new operation or field is a new format name (`nxdb-embodied-v4`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v3 readers still read v1 and v2 bodies). A faculty added later (competence, trails, ...) adds its
+operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
+(`body.rs`), with a hostile-input test, a replay test and a verify test.
 
 ## Risks of misuse
 
@@ -142,6 +163,9 @@ checkpoint segments under a new format name, with a hostile-input test, a replay
 * The journal holds task titles, checks and results in clear text (it is owner-only, not encrypted): do not put
   secrets in task text (vault handles come with NXDB-58.17).
 * `trim` drops history before now: run it only when the time travel is no longer needed.
+* An imported skill (`skill_add` with `peer`) is checked against this atlas, but it still came from someone else:
+  its steps are only offered one at a time and checked against the screen after each; an executor that acts on
+  them keeps its own approvals.
 * `code-before/` holds whole source files as they were before each edit: same owner-only protection as the
   journal; keep secrets out of source files the agent edits.
 * Copying a body without its `code-before/` folder keeps the edit history but loses the undos (`undo_expired`).

@@ -168,8 +168,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
-| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v2`; v1 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
-| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits}` |
+| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v3`; v1 and v2 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
+| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits, skills}` |
 | `body verify <body-dir>` | folder | path | required | | Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; also every kept code-edit undo file (size and SHA-256 against the journal); prints `{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes, undo_files_checked, undo_files_expired}`; exit 1 on any damage |
 | `body fold <body-dir>` | folder | path | required | | Writes a checkpoint now (also automatic every 20,000 records); keeps the journal |
 | `body trim <body-dir>` | folder | path | required | | Folds, writes the state as the new base and starts an empty journal; **drops history before now** (`history --at` earlier moments then fails) |
@@ -203,6 +203,18 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body task recover <body-dir>` | folder | path | required | | Returns steps whose lease expired to pending; prints `{recovered}` |
 | | `--now MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | The moment leases are compared with |
 | `body task list <body-dir>` / `body task checklist <body-dir>` | folder | path | required | | Read-only: every task (JSON), or the checklist text (✓ done, ✱ running, ✗ failed, ⊘ blocked, ○ pending) |
+| `body skill list <body-dir>` | folder | path | required | | NXDB-58.5, read-only: compiled skills (name, app, start / goal state, steps, params, ok, fail, reliability), sorted by name ([feature](../features/body-skills.md)) |
+| | `--app APP` | string | all apps | | Only this app's skills |
+| `body skill compile <body-dir> <name>` | folder, name | | required | name 1..64 of `A-Z a-z 0-9 . _ -`, new | Compiles the most reliable proven route into a skill (journaled); prints it. Codes: `skill_exists`, `no_route`, `not_proven`, `already_there`, `too_long`, `too_many_skills`, `bad_name`, `bad_min` |
+| | `--from ID` / `--goal ID` | 32 hex | required | states of the same app | Start and goal screens |
+| | `--min-successes N` | int | 3 | 1..1,000 | Successes every edge of the route needs (and reliability >= 0.5) |
+| `body skill suggest <body-dir>` | folder | path | required | | Read-only: proven multi-step routes between labelled states; prints `[{from_label, to_label, steps}]`; stores nothing |
+| | `--app APP` | string | required | | The app |
+| | `--min-successes N` | int | 3 | 1..1,000 | As for `compile` |
+| `body skill export <body-dir> <name>` | folder, name | | required | | Read-only: prints `{skill: {kind: "nexus-embodb-skill-v1", name, app, start_state, goal_state, steps, params}, sha256}`; nexus-embodb imports it unchanged |
+| `body skill import <body-dir> <export.json>` | folder, file | | required | at most 1 MiB; untrusted | Checks the digest, names, caps, that the steps chain and that every state is known to this atlas; adds it with zero counts (journaled); prints it. Codes: `bad_export`, `digest_mismatch`, `unknown_state`, `skill_exists`, `too_long` |
+| | `--peer` | switch | off | | Marks it a peer skill (never re-shared by packs, EMB-15) |
+| `body skill forget <body-dir> <name>` | folder, name | | required | a known skill | Removes it (journaled; history keeps it); prints `{forgotten}` |
 | `body history <body-dir>` | folder | path | required | | Read-only: the body as it was at a moment: `{at, status, checklist}` |
 | | `--at MOMENT` | time | required | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970, not before the last trim | The moment |
 | `body log <body-dir>` | folder | path | required | | Read-only: journal records `[{seq, t, h, op}]` (task text included; screen text never stored) |
@@ -275,6 +287,10 @@ cache holds only chunk-verified data and never writes to disk.
 # embodied body (NXDB-58): screen map + task list in one journal
 nxdb body init ~/agent-body && nxdb body observe ~/agent-body --app editor --tree home.json
 nxdb body task add ~/agent-body "Ship it" && nxdb body verify ~/agent-body
+# skills (NXDB-58.5): a proven route becomes a named skill; exports move to and from nexus-embodb
+nxdb body skill compile ~/agent-body save_form --from HOME_ID --goal SAVED_ID --min-successes 3
+nxdb body skill export ~/agent-body save_form > save_form.json
+nxdb body skill import ~/other-body save_form.json --peer
 # code graph (NXDB-58.3): index, read one symbol, replace it (journaled in the body), undo
 nxdb code index ~/proj --index ~/proj-code.nxdbp
 nxdb code find ~/proj parse_config --index ~/proj-code.nxdbp

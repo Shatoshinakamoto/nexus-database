@@ -76,6 +76,22 @@ const PASSED_CODES: &[&str] = &[
     "bad_name",
     "undo_expired",
     "undo_damaged",
+    // skills
+    "skill_exists",
+    "no_route",
+    "not_proven",
+    "too_long",
+    "already_there",
+    "too_many_skills",
+    "bad_min",
+    "unknown_skill",
+    "wrong_start",
+    "missing_argument",
+    "bad_argument",
+    "too_many_runs",
+    "unknown_run",
+    "bad_export",
+    "digest_mismatch",
     // body
     "read_only",
     "body_poisoned",
@@ -101,7 +117,7 @@ fn fail(e: String) -> McpError {
 pub(crate) struct BodyToolDef {
     pub name: &'static str,
     pub write: bool,
-    /// `atlas`, `ledger`, `code` (reads) or `code_edit` (needs the body too).
+    /// `atlas`, `ledger`, `skills` (need the body), `code` (reads) or `code_edit` (needs the body too).
     faculty: &'static str,
     pub description: &'static str,
     pub input: Value,
@@ -187,6 +203,27 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
                         "text": {"type": "string", "maxLength": 1048576}}), &["handle", "sha256", "text"])),
         d("code_undo", true, "code_edit", "Undo an edit by id, only if the file is still exactly what that edit wrote.",
           schema(json!({"edit": id}), &["edit"])),
+        // NXDB-58.5 (EMB-5): skills.
+        d("skill_list", false, "skills",
+          "List compiled skills (named, proven UI routes) with their steps' count, parameters and reliability.",
+          schema(json!({"app": app}), &[])),
+        d("skill_suggest", false, "skills",
+          "Proven multi-step routes between labelled screens of an app that could become skills.",
+          schema(json!({"app": app, "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["app"])),
+        d("skill_compile", true, "skills",
+          "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times).",
+          schema(json!({"name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, "from": state, "goal": state,
+                        "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["name", "from", "goal"])),
+        d("skill_begin", true, "skills",
+          "Start a skill from the current screen state; returns the first action (and text to type, from args). Report the screen after each action with skill_observe. Replay step by step in the executor; do not paste whole skills into a prompt (small models skip ahead: ENW-10).",
+          schema(json!({"name": {"type": "string", "maxLength": 64}, "current": state,
+                        "args": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 4096}}}),
+                 &["name", "current"])),
+        d("skill_observe", true, "skills",
+          "Report the screen state seen after the current skill action: returns the next action, done, or diverged with a fresh route.",
+          schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "observed": state}), &["run", "observed"])),
+        d("skill_abort", true, "skills", "Abandon a skill run (counted as a failure).",
+          schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}), &["run"])),
     ]
 }
 
@@ -285,7 +322,7 @@ impl BodyTools {
 
     fn has(&self, faculty: &str) -> bool {
         match faculty {
-            "atlas" | "ledger" => self.body.is_some(),
+            "atlas" | "ledger" | "skills" => self.body.is_some(),
             "code" => self.code.is_some(),
             "code_edit" => self.code.is_some() && self.body.is_some(),
             _ => false,
@@ -483,6 +520,59 @@ impl BodyTools {
                 );
                 Ok(json!({"restored": g.undo(body, req_u("edit")?).map_err(fail)?}))
             }
+            "skill_list" => {
+                let sk = body.ok_or(McpError("not_configured"))?.skills().list(s("app"));
+                Ok(
+                    json!({"skills": sk.into_iter().map(|k| json!({"name": k.name, "app": k.app, "steps": k.steps.len(),
+                    "params": k.params, "reliability": k.reliability, "ok": k.ok, "fail": k.fail})).collect::<Vec<_>>()}),
+                )
+            }
+            "skill_suggest" => {
+                let v = body
+                    .ok_or(McpError("not_configured"))?
+                    .skill_suggest(req_s("app")?, u("min_successes").unwrap_or(3))
+                    .map_err(fail)?;
+                Ok(
+                    json!({"candidates": v.into_iter().map(|(f, t, n)| json!({"from_label": f, "to_label": t, "steps": n}))
+                    .collect::<Vec<_>>()}),
+                )
+            }
+            "skill_compile" => {
+                let k = body
+                    .ok_or(McpError("not_configured"))?
+                    .skill_compile(
+                        req_s("name")?,
+                        req_s("from")?,
+                        req_s("goal")?,
+                        u("min_successes").unwrap_or(3),
+                    )
+                    .map_err(fail)?;
+                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params}))
+            }
+            "skill_begin" => {
+                let mut map = std::collections::BTreeMap::new();
+                for (k, v) in args.get("args").and_then(Value::as_object).into_iter().flatten() {
+                    map.insert(k.clone(), v.as_str().ok_or(McpError("bad_argument"))?.to_string());
+                }
+                let next = body
+                    .ok_or(McpError("not_configured"))?
+                    .skill_begin(req_s("name")?, req_s("current")?, map)
+                    .map_err(fail)?;
+                Ok(json!(next))
+            }
+            "skill_observe" => {
+                let st = body
+                    .ok_or(McpError("not_configured"))?
+                    .skill_observe(req_s("run")?, req_s("observed")?)
+                    .map_err(fail)?;
+                Ok(json!(st))
+            }
+            "skill_abort" => {
+                body.ok_or(McpError("not_configured"))?
+                    .skill_abort(req_s("run")?)
+                    .map_err(fail)?;
+                Ok(json!({"aborted": true}))
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -532,7 +622,13 @@ mod tests {
                 "task_start",
                 "task_finish",
                 "code_replace",
-                "code_undo"
+                "code_undo",
+                "skill_list",
+                "skill_suggest",
+                "skill_compile",
+                "skill_begin",
+                "skill_observe",
+                "skill_abort"
             ]
         );
         for d in defs() {

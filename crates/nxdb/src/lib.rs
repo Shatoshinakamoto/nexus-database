@@ -40,6 +40,8 @@ pub mod body_atlas;
 pub mod body_code;
 /// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).
 pub mod body_ledger;
+/// NXDB-58.5: the skill library of a body (EMB-5).
+pub mod body_skills;
 pub mod cache;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;
