@@ -64,9 +64,15 @@ flowchart LR
   versions define). Answers combine base (minus the delta's and the log's files), delta (minus the log's files) and
   the log. A fold writes back every old delta block that keeps all its keys and gains none, as it is, and regroups
   the rest from their stored bytes (31 ms for a 5.2 MB delta on the bench tree). The base carries a random
-  generation (`code_gen`); the delta names it (`base_gen`) and is ignored over any other base. Once the delta plus
-  the log would pass a quarter of the base, the fold writes a new base instead (whole decode and rewrite: about
-  0.7 s on the bench tree) and removes the delta and the log.
+  generation (`code_gen`); the delta names it (`base_gen`) and is ignored over any other base.
+* **New base in the background (NXDB-58.3d)**: once the delta plus the log would pass a quarter of the base, a new
+  base is due (whole decode and rewrite: about 0.7 s on the bench tree). The log still goes into the delta, and a
+  background thread builds the new base from the base and delta files (both left alone meanwhile: the log is not
+  folded while it runs, up to 16 times its fold size) into `FILE.next`. The next fold after it finished, a call to
+  `finish_background`, or dropping the graph swaps it in: the readers are closed, `FILE.next` is checked and renamed
+  over `FILE`, the delta is removed and the log is read again over the new base. `set_background_base(false)` (or
+  no thread) makes the edit that passes the quarter write the new base itself, as in 58.3c. A one-shot CLI command
+  that starts a build prints its answer first and then waits for the build before it exits.
 * **Edits** need a body (the agent's journal, [embodied-body.md](embodied-body.md)): the bytes the edit replaces are
   kept as `code-before/<id>.before` in the body folder (synced), the file is written atomically, then a `code_edit`
   record is journaled (root hash, path, handle, whole-file SHA-256 before and after, size). If the record is refused,
@@ -87,6 +93,7 @@ flowchart LR
 | Tampered, torn or swapped index | the partition manifest is verified on open and bound to its root id (a bad one, or one built for another root, is ignored and rebuilt by `index`); v2: each block index is used only if its SHA-256 matches the manifest attribute, each block only if its SHA-256 matches the index (a damaged block answers `index_damaged`; a write that meets one refuses with `index_damaged` and drops the damaged index from memory until `index` rebuilds it); a log line whose hash fails ends the log | NIST SI-7, CWE-345 |
 | Stale or swapped delta (NXDB-58.3c) | a delta is used only over the base whose random 128-bit generation it names, for the same root; a delta of another base (a crash after a new base) is ignored; a delta that fails to verify makes the store unusable (`index_damaged` until `index` rebuilds it and removes the delta); a link at the delta or log path is refused (`bad_store`) | NIST SI-7, CWE-345, CWE-59 |
 | Damage carried through a fold (NXDB-58.3c) | a fold checks every old delta block against its hash before copying or regrouping it; a block written back keeps its verified hash, so a damaged block can never be re-hashed as good; the delta is written atomically before the log is removed (a crash in between replays lines the delta already holds) | NIST SI-7, CWE-345 |
+| A background build racing the store (NXDB-58.3d) | the thread reads only the base and delta of the generations it started from (verified, its own readers) and writes only `FILE.next`; folds wait while it runs and a full write joins it first, so nothing it reads is replaced; the swap checks `FILE.next` and the generations it names against the base and delta in use before replacing anything (else it is dropped); a `FILE.next` left by a process that ended is removed at open, a link there refused; the thread is joined when the graph goes | NIST SI-7, CWE-345, CWE-362, CWE-59 |
 | A damaged block met by an edit (NXDB-58.3c) | the edit builds the file's new index entry before writing anything: a damaged block stops it with `index_damaged`, the file untouched and nothing journaled | NIST SI-7, CWE-345 |
 | Hostile but well-hashed index bytes | block indexes and KB3 key tables are bounds-checked with checked arithmetic, keys must be UTF-8, strictly increasing and inside their block's range, a key table must tile its block exactly; counts come from the manifest and are checked against what the blocks hold | CWE-20, CWE-125, CWE-190, CWE-400 |
 | Leaking the user's paths | the journal names the root by a salted SHA-256 (16 hex), never its path; index files 0600 / owner-only ACL | CWE-200, CWE-359, CWE-732 |
@@ -111,7 +118,9 @@ nxdb body verify ~/agent-body                                # chain, replay, un
 ```
 
 Library: `CodeGraph::open(root, Some(index_path))`, `index()`, `outline`, `find`, `read`, `refs`, `callers`,
-`replace(&mut body, handle, sha, text)`, `undo(&mut body, id)`, `bench()`. All flags: [commands/nxdb.md](../commands/nxdb.md).
+`replace(&mut body, handle, sha, text)`, `undo(&mut body, id)`, `bench()`; NXDB-58.3c/d runtime settings
+`set_log_fold_bytes(n)`, `set_background_base(on)`, and `building()` / `finish_background()` for a host that wants
+the new base in place before it stops. All flags: [commands/nxdb.md](../commands/nxdb.md).
 
 ## 5. Dependencies
 
@@ -127,11 +136,11 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
   vs embodb's 28.4-34.7 ms on that tree, undo 8.6-11.1 vs 27.3-34.8 ms, with the same file bytes, answers and
   journal record ([research](../research/nxdb58-code-graph.md#nxdb-583c-one-shot-writes-and-the-delta)). Before
   it, the first write after an open decoded the whole index (about 200 ms).
-* **A new base is written now and then** (NXDB-58.3d open): once the delta passes a quarter of the base (about 150
-  distinct files changed on the bench tree), the fold that does it decodes and rewrites the whole index: one edit
-  in 400 paid 0.74 s on one seed, where embodb's slowest edit was 70 ms. A fold (every ~512 KiB of log) adds about
-  30 ms to the edit that triggers it; edit p99 was under embodb's on two seeds of three (46.6 / 48.1 vs 57.2 /
-  55.3 ms) and 4 ms over on one (54.8 vs 50.7 ms).
+* **The new base is built in the background since NXDB-58.3d**: in a long-running process (the MCP server, an
+  agent library) the slowest of 400 edits stays under embodb's slowest (57-68 vs 68-69 ms; 58.3c: 736 ms on the
+  seed that needed a new base). The build costs a second core for about 0.7 s and holds the decoded index (about 85
+  MB peak on the bench tree, against 2.9 MB for an open) while it runs. A one-shot CLI process that starts one waits for it after printing. A fold
+  (every ~512 KiB of log) still adds about 30 ms to the edit that triggers it.
 * `find` and `refs` read the index as it is; a file changed outside the agent shows its new symbols after its next
   `read` / `replace` or the next `index` (as in embodb).
 * References are by name (no type resolution): a common name matches every use.
@@ -158,14 +167,17 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 
 ## 8. Test evidence
 
-`crates/nxdb/tests/body_code.rs` (15 tests: embodb's 8 mirrored plus journal, undo-byte, root, stored-index
+`crates/nxdb/tests/body_code.rs` (16 tests: embodb's 8 mirrored plus journal, undo-byte, root, stored-index
 damage (a lazy edit meeting a damaged block refuses with the file untouched), `lazy_store_answers_as_the_index_in_memory`
 (every answer of a lazily opened index against the index in memory before and after logged edits), and NXDB-58.3c's
 `lazy_edits_match_edits_on_the_whole_index` (the same log bytes as edits on the whole index, through names that
 leave, come back, fill two definition pages and pass 256 bytes), `delta_folds_answer_as_the_whole_index` (a fold
 after every line, every answer compared after every step, 149 files in the delta, a delta file losing a name) and
 `delta_crash_order_staleness_and_damage` (log replay over a delta that holds it, a stale delta ignored, a damaged or
-truncated delta never used, a link at the delta path refused)), unit tests `body_code::tests` (v1 stores still
+truncated delta never used, a link at the delta path refused), and NXDB-58.3d's
+`background_base_swaps_in_with_the_same_answers` (every answer as the whole index's before, during and after a
+background build swapped in by a fold, by `finish_background` and by dropping the graph; a build overtaken by
+`index` dropped; a leftover `FILE.next` dropped at open, a link there refused; the background off)), unit tests `body_code::tests` (v1 stores still
 read, `find` picks as the index does) and `body_kb::tests` (KB3 round trip and hostile key tables, grouped blocks,
 prefix reads, the kept block, `has_keys`, the block-reusing merge), `body::tests::a_v1_checkpoint_still_opens_and_the_next_fold_writes_v2`; bench results in
 [research/nxdb58-code-graph.md](../research/nxdb58-code-graph.md).

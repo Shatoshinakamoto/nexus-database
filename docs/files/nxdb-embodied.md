@@ -294,7 +294,7 @@ UTF-8, strictly increasing and inside their block's range and a key table must t
 | `FILE.delta` | partition (chunk size 256 KiB) holding the files changed since the base was written | by a fold: temp file + atomic rename, owner-only, then the log is removed; removed when a new base is written |
 
 Attributes: `code_format` = `nxdb-codegraph-delta-v1`, `root_id` (as the base), `base_gen` (the base's `code_gen`
-it was written over) and the counts `code_files`, `code_symbols`, `code_refs` of base and delta together. Segments
+it was written over), since NXDB-58.3d `delta_gen` (32 hex from the CSPRNG, new at every fold) and the counts `code_files`, `code_symbols`, `code_refs` of base and delta together. Segments
 (kind `table`; the `/kb` ones KB3 with `kb_index_sha256`):
 
 | Segment | Key | Value |
@@ -314,12 +314,21 @@ rebuilds the store and removes the delta). Answers: the base's keys of files out
 delta's keys of files outside the log, and the log. A definition of a name in `hidden/kb` (or defined by the base
 version of a logged file) counts only if one is found outside the delta's and the log's files.
 
-Folding (`log` past 512 KiB): when the base has a `code_gen` and (delta bytes + log bytes) x 4 <= base bytes, a new
-delta is written: the old delta's keys of files the log does not hold (every old block checked against its hash;
+Folding (`log` past 512 KiB): when the base has a `code_gen` (and, NXDB-58.3d, also past a quarter while the
+background build is on), a new delta is written: the old delta's keys of files the log does not hold (every old block checked against its hash;
 a block that loses and gains no key is written back as it is, with its hash; the others regrouped from their
-stored bytes), the log's files, the paths of both and the grown `hidden/kb`; then the log is removed. Otherwise
-(or when a new key would pass 4,096 bytes) a new base is written from the whole index and the delta and the log are
-removed. A crash between writing the delta and removing the log replays log lines the delta already holds: the same
+stored bytes), the log's files, the paths of both and the grown `hidden/kb`; then the log is removed. When (delta
+bytes + log bytes) x 4 > base bytes a new base is due: NXDB-58.3d builds it in the background (below); with the
+background off, or when a new key would pass 4,096 bytes, the fold writes it from the whole index and removes the
+delta and the log.
+
+`FILE.next` (NXDB-58.3d): a new base being built by a background thread from the base and delta of the generations
+named in its attributes `from_base_gen` and `from_delta_gen` (otherwise a v2 base as above, with its own new
+`code_gen`). While it is built the log is not folded (up to 16 times its fold size; then the edit waits). It is
+swapped in (by a later fold, `finish_background`, or when the graph is dropped) only after it verifies, belongs to
+the root and names the base and delta still in use: the readers are closed, it is renamed over `FILE`, the delta is
+removed and the log is replayed over it. Otherwise it is removed. A `FILE.next` found at open (a process that ended
+before swapping) is removed; a link or other non-file there is `bad_store`. A crash between writing the delta and removing the log replays log lines the delta already holds: the same
 entries again, the same index.
 
 ## Changing this format

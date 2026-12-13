@@ -30,8 +30,12 @@
 //            writes back every delta block that keeps all its keys and gains none, as it is with its hash
 //            (body_kb::merge_tabled), and regroups the rest from their stored bytes. A base carries a random
 //            `code_gen`; a delta names the base it was written over (`base_gen`) and is ignored over any other.
-//            Once the delta (plus the log) would pass a quarter of the base, a fold writes a new base instead
-//            (whole decode; 0.7 s on a 1,167-file tree: NXDB-58.3d) and removes the delta and the log.
+//            Once the delta (plus the log) would pass a quarter of the base, a new base is needed (whole decode;
+//            0.7 s on a 1,167-file tree). NXDB-58.3d: the log still goes into the delta and a background thread
+//            builds the new base from the base and delta files (immutable meanwhile: the log is not folded while it
+//            runs) into `<index>.next`; a later fold, `finish_background` or dropping the graph swaps it in (readers
+//            closed, renamed over the base, delta removed, the log replayed over it). With the background off, or
+//            no thread, the fold writes the new base itself as in 58.3c.
 //          - Every edit and undo is a record in the body's hash-chained journal (body.rs, faculty `code`), so the
 //            edit history is tamper-evident, readable at any past moment and checked by `nxdb body verify`. The
 //            bytes an undo restores are kept as one file per edit under `code-before/` in the body folder, and an
@@ -61,6 +65,12 @@
 //     unusable until `index` rebuilds it, and a link planted at the delta path is refused. The delta is written
 //     atomically before the log is removed, so a crash in between replays log lines the delta already holds (the
 //     same entries again: the same index).
+//   - Background base (NXDB-58.3d, NIST SI-7, CWE-345, CWE-362): the build thread reads only the base and delta of
+//     the generations it was started from, with its own verified readers, and writes only `<index>.next`; the swap
+//     verifies that file and its `from_base_gen` / `from_delta_gen` against the base and delta still in use before
+//     it replaces anything, and drops it otherwise. No file the thread reads is replaced while it runs (folds wait;
+//     a full write joins the thread first). A `.next` left by a process that ended is removed at open; a link there
+//     is refused. The thread never outlives the graph (joined on drop).
 //   - Privacy (CWE-200, CWE-359): the journal names the root by a salted hash, never its absolute path (which
 //     can hold a user name).
 //   - Bounds (CWE-400, CWE-770): file <= 2 MiB, files <= 50,000, depth <= 32, replacement <= 1 MiB, undo bytes
@@ -127,6 +137,9 @@ pub const LOG_FOLD_BYTES: u64 = 512 << 10;
 const DELTA_SHARE: u64 = 4;
 /// NXDB-58.3c: format of the delta partition (the index path plus `.delta`).
 pub const DELTA_FORMAT: &str = "nxdb-codegraph-delta-v1";
+/// NXDB-58.3d: while a new base is built in the background, the log may grow to this many times its fold size
+/// before an edit waits for the build.
+const BUILD_LOG_SLACK: u64 = 16;
 /// NXDB-58.3c: the delta's path list (read whole at open, with the cap it is read with) and its keyed set of the
 /// names hidden from the base (name -> `0`; only asked names are read).
 const SEG_PATHS: &str = "paths/json";
@@ -919,6 +932,8 @@ struct Lazy {
     delta: Option<Delta>,
     /// NXDB-58.3c: the base's generation (`code_gen`, 32 hex); a delta is written only over a base that has one.
     base_gen: Option<String>,
+    /// NXDB-58.3d: the delta's generation (`delta_gen`, 32 hex; new at every fold), naming it to a background build.
+    delta_gen: Option<String>,
     /// Bytes of the base and delta files (a fold rewrites the base once the delta would pass a quarter of it).
     base_bytes: u64,
     delta_bytes: u64,
@@ -967,6 +982,10 @@ impl Lazy {
             base: Level::open(r)?,
             delta: d.map(Delta::open).transpose()?,
             base_gen: r.manifest().attrs.get("code_gen").filter(|g| is_hex(g, 32)).cloned(),
+            delta_gen: d
+                .and_then(|d| d.manifest().attrs.get("delta_gen"))
+                .filter(|g| is_hex(g, 32))
+                .cloned(),
             base_bytes: r.file_len(),
             delta_bytes: d.map_or(0, PartitionReader::file_len),
             overlay: BTreeMap::new(),
@@ -1569,6 +1588,20 @@ pub struct CodeGraph {
     /// The store is in the NXDB-58.3 (v1) layout (an index with a key too long for keyed blocks).
     v1: bool,
     rng: SystemRandom,
+    /// NXDB-58.3d: build a new base in the background once the delta passes a quarter of the base (default on).
+    background: bool,
+    /// NXDB-58.3d: the new base being built in the background, if any.
+    build: Option<BaseBuild>,
+}
+
+/// NXDB-58.3d: a new base being built by a background thread from the base and delta files named by their
+/// generations (both immutable while it runs: the log is not folded meanwhile), written to the index path plus
+/// `.next` and swapped in by [`CodeGraph::swap_build`].
+#[derive(Debug)]
+struct BaseBuild {
+    handle: std::thread::JoinHandle<Result<(), String>>,
+    from_base_gen: String,
+    from_delta_gen: String,
 }
 
 fn log_path(store: &Path) -> PathBuf {
@@ -1582,6 +1615,20 @@ fn delta_path(store: &Path) -> PathBuf {
     let mut s = store.as_os_str().to_owned();
     s.push(".delta");
     PathBuf::from(s)
+}
+
+/// NXDB-58.3d: where a background build writes the new base before it is swapped in.
+fn next_path(store: &Path) -> PathBuf {
+    let mut s = store.as_os_str().to_owned();
+    s.push(".next");
+    PathBuf::from(s)
+}
+
+/// 32 hex characters from 16 CSPRNG bytes: a base's or a delta's generation.
+fn new_gen(rng: &SystemRandom) -> Result<String, String> {
+    let mut g = [0u8; 16];
+    rng.fill(&mut g).map_err(|_| "io".to_string())?;
+    Ok(g.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Writes one code-index partition at `p` (atomic replace, then owner-only): `attrs`, then `segs`; a keyed-block
@@ -1656,9 +1703,11 @@ impl CodeGraph {
             log_fold: LOG_FOLD_BYTES,
             v1: false,
             rng: SystemRandom::new(),
+            background: true,
+            build: None,
         };
         if let Some(p) = store {
-            for f in [p.to_path_buf(), log_path(p), delta_path(p)] {
+            for f in [p.to_path_buf(), log_path(p), delta_path(p), next_path(p)] {
                 // SECURITY: never follow a link planted at the index path (CWE-59).
                 if let Ok(m) = std::fs::symlink_metadata(&f) {
                     if !m.file_type().is_file() {
@@ -1666,6 +1715,9 @@ impl CodeGraph {
                     }
                 }
             }
+            // NXDB-58.3d: a new base left by a process that ended before swapping it in is dropped (the delta it
+            // was built from is still there and answers; a later fold builds again).
+            let _ = remove_if_there(&next_path(p));
             if p.exists() {
                 match Self::load(p, &g.root_id) {
                     Ok(Stored::Lazy(mut l)) => {
@@ -1799,6 +1851,128 @@ impl CodeGraph {
     }
 }
 
+/// NXDB-58.3d: a background build is waited for and swapped in when the graph goes, so no thread outlives it and
+/// no half-written file is left behind.
+impl Drop for CodeGraph {
+    fn drop(&mut self) {
+        let _ = self.swap_build();
+    }
+}
+
+/// The four keyed-block segments of a v2 base holding `idx` (NXDB-58.3b layout); `None` when a path or handle is
+/// too long for a keyed-block key (the caller writes v1).
+fn base_parts(idx: &Index) -> Result<Option<Segments>, String> {
+    let long = |k: &str| k.len() > KB_MAX_KEY;
+    if idx.files.keys().any(|k| long(k)) || idx.by_handle.keys().any(|k| long(k)) {
+        return Ok(None);
+    }
+    // Each file's record under `path:` and its symbols under their handles, one file per block when it fits.
+    let mut outline: BTreeMap<String, OutlineVal> = BTreeMap::new();
+    for (path, f) in &idx.files {
+        let v = FileVal {
+            file: f.clone(),
+            symbols: idx.symbols.get(path).map_or(0, Vec::len),
+            refs: idx.refs.get(path).map_or(0, Vec::len),
+        };
+        outline.insert(file_key(path), OutlineVal::File(v));
+    }
+    for syms in idx.symbols.values() {
+        for (i, s) in syms.iter().enumerate() {
+            // A handle always has a name after `path:`, so it never takes a file record's key.
+            if outline
+                .insert(s.handle.clone(), OutlineVal::Sym(HandleRec::of(i, s)))
+                .is_some()
+            {
+                return Err("io".into());
+            }
+        }
+    }
+    // Names `find` / `refs` can be asked (1..=256 bytes, no NUL), each list split into pages.
+    let mut defs: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    for (name, set) in &idx.by_name {
+        if check_name(name).is_err() {
+            continue;
+        }
+        let list: Vec<DefRec> = set
+            .iter()
+            .filter_map(|(path, sb)| {
+                idx.symbols
+                    .get(path)?
+                    .iter()
+                    .find(|s| s.start_byte == *sb && &s.name == name)
+            })
+            .map(DefRec::of)
+            .collect();
+        put_pages(&mut defs, name, &list, DEF_PAGE)?;
+    }
+    let mut uses: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    for (name, set) in &idx.uses {
+        if check_name(name).is_err() {
+            continue;
+        }
+        put_pages(&mut uses, name, &set.iter().collect::<Vec<_>>(), USE_PAGE)?;
+    }
+    let refs: BTreeMap<String, &Vec<(String, usize)>> = idx.refs.iter().map(|(k, v)| (k.clone(), v)).collect();
+    // KB3 (tabled) blocks: a read finds its key in the block's binary table and parses only that value.
+    Ok(Some(vec![
+        (
+            SEG_OUTLINE,
+            body_kb::encode_tabled_grouped(&outline, BLOCK_TARGET, &file_of_key)?,
+        ),
+        (SEG_DEFS, body_kb::encode_tabled(&defs, BLOCK_TARGET)?),
+        (SEG_USES, body_kb::encode_tabled(&uses, BLOCK_TARGET)?),
+        (SEG_REFS, body_kb::encode_tabled(&refs, BLOCK_TARGET)?),
+    ]))
+}
+
+/// NXDB-58.3d: the body of a background base build: reads the base generation `base_gen` at `p` and the delta
+/// generation `delta_gen` next to it (both verified, both for `root_id`), decodes them into one index, and writes
+/// it as a new v2 base (generation `gen`, naming the two it was built from) at the index path plus `.next`. Runs on
+/// its own thread with its own readers; touches no other file.
+///
+/// # Security
+/// Both partitions are verified before use and must be exactly the generations named (NIST SI-7, CWE-345); a link
+/// at the delta path is refused (CWE-59); the new base is written atomically and owner-only (CWE-377, CWE-732).
+fn build_base(p: &Path, root_id: &str, base_gen: &str, delta_gen: &str, gen: &str) -> Result<(), String> {
+    let stale = || "stale".to_string();
+    let r = PartitionReader::open(p).map_err(|_| stale())?;
+    let a = &r.manifest().attrs;
+    if a.get("code_format").map(String::as_str) != Some(INDEX_FORMAT)
+        || a.get("root_id").map(String::as_str) != Some(root_id)
+        || a.get("code_gen").map(String::as_str) != Some(base_gen)
+    {
+        return Err(stale());
+    }
+    let dp = delta_path(p);
+    // SECURITY: never follow a link planted at the delta path (CWE-59).
+    if !std::fs::symlink_metadata(&dp).is_ok_and(|m| m.file_type().is_file()) {
+        return Err(stale());
+    }
+    let d = PartitionReader::open(&dp).map_err(|_| stale())?;
+    let b = &d.manifest().attrs;
+    if b.get("code_format").map(String::as_str) != Some(DELTA_FORMAT)
+        || b.get("root_id").map(String::as_str) != Some(root_id)
+        || b.get("base_gen").map(String::as_str) != Some(base_gen)
+        || b.get("delta_gen").map(String::as_str) != Some(delta_gen)
+    {
+        return Err(stale());
+    }
+    let idx = Lazy::open(&r, Some(&d))?.materialize()?;
+    drop((r, d));
+    let segs = base_parts(&idx)?.ok_or_else(stale)?;
+    let attrs = [
+        ("code_format", INDEX_FORMAT.to_string()),
+        ("root_id", root_id.to_string()),
+        ("code_gen", gen.to_string()),
+        ("code_files", idx.files.len().to_string()),
+        ("code_symbols", idx.nsymbols.to_string()),
+        ("code_refs", idx.nrefs.to_string()),
+        ("from_base_gen", base_gen.to_string()),
+        ("from_delta_gen", delta_gen.to_string()),
+    ];
+    write_store(&next_path(p), &attrs, &segs)
+}
+
 /// A stored index as it opened.
 enum Stored {
     /// v2: keyed blocks, read lazily.
@@ -1857,78 +2031,19 @@ impl CodeGraph {
     /// base is never taken for one of this base (NIST SI-7 consistency; a stale delta would answer old symbols).
     fn save(&mut self) -> Result<(), String> {
         let Some(p) = self.store.clone() else { return Ok(()) };
+        // NXDB-58.3d: a base being built in the background is overtaken by this one.
+        self.cancel_build();
         // A lazily opened index (with its delta and overlay) is written whole: decode it first. This also closes
         // its readers before the files they read are replaced.
         self.mem()?;
-        let idx = &self.idx;
-        let long = |k: &str| k.len() > KB_MAX_KEY;
-        if idx.files.keys().any(|k| long(k)) || idx.by_handle.keys().any(|k| long(k)) {
+        let Some(segs) = base_parts(&self.idx)? else {
             return self.save_v1(&p);
-        }
-        // Each file's record under `path:` and its symbols under their handles, one file per block when it fits.
-        let mut outline: BTreeMap<String, OutlineVal> = BTreeMap::new();
-        for (path, f) in &idx.files {
-            let v = FileVal {
-                file: f.clone(),
-                symbols: idx.symbols.get(path).map_or(0, Vec::len),
-                refs: idx.refs.get(path).map_or(0, Vec::len),
-            };
-            outline.insert(file_key(path), OutlineVal::File(v));
-        }
-        for syms in idx.symbols.values() {
-            for (i, s) in syms.iter().enumerate() {
-                // A handle always has a name after `path:`, so it never takes a file record's key.
-                if outline
-                    .insert(s.handle.clone(), OutlineVal::Sym(HandleRec::of(i, s)))
-                    .is_some()
-                {
-                    return Err("io".into());
-                }
-            }
-        }
-        // Names `find` / `refs` can be asked (1..=256 bytes, no NUL), each list split into pages.
-        let mut defs: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        for (name, set) in &idx.by_name {
-            if check_name(name).is_err() {
-                continue;
-            }
-            let list: Vec<DefRec> = set
-                .iter()
-                .filter_map(|(path, sb)| {
-                    idx.symbols
-                        .get(path)?
-                        .iter()
-                        .find(|s| s.start_byte == *sb && &s.name == name)
-                })
-                .map(DefRec::of)
-                .collect();
-            put_pages(&mut defs, name, &list, DEF_PAGE)?;
-        }
-        let mut uses: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        for (name, set) in &idx.uses {
-            if check_name(name).is_err() {
-                continue;
-            }
-            put_pages(&mut uses, name, &set.iter().collect::<Vec<_>>(), USE_PAGE)?;
-        }
-        let refs: BTreeMap<String, &Vec<(String, usize)>> = idx.refs.iter().map(|(k, v)| (k.clone(), v)).collect();
-        let segs = [
-            // KB3 (tabled) blocks: a read finds its key in the block's binary table and parses only that value.
-            (
-                SEG_OUTLINE,
-                body_kb::encode_tabled_grouped(&outline, BLOCK_TARGET, &file_of_key)?,
-            ),
-            (SEG_DEFS, body_kb::encode_tabled(&defs, BLOCK_TARGET)?),
-            (SEG_USES, body_kb::encode_tabled(&uses, BLOCK_TARGET)?),
-            (SEG_REFS, body_kb::encode_tabled(&refs, BLOCK_TARGET)?),
-        ];
-        let mut g = [0u8; 16];
-        self.rng.fill(&mut g).map_err(|_| "io".to_string())?;
-        let gen: String = g.iter().map(|b| format!("{b:02x}")).collect();
+        };
+        let idx = &self.idx;
         let attrs = [
             ("code_format", INDEX_FORMAT.to_string()),
             ("root_id", self.root_id.clone()),
-            ("code_gen", gen),
+            ("code_gen", new_gen(&self.rng)?),
             ("code_files", idx.files.len().to_string()),
             ("code_symbols", idx.nsymbols.to_string()),
             ("code_refs", idx.nrefs.to_string()),
@@ -1976,23 +2091,38 @@ impl CodeGraph {
     }
 
     /// NXDB-58.3c: folds the log away, so an open (which parses the whole log) stays cheap after many edits: into
-    /// the delta partition (the files changed since the base: the old delta's other files copied as they are,
-    /// plus the log's), or into a new base ([`CodeGraph::save`]) when there is no lazily opened v2 base with a
-    /// generation, a key is too long for keyed blocks, or the delta plus the log would pass a quarter of the base.
+    /// the delta partition (the files changed since the base: the old delta's untouched blocks written back as
+    /// they are, plus the log's files), or into a new base ([`CodeGraph::save`]) when there is no lazily opened v2
+    /// base with a generation or a key is too long for keyed blocks.
+    ///
+    /// NXDB-58.3d: once the delta (plus the log) would pass a quarter of the base, the log still goes into the
+    /// delta and a new base is built from the base and that delta by a background thread
+    /// ([`CodeGraph::set_background_base`], on by default; off: the new base is written here, as in 58.3c). While it
+    /// runs the log is kept (up to [`BUILD_LOG_SLACK`] times its fold size, then this waits); the next fold after it
+    /// finished swaps it in.
     ///
     /// The delta is written whole (atomic replace) before the log is removed: a crash in between replays log
     /// entries the delta already holds (the same index). On a failure the store is read again as it is on disk.
     fn fold(&mut self) -> Result<(), String> {
         let Some(p) = self.store.clone() else { return Ok(()) };
-        let parts = match self.lazy.as_deref() {
-            Some(l)
-                if l.base_gen.is_some()
-                    && (l.delta_bytes + self.log_bytes).saturating_mul(DELTA_SHARE) <= l.base_bytes =>
-            {
-                l.fold_delta()?
-                    .map(|segs| (segs, l.base_gen.clone().unwrap_or_default(), l.stats.clone()))
+        if let Some(b) = &self.build {
+            if !b.handle.is_finished() && self.log_bytes <= self.log_fold.saturating_mul(BUILD_LOG_SLACK) {
+                return Ok(());
             }
-            _ => None,
+            self.swap_build()?;
+        }
+        let (past_quarter, parts) = match self.lazy.as_deref() {
+            Some(l) if l.base_gen.is_some() => {
+                let past = (l.delta_bytes + self.log_bytes).saturating_mul(DELTA_SHARE) > l.base_bytes;
+                let parts = if past && !self.background {
+                    None
+                } else {
+                    l.fold_delta()?
+                        .map(|segs| (segs, l.base_gen.clone().unwrap_or_default(), l.stats.clone()))
+                };
+                (past, parts)
+            }
+            _ => (false, None),
         };
         let Some((segs, gen, st)) = parts else {
             return self.save();
@@ -2001,6 +2131,7 @@ impl CodeGraph {
             ("code_format", DELTA_FORMAT.to_string()),
             ("root_id", self.root_id.clone()),
             ("base_gen", gen),
+            ("delta_gen", new_gen(&self.rng)?),
             ("code_files", st.files.to_string()),
             ("code_symbols", st.symbols.to_string()),
             ("code_refs", st.refs.to_string()),
@@ -2010,21 +2141,126 @@ impl CodeGraph {
         self.lazy = None;
         let res = write_store(&delta_path(&p), &attrs, &segs).and_then(|()| remove_if_there(&log_path(&p)));
         // Read the store again: the new delta without the log, or (after a failure) the old delta and the log.
-        match Self::load(&p, &self.root_id) {
+        self.reload(&p)?;
+        res?;
+        if past_quarter && self.start_build(&p).is_err() {
+            // No thread: the new base is written here.
+            return self.save();
+        }
+        Ok(())
+    }
+
+    /// Reads the store at `p` again lazily with the log over it. A store that does not open leaves the graph
+    /// empty and answers `index_damaged` (`index` rebuilds it).
+    fn reload(&mut self, p: &Path) -> Result<(), String> {
+        match Self::load(p, &self.root_id) {
             Ok(Stored::Lazy(mut l)) => {
-                let (entries, good) = read_log(&p);
+                let (entries, good) = read_log(p);
                 for e in entries {
                     l.overlay_put(e)?;
                 }
                 self.lazy = Some(l);
                 self.log_bytes = good;
+                Ok(())
             }
             _ => {
+                self.lazy = None;
                 self.idx = Index::default();
-                return Err(INDEX_DAMAGED.into());
+                Err(INDEX_DAMAGED.into())
             }
         }
-        res
+    }
+
+    /// NXDB-58.3d: starts building a new base from the base and delta now on disk (named by their generations) on
+    /// a background thread.
+    fn start_build(&mut self, p: &Path) -> Result<(), String> {
+        let l = self.lazy.as_deref().ok_or("io")?;
+        let (Some(bg), Some(dg)) = (l.base_gen.clone(), l.delta_gen.clone()) else {
+            return Err("io".into());
+        };
+        let gen = new_gen(&self.rng)?;
+        let (p2, root, bg2, dg2) = (p.to_path_buf(), self.root_id.clone(), bg.clone(), dg.clone());
+        let handle = std::thread::Builder::new()
+            .name("nxdb-code-base".into())
+            .spawn(move || build_base(&p2, &root, &bg2, &dg2, &gen))
+            .map_err(|_| "io".to_string())?;
+        self.build = Some(BaseBuild {
+            handle,
+            from_base_gen: bg,
+            from_delta_gen: dg,
+        });
+        Ok(())
+    }
+
+    /// NXDB-58.3d: waits for the background build (if any) and swaps its base in when it was built from the base
+    /// and delta still in use: the readers are closed, the new base is renamed over the old one, the delta is
+    /// removed, and the store is read again with the log over it (the log's lines are newer than the delta). A
+    /// build that failed, or is stale, is dropped (the delta still answers; a later fold builds again).
+    ///
+    /// # Security
+    /// The new base is verified and must name the generations it was built from before it replaces anything
+    /// (NIST SI-7, CWE-345). A crash after the rename leaves a delta of the old generation, which is ignored.
+    fn swap_build(&mut self) -> Result<(), String> {
+        let Some(b) = self.build.take() else { return Ok(()) };
+        let Some(p) = self.store.clone() else { return Ok(()) };
+        let next = next_path(&p);
+        let built = b.handle.join().unwrap_or_else(|_| Err("io".into()));
+        let current = self.lazy.as_deref().is_some_and(|l| {
+            l.base_gen.as_deref() == Some(b.from_base_gen.as_str())
+                && l.delta_gen.as_deref() == Some(b.from_delta_gen.as_str())
+        });
+        let checked = built.is_ok()
+            && current
+            && PartitionReader::open(&next).is_ok_and(|r| {
+                let a = &r.manifest().attrs;
+                a.get("code_format").map(String::as_str) == Some(INDEX_FORMAT)
+                    && a.get("root_id") == Some(&self.root_id)
+                    && a.get("from_base_gen") == Some(&b.from_base_gen)
+                    && a.get("from_delta_gen") == Some(&b.from_delta_gen)
+                    && a.get("code_gen").is_some_and(|g| is_hex(g, 32))
+            });
+        if !checked {
+            return remove_if_there(&next);
+        }
+        // The readers of the old base and delta are closed before the base is replaced (Windows).
+        self.lazy = None;
+        if std::fs::rename(&next, &p).is_ok() {
+            let _ = remove_if_there(&delta_path(&p));
+        } else {
+            let _ = remove_if_there(&next);
+        }
+        self.reload(&p)
+    }
+
+    /// NXDB-58.3d: waits for a background build and drops its result (a base written now overtakes it).
+    fn cancel_build(&mut self) {
+        if let Some(b) = self.build.take() {
+            let _ = b.handle.join();
+            if let Some(p) = &self.store {
+                let _ = remove_if_there(&next_path(p));
+            }
+        }
+    }
+
+    /// NXDB-58.3d: whether a new base is built in the background once the delta passes a quarter of the base
+    /// (default on; off: the edit that passes it writes the new base itself, as in NXDB-58.3c). A runtime
+    /// setting, never stored.
+    pub fn set_background_base(&mut self, on: bool) {
+        self.background = on;
+    }
+
+    /// NXDB-58.3d: true while a new base is being built (or built and not yet swapped in).
+    pub fn building(&self) -> bool {
+        self.build.is_some()
+    }
+
+    /// NXDB-58.3d: waits for a background build and swaps its base in (also done by the next fold, and when the
+    /// graph is dropped).
+    ///
+    /// # Errors
+    /// `index_damaged` when the store does not open again afterwards.
+    pub fn finish_background(&mut self) -> Result<(), String> {
+        self.swap_build()
     }
 
     /// Appends one file's entry to the log, then folds the log away once it passes its size ([`CodeGraph::fold`]).

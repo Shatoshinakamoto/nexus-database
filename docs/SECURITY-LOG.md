@@ -1,5 +1,36 @@
 # Security log
 
+## 2026-12-13 — Code index base built in the background, swapped in only after checks (NXDB-58.3d)
+- **Type:** hardening (new background writer and swap over owner-only index files; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-59, CWE-345, CWE-362, CWE-367, CWE-400
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_code.rs` (`build_base`, `start_build`, `swap_build`, `cancel_build`, fold,
+  open, `Drop for CodeGraph`)
+- **What changed:** the new base that a large delta calls for is built by a background thread into `FILE.next` and
+  swapped in later, instead of being written inside the edit that triggered it.
+- **Why it is secure now:** (1) Race (CWE-362, CWE-367): the thread reads only the base and delta files of the two
+  random 128-bit generations it was started with (`code_gen`, `delta_gen`, ring `SystemRandom`), through its own
+  verified readers; while it runs the log is not folded (so the delta it reads is never replaced) and a whole write
+  (`index`, `save`) joins it and removes its output first. (2) Swap (NIST SI-7, CWE-345): the thread is joined, then
+  `FILE.next`'s attributes must name the base and delta generations still in use and the root id; only then is it
+  renamed over `FILE` and the delta removed; any mismatch or error removes `FILE.next` and keeps the old base, delta
+  and log, which still give the same answers. Every block the build reads is hash-checked as at open; the new base is
+  written atomically (temp file, sync, rename, owner-only) with fresh hashes of what was decoded from checked blocks.
+  (3) Links (CWE-59): a link or special file at `FILE.next` makes the open fail (`bad_store`); a regular leftover from
+  an ended process is removed at open; the delta must be a regular file for the build. (4) Resource use (CWE-400):
+  one build at a time; the log may grow to at most 16 times its fold size (8 MiB) while it runs, then the edit waits;
+  the build holds the decoded index (85.5 MB peak on the bench tree); `set_background_base(false)` turns it off.
+  (5) The thread is joined when the graph is dropped, so no thread outlives its store handle.
+- **Accepted risk:** as for 58.3b/58.3c, the manifests are self-hashes, not signatures: a hostile writer able to
+  replace owner-only index files can write a well-hashed `FILE.next`; it is still checked against the generations in
+  use and only gives wrong-but-bounded answers about the owner's own derived index, which `index` rebuilds. The build
+  costs a second core and about 85 MB for about 0.7 s once per about 150 changed files (availability, not safety).
+- **Verification:** `cargo test -p nxdb` (283 pass; new `background_base_swaps_in_with_the_same_answers`: swap by
+  fold / `finish_background` / drop, overtaken by `index`, leftover `FILE.next` removed, link at `FILE.next` refused,
+  background off, every answer equal to a fresh whole index); `cargo clippy -p nxdb --all-targets -- -D warnings`
+  clean; Windows type check (`cargo check --target x86_64-pc-windows-msvc`) clean; bench H 3 seeds same answers 7 / 7
+  and 1,167 / 1,167 outlines; gitleaks on the changed files: no leaks.
+
 ## 2026-12-13 — Code index writes stay lazy; delta partition bound to its base (NXDB-58.3c)
 - **Type:** hardening (new on-disk file and write path over untrusted files; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-59, CWE-345, CWE-367, CWE-400

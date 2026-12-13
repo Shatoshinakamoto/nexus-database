@@ -2,6 +2,34 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.3d: the new code-index base is built in the background)
+
+### Changed
+- `crates/nxdb/src/body_code.rs`: when the delta plus the log would pass a quarter of the base, the edit no longer
+  writes the new base itself (0.74 s on the bench tree). The log still goes into the delta, and a background thread
+  (`nxdb-code-base`) builds the new base from the base and delta files into `FILE.next`; the next fold after it
+  finished, `finish_background()` or dropping the graph swaps it in (readers closed, `FILE.next` checked against the
+  generations in use, renamed over `FILE`, delta removed, log read again). While it runs the log is not folded, up
+  to 16 times its fold size; past that an edit waits for it. `index` / a whole write join it first and drop its
+  result. A delta now carries its own random generation (`delta_gen`). A `FILE.next` left by an ended process is
+  removed at open; a link there gives `bad_store`. The whole-index encoding moved into `base_parts` (shared by
+  `save` and the build).
+
+### Added
+- `CodeGraph::set_background_base(on)` (default on; off = 58.3c behaviour), `building()`, `finish_background()`.
+- Test `background_base_swaps_in_with_the_same_answers`: every answer compared with a fresh whole index while a build
+  is swapped in by a fold, by `finish_background` and by drop; a build overtaken by `index`; a leftover `FILE.next`;
+  a link at `FILE.next`; the background off. 283 nxdb tests.
+- Docs: research/nxdb58-code-graph.md section 58.3d (+ data/nxdb58/code-graph-58.3d.json), features/code-graph.md,
+  files/nxdb-embodied.md (`delta_gen`, `FILE.next`), commands/nxdb.md; plan row 58.3d built.
+
+### Measured
+- Bench H on 1,167 nexus-engine files, seeds 61 / 59 / 60, against nexus-embodb: slowest in-process replace 57.2 /
+  67.9 / 58.4 vs 67.7 / 69.3 / 68.9 ms (58.3c: 735.7 ms on seed 61, the run that needs a new base); replace p99
+  45.7 / 47.6 / 38.2 vs 51.7 / 56.9 / 55.5 ms; p50 6.9-7.5 vs 29.0-29.3 ms; one-shot replace 9.9-16.8 vs 25.4-36.5
+  ms, undo 7.8-10.9 vs 27.0-37.1 ms, same bytes / answers / journal 7 / 7. The build holds the decoded index (85.5
+  MB peak on the bench tree; an open holds 2.9 MB) for about 0.7 s of a second core.
+
 ## 2026-12-13 (NXDB-58.3c: one-shot code edits without loading the whole index)
 
 ### Changed

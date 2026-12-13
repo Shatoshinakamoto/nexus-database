@@ -1,0 +1,558 @@
+{
+ "bench": "scripts/bench/body_vs_embodb workload H (--code-tree ../nexus-engine/crates --code-only)",
+ "date": "2026-12-13",
+ "notes": "numbers only. New code-index base built on a background thread into FILE.next and swapped in at a later fold or on drop (background on, the default). Seed 61 is the run whose edits pass the quarter (58.3c: replace max 735.7 ms). seed_61_recheck = a re-run of seed 61 after which the stored base carried from_base_gen / from_delta_gen (written by the background build).",
+ "nxdb_58_3c_replace_max_ms": {
+  "seed_59": 66.7,
+  "seed_60": 61.5,
+  "seed_61": 735.7
+ },
+ "row": "NXDB-58.3d",
+ "runs": {
+  "seed_59": {
+   "edits": 200,
+   "embodb_db_bytes": 50331648,
+   "embodb_find": {
+    "max_us": 625.717,
+    "mean_us": 36.06325799999995,
+    "n": 1000,
+    "p50_us": 29.753,
+    "p90_us": 52.169999999999995,
+    "p99_us": 97.50399999999999,
+    "total_s": 0.03606325799999995
+   },
+   "embodb_index_us": 18055264.744999997,
+   "embodb_open_us": 187.07000000000002,
+   "embodb_outline": {
+    "max_us": 699.368,
+    "mean_us": 61.62402899999995,
+    "n": 1000,
+    "p50_us": 46.161,
+    "p90_us": 111.592,
+    "p99_us": 279.443,
+    "total_s": 0.06162402899999995
+   },
+   "embodb_read": {
+    "max_us": 2198.409,
+    "mean_us": 96.10450200000008,
+    "n": 1000,
+    "p50_us": 64.71900000000001,
+    "p90_us": 155.559,
+    "p99_us": 777.933,
+    "total_s": 0.09610450200000008
+   },
+   "embodb_refs": {
+    "max_us": 260.353,
+    "mean_us": 16.96318399999999,
+    "n": 1000,
+    "p50_us": 14.293000000000001,
+    "p90_us": 22.391,
+    "p99_us": 65.90899999999999,
+    "total_s": 0.01696318399999999
+   },
+   "embodb_replace": {
+    "max_us": 69272.847,
+    "mean_us": 31334.148879999982,
+    "n": 200,
+    "p50_us": 29326.827999999998,
+    "p90_us": 38855.625,
+    "p99_us": 56887.629,
+    "total_s": 6.266829775999997
+   },
+   "embodb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "embodb_undo": {
+    "max_us": 74011.937,
+    "mean_us": 30781.941260000003,
+    "n": 200,
+    "p50_us": 28530.103000000003,
+    "p90_us": 36794.826,
+    "p99_us": 67881.383,
+    "total_s": 6.156388252
+   },
+   "files_copied": 1282,
+   "nxdb_find": {
+    "max_us": 992.56,
+    "mean_us": 17.499839999999985,
+    "n": 1000,
+    "p50_us": 14.449,
+    "p90_us": 23.147000000000002,
+    "p99_us": 50.766,
+    "total_s": 0.017499839999999985
+   },
+   "nxdb_index_bytes": 24210180,
+   "nxdb_index_log_bytes": 469097,
+   "nxdb_index_us": 1582843.158,
+   "nxdb_lazy_after_queries": true,
+   "nxdb_lazy_open": true,
+   "nxdb_open_and_decode_whole_us": 198137.372,
+   "nxdb_open_us": 162.302,
+   "nxdb_outline": {
+    "max_us": 1615.956,
+    "mean_us": 52.828566,
+    "n": 1000,
+    "p50_us": 35.648,
+    "p90_us": 96.99600000000001,
+    "p99_us": 269.45099999999996,
+    "total_s": 0.052828566
+   },
+   "nxdb_read": {
+    "max_us": 903.947,
+    "mean_us": 84.67730400000003,
+    "n": 1000,
+    "p50_us": 54.991,
+    "p90_us": 144.797,
+    "p99_us": 712.94,
+    "total_s": 0.08467730400000004
+   },
+   "nxdb_refs": {
+    "max_us": 130.764,
+    "mean_us": 12.356337000000016,
+    "n": 1000,
+    "p50_us": 10.228,
+    "p90_us": 15.894,
+    "p99_us": 62.697,
+    "total_s": 0.012356337000000016
+   },
+   "nxdb_replace": {
+    "max_us": 67914.785,
+    "mean_us": 10470.955095,
+    "n": 200,
+    "p50_us": 7535.387,
+    "p90_us": 17659.379,
+    "p99_us": 47630.153,
+    "total_s": 2.0941910189999997
+   },
+   "nxdb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "nxdb_undo": {
+    "max_us": 56156.479,
+    "mean_us": 9022.070955000001,
+    "n": 200,
+    "p50_us": 6191.549,
+    "p90_us": 15088.847000000002,
+    "p99_us": 45095.889,
+    "total_s": 1.8044141910000004
+   },
+   "nxdb_undo_bytes": 15699698,
+   "nxdb_undo_files_checked": 200,
+   "nxdb_verify_records": 400,
+   "one_shot_edit": {
+    "edits": 7,
+    "nxdb_journal_ok": 7,
+    "nxdb_stayed_lazy": 7,
+    "nxdb_verify_records_after": 414,
+    "replace_peak_rss_kb_median": {
+     "embodb": 10144.0,
+     "nxdb": 7644.0
+    },
+    "replace_us_median": {
+     "embodb": 28957.77,
+     "nxdb": 11540.915
+    },
+    "restored": 7,
+    "same_bytes_answers_symbol": 7,
+    "undo_us_median": {
+     "embodb": 28725.493,
+     "nxdb": 9471.823
+    }
+   },
+   "one_shot_open_find_us_median_of_7": {
+    "embodb": 536.8480000000001,
+    "nxdb": 343.17400000000004,
+    "same_answers": 7
+   },
+   "one_shot_peak_rss_kb_median_of_7": {
+    "embodb": 6304.0,
+    "nxdb": 6112.0,
+    "process_baseline": 3528.0
+   },
+   "outline_different_files": 0,
+   "outline_same_files": 1167,
+   "refs_different_names": 0,
+   "refs_same_names": 300,
+   "reopen_us_median_of_7": {
+    "embodb": 88.30199999999999,
+    "nxdb": 94.205
+   },
+   "reopened_same_symbols": true
+  },
+  "seed_60": {
+   "edits": 200,
+   "embodb_db_bytes": 48230400,
+   "embodb_find": {
+    "max_us": 250.279,
+    "mean_us": 31.440865999999968,
+    "n": 1000,
+    "p50_us": 27.589,
+    "p90_us": 41.138,
+    "p99_us": 79.319,
+    "total_s": 0.03144086599999997
+   },
+   "embodb_index_us": 17935013.879,
+   "embodb_open_us": 199.28400000000002,
+   "embodb_outline": {
+    "max_us": 668.976,
+    "mean_us": 59.35193299999996,
+    "n": 1000,
+    "p50_us": 46.347,
+    "p90_us": 106.74900000000001,
+    "p99_us": 225.60399999999998,
+    "total_s": 0.05935193299999996
+   },
+   "embodb_read": {
+    "max_us": 2220.3269999999998,
+    "mean_us": 92.76053199999993,
+    "n": 1000,
+    "p50_us": 61.382000000000005,
+    "p90_us": 138.865,
+    "p99_us": 616.04,
+    "total_s": 0.09276053199999994
+   },
+   "embodb_refs": {
+    "max_us": 102.247,
+    "mean_us": 16.033007000000016,
+    "n": 1000,
+    "p50_us": 13.733,
+    "p90_us": 20.027,
+    "p99_us": 61.828,
+    "total_s": 0.016033007000000016
+   },
+   "embodb_replace": {
+    "max_us": 68879.965,
+    "mean_us": 31051.120564999976,
+    "n": 200,
+    "p50_us": 29037.614999999998,
+    "p90_us": 39544.912000000004,
+    "p99_us": 55532.602,
+    "total_s": 6.210224112999995
+   },
+   "embodb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "embodb_undo": {
+    "max_us": 69473.602,
+    "mean_us": 29947.491649999985,
+    "n": 200,
+    "p50_us": 27767.214,
+    "p90_us": 36572.282,
+    "p99_us": 51309.954,
+    "total_s": 5.989498329999997
+   },
+   "files_copied": 1282,
+   "nxdb_find": {
+    "max_us": 117.84,
+    "mean_us": 16.323303,
+    "n": 1000,
+    "p50_us": 14.193,
+    "p90_us": 21.509999999999998,
+    "p99_us": 55.686,
+    "total_s": 0.016323302999999997
+   },
+   "nxdb_index_bytes": 24210180,
+   "nxdb_index_log_bytes": 171474,
+   "nxdb_index_us": 1567635.163,
+   "nxdb_lazy_after_queries": true,
+   "nxdb_lazy_open": true,
+   "nxdb_open_and_decode_whole_us": 194046.429,
+   "nxdb_open_us": 166.355,
+   "nxdb_outline": {
+    "max_us": 2409.658,
+    "mean_us": 52.86954500000001,
+    "n": 1000,
+    "p50_us": 36.705999999999996,
+    "p90_us": 91.92,
+    "p99_us": 270.189,
+    "total_s": 0.05286954500000001
+   },
+   "nxdb_read": {
+    "max_us": 1092.4089999999999,
+    "mean_us": 82.95370399999999,
+    "n": 1000,
+    "p50_us": 52.947,
+    "p90_us": 143.56500000000003,
+    "p99_us": 590.658,
+    "total_s": 0.08295370399999999
+   },
+   "nxdb_refs": {
+    "max_us": 267.161,
+    "mean_us": 12.058252000000007,
+    "n": 1000,
+    "p50_us": 10.131,
+    "p90_us": 14.986,
+    "p99_us": 50.834999999999994,
+    "total_s": 0.012058252000000005
+   },
+   "nxdb_replace": {
+    "max_us": 58425.785,
+    "mean_us": 9420.779499999999,
+    "n": 200,
+    "p50_us": 6724.693,
+    "p90_us": 17701.436,
+    "p99_us": 38168.439,
+    "total_s": 1.8841558999999997
+   },
+   "nxdb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "nxdb_undo": {
+    "max_us": 50962.166000000005,
+    "mean_us": 7803.836264999996,
+    "n": 200,
+    "p50_us": 5622.407999999999,
+    "p90_us": 14099.297999999999,
+    "p99_us": 40302.504,
+    "total_s": 1.5607672529999994
+   },
+   "nxdb_undo_bytes": 13577152,
+   "nxdb_undo_files_checked": 200,
+   "nxdb_verify_records": 400,
+   "one_shot_edit": {
+    "edits": 7,
+    "nxdb_journal_ok": 7,
+    "nxdb_stayed_lazy": 7,
+    "nxdb_verify_records_after": 414,
+    "replace_peak_rss_kb_median": {
+     "embodb": 10124.0,
+     "nxdb": 7872.0
+    },
+    "replace_us_median": {
+     "embodb": 25373.259,
+     "nxdb": 9913.258
+    },
+    "restored": 7,
+    "same_bytes_answers_symbol": 7,
+    "undo_us_median": {
+     "embodb": 26979.342,
+     "nxdb": 7832.960999999999
+    }
+   },
+   "one_shot_open_find_us_median_of_7": {
+    "embodb": 434.979,
+    "nxdb": 326.166,
+    "same_answers": 7
+   },
+   "one_shot_peak_rss_kb_median_of_7": {
+    "embodb": 6276.0,
+    "nxdb": 6108.0,
+    "process_baseline": 3612.0
+   },
+   "outline_different_files": 0,
+   "outline_same_files": 1167,
+   "refs_different_names": 0,
+   "refs_same_names": 300,
+   "reopen_us_median_of_7": {
+    "embodb": 88.743,
+    "nxdb": 79.614
+   },
+   "reopened_same_symbols": true
+  },
+  "seed_61": {
+   "edits": 200,
+   "embodb_db_bytes": 45899776,
+   "embodb_find": {
+    "max_us": 174.718,
+    "mean_us": 31.680385000000015,
+    "n": 1000,
+    "p50_us": 27.666,
+    "p90_us": 42.503,
+    "p99_us": 73.029,
+    "total_s": 0.03168038500000002
+   },
+   "embodb_index_us": 17936979.769,
+   "embodb_open_us": 256.428,
+   "embodb_outline": {
+    "max_us": 685.686,
+    "mean_us": 59.62190399999999,
+    "n": 1000,
+    "p50_us": 43.58,
+    "p90_us": 110.101,
+    "p99_us": 277.416,
+    "total_s": 0.05962190399999999
+   },
+   "embodb_read": {
+    "max_us": 807.6179999999999,
+    "mean_us": 87.06527099999997,
+    "n": 1000,
+    "p50_us": 63.538000000000004,
+    "p90_us": 125.327,
+    "p99_us": 507.091,
+    "total_s": 0.08706527099999996
+   },
+   "embodb_refs": {
+    "max_us": 195.373,
+    "mean_us": 16.01201000000001,
+    "n": 1000,
+    "p50_us": 13.507,
+    "p90_us": 20.022,
+    "p99_us": 60.788000000000004,
+    "total_s": 0.01601201000000001
+   },
+   "embodb_replace": {
+    "max_us": 67729.66,
+    "mean_us": 30683.087545,
+    "n": 200,
+    "p50_us": 29141.849000000002,
+    "p90_us": 38185.128,
+    "p99_us": 51706.762,
+    "total_s": 6.136617509
+   },
+   "embodb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "embodb_undo": {
+    "max_us": 66205.798,
+    "mean_us": 30233.366485000002,
+    "n": 200,
+    "p50_us": 28940.119,
+    "p90_us": 37252.21,
+    "p99_us": 53254.842,
+    "total_s": 6.046673297
+   },
+   "files_copied": 1282,
+   "nxdb_find": {
+    "max_us": 115.82900000000001,
+    "mean_us": 16.292011,
+    "n": 1000,
+    "p50_us": 13.76,
+    "p90_us": 22.076,
+    "p99_us": 54.226,
+    "total_s": 0.016292011
+   },
+   "nxdb_index_bytes": 24210180,
+   "nxdb_index_log_bytes": 137470,
+   "nxdb_index_us": 1569445.454,
+   "nxdb_lazy_after_queries": true,
+   "nxdb_lazy_open": true,
+   "nxdb_open_and_decode_whole_us": 211685.82,
+   "nxdb_open_us": 262.738,
+   "nxdb_outline": {
+    "max_us": 1637.872,
+    "mean_us": 51.949132,
+    "n": 1000,
+    "p50_us": 34.134,
+    "p90_us": 97.371,
+    "p99_us": 271.74600000000004,
+    "total_s": 0.051949131999999995
+   },
+   "nxdb_read": {
+    "max_us": 886.229,
+    "mean_us": 83.94587399999993,
+    "n": 1000,
+    "p50_us": 57.096,
+    "p90_us": 133.127,
+    "p99_us": 579.917,
+    "total_s": 0.08394587399999993
+   },
+   "nxdb_refs": {
+    "max_us": 169.742,
+    "mean_us": 12.148019000000001,
+    "n": 1000,
+    "p50_us": 10.076,
+    "p90_us": 15.325,
+    "p99_us": 62.854000000000006,
+    "total_s": 0.012148019000000001
+   },
+   "nxdb_replace": {
+    "max_us": 57225.588,
+    "mean_us": 9146.325405,
+    "n": 200,
+    "p50_us": 6938.923,
+    "p90_us": 12532.788,
+    "p99_us": 45689.684,
+    "total_s": 1.8292650809999997
+   },
+   "nxdb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "nxdb_undo": {
+    "max_us": 38744.24,
+    "mean_us": 7721.705824999999,
+    "n": 200,
+    "p50_us": 5699.097,
+    "p90_us": 12541.039999999999,
+    "p99_us": 37903.362,
+    "total_s": 1.5443411649999998
+   },
+   "nxdb_undo_bytes": 10815301,
+   "nxdb_undo_files_checked": 200,
+   "nxdb_verify_records": 400,
+   "one_shot_edit": {
+    "edits": 7,
+    "nxdb_journal_ok": 7,
+    "nxdb_stayed_lazy": 7,
+    "nxdb_verify_records_after": 414,
+    "replace_peak_rss_kb_median": {
+     "embodb": 10592.0,
+     "nxdb": 8376.0
+    },
+    "replace_us_median": {
+     "embodb": 36531.52,
+     "nxdb": 16813.486
+    },
+    "restored": 7,
+    "same_bytes_answers_symbol": 7,
+    "undo_us_median": {
+     "embodb": 37103.217,
+     "nxdb": 10949.911
+    }
+   },
+   "one_shot_open_find_us_median_of_7": {
+    "embodb": 435.506,
+    "nxdb": 343.17,
+    "same_answers": 7
+   },
+   "one_shot_peak_rss_kb_median_of_7": {
+    "embodb": 5996.0,
+    "nxdb": 6048.0,
+    "process_baseline": 3552.0
+   },
+   "outline_different_files": 0,
+   "outline_same_files": 1167,
+   "refs_different_names": 0,
+   "refs_same_names": 300,
+   "reopen_us_median_of_7": {
+    "embodb": 78.327,
+    "nxdb": 77.915
+   },
+   "reopened_same_symbols": true
+  }
+ },
+ "seed_61_recheck": {
+  "base_written_by_background_build": true,
+  "delta_bytes_after": 1037142,
+  "embodb_replace_max_us": 68024.636,
+  "embodb_replace_p99_us": 50912.292,
+  "log_bytes_after": 137470,
+  "nxdb_replace_max_us": 57806.213,
+  "nxdb_replace_p99_us": 45478.909,
+  "outline_same_files": 1167,
+  "refs_same_names": 300,
+  "same_bytes_answers_symbol": 7
+ },
+ "whole_decode_memory_probe_kb": {
+  "decode_whole_vm_hwm": 85528,
+  "index_tree_vm_hwm": 226652,
+  "open_lazy_vm_hwm": 2860
+ }
+}

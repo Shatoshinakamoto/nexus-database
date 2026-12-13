@@ -230,3 +230,97 @@ and mutations of the fold (old hidden names dropped, dropped keys kept in a writ
 
 **Verdict.** Built and kept (NXDB-58.3c): one-shot writes now beat embodb by 2-3x and steady edits by 4x at p50; the
 rare base rewrite (0.74 s once per about 150 changed files) becomes NXDB-58.3d.
+
+## NXDB-58.3d: the new base in the background
+
+Row NXDB-58.3d (2026-12-13) closes the last embodb win left by 58.3c: the edit that pushed the delta past a quarter
+of the base wrote a whole new base itself (0.74 s; seed 61's slowest edit 736 ms vs embodb's 70 ms). Done-when: "over
+400 random edits on the bench tree (seeds 59-61), the slowest NXDB edit under embodb's slowest, with the same
+answers; one-shot and p50 not worse".
+
+### What was built
+
+The plan named two ways: merge the delta into the base's blocks, or keep the pause off the edit. The second was
+built. The new base is still the whole index decoded and written again, but on a background thread, from files
+nobody changes while it runs:
+
+1. **Start.** When a fold finds the delta plus the log past a quarter of the base, the log still goes into the delta
+   (a normal 30 ms fold), and a thread (`nxdb-code-base`) is started with the base's generation (`code_gen`) and
+   the delta's new random generation (`delta_gen`, 128 bits from `ring::rand::SystemRandom`). It opens its own
+   readers, checks the base and delta attributes name those generations (the delta must be a regular file), decodes
+   the whole index from them, and writes `FILE.next` with a fresh `code_gen` and the two generations it was built
+   from.
+2. **Meanwhile.** Edits go on into the log. The log is not folded while the build runs (the delta must stay the one
+   the thread reads), up to 16 times its fold size (8 MiB); past that an edit waits for the build.
+3. **Swap.** The next fold after the thread has finished, `finish_background()`, or dropping the graph joins the
+   thread and swaps: the lazy readers are closed, `FILE.next`'s attributes must name the base and delta in use, it
+   is renamed over `FILE`, the delta is removed, and the log (not cleared: it holds the edits made meanwhile) is
+   read again over the new base. If anything does not match, `FILE.next` is removed and the old base and delta stay.
+4. **Overtaken.** `index` or any whole write (`save`) joins the build first and drops its result. A `FILE.next` left by
+   a process that ended is removed at open; a link at that path makes the open fail (`bad_store`).
+5. **Switch.** `set_background_base(false)` (or a thread that cannot start) keeps 58.3c's behaviour: the edit that
+   passes the quarter writes the new base itself.
+
+Merging the delta into the base's blocks was not tried: the base's `defs/kb` and `uses/kb` are keyed by name, and
+about 150 changed files touch names across most of the alphabet, so most of those blocks would be regrouped anyway
+(the delta fold already rewrote 84 of 264 `defs/kb` blocks for a smaller change). Moving the work off the edit
+bounds the pause without a second merge path in the format.
+
+### Method
+
+Workload H as for 58.3c (nexus-engine `crates/`, 1,282 files copied, 1,167 indexed), seeds 59, 60, 61, 4-core
+cloud box, the same binary layout; seed 61 is the run whose edits pass the quarter (same seed, same edits as the
+58.3c run that hit 736 ms). The bench keeps the default (background on) and takes no special step: the swap happens
+at a later fold or when the graph is dropped at the end. Checked on a re-run of seed 61: the base left after the run
+carries `from_base_gen` / `from_delta_gen`, so it is the one the background build wrote, and edits after the swap
+were folded into a new delta (1.0 MB); that re-run's slowest replace was 57.8 vs embodb's 68.0 ms. Memory of a whole decode (what the thread holds) was
+measured with a throwaway probe on a stored index of the same tree: peak resident set of one process that only
+opens, one that decodes the whole index, and one that indexes the tree. Data:
+[data/nxdb58/code-graph-58.3d.json](data/nxdb58/code-graph-58.3d.json) (numbers only).
+
+### Same answers
+
+7 / 7 one-shot edits on every seed (same file bytes, outline, refs and symbol back after both undos, journal record
+right, NXDB stayed lazy); 1,167 / 1,167 outlines and 300 / 300 refs identical. The test
+`background_base_swaps_in_with_the_same_answers` (40 files, every answer compared with a fresh whole index after
+every step) covers a build swapped in by a fold, by `finish_background` and by dropping the graph; a build overtaken
+by `index`; a leftover `FILE.next` removed at open; a link there refused; and the background switched off.
+
+### Results (seeds 61 / 59 / 60, NXDB 58.3d vs embodb; ms unless noted)
+
+| Workload | NXDB 58.3d | embodb | 58.3c (NXDB) |
+|---|---|---|---|
+| **In-process replace max** | **57.2 / 67.9 / 58.4** | 67.7 / 69.3 / 68.9 | 735.7 / 66.7 / 61.5 |
+| In-process replace p99 | **45.7 / 47.6 / 38.2** | 51.7 / 56.9 / 55.5 | 48.1 / 46.6 / 54.8 |
+| In-process replace p50 / p90 | **6.9-7.5 / 12.5-17.7** | 29.0-29.3 / 38.2-39.5 | 6.8-7.1 / 12.7-17.0 |
+| In-process replace mean | **9.1-10.5** | 30.7-31.3 | 9.7-12.1 |
+| In-process undo p50 / p99 / max | **5.6-6.2 / 37.9-45.1 / 38.7-56.2** | 27.8-28.9 / 51.3-67.9 / 66.2-74.0 | 5.3-6.0 / 35.4-41.5 / 38.8-55.3 |
+| One-shot replace (child, median of 7) | **16.8 / 11.5 / 9.9** | 36.5 / 29.0 / 25.4 | 16.9 / 11.7 / 10.5 |
+| One-shot undo | **10.9 / 9.5 / 7.8** | 37.1 / 28.7 / 27.0 | 11.1 / 9.1 / 8.6 |
+| One-shot replace peak memory (MB) | **8.4 / 7.6 / 7.9** | 10.6 / 10.1 / 10.1 | 8.4 / 7.6 / 7.9 |
+| One-shot open + find (us) | **343 / 343 / 326** | 436 / 537 / 435 | 308-354 |
+| Outline / find / refs / read p50 (us) | **34-37 / 13.8-14.4 / 10.1-10.2 / 53-57** | 44-46 / 27.6-29.8 / 13.5-14.3 / 61-65 | as before |
+
+| Memory (peak resident set, bench tree) | |
+|---|---|
+| Open the stored index (lazy) | 2.9 MB |
+| Decode the whole index (what the background build holds) | 85.5 MB |
+| Index the tree from scratch | 226.7 MB |
+
+### Reading
+
+* **Done-when met on all three seeds:** the slowest in-process edit is under embodb's slowest (57.2 vs 67.7 ms on
+  the seed that needed a new base, where 58.3c took 736 ms); seed 59 is closest (67.9 vs 69.3 ms). The slowest
+  edits are now the ordinary 30 ms folds stacked on a slow write, not the base. p99 is under embodb's on every
+  seed; one-shot replace, undo, open + find and p50 are as in 58.3c.
+* **Cost moved, not removed:** the build still decodes and writes the whole index (about 0.7 s of a second core)
+  and holds about 85 MB while it runs, once per about 150 changed files. A one-shot CLI command that happens to start
+  a build waits for it after printing its answer. A host that cannot spare the memory or a second core switches
+  the background off (`set_background_base(false)`) and gets 58.3c's pause instead.
+* **Security kept:** the thread reads only files bound to the generations it started from and writes only
+  `FILE.next`; the swap checks those generations before replacing anything; folds wait while it runs and whole
+  writes join it first, so nothing it reads is replaced under it (CWE-362); a link at `FILE.next` is refused
+  (CWE-59); every block it reads is hash-checked as at open (CWE-345).
+
+**Verdict.** Built and kept (NXDB-58.3d): the last code-graph edit pause that lost to embodb is gone (slowest edit
+57-68 vs 68-69 ms); remaining code-graph cost is the 30 ms fold, tracked with the other folds in NXDB-58.5d.

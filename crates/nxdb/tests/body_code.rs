@@ -1152,3 +1152,145 @@ fn delta_crash_order_staleness_and_damage() {
         std::fs::remove_file(&dp).unwrap();
     }
 }
+
+/// The generation attribute `key` of the partition at `p`.
+fn gen_of(p: &Path, key: &str) -> String {
+    nxdb::partition::PartitionReader::open(p).unwrap().manifest().attrs[key].clone()
+}
+
+/// NXDB-58.3d: once the delta passes a quarter of the base, a new base is built in the background from the base and
+/// delta files while edits go on, and swapped in by a later fold, by `finish_background` or when the graph is
+/// dropped: every answer stays the same as the whole index's before, during and after; a build overtaken by a new
+/// base is dropped; a build left by a process that ended is dropped at open; a link at its path is refused; with
+/// the background off the edit that passes the quarter writes the new base itself.
+#[test]
+fn background_base_swaps_in_with_the_same_answers() {
+    let fill = |root: &Path| {
+        for i in 0..40 {
+            let text: String = (0..6).map(|k| format!("fn f{i}_{k}() -> i32 {{ {k} }}\n")).collect();
+            write(root, &format!("m/f{i:02}.rs"), &text);
+        }
+        write(root, "solo/u.rs", "fn user() -> i32 { f0_0() }\n");
+    };
+    let (ra, rb) = (tmp("bg-a"), tmp("bg-b"));
+    let (sa, sb) = (tmp("bg-a-idx"), tmp("bg-b-idx"));
+    fill(&ra.0);
+    fill(&rb.0);
+    let (ia, ib) = (sa.0.join("code.nxdbp"), sb.0.join("code.nxdbp"));
+    let (da, na) = (sa.0.join("code.nxdbp.delta"), sa.0.join("code.nxdbp.next"));
+    CodeGraph::open(&ra.0, Some(&ia)).unwrap().index().unwrap();
+    CodeGraph::open(&rb.0, Some(&ib)).unwrap().index().unwrap();
+    let mut l = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    let mut m = CodeGraph::open(&rb.0, Some(&ib)).unwrap();
+    m.bench().unwrap();
+    l.set_log_fold_bytes(1);
+    let files: Vec<String> = (0..40)
+        .map(|i| format!("m/f{i:02}.rs"))
+        .chain(["solo/u.rs".to_string()])
+        .collect();
+    // Rewrites file i on both sides (renaming one function, so names leave and arrive) and reads it again.
+    let step = |l: &mut CodeGraph, m: &mut CodeGraph, i: usize, round: usize| {
+        let text: String = (0..6)
+            .map(|k| match k {
+                0 => format!("fn f{i}_0_r{round}() -> i32 {{ f0_1() }}\n"),
+                _ => format!("fn f{i}_{k}() -> i32 {{ f0_1() + {k} }}\n"),
+            })
+            .collect();
+        for (g, root) in [(&mut *l, &ra.0), (&mut *m, &rb.0)] {
+            write(root, &format!("m/f{i:02}.rs"), &text);
+            g.read(&format!("m/f{i:02}.rs:f{i}_1")).unwrap();
+        }
+    };
+
+    // Edit files until a fold passes a quarter of the base and starts a build.
+    let base0 = gen_of(&ia, "code_gen");
+    let mut i = 1;
+    while !l.building() {
+        assert!(i < 40, "the delta passed a quarter of the base");
+        step(&mut l, &mut m, i, 1);
+        i += 1;
+    }
+    // While it runs (or before it is swapped in): base + delta + log answer, the base is still the old one.
+    assert_eq!(gen_of(&ia, "code_gen"), base0);
+    assert!(da.exists());
+    assert_same(&mut l, &mut m, &files);
+    // The next fold swaps it in: a new base, built from that base and delta; the log goes into a fresh delta.
+    step(&mut l, &mut m, i, 1);
+    assert!(!l.building() && !na.exists());
+    let base1 = gen_of(&ia, "code_gen");
+    assert_ne!(base1, base0);
+    assert!(!da.exists() || gen_of(&da, "base_gen") == base1);
+    assert!(l.lazy());
+    assert_same(&mut l, &mut m, &files);
+    let mut again = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    assert_same(&mut again, &mut m, &files);
+    drop(again);
+
+    // Round 2: a build waited for and swapped in by `finish_background`.
+    let mut j = 1;
+    while !l.building() {
+        assert!(j < 40, "a second build started");
+        step(&mut l, &mut m, j, 2);
+        j += 1;
+    }
+    l.finish_background().unwrap();
+    assert!(!l.building() && !na.exists() && !da.exists());
+    assert_ne!(gen_of(&ia, "code_gen"), base1);
+    assert_same(&mut l, &mut m, &files);
+
+    // Round 3: a build overtaken by `index` (a new base written now) is dropped.
+    let mut k = 1;
+    while !l.building() {
+        assert!(k < 40, "a third build started");
+        step(&mut l, &mut m, k, 3);
+        k += 1;
+    }
+    l.index().unwrap();
+    m.index().unwrap();
+    m.bench().unwrap();
+    assert!(!l.building() && !na.exists() && !da.exists());
+    assert_same(&mut l, &mut m, &files);
+
+    // Round 4: the graph dropped while building: it waits for the build and swaps it in.
+    let mut n = 1;
+    while !l.building() {
+        assert!(n < 40, "a fourth build started");
+        step(&mut l, &mut m, n, 4);
+        n += 1;
+    }
+    let before = gen_of(&ia, "code_gen");
+    drop(l);
+    assert!(!na.exists() && !da.exists());
+    assert_ne!(gen_of(&ia, "code_gen"), before);
+    let mut l = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    assert_same(&mut l, &mut m, &files);
+
+    // A build left by a process that ended before swapping it in is dropped at open; a link there is refused.
+    std::fs::copy(&ia, &na).unwrap();
+    drop(l);
+    let mut l = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    assert!(!na.exists());
+    assert_same(&mut l, &mut m, &files);
+    drop(l);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&ia, &na).unwrap();
+        assert_eq!(CodeGraph::open(&ra.0, Some(&ia)).unwrap_err(), "bad_store");
+        std::fs::remove_file(&na).unwrap();
+    }
+
+    // With the background off, the edit that passes the quarter writes the new base itself.
+    let mut l = CodeGraph::open(&ra.0, Some(&ia)).unwrap();
+    l.set_log_fold_bytes(1);
+    l.set_background_base(false);
+    let start = gen_of(&ia, "code_gen");
+    let mut q = 1;
+    while gen_of(&ia, "code_gen") == start {
+        assert!(q < 40, "a new base was written");
+        step(&mut l, &mut m, q, 5);
+        assert!(!l.building() && !na.exists());
+        q += 1;
+    }
+    assert!(!da.exists() && l.lazy());
+    assert_same(&mut l, &mut m, &files);
+}
