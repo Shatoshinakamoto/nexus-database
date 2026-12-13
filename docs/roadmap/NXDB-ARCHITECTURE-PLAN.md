@@ -14,6 +14,10 @@ this repository, that:
   `.nexus`, homogeneous and heterogeneous models, sliced sweeps, merge / fuse / grow, self-training, "train from
   existing models"): coverage check in section 2.10; and every capability of the `.dbrt` / catdb design (owner
   2026-12-13 07:47Z): parity check in section 2.11;
+* truly converts models into a database-driven format the runtime pulls from by key, registers every model format,
+  architecture and runtime type against the triangle (speed, accuracy, usage), and serves models and knowledge from
+  NXDB's own network database server with a catalog root file over split files (owner 2026-12-13 08:54Z; sections
+  2.12 to 2.15, rows NXDB-59..66, owner decisions O-1..O-8);
 * makes MCP and other tools native;
 * has definable, trainable, API-toggleable safety guards that sit outside the weights (owner decision D10: the
   child-safety guard stays locked; every other guard is a switchable default);
@@ -159,6 +163,11 @@ Sealed archives (DBA-4) carry SHA-256 per extent and a chained manifest; a re-at
 SQLite (already in catdb and SQLite-NX): partition map, licences per source (LIC rows; TwIL is non-commercial), teach /
 forget journal, lessons (LRN), provenance and bitemporal claims, guard audit chain. No new engine.
 
+2026-12-13 correction: the first pass planned this layer as SQLite. What was built instead is NXDB's own files: the
+router lists every partition's root, `ids.nxdbp` maps documents, the edit journal and hash-chained edit log record
+changes (NXDB-35..38). The database-level root file is the catalog (NXDB-59, section 2.14); SQLite stays only where
+catdb compatibility needs it.
+
 ### 2.4 Layer 3: the branching ("lightning") router (NXDB-5, measured 2026-12-12)
 
 The owner's lightning and nervous-system picture maps onto known, measurable algorithms:
@@ -257,6 +266,9 @@ Partitions shared between the owner's machines and peers (peer swarm, mesh, sign
 read-only snapshots (DBA-11). Per-token remote experts stay out (one round trip per token per layer is too slow,
 DBA-12); per-request remote retrieval is fine.
 
+The full server design (NXDB's own network database server, the catalog root file, replicas, cloud storage) is
+section 2.14 (owner 2026-12-13).
+
 
 ### 2.10 Every model type, format and NEXUS model feature (coverage check 2026-12-13)
 
@@ -290,7 +302,7 @@ row, not code yet.
 | Fuse, merge, grow (Merge / Grow / Bundle) | **missing** | no lineage of merged / fused / grown models; no growing by reference (unchanged parts shared by partition root, only new parts written) | NXDB-47 |
 | Self-training and self-growth | teach / forget (NXDB-35), research cache (NXDB-38), consolidation (NXDB-30, not started), perspective 02 (`.nxu` adapter generations, growth caps) | nothing turns the teach journal and lessons into training data for category adapters; the two growth caps (parameters and storage, owner rule 2026-11-30) are not enforced on a store | NXDB-48 |
 | "Train from existing models" (Build and train from existing models) | **missing** | no row builds a database model quickly from existing models or measures it against training from scratch | NXDB-49 |
-| NXDB-50 | Model container parity with `.dbrt` (DBRT-NX-1, DBA-7): nexus-runtime loads a model from NXDB extents (zero-copy, every tensor's SHA-256 checked) with bit-identical logits for every family the engine runs (dense, MoE with MLA, gated delta, Mamba and hybrids, Gemma 4 MoE, vision and audio projectors) and every stored dtype; tokenizer, chat template, stop words and retrieval defaults stored with it; both-way convert with `.nexus`, `.nxm`, `.dbrt`, GGUF, safetensors and Ollama; MoE experts read per token (only the top-k extents) | not started | The DBRT-NX-1 family tests pass from NXDB files (logits bit-identical); a cold MoE token reads only its experts (bytes measured, like arena round 9); round trips byte-identical |
+| NXDB-50 | Model container parity with `.dbrt` (DBRT-NX-1, DBA-7): nexus-runtime loads a model from NXDB's native model schema (NXDB-60: true conversion, not packed source files) (zero-copy, every tensor's SHA-256 checked) with bit-identical logits for every family the engine runs (dense, MoE with MLA, gated delta, Mamba and hybrids, Gemma 4 MoE, vision and audio projectors) and every stored dtype; tokenizer, chat template, stop words and retrieval defaults stored with it; both-way convert with `.nexus`, `.nxm`, `.dbrt`, GGUF, safetensors and Ollama; MoE experts read per token (only the top-k extents) | not started | The DBRT-NX-1 family tests pass from NXDB files (logits bit-identical); a cold MoE token reads only its experts (bytes measured, like arena round 9); round trips byte-identical |
 | NXDB-51 | Desktop convert and repack for NXDB (Model Workshop, beside `.nexus` / `.nxm` / `.dbrt`) | not started (after NXDB-50) | Desktop test + window check on the PC |
 | NXDB-52 | Writes through the runtime and MCP: teach, forget, research lookup / remember, import, stats, passages, through runtime routes (management prefix, off by default) and MCP write tools; the helper runs in a jail that may write only inside the store folder; the NXDB-39b card gains teach / try / research / forget / "Teach a file" like the catdb card | not started | Route + MCP tests; jail lets the helper change only its store; desktop click-through on the PC |
 | NXDB-53 | Site learning into NXDB stores: nexus-sitelearn (per-site refresh windows, polite background crawl, SSRF guard, provenance) with an NXDB sink through NXDB-52 | not started | Sitelearn's catdb tests pass against an NXDB store; learned pages answered like NXDB-38 pages |
@@ -339,6 +351,179 @@ chat questions, teach / forget, research cache, imports, one-shot compose, chat 
 | Sweep modes and three-level retrieval budget fed by the router | none | NXDB-46 |
 | catdb / `.dbrt` reading NXDB stores (bridge) | not started | NXDB-20 |
 
+### 2.12 True conversion and database-driven execution (owner 2026-12-13 08:54Z)
+
+Owner ask: NXDB must **truly convert** existing models into its own format, a format designed around a database:
+the runtime pulls and pinpoints what it needs to answer from the database, instead of loading a model file. `.nxm` and
+`.nexus` are NEXUS's runtime containers for traditional model formats. NXDB is not a place to keep those files, or GGUF
+files, as they are. The goal is to understand every model architecture, format and runtime type in use today, decide
+what to support with the project's triangle (speed, accuracy, usage), and tell the owner first wherever the benefit
+might not be worth the cost (section 2.15).
+
+**Where we honestly are.** TWL-4 packed TwIL-8B's GGUF into NXDB extents byte for byte and kept the GGUF header as the
+description of the model. That is storage, not conversion: nothing in NXDB knows what a layer, an expert or an
+embedding row is, and the runtime still loads the model whole. No model runs from NXDB yet (NXDB-50 not started).
+
+**The model schema (NXDB-60).** A converted model becomes typed records with keys the runtime can ask for:
+
+| Record | Key | Holds | Read pattern |
+|---|---|---|---|
+| `model` | model id | family, layer list (attention, MoE, SSM, DeltaNet, memory, vision / audio projector), dimensions, licence, the source file's SHA-256 (provenance only, never the source header as truth) | once per open |
+| `tensor` | (model, layer, role, expert?, shard) | weights with their quantisation blocks kept exactly as stored (no re-quantising, so logits stay bit-identical), SHA-256 per tensor | whole, or a row range |
+| `rows` | (model, table, row id) | lookup tables: token embeddings, per-layer embeddings, n-gram memory tables, memory-layer values | by key, per token |
+| `vocab`, `template`, `defaults` | model | tokenizer, chat template, stop words, generation and retrieval defaults | once |
+| `adapter` | (base model, name) | LoRA, style and edit adapters | per request |
+| `state` | (session or prefix hash, position) | KV pages, prefix caches, SSM state snapshots | per session |
+
+The knowledge partitions the router already serves (`docs`, later `vectors`, `graph`) sit beside these in the same
+database, under the same catalog (NXDB-59).
+
+**What "pulling and pinpointing" means, step by step, with the evidence for each:**
+
+| Step | Key known | Read from the database | Triangle | Evidence |
+|---|---|---|---|---|
+| Token embedding rows | token ids, before the layer runs | a few KB per token instead of the whole table | Usage: the table leaves RAM; Speed: neutral | standard technique |
+| Per-layer embeddings (Gemma 3n, Gemma 4 E-models) | token ids | each layer's rows | Usage: Google states E2B runs with a memory load just under 2 billion parameters (1.91B) out of over 5 billion with PLE caching and parameter skipping | [Gemma 3n overview](https://ai.google.dev/gemma/docs/gemma-3n); NEXUS already runs Gemma 4 E2B natively |
+| Engram n-gram memory (DeepSeek, 2026) | hashed suffix n-grams of the input, before the layer runs | rows of 5.7B to 18.5B-parameter tables | Accuracy: paper reports MMLU +3.0, BBH +5.0, HumanEval +3.0 over an equal-parameter, equal-FLOPs MoE-27B; Usage: a 100B-parameter table offloaded to host memory adds under 3 % (paper's measurement) | [arXiv 2601.07372](https://arxiv.org/html/2601.07372v1); vLLM's [Engram page](https://docs.vllm.ai/en/latest/features/engram/) lists host-memory and disk offload |
+| Memory layers (product keys) | top-k keys from the layer's query | top-k value rows | Accuracy per FLOP (paper) | [Memory Layers at Scale, arXiv 2412.09764](https://arxiv.org/abs/2412.09764) |
+| MoE experts | the router's choice per token per layer | only the top-k expert extents | Speed and Usage for models larger than RAM | DBA-7, arena round 9 (nexus-engine) |
+| Adapters | the request | one adapter | Usage | NXDB-41, 48 |
+| KV, prefix and SSM state pages | prefix hash or session | pages | Speed: restart 22.9 s to 1.38 s (0.5B), 531 s to 6.5 s (7B Q4_K_M) | NXDB-32, measured |
+| Retrieved knowledge | the router | passages | Accuracy: 82 / 100 with NXDB context vs catdb 57 vs none 52 (1.5B model) | NXDB-39, measured |
+| Dense matrix weights | every token reads them all | whole tensors, in order; kept in RAM when they fit | **no read win** (section 1.2's physics bound), said plainly | section 1.2 |
+
+**What we will not do: run the maths as database queries.** TranSQL ([EDBT 2025](https://research.tudelft.nl/en/publications/database-is-all-you-need-serving-llms-with-relational-queries/);
+[arXiv 2502.02818](https://arxiv.org/abs/2502.02818)) stores Llama weights as relational tables and compiles each
+operator into SQL on DuckDB. By the paper's own numbers it is slower than PyTorch when memory is plentiful (often by
+an order of magnitude on time to first token) and wins only under a tight memory cap (8 GB: under 10 s per token vs
+over 300 s for llama.cpp). The lesson NXDB takes: the database earns its place by **keyed lookups, paging, placement,
+integrity and concurrency**; the arithmetic stays in NEXUS's native kernels.
+
+### 2.13 Model formats, architectures and runtime types (register, 2026-12-13)
+
+**Formats NXDB converts from (and exports back to, so nothing is a one-way trip):**
+
+| Format | What it is | Plan | Triangle reason |
+|---|---|---|---|
+| GGUF (also Ollama blobs, LM Studio files) | quantised weights + metadata | convert into the schema; export back | needed: most local models |
+| safetensors + config + tokenizer (Hugging Face), including GPTQ, AWQ, FP8, MXFP4 / NVFP4 and MLX quantisations | weights by name | convert; quantisation blocks kept as stored | needed: most published models |
+| `.nxm` v2 / `.nexus` | NEXUS runtime containers | convert both ways; a store can be a declared `.nxm` component (NXDB-44) | needed |
+| `.dbrt` | catdb model container | convert both ways | parity (section 2.11) |
+| ONNX | graph + initialisers | initialisers into the schema, the graph as a declared record (nexus-ir) | embedding, reranker and vision-encoder models |
+| Diffusers folders, single-file image checkpoints, LoRA (kohya, PEFT) | image and video generation | convert (NXDB-41) | needed |
+| PyTorch pickle (`.bin`, `.pt`, `.ckpt`) | a format that can run code when opened | **owner decision O-4** (recommended: a jailed converter that reads tensors without running pickle code, or refuse and ask for safetensors) | Accuracy: nothing gained; risk high (CWE-502) |
+| Compiled engines: TensorRT, Core ML compiled, OpenVINO IR, ExecuTorch `.pte`, LiteRT / TFLite, MLC libraries | built for one hardware runtime | **O-4** (recommended: skip; convert from the same model's source weights) | NEXUS cannot run them; the source weights are almost always published |
+| llamafile | executable with a GGUF inside | extract the GGUF in a jail, never run the file | rare |
+
+**Architectures, and where a database helps each one:**
+
+| Family | Examples | Database win | Row |
+|---|---|---|---|
+| Lookup memory | Gemma 3n / 4 per-layer embeddings, DeepSeek Engram, memory layers, UltraMem | the best fit: built to be read by key from host memory or disk | NXDB-61 (first target) |
+| MoE | DeepSeek V3, Qwen MoE, GPT-OSS, Gemma 4 26B-A4B | experts read per token | NXDB-50, 61, 11 |
+| Dense transformer (GQA, MLA attention) | Llama, Qwen, Granite, TwIL-8B | embedding rows, state pages, adapters; the weights themselves have no read win | NXDB-60, 61 |
+| SSM, Mamba, hybrids, linear attention | Mamba-2, Granite 4, Jamba, Qwen3.5 DeltaNet, LFM2 | small state snapshots instead of KV | NXDB-12, 28 |
+| RWKV, RetNet | | as SSM | study (not in the NEXUS runtime) |
+| Diffusion language models | LLaDA, Mercury | nothing beyond dense | study |
+| Image and video generation | SD 2.1, SDXL, DiT, video DiT | adapters, latent and frame caches | NXDB-41 |
+| Vision and audio in | Qwen2-VL, SmolVLM, Voxtral | encoder outputs cached by input hash | NXDB-42, 16 |
+| Embeddings, rerankers | BERT, nomic-bert | vector segments | NXDB-5 family |
+| Ternary | BitNet b1.58 | fewer bytes per parameter | NXDB-13 |
+| Retrieval LMs | kNN-LM, RETRO | the datastore is a partition set | NXDB-61 |
+| Draft and multi-token heads | EAGLE, DeepSeek MTP | small draft partition | TWL-8 |
+
+**Runtime types and what NXDB learns from each:** in-process native runtimes (NEXUS, llama.cpp, candle) load files
+whole; serving engines (vLLM's paged KV cache, SGLang's radix prefix tree) already treat KV as pages with an index,
+which are database structures, so NXDB stores them as `state` records with a prefix index (NXDB-32 measured the gain);
+on-device runtimes (LiteRT, ExecuTorch, MLX, Core ML) show the per-layer-embedding offload; query-language runtimes
+(TranSQL) show what not to do with the arithmetic.
+
+### 2.14 NXDB server: a network database for models and knowledge
+
+Owner 08:54Z and 08:56Z: NXDB needs network server support the way MySQL, MariaDB and similar databases have servers;
+those products are reference points only, nothing of theirs is used. The server should serve models through the
+database design, for cloud database models and for the open-source community.
+
+**One file or many?** Traditional servers already serve many files per database. MySQL and MariaDB keep each InnoDB
+table in its own `.ibd` file by default ([MySQL manual](https://dev.mysql.com/doc/refman/8.4/en/innodb-file-per-table-tablespaces.html),
+[MariaDB](https://mariadb.com/docs/server/server-usage/storage-engines/innodb/innodb-tablespaces/innodb-file-per-table-tablespaces)),
+PostgreSQL keeps each table in its own files (split at 1 GB), and an Oracle control file lists every data file. The
+single-file database is SQLite, which is embedded and has no server; catdb is one SQLite file for the same reason.
+Lakehouse tables such as [Apache Iceberg](https://en.wikipedia.org/wiki/Apache_Iceberg) serve large sets of immutable
+data files through one small metadata file that points to snapshots, manifests and data files; old
+snapshots give time travel. So NXDB's split files are the normal shape for a server. What a server needs is **one
+root file that names every other file**.
+
+**The root file: the catalog (NXDB-59).** Recommended name `catalog.nxdbp` (the database word for the file that
+lists everything); its first generation is the **genesis** catalog, the start of the chain (owner's word; naming can
+change with the naming thread, decision O-6). It holds every file of the database with its kind, role and Merkle root,
+every model (schema records) and store, a generation number and the SHA-256 of the previous catalog, so the chain
+leads back to genesis; optionally signed with NXDB-9 keys. A commit writes the new files, then `catalog.next`, syncs,
+and renames it over the catalog (the pattern the store edits already use). Earlier catalogs are kept as snapshots
+until they expire. Today `router.nxdbp` already does this for one store (it lists each partition's root; a planted
+or swapped file is refused); NXDB-59 lifts that to the whole database.
+
+```mermaid
+flowchart LR
+  C1[NEXUS runtime] & C2[NEXUS Desktop] & C3[Agents over MCP] & C4[OpenAI-compatible tools] & C5[Other apps] --> TLS[TLS listener]
+  TLS --> AUTH[Accounts, roles, keys]
+  AUTH --> LIM[Limits: per user, per address, connections, budgets]
+  LIM --> RQ[Request router]
+  RQ --> QE[Query engine: compose, explain, history]
+  RQ --> ME[Model engine: runs the model next to the data, streams tokens]
+  RQ --> AD[Admin: teach, forget, import, compact, backup]
+  QE & ME & AD --> PC[Shared partition cache NXDB-18]
+  PC --> CR[Concurrent multi-file reader NXDB-63]
+  CR --> DB[(Databases: catalog + files on NVMe, SSD, HDD, object storage)]
+  AD --> LOG[Hash-chained audit log]
+```
+
+**How the server serves models (three modes):**
+
+1. **Run next to the data** (default): the server runs the model with NEXUS's runtime and streams tokens, like a
+   stored procedure. Reason: pulling weights over the network per token is measured too slow (DBA-12: one round trip
+   per token per layer).
+2. **Context service**: the server composes context from its stores and the client's own model answers (the NXDB-39
+   hook, over the network).
+3. **Replica pull**: a client copies whole verified partitions of a catalog snapshot for offline use; bulk, never per
+   token.
+
+**Security (deny by default):** accounts with roles (read, query, run model, teach, admin), TLS 1.3 with rustls and
+optional client certificates, Argon2id for any password and scoped tokens otherwise (NIST SP 800-63B), per-user caps
+on concurrent model runs and per-address rate limits (owner's 2026-12-07 public gateway rules: public servers need a
+signed-in identity), request size caps, a hash-chained audit log (NIST AU-9, AU-10), the child-safety guard locked on
+every route that returns model output, and the owner's own server reached through Cloudflare Tunnel as already
+decided for P2P-AI-Private.
+
+**Rows (all not started; NXDB-59 first because everything else names files through it):**
+
+| Id | Task | Status | Done when |
+|---|---|---|---|
+| NXDB-59 | Catalog root file: every file of a database with kind, role, Merkle root; models and stores under one catalog; generation chain back to the genesis catalog; atomic commit by `catalog.next` + rename; snapshots kept until expired (time travel for the whole database, beyond NXDB-40b's edit log); unlisted files refused | not started | Open goes through the catalog; a planted or swapped file is refused; a crash during commit leaves the old catalog valid; an old snapshot opens read-only |
+| NXDB-60 | Native model schema and converters ("true conversion"): records of section 2.12 from GGUF, safetensors (+ config, tokenizer), `.nxm`, `.nexus`, `.dbrt`, ONNX, image-model folders; export back to each; source headers kept only as provenance hashes | not started | Per family, the runtime loads from the schema with logits bit-identical to its own load; export gives byte-identical tensors; converting twice gives the same catalog |
+| NXDB-61 | Lookup-native execution: embedding rows, per-layer embeddings, Engram tables, memory-layer values and MoE experts read by key with prefetch (keys are known from the tokens before the layer runs), hot rows cached. First target: Gemma 4 E2B's per-layer embeddings, which NEXUS already runs | not started (after NXDB-60) | Same tokens as the runtime's own load; RAM and tokens per second measured both ways; kept only if Usage or Speed improves (triangle) |
+| NXDB-62 | Content-addressed sharing across models: a tensor stored once by SHA-256 and referenced by every model that has it (shared vision towers, tokenizers, a base and its adapters, Grow by reference), reference counts, cleanup only of unreferenced data | not started | Disk saved measured on a real family set; removing one model leaves the others bit-identical |
+| NXDB-63 | Concurrent multi-file reader: many partitions read at once across files and drives (io_uring on Linux, IoRing on Windows, from NXDB-4), hot partitions striped across drives by the planner under the strain guard | not started | Throughput across several files and drives measured against one file (cloud, and on the PC's A:, D:, E:) |
+| NXDB-64 | `nxdb serve`: NXDB's own server for many databases and clients; protocol per decision O-1; accounts, roles, limits, audit log; query, model and admin routes of the diagram; streamed tokens; MCP over the network | not started | Many concurrent clients get the same answers as local runs; authentication, role, limit and malformed-request tests; fuzzed request bodies |
+| NXDB-65 | Replicas and cloud storage: a replica copies the partitions a new catalog names that it lacks, verifies each root, then switches catalogs; an object-storage backend (S3-compatible, Cloudflare R2) reads byte ranges and checks every chunk; local tiers cache hot partitions | not started | Replica answers identical to the primary; a changed remote byte refused; cold-start time measured |
+| NXDB-66 | Clients: Rust client crate, Python client, `nxdb connect`, an OpenAI-compatible chat route so existing tools connect, NEXUS runtime and Desktop able to use a remote NXDB server | not started | Each client passes the same conformance tests against a local server |
+
+### 2.15 Decisions for the owner (triangle: speed, accuracy, usage)
+
+The owner asked to hear first about anything whose cost might outweigh its benefit. Each has a recommendation; work
+that does not depend on them continues.
+
+| Id | Question | Options | Recommended, and why |
+|---|---|---|---|
+| O-1 | How clients talk to the NXDB server | (a) NXDB's own API over HTTPS (HTTP/2, JSON, streamed tokens); (b) NXDB's own binary protocol, like MySQL's; (c) PostgreSQL wire compatibility so SQL tools connect | (a) first: quickest to build securely, works through Cloudflare Tunnel and with every HTTP client; (b) later only if (a)'s overhead is measured to matter (Speed); (c) costly and SQL does not fit questions or models (Usage of build time) |
+| O-2 | Should clients ever read weights from a remote server per token? | yes / no | No: measured too slow (DBA-12). Remote means running next to the data or pulling whole partitions |
+| O-3 | Run the model's arithmetic as database queries (TranSQL style)? | yes / no | No: slower than native kernels by the paper's own numbers; NXDB uses the database for lookups, paging and placement |
+| O-4 | Pickle checkpoints and compiled engines | jailed converter / refuse / skip | Pickle: jailed converter that never runs its code (else refuse); compiled engines: skip (no accuracy gain, NEXUS cannot run them) |
+| O-5 | Multi-writer clusters (many servers writing one database) | build / defer | Defer: read replicas (NXDB-65) cover serving; multi-writer consensus is a large, risky build with no measured need yet |
+| O-6 | Name of the root file | catalog / genesis / other | `catalog` for the file, "genesis" for its first generation |
+| O-7 | SQL views for statistics (catdb has read-only SQL views) | build / skip | Later, read-only, for statistics only; the same facts already come as JSON (`explain`, `store log`, `store history`) |
+| O-8 | Order of conversion | as listed / other | Lookup-memory families first (clearest database win), then MoE, then dense models (needed for completeness, smallest read win) |
+
 ---
 
 ## 3. Science and mathematics the design rests on
@@ -359,6 +544,9 @@ chat questions, teach / forget, research cache, imports, one-shot compose, chat 
 | Diffusion (Ho et al. 2020; DiT 2023), neural audio codecs (EnCodec, 2022) | Iterative denoising; discrete audio tokens | Diffusion / audio executors |
 | Sparse coding in the brain (Olshausen and Field 1996; energy budget of cortex, Attwell and Laughlin 2001) | Few neurons active at once to save energy | Inspiration for sparse routing; not evidence |
 | Dielectric breakdown model (Niemeyer et al. 1984) | Branch growth follows field strength | Inspiration for the router's scoring |
+| Lookup memory: memory layers (Berges et al. 2024, arXiv 2412.09764), Engram (DeepSeek 2026, arXiv 2601.07372), per-layer embeddings (Gemma 3n) | Large tables read by key per token, offloadable to host memory or disk | Lookup-native execution (NXDB-61) |
+| LLM inference as SQL (TranSQL, EDBT 2025; arXiv 2502.02818) | Weights as tables; slower than native kernels unless memory is tight | Why NXDB keeps native kernels (2.12) |
+| Table formats on immutable files (Apache Iceberg: metadata file, snapshots, manifests) | One small root over many immutable files; snapshots give time travel | Catalog root file (NXDB-59) |
 
 ---
 

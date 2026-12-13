@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (Plan: true conversion, database-driven execution, NXDB server)
+
+### Added
+- Plan sections 2.12 to 2.15 (owner 2026-12-13 08:54Z / 08:56Z): the native model schema a converted model becomes
+  (records the runtime reads by key), which execution steps gain from keyed reads and which do not (dense weights),
+  a register of model formats, architectures and runtime types with the triangle reason for each, NXDB's own network
+  database server (three serving modes, security), the catalog root file over split files (genesis = its first
+  generation), rows NXDB-59..66 and owner decisions O-1..O-8.
+- Science table rows: lookup-memory architectures, LLM inference as SQL, table formats on immutable files.
+
+### Changed
+- Section 2.3: the SQLite catalog of the first pass is corrected to what was built (NXDB's own files) plus NXDB-59.
+- Row NXDB-50 loads models from the native schema (NXDB-60), not packed source files.
+
 ## 2026-12-13 (NXDB-40a / 40b: explain a context, look back in time)
 
 ### Added
