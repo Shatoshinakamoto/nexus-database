@@ -35,7 +35,9 @@ flowchart LR
   rebuilds the same sums exactly). The checkpoint segment is `competence/kb` (since format `nxdb-embodied-v5`,
   NXDB-58.5c): the map `{domain: [[ok, weight, at], ...]}` cut into keyed blocks of about 4 KiB behind a block index,
   so one domain is read without the others; since NXDB-58.11 each block carries its own SHA-256 in the index (keyed
-  blocks v2), so a read hashes that one block; v4 bodies hold it as one `competence/json` object
+  blocks v2), so a read hashes that one block; since NXDB-58.11b (format v9) the blocks are about 2 KiB behind a top
+  index of pages (KB4), so the first read after an open hashes the top, one page and one block (reopen to the first
+  assessment 33-43 us after a fold, was 47-53); v4 bodies hold it as one `competence/json` object
   ([format page](../files/nxdb-embodied.md)).
 * Assessing sums `weight x 0.5^(age / half-life)` over the domain's outcomes in recording order (the order embodb's
   index returns them), then takes the Wilson 95 % lower bound; outcomes later than the moment asked about count

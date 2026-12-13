@@ -49,7 +49,7 @@ flowchart LR
 ```
 
 * State: a map `task type -> spec` (`{task_type, rules}`), at most 1,000 types, 1..32 rules each.
-* Checkpoint segment `done/kb` (format `nxdb-embodied-v8`): keyed blocks of that map. Layout and checks:
+* Checkpoint segment `done/kb` (format `nxdb-embodied-v8`; since v9 paged keyed blocks, KB4, NXDB-58.11b): keyed blocks of that map. Layout and checks:
   [files/nxdb-embodied.md](../files/nxdb-embodied.md).
 * Journal operations: `done_register {spec}` (operator) and `task_finish_checked {id, lease, task_type, satisfied,
   evidence, result}` (ledger); `task_add` gains an optional `done_type`. A checked finish is checked as a plain finish
@@ -66,7 +66,7 @@ flowchart LR
 | A model loosening the rules of its own tasks | No MCP tool registers or changes rules; `done register` is a CLI (operator) command; `task_add` can only name a registered type | NIST AC-6, OWASP LLM06 |
 | Hostile specs, types or proofs | Types allow-listed (1..64 of `A-Z a-z 0-9 . _ : -`); 1..32 rules; keys 1..128, fields 1..64, values 1..1024 printable bytes; hashes 64 hex; unknown fields refused; a proof is data: only fixed keys are read, never run, opened or fetched | CWE-20, CWE-94, CWE-918 |
 | Memory or disk exhaustion | <= 1,000 types; spec and proof files <= 1 MiB (checked before reading); kept evidence <= 16 KiB (`bad_proof`); one journal record <= 32 KiB | CWE-400, CWE-770 |
-| Forged rules, finishes or checkpoint | Hash-chained journal (every tail record chain- and SHA-256-checked at open); KB2 block hashes against an index checked against the manifest; every stored spec re-checked; `verify` replays every record | NIST SI-7, AU-10, CWE-345 |
+| Forged rules, finishes or checkpoint | Hash-chained journal (every tail record chain- and SHA-256-checked at open); block hashes (KB4: in index pages, each page's hash in a top index; KB2 in one index) with the top index checked against the manifest; every stored spec re-checked; `verify` replays every record | NIST SI-7, AU-10, CWE-345 |
 | Leaking internals in errors | Allow-listed codes only (below) | CWE-209 |
 
 Accepted risk: a proof says what the agent reports, for example `exit_code: 0`. The rules check its shape and values;
@@ -106,7 +106,8 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
 * A body keeps every record until `nxdb body trim`: after 3,000 steps the body folder was 3.6 MB against embodb's
   1.9 MB (row NXDB-58.0b).
 * The slowest checked finishes (p99 about 2.9 ms) are level with embodb's: they are the writer's fold (row
-  NXDB-58.5d). A reopen while a writer has records waiting is level with embodb's (row NXDB-58.11b).
+  NXDB-58.5d). Since NXDB-58.11b a reopen to the first check is 27-30 us after a fold and 42-47 us with the writer open,
+  against embodb's 52-68 us.
 
 ## 7. Troubleshooting
 

@@ -38,7 +38,7 @@ flowchart LR
 
 * State: a map `"<app>\n<edge>" -> [ms; <= 64]`, oldest first (a newline is refused in both names, so the key is
   unambiguous).
-* Checkpoint segment `waits/kb` (format `nxdb-embodied-v7`): keyed blocks (KB2) of that map. Layout and checks:
+* Checkpoint segment `waits/kb` (format `nxdb-embodied-v7`): keyed blocks (KB2; since v9 paged, KB4, NXDB-58.11b) of that map. Layout and checks:
   [files/nxdb-embodied.md](../files/nxdb-embodied.md).
 * Journal operation: `{"k":"wait_observe","app":...,"edge":...,"ms":...}`. A keyed read skips a waiting record that
   names another edge by reading its leading text (exact: serde refuses a second `app`, `edge` or `k`); any record in
@@ -82,8 +82,9 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   for 20,000 samples against embodb's 1.55 MB without history, 0.3 MB after a trim).
 * A writer folds every 16 KiB of journal; each fold rewrites the checkpoint, so the slowest observes (p99 1.3 ms at
   1,000 edges) are about level with embodb's (row NXDB-58.5d).
-* Reopening while a writer has nearly a fold's worth of unfolded records is level with embodb (71-84 us against
-  67-81), not faster: about 0.55 us per tail record at open (row NXDB-58.11b).
+* Reopening while a writer has nearly a fold's worth of unfolded records (74) was level with embodb (71-84 us against
+  67-81); since NXDB-58.11b (paged keyed blocks, a cheaper open) it is 66-80 us against embodb's 80-96 (one run of 3
+  seeds), and 26-28 us after a fold.
 
 ## 7. Troubleshooting
 

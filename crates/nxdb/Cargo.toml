@@ -12,6 +12,9 @@
 #   windows-sys         - Windows only: owner-only ACL on the signing key (winacl.rs, CWE-732); same =0.61.2 pin.
 #                         Also query-only disk IOCTLs (windisk.rs): physical disk, bus type, size, file system,
 #                         so wear budgets key on the physical disk (NXDB-PC-8 findings).
+#   libc                - Unix only: O_NOFOLLOW / O_NONBLOCK when the body opens its checkpoint and journal
+#                         (NXDB-58.11b: no lstat-then-open window, CWE-59 / CWE-367). Already in the build graph
+#                         through getrandom (ring), same =0.2.191; OSV clean 2026-12-13.
 # =============================================================================
 [package]
 name = "nxdb"
@@ -34,6 +37,10 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 ring = "=0.17.14"
+
+[target.'cfg(unix)'.dependencies]
+# O_NOFOLLOW / O_NONBLOCK flag values for body file opens (src/body.rs `open_plain`); no new crate in the graph.
+libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 # Owner-only ACL for the signing key on Windows (src/winacl.rs, CWE-732), same features as nexus-embodb; plus

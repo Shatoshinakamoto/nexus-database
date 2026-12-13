@@ -7,8 +7,8 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v6` since NXDB-58.11;
-  v1..v5 bodies still open and are written as v6 at their next fold) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v9` since NXDB-58.11b,
+  whose keyed segments are paged keyed blocks; v1..v8 bodies still open and are written as v9 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).

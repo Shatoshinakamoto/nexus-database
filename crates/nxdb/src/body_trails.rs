@@ -863,7 +863,7 @@ impl Trails {
             },
         );
         // The counts sit in a block of their own: a keyed recall after a waiting touch reads them every time.
-        crate::body_kb::encode_split(&m, &|k| k == META_KEY)
+        crate::body_kb::encode_paged(&m, &|k| k == META_KEY)
     }
 
     /// Rebuilds the faculty from checkpoint entries, checking every entry, the caps, that every link is stored
@@ -1048,7 +1048,7 @@ mod tests {
             3,
         )
         .unwrap();
-        let enc = |m: &BTreeMap<String, serde_json::Value>| crate::body_kb::encode(m).unwrap();
+        let enc = |m: &BTreeMap<String, serde_json::Value>| crate::body_kb::encode_paged(m, &|_| false).unwrap();
         let dec = |b: &[u8]| {
             crate::body_kb::decode_all::<Entry>(b, MAX_ENTRIES, MAX_KEY_BYTES).and_then(Trails::from_entries)
         };

@@ -2,6 +2,43 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.11b: paged keyed blocks and a cheaper open; live-tail reopen)
+
+### Changed
+- Body format `nxdb-embodied-v9` (`crates/nxdb/src/body.rs`): the same segments as v8, with `competence/kb`,
+  `trails/kb`, `waits/kb` and `done/kb` written as KB4 paged keyed blocks. v8 bodies (KB2) still open and read; their
+  next fold writes v9.
+- `crates/nxdb/src/body_kb.rs`: KB4 (`NXDBKB4\n`): KB3 blocks of about 2 KiB behind a two-level index (a top index
+  of pages, 32 blocks per page), pages read and checked on first use (`encode_paged`, `parse_page`, `Index::page`);
+  `decode_all` checks every page and block and the tiling of all blocks. `read_prefix` and `has_keys` refuse a KB4
+  segment (no faculty asks them of one). The KB2 writers are now test-only.
+- `crates/nxdb/src/body.rs`: the checkpoint and the journal are opened once each with `O_NOFOLLOW | O_NONBLOCK`
+  (Unix) and checked with `fstat` (`open_plain`; other platforms check the path first, as before); the journal scan
+  reads the tail with positional reads sized from the file length and finds newlines eight bytes at a time
+  (`find_newline`).
+- `crates/nxdb/src/partition.rs`: `PartitionReader::from_file` (open an already-open file), the header and manifest
+  in one read of up to 16 KiB, the file shared through `Arc` by lazy segments, hex compares in place.
+- `crates/nxdb/Cargo.toml`: `libc =0.2.191` on Unix targets, for the open flags (already in the dependency graph
+  through `getrandom`).
+
+### Added
+- Tests: `body_kb::tests::{paged_blocks_round_trip_and_read_one_key, paged_alone_keys_sit_alone,
+  paged_hostile_bytes_are_refused, malformed_pages_are_refused}`,
+  `body::tests::{a_v8_body_with_flat_keyed_blocks_still_reads_and_folds_to_paged_blocks,
+  word_newline_search_equals_the_byte_search}`, `partition::tests::manifest_shortcuts_equal_the_serializer`.
+- Docs: research/nxdb58-trails.md section 58.11b (+ data/nxdb58/trails-58.11b.json), files/nxdb-embodied.md (v9,
+  KB4 layout and checks, open flags), feature pages (trails, competence, waits, done, embodied body), commands/nxdb.md;
+  plan row 58.11b partly built, new row 58.11d (indexed tail).
+
+### Measured
+- Probe (bench-L-like body, open plus first recall): 53.3 -> 37.1 us folded, 89 -> 64.6 us with a 35-record tail,
+  129 -> 103 us with 95; system calls per open and recall 35 -> 16.
+- Bench L, two runs of 3 seeds: after a fold 30-50 us vs embodb 66-122; live (tail 9 / 9 / 31) 50-98 us vs 62-110,
+  under embodb on 5 of 6 runs; worst live tail (97-103 records) 102-133 vs 62-122 us, still behind (row 58.11d). All
+  answers equal (1,500 / 1,500 recalls in embodb's order per run).
+- Benches K / M / N, 3 seeds: reopen after a fold 33-43 / 26-28 / 27-30 us (was 47-53 / 34-43 / 36-40); M worst
+  live tail 66-80 vs embodb 80-96 us (was level); same answers; write p99 unchanged (fold-bound, row 58.5d).
+
 ## 2026-12-13 (NXDB-58.3d: the new code-index base is built in the background)
 
 ### Changed

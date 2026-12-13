@@ -1,5 +1,42 @@
 # Security log
 
+## 2026-12-13 — Body files opened without a path race; paged keyed-block pages checked before use (NXDB-58.11b)
+- **Type:** hardening (open path of owner-only body files; new on-disk index layout read from untrusted bytes; fail
+  closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-59, CWE-125, CWE-190, CWE-345, CWE-367, CWE-400, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`open_plain`, `read_checkpoint`, journal open, `scan`, `find_newline`),
+  `crates/nxdb/src/body_kb.rs` (KB4: `Index::parse`, `Index::page`, `parse_page`, `decode_all`, `read_one_with`,
+  `read_prefix`, `has_keys`), `crates/nxdb/src/partition.rs` (`PartitionReader::from_file`), `crates/nxdb/Cargo.toml`
+  (`libc`)
+- **What changed:** (1) the checkpoint and journal were checked by path (`symlink_metadata`) and then opened by path;
+  they are now opened once with `O_NOFOLLOW | O_NONBLOCK` and the opened handle is checked with `fstat` to be a
+  regular file. (2) Keyed segments are written as KB4: a top index of pages, each page the index of up to 32 blocks.
+- **Why it is secure now:** (1) The file checked is the file used: a link swapped in after a path check can no
+  longer be followed (CWE-59, CWE-367), and a FIFO or device put in the folder cannot block the open or be read
+  (`O_NONBLOCK`, then refused by `fstat`). Other platforms keep the path check before the open (the Windows folder is
+  owner-only). (2) KB4 pages are used only after their SHA-256 matches the top index, whose hash is a manifest
+  attribute covered by the partition root (NIST SI-7, CWE-345); each page is validated before any allocation sized by
+  it (1..1,024 blocks, key bytes capped by the faculty's longest key, exact length; CWE-400, CWE-770), with checked
+  arithmetic, contiguous non-empty spans inside the blocks area, contiguous key offsets, UTF-8 keys strictly
+  ascending, the first equal to the page's top key and the last below the next page's (CWE-20, CWE-125, CWE-190);
+  each block against its page hash; a whole decode also checks that the blocks of all pages tile the segment and that
+  the block cap holds over all pages. Prefix and key-set reads refuse KB4 (fail closed). (3) The journal scan still
+  bounds memory to 256 KiB plus one 32 KiB record and refuses a longer line before reading more; every record is
+  still chain- and SHA-256-checked; the newline search is safe Rust (no `unsafe`).
+- **Dependency:** `libc` 0.2.191 (exact pin, Unix only; already in the graph through `getrandom`, so no new code is
+  built): OSV query 2026-12-13 returned no advisories.
+- **Accepted risk:** as before, manifests and block hashes are self-hashes, not signatures: a writer able to replace
+  owner-only body files can write a well-hashed checkpoint; `verify` replays the journal to catch a checkpoint that
+  does not match it.
+- **Verification:** `cargo test -p nxdb` (all pass; new KB4 tests: round trip and keyed reads over a real partition,
+  every byte of header / top / pages flipped and sampled block bytes and cuts refused, a damaged page or block fails
+  only the reads that use it, 15 hand-made malformed pages refused; a v8 KB2 body answers the same, verifies, folds to
+  KB4; the word newline search equals the byte search for every length 0..47 and position);
+  `cargo clippy -p nxdb --all-targets -- -D warnings` clean; Windows type check
+  (`cargo check --target x86_64-pc-windows-msvc`) clean; benches K / L / M / N same answers on every run; gitleaks on
+  the changed files: no leaks.
+
 ## 2026-12-13 — Code index base built in the background, swapped in only after checks (NXDB-58.3d)
 - **Type:** hardening (new background writer and swap over owner-only index files; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-59, CWE-345, CWE-362, CWE-367, CWE-400

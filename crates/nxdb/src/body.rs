@@ -1,6 +1,6 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v8` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v9` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
 //          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11), the
@@ -10,11 +10,12 @@
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v8`; v1..v7 still read; see SEGMENTS):
+// Folder layout (format `nxdb-embodied-v9`; v1..v8 still read; see SEGMENTS):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
 //                               `competence/json` in v4; trails: `trails/kb` keyed blocks since v6; waits:
-//                               `waits/kb` keyed blocks since v7; done criteria: `done/kb` keyed blocks since v8)
+//                               `waits/kb` keyed blocks since v7; done criteria: `done/kb` keyed blocks since v8;
+//                               since v9 every keyed segment is written as KB4: a two-level block index, NXDB-58.11b)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
@@ -64,13 +65,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v8";
+pub const FORMAT: &str = "nxdb-embodied-v9";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
@@ -85,10 +86,13 @@ pub const FORMAT_V5: &str = "nxdb-embodied-v5";
 pub const FORMAT_V6: &str = "nxdb-embodied-v6";
 /// The format before NXDB-58.32 (no done criteria, no task done types): still read.
 pub const FORMAT_V7: &str = "nxdb-embodied-v7";
+/// The format before NXDB-58.11b (keyed segments as KB2: one block index hashed whole on a keyed read): still read;
+/// a writer's next checkpoint writes them as KB4.
+pub const FORMAT_V8: &str = "nxdb-embodied-v8";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 8] = [
-    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT,
+const FORMATS: [&str; 9] = [
+    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT,
 ];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
@@ -1225,7 +1229,7 @@ impl Faculties {
         };
         let competence = match if pass { self.competence.raw()? } else { None } {
             Some(b) => b,
-            None => body_kb::encode(&self.competence()?.domains)?,
+            None => body_kb::encode_paged(&self.competence()?.domains, &|_| false)?,
         };
         let trails = match if pass { self.trails.raw()? } else { None } {
             Some(b) => b,
@@ -1233,11 +1237,11 @@ impl Faculties {
         };
         let waits = match if pass { self.waits.raw()? } else { None } {
             Some(b) => b,
-            None => body_kb::encode(&self.waits()?.edges)?,
+            None => body_kb::encode_paged(&self.waits()?.edges, &|_| false)?,
         };
         let done = match if pass { self.done.raw()? } else { None } {
             Some(b) => b,
-            None => body_kb::encode(&self.done()?.specs)?,
+            None => body_kb::encode_paged(&self.done()?.specs, &|_| false)?,
         };
         let v = vec![
             ("atlas/json", atlas),
@@ -1557,17 +1561,24 @@ struct ScanEnd {
 /// Reads records from byte `from` of `f`, continuing the chain at (`seq + 1`, `head`), calling `each` for every
 /// record until it returns `Ok(false)` or the journal ends. A last line without a newline is a torn write: it is
 /// not a record. Any other bad line is an error.
+///
+/// NXDB-58.11b: the journal is read with positional reads of up to [`SCAN_READ`] bytes (a short tail takes one
+/// read: no seek, no buffer of 256 KiB, no extra read to find the end); a read that returns fewer bytes than asked
+/// is the end of the file at that moment (records a writer appends later are simply not seen yet, as before).
+///
+/// # Security
+/// A line longer than [`MAX_RECORD_BYTES`] is refused before more is read (memory bounded by `SCAN_READ` plus one
+/// record, CWE-400); every record is chain- and hash-checked by `parse_line` (NIST SI-7, CWE-345); a partial last
+/// line is never a record (CWE-662).
 fn scan(
     f: &File,
     from: u64,
+    len_hint: Option<u64>,
     seq: u64,
     head: &str,
     last_t: u64,
     mut each: impl FnMut(&Line<'_>, u64) -> Result<bool, String>,
 ) -> Result<ScanEnd, String> {
-    let mut r = BufReader::with_capacity(256 << 10, f);
-    r.seek(SeekFrom::Start(from))
-        .map_err(|_| "cannot read the body journal".to_string())?;
     let mut end = ScanEnd {
         end: from,
         seq,
@@ -1575,35 +1586,106 @@ fn scan(
         last_t,
         torn: false,
     };
-    let mut line = Vec::with_capacity(512);
+    // The file length now (`len_hint`, from the caller's `fstat`): each read asks for what is left plus one byte
+    // (capped), so a short tail takes one read, and nothing past it is zero-filled.
+    let flen = match len_hint {
+        Some(l) => l,
+        None => f.metadata().map_or(u64::MAX, |m| m.len()),
+    };
+    // `buf[start..]` holds the unread bytes from file offset `end.end` on.
+    let mut buf: Vec<u8> = Vec::new();
+    let mut start = 0usize;
+    let mut eof = false;
     loop {
-        line.clear();
-        let n = (&mut r)
-            .take(MAX_RECORD_BYTES as u64)
-            .read_until(b'\n', &mut line)
-            .map_err(|_| "cannot read the body journal".to_string())?;
-        if n == 0 {
-            return Ok(end);
-        }
-        if line.last() != Some(&b'\n') {
-            if n == MAX_RECORD_BYTES {
+        if let Some(i) = find_newline(&buf[start..]) {
+            let n = i + 1;
+            if n > MAX_RECORD_BYTES {
                 return Err(format!("journal record {} is too long", end.seq + 1));
             }
+            let rec = parse_line(&buf[start..start + i], end.seq + 1, &end.head, end.last_t)?;
+            let next_end = end.end + n as u64;
+            if !each(&rec, next_end)? {
+                return Ok(end);
+            }
+            end.end = next_end;
+            end.seq = rec.seq;
+            end.last_t = rec.t;
+            end.head.clear();
+            end.head.push_str(rec.h);
+            start += n;
+            continue;
+        }
+        let pending = buf.len() - start;
+        if pending >= MAX_RECORD_BYTES {
+            return Err(format!("journal record {} is too long", end.seq + 1));
+        }
+        if eof {
             // SECURITY: a partial last line is an unfinished write, never a record (CWE-662).
-            end.torn = true;
+            end.torn = pending > 0;
             return Ok(end);
         }
-        let rec = parse_line(&line[..n - 1], end.seq + 1, &end.head, end.last_t)?;
-        let next_end = end.end + n as u64;
-        if !each(&rec, next_end)? {
-            return Ok(end);
-        }
-        end.end = next_end;
-        end.seq = rec.seq;
-        end.last_t = rec.t;
-        end.head.clear();
-        end.head.push_str(rec.h);
+        buf.drain(..start);
+        start = 0;
+        let have = buf.len();
+        let at = end.end + have as u64;
+        let want = usize::try_from(flen.saturating_sub(at).saturating_add(1)).map_or(SCAN_READ, |w| w.min(SCAN_READ));
+        buf.resize(have + want, 0);
+        let got = read_up_to_at(f, &mut buf[have..], at).map_err(|_| "cannot read the body journal".to_string())?;
+        buf.truncate(have + got);
+        eof = got < want;
     }
+}
+
+/// Position of the first `\n` in `b`, eight bytes at a time (NXDB-58.11b: the byte-at-a-time search was about a
+/// third of the per-record scan cost). Safe Rust: each 8-byte word is read with `from_le_bytes`, and a word holds a
+/// newline when `(v - 0x01..) & !v & 0x80..` is non-zero for `v = word ^ 0x0a0a..` (the lowest set bit marks the
+/// first match; borrows only run upward, so lower bytes are exact).
+fn find_newline(b: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const NL: u64 = LO * b'\n' as u64;
+    let mut chunks = b.chunks_exact(8);
+    let mut at = 0usize;
+    for c in &mut chunks {
+        let mut w = [0u8; 8];
+        w.copy_from_slice(c);
+        let v = u64::from_le_bytes(w) ^ NL;
+        let z = v.wrapping_sub(LO) & !v & HI;
+        if z != 0 {
+            return Some(at + (z.trailing_zeros() / 8) as usize);
+        }
+        at += 8;
+    }
+    chunks.remainder().iter().position(|&x| x == b'\n').map(|i| at + i)
+}
+
+/// Bytes a journal scan reads at once (NXDB-58.11b).
+const SCAN_READ: usize = 256 << 10;
+
+/// Reads into `buf` from file offset `pos` until `buf` is full or the file ends; returns the bytes read. Positional
+/// on Unix and Windows (the file offset a writer seeks before each append is not relied on).
+fn read_up_to_at(f: &File, buf: &mut [u8], pos: u64) -> std::io::Result<usize> {
+    let mut done = 0;
+    while done < buf.len() {
+        #[cfg(unix)]
+        let r = std::os::unix::fs::FileExt::read_at(f, &mut buf[done..], pos + done as u64);
+        #[cfg(windows)]
+        let r = std::os::windows::fs::FileExt::seek_read(f, &mut buf[done..], pos + done as u64);
+        #[cfg(not(any(unix, windows)))]
+        let r = {
+            use std::io::Read;
+            let mut g = f;
+            g.seek(SeekFrom::Start(pos + done as u64))
+                .and_then(|_| g.read(&mut buf[done..]))
+        };
+        match r {
+            Ok(0) => break,
+            Ok(n) => done += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(done)
 }
 
 /// Refuses a path that is a link or not a regular file / folder (CWE-59).
@@ -1615,10 +1697,50 @@ fn check_plain(p: &Path, dir: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Opens body file `p` (read, plus write when `write`), which must be a regular file, and returns it with its
+/// length (NXDB-58.11b: one open and one `fstat` instead of `lstat` + open + `fstat`).
+///
+/// # Errors
+/// A missing file, a link at the path, or anything but a regular file.
+///
+/// # Security
+/// Unix: `O_NOFOLLOW` refuses a link at the path itself and the type is checked on the open handle, so nothing
+/// can be swapped in between a check and the open (CWE-59, CWE-367); `O_NONBLOCK` keeps a FIFO planted at the path
+/// from blocking the open (it is then refused as not a regular file; no effect on regular files). Elsewhere the
+/// path is checked with `symlink_metadata` first, then the handle again.
+fn open_plain(p: &Path, write: bool) -> Result<(File, u64), String> {
+    let refused = || "the body folder holds a link or special file; refused".to_string();
+    let mut o = OpenOptions::new();
+    o.read(true).write(write);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // SECURITY: no link followed at the last path component (CWE-59); a FIFO cannot block the open.
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
+    check_plain(p, false)?;
+    let f = o.open(p).map_err(|e| {
+        if std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_file()) {
+            refused()
+        } else if e.kind() == std::io::ErrorKind::NotFound {
+            "the body folder is missing a file".to_string()
+        } else {
+            format!("cannot open a body file ({})", e.kind())
+        }
+    })?;
+    // SECURITY: the type is checked on the handle actually opened (CWE-367).
+    let md = f.metadata().map_err(|_| "cannot read a body file".to_string())?;
+    if !md.is_file() {
+        return Err(refused());
+    }
+    Ok((f, md.len()))
+}
+
 /// Reads a checkpoint partition: its attributes now, each faculty on first use (every chunk checked when read).
 fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
-    check_plain(path, false)?;
-    let r = PartitionReader::open(path).map_err(|_| "the body checkpoint does not open".to_string())?;
+    let (f, _) = open_plain(path, false)?;
+    let r = PartitionReader::from_file(f).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
     // Format version, 1-based (FORMATS lists every format this code reads).
@@ -1983,23 +2105,19 @@ impl Body {
         let (c, mut fac, cbytes, jf) = loop {
             let (c, fac, cbytes) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
             let jp = dir.join(c.journal_name());
-            match check_plain(&jp, false).and_then(|()| {
-                let mut o = OpenOptions::new();
-                o.read(true).write(lock.is_some());
-                o.open(&jp).map_err(|_| "cannot open the body journal".to_string())
-            }) {
+            match open_plain(&jp, lock.is_some()) {
                 Ok(f) => break (c, fac, cbytes, f),
                 Err(e) if tries >= 2 || lock.is_some() => return Err(e),
                 Err(_) => tries += 1,
             }
         };
-        let flen = jf.metadata().map_err(|_| "cannot read the body journal")?.len();
+        let (jf, flen) = jf;
         if flen < c.journal_len {
             return Err("the body journal is shorter than its checkpoint says (damaged)".into());
         }
         // NXDB-58.5b: tail records are chain-checked now and applied when their faculty is first used.
         let mut prev_end = c.journal_len;
-        let end = scan(&jf, c.journal_len, c.seq, &c.head, c.t, |r, rec_end| {
+        let end = scan(&jf, c.journal_len, Some(flen), c.seq, &c.head, c.t, |r, rec_end| {
             fac.defer(r, rec_end - prev_end)?;
             prev_end = rec_end;
             Ok(true)
@@ -2477,7 +2595,7 @@ impl Body {
         let (mut out, mut more) = (Vec::new(), false);
         let last = self.seq;
         let c = &self.ckpt;
-        scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |r, _| {
+        scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
             if r.seq > last {
                 return Ok(false);
             }
@@ -3351,7 +3469,7 @@ impl Body {
         }
         let mut fac = start;
         let jf = open_journal(dir, &c)?;
-        let end = scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |r, _| {
+        let end = scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
             if r.t > at {
                 return Ok(false);
             }
@@ -3382,7 +3500,7 @@ impl Body {
         let (c, _, _) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
         let jf = open_journal(dir, &c)?;
         let mut out = Vec::new();
-        scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |r, _| {
+        scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
             if r.t > to || out.len() >= limit {
                 return Ok(false);
             }
@@ -3430,7 +3548,7 @@ impl Body {
         let want = latest.segments(false)?;
         let mut matched = c.seq == c.base_seq && fac.segments(false)? == want;
         let mut at_ckpt = None;
-        let end = scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |rec, end| {
+        let end = scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |rec, end| {
             fac.apply(&parse_op(rec.op, rec.seq)?, rec.t)
                 .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
             if rec.seq == c.seq {
@@ -3494,9 +3612,7 @@ fn base_state(dir: &Path) -> Result<(Ckpt, Faculties, u64), String> {
 }
 
 fn open_journal(dir: &Path, c: &Ckpt) -> Result<File, String> {
-    let p = dir.join(c.journal_name());
-    check_plain(&p, false)?;
-    File::open(&p).map_err(|_| "cannot open the body journal".to_string())
+    open_plain(&dir.join(c.journal_name()), false).map(|(f, _)| f)
 }
 
 /// Creates an empty journal `body-<base>.journal` (no-clobber, owner-only, synced).
@@ -3841,7 +3957,9 @@ mod tests {
             (c, f.segments(false).unwrap())
         };
         let all = upto(FORMATS.len());
-        let previous = FORMATS[FORMATS.len() - 2];
+        // The last format with fewer segments (NXDB-58.11b: v8 holds the same segments as v9, only written as KB2).
+        let newest = SEGMENTS.iter().map(|x| x.1).max().unwrap();
+        let previous = FORMATS[newest - 2];
         rewrite_checkpoint(&cp, FORMAT, &all[..all.len() - 1], &good);
         assert!(Body::open(&dir).is_err());
         rewrite_checkpoint(&cp, previous, &all, &good);
@@ -3854,6 +3972,121 @@ mod tests {
             "the same segments under the right format open again"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NXDB-58.11b: a v8 body (keyed faculties as KB2 blocks with a flat index) opens, answers keyed reads before
+    /// any decode exactly as the v9 (KB4) body it was made from, verifies, and its next fold writes v9 with KB4.
+    #[test]
+    fn a_v8_body_with_flat_keyed_blocks_still_reads_and_folds_to_paged_blocks() {
+        let d = tmp("v8-kb2");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        let now = 1_800_000_000_000i64;
+        for i in 0..600 {
+            b.trail_touch_at(&format!("s{}", i % 7), &format!("file:f/{}", i % 97), now + i)
+                .unwrap();
+            b.wait_observe("mail", &format!("click:{}", i % 41), 10 + (i % 300) as u32)
+                .unwrap();
+            b.competence_record_at(&format!("app:d{}", i % 33), i % 3 != 0, 1, now + i)
+                .unwrap();
+        }
+        for i in 0..50 {
+            b.done_register(&exit_zero(&format!("t-{i}"))).unwrap();
+        }
+        b.fold().unwrap();
+        drop(b);
+        let answers = |b: &Body| {
+            let mut out = Vec::new();
+            for i in [0, 5, 96, 200] {
+                out.push(format!(
+                    "{:?}",
+                    b.trail_recall_at(&format!("file:f/{i}"), None, 20, now + 700).unwrap()
+                ));
+            }
+            for i in [0, 40, 99] {
+                out.push(format!(
+                    "{:?}",
+                    b.wait_recommend("mail", &format!("click:{i}")).unwrap()
+                ));
+            }
+            for i in [0, 32, 50] {
+                out.push(format!(
+                    "{:?}",
+                    b.competence_assess_at(&format!("app:d{i}"), now + 700).unwrap()
+                ));
+            }
+            for i in [0, 49, 77] {
+                out.push(format!("{:?}", b.done_rules(&format!("t-{i}")).unwrap()));
+            }
+            out
+        };
+        let want = answers(&Body::open(&d).unwrap());
+        let cp = d.join(CHECKPOINT_FILE);
+        let (c, f, _) = read_checkpoint(&cp).unwrap();
+        // The v8 encodings: KB2 for competence, waits and done; KB2 with the trails counts entry alone.
+        let segs: Vec<(&'static str, Vec<u8>)> = f
+            .segments(false)
+            .unwrap()
+            .into_iter()
+            .map(|(name, bytes)| {
+                if !name.ends_with("/kb") {
+                    return (name, bytes);
+                }
+                assert_eq!(&bytes[..8], body_kb::KB_MAGIC_V4, "{name} is written paged");
+                let m: BTreeMap<String, serde_json::Value> = body_kb::decode_all(&bytes, 1 << 20, 4096).unwrap();
+                let flat = if name == "trails/kb" {
+                    body_kb::encode_split(&m, &|k| k == body_trails::META_KEY).unwrap()
+                } else {
+                    body_kb::encode(&m).unwrap()
+                };
+                assert_eq!(&flat[..8], body_kb::KB_MAGIC);
+                (name, flat)
+            })
+            .collect();
+        drop(f);
+        let mut w = PartitionWriter::create_replacing(&cp, CHUNK, 64 * 1024).unwrap();
+        w.set_attr("body_format", FORMAT_V8);
+        for (k, v) in [
+            ("seq", c.seq.to_string()),
+            ("head", c.head.clone()),
+            ("t", c.t.to_string()),
+            ("journal_len", c.journal_len.to_string()),
+            ("base_seq", c.base_seq.to_string()),
+            ("base_head", c.base_head.clone()),
+            ("base_t", c.base_t.to_string()),
+        ] {
+            w.set_attr(k, &v);
+        }
+        for (name, bytes) in &segs {
+            let attrs: BTreeMap<String, String> = body_kb::index_digest(bytes)
+                .map(|x| (body_kb::KB_INDEX_ATTR.to_string(), x))
+                .into_iter()
+                .collect();
+            w.add_segment(name, SegmentKind::Table, attrs, &mut &bytes[..], bytes.len() as u64)
+                .unwrap();
+        }
+        w.finish().unwrap();
+        let old = Body::open(&d).unwrap();
+        assert_eq!(answers(&old), want, "keyed reads of flat blocks");
+        assert_eq!(old.fac.0.loaded(), [false; 8], "answered from blocks, nothing decoded");
+        drop(old);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let mut w = Body::open_rw(&d).unwrap();
+        w.trail_touch_at("s0", "file:f/1", now + 800).unwrap();
+        w.fold().unwrap();
+        drop(w);
+        let r = PartitionReader::open(&cp).unwrap();
+        assert_eq!(r.manifest().attrs.get("body_format").map(String::as_str), Some(FORMAT));
+        for name in ["competence/kb", "trails/kb", "waits/kb", "done/kb"] {
+            let seg = r.lazy_segment(name).unwrap();
+            assert_eq!(
+                &seg.read_unverified(0, 8).unwrap()[..],
+                &body_kb::KB_MAGIC_V4[..],
+                "{name}"
+            );
+        }
+        drop(r);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -4779,11 +5012,12 @@ mod tests {
             .unwrap()
             .trail_recall_at("file:f00", None, 100, now)
             .is_ok());
-        // One digit inside the block holding `i:file:f00` changed; the checkpoint rewritten with fresh chunk hashes
-        // (the index, and so its attribute, unchanged): the block no longer matches its index hash.
+        // One digit inside the block holding `i:file:f00` changed (KB4: its key in the block's key table, the last
+        // place the key is written; NXDB-58.11b); the checkpoint rewritten with fresh chunk hashes (the index, and so
+        // its attribute, unchanged): the block no longer matches its index hash.
         let mut bad = segs.clone();
         let tb = &mut bad.iter_mut().find(|x| x.0 == "trails/kb").unwrap().1;
-        let key = tb.windows(13).rposition(|w| w == b"\"i:file:f00\":").unwrap();
+        let key = tb.windows(10).rposition(|w| w == b"i:file:f00").unwrap();
         let digit = key + tb[key..].iter().position(u8::is_ascii_digit).unwrap();
         tb[digit] = if tb[digit] == b'9' { b'8' } else { tb[digit] + 1 };
         write_checkpoint(&cp, &c, &bad).unwrap();
@@ -5251,5 +5485,33 @@ mod tests {
         );
         assert!(Body::verify(&d).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn word_newline_search_equals_the_byte_search() {
+        // NXDB-58.11b: every length 0..48 and every newline position, with bytes next to 0x0a (0x09, 0x0b, 0x8a,
+        // 0x0a ^ 0x80) and 0xff around it, against the plain byte search.
+        let fill = [0x09u8, 0x0b, 0x8a, 0x8b, 0xff, 0x00, b'a'];
+        for len in 0..48usize {
+            for f in fill {
+                let mut b = vec![f; len];
+                assert_eq!(find_newline(&b), None, "len {len} fill {f:#x}");
+                for at in 0..len {
+                    b[at] = b'\n';
+                    assert_eq!(
+                        find_newline(&b),
+                        b.iter().position(|&x| x == b'\n'),
+                        "len {len} at {at}"
+                    );
+                    // A second, later newline never moves the answer.
+                    if at + 3 < len {
+                        b[at + 3] = b'\n';
+                        assert_eq!(find_newline(&b), Some(at));
+                        b[at + 3] = f;
+                    }
+                    b[at] = f;
+                }
+            }
+        }
     }
 }

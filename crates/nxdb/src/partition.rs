@@ -184,8 +184,28 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
 
 /// Canonical bytes of an attribute map: JSON of a BTreeMap (sorted keys, serde_json escaping), so the same map
 /// always hashes the same.
-fn attrs_bytes(a: &BTreeMap<String, String>) -> Vec<u8> {
-    serde_json::to_vec(a).unwrap_or_default()
+fn attrs_bytes(a: &BTreeMap<String, String>) -> std::borrow::Cow<'static, [u8]> {
+    // NXDB-58.11b: an empty map is `{}` without a serializer call (the same bytes; tested).
+    if a.is_empty() {
+        return std::borrow::Cow::Borrowed(b"{}");
+    }
+    std::borrow::Cow::Owned(serde_json::to_vec(a).unwrap_or_default())
+}
+
+/// The JSON string of `kind` (quotes included) as serde writes it: the bytes a segment leaf hashes (NXDB-58.11b:
+/// no serializer call per segment at every open; equality with serde is tested for every kind).
+fn kind_json(kind: SegmentKind) -> &'static str {
+    match kind {
+        SegmentKind::Extent => r#""extent""#,
+        SegmentKind::Postings => r#""postings""#,
+        SegmentKind::Vectors => r#""vectors""#,
+        SegmentKind::Graph => r#""graph""#,
+        SegmentKind::Spatial => r#""spatial""#,
+        SegmentKind::Table => r#""table""#,
+        SegmentKind::Cache => r#""cache""#,
+        SegmentKind::Tool => r#""tool""#,
+        SegmentKind::Meta => r#""meta""#,
+    }
 }
 
 /// Leaf for a whole segment in the partition tree:
@@ -195,7 +215,7 @@ fn attrs_bytes(a: &BTreeMap<String, String>) -> Vec<u8> {
 fn segment_leaf(e: &SegmentEntry, seg_root: &[u8; 32]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update([2u8]);
-    h.update(serde_json::to_string(&e.kind).unwrap_or_default().as_bytes());
+    h.update(kind_json(e.kind).as_bytes());
     h.update([0u8]);
     h.update(e.name.as_bytes());
     h.update([0u8]);
@@ -228,14 +248,31 @@ pub(crate) fn hex(b: &[u8]) -> String {
 }
 
 fn unhex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+    // Lowercase hex digits only (uppercase or anything else refused, as before; NXDB-58.11b: decoded in place).
+    let nib = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let b = s.as_bytes();
+    if b.len() != 64 {
         return None;
     }
     let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    for (o, p) in out.iter_mut().zip(b.chunks_exact(2)) {
+        *o = (nib(p[0])? << 4) | nib(p[1])?;
     }
     Some(out)
+}
+
+/// `h` is exactly the lowercase hex of `d` (compared in place, no allocation; NXDB-58.11b).
+fn hex_eq(d: &[u8], h: &str) -> bool {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let h = h.as_bytes();
+    h.len() == d.len() * 2
+        && d.iter()
+            .zip(h.chunks_exact(2))
+            .all(|(&x, p)| p[0] == H[(x >> 4) as usize] && p[1] == H[(x & 15) as usize])
 }
 
 /// Segment names: 1..=256 bytes of `[A-Za-z0-9._/:+-]`, no empty path parts, no `..`.
@@ -494,21 +531,44 @@ impl Drop for PartitionWriter {
 
 /// Reads and verifies a partition file.
 pub struct PartitionReader {
-    file: File,
+    /// NXDB-58.11b: shared with the reader's [`LazySegment`]s (one open file, no duplicated handle per segment:
+    /// eight `dup` + `close` pairs were a measurable share of a body open).
+    file: std::sync::Arc<File>,
     file_len: u64,
     manifest: Manifest,
 }
+
+/// Bytes read at once from the start of a partition when it is opened: the header and, for a small manifest, the
+/// whole manifest in one read (NXDB-58.11b).
+const HEAD_READ: u64 = 16 << 10;
 
 impl PartitionReader {
     /// Opens `path`, parses the header and manifest with caps, and checks the manifest's internal consistency:
     /// segment layout (aligned, in bounds, not overlapping), chunk counts, every segment root and the partition root.
     /// Data chunks are verified when read.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = File::open(path)?;
+        Self::from_file(File::open(path)?)
+    }
+
+    /// As [`PartitionReader::open`], on a file the caller opened (NXDB-58.11b: the body opens its checkpoint without
+    /// following a link and checks the handle itself, CWE-59 / CWE-367). The file must be positioned at its start.
+    ///
+    /// # Errors
+    /// As [`PartitionReader::open`].
+    pub fn from_file(file: File) -> Result<Self> {
         let file_len = file.metadata()?.len();
-        let mut head = [0u8; HEADER_BYTES as usize];
-        file.read_exact(&mut head)
+        if file_len < HEADER_BYTES {
+            return Err(invalid("file shorter than the header"));
+        }
+        // NXDB-58.11b: the header and (for a small manifest) the whole manifest in one read. SECURITY: the read is
+        // capped (HEAD_READ) and the manifest length is checked against its cap and the file before more is read
+        // (CWE-400, CWE-125).
+        let first = HEAD_READ.min(file_len);
+        let mut buf = vec![0u8; first as usize];
+        (&file)
+            .read_exact(&mut buf)
             .map_err(|_| invalid("file shorter than the header"))?;
+        let head = &buf[..HEADER_BYTES as usize];
         if head[..8] != MAGIC {
             return Err(invalid("not an NXDB partition (bad magic)"));
         }
@@ -524,12 +584,18 @@ impl PartitionReader {
         if mlen == 0 || mlen > MAX_MANIFEST_BYTES || HEADER_BYTES + mlen > file_len {
             return Err(invalid("manifest length out of bounds"));
         }
-        let mut json = vec![0u8; mlen as usize];
-        file.read_exact(&mut json)?;
-        let manifest: Manifest = serde_json::from_slice(&json).map_err(|_| invalid("manifest is not valid JSON"))?;
+        let end = (HEADER_BYTES + mlen) as usize;
+        if end > buf.len() {
+            // A manifest larger than the first read: the rest follows at the file position the first read left.
+            let have = buf.len();
+            buf.resize(end, 0);
+            (&file).read_exact(&mut buf[have..])?;
+        }
+        let json = &buf[HEADER_BYTES as usize..end];
+        let manifest: Manifest = serde_json::from_slice(json).map_err(|_| invalid("manifest is not valid JSON"))?;
         check_manifest(&manifest, HEADER_BYTES + mlen, file_len)?;
         Ok(Self {
-            file,
+            file: std::sync::Arc::new(file),
             file_len,
             manifest,
         })
@@ -584,8 +650,9 @@ impl PartitionReader {
         for ci in first..=last {
             let c_start = ci * cb;
             let c_len = cb.min(seg_length - c_start);
-            self.file.seek(SeekFrom::Start(seg_offset + c_start))?;
-            self.file.read_exact(&mut buf[..c_len as usize])?;
+            let mut f = &*self.file;
+            f.seek(SeekFrom::Start(seg_offset + c_start))?;
+            f.read_exact(&mut buf[..c_len as usize])?;
             if hex(&leaf_hash(&buf[..c_len as usize])) != self.manifest.segments[si].chunks[ci as usize] {
                 return Err(PartitionError::Integrity(format!(
                     "segment chunk {ci} does not match its hash"
@@ -611,8 +678,9 @@ impl PartitionReader {
         let span_start = first * cb;
         let span_end = ((last + 1) * cb).min(seg.length);
         let mut buf = vec![0u8; (span_end - span_start) as usize];
-        self.file.seek(SeekFrom::Start(seg.offset + span_start))?;
-        self.file.read_exact(&mut buf)?;
+        let mut f = &*self.file;
+        f.seek(SeekFrom::Start(seg.offset + span_start))?;
+        f.read_exact(&mut buf)?;
         let n = (last - first + 1) as usize;
         let threads = std::thread::available_parallelism()
             .map_or(1, |t| t.get())
@@ -654,11 +722,12 @@ impl PartitionReader {
         let seg = &self.manifest.segments[si];
         let cb = self.manifest.chunk_bytes;
         let mut buf = vec![0u8; cb as usize];
-        self.file.seek(SeekFrom::Start(seg.offset))?;
+        let mut f = &*self.file;
+        f.seek(SeekFrom::Start(seg.offset))?;
         let mut done = 0u64;
         for (ci, want) in seg.chunks.iter().enumerate() {
             let n = cb.min(seg.length - done) as usize;
-            self.file.read_exact(&mut buf[..n])?;
+            f.read_exact(&mut buf[..n])?;
             if &hex(&leaf_hash(&buf[..n])) != want {
                 return Err(PartitionError::Integrity(format!(
                     "segment chunk {ci} does not match its hash"
@@ -685,17 +754,18 @@ impl PartitionReader {
         self.file_len
     }
 
-    /// NXDB-38i: segment `name` as a [`LazySegment`]: its chunks are read and checked when first needed, through a
-    /// second handle on the same open file (so a file renamed over this one later is never mixed in).
+    /// NXDB-38i: segment `name` as a [`LazySegment`]: its chunks are read and checked when first needed, through
+    /// the same open file (so a file renamed over this one later is never mixed in; NXDB-58.11b: shared, not
+    /// duplicated).
     ///
-    /// Errors: no such segment, a file handle that cannot be duplicated, or a platform without positional reads.
+    /// Errors: no such segment, or a platform without positional reads.
     pub(crate) fn lazy_segment(&self, name: &str) -> Result<LazySegment> {
         let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?;
         if !cfg!(any(unix, windows)) {
             return Err(invalid("lazy segment reads are not supported on this platform"));
         }
         Ok(LazySegment {
-            file: self.file.try_clone()?,
+            file: std::sync::Arc::clone(&self.file),
             offset: seg.offset,
             length: seg.length,
             chunk_bytes: self.manifest.chunk_bytes,
@@ -713,7 +783,8 @@ impl PartitionReader {
 /// the manifest (NIST SI-7, CWE-345); ranges are checked against the segment length with checked arithmetic
 /// (CWE-125, CWE-190); memory is bounded by the segment's length, itself capped by the caller (CWE-400).
 pub(crate) struct LazySegment {
-    file: File,
+    /// The partition's open file, shared with its reader and the other segments (reads here are positional).
+    file: std::sync::Arc<File>,
     /// File offset of the segment's first byte.
     offset: u64,
     length: u64,
@@ -756,7 +827,7 @@ impl LazySegment {
             let mut buf = vec![0u8; n];
             read_exact_at(&self.file, &mut buf, self.offset + start).map_err(|e| format!("read failed: {e}"))?;
             // SECURITY: the chunk is used only when its SHA-256 matches the manifest (NIST SI-7, CWE-345).
-            if hex(&leaf_hash(&buf)) != self.hashes[ci] {
+            if !hex_eq(&leaf_hash(&buf), &self.hashes[ci]) {
                 return Err(format!("segment chunk {ci} does not match its hash"));
             }
             Ok(std::sync::Arc::from(buf))
@@ -808,8 +879,8 @@ pub(crate) fn read_exact_at(f: &File, buf: &mut [u8], pos: u64) -> std::io::Resu
 }
 
 /// Reads exactly `buf.len()` bytes at `pos` (Windows: `seek_read` may return fewer bytes, so it loops). `seek_read`
-/// also moves the handle's file pointer, which a duplicated handle shares. That is harmless: `PartitionReader` seeks
-/// to an explicit offset before every read, and every read here passes its own offset.
+/// also moves the handle's file pointer, which the reader and its lazy segments share. That is harmless:
+/// `PartitionReader` seeks to an explicit offset before every read, and every read here passes its own offset.
 #[cfg(windows)]
 pub(crate) fn read_exact_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<()> {
     while !buf.is_empty() {
@@ -875,14 +946,14 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
             .map(|c| unhex32(c).ok_or_else(|| invalid("bad chunk hash")))
             .collect::<Result<_>>()?;
         let root = merkle_root(&leaves_s);
-        if hex(&root) != s.root {
+        if !hex_eq(&root, &s.root) {
             return Err(PartitionError::Integrity(
                 "segment root does not match its chunks".into(),
             ));
         }
         leaves.push(segment_leaf(s, &root));
     }
-    if hex(&partition_root(&leaves, m.chunk_bytes, &m.attrs)) != m.root {
+    if !hex_eq(&partition_root(&leaves, m.chunk_bytes, &m.attrs), &m.root) {
         return Err(PartitionError::Integrity(
             "partition root does not match its segments".into(),
         ));
@@ -893,6 +964,41 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_shortcuts_equal_the_serializer() {
+        // NXDB-58.11b: the bytes the roots hash must not change.
+        for k in [
+            SegmentKind::Extent,
+            SegmentKind::Postings,
+            SegmentKind::Vectors,
+            SegmentKind::Graph,
+            SegmentKind::Spatial,
+            SegmentKind::Table,
+            SegmentKind::Cache,
+            SegmentKind::Tool,
+            SegmentKind::Meta,
+        ] {
+            assert_eq!(kind_json(k), serde_json::to_string(&k).unwrap());
+        }
+        assert_eq!(
+            &*attrs_bytes(&BTreeMap::new()),
+            &serde_json::to_vec(&BTreeMap::<String, String>::new()).unwrap()[..]
+        );
+        let mut a = BTreeMap::new();
+        a.insert("k".to_string(), "v\"x".to_string());
+        assert_eq!(&*attrs_bytes(&a), &serde_json::to_vec(&a).unwrap()[..]);
+        let d: [u8; 32] = Sha256::digest(b"x").into();
+        let h = hex(&d);
+        assert_eq!(unhex32(&h), Some(d));
+        assert!(hex_eq(&d, &h));
+        assert!(!hex_eq(&d, &h.to_uppercase()));
+        assert!(!hex_eq(&d, &h[..62]));
+        assert_eq!(unhex32(&h.to_uppercase()), None);
+        assert_eq!(unhex32(&h[..63]), None);
+        assert_eq!(unhex32(&format!("{}g", &h[..63])), None);
+        assert_eq!(unhex32(&format!("{}+", &h[..63])), None);
+    }
 
     #[test]
     fn hex_is_lowercase_two_digits_per_byte() {

@@ -56,9 +56,21 @@ pub(crate) const KB_MAGIC_V1: &[u8; 8] = b"NXDBKB1\n";
 /// Magic of KB3 (NXDB-58.3b): the KB2 index, with blocks that carry a binary key table, so a keyed read checks the
 /// block's hash and then parses only the one value it needs (KB2 skims every value of the block).
 pub(crate) const KB_MAGIC_V3: &[u8; 8] = b"NXDBKB3\n";
+/// Magic of KB4 (NXDB-58.11b): KB3 blocks behind a two-level index (a top index of pages, each page the index of
+/// up to [`PAGE_BLOCKS`] blocks), so a keyed read after a fresh open hashes the top, one page and one block instead of
+/// the whole block index.
+pub(crate) const KB_MAGIC_V4: &[u8; 8] = b"NXDBKB4\n";
+/// KB4: blocks per index page written.
+const PAGE_BLOCKS: usize = 32;
+/// KB4: most blocks a page may list when read (a sanity cap above what this code writes; CWE-400).
+const MAX_PAGE_BLOCKS: usize = 1024;
+/// KB4: bytes a block is filled to before the next one starts (one pair may make a block larger). Smaller than
+/// KB2's: with a key table, a keyed read's cost is the bytes it hashes.
+pub(crate) const KB4_BLOCK_TARGET: usize = 2048;
 /// Segment attribute holding the hex SHA-256 of a KB2 or KB3 segment's header + index + keys.
 pub(crate) const KB_INDEX_ATTR: &str = "kb_index_sha256";
 /// Bytes a block is filled to before the next one starts (one pair may make a block larger).
+#[cfg(test)]
 pub(crate) const KB_BLOCK_TARGET: usize = 4096;
 /// Header bytes: magic, block count, key bytes.
 const HEADER: usize = 16;
@@ -74,6 +86,7 @@ fn bad() -> String {
 ///
 /// # Errors
 /// A value that does not encode, or sizes past the 32-bit index fields.
+#[cfg(test)]
 pub(crate) fn encode<V: Serialize>(map: &BTreeMap<String, V>) -> Result<Vec<u8>, String> {
     encode_version(map, 2, &|_| false, KB_BLOCK_TARGET)
 }
@@ -81,6 +94,7 @@ pub(crate) fn encode<V: Serialize>(map: &BTreeMap<String, V>) -> Result<Vec<u8>,
 /// As [`encode`], with the entries whose key `alone` names each in a block of its own (NXDB-58.11: the trails
 /// counts are read on every keyed recall after a waiting touch, and a block of one small entry checks and parses in
 /// about a microsecond instead of a 4 KiB block's ~7). Readers need nothing new: a block is a block.
+#[cfg(test)]
 pub(crate) fn encode_split<V: Serialize>(
     map: &BTreeMap<String, V>,
     alone: &dyn Fn(&str) -> bool,
@@ -185,23 +199,10 @@ fn tabled_fill<'k, B: AsRef<[u8]>>(
             _ => blocks.push((k, vec![(k, val)], 4 + add)),
         }
     }
-    let mut bytes: Vec<(&'k str, Vec<u8>)> = Vec::with_capacity(blocks.len());
-    for (first, entries, size) in blocks {
-        let mut b = Vec::with_capacity(size);
-        b.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| bad())?.to_le_bytes());
-        for (k, v) in &entries {
-            b.extend_from_slice(&u32::try_from(k.len()).map_err(|_| bad())?.to_le_bytes());
-            b.extend_from_slice(&u32::try_from(v.as_ref().len()).map_err(|_| bad())?.to_le_bytes());
-        }
-        for (k, _) in &entries {
-            b.extend_from_slice(k.as_bytes());
-        }
-        for (_, v) in &entries {
-            b.extend_from_slice(v.as_ref());
-        }
-        bytes.push((first, b));
-    }
-    Ok(bytes)
+    blocks
+        .into_iter()
+        .map(|(first, entries, _)| Ok((first, tabled_block(&entries)?)))
+        .collect()
 }
 
 /// NXDB-58.3c: the KB3 segment holding the pairs of `seg` whose keys `drop` does not take, plus `add` (an added key
@@ -302,7 +303,8 @@ pub(crate) fn merge_tabled(
     assemble(out, 3)
 }
 
-/// Encodes `map` as KB2 (`version` 2) or KB1 (1, only to test that old segments still read).
+/// Encodes `map` as KB2 (`version` 2) or KB1 (1); since NXDB-58.11b only tests write them (old segments still read).
+#[cfg(test)]
 fn encode_version<V: Serialize>(
     map: &BTreeMap<String, V>,
     version: u8,
@@ -363,6 +365,7 @@ fn assemble(blocks: Vec<OutBlock>, version: u8) -> Result<Vec<u8>, String> {
     let entry = if v2 { ENTRY } else { ENTRY_V1 };
     let mut out = Vec::with_capacity(HEADER + blocks.len() * entry + key_bytes);
     out.extend_from_slice(match version {
+        4 => KB_MAGIC_V4,
         3 => KB_MAGIC_V3,
         2 => KB_MAGIC,
         _ => KB_MAGIC_V1,
@@ -392,10 +395,11 @@ fn assemble(blocks: Vec<OutBlock>, version: u8) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The hex SHA-256 of a KB2 or KB3 segment's header + index + keys (the writer stores it as the segment's
-/// [`KB_INDEX_ATTR`]); `None` for anything else.
+/// The hex SHA-256 of a KB2 or KB3 segment's header + index + keys, or of a KB4 segment's header + top index + top
+/// keys (the writer stores it as the segment's [`KB_INDEX_ATTR`]); `None` for anything else.
 pub(crate) fn index_digest(b: &[u8]) -> Option<String> {
-    if b.get(..8) != Some(&KB_MAGIC[..]) && b.get(..8) != Some(&KB_MAGIC_V3[..]) {
+    let m = b.get(..8)?;
+    if m != &KB_MAGIC[..] && m != &KB_MAGIC_V3[..] && m != &KB_MAGIC_V4[..] {
         return None;
     }
     let need = Index::needed(b, usize::MAX, usize::MAX).ok()?;
@@ -416,6 +420,24 @@ pub(crate) struct Index {
     hashes: Option<Vec<[u8; 32]>>,
     /// KB3: blocks carry a binary key table.
     tabled: bool,
+    /// KB4 page: the first key of the block after this page's last (the next page's first key), so the last block's
+    /// keys are bounded as every other block's are. `None` elsewhere.
+    after: Option<String>,
+    /// KB4 top index: these "blocks" are pages; the pages are read and checked on first use.
+    paged: Option<Paged>,
+}
+
+/// KB4: what a top index needs to read its pages (NXDB-58.11b).
+#[derive(Debug, Clone)]
+struct Paged {
+    /// Absolute offset of the blocks area (block spans in pages are relative to it).
+    blocks_at: u64,
+    /// Segment length (the blocks area ends there).
+    seg_len: u64,
+    /// Longest key allowed.
+    max_key: usize,
+    /// Each page, read, checked and parsed on first use (a failure stays a failure).
+    pages: Vec<std::sync::OnceLock<Result<std::sync::Arc<Index>, String>>>,
 }
 
 impl Index {
@@ -470,16 +492,41 @@ impl Index {
             want_start = end;
             want_koff = kend;
         }
-        if want_koff != k || blocks_at.checked_add(want_start) != Some(seg_len) {
+        let end = blocks_at.checked_add(want_start).ok_or_else(bad)?;
+        // KB4: the spans tile the pages area, which the blocks area follows; elsewhere they tile to the segment end.
+        if want_koff != k || (version == 4 && end > seg_len) || (version != 4 && end != seg_len) {
             return Err(bad());
         }
+        let paged = (version == 4).then(|| Paged {
+            blocks_at: end,
+            seg_len,
+            max_key,
+            pages: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
+        });
         Ok(Index {
             key_area: key_area.to_string(),
             key_at,
             spans,
             hashes,
-            tabled: version == 3,
+            tabled: version >= 3,
+            after: None,
+            paged,
         })
+    }
+
+    /// KB4: page `p` of this top index (the index of its blocks), read, checked and parsed on first use.
+    ///
+    /// # Security
+    /// The page's bytes are used only when their SHA-256 matches this verified top index (NIST SI-7, CWE-345); the
+    /// page is validated by [`parse_page`] before use.
+    fn page(&self, seg: &LazySegment, p: usize) -> Result<std::sync::Arc<Index>, String> {
+        let pg = self.paged.as_ref().ok_or_else(bad)?;
+        let cell = pg.pages.get(p).ok_or_else(bad)?;
+        cell.get_or_init(|| {
+            let b = read_block(seg, self, p)?;
+            parse_page(&b, pg, self.key(p), self.key_get(p + 1)).map(std::sync::Arc::new)
+        })
+        .clone()
     }
 
     /// Bytes of header + index + keys, from the header's first 16 bytes.
@@ -506,9 +553,14 @@ impl Index {
         &self.key_area[a as usize..b as usize]
     }
 
-    /// The first key of block `i`, `None` past the last block.
+    /// The first key of block `i`, `None` past the last block (a KB4 page: the next page's first key just past its
+    /// last block).
     fn key_get(&self, i: usize) -> Option<&str> {
-        (i < self.key_at.len()).then(|| self.key(i))
+        match i.cmp(&self.key_at.len()) {
+            std::cmp::Ordering::Less => Some(self.key(i)),
+            std::cmp::Ordering::Equal => self.after.as_deref(),
+            std::cmp::Ordering::Greater => None,
+        }
     }
 
     /// Number of blocks.
@@ -532,6 +584,8 @@ impl Index {
             spans: vec![(0, 0); keys.len()],
             hashes: None,
             tabled,
+            after: None,
+            paged: None,
         }
     }
 
@@ -553,12 +607,14 @@ impl Index {
     }
 }
 
-/// Checks the magic and returns (block count, key bytes, version 1..=3), counts capped.
+/// Checks the magic and returns (block count, key bytes, version 1..=4; KB4: page count, top key bytes), counts
+/// capped.
 fn header(b: &[u8], max_blocks: usize, max_key: usize) -> Result<(usize, usize, u8), String> {
     if b.len() < HEADER {
         return Err(bad());
     }
     let version = match &b[..8] {
+        m if m == KB_MAGIC_V4 => 4,
         m if m == KB_MAGIC_V3 => 3,
         m if m == KB_MAGIC => 2,
         m if m == KB_MAGIC_V1 => 1,
@@ -749,6 +805,33 @@ pub(crate) fn decode_all<V: DeserializeOwned>(
 ) -> Result<BTreeMap<String, V>, String> {
     let ix = Index::parse(b, b.len() as u64, max_blocks, max_key)?;
     let mut out = BTreeMap::new();
+    if let Some(pg) = &ix.paged {
+        // KB4: every page checked and parsed, every block of every page; the blocks must tile the blocks area in
+        // page order (a keyed read relies on each page alone, a whole decode on all of them; CWE-20).
+        let (mut want, mut total) = (pg.blocks_at, 0usize);
+        for (p, &(s, e)) in ix.spans.iter().enumerate() {
+            let bytes = b.get(to_usize(s)?..to_usize(e)?).ok_or_else(bad)?;
+            ix.check_block(p, bytes)?;
+            let page = parse_page(bytes, pg, ix.key(p), ix.key_get(p + 1))?;
+            total = total.checked_add(page.len()).ok_or_else(bad)?;
+            if total > max_blocks {
+                return Err(bad());
+            }
+            for (i, &(s, e)) in page.spans.iter().enumerate() {
+                if s != want {
+                    return Err(bad());
+                }
+                want = e;
+                let block = b.get(to_usize(s)?..to_usize(e)?).ok_or_else(bad)?;
+                page.check_block(i, block)?;
+                out.extend(parse_block::<V>(&page, i, block)?);
+            }
+        }
+        if want != b.len() as u64 {
+            return Err(bad());
+        }
+        return Ok(out);
+    }
     for (i, &(s, e)) in ix.spans.iter().enumerate() {
         let (s, e) = (
             usize::try_from(s).map_err(|_| bad())?,
@@ -759,6 +842,189 @@ pub(crate) fn decode_all<V: DeserializeOwned>(
         out.extend(parse_block::<V>(&ix, i, block)?);
     }
     Ok(out)
+}
+
+fn to_usize(x: u64) -> Result<usize, String> {
+    usize::try_from(x).map_err(|_| bad())
+}
+
+/// KB4 (NXDB-58.11b): validates one index page, read from the top entry whose first key is `first` and whose
+/// successor's first key is `after`.
+///
+/// Page layout: `u32 n | u32 k | n x (u64 start, u64 end, u32 key offset, u32 key length, 32-byte SHA-256) | k key
+/// bytes`, block spans relative to the blocks area, key offsets into the page's key bytes.
+///
+/// # Security
+/// The page must be exactly that long; n is 1..=[`MAX_PAGE_BLOCKS`] and the key bytes capped before any allocation
+/// (CWE-400, CWE-770); spans contiguous, non-empty and inside the blocks area, key offsets contiguous, keys UTF-8 of
+/// 1..=max_key bytes, strictly increasing, the first equal to the top entry's key and the last below the next
+/// page's first key, all with checked arithmetic (CWE-20, CWE-125, CWE-190). The page's hash was checked before
+/// (NIST SI-7).
+fn parse_page(b: &[u8], pg: &Paged, first: &str, after: Option<&str>) -> Result<Index, String> {
+    let rd = |at: usize| -> Result<usize, String> {
+        let x = b.get(at..at + 4).ok_or_else(bad)?;
+        Ok(u32::from_le_bytes(x.try_into().map_err(|_| bad())?) as usize)
+    };
+    let (n, k) = (rd(0)?, rd(4)?);
+    if n == 0 || n > MAX_PAGE_BLOCKS || k > n.saturating_mul(pg.max_key) {
+        return Err(bad());
+    }
+    let idx_end = 8 + n * ENTRY;
+    if b.len() != idx_end + k {
+        return Err(bad());
+    }
+    let key_area = std::str::from_utf8(&b[idx_end..]).map_err(|_| bad())?;
+    let area = pg.seg_len.checked_sub(pg.blocks_at).ok_or_else(bad)?;
+    let (mut key_at, mut spans, mut hashes) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    let mut prev: Option<&str> = None;
+    let (mut want_start, mut want_koff) = (None::<u64>, 0usize);
+    for i in 0..n {
+        let e = &b[8 + i * ENTRY..8 + (i + 1) * ENTRY];
+        let start = u64::from_le_bytes(e[0..8].try_into().map_err(|_| bad())?);
+        let end = u64::from_le_bytes(e[8..16].try_into().map_err(|_| bad())?);
+        let koff = u32::from_le_bytes(e[16..20].try_into().map_err(|_| bad())?) as usize;
+        let klen = u32::from_le_bytes(e[20..24].try_into().map_err(|_| bad())?) as usize;
+        if want_start.is_some_and(|w| w != start) || end <= start || end > area {
+            return Err(bad());
+        }
+        if koff != want_koff || klen == 0 || klen > pg.max_key {
+            return Err(bad());
+        }
+        let kend = koff.checked_add(klen).ok_or_else(bad)?;
+        let key = key_area.get(koff..kend).ok_or_else(bad)?;
+        let in_order = match prev {
+            None => key == first,
+            Some(p) => p < key,
+        };
+        if !in_order {
+            return Err(bad());
+        }
+        prev = Some(key);
+        key_at.push((koff as u32, kend as u32));
+        spans.push((pg.blocks_at + start, pg.blocks_at + end));
+        hashes.push(e[24..56].try_into().map_err(|_| bad())?);
+        want_start = Some(end);
+        want_koff = kend;
+    }
+    if want_koff != k || after.is_some_and(|a| prev.is_some_and(|p| p >= a)) {
+        return Err(bad());
+    }
+    Ok(Index {
+        key_area: key_area.to_string(),
+        key_at,
+        spans,
+        hashes: Some(hashes),
+        tabled: true,
+        after: after.map(str::to_string),
+        paged: None,
+    })
+}
+
+/// Encodes `map` as KB4 (NXDB-58.11b): KB3 blocks of about [`KB4_BLOCK_TARGET`] bytes (a key for which `alone` is
+/// true sits in a block of its own) behind a two-level index of [`PAGE_BLOCKS`] blocks per page. The same map always
+/// gives the same bytes.
+///
+/// # Errors
+/// A value that does not encode, or sizes past the 32-bit fields.
+pub(crate) fn encode_paged<V: Serialize>(
+    map: &BTreeMap<String, V>,
+    alone: &dyn Fn(&str) -> bool,
+) -> Result<Vec<u8>, String> {
+    let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode keyed blocks".to_string());
+    /// A block being filled: its pairs (key, value bytes; the first key is the block's), its bytes so far, and
+    /// whether it is closed (it holds a key that sits alone).
+    struct Fill<'a> {
+        pairs: Vec<(&'a str, Vec<u8>)>,
+        size: usize,
+        closed: bool,
+    }
+    let mut fill: Vec<Fill<'_>> = Vec::new();
+    for (k, v) in map {
+        let v = enc(serde_json::to_vec(v))?;
+        let add = 8 + k.len() + v.len();
+        let solo = alone(k);
+        match fill.last_mut() {
+            Some(b) if !solo && !b.closed && b.size + add <= KB4_BLOCK_TARGET => {
+                b.pairs.push((k.as_str(), v));
+                b.size += add;
+            }
+            _ => fill.push(Fill {
+                pairs: vec![(k.as_str(), v)],
+                size: 4 + add,
+                closed: solo,
+            }),
+        }
+    }
+    let blocks = fill
+        .into_iter()
+        .map(|b| Ok((b.pairs[0].0, tabled_block(&b.pairs)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    assemble_paged(blocks)
+}
+
+/// KB3 block bytes of `entries` (keys ascending): `u32 n | n x (u32 key length, u32 value length) | keys | values`.
+fn tabled_block<B: AsRef<[u8]>>(entries: &[(&str, B)]) -> Result<Vec<u8>, String> {
+    let size = 4 + entries
+        .iter()
+        .map(|(k, v)| 8 + k.len() + v.as_ref().len())
+        .sum::<usize>();
+    let mut b = Vec::with_capacity(size);
+    b.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| bad())?.to_le_bytes());
+    for (k, v) in entries {
+        b.extend_from_slice(&u32::try_from(k.len()).map_err(|_| bad())?.to_le_bytes());
+        b.extend_from_slice(&u32::try_from(v.as_ref().len()).map_err(|_| bad())?.to_le_bytes());
+    }
+    for (k, _) in entries {
+        b.extend_from_slice(k.as_bytes());
+    }
+    for (_, v) in entries {
+        b.extend_from_slice(v.as_ref());
+    }
+    Ok(b)
+}
+
+/// KB4 segment of `blocks` (first key, KB3 block bytes; keys ascending): header, top index over the pages, top
+/// keys, the pages, then the blocks.
+fn assemble_paged(blocks: Vec<(&str, Vec<u8>)>) -> Result<Vec<u8>, String> {
+    let u32_of = |x: usize| u32::try_from(x).map_err(|_| bad());
+    let mut pages: Vec<(&str, Vec<u8>)> = Vec::with_capacity(blocks.len().div_ceil(PAGE_BLOCKS));
+    let mut at = 0u64;
+    for group in blocks.chunks(PAGE_BLOCKS) {
+        let k: usize = group.iter().map(|(key, _)| key.len()).sum();
+        let mut pb = Vec::with_capacity(8 + group.len() * ENTRY + k);
+        pb.extend_from_slice(&u32_of(group.len())?.to_le_bytes());
+        pb.extend_from_slice(&u32_of(k)?.to_le_bytes());
+        let mut koff = 0usize;
+        for (key, b) in group {
+            let end = at + b.len() as u64;
+            pb.extend_from_slice(&at.to_le_bytes());
+            pb.extend_from_slice(&end.to_le_bytes());
+            pb.extend_from_slice(&u32_of(koff)?.to_le_bytes());
+            pb.extend_from_slice(&u32_of(key.len())?.to_le_bytes());
+            pb.extend_from_slice(&Sha256::digest(b));
+            at = end;
+            koff += key.len();
+        }
+        for (key, _) in group {
+            pb.extend_from_slice(key.as_bytes());
+        }
+        pages.push((group[0].0, pb));
+    }
+    let mut top = assemble(
+        pages
+            .iter()
+            .map(|(k, b)| {
+                let h: [u8; 32] = Sha256::digest(b).into();
+                (std::borrow::Cow::Borrowed(*k), std::borrow::Cow::Borrowed(&b[..]), h)
+            })
+            .collect(),
+        4,
+    )?;
+    top.reserve(blocks.iter().map(|(_, b)| b.len()).sum());
+    for (_, b) in &blocks {
+        top.extend_from_slice(b);
+    }
+    Ok(top)
 }
 
 /// Reads and validates the index of a keyed-blocks segment (only the chunks holding it are read and checked).
@@ -787,7 +1053,8 @@ pub(crate) fn read_index(
     // SI-7); the 16 header bytes read first only size the read (capped, CWE-400) and are part of what is hashed.
     let head16 = seg.read_unverified(0, head_len)?;
     let need = Index::needed(&head16, max_blocks, max_key)? as u64;
-    if need > seg.len() || (head16.get(..8) != Some(&KB_MAGIC[..]) && head16.get(..8) != Some(&KB_MAGIC_V3[..])) {
+    let magic = head16.get(..8).ok_or_else(bad)?;
+    if need > seg.len() || (magic != &KB_MAGIC[..] && magic != &KB_MAGIC_V3[..] && magic != &KB_MAGIC_V4[..]) {
         return Err(bad());
     }
     let head = seg.read_unverified(0, need)?;
@@ -821,6 +1088,14 @@ pub(crate) fn read_one_with<V: DeserializeOwned>(
     let Some(i) = ix.block_of(key) else {
         return Ok(None);
     };
+    if ix.paged.is_some() {
+        // KB4: `i` is a page; the key's block is found in it (its first key is the page's, so one always is).
+        let page = ix.page(seg, i)?;
+        let Some(j) = page.block_of(key) else {
+            return Ok(None);
+        };
+        return parse_one::<V>(&page, j, &read_block(seg, &page, j)?, key);
+    }
     parse_one::<V>(ix, i, &block(seg, ix, i, last)?, key)
 }
 
@@ -839,7 +1114,8 @@ pub(crate) fn has_keys(
     keys: &[&str],
     last: Option<&LastBlock>,
 ) -> Result<Vec<bool>, String> {
-    if keys.windows(2).any(|w| w[0] >= w[1]) {
+    // KB4 pages are not blocks: no faculty asks for keys of a paged segment, so such a call fails closed.
+    if keys.windows(2).any(|w| w[0] >= w[1]) || ix.paged.is_some() {
         return Err(bad());
     }
     let mut out = vec![false; keys.len()];
@@ -918,6 +1194,10 @@ pub(crate) fn read_prefix<V: DeserializeOwned>(
     max: usize,
     last: Option<&LastBlock>,
 ) -> Result<Vec<(String, V)>, String> {
+    // KB4 pages are not blocks: no faculty reads a prefix of a paged segment, so such a call fails closed.
+    if ix.paged.is_some() {
+        return Err(bad());
+    }
     let mut out = Vec::new();
     let mut i = ix.block_of(prefix).unwrap_or(0);
     while i < ix.len() {
@@ -1530,5 +1810,272 @@ mod tests {
         let at = t.windows(5).position(|w| w == b"\"a:2\"").unwrap();
         t[at + 3] = b'0';
         assert!(decode_all::<Vec<u32>>(&t, 10, 128).is_err());
+    }
+
+    /// A KB4 segment written to a real partition with its index attribute, read back lazily.
+    fn kb4_partition(b: &[u8], name: &str) -> (std::path::PathBuf, crate::partition::PartitionReader) {
+        use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+        let dir = std::env::temp_dir().join(format!("nxdb-kb4-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("p.nxdbp");
+        let mut w = PartitionWriter::create_replacing(&p, 64 * 1024, 64 * 1024).unwrap();
+        let attrs = BTreeMap::from([(KB_INDEX_ATTR.to_string(), index_digest(b).unwrap())]);
+        w.add_segment("t/kb", SegmentKind::Table, attrs, &mut &b[..], b.len() as u64)
+            .unwrap();
+        w.finish().unwrap();
+        (dir, PartitionReader::open(&p).unwrap())
+    }
+
+    /// NXDB-58.11b: KB4 round-trips, is deterministic, pages its blocks 32 to a page, and a keyed read through
+    /// the top index, one page and one block equals the whole map for every key (and None for keys between,
+    /// before and after them), from a real partition segment.
+    #[test]
+    fn paged_blocks_round_trip_and_read_one_key() {
+        for (n, len) in [(1, 1), (7, 3), (300, 40), (5, 3000), (3000, 5)] {
+            let m = map(n, len);
+            let b = encode_paged(&m, &|_| false).unwrap();
+            assert_eq!(&b[..8], KB_MAGIC_V4);
+            assert_eq!(decode_all::<Vec<u32>>(&b, 10_000, 128).unwrap(), m, "{n} x {len}");
+            assert_eq!(encode_paged(&m, &|_| false).unwrap(), b, "deterministic");
+            let top = Index::parse(&b, b.len() as u64, 10_000, 128).unwrap();
+            let (dir, r) = kb4_partition(&b, &format!("rt{n}"));
+            let seg = r.lazy_segment("t/kb").unwrap();
+            let sha = r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR].clone();
+            let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+            assert_eq!(ix.blocks(), top.blocks());
+            let mut blocks = 0;
+            for p in 0..ix.blocks() {
+                let page = ix.page(&seg, p).unwrap();
+                assert!(page.blocks() >= 1 && page.blocks() <= PAGE_BLOCKS);
+                assert!(
+                    p + 1 == ix.blocks() || page.blocks() == PAGE_BLOCKS,
+                    "full pages but the last"
+                );
+                blocks += page.blocks();
+            }
+            if n == 3000 {
+                assert!(ix.blocks() > 1 && blocks > PAGE_BLOCKS, "several pages");
+            }
+            for (k, v) in &m {
+                assert_eq!(read_one::<Vec<u32>>(&seg, &ix, k).unwrap().as_ref(), Some(v), "{k}");
+                let between = format!("{k}x");
+                assert_eq!(read_one::<Vec<u32>>(&seg, &ix, &between).unwrap(), None, "{between}");
+            }
+            for k in ["", "a", "app:", "zzz"] {
+                assert_eq!(read_one::<Vec<u32>>(&seg, &ix, k).unwrap(), None, "{k}");
+            }
+            // A wrong index attribute is refused before any page is read.
+            assert!(read_index(&seg, 10_000, 128, Some(&"0".repeat(64))).is_err());
+            drop(r);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // An empty map (a faculty with no entries yet) is a KB4 segment with no page; every key reads None.
+        let b = encode_paged(&BTreeMap::<String, u32>::new(), &|_| false).unwrap();
+        assert!(decode_all::<u32>(&b, 10, 128).unwrap().is_empty());
+        let (dir, r) = kb4_partition(&b, "empty");
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let ix = read_index(&seg, 10, 128, Some(&r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR])).unwrap();
+        assert_eq!((ix.blocks(), read_one::<u32>(&seg, &ix, "a").unwrap()), (0, None));
+        drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NXDB-58.11b: a key named `alone` sits in a block of its own, and reads as every other key.
+    #[test]
+    fn paged_alone_keys_sit_alone() {
+        let m = map(300, 5);
+        let alone = |k: &str| k == "app:00000" || k == "app:00150";
+        let b = encode_paged(&m, &alone).unwrap();
+        assert_eq!(decode_all::<Vec<u32>>(&b, 10_000, 128).unwrap(), m);
+        let (dir, r) = kb4_partition(&b, "alone");
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let ix = read_index(&seg, 10_000, 128, None).unwrap();
+        for k in ["app:00000", "app:00150"] {
+            let page = ix.page(&seg, ix.block_of(k).unwrap()).unwrap();
+            let j = page.block_of(k).unwrap();
+            assert_eq!(page.key(j), k, "{k} starts its block");
+            let block = read_block(&seg, &page, j).unwrap();
+            assert_eq!(table(&page, j, &block).unwrap().len(), 1, "{k} is alone");
+            assert_eq!(read_one::<Vec<u32>>(&seg, &ix, k).unwrap(), m.get(k).cloned());
+        }
+        drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NXDB-58.11b: every truncation and every single-byte change of a KB4 segment is refused by a whole decode
+    /// (each page and block is covered by a hash, the top by the tiling and key checks), never a panic; the block
+    /// and key caps hold; a damaged page or block in a file fails the keyed reads that use it and no other.
+    #[test]
+    fn paged_hostile_bytes_are_refused() {
+        let m = map(3000, 3);
+        let b = encode_paged(&m, &|_| false).unwrap();
+        let top = Index::parse(&b, b.len() as u64, 10_000, 128).unwrap();
+        assert!(top.blocks() >= 2, "two pages at least");
+        // Every byte of the header, top index, top keys and pages; a spread of block bytes and cut points.
+        let blocks_at = top.paged.as_ref().unwrap().blocks_at as usize;
+        let sample = (0..blocks_at)
+            .chain((blocks_at..b.len()).step_by(61))
+            .chain([b.len() - 1]);
+        for i in sample {
+            let mut c = b.clone();
+            c[i] ^= 0x01;
+            assert!(decode_all::<Vec<u32>>(&c, 10_000, 128).is_err(), "byte {i}");
+            assert!(decode_all::<Vec<u32>>(&b[..i], 10_000, 128).is_err(), "cut {i}");
+        }
+        let blocks: usize = decode_all_pages(&b).iter().map(Index::blocks).sum();
+        assert!(decode_all::<Vec<u32>>(&b, blocks - 1, 128).is_err(), "block cap");
+        assert!(decode_all::<Vec<u32>>(&b, blocks, 128).is_ok());
+        assert!(decode_all::<Vec<u32>>(&b, 10_000, 4).is_err(), "key cap");
+        // Damage in a file: one byte of the second page, then one byte of a block of the first page.
+        let pages = decode_all_pages(&b);
+        let (dir, r) = kb4_partition(&b, "hostile");
+        let file = dir.join("p.nxdbp");
+        let seg_at = r.segment("t/kb").unwrap().offset;
+        drop(r);
+        let flip = |at: u64| {
+            use std::io::{Read, Seek, SeekFrom, Write};
+            let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&file).unwrap();
+            let mut x = [0u8; 1];
+            f.seek(SeekFrom::Start(seg_at + at)).unwrap();
+            f.read_exact(&mut x).unwrap();
+            x[0] ^= 0x01;
+            f.seek(SeekFrom::Start(seg_at + at)).unwrap();
+            f.write_all(&x).unwrap();
+        };
+        let first_of_page2 = top.key(1).to_string();
+        let first_key = top.key(0).to_string();
+        flip(top.spans[1].0 + 3);
+        let r = crate::partition::PartitionReader::open(&file).unwrap();
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let sha = r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR].clone();
+        let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+        assert!(
+            read_one::<Vec<u32>>(&seg, &ix, &first_of_page2).is_err(),
+            "damaged page"
+        );
+        assert!(
+            read_one::<Vec<u32>>(&seg, &ix, &first_key).unwrap().is_some(),
+            "other pages still read"
+        );
+        drop(r);
+        flip(pages[0].spans[0].0 + 5);
+        let r = crate::partition::PartitionReader::open(&file).unwrap();
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+        assert!(read_one::<Vec<u32>>(&seg, &ix, &first_key).is_err(), "damaged block");
+        let in_block_2 = pages[0].key(1).to_string();
+        assert!(
+            read_one::<Vec<u32>>(&seg, &ix, &in_block_2).unwrap().is_some(),
+            "other blocks still read"
+        );
+        drop(r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every page of a KB4 segment, parsed (the segment must be valid).
+    fn decode_all_pages(b: &[u8]) -> Vec<Index> {
+        let top = Index::parse(b, b.len() as u64, 10_000, 128).unwrap();
+        let pg = top.paged.as_ref().unwrap();
+        (0..top.blocks())
+            .map(|p| {
+                let (s, e) = top.spans[p];
+                parse_page(&b[s as usize..e as usize], pg, top.key(p), top.key_get(p + 1)).unwrap()
+            })
+            .collect()
+    }
+
+    /// NXDB-58.11b: hand-made pages that break each rule of `parse_page` are refused.
+    #[test]
+    fn malformed_pages_are_refused() {
+        let pg = Paged {
+            blocks_at: 100,
+            seg_len: 1100,
+            max_key: 8,
+            pages: Vec::new(),
+        };
+        // entries: (start, end, key); keys packed in order.
+        let page = |n_field: Option<u32>, entries: &[(u64, u64, &[u8])], extra: &[u8]| -> Vec<u8> {
+            let k: usize = entries.iter().map(|e| e.2.len()).sum();
+            let mut b = Vec::new();
+            b.extend_from_slice(&n_field.unwrap_or(entries.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(k as u32).to_le_bytes());
+            let mut koff = 0u32;
+            for (s, e, key) in entries {
+                b.extend_from_slice(&s.to_le_bytes());
+                b.extend_from_slice(&e.to_le_bytes());
+                b.extend_from_slice(&koff.to_le_bytes());
+                b.extend_from_slice(&(key.len() as u32).to_le_bytes());
+                b.extend_from_slice(&[0u8; 32]);
+                koff += key.len() as u32;
+            }
+            for (_, _, key) in entries {
+                b.extend_from_slice(key);
+            }
+            b.extend_from_slice(extra);
+            b
+        };
+        let ok = page(None, &[(0, 10, b"b"), (10, 20, b"c")], b"");
+        let p = parse_page(&ok, &pg, "b", Some("d")).unwrap();
+        assert_eq!((p.blocks(), p.spans[1]), (2, (110, 120)));
+        assert!(parse_page(&ok, &pg, "b", None).is_ok(), "the last page has no bound");
+        let cases: Vec<(&str, Vec<u8>, &str, Option<&str>)> = vec![
+            ("no blocks", page(None, &[], b""), "b", None),
+            (
+                "count past the cap",
+                page(Some(MAX_PAGE_BLOCKS as u32 + 1), &[(0, 10, b"b")], b""),
+                "b",
+                None,
+            ),
+            (
+                "count past the bytes",
+                page(Some(3), &[(0, 10, b"b"), (10, 20, b"c")], b""),
+                "b",
+                None,
+            ),
+            ("trailing bytes", page(None, &[(0, 10, b"b")], b"x"), "b", None),
+            ("first key is not the top key", ok.clone(), "a", None),
+            (
+                "keys out of order",
+                page(None, &[(0, 10, b"c"), (10, 20, b"b")], b""),
+                "c",
+                None,
+            ),
+            (
+                "repeated key",
+                page(None, &[(0, 10, b"b"), (10, 20, b"b")], b""),
+                "b",
+                None,
+            ),
+            ("last key past the next page", ok.clone(), "b", Some("c")),
+            (
+                "gap between spans",
+                page(None, &[(0, 10, b"b"), (11, 20, b"c")], b""),
+                "b",
+                None,
+            ),
+            ("empty span", page(None, &[(0, 0, b"b")], b""), "b", None),
+            (
+                "span past the blocks area",
+                page(None, &[(0, 1001, b"b")], b""),
+                "b",
+                None,
+            ),
+            ("empty key", page(None, &[(0, 10, b"")], b""), "", None),
+            (
+                "key past the cap",
+                page(None, &[(0, 10, b"bbbbbbbbb")], b""),
+                "bbbbbbbbb",
+                None,
+            ),
+            ("key not UTF-8", page(None, &[(0, 10, b"\xff")], b""), "b", None),
+        ];
+        for (what, bytes, first, after) in cases {
+            assert!(parse_page(&bytes, &pg, first, after).is_err(), "{what}");
+        }
+        // A key offset that does not follow the previous key.
+        let mut skew = ok.clone();
+        skew[8 + ENTRY + 16] = 5;
+        assert!(parse_page(&skew, &pg, "b", None).is_err(), "key offsets skewed");
     }
 }

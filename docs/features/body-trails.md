@@ -107,11 +107,12 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   counts, the trails-through index) run when the faculty is decoded and in `verify`.
 * Items, titles and notes are stored in clear text (owner-only files): keep secrets out of them (a `url:` item keeps
   its query string).
-* Reopen with a live journal tail (a writer still open, records not folded yet) is slower than embodb: about 0.55 us
-  per tail record at open plus about 0.2 us per waiting touch on each recall (82 us vs 67 with 35 records, 144 vs 67
-  with 95; folded or as left NXDB is faster, 56-59 us vs 78). Rows NXDB-58.11b (live tail) and 58.11c (ending a
-  session costs one journal record, 109 us, where embodb keeps windows in memory only). Numbers:
-  [research](../research/nxdb58-trails.md).
+* Reopen with a live journal tail (a writer still open, records not folded yet) costs about 0.47 us per tail record
+  at open (its chain link and SHA-256) plus about 0.22 us per waiting touch on the first recall. Since NXDB-58.11b
+  (paged keyed blocks, a cheaper open) a reopen is 30-50 us after a fold and 50-98 us live, under embodb's 62-110 on 5
+  of 6 runs, but with nearly a fold's worth of records (about 100) it is 102-133 us against embodb's 62-122 (row
+  NXDB-58.11d: an indexed tail). Ending a session costs one journal record, 109 us, where embodb keeps windows in
+  memory only (row NXDB-58.11c). Numbers: [research](../research/nxdb58-trails.md).
 
 ## 7. Troubleshooting
 
@@ -133,7 +134,10 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   body, across fold and reopen), `body::tests::keyed_trail_reads_equal_the_decoded_faculty` (random touches, ends,
   forgets and saves, folded and live tails: every keyed answer equals the decoded faculty),
   `body::tests::keyed_block_hashes_catch_changed_bytes`, `body::tests::touch_text_equals_the_parse`,
-  `body_kb::tests` (KB2 round trip, KB1 still read, block-hash and index tampering, entries kept alone),
+  `body_kb::tests` (KB2 round trip, KB1 still read, block-hash and index tampering, entries kept alone; NXDB-58.11b
+  KB4: `paged_blocks_round_trip_and_read_one_key`, `paged_alone_keys_sit_alone`, `paged_hostile_bytes_are_refused`,
+  `malformed_pages_are_refused`), `body::tests::a_v8_body_with_flat_keyed_blocks_still_reads_and_folds_to_paged_blocks`,
+  `body::tests::word_newline_search_equals_the_byte_search`,
   `tests/body_trails.rs` (embodb's MCP trails flow, read-only server, CLI), `tests/mcp_body.rs` (31 tools). 249 nxdb
   tests pass; clippy `-D warnings` clean; Windows type check of the body files passes.
 * Bench L against nexus-embodb, 3 seeds: 1,500/1,500 recalls in the same order, all `trails_through`, forgets and

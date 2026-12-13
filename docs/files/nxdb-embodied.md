@@ -1,4 +1,4 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v8`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v9`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v2`, NXDB-58.3b; `v1` still read), at the end of
 this page.
@@ -22,14 +22,17 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 | `body.lock` | empty file holding the OS advisory writer lock; not listed in catalogs | created by the first writer |
 
 Unix: the folder is created 0700 and every file 0600. Windows: owner-only, non-inherited ACLs (`winacl.rs`). Links and
-special files are refused. A writer removes journals and bases the checkpoint does not name, and its own temp files,
-left by a crash (exact name patterns only).
+special files are refused. Since NXDB-58.11b the checkpoint and journal are opened with `O_NOFOLLOW | O_NONBLOCK` on
+Unix and the opened handle is checked to be a regular file (`fstat`), so the check and the use are the same file (no
+window between a path check and the open, CWE-367; a FIFO cannot block the open); other platforms check the path
+first, as before. A writer removes journals and bases the checkpoint does not name, and its own temp files, left by a
+crash (exact name patterns only).
 
 ## Checkpoint attributes
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v8` (written since NXDB-58.32; v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v7` .. `-v1` are still read (see the segment rule below; the next fold writes v8) |
+| `body_format` | string | `nxdb-embodied-v9` (written since NXDB-58.11b: the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes v9) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -45,7 +48,9 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 (since v7, below), `done/kb` = the done criteria as keyed blocks (since v8, below); strict JSON (unknown keys refused), at most 1 GiB each.
 
 **Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
-+ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`; v8: + `done/kb`).
++ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`; v8: + `done/kb`; v9: the same segments as v8).
+The magic of each keyed segment says how its blocks are laid out (KB1, KB2 or KB4), so a v8 checkpoint whose keyed
+segments are KB2 reads as before; a v9 writer writes KB4.
 A missing one, or
 one from another version, is refused (a v2 checkpoint carrying `skills/json` is damage, not an upgrade). Faculties a
 version does not have start empty.
@@ -56,7 +61,7 @@ type's rules) can be read without decoding the others.
 
 | Part | Bytes | Meaning |
 |---|---|---|
-| magic | 8 | `NXDBKB2\n` (KB2, written since NXDB-58.11); `NXDBKB1\n` (KB1, NXDB-58.5c) is still read |
+| magic | 8 | `NXDBKB4\n` (KB4, written since NXDB-58.11b, its layout below); `NXDBKB2\n` (KB2, NXDB-58.11) and `NXDBKB1\n` (KB1, NXDB-58.5c) are still read |
 | `N`, `K` | u32 LE each | blocks, then bytes of all first keys |
 | index | N x 56 (KB1: N x 24) | per block: u64 LE start, u64 LE end (offsets in the segment), u32 LE key offset, u32 LE key length (in the key area), and in KB2 the block's SHA-256 (32 bytes) |
 | keys | K | each block's first key, UTF-8, back to back |
@@ -77,6 +82,35 @@ below the next block's first key. A one-key read (NXDB-58.11) decodes only that 
 unbuilt, but still checks every key of the block: strictly ascending (no duplicate can hide a value) and inside the
 block's range. The value read gets the same checks as a full decode (`check_checkpoint_domain`; the trails entry checks
 below). A full decode checks every block hash too.
+
+**KB4: paged keyed blocks (NXDB-58.11b, written by v9 for `competence/kb`, `trails/kb`, `waits/kb`, `done/kb`).**
+With a flat KB2 index, the first keyed read after an open hashed the whole index (about 15 KB for a 600 KB trails
+segment, 14 us). KB4 puts the block index behind a top index of pages, so that read hashes the top (a few hundred
+bytes), one page and one block:
+
+| Part | Bytes | Meaning |
+|---|---|---|
+| magic | 8 | `NXDBKB4\n` |
+| `P`, `K` | u32 LE each | pages, then bytes of all page first keys |
+| top index | P x 56 | per page: u64 LE start, u64 LE end (relative to the start of the pages area), u32 LE key offset, u32 LE key length, the page's SHA-256 |
+| top keys | K | each page's first key (= its first block's first key), UTF-8, back to back |
+| pages | sum of page lengths | the pages, back to back (the spans above tile this area exactly) |
+| blocks | rest | the blocks, back to back, in key order; each block is a KB3 block (`u32 n`, n x (u32 key length, u32 value length), the keys, then the compact JSON values), filled to about 2 KiB (one key may fill a block alone; the trails counts `#` always sit alone) |
+
+A page is `u32 n | u32 k | n x 56 (u64 start, u64 end relative to the blocks area, u32 key offset, u32 key length,
+the block's SHA-256) | k key bytes` and lists up to 32 blocks (the writer fills every page but the last). An empty map
+is a KB4 segment with no page.
+
+**Index attribute (KB4):** `kb_index_sha256` = SHA-256 of header + top index + top keys. Checks on read (refused as
+`body_damaged`): the top against the attribute; top spans contiguous from 0 and inside the segment, top keys UTF-8,
+strictly ascending; each page, on first use, against its SHA-256 in the top, then exactly `8 + n x 56 + k` bytes long,
+1 <= n <= 1,024 and k <= n x the faculty's longest key before any allocation, block spans contiguous, non-empty and
+inside the blocks area, key offsets contiguous, keys 1..longest-key bytes of UTF-8, strictly ascending, the first equal
+to the page's top key and the last below the next page's first key; each block against its SHA-256 in its page, its
+KB3 key table tiling the block exactly with keys ascending, the first equal to the block's key and the last below the
+next block's first key (the next page's first key for a page's last block). A whole decode also checks that the blocks
+of all pages tile the blocks area in page order to the segment end and that the faculty's block cap holds over all
+pages. Prefix and key-set reads (used only by the code index, KB3) refuse a KB4 segment.
 
 **Trails keys (`trails/kb`, v6, `crates/nxdb/src/body_trails.rs`):**
 
