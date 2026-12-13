@@ -62,6 +62,9 @@ pub struct WaitRecommendation {
 pub struct Waits {
     /// Key `<app>\n<edge>` (a newline is refused in both, so the key is unambiguous).
     pub(crate) edges: BTreeMap<String, VecDeque<u32>>,
+    /// NXDB-58.5e: edges changed since the checkpoint this faculty was decoded from (or the last fold), with how
+    /// many samples each got, for the tail index.
+    pub(crate) changed: crate::body_kb::Changed,
 }
 
 /// `s` is 1..=`max` bytes without control characters (nexus-embodb `printable`).
@@ -164,7 +167,9 @@ impl Waits {
     /// Applies one `wait_observe` (write and replay): the sample goes last, the oldest past 64 goes.
     pub(crate) fn apply_observe(&mut self, app: &str, edge: &str, ms: u32) -> Result<(), String> {
         self.check_observe(app, edge, ms)?;
-        let q = self.edges.entry(key(app, edge)).or_default();
+        let k = key(app, edge);
+        self.changed.note(&k);
+        let q = self.edges.entry(k).or_default();
         q.push_back(ms);
         while q.len() > MAX_SAMPLES_PER_EDGE {
             q.pop_front();
@@ -194,7 +199,10 @@ impl Waits {
         for (k, q) in &c {
             check_checkpoint_edge(k, q)?;
         }
-        Ok(Waits { edges: c })
+        Ok(Waits {
+            edges: c,
+            changed: Default::default(),
+        })
     }
 }
 

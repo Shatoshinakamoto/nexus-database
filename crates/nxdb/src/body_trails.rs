@@ -187,7 +187,7 @@ pub(crate) struct TailEntry {
 
 /// [`TailEntry`] by reference, for encoding without copying the state.
 #[derive(Serialize, Default)]
-struct TailEntryRef<'a> {
+pub(crate) struct TailEntryRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     l: Option<BTreeMap<&'a str, Option<Link>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1152,10 +1152,27 @@ impl Trails {
     ///
     /// # Errors
     /// Sizes past the keyed-block index fields.
+    #[cfg(test)]
     pub(crate) fn tail_index(&self) -> Result<Option<Vec<u8>>, String> {
+        match self.tail_entries() {
+            // The counts sit in a block of their own, as in the checkpoint (a recall after a waiting touch reads them).
+            Some(m) => crate::body_kb::encode_paged(&m, &|k| k == META_KEY).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// NXDB-58.5e: every change since the checkpoint is tracked (not past [`MAX_DIRTY`]), so a tail index can cover
+    /// the faculty.
+    pub(crate) fn tracks_changes(&self) -> bool {
+        !self.dirty.over
+    }
+
+    /// The entries of [`Trails::tail_index`] (NXDB-58.5e: the body puts them in one index with the other keyed
+    /// faculties' changes); `None` past [`MAX_DIRTY`] changes.
+    pub(crate) fn tail_entries(&self) -> Option<BTreeMap<String, TailEntryRef<'_>>> {
         let d = &self.dirty;
         if d.over {
-            return Ok(None);
+            return None;
         }
         // The changed links, per item (both directions of each changed pair; `None` = gone), then one entry per item.
         // A link is stored both ways with the same value, so each pair is looked up once, from its smaller item.
@@ -1204,8 +1221,7 @@ impl Trails {
                 ..TailEntryRef::default()
             },
         );
-        // The counts sit in a block of their own, as in the checkpoint (a recall after a waiting touch reads them).
-        crate::body_kb::encode_paged(&m, &|k| k == META_KEY).map(Some)
+        Some(m)
     }
 
     /// Rebuilds the faculty from checkpoint entries, checking every entry, the caps, that every link is stored

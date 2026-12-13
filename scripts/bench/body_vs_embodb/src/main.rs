@@ -540,15 +540,13 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     let mut a_fold = 0usize;
     let ta_fold = n_list(&mut a_fold);
     // NXDB-58.5d: the worst live tail: a writer one record short of its in-session fold with skill records only
-    // (AUTO_FOLD_SKILLS_MIN_BYTES or 1/AUTO_FOLD_SKILLS_SHARE of the checkpoint), forgetting and importing its own
+    // (Body::fold_limit: AUTO_FOLD_SKILLS_MIN_BYTES or 1/AUTO_FOLD_SKILLS_SHARE of the checkpoint), forgetting and importing its own
     // skills again, so the list still holds the same skills as embodb's.
     let mut w = Body::open_rw(&nb).unwrap();
     w.set_auto_fold(0);
     let st = w.status().unwrap();
-    let (j0, limit) = (
-        st.journal_bytes,
-        nxdb::body::AUTO_FOLD_SKILLS_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_SKILLS_SHARE),
-    );
+    // NXDB-58.5e: the writer's own fold rule (it depends on what its tail index can cover).
+    let j0 = st.journal_bytes;
     let mut c = 0usize;
     loop {
         let before = w.status().unwrap().journal_bytes;
@@ -559,7 +557,7 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
         }
         let after = w.status().unwrap().journal_bytes;
         c = (c + 1) % chains;
-        if after - j0 + (after - before) >= limit {
+        if after - j0 + (after - before) >= w.fold_limit() {
             break;
         }
     }
@@ -595,7 +593,7 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     let now: i64 = 1_800_000_000_000;
     let nb = root.join("comp-nxdb-body");
     let ef = root.join("comp-embodb.competence");
-    let mut body = Body::create(&nb).unwrap();
+    let mut body = tail_switch(Body::create(&nb).unwrap());
     let emb = EComp::open(&ef).unwrap();
     let mut rng = Rng(seed ^ 0x434f);
     let kinds = ["app", "tool", "skill", "task"];
@@ -719,32 +717,31 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
     let tb = e_first(&mut b);
     let reopen_same = live_same && a.to_bits() == b.to_bits();
-    let mut w = Body::open_rw(&nb).unwrap();
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.fold().unwrap();
     drop(w);
     let ta_fold = n_first(&mut a);
     let fold_same = a.to_bits() == b.to_bits();
-    // The worst live tail: a writer one record short of its in-session fold (NXDB-58.5c rule: tail bytes reach
-    // AUTO_FOLD_MIN_BYTES or 1/AUTO_FOLD_CHECKPOINT_SHARE of the checkpoint). Its outcomes go to another domain, so
-    // the assessed domain still equals embodb's.
-    let mut w = Body::open_rw(&nb).unwrap();
+    // The worst live tail: a writer one record short of its in-session fold (Body::fold_limit; NXDB-58.5e: 64 KiB or
+    // 1/8 of the checkpoint with the tail index on, NXDB-58.5c's 16 KiB or 1/32 off). Its outcomes go to another
+    // domain, so the assessed domain still equals embodb's.
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.set_auto_fold(0);
     let st = w.status().unwrap();
-    let (j0, limit) = (
-        st.journal_bytes,
-        nxdb::body::AUTO_FOLD_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_CHECKPOINT_SHARE),
-    );
+    // NXDB-58.5e: the writer's own fold rule (it depends on what its tail index can cover).
+    let j0 = st.journal_bytes;
     let mut k = 0i64;
     loop {
         let before = w.status().unwrap().journal_bytes;
         w.competence_record_at(&dom(8), k % 3 != 0, 1, now - k).unwrap();
         let after = w.status().unwrap().journal_bytes;
         k += 1;
-        if after - j0 + (after - before) >= limit {
+        if after - j0 + (after - before) >= w.fold_limit() {
             break;
         }
     }
     let worst_tail = w.status().unwrap().tail_records;
+    let worst_bytes = w.status().unwrap().journal_bytes - j0;
     let ta_worst = n_first(&mut a);
     let worst_same = a.to_bits() == b.to_bits();
     w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
@@ -760,7 +757,7 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
            "reopen_to_assess_us": {"nxdb_live_tail": ta_live, "embodb_live": tb_live, "nxdb_as_left": ta,
                                    "nxdb_after_fold": ta_fold, "embodb": tb, "tail_records_live": tail,
                                    "tail_records_as_left": tail_left, "nxdb_live_tail_worst": ta_worst,
-                                   "tail_records_live_worst": worst_tail,
+                                   "tail_records_live_worst": worst_tail, "tail_bytes_live_worst": worst_bytes,
                                    "same": reopen_same && fold_same && worst_same},
            "close_us": close_us,
            "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
@@ -949,17 +946,15 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
     let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.set_auto_fold(0);
     let st = w.status().unwrap();
-    let (j0, limit) = (
-        st.journal_bytes,
-        nxdb::body::AUTO_FOLD_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_CHECKPOINT_SHARE),
-    );
+    // NXDB-58.5e: the writer's own fold rule (it depends on what its tail index can cover).
+    let j0 = st.journal_bytes;
     let mut k = 0usize;
     loop {
         let before = w.status().unwrap().journal_bytes;
         w.trail_touch_at("worst", &format!("file:new/{}", letters(k)), now).unwrap();
         let after = w.status().unwrap().journal_bytes;
         k += 1;
-        if after - j0 + (after - before) >= limit {
+        if after - j0 + (after - before) >= w.fold_limit() {
             break;
         }
     }
@@ -1026,7 +1021,7 @@ fn waits_workload(root: &Path, episodes: usize, edges: usize, seed: u64) -> Valu
     use nexus_embodb::waits::WaitBook;
     let nb = root.join("waits-nxdb-body");
     let ef = root.join("waits-embodb.waits");
-    let mut body = Body::create(&nb).unwrap();
+    let mut body = tail_switch(Body::create(&nb).unwrap());
     let emb = WaitBook::open(&ef).unwrap();
     let mut rng = Rng(seed ^ 0x5741);
     let mut lat: Lat = Default::default();
@@ -1098,20 +1093,18 @@ fn waits_workload(root: &Path, episodes: usize, edges: usize, seed: u64) -> Valu
     let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
     let tb = e_first(&mut b);
     let left_same = same_ab(&a, &b);
-    let mut w = Body::open_rw(&nb).unwrap();
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.fold().unwrap();
     drop(w);
     let ta_fold = n_first(&mut a);
     let fold_same = same_ab(&a, &b);
-    // The worst live tail: a writer one record short of its in-session fold, observing other edges (the probe's
-    // samples do not change, so its answer still equals embodb's).
-    let mut w = Body::open_rw(&nb).unwrap();
+    // The worst live tail: a writer one record short of its in-session fold (Body::fold_limit), observing other edges
+    // (the probe's samples do not change, so its answer still equals embodb's).
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.set_auto_fold(0);
     let st = w.status().unwrap();
-    let (j0, limit) = (
-        st.journal_bytes,
-        nxdb::body::AUTO_FOLD_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_CHECKPOINT_SHARE),
-    );
+    // NXDB-58.5e: the writer's own fold rule (it depends on what its tail index can cover).
+    let j0 = st.journal_bytes;
     let mut k = 0usize;
     loop {
         let before = w.status().unwrap().journal_bytes;
@@ -1119,11 +1112,12 @@ fn waits_workload(root: &Path, episodes: usize, edges: usize, seed: u64) -> Valu
         w.wait_observe(app, &key, 100 + (k % 300) as u32).unwrap();
         let after = w.status().unwrap().journal_bytes;
         k += 1;
-        if after - j0 + (after - before) >= limit {
+        if after - j0 + (after - before) >= w.fold_limit() {
             break;
         }
     }
     let worst_tail = w.status().unwrap().tail_records;
+    let worst_bytes = w.status().unwrap().journal_bytes - j0;
     let ta_worst = n_first(&mut a);
     let worst_same = same_ab(&a, &b);
     w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
@@ -1140,7 +1134,7 @@ fn waits_workload(root: &Path, episodes: usize, edges: usize, seed: u64) -> Valu
            "reopen_to_recommend_us": {"nxdb_live_tail": ta_live, "embodb_live": tb_live, "nxdb_as_left": ta_left,
                                       "nxdb_after_fold": ta_fold, "embodb": tb, "tail_records_live": tail,
                                       "tail_records_as_left": tail_left, "nxdb_live_tail_worst": ta_worst,
-                                      "tail_records_live_worst": worst_tail,
+                                      "tail_records_live_worst": worst_tail, "tail_bytes_live_worst": worst_bytes,
                                       "same": live_same && left_same && fold_same && worst_same},
            "close_us": close_us,
            "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
@@ -1156,7 +1150,7 @@ fn done_workload(root: &Path, tasks: usize, seed: u64) -> Value {
     use nxdb::body_done::{CriterionRule as NRule, DoneCheckReport as NRep, DoneSpec as NSpec};
     let nb = root.join("done-nxdb-body");
     let (el, ed) = (root.join("done-embodb.ledger"), root.join("done-embodb.done"));
-    let mut body = Body::create(&nb).unwrap();
+    let mut body = tail_switch(Body::create(&nb).unwrap());
     let led = ELedger::open(&el).unwrap();
     let emb = EDone::open(&ed).unwrap();
     let mut rng = Rng(seed ^ 0x444f_4e45);
@@ -1293,10 +1287,36 @@ fn done_workload(root: &Path, tasks: usize, seed: u64) -> Value {
     body.close().unwrap();
     drop((led, emb));
     let ta_left = n_first(&mut a);
-    let mut w = Body::open_rw(&nb).unwrap();
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.fold().unwrap();
     drop(w);
     let ta_fold = n_first(&mut a);
+    let fold_same = same_rep(a.as_ref().unwrap(), b.as_ref().unwrap());
+    // NXDB-58.5e: the worst live tail: a writer one step short of its in-session fold (Body::fold_limit), adding,
+    // starting and finishing steps of type-3 with the passing proof (the probe's rules do not change, so its
+    // report still equals embodb's).
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
+    w.set_auto_fold(0);
+    let j0 = w.status().unwrap().journal_bytes;
+    let mut k = 0usize;
+    loop {
+        let before = w.status().unwrap().journal_bytes;
+        let id = w.task_add_typed(None, &format!("worst {k}"), None, 3, Some("type-3")).unwrap();
+        let l = w.task_start(id, 600_000).unwrap();
+        w.task_finish_checked(id, &l.token, None, &p0).unwrap();
+        let after = w.status().unwrap().journal_bytes;
+        k += 1;
+        // Stop when the next step's three records would reach the fold.
+        if after - j0 + (after - before) >= w.fold_limit() {
+            break;
+        }
+    }
+    let worst_tail = w.status().unwrap().tail_records;
+    let worst_bytes = w.status().unwrap().journal_bytes - j0;
+    let ta_worst = n_first(&mut a);
+    let worst_same = same_rep(a.as_ref().unwrap(), b.as_ref().unwrap());
+    w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
+    drop(w);
     let t0 = Instant::now();
     let v = Body::verify(&nb).unwrap();
     let verify_us = us(t0);
@@ -1310,7 +1330,9 @@ fn done_workload(root: &Path, tasks: usize, seed: u64) -> Value {
            "done_verified": {"nxdb": done_nxdb, "embodb": done_embodb},
            "evidence_kept": {"nxdb": evidence_kept, "embodb": 0},
            "reopen_to_check_us": {"nxdb_live_tail": ta_live, "nxdb_as_left": ta_left, "nxdb_after_fold": ta_fold,
-                                  "embodb": tb, "tail_records_live": tail, "same": reopen_same},
+                                  "embodb": tb, "tail_records_live": tail, "nxdb_live_tail_worst": ta_worst,
+                                  "tail_records_live_worst": worst_tail, "tail_bytes_live_worst": worst_bytes,
+                                  "same": reopen_same && fold_same && worst_same},
            "verify": {"us": verify_us, "records": v.records, "checkpoint_matches": v.checkpoint_matches},
            "bytes": {"nxdb_body_folder": dir_bytes(&nb), "embodb_ledger": file_bytes(&el), "embodb_done": file_bytes(&ed)},
            "calls": per})

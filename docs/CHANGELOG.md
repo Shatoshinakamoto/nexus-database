@@ -2,6 +2,46 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.5e: write p99 under embodb on competence, waits and done bodies)
+
+### Changed
+- `crates/nxdb/src/body.rs`: the tail index `body.tail` also covers competence, waits and done criteria: per changed
+  key the domain's newest outcomes (`C:<domain>`), the edge's newest samples (`W:<app>\n<edge>`) or the type's rule
+  (`D:<type>`), beside the trails' entries (same bytes as before). The header field `covered` names every covered
+  keyed faculty (may be 0: a tail of other records in a body with keyed data still gets an index, so readers skip it).
+  `TailHead::fits` takes any `covered` within the keyed faculties set in `facs`; a 58.11d reader ignores such an
+  index and scans the tail.
+- `crates/nxdb/src/body.rs`: competence, waits and done keyed reads of a reader that starts at the index read the
+  checkpoint block plus the index entry (checked with the faculty's checkpoint rules) plus the records after it
+  (`Src::through_tail`, `TailIx`); a missing or failing entry reads the skipped records instead (same answer).
+- `crates/nxdb/src/body.rs`: `fold_rule` takes the keyed faculties of the checkpoint and the faculties the writer's
+  index covers: a body whose keyed data the index covers (no trails data, index on, every keyed faculty with tail
+  records tracked) folds by the whole-read rule (64 KiB or an eighth; 32 KiB or a 16th with skill records), at most
+  1 MiB; otherwise the 58.5c / 58.5d rule. New `Body::fold_limit()`; `keyed_data` is now a bitmask.
+- `crates/nxdb/src/body_kb.rs`: `Changed` (keys changed since the checkpoint with their value counts, at most 32,768
+  keys); `body_competence.rs`, `body_waits.rs`, `body_done.rs` keep one (`changed`).
+- `crates/nxdb/src/body_trails.rs`: `tail_entries` gives the trails' index entries for the shared index.
+- `verify` rebuilds the index for the faculties its header covers and compares bytes (and `covered`, `facs`).
+- `scripts/bench/body_vs_embodb`: `--no-tail-index` also applies to the K, M and N writers; the worst-live-tail loops
+  stop at `Body::fold_limit`; K and M report `tail_bytes_live_worst`; N gains the worst live tail
+  (`nxdb_live_tail_worst`, `tail_records_live_worst`, `tail_bytes_live_worst`).
+
+### Added
+- Tests `body::tests::{keyed_reads_through_the_tail_index_equal_a_replay,
+  a_keyed_tail_entry_that_breaks_its_rules_is_not_used}`; `the_cheapest_read_sets_the_fold_rule`,
+  `a_tail_of_whole_read_records_folds_later_than_one_with_a_keyed_record`, `a_bad_tail_index_never_changes_an_answer`
+  and `the_tail_index_follows_the_writer` updated for the new rule and coverage.
+- Docs: research/nxdb58-write-p99.md (+ data/nxdb58/write-p99-58.5e.json), files/nxdb-embodied.md (tail index
+  keys, `covered`, fold rule), features/embodied-body.md, commands/body-vs-embodb.md (the `--done`, `--explain` and
+  `--code-only` flags and the `N_done` / `O_explain` rows, which were missing, plus the new fields), plan row 58.5e
+  built.
+
+### Measured
+- Bench K / M / N, seeds 59 / 60 / 61, against main (`c760450`) and with `--no-tail-index`, same answers on every
+  run: write p99 K record 652-701 us (main 2,041-2,333, embodb 1,982-2,371), M observe 565-642 (main 1,472-1,551,
+  embodb 1,204-1,403), N checked finish 970-1,291 (main 3,036-3,110, embodb 2,140-2,769); p90 +40-80 us on K and M.
+  Worst live reopen K 53-58 us (main 103-114), M 39-53 (70-76), N 34-36 (off 70-83). L and O level.
+
 ## 2026-12-13 (NXDB-58.5d: folds that cost what changed)
 
 ### Changed

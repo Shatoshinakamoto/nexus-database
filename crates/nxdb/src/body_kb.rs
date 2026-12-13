@@ -82,6 +82,59 @@ fn bad() -> String {
     "keyed blocks malformed".to_string()
 }
 
+/// NXDB-58.5e: most keys a keyed faculty tracks as changed between two checkpoints (as the trails' `MAX_DIRTY`).
+/// Past this nothing is tracked until the next fold, so the faculty is left out of the tail index (memory and the
+/// size of one index write stay bounded, CWE-400).
+pub(crate) const MAX_CHANGED: usize = 1 << 15;
+
+/// NXDB-58.5e: the keys of a keyed faculty (competence, waits, done criteria) changed since the checkpoint it was
+/// decoded from (or the last fold), each with how many values were appended to it (saturating), for the tail
+/// index of `body.tail`. Two faculties with the same state are equal whatever their history, so equality ignores
+/// it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Changed {
+    keys: BTreeMap<String, usize>,
+    /// More than [`MAX_CHANGED`] keys: nothing is held until [`Changed::reset`].
+    over: bool,
+}
+
+impl PartialEq for Changed {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Changed {
+    /// One value was appended to (or set at) `key`.
+    pub(crate) fn note(&mut self, key: &str) {
+        if self.over {
+            return;
+        }
+        if let Some(n) = self.keys.get_mut(key) {
+            *n = n.saturating_add(1);
+            return;
+        }
+        if self.keys.len() >= MAX_CHANGED {
+            *self = Changed {
+                over: true,
+                ..Changed::default()
+            };
+            return;
+        }
+        self.keys.insert(key.to_string(), 1);
+    }
+
+    /// The changed keys with their appended counts; `None` when more than [`MAX_CHANGED`] changed.
+    pub(crate) fn keys(&self) -> Option<&BTreeMap<String, usize>> {
+        (!self.over).then_some(&self.keys)
+    }
+
+    /// Nothing changed (after a fold: the checkpoint now holds the state).
+    pub(crate) fn reset(&mut self) {
+        *self = Changed::default();
+    }
+}
+
 /// Encodes `map` as keyed blocks.
 ///
 /// # Errors

@@ -1,5 +1,38 @@
 # Security log
 
+## 2026-12-13 — Tail index covers competence, waits and done; their bodies fold less often (NXDB-58.5e)
+- **Type:** hardening (every new index entry checked before use) + accepted risk (a longer journal tail and a larger
+  body folder, for write latency)
+- **CVE / CWE / advisory:** none; considered CWE-345 (an index that checks but differs from the journal), CWE-20
+  (forged entries), CWE-400 (index, tail and tracking bounds), CWE-59 (links at the index path, unchanged)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`TailHead::fits`, `TailIx`, `Src::through_tail`, competence / waits /
+  done keyed reads, `Faculties::tail_index`, `tracked`, `fold_rule`, `Body::fold_limit`, `mark_tail`, `verify`),
+  `crates/nxdb/src/body_kb.rs` (`Changed`), `body_competence.rs`, `body_waits.rs`, `body_done.rs`, `body_trails.rs`
+- **What changed:** `body.tail` may now hold, beside the trails' entries, a competence domain's newest outcomes, a
+  wait edge's newest samples and a task type's done rule as they stand after the indexed record; readers use them in
+  place of the journal records they skip. A body whose keyed data the index covers folds by the whole-read rule,
+  capped at 1 MiB of tail.
+- **Why it is secure now:** the index is used only after its SHA-256 header checks and names the checkpoint just
+  read and a record that lies on the journal with its sequence, time and hash (unchanged, NIST SI-7); `covered` must
+  be keyed faculties also set in `facs`, and `facs` not 0. Each entry is hashed under `kb_sha` when its block is
+  read, parsed with unknown fields refused, size-capped (`TAIL_MAX_ENTRIES`, `TAIL_MAX_KEY_BYTES`, blocks at most
+  64 MiB), and merged over the checkpoint only if the result passes that faculty's checkpoint checks (weights,
+  domain names, sample ranges and count, a rule filed under its own type); otherwise that faculty reads its skipped
+  records, which are chain- and hash-checked, and answers as a replay (CWE-20, CWE-345). `verify` rebuilds the index
+  for the faculties it claims and fails on any byte, `covered` or `facs` difference (CWE-345). Tracking is capped at
+  32,768 keys per faculty (past that the faculty is not covered until the next fold) and the tail at 1 MiB, the
+  bound readers already accept when the index is unusable (CWE-400). The file stays owner-only, created new, never
+  written by a poisoned writer, and a link at its path is refused (CWE-59, CWE-732).
+- **Accepted:** someone who can write the body folder can forge an index whose hashes and entries check and whose
+  values differ; keyed reads follow it until the next fold. The same person can rewrite the journal and checkpoint;
+  `verify` detects it, and deleting `body.tail` is always safe. A reader that cannot use the index replays up to
+  1 MiB of tail (about 0.5 us per record). Body folders are 1-3 % larger (more tail before a fold).
+- **Verification:** `cargo test -p nxdb --offline` 302 / 302 pass (new: `keyed_reads_through_the_tail_index_equal_a_replay`,
+  `a_keyed_tail_entry_that_breaks_its_rules_is_not_used`); `cargo clippy -p nxdb --all-targets -- -D warnings`
+  clean; Windows type check (`x86_64-pc-windows-msvc`) clean; bench K / M / N / L / O same answers on every run
+  ([research/nxdb58-write-p99.md](research/nxdb58-write-p99.md)).
+
 ## 2026-12-13 — Folds copy unchanged faculty encodings; fold rule follows the tail's faculties (NXDB-58.5d)
 - **Type:** accepted risk (more writer memory and a longer journal tail for some faculties, for write speed;
   integrity unchanged)

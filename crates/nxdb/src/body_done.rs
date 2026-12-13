@@ -83,6 +83,9 @@ pub struct DoneCheckReport {
 #[derive(Debug, Default)]
 pub struct Done {
     pub(crate) specs: BTreeMap<String, DoneSpec>,
+    /// NXDB-58.5e: task types whose rules were set since the checkpoint this faculty was decoded from (or the last
+    /// fold), for the tail index.
+    pub(crate) changed: crate::body_kb::Changed,
 }
 
 /// `s` is 1..=`max` bytes without control characters (nexus-embodb `printable`).
@@ -254,6 +257,7 @@ impl Done {
     pub(crate) fn apply_register(&mut self, spec: &DoneSpec) -> Result<(), String> {
         self.check_register(spec)?;
         self.specs.insert(spec.task_type.clone(), spec.clone());
+        self.changed.note(&spec.task_type);
         Ok(())
     }
 
@@ -277,7 +281,10 @@ impl Done {
         for (k, s) in &c {
             check_checkpoint_spec(k, s)?;
         }
-        Ok(Done { specs: c })
+        Ok(Done {
+            specs: c,
+            changed: Default::default(),
+        })
     }
 }
 

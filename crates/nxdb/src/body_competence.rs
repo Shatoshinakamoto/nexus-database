@@ -66,6 +66,9 @@ pub struct Assessment {
 pub struct Competence {
     pub(crate) domains: BTreeMap<String, VecDeque<Outcome>>,
     total: usize,
+    /// NXDB-58.5e: domains changed since the checkpoint this faculty was decoded from (or the last fold), with how
+    /// many outcomes each got, for the tail index.
+    pub(crate) changed: crate::body_kb::Changed,
 }
 
 /// Domain names: 1..128 bytes of `A-Z a-z 0-9 . _ : / -`, containing a `:` that is not the first byte.
@@ -179,6 +182,7 @@ impl Competence {
         } else {
             self.total += 1;
         }
+        self.changed.note(domain);
         Ok(())
     }
 
@@ -222,7 +226,11 @@ impl Competence {
         if total > MAX_OUTCOMES {
             return Err(bad());
         }
-        Ok(Competence { domains: c, total })
+        Ok(Competence {
+            domains: c,
+            total,
+            changed: Default::default(),
+        })
     }
 }
 

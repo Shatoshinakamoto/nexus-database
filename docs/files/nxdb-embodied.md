@@ -15,10 +15,10 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 
 | Path | What | Written |
 |---|---|---|
-| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches, whichever is larger, 16 KiB or a 32nd of this file while the body holds data of a keyed faculty (competence, trails, waits, done: a keyed segment of another length than an empty body's, or a keyed record in the tail; NXDB-58.5c), else 32 KiB or a 16th when the tail has a skill record, else (atlas, ledger, code edits only) 64 KiB or an eighth (NXDB-58.5d; the 58.5b rule); and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
+| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches, whichever is larger, 16 KiB or a 32nd of this file while the body holds data of a keyed faculty (competence, trails, waits, done: a keyed segment of another length than an empty body's, or a keyed record in the tail; NXDB-58.5c) that a reader would still replay the tail for (trails data, the tail index off, or a keyed faculty with tail records the writer does not track; NXDB-58.5e), else 32 KiB or a 16th when the tail has a skill record, else (atlas, ledger, code edits only) 64 KiB or an eighth (NXDB-58.5d; the 58.5b rule), at most 1 MiB when the body holds keyed data that the [tail index](#tail-index-bodytail-nxdb-5811d) covers (NXDB-58.5e: [why](../research/nxdb58-write-p99.md)); and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
 | `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed; since NXDB-58.11c a trails `trail_end` is applied at once and appended (in its place, with its own time) in the same write as the next record, or by a fold, `close`, drop or `Body::flush_ends` (at most 64 wait); `Body::set_durable_ends(true)` writes it at once |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
-| `body.tail` | the tail index (NXDB-58.11d, [below](#tail-index-bodytail-nxdb-5811d)): a cache of what the journal records after the checkpoint changed in the trails, bound to the checkpoint and to the last record it covers, so a reader skips replaying them; never needed (missing, stale or damaged = the whole tail is scanned); not listed in catalogs | by a writer every 2 KiB of journal (or a 32nd of the last index, whichever is larger) and at close; temp `.body.tail.tmp-w` (created new) + rename, not synced; removed by `fold`, `trim` and `set_tail_index(false)` |
+| `body.tail` | the tail index (NXDB-58.11d, [below](#tail-index-bodytail-nxdb-5811d)): a cache of what the journal records after the checkpoint changed in the keyed faculties (the trails; competence, waits and done since NXDB-58.5e), bound to the checkpoint and to the last record it covers, so a reader skips replaying them; never needed (missing, stale or damaged = the whole tail is scanned); not listed in catalogs | by a writer every 2 KiB of journal (or a 32nd of the last index, whichever is larger) and at close; temp `.body.tail.tmp-w` (created new) + rename, not synced; removed by `fold`, `trim` and `set_tail_index(false)` |
 | `code-before/<20 digits>.before` | the bytes code edit `<id>` replaced (the whole file before the edit), for its undo; checked against `before_len` / `before_sha` before use | by `nxdb code replace` (temp `.<name>.tmp-<pid>` + rename); oldest dropped past the undo budget (64 MiB); files no edit names are removed by the next writer |
 | `body.lock` | empty file holding the OS advisory writer lock; not listed in catalogs | created by the first writer |
 
@@ -241,14 +241,20 @@ At most 10,000 domains and 5,000,000 outcomes per body.
 hash and replay every journal record after the checkpoint, about 0.7 us each: up to about 100 trail touches
 (16 KiB) before the writer folds. The tail index holds what those records changed in the trails, as KB4 keyed
 blocks, so a keyed trails read takes one entry from it over the checkpoint's and replays only the records after the
-one it names (at most about 2 KiB of journal). It is a cache: without it, or with one that is stale, torn, damaged or
-of another body, a reader scans the whole tail as before, with the same answers.
+one it names (at most about 2 KiB of journal). Since NXDB-58.5e it also holds what those records changed in
+competence, waits and done, so a writer of those faculties folds at the looser whole-file rule (at most 1 MiB of tail,
+[why](../research/nxdb58-write-p99.md)) without a reader of one domain, edge or task type paying for the longer tail.
+It is a cache: without it, or with one that is stale, torn, damaged or of another body, a reader scans the whole tail
+as before, with the same answers.
 
 **Written:** by a writer after a commit (so never before the record it names is synced), once at least 2 KiB of
 journal, or a 32nd of the last index's block bytes when that is larger, were written since its last index, and at
-close when no fold is due. Only while the writer's trails are decoded and it has tracked every trails change since the
-checkpoint (at most 32,768 changed pairs, sessions and trails; past that no index until the next fold), the tail is
-within 1 MiB and the blocks within 64 MiB. Written to `.body.tail.tmp-w` (`create_new`, 0600 / owner-only ACL), then
+close when no fold is due. Only while the body holds keyed data (in the checkpoint or the tail), the tail is within
+1 MiB and the blocks within 64 MiB. The blocks cover each keyed faculty with tail records that the writer has decoded
+and whose every change since the checkpoint it tracked (at most 32,768 changed keys per faculty: trail pairs, sessions
+and trails; competence domains; wait edges; done types; past that the faculty is left out until the next fold, and its
+readers scan the tail). A tail with no keyed record gets an index that covers nothing: a keyed reader still skips the
+tail with it. Written to `.body.tail.tmp-w` (`create_new`, 0600 / owner-only ACL), then
 renamed over the old file; not synced (a file torn or lost by a crash fails its checks and is ignored). On Unix the
 old file is removed just before the rename: a rename over an existing file makes ext4 write the new file out at once
 (its `auto_da_alloc` guard), which cost about 10 times the rest of the write here (110-176 vs 14 us); a reader that
@@ -270,14 +276,14 @@ tries again after the next interval (PC check NXDB-PC-10). Removed by a fold, a 
 | 88..120 | `prev` | record S's `prev` (the hash of the record before it) |
 | 120..152 | `head` | record S's `h` |
 | 152 | `facs` | one bit per faculty with records in (checkpoint, S] (bit numbers of `faculty_of`; bit 5 = trails) |
-| 153 | `covered` | faculties whose changes the blocks hold: exactly bit 5 (trails) |
+| 153 | `covered` | faculties whose changes the blocks hold: keyed faculties only (bit 4 competence, 5 trails, 6 waits, 7 done), each also set in `facs`; may be 0 (NXDB-58.5e; a 58.11d writer wrote exactly bit 5, and a 58.11d reader ignores any other value) |
 | 154..160 | zero | must be 0 |
 | 160..168 | `kb_len` | u64 LE: bytes of keyed blocks after the header (the rest of the file) |
 | 168..200 | `kb_sha` | the blocks' KB4 index hash (as `kb_index_sha256`) |
 | 200..232 | header hash | SHA-256(`NXDB-BODY-TAIL-V1\0` + bytes 0..200) |
 
-**Blocks** (KB4, laid out as `trails/kb`): one entry per key the tail changed; a key it did not change is read from
-the checkpoint.
+**Blocks** (KB4, laid out as `trails/kb`): one entry per key the tail changed in a covered faculty; a key it did not
+change is read from the checkpoint. Trails entries are the same bytes as a 58.11d writer's.
 
 | Key | Value |
 |---|---|
@@ -285,25 +291,29 @@ the checkpoint.
 | `i:<item>` | `{"l": {other: [strength_q32, at_ms] or null, ...}, "x": [trail names]}`: the links set (or removed: `null`) since the checkpoint, and the item's trail names after S when they changed (`[]` = none); either part optional |
 | `s:<session>` | `{"s": {"last": at_ms, "items": [refs]}}`: the window after S, or `{}` (ended or dropped) |
 | `t:<name>` | `{"t": {...}}`: the trail after S, or `{}` (forgotten) |
+| `C:<domain>` | `[[ok, weight, at_ms], ...]`: the domain's newest min(n, kept) outcomes after S, n = outcomes recorded in the tail (NXDB-58.5e); the reader appends them to the checkpoint's and keeps the newest 100,000, as a replay does |
+| `W:<app>\n<edge>` | `[ms, ...]`: the edge's newest min(n, kept) samples after S, n = observations in the tail; appended, newest 64 kept |
+| `D:<type>` | the type's done rule after S, as in `done/kb` (replaces the checkpoint's) |
 
-Unknown fields are refused, and the merged entry must pass the checkpoint entry's checks; a read that fails either
+Unknown fields are refused, and the merged entry must pass the checkpoint entry's checks (an outcome, sample list or
+rule that breaks a rule of its faculty, or a rule filed under another type, is not used); a read that fails either
 falls back to the plain path (whole tail).
 
 **Checks before use** (any failure: the file is ignored and the whole tail is scanned): the header hash, magic and zero
 bytes; `root`, `ckpt_seq` and `ckpt_len` equal to the checkpoint just read; `seq` after it; `start` at or after
 `ckpt_len`; `end` after `start` by at most one record (32 KiB) and inside the journal; `ckpt_len..end` within 1 MiB; `t`
-not before the checkpoint's; `covered` = trails and set in `facs`; `kb_len` at most 64 MiB and equal to the file length
+not before the checkpoint's; `facs` not 0 and `covered` only keyed faculties also set in `facs`; `kb_len` at most 64 MiB and equal to the file length
 minus 232. The journal is then read from `start` with `prev` as the chain link: record S must lie exactly at
 `start..end` with the header's `seq`, `t` and `h`, and later records chain on as usual. Each block is hashed under
 `kb_sha` when first read. A link or special file at the path is refused (`body_damaged`, CWE-59), as at every body
 path.
 
-**What still reads the skipped records:** every faculty other than the trails, a full trails decode, a fold and
-`verify` read `ckpt_len..start` once, chain- and hash-checked, ending on S with S's hash; a break there is
+**What still reads the skipped records:** a read of a faculty the index does not cover (atlas, ledger, code, skills,
+or a keyed one left out), a full decode of any faculty, a fold and `verify` read `ckpt_len..start` once, chain- and hash-checked, ending on S with S's hash; a break there is
 `body_damaged`.
 
-**`verify`** reports `tail_index`: `none` (no file); `ok` (its blocks and `facs` equal a replay of the journal through
-S, byte for byte); `unused` (stale, torn, of another checkpoint, or S not on the journal: readers ignore it); `damaged`
+**`verify`** reports `tail_index`: `none` (no file); `ok` (its blocks, `covered` and `facs` equal a replay of the
+journal through S, byte for byte, for the faculties it covers); `unused` (stale, torn, of another checkpoint, or S not on the journal: readers ignore it); `damaged`
 (the header checks but a block does not: readers drop it when they reach that block). An index whose hashes all check
 but whose blocks or `facs` differ from the replay fails `verify` ("the body tail index does not equal a replay of the
 journal").
@@ -468,8 +478,10 @@ operations and one checkpoint segment under a new format name: one line in `FORM
 * `code-before/` holds whole source files as they were before each edit: same owner-only protection as the
   journal; keep secrets out of source files the agent edits.
 * Copying a body without its `code-before/` folder keeps the edit history but loses the undos (`undo_expired`).
-* `body.tail` holds trail items and session windows in clear text, as the journal does (owner-only, not encrypted).
+* `body.tail` holds trail items, session windows, competence domains and outcomes, wait edges and done rules in
+  clear text, as the journal does (owner-only, not encrypted).
   Its hashes are not a signature: someone who can write the body folder can write an index that checks and still
-  differs from the journal, and keyed trail recalls then follow it until the next fold; the same person could rewrite
+  differs from the journal, and keyed reads (trail recalls, one domain's assessment, one edge's wait, one type's
+  done check) then follow it until the next fold; the same person could rewrite
   the journal and checkpoint too. `verify` catches it (the index is compared with a replay); deleting `body.tail` is
   always safe.
