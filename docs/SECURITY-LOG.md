@@ -1,5 +1,30 @@
 # Security log
 
+## 2026-12-13 — Journal lines v2: the previous hash carried, the record hash in base64url (NXDB-58.0b)
+- **Type:** hardening (strict hash spelling) + accepted risk (older readers report v2 lines as damage)
+- **CVE / CWE / advisory:** none; considered CWE-345 / CWE-353 (chain integrity unchanged), CWE-20 (hash spelling),
+  CWE-400 (limits that count records)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`parse_line`, `write_records`, `hash_b64`, `hash_from_b64`,
+  `hex_array`, `Line`, `FORMAT`, fold and tail-index limits)
+- **What changed:** a journal line no longer repeats the previous record's hash (the reader carries it); the record
+  hash is written once as 43 base64url characters. Format `nxdb-embodied-v10`. Lines v1 are still read.
+- **Why it is secure now:** every record's SHA-256 (same domain tag, same text: sequence, time, previous hash in hex,
+  operation) is recomputed and compared, so a changed, missing, reordered or inserted record still breaks the chain
+  (NIST SI-7, CWE-345, CWE-353). Leaving out the written copy of `prev` drops nothing the check relied on: `h` covers
+  `prev`, and the reader compares against the hash it computed for the line before. A v2 hash has one spelling
+  (exactly 43 characters of the RFC 4648 URL alphabet, spare bits zero); anything else is refused (CWE-20). A v1 line
+  and a v2 line of the same record hash alike, so mixing them gives an attacker no way to change content. They only
+  differ in bytes, and catalog captures and the tail index check those by file hash and offsets. The limits a reader's
+  replay depends on are rescaled so a reader replays no more records than before (CWE-400).
+- **Accepted:** a reader of format v9 or older reports a v2 line in a body's journal as damage (it refuses a v10
+  checkpoint by name). Upgrade readers before writers; no deployed reader yet (the runtime uses nexus-embodb until
+  NXDB-58.13). Integrity, not secrecy: the journal stays owner-only clear text, as before.
+- **Verification:** `cargo test -p nxdb --offline` 304 / 304 pass (new: `a_line_v2_hash_has_one_spelling`,
+  `journal_lines_v2_chain_as_v1_and_both_read`); `cargo clippy -p nxdb --all-targets -- -D warnings` clean; Windows
+  type check clean; bench M / N / K / L / 1k same answers
+  ([research/nxdb58-journal-bytes.md](research/nxdb58-journal-bytes.md)).
+
 ## 2026-12-13 — Tail index covers competence, waits and done; their bodies fold less often (NXDB-58.5e)
 - **Type:** hardening (every new index entry checked before use) + accepted risk (a longer journal tail and a larger
   body folder, for write latency)

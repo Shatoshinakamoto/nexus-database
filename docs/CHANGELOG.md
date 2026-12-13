@@ -2,6 +2,30 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.0b: journal lines v2, a third fewer bytes per record)
+
+### Changed
+- `crates/nxdb/src/body.rs`: writers write journal lines v2, `<seq> <t> <h> <op json>`. The previous hash is
+  carried by the reader instead of written again, and the record hash is spelt as 43 characters of unpadded base64url
+  (`hash_b64`, strict `hash_from_b64`). The hash covers the same text as before. Lines v1 (`<seq> <t> <prev> <h>
+  <op json>`) are still read and may be mixed with v2 in one journal; `parse_line` tells them apart by the third
+  field's length. `Line.h` is now a 64-byte hex array (`Line::h()`).
+- Format `nxdb-embodied-v10` (the v9 segments, lines v2); `FORMAT_V9` still read.
+- Tight fold rule 10 KiB or a 48th of the checkpoint (was 16 KiB or a 32nd) and tail index every 1.25 KiB or a 48th
+  of its size (was 2 KiB or a 32nd): the same records as before in the smaller lines. Unchanged byte limits made
+  bench L's worst live trails reopen 68-116 us, against main's 45-84.
+
+### Added
+- Tests `body::tests::{a_line_v2_hash_has_one_spelling, journal_lines_v2_chain_as_v1_and_both_read}`.
+- Docs: research/nxdb58-journal-bytes.md (+ data/nxdb58/journal-bytes-58.0b.json); files/nxdb-embodied.md (journal
+  line v1 / v2, format v10, fold and index limits); features/embodied-body.md; commands/nxdb.md (`body init`,
+  `body fold`); plan row 58.0b built.
+
+### Measured
+- Seeds 59-61 against main `fbe889c`, same answers: bytes per record M 222 -> 136, 1k atlas + ledger 269 -> 183;
+  folders M 4.60 -> 2.88 MB, K 7.00 -> 4.86, N 3.70 -> 2.93, L 1.46-1.50 -> 1.15-1.19 (embodb's trails file 1.50).
+  Write p50 / p99 and means level; reopens level except K live +8 us; verify 23.7-25.2 vs 24.5-26.0 ms.
+
 ## 2026-12-13 (NXDB-58.5e: write p99 under embodb on competence, waits and done bodies)
 
 ### Changed

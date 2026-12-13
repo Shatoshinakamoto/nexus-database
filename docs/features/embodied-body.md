@@ -7,8 +7,8 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v9` since NXDB-58.11b,
-  whose keyed segments are paged keyed blocks; v1..v8 bodies still open and are written as v9 at their next fold) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v10` since NXDB-58.0b: v9's paged keyed blocks
+  (NXDB-58.11b) and journal lines v2; v1..v9 bodies still open and are written as v10 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).
@@ -55,7 +55,7 @@ Every nexus-embodb atlas and ledger test is mirrored on the body with the same i
 flowchart LR
   A[agent / model<br/>untrusted calls] -->|observe, record, label,<br/>task add / dep / start / finish / recover| R[faculty rules<br/>atlas + ledger]
   R -->|refused: nothing written| A
-  R -->|one op| J["body-&lt;base&gt;.journal<br/>seq t prev h op<br/>append + fdatasync"]
+  R -->|one op| J["body-&lt;base&gt;.journal<br/>seq t h op (v2)<br/>append + fdatasync"]
   J -->|fold| C[body.nxdbp<br/>checkpoint partition]
   C -->|open: checkpoint + journal tail| M[faculties in memory<br/>maps, adjacency lists,<br/>picture band index]
   J -->|replay to a moment| H[history --at]
@@ -64,8 +64,10 @@ flowchart LR
 
 * **A write** (any `observe`, `record`, `label`, `task_*`) is checked by the faculty's rules on the in-memory state
   first. A refused call writes nothing. An accepted one becomes one journal line
-  `<seq> <t> <prev> <h> <op json>`, where `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`) and `prev`
-  is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable; NXDB-58.11c: a
+  `<seq> <t> <h> <op json>`, where `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`), `prev` is the
+  previous line's `h` (carried by the reader, not written again; NXDB-58.0b) and `h` is written in base64url
+  (43 characters). Journals written before NXDB-58.0b spell lines `<seq> <t> <prev> <h> <op json>` with hex
+  hashes; both chain the same way and are read. The line is written and `fdatasync`-ed before the call returns (durable; NXDB-58.11c: a
   trails session end is applied at once and written with the next record, a fold, `close` or drop instead, so a crash
   before then can lose only such ends, which leaves their windows open). If the write
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
@@ -75,7 +77,8 @@ flowchart LR
   segments of vN;
   attributes: sequence, head, journal offset, base) through a temp file and an atomic rename. A writer folds by itself
   every 20,000 records or when the journal tail reaches a size set by the cheapest read the body can serve
-  (NXDB-58.5d): 16 KiB or a 32nd of the checkpoint, whichever is larger, while the body holds data of a keyed faculty
+  (NXDB-58.5d): 10 KiB or a 48th of the checkpoint (NXDB-58.0b; 16 KiB or a 32nd in lines v1, the same records),
+  whichever is larger, while the body holds data of a keyed faculty
   (competence, trails, waits, done; in the checkpoint or the tail; the NXDB-58.5c rule) that a reader would still
   replay the tail for, since every such keyed read pays the scan of every tail record; else 32 KiB or a 16th when the
   tail holds a skill record; else (atlas, ledger, code edits only) 64 KiB or an eighth (the 58.5b rule). Since
@@ -98,7 +101,7 @@ flowchart LR
 * **Tail index** (NXDB-58.11d): while records wait after the checkpoint, a writer also keeps `body.tail`, a hashed
   cache of what they changed in the trails (and since NXDB-58.5e in competence, waits and done: one domain's new
   outcomes, one edge's new samples, one type's rule), bound to the checkpoint and to the last record it covers
-  (rewritten every 2 KiB of journal and at close, removed by a fold). An open that finds a valid one checks that
+  (rewritten every 1.25 KiB of journal, 2 KiB before NXDB-58.0b, and at close, removed by a fold). An open that finds a valid one checks that
   record on the journal and scans only the records after it; trail recalls, assessments, wait recommendations and
   done checks read the cache's entry over the checkpoint's. Anything else that needs the skipped records (a faculty
   the cache does not cover, a full decode, a fold, `verify`) reads and chain-checks them once. A
@@ -199,11 +202,14 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 * **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence, fast open (58.5b), keyed
   competence blocks (58.5c), trails (58.11), learned waits (58.30), done criteria (58.32) and explain (58.34).
-  Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e built; 58.1c, 58.0b, 58.30b, 58.34b) come next; packs, perception, voice, vault and sagas in waves
+  Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b built; 58.1c, 58.30b, 58.34b) come next; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
-  no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below).
+  no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below). Since NXDB-58.0b
+  a record takes about a third fewer bytes (136 instead of 222 for a learned wait): M 2.88 MB vs embodb 1.55, K
+  4.86 vs 1.18, N 2.93 vs 1.89; the trails body (1.15-1.19 MB) is now smaller than embodb's trails file (1.50)
+  ([research](../research/nxdb58-journal-bytes.md)).
 * **A faculty's first use decodes all of it** (JSON segments), except a competence assessment, which reads one
   keyed block (NXDB-58.5c). After a reopen a skill list takes 2.4 ms against embodb's 2.7 (3.0 with its atlas) and
   one assessment 0.25 ms against 0.43 ([research](../research/nxdb58-keyed-blocks.md)).
@@ -219,7 +225,7 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   cost ([research](../research/nxdb58-folds.md)); the write, `fdatasync` and rename of the whole file remain. Since
   NXDB-58.5e a body of competence, waits or done folds about 10 times less often, so write p99 is a third of
   embodb's to a half (K 652-701 vs 1,982-2,371 us, M 565-642 vs 1,204-1,403, N 970-1,291 vs 2,140-2,769) and p90
-  rises by 40-80 us (the index write every 2 KiB; [research](../research/nxdb58-write-p99.md)). A body with
+  rises by 40-80 us (the index write every 2 KiB, 1.25 KiB since NXDB-58.0b; [research](../research/nxdb58-write-p99.md)). A body with
   trails data keeps the tight rule (its write p99 is level with embodb's).
 * **A writer keeps the last fold's encoding of every faculty it decoded** (NXDB-58.5d) until that faculty changes:
   memory about the size of those segments of the checkpoint on top of the decoded state (about 0.8 MB for bench J's
@@ -274,6 +280,9 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   `every_operation_tag_names_its_faculty`, `tail_records_written_another_way_read_the_same`,
   `a_writer_folds_when_it_closes`; benches J, K (3 seeds), default 1k and 10k:
   [research/nxdb58-keyed-blocks.md](../research/nxdb58-keyed-blocks.md).
+* Journal lines v2 (NXDB-58.0b): `body::tests::{a_line_v2_hash_has_one_spelling,
+  journal_lines_v2_chain_as_v1_and_both_read}` plus every chain, kill and history test; benches M, N, K, L and the
+  1k workload against main: [research/nxdb58-journal-bytes.md](../research/nxdb58-journal-bytes.md).
 * Write p99 (NXDB-58.5e): `body::tests::{keyed_reads_through_the_tail_index_equal_a_replay,
   a_keyed_tail_entry_that_breaks_its_rules_is_not_used, the_cheapest_read_sets_the_fold_rule,
   a_tail_of_whole_read_records_folds_later_than_one_with_a_keyed_record, a_bad_tail_index_never_changes_an_answer,

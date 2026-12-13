@@ -1,6 +1,6 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v9` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v10` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
 //          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11), the
@@ -10,7 +10,7 @@
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v9`; v1..v8 still read; see SEGMENTS):
+// Folder layout (format `nxdb-embodied-v10`; v1..v9 still read; see SEGMENTS; v10 = v9's segments, journal lines v2):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
 //                               `competence/json` in v4; trails: `trails/kb` keyed blocks since v6; waits:
@@ -25,8 +25,11 @@
 //   body.lock                   advisory OS lock: one writer at a time
 //   code-before/<20 digits>.before  bytes a code edit replaced (for its undo; checked against the journal)
 //
-// Journal line: `<seq> <t> <prev> <h> <op json>\n`, seq counting from base+1, t = Unix ms (never decreasing),
-//   prev = h of the record before (or the base head), h = SHA-256("NXDB-BODY-V1\0" + "<seq> <t> <prev> <op json>").
+// Journal line v2 (NXDB-58.0b, written since v10): `<seq> <t> <h> <op json>\n`, seq counting from base+1, t = Unix
+//   ms (never decreasing), h = SHA-256("NXDB-BODY-V1\0" + "<seq> <t> <prev> <op json>") as 43 characters of
+//   unpadded base64url, prev = the hex h of the record before (or the base head), carried by the reader instead of
+//   written again. Line v1 (still read, also mixed with v2 in one journal): `<seq> <t> <prev> <h> <op json>\n` with
+//   prev and h as 64 lowercase hex. Both hash the same text, so the chain does not depend on how a line is spelt.
 //
 // Inputs:  observations, outcomes, labels, tasks and results from an agent or model (UNTRUSTED), and the folder
 //          (UNTRUSTED when opened: every tail record is chain- and hash-checked at open and parsed and re-validated
@@ -82,8 +85,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v9";
+/// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.0b: v10 holds v9's segments; its
+/// writers write journal lines v2 (the hash once, in base64url: about 40 % fewer bytes per record).
+pub const FORMAT: &str = "nxdb-embodied-v10";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
@@ -101,10 +105,13 @@ pub const FORMAT_V7: &str = "nxdb-embodied-v7";
 /// The format before NXDB-58.11b (keyed segments as KB2: one block index hashed whole on a keyed read): still read;
 /// a writer's next checkpoint writes them as KB4.
 pub const FORMAT_V8: &str = "nxdb-embodied-v8";
+/// The format before NXDB-58.0b (journal lines v1 only): still read. The same segments as v10; a writer of this code
+/// writes lines v2 into its journal at once (a v9 reader reports them as damage, so upgrade readers first).
+pub const FORMAT_V9: &str = "nxdb-embodied-v9";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 9] = [
-    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT,
+const FORMATS: [&str; 10] = [
+    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9, FORMAT,
 ];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
@@ -134,9 +141,12 @@ pub const MAX_JOURNAL_BYTES: u64 = 4 << 30;
 pub const DEFAULT_AUTO_FOLD: u64 = 20_000;
 /// NXDB-58.5b: a writer also folds when the journal tail reaches this many bytes or an eighth of the checkpoint,
 /// whichever is larger, so an open never replays more than a small share of the state (unless auto-fold is 0).
-pub const AUTO_FOLD_MIN_BYTES: u64 = 16 << 10;
+/// NXDB-58.5c: the tight rule (16 KiB or a 32nd) of a body whose keyed reads replay the tail. NXDB-58.0b: 10 KiB
+/// or a 48th, the same number of records in lines v2 (about 0.62 of a v1 line's bytes): a keyed reader's cost is
+/// per tail record, so the smaller lines must not lengthen the tail it replays (bench L's worst live reopen did).
+pub const AUTO_FOLD_MIN_BYTES: u64 = 10 << 10;
 /// The share of the checkpoint size the tail may reach before a writer folds (1 / this).
-pub const AUTO_FOLD_CHECKPOINT_SHARE: u64 = 32;
+pub const AUTO_FOLD_CHECKPOINT_SHARE: u64 = 48;
 /// NXDB-58.5d: a body without keyed data whose tail holds records only of the atlas, the ledger and code edits folds
 /// at this many bytes or an eighth of the checkpoint instead (the NXDB-58.5b rule): a read of those decodes the whole
 /// faculty in milliseconds, so a longer tail adds little to it, while each fold rewrites the whole checkpoint.
@@ -180,12 +190,13 @@ const TAIL_MAGIC: &[u8; 8] = b"NXDBTI1\n";
 const TAIL_DOMAIN: &[u8] = b"NXDB-BODY-TAIL-V1\0";
 /// Bytes of a tail index header (its keyed blocks follow).
 const TAIL_HEAD: usize = 232;
-/// A writer rewrites the tail index once this many journal bytes were written since it last did (or a 32nd of the
+/// A writer rewrites the tail index once this many journal bytes were written since it last did (or a 48th of the
 /// last index's size, whichever is larger, so the work of writing it stays a bounded share of the work of the
-/// records it covers), so a reader scans at most about this much of the journal.
-pub const TAIL_MARK_BYTES: u64 = 2 << 10;
+/// records it covers), so a reader scans at most about this much of the journal. NXDB-58.0b: 1.25 KiB and a 48th
+/// (were 2 KiB and a 32nd), the same records between two indexes in lines v2 as before in v1.
+pub const TAIL_MARK_BYTES: u64 = 1280;
 /// The share of the last tail index's size that must be written to the journal before the next one (1 / this).
-const TAIL_MARK_SHARE: u64 = 32;
+const TAIL_MARK_SHARE: u64 = 48;
 /// Largest tail index (bytes of keyed blocks): a bigger one is neither written nor read (CWE-400).
 const MAX_TAIL_INDEX_BYTES: u64 = 64 << 20;
 /// Faculty number of the trails (`faculty_of`).
@@ -437,7 +448,7 @@ impl Skip {
                         prev_end = rec_end;
                         if r.seq == self.end_seq {
                             // SECURITY: the range must end exactly on the indexed record (NIST SI-7).
-                            reached = rec_end == self.to && r.h == self.end_head;
+                            reached = rec_end == self.to && r.h() == self.end_head;
                             return Ok(false);
                         }
                         Ok(rec_end < self.to)
@@ -1870,6 +1881,89 @@ fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// NXDB-58.0b: characters of a record hash in a journal line v2 (32 bytes as unpadded base64url).
+const HASH_B64_LEN: usize = 43;
+/// The base64url alphabet (RFC 4648 section 5): no `+`, `/` or `=`, nothing a line splits on.
+const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Value of each byte in [`B64URL`] (0..64), 0xff for every other byte.
+const B64URL_VALUE: [u8; 256] = {
+    let mut t = [0xffu8; 256];
+    let mut i = 0;
+    while i < 64 {
+        t[B64URL[i] as usize] = i as u8;
+        i += 1;
+    }
+    t
+};
+
+/// A record digest as written in a journal line v2: 43 characters of unpadded base64url (NXDB-58.0b; 64 as hex).
+/// Encoding only, no cryptography: the digest is the domain-tagged SHA-256 of [`record_digest`].
+fn hash_b64(d: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(HASH_B64_LEN);
+    let mut push = |v: u32| out.push(B64URL[(v & 63) as usize] as char);
+    // Ten groups of three bytes give 40 characters; the last two bytes give three (the last two bits zero).
+    for c in d.chunks(3) {
+        let v = c.iter().fold(0u32, |a, &b| (a << 8) | u32::from(b)) << (8 * (3 - c.len()));
+        push(v >> 18);
+        push(v >> 12);
+        if c.len() > 1 {
+            push(v >> 6);
+        }
+        if c.len() > 2 {
+            push(v);
+        }
+    }
+    out
+}
+
+/// Decodes a journal line v2 hash: exactly 43 base64url characters whose unused last two bits are zero, so every
+/// digest has one spelling (strict, like `is_hex64` for v1).
+///
+/// # Security
+/// Any other length, character or a non-zero spare bit is refused (no padding, no whitespace, no `+` or `/`):
+/// the line is then not a v2 record (CWE-20).
+fn hash_from_b64(s: &[u8]) -> Option<[u8; 32]> {
+    if s.len() != HASH_B64_LEN {
+        return None;
+    }
+    // One table look-up per character (every record a reader opens decodes one hash).
+    let val = |c: u8| -> Option<u32> {
+        let v = B64URL_VALUE[usize::from(c)];
+        (v < 64).then_some(u32::from(v))
+    };
+    let mut out = [0u8; 32];
+    let mut at = 0usize;
+    for c in s.chunks(4) {
+        let mut v = 0u32;
+        for &x in c {
+            v = (v << 6) | val(x)?;
+        }
+        // A short last group (three characters = 18 bits) holds two bytes and two spare bits.
+        let bytes = c.len() - 1;
+        v <<= 6 * (4 - c.len());
+        if c.len() < 4 && v & ((1 << (8 * (3 - bytes))) - 1) != 0 {
+            return None;
+        }
+        for k in 0..bytes {
+            out[at] = (v >> (16 - 8 * k)) as u8;
+            at += 1;
+        }
+    }
+    (at == 32).then_some(out)
+}
+
+/// A digest as 64 lowercase hex characters in a fixed array (no allocation; how hashes are carried and reported).
+fn hex_array(d: &[u8; 32]) -> [u8; 64] {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 64];
+    for (i, &x) in d.iter().enumerate() {
+        out[2 * i] = H[(x >> 4) as usize];
+        out[2 * i + 1] = H[(x & 15) as usize];
+    }
+    out
+}
+
 /// Decimal digits of `v`, written into `buf` (no allocation).
 fn dec_digits(v: u64, buf: &mut [u8; 20]) -> &[u8] {
     let (mut v, mut i) = (v, buf.len());
@@ -1901,7 +1995,8 @@ fn record_digest(seq: u64, t: u64, prev: &str, op: &str) -> [u8; 32] {
     out
 }
 
-/// Record hash as written in the journal (64 lowercase hex).
+/// Record hash as a journal line v1 spells it (64 lowercase hex; tests write v1 lines with it).
+#[cfg(test)]
 fn record_hash(seq: u64, t: u64, prev: &str, op: &str) -> String {
     hex(&record_digest(seq, t, prev, op))
 }
@@ -2126,17 +2221,24 @@ pub struct Record {
 struct Line<'a> {
     seq: u64,
     t: u64,
-    h: &'a str,
+    /// The record hash as 64 lowercase hex characters, however the line spelt it (v1 hex, v2 base64url).
+    h: [u8; 64],
     op: &'a str,
 }
 
 impl Line<'_> {
+    /// The record hash as hex (the form the chain carries and reports use).
+    fn h(&self) -> &str {
+        // Always ASCII hex (`hex_array`), so this never falls back.
+        std::str::from_utf8(&self.h).unwrap_or_default()
+    }
+
     /// The record with its operation parsed.
     fn record(&self) -> Result<Record, String> {
         Ok(Record {
             seq: self.seq,
             t: self.t,
-            h: self.h.to_string(),
+            h: self.h().to_string(),
             op: parse_op(self.op, self.seq)?,
         })
     }
@@ -2149,25 +2251,57 @@ fn parse_op(op: &str, seq: u64) -> Result<Op, String> {
 
 /// Parses one line (newline removed) and checks it continues the chain at (`seq`, `prev`, `min_t`) and matches
 /// its hash. The operation is not parsed here ([`Line::record`], [`parse_op`]).
+///
+/// NXDB-58.0b: a line is v2 (`<seq> <t> <h> <op>`, `h` 43 base64url characters, `prev` the chain the reader
+/// carries) when its third field has that length, else v1 (`<seq> <t> <prev> <h> <op>`, both 64 hex). The two
+/// cannot be confused: a v1 third field is 64 characters, and an operation starts with `{`.
+///
+/// # Security
+/// Either way the hash is recomputed over the same text (`<seq> <t> <prev hex> <op>`, domain-tagged) and compared,
+/// so a v2 line is chained exactly as a v1 line (NIST SI-7, CWE-345); a hash with another spelling (padding, other
+/// alphabet, spare bits set, upper-case hex) is refused (CWE-20).
 fn parse_line<'a>(line: &'a [u8], seq: u64, prev: &str, min_t: u64) -> Result<Line<'a>, String> {
     let bad = || format!("journal record {seq} is damaged");
+    let broken = || format!("journal record {seq} does not continue the chain");
+    let unhashed = || format!("journal record {seq} does not match its hash");
     let s = std::str::from_utf8(line).map_err(|_| bad())?;
-    let mut it = s.splitn(5, ' ');
-    let (Some(sq), Some(ts), Some(pv), Some(h), Some(op)) = (it.next(), it.next(), it.next(), it.next(), it.next())
-    else {
+    let mut it = s.splitn(4, ' ');
+    let (Some(sq), Some(ts), Some(third), Some(rest)) = (it.next(), it.next(), it.next(), it.next()) else {
         return Err(bad());
     };
     let (Some(sq), Some(t)) = (parse_dec(sq), parse_dec(ts)) else {
         return Err(bad());
     };
-    if sq != seq || pv != prev || !is_hex64(h) || t < min_t {
-        return Err(format!("journal record {seq} does not continue the chain"));
+    if third.len() == HASH_B64_LEN {
+        // Line v2: the hash once; the previous hash is the chain itself.
+        let d = hash_from_b64(third.as_bytes()).ok_or_else(bad)?;
+        if sq != seq || t < min_t {
+            return Err(broken());
+        }
+        // SECURITY: the record's hash is recomputed over its exact text and the carried link, and compared.
+        if record_digest(sq, t, prev, rest) != d {
+            return Err(unhashed());
+        }
+        return Ok(Line {
+            seq,
+            t,
+            h: hex_array(&d),
+            op: rest,
+        });
+    }
+    let Some((h, op)) = rest.split_once(' ') else {
+        return Err(bad());
+    };
+    if sq != seq || third != prev || !is_hex64(h) || t < min_t {
+        return Err(broken());
     }
     // SECURITY: every record's hash is recomputed over its exact bytes and compared (NIST SI-7, CWE-345).
-    if !hex_is(h, &record_digest(sq, t, pv, op)) {
-        return Err(format!("journal record {seq} does not match its hash"));
+    if !hex_is(h, &record_digest(sq, t, third, op)) {
+        return Err(unhashed());
     }
-    Ok(Line { seq, t, h, op })
+    let mut hx = [0u8; 64];
+    hx.copy_from_slice(h.as_bytes());
+    Ok(Line { seq, t, h: hx, op })
 }
 
 /// Where a journal scan ended.
@@ -2235,7 +2369,7 @@ fn scan(
             end.seq = rec.seq;
             end.last_t = rec.t;
             end.head.clear();
-            end.head.push_str(rec.h);
+            end.head.push_str(rec.h());
             start += n;
             continue;
         }
@@ -2823,7 +2957,7 @@ impl Body {
                         if r.seq == th.seq {
                             // SECURITY: the indexed record must sit where the index says, with its hash and time, and
                             // chain from the head it names (NIST SI-7, CWE-345).
-                            if rec_end != th.end || r.t != th.t || !hex_is(r.h, &th.head) {
+                            if rec_end != th.end || r.t != th.t || !hex_is(r.h(), &th.head) {
                                 return Err("the body tail index does not sit on the journal".into());
                             }
                             seen = true;
@@ -3065,8 +3199,10 @@ impl Body {
         let mut buf = String::new();
         for (opj, t) in &ops {
             seq += 1;
-            let h = record_hash(seq, *t, &head, opj);
-            let line = format!("{seq} {t} {head} {h} {opj}\n");
+            // NXDB-58.0b: line v2, the hash once in base64url (the previous one is the chain: not written again).
+            let d = record_digest(seq, *t, &head, opj);
+            let line = format!("{seq} {t} {} {opj}\n", hash_b64(&d));
+            let h = hex(&d);
             if line.len() > MAX_RECORD_BYTES {
                 return Err("record_too_large".into());
             }
@@ -3112,7 +3248,7 @@ impl Body {
         Ok(())
     }
 
-    /// NXDB-58.11d: writes the tail index when [`TAIL_MARK_BYTES`] (or a 32nd of the last index) were written to
+    /// NXDB-58.11d: writes the tail index when [`TAIL_MARK_BYTES`] (or a 48th of the last index; NXDB-58.0b) were written to
     /// the journal since the last one, or at close (`closing`) when anything was. Only a writer of a body with keyed
     /// data (in the checkpoint or the tail), with records after the checkpoint, and whose tail is within
     /// [`MAX_DEFERRED_BYTES`]; the index covers the keyed faculties with tail records that are decoded and tracked
@@ -4526,7 +4662,7 @@ impl Body {
             fac.apply(&op, rec.t)
                 .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
             if rec.seq == c.seq {
-                at_ckpt = Some((rec.h.to_string(), end));
+                at_ckpt = Some((rec.h().to_string(), end));
                 matched = fac.segments(false)? == want;
                 // The keyed faculties' changes are tracked from the checkpoint on, as a writer's are.
                 fac.tracking_reset();
@@ -4539,7 +4675,7 @@ impl Body {
                     && th.end == end
                     && th.t == rec.t
                     && hex_is(&prev_head, &th.prev)
-                    && hex_is(rec.h, &th.head);
+                    && hex_is(rec.h(), &th.head);
                 tail_checked = Some(if !on_chain {
                     Ok("unused")
                 } else {
@@ -4562,7 +4698,7 @@ impl Body {
             }
             prev_end = end;
             prev_head.clear();
-            prev_head.push_str(rec.h);
+            prev_head.push_str(rec.h());
             Ok(true)
         })?;
         if c.seq > c.base_seq && at_ckpt != Some((c.head.clone(), c.journal_len)) {
@@ -5864,6 +6000,138 @@ mod tests {
         f.write_all(line.as_bytes()).unwrap();
     }
 
+    /// NXDB-58.0b: a record hash spelt in base64url decodes to the same digest, has exactly one spelling, and
+    /// nothing else decodes.
+    #[test]
+    fn a_line_v2_hash_has_one_spelling() {
+        let mut x: u64 = 0x5eed_0b0b_cafe_f00d;
+        for _ in 0..500 {
+            let mut d = [0u8; 32];
+            for b in &mut d {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                *b = x as u8;
+            }
+            let s = hash_b64(&d);
+            assert_eq!(s.len(), HASH_B64_LEN);
+            assert!(s.bytes().all(|c| B64URL.contains(&c)));
+            assert_eq!(hash_from_b64(s.as_bytes()), Some(d));
+            assert_eq!(hex_array(&d), hex(&d).as_bytes());
+            // The last character carries two spare bits: any other value of them is refused.
+            let last = B64URL.iter().position(|&c| c == s.as_bytes()[42]).unwrap();
+            for spare in 1..4 {
+                let mut t = s.clone().into_bytes();
+                t[42] = B64URL[(last & !3) | spare];
+                assert_eq!(hash_from_b64(&t), None);
+            }
+        }
+        let good = hash_b64(&[7u8; 32]);
+        for bad in [
+            format!("{good}="),
+            good[..42].to_string(),
+            good.replacen(&good[..1], "+", 1),
+            good.replacen(&good[..1], "/", 1),
+            good.replacen(&good[..1], " ", 1),
+            good.replacen(&good[..1], "=", 1),
+        ] {
+            assert_eq!(hash_from_b64(bad.as_bytes()), None, "{bad}");
+        }
+    }
+
+    /// NXDB-58.0b: a writer writes journal lines v2 (`<seq> <t> <h> <op>`, about 40 % smaller); v1 lines in the
+    /// same journal (an older writer's, or any appended one) still chain and read; every way of breaking a v2 line
+    /// is caught as for v1.
+    #[test]
+    fn journal_lines_v2_chain_as_v1_and_both_read() {
+        let d = tmp("lines-v2");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        for i in 0..20u32 {
+            b.wait_observe("mail", &format!("e{}", i % 3), 100 + i).unwrap();
+        }
+        drop(b);
+        // A v1 line in the middle, then v2 lines again.
+        append_line(
+            &d,
+            &serde_json::to_string(&Op::WaitObserve {
+                app: "mail".into(),
+                edge: "e9".into(),
+                ms: 77,
+            })
+            .unwrap(),
+        );
+        let mut b = Body::open_rw(&d).unwrap();
+        b.set_auto_fold(0);
+        b.wait_observe("mail", "e9", 88).unwrap();
+        b.task_add(None, "one", None, 2).unwrap();
+        drop(b);
+        let jp = d.join(journal_name(0));
+        let text = std::fs::read_to_string(&jp).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 23);
+        for (i, l) in lines.iter().enumerate() {
+            let f: Vec<&str> = l.splitn(4, ' ').collect();
+            if i == 20 {
+                assert!(is_hex64(f[2]), "the appended v1 line");
+            } else {
+                assert_eq!(f[2].len(), HASH_B64_LEN, "line {i} is v2");
+                assert!(f[3].starts_with('{'));
+            }
+        }
+        let v = Body::verify(&d).unwrap();
+        assert_eq!(v.records, 23);
+        let b = Body::open(&d).unwrap();
+        assert_eq!(b.waits().unwrap().edges.get("mail\ne9").map(|q| q.len()), Some(2));
+        assert_eq!(b.ledger().unwrap().tasks.len(), 1);
+        // The heads the chain carries are hex, whatever the lines spelt.
+        assert!(is_hex64(&b.head));
+        let full = Body::history_at(&d, u64::MAX).unwrap();
+        assert_eq!((full.seq, &full.head), (b.seq, &b.head));
+        drop(b);
+        // Breaking the last (v2) line: each change is caught at open and by verify.
+        let last = *lines.last().unwrap();
+        let f: Vec<&str> = last.splitn(4, ' ').collect();
+        let (sq, t, h, op) = (f[0], f[1], f[2], f[3]);
+        let flip = |c: char| if c == 'A' { 'B' } else { 'A' };
+        let first: String = flip(h.chars().next().unwrap()).to_string() + &h[1..];
+        let spare = {
+            let k = B64URL.iter().position(|&c| c == h.as_bytes()[42]).unwrap();
+            format!("{}{}", &h[..42], B64URL[k ^ 1] as char)
+        };
+        let next_t = (t.parse::<u64>().unwrap() + 1).to_string();
+        let cases = [
+            (format!("{sq} {t} {first} {op}"), "does not match its hash"),
+            (
+                format!("{sq} {t} {h} {}", op.replacen("one", "two", 1)),
+                "does not match its hash",
+            ),
+            (format!("{sq} {next_t} {h} {op}"), "does not match its hash"),
+            (format!("{sq} {t} {spare} {op}"), "is damaged"),
+            (format!("{sq} {t} {h}= {op}"), "is damaged"),
+            // Upper case: another digest, or spare bits set (either way refused).
+            (
+                format!("{sq} {t} {} {op}", h.to_uppercase()),
+                "does not match its hash|is damaged",
+            ),
+            (
+                format!("{} {t} {h} {op}", lines.len() + 5),
+                "does not continue the chain",
+            ),
+            (format!("{sq} {t} {h}"), "is damaged"),
+        ];
+        let head: String = lines[..lines.len() - 1].iter().map(|l| format!("{l}\n")).collect();
+        for (line, why) in cases {
+            std::fs::write(&jp, format!("{head}{line}\n")).unwrap();
+            let e = Body::open(&d).err().unwrap_or_default();
+            assert!(why.split('|').any(|w| e.contains(w)), "{line}: {e}");
+            assert!(Body::verify(&d).is_err(), "{line}");
+        }
+        std::fs::write(&jp, &text).unwrap();
+        assert_eq!(Body::verify(&d).unwrap().records, 23);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn every_operation_tag_names_its_faculty() {
         // One of each operation; the match below has no catch-all, so a new operation must be added here.
@@ -6686,8 +6954,9 @@ mod tests {
         b.fold().unwrap();
         let mut used = 0;
         for round in 0..4 {
-            // Short rounds after the second, so the next writer opens on a tail under the tight fold rule.
-            keyed_workload(&mut b, &mut rnd, &mut at, if round < 2 { 40 } else { 15 }, round == 1);
+            // Short rounds after the second, so the next writer opens on a tail under the tight fold rule (each
+            // still past the 2 KiB that makes a writer index: about 95 bytes a record since NXDB-58.0b).
+            keyed_workload(&mut b, &mut rnd, &mut at, if round < 2 { 40 } else { 25 }, round == 1);
             let v = Body::verify(&d).unwrap();
             assert!(v.checkpoint_matches);
             assert_eq!(v.tail_index, "ok", "round {round}");

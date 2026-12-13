@@ -1,4 +1,4 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.tail`, `code-before/`, `body.lock` (`nxdb-embodied-v9`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.tail`, `code-before/`, `body.lock` (`nxdb-embodied-v10`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v2`, NXDB-58.3b; `v1` still read), at the end of
 this page.
@@ -15,7 +15,7 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 
 | Path | What | Written |
 |---|---|---|
-| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches, whichever is larger, 16 KiB or a 32nd of this file while the body holds data of a keyed faculty (competence, trails, waits, done: a keyed segment of another length than an empty body's, or a keyed record in the tail; NXDB-58.5c) that a reader would still replay the tail for (trails data, the tail index off, or a keyed faculty with tail records the writer does not track; NXDB-58.5e), else 32 KiB or a 16th when the tail has a skill record, else (atlas, ledger, code edits only) 64 KiB or an eighth (NXDB-58.5d; the 58.5b rule), at most 1 MiB when the body holds keyed data that the [tail index](#tail-index-bodytail-nxdb-5811d) covers (NXDB-58.5e: [why](../research/nxdb58-write-p99.md)); and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
+| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 64 KiB since NXDB-58.5c (256 KiB before; readers take it from the manifest) | by `fold`: automatic every 20,000 records, or when the journal tail reaches, whichever is larger, 10 KiB or a 48th of this file (16 KiB or a 32nd before NXDB-58.0b: the same number of records in lines v1) while the body holds data of a keyed faculty (competence, trails, waits, done: a keyed segment of another length than an empty body's, or a keyed record in the tail; NXDB-58.5c) that a reader would still replay the tail for (trails data, the tail index off, or a keyed faculty with tail records the writer does not track; NXDB-58.5e), else 32 KiB or a 16th when the tail has a skill record, else (atlas, ledger, code edits only) 64 KiB or an eighth (NXDB-58.5d; the 58.5b rule), at most 1 MiB when the body holds keyed data that the [tail index](#tail-index-bodytail-nxdb-5811d) covers (NXDB-58.5e: [why](../research/nxdb58-write-p99.md)); and when a writer closes with a tail of at least 4 KiB or a 64th of this file (NXDB-58.5c, as SQLite checkpoints its log at the last close; never with auto-fold 0); and by `trim`. Temp file + atomic rename |
 | `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed; since NXDB-58.11c a trails `trail_end` is applied at once and appended (in its place, with its own time) in the same write as the next record, or by a fold, `close`, drop or `Body::flush_ends` (at most 64 wait); `Body::set_durable_ends(true)` writes it at once |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
 | `body.tail` | the tail index (NXDB-58.11d, [below](#tail-index-bodytail-nxdb-5811d)): a cache of what the journal records after the checkpoint changed in the keyed faculties (the trails; competence, waits and done since NXDB-58.5e), bound to the checkpoint and to the last record it covers, so a reader skips replaying them; never needed (missing, stale or damaged = the whole tail is scanned); not listed in catalogs | by a writer every 2 KiB of journal (or a 32nd of the last index, whichever is larger) and at close; temp `.body.tail.tmp-w` (created new) + rename, not synced; removed by `fold`, `trim` and `set_tail_index(false)` |
@@ -33,7 +33,7 @@ crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v9` (written since NXDB-58.11b: the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes v9) |
+| `body_format` | string | `nxdb-embodied-v10` (written since NXDB-58.0b: the v9 segments; its writers write journal lines v2, [below](#journal-line)); `-v9` since NXDB-58.11b (the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes v10) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -239,16 +239,16 @@ At most 10,000 domains and 5,000,000 outcomes per body.
 
 **What:** a reader that opens while a writer runs (or after a writer closed without a fold) used to chain-check,
 hash and replay every journal record after the checkpoint, about 0.7 us each: up to about 100 trail touches
-(16 KiB) before the writer folds. The tail index holds what those records changed in the trails, as KB4 keyed
+(16 KiB of lines v1, 10 KiB of lines v2) before the writer folds. The tail index holds what those records changed in the trails, as KB4 keyed
 blocks, so a keyed trails read takes one entry from it over the checkpoint's and replays only the records after the
-one it names (at most about 2 KiB of journal). Since NXDB-58.5e it also holds what those records changed in
+one it names (at most about 2 KiB of lines v1, 1.25 KiB of lines v2: about 12 trail touches). Since NXDB-58.5e it also holds what those records changed in
 competence, waits and done, so a writer of those faculties folds at the looser whole-file rule (at most 1 MiB of tail,
 [why](../research/nxdb58-write-p99.md)) without a reader of one domain, edge or task type paying for the longer tail.
 It is a cache: without it, or with one that is stale, torn, damaged or of another body, a reader scans the whole tail
 as before, with the same answers.
 
-**Written:** by a writer after a commit (so never before the record it names is synced), once at least 2 KiB of
-journal, or a 32nd of the last index's block bytes when that is larger, were written since its last index, and at
+**Written:** by a writer after a commit (so never before the record it names is synced), once at least 1.25 KiB of
+journal (2 KiB before NXDB-58.0b), or a 48th of the last index's block bytes (a 32nd before) when that is larger, were written since its last index, and at
 close when no fold is due. Only while the body holds keyed data (in the checkpoint or the tail), the tail is within
 1 MiB and the blocks within 64 MiB. The blocks cover each keyed faculty with tail records that the writer has decoded
 and whose every change since the checkpoint it tracked (at most 32,768 changed keys per faculty: trail pairs, sessions
@@ -321,12 +321,20 @@ journal").
 ## Journal line
 
 ```
-<seq> <t> <prev> <h> <op json>\n
+<seq> <t> <h> <op json>\n            line v2 (written since NXDB-58.0b, format v10)
+<seq> <t> <prev> <h> <op json>\n     line v1 (written before; still read)
 ```
 
 * `seq`: base + 1, base + 2, ... (canonical decimal); `t`: Unix ms, never smaller than the line before;
-  `prev`: `h` of the line before (or `base_head`); `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`), 64
-  lower-case hex.
+  `prev`: `h` of the line before (or `base_head`), as 64 lower-case hex; `h` = SHA-256(`NXDB-BODY-V1\0` +
+  `<seq> <t> <prev> <op json>`), spelt in a v2 line as 43 characters of unpadded base64url (RFC 4648 section 5:
+  `A-Z a-z 0-9 - _`, the last character's two spare bits zero) and in a v1 line as 64 lower-case hex.
+* A v2 line does not write `prev`: it is the hash of the line before, which the reader already holds (the chain
+  is checked as before, since `h` covers `prev`). Both spellings hash the same text, so v1 and v2 lines chain
+  into each other and may be mixed in one journal (a v9 body's journal goes on in v2 when a v10 writer opens it).
+  A reader tells them apart by the third field: 43 characters = v2, otherwise v1 (64 hex). About 85 bytes less
+  per record (a `wait_observe` line: about 136 bytes instead of 222; [research](../research/nxdb58-journal-bytes.md)).
+* Hashes are reported (`status`, `history`, checkpoint and tail-index attributes) as 64 hex either way.
 * A line is at most 32 KiB; the journal at most 4 GiB.
 * A final line without `\n` is an unfinished write (ignored; cut by the next writer). Since NXDB-58.11c a
   `trail_end` waits in the writer's memory until the next write, so readers see it then, and a crash before that loses
@@ -457,8 +465,10 @@ entries again, the same index.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v9`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v8 readers still read v1..v7 bodies). A segment that changes encoding gets a new name with a span in
+A new operation or field is a new format name (`nxdb-embodied-v10`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v8 readers still read v1..v7 bodies). A new journal line spelling also takes a new format name (v10
+for lines v2); an older reader then refuses a v10 checkpoint, but reports a v2 line in a v9 body's journal (written
+before that body's next fold) as damage: upgrade readers before writers. A segment that changes encoding gets a new name with a span in
 `SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (explain, ...) adds its
 operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
 (`body.rs`), with a hostile-input test, a replay test and a verify test.
