@@ -2,6 +2,47 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.11d: indexed tail; worst live-tail reopen now ahead of embodb)
+
+### Added
+- `crates/nxdb/src/body.rs`: the tail index `body.tail` (`NXDBTI1\n`): a 232-byte header (SHA-256 under
+  `NXDB-BODY-TAIL-V1\0`) bound to the checkpoint (root, sequence, journal length) and to the last record it covers
+  (sequence, offsets, time, previous hash, hash), then KB4 keyed blocks of what the tail changed in the trails. A
+  writer writes it after a commit every 2 KiB of journal (or a 32nd of the last index) and at close (`mark_tail`;
+  temp `.body.tail.tmp-w`, `create_new`, owner-only, renamed, not synced; on Unix the old file is removed before the
+  rename); a fold or trim removes it; `Body::set_tail_index(bool)` turns it off per writer. `Body::open` uses a valid
+  one: it scans the journal only after its record (`Skip`: the skipped records are read, chain-checked and handed to
+  a faculty only when one needs them), and keyed trails reads take the index entry over the checkpoint's
+  (`trails_through_tail`). `VerifyReport.tail_index` (`none` / `ok` / `unused` / `damaged`; an index that checks but
+  differs from a replay fails verify), `BodyStatus.tail_index_seq`.
+- `crates/nxdb/src/body_trails.rs`: change tracking since the last fold (`Dirty`, capped at 32,768 entries),
+  `Trails::tail_index()` (the changes as KB4 blocks), `TailEntry` and `entry_at` (merge an index entry over a
+  checkpoint entry, shape-checked).
+- `crates/nxdb/src/partition.rs`: `LazySegment::unchunked` (a segment with no chunk hashes, read only unverified, for
+  bytes another hash covers); `unhex32` is crate-visible.
+- Bench `--no-tail-index` (`scripts/bench/body_vs_embodb`) and the `L_trails` fields `tail_records_live_unindexed` /
+  `tail_records_live_worst_unindexed`.
+- Tests: `body_trails::tests::{the_tail_index_over_the_checkpoint_is_the_state_now,
+  past_the_change_cap_there_is_no_tail_index, tail_index_entries_are_checked_and_merged}`,
+  `body::tests::{a_tail_index_answers_as_a_replay_of_the_whole_tail, a_bad_tail_index_never_changes_an_answer,
+  the_tail_index_follows_the_writer}`.
+- Docs: research/nxdb58-trails.md section 58.11d (+ data/nxdb58/trails-58.11d.json), files/nxdb-embodied.md (`body.tail`
+  layout, checks, risks), features body-trails and embodied-body, commands nxdb (`verify` `tail_index`, `status`
+  `tail_index_seq`) and body-vs-embodb, plan rows 58.11d built and 58.11b done.
+
+### Changed
+- `crates/nxdb/src/catalog.rs`: `body.tail` is not listed in catalog members (a cache, like `body.lock`).
+- The body's checkpoint record keeps its manifest root in memory (`write_checkpoint` returns it).
+
+### Measured
+- Bench L, same session, index on vs off (2 rounds x 3 seeds): worst live tail (97-103 records) 47-76 us vs
+  106-127; over 15 runs with the index, medians 51 / 49 / 76 us vs embodb 60 / 74 / 85 as left (72 / 81 / 97 with its
+  writer open), at or under embodb as left on 14 of 15; same answers on every run. Touch p50 and p99 level (p99
+  2.36-3.03 vs 2.34-3.47 ms), p90 316-348 vs 199-238 us. K / M / N write p99 not worse (2.00-2.08 / 1.48-1.50 /
+  2.92-3.24 ms vs 58.11b 2.22-2.27 / 1.55-1.62 / 3.04-3.32).
+- ext4: a rename over an existing file took 110-176 us (the `auto_da_alloc` early flush) vs 14 us after removing the
+  old file first.
+
 ## 2026-12-13 (NXDB-58.11b: paged keyed blocks and a cheaper open; live-tail reopen)
 
 ### Changed

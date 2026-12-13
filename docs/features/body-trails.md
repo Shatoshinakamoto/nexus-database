@@ -54,6 +54,12 @@ flowchart LR
   a reopen, `recall` reads only the item's block and replays the waiting journal-tail trails records for that item;
   `trails_through` and `trail_get` read their blocks the same way. Layout and checks:
   [files/nxdb-embodied.md](../files/nxdb-embodied.md).
+* Tail index `body.tail` (NXDB-58.11d): a writer tracks which links, sessions and trails changed since its last fold
+  and, every 2 KiB of journal and at close, writes them as keyed blocks to `body.tail`, bound to the checkpoint and to
+  the last record they cover. A reader that finds a valid one scans only the journal after that record, and a keyed
+  read takes the index's entry over the checkpoint's before it replays those few records, so a reopen no longer pays
+  for up to about 100 waiting touches. The file is a cache: missing, stale or damaged means the whole tail is scanned,
+  with the same answers. Turn it off for a writer with `Body::set_tail_index(false)`.
 
 ## 3. How it is secure
 
@@ -65,6 +71,7 @@ flowchart LR
 | Overflow | Fixed-point products in u128 (both factors < 2^64), saturating sums and ages | CWE-190 |
 | Forged or edited history, forged checkpoint | Hash-chained journal (every tail record chain- and SHA-256-checked at open); checkpoint blocks each SHA-256-checked against an index that is itself checked against a manifest attribute covered by the partition root; a full decode refuses links not stored both ways, wrong counts or a trails-through index that disagrees with the trails; a keyed read checks every key of the block it reads and the shape of the value; `verify` recomputes the index attribute and replays every record | NIST SI-7, AU-10, CWE-345 |
 | A tail record read without a parse | Only a touch in the exact form this code writes (no escapes, no control characters, canonical integer) is read from its text, which equals the parse (tested); any other form is parsed. Records a read does not use are skipped by exact leading tag and checked at decode and by `verify` | CWE-20, CWE-345 |
+| A wrong, stale or swapped tail index (NXDB-58.11d) | `body.tail` is used only when its SHA-256 header checks, it names the checkpoint just read (root, sequence, journal length), and the record it names lies at its offset on the journal with its sequence, time and hash; each block is hashed under the header's index hash when read; a merged entry must pass the checkpoint entry's checks; any failure falls back to a full tail scan. Records the index skips are chain- and hash-checked whenever anything else reads them (other faculties, a full decode, a fold, `verify`), and `verify` compares the index with a replay byte for byte. Written only after the record it names is synced, never by a poisoned writer; created new and owner-only; links refused | NIST SI-7, CWE-345, CWE-367, CWE-59, CWE-732 |
 | A model rewriting the agent's memory | Over MCP `trail_touch` and `trail_save` exist only with `--allow-write`; a read-only server offers `trail_recall` and `trail_get` | NIST AC-6, OWASP LLM06 |
 | Leaking internals in errors | Allow-listed codes only (`bad_ref`, `bad_name`, `bad_trail`, `too_many_trails`, `unknown_trail`, `record_too_large`) | CWE-209 |
 | A recall taken as an instruction | Associates and notes are data an agent reads; they grant nothing | OWASP LLM01 |
@@ -110,9 +117,11 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
 * Reopen with a live journal tail (a writer still open, records not folded yet) costs about 0.47 us per tail record
   at open (its chain link and SHA-256) plus about 0.22 us per waiting touch on the first recall. Since NXDB-58.11b
   (paged keyed blocks, a cheaper open) a reopen is 30-50 us after a fold and 50-98 us live, under embodb's 62-110 on 5
-  of 6 runs, but with nearly a fold's worth of records (about 100) it is 102-133 us against embodb's 62-122 (row
-  NXDB-58.11d: an indexed tail). Ending a session costs one journal record, 109 us, where embodb keeps windows in
-  memory only (row NXDB-58.11c). Numbers: [research](../research/nxdb58-trails.md).
+  of 6 runs; since NXDB-58.11d (tail index) a reopen with nearly a fold's worth of records (about 100) is 47-76 us
+  (median 51 / 49 / 76 over 15 runs) against embodb's 60 / 74 / 85 (106-127 without the index). The index costs the
+  writer about 155 us every 2 KiB of journal (touch p90 316-348 us instead of 199-238; p50 and p99 level). Ending a
+  session costs one journal record, 109 us, where embodb keeps windows in memory only (row NXDB-58.11c). Numbers:
+  [research](../research/nxdb58-trails.md).
 
 ## 7. Troubleshooting
 
@@ -140,6 +149,12 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
   `body::tests::word_newline_search_equals_the_byte_search`,
   `tests/body_trails.rs` (embodb's MCP trails flow, read-only server, CLI), `tests/mcp_body.rs` (31 tools). 249 nxdb
   tests pass; clippy `-D warnings` clean; Windows type check of the body files passes.
+* NXDB-58.11d tail index: `body_trails::tests::{the_tail_index_over_the_checkpoint_is_the_state_now,
+  past_the_change_cap_there_is_no_tail_index, tail_index_entries_are_checked_and_merged}`,
+  `body::tests::{a_tail_index_answers_as_a_replay_of_the_whole_tail, a_bad_tail_index_never_changes_an_answer,
+  the_tail_index_follows_the_writer}`; bench L A/B with `--no-tail-index`:
+  [research](../research/nxdb58-trails.md#nxdb-5811d-an-indexed-tail-2026-12-13),
+  [data](../research/data/nxdb58/trails-58.11d.json).
 * Bench L against nexus-embodb, 3 seeds: 1,500/1,500 recalls in the same order, all `trails_through`, forgets and
   reopens equal: [research/nxdb58-trails.md](../research/nxdb58-trails.md),
   [data](../research/data/nxdb58/trails-58.11.json).

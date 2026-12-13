@@ -1,0 +1,2919 @@
+{
+ "row": "NXDB-58.11d",
+ "date": "2026-12-13",
+ "bench": "scripts/bench/body_vs_embodb workloads L (--trails 3000 --trails-only [--no-tail-index]), K (--competence 20000 --competence-only), M (--waits 20000 --wait-edges 1000 --waits-only), N (--done 3000 --done-only); release; cloud box, 4 shared cores",
+ "note": "L_run1/L_run2: two runs of 3 seeds with the tail index; L_seed61_extra: 3 more runs of seed 61; L_ab: same-session A/B, per seed index on then off, two rounds; K/M/N: one run of 3 seeds with the tail index (only trails records are indexed; K/M/N write paths include the tail-index check)",
+ "L_run1": {
+  "59": {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 58.9,
+    "embodb_live": 63.6,
+    "nxdb_after_fold": 32.7,
+    "nxdb_as_left": 39.6,
+    "nxdb_live_tail": 47.0,
+    "nxdb_live_tail_worst": 47.5,
+    "same": true,
+    "tail_records_as_left": 9,
+    "tail_records_live": 9,
+    "tail_records_live_unindexed": 4,
+    "tail_records_live_worst": 99,
+    "tail_records_live_worst_unindexed": 2
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 126.8,
+      "p90_us": 294.6,
+      "p99_us": 531.9,
+      "max_us": 2660.3
+     },
+     "embodb": {
+      "p50_us": 3.7,
+      "p90_us": 4.9,
+      "p99_us": 5.2,
+      "max_us": 5.3
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 167.6,
+      "p90_us": 313.1,
+      "p99_us": 4915.8,
+      "max_us": 4915.8
+     },
+     "embodb": {
+      "p50_us": 2106.6,
+      "p90_us": 3105.6,
+      "p99_us": 3986.4,
+      "max_us": 3986.4
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 6.0,
+      "p90_us": 10.7,
+      "p99_us": 16.2,
+      "max_us": 32.2
+     },
+     "embodb": {
+      "p50_us": 17.5,
+      "p90_us": 28.3,
+      "p99_us": 46.4,
+      "max_us": 114.9
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 106.9,
+      "p90_us": 309.4,
+      "p99_us": 5626.6,
+      "max_us": 6595.8
+     },
+     "embodb": {
+      "p50_us": 641.9,
+      "p90_us": 936.6,
+      "p99_us": 1348.3,
+      "max_us": 1438.7
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 149.5,
+      "p90_us": 341.6,
+      "p99_us": 2972.2,
+      "max_us": 8098.4
+     },
+     "embodb": {
+      "p50_us": 13796.3,
+      "p90_us": 19400.3,
+      "p99_us": 25619.8,
+      "max_us": 73146.8
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.0,
+      "p90_us": 1.8,
+      "p99_us": 3.0,
+      "max_us": 14.6
+     },
+     "embodb": {
+      "p50_us": 55.3,
+      "p90_us": 67.1,
+      "p99_us": 97.4,
+      "max_us": 112.5
+     }
+    }
+   },
+   "close_us": 1323.7,
+   "bytes": {
+    "embodb_trails": 1503232,
+    "nxdb_body_folder": 1478796,
+    "nxdb_checkpoint": 634896
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  },
+  "60": {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 76.7,
+    "embodb_live": 78.9,
+    "nxdb_after_fold": 55.7,
+    "nxdb_as_left": 44.4,
+    "nxdb_live_tail": 56.6,
+    "nxdb_live_tail_worst": 50.7,
+    "same": true,
+    "tail_records_as_left": 9,
+    "tail_records_live": 9,
+    "tail_records_live_unindexed": 4,
+    "tail_records_live_worst": 97,
+    "tail_records_live_worst_unindexed": 0
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 120.1,
+      "p90_us": 394.2,
+      "p99_us": 1455.8,
+      "max_us": 4892.3
+     },
+     "embodb": {
+      "p50_us": 3.4,
+      "p90_us": 4.7,
+      "p99_us": 6.3,
+      "max_us": 8.7
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 187.9,
+      "p90_us": 349.0,
+      "p99_us": 4827.8,
+      "max_us": 4827.8
+     },
+     "embodb": {
+      "p50_us": 2280.7,
+      "p90_us": 3206.9,
+      "p99_us": 3640.2,
+      "max_us": 3640.2
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 5.6,
+      "p90_us": 10.3,
+      "p99_us": 14.0,
+      "max_us": 23.4
+     },
+     "embodb": {
+      "p50_us": 17.2,
+      "p90_us": 28.0,
+      "p99_us": 40.1,
+      "max_us": 67.7
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 115.3,
+      "p90_us": 310.5,
+      "p99_us": 5828.0,
+      "max_us": 6028.9
+     },
+     "embodb": {
+      "p50_us": 712.7,
+      "p90_us": 943.1,
+      "p99_us": 1177.4,
+      "max_us": 1503.9
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 147.2,
+      "p90_us": 331.7,
+      "p99_us": 2490.6,
+      "max_us": 10293.4
+     },
+     "embodb": {
+      "p50_us": 13461.6,
+      "p90_us": 19022.1,
+      "p99_us": 24416.4,
+      "max_us": 35790.4
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.0,
+      "p90_us": 1.8,
+      "p99_us": 2.9,
+      "max_us": 19.7
+     },
+     "embodb": {
+      "p50_us": 55.3,
+      "p90_us": 65.5,
+      "p99_us": 92.3,
+      "max_us": 112.0
+     }
+    }
+   },
+   "close_us": 1180.3,
+   "bytes": {
+    "embodb_trails": 1466368,
+    "nxdb_body_folder": 1460168,
+    "nxdb_checkpoint": 618512
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  },
+  "61": {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 82.8,
+    "embodb_live": 90.3,
+    "nxdb_after_fold": 45.5,
+    "nxdb_as_left": 51.0,
+    "nxdb_live_tail": 67.2,
+    "nxdb_live_tail_worst": 71.1,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 31,
+    "tail_records_live_unindexed": 2,
+    "tail_records_live_worst": 103,
+    "tail_records_live_worst_unindexed": 6
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 127.9,
+      "p90_us": 348.5,
+      "p99_us": 438.2,
+      "max_us": 458.1
+     },
+     "embodb": {
+      "p50_us": 3.4,
+      "p90_us": 4.6,
+      "p99_us": 5.6,
+      "max_us": 5.9
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 174.0,
+      "p90_us": 822.6,
+      "p99_us": 4689.4,
+      "max_us": 4689.4
+     },
+     "embodb": {
+      "p50_us": 1866.5,
+      "p90_us": 2905.2,
+      "p99_us": 3700.2,
+      "max_us": 3700.2
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 6.3,
+      "p90_us": 11.3,
+      "p99_us": 14.7,
+      "max_us": 61.0
+     },
+     "embodb": {
+      "p50_us": 19.0,
+      "p90_us": 30.4,
+      "p99_us": 57.9,
+      "max_us": 88.2
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 125.4,
+      "p90_us": 314.6,
+      "p99_us": 6287.7,
+      "max_us": 6741.9
+     },
+     "embodb": {
+      "p50_us": 689.0,
+      "p90_us": 873.2,
+      "p99_us": 1185.0,
+      "max_us": 1288.6
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 153.5,
+      "p90_us": 340.1,
+      "p99_us": 3203.1,
+      "max_us": 34808.5
+     },
+     "embodb": {
+      "p50_us": 14113.0,
+      "p90_us": 19364.1,
+      "p99_us": 25753.3,
+      "max_us": 69860.9
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.1,
+      "p90_us": 2.0,
+      "p99_us": 2.9,
+      "max_us": 6.1
+     },
+     "embodb": {
+      "p50_us": 59.3,
+      "p90_us": 72.9,
+      "p99_us": 102.7,
+      "max_us": 163.1
+     }
+    }
+   },
+   "close_us": 6705.5,
+   "bytes": {
+    "embodb_trails": 1601536,
+    "nxdb_body_folder": 1502743,
+    "nxdb_checkpoint": 655376
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  }
+ },
+ "L_run2": {
+  "59": {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 66.8,
+    "embodb_live": 82.3,
+    "nxdb_after_fold": 33.0,
+    "nxdb_as_left": 37.9,
+    "nxdb_live_tail": 45.1,
+    "nxdb_live_tail_worst": 53.5,
+    "same": true,
+    "tail_records_as_left": 9,
+    "tail_records_live": 9,
+    "tail_records_live_unindexed": 4,
+    "tail_records_live_worst": 99,
+    "tail_records_live_worst_unindexed": 2
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 122.4,
+      "p90_us": 349.2,
+      "p99_us": 561.6,
+      "max_us": 2628.2
+     },
+     "embodb": {
+      "p50_us": 3.3,
+      "p90_us": 4.7,
+      "p99_us": 5.7,
+      "max_us": 6.0
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 160.2,
+      "p90_us": 293.9,
+      "p99_us": 4450.8,
+      "max_us": 4450.8
+     },
+     "embodb": {
+      "p50_us": 1929.8,
+      "p90_us": 2979.5,
+      "p99_us": 4613.8,
+      "max_us": 4613.8
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 6.0,
+      "p90_us": 10.8,
+      "p99_us": 21.6,
+      "max_us": 65.6
+     },
+     "embodb": {
+      "p50_us": 18.0,
+      "p90_us": 28.4,
+      "p99_us": 50.2,
+      "max_us": 79.6
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 136.4,
+      "p90_us": 392.8,
+      "p99_us": 6316.5,
+      "max_us": 6701.6
+     },
+     "embodb": {
+      "p50_us": 736.6,
+      "p90_us": 1054.0,
+      "p99_us": 1256.3,
+      "max_us": 1564.6
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 149.3,
+      "p90_us": 339.8,
+      "p99_us": 2380.6,
+      "max_us": 6982.0
+     },
+     "embodb": {
+      "p50_us": 13637.0,
+      "p90_us": 18401.4,
+      "p99_us": 24077.4,
+      "max_us": 49575.8
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.1,
+      "p90_us": 1.9,
+      "p99_us": 3.1,
+      "max_us": 22.6
+     },
+     "embodb": {
+      "p50_us": 55.6,
+      "p90_us": 67.2,
+      "p99_us": 92.7,
+      "max_us": 123.0
+     }
+    }
+   },
+   "close_us": 1319.5,
+   "bytes": {
+    "embodb_trails": 1503232,
+    "nxdb_body_folder": 1478796,
+    "nxdb_checkpoint": 634896
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  },
+  "60": {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 79.2,
+    "embodb_live": 81.9,
+    "nxdb_after_fold": 45.9,
+    "nxdb_as_left": 45.0,
+    "nxdb_live_tail": 54.6,
+    "nxdb_live_tail_worst": 50.8,
+    "same": true,
+    "tail_records_as_left": 9,
+    "tail_records_live": 9,
+    "tail_records_live_unindexed": 4,
+    "tail_records_live_worst": 97,
+    "tail_records_live_worst_unindexed": 0
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 127.1,
+      "p90_us": 361.9,
+      "p99_us": 1695.3,
+      "max_us": 6726.0
+     },
+     "embodb": {
+      "p50_us": 3.2,
+      "p90_us": 5.5,
+      "p99_us": 7.0,
+      "max_us": 8.2
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 219.9,
+      "p90_us": 686.1,
+      "p99_us": 4794.1,
+      "max_us": 4794.1
+     },
+     "embodb": {
+      "p50_us": 2468.7,
+      "p90_us": 3730.6,
+      "p99_us": 7701.0,
+      "max_us": 7701.0
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 5.8,
+      "p90_us": 10.7,
+      "p99_us": 13.5,
+      "max_us": 52.2
+     },
+     "embodb": {
+      "p50_us": 17.4,
+      "p90_us": 27.7,
+      "p99_us": 50.3,
+      "max_us": 80.4
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 140.2,
+      "p90_us": 398.1,
+      "p99_us": 6065.4,
+      "max_us": 6264.3
+     },
+     "embodb": {
+      "p50_us": 791.3,
+      "p90_us": 1079.0,
+      "p99_us": 1406.5,
+      "max_us": 2631.4
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 154.8,
+      "p90_us": 348.1,
+      "p99_us": 2594.7,
+      "max_us": 6219.0
+     },
+     "embodb": {
+      "p50_us": 13490.8,
+      "p90_us": 19092.7,
+      "p99_us": 24007.3,
+      "max_us": 51674.1
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.0,
+      "p90_us": 1.8,
+      "p99_us": 3.6,
+      "max_us": 17.5
+     },
+     "embodb": {
+      "p50_us": 55.9,
+      "p90_us": 65.6,
+      "p99_us": 89.5,
+      "max_us": 115.3
+     }
+    }
+   },
+   "close_us": 1379.2,
+   "bytes": {
+    "embodb_trails": 1466368,
+    "nxdb_body_folder": 1460168,
+    "nxdb_checkpoint": 618512
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  },
+  "61": {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 118.4,
+    "embodb_live": 99.4,
+    "nxdb_after_fold": 44.9,
+    "nxdb_as_left": 59.6,
+    "nxdb_live_tail": 68.4,
+    "nxdb_live_tail_worst": 105.6,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 31,
+    "tail_records_live_unindexed": 2,
+    "tail_records_live_worst": 103,
+    "tail_records_live_worst_unindexed": 6
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 130.0,
+      "p90_us": 342.0,
+      "p99_us": 447.2,
+      "max_us": 463.8
+     },
+     "embodb": {
+      "p50_us": 3.6,
+      "p90_us": 4.7,
+      "p99_us": 6.8,
+      "max_us": 21.6
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 161.8,
+      "p90_us": 280.2,
+      "p99_us": 4458.2,
+      "max_us": 4458.2
+     },
+     "embodb": {
+      "p50_us": 1871.0,
+      "p90_us": 2916.4,
+      "p99_us": 3612.8,
+      "max_us": 3612.8
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 6.2,
+      "p90_us": 11.3,
+      "p99_us": 17.6,
+      "max_us": 29.7
+     },
+     "embodb": {
+      "p50_us": 18.8,
+      "p90_us": 30.6,
+      "p99_us": 64.6,
+      "max_us": 161.0
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 144.9,
+      "p90_us": 393.3,
+      "p99_us": 6266.8,
+      "max_us": 6925.9
+     },
+     "embodb": {
+      "p50_us": 818.4,
+      "p90_us": 1286.0,
+      "p99_us": 2071.6,
+      "max_us": 3401.7
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 158.4,
+      "p90_us": 355.3,
+      "p99_us": 2982.2,
+      "max_us": 5987.0
+     },
+     "embodb": {
+      "p50_us": 14944.4,
+      "p90_us": 20576.8,
+      "p99_us": 28201.2,
+      "max_us": 71269.8
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.1,
+      "p90_us": 1.9,
+      "p99_us": 3.6,
+      "max_us": 21.0
+     },
+     "embodb": {
+      "p50_us": 59.8,
+      "p90_us": 75.4,
+      "p99_us": 117.2,
+      "max_us": 235.9
+     }
+    }
+   },
+   "close_us": 6652.7,
+   "bytes": {
+    "embodb_trails": 1601536,
+    "nxdb_body_folder": 1502743,
+    "nxdb_checkpoint": 655376
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  }
+ },
+ "L_seed61_extra": [
+  {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 87.3,
+    "embodb_live": 89.8,
+    "nxdb_after_fold": 57.7,
+    "nxdb_as_left": 61.0,
+    "nxdb_live_tail": 61.2,
+    "nxdb_live_tail_worst": 64.5,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 31,
+    "tail_records_live_unindexed": 2,
+    "tail_records_live_worst": 103,
+    "tail_records_live_worst_unindexed": 6
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 122.3,
+      "p90_us": 326.6,
+      "p99_us": 463.3,
+      "max_us": 1082.1
+     },
+     "embodb": {
+      "p50_us": 3.5,
+      "p90_us": 4.9,
+      "p99_us": 7.0,
+      "max_us": 7.2
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 196.2,
+      "p90_us": 264.2,
+      "p99_us": 4817.2,
+      "max_us": 4817.2
+     },
+     "embodb": {
+      "p50_us": 2063.4,
+      "p90_us": 2703.5,
+      "p99_us": 3908.0,
+      "max_us": 3908.0
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 5.5,
+      "p90_us": 9.9,
+      "p99_us": 13.4,
+      "max_us": 33.3
+     },
+     "embodb": {
+      "p50_us": 17.5,
+      "p90_us": 27.4,
+      "p99_us": 47.2,
+      "max_us": 80.0
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 138.4,
+      "p90_us": 353.0,
+      "p99_us": 5834.6,
+      "max_us": 6510.5
+     },
+     "embodb": {
+      "p50_us": 800.4,
+      "p90_us": 1057.6,
+      "p99_us": 1342.2,
+      "max_us": 1986.2
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 151.1,
+      "p90_us": 344.5,
+      "p99_us": 3022.7,
+      "max_us": 5622.3
+     },
+     "embodb": {
+      "p50_us": 14305.5,
+      "p90_us": 19308.7,
+      "p99_us": 27229.5,
+      "max_us": 102330.6
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.0,
+      "p90_us": 1.7,
+      "p99_us": 2.5,
+      "max_us": 3.9
+     },
+     "embodb": {
+      "p50_us": 57.9,
+      "p90_us": 69.1,
+      "p99_us": 101.2,
+      "max_us": 108.9
+     }
+    }
+   },
+   "close_us": 7078.0,
+   "bytes": {
+    "embodb_trails": 1601536,
+    "nxdb_body_folder": 1502743,
+    "nxdb_checkpoint": 655376
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  },
+  {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 84.5,
+    "embodb_live": 151.7,
+    "nxdb_after_fold": 50.5,
+    "nxdb_as_left": 45.2,
+    "nxdb_live_tail": 62.8,
+    "nxdb_live_tail_worst": 77.8,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 31,
+    "tail_records_live_unindexed": 2,
+    "tail_records_live_worst": 103,
+    "tail_records_live_worst_unindexed": 6
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 115.5,
+      "p90_us": 359.4,
+      "p99_us": 429.9,
+      "max_us": 473.8
+     },
+     "embodb": {
+      "p50_us": 3.1,
+      "p90_us": 4.5,
+      "p99_us": 5.2,
+      "max_us": 5.6
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 230.9,
+      "p90_us": 687.7,
+      "p99_us": 4875.7,
+      "max_us": 4875.7
+     },
+     "embodb": {
+      "p50_us": 2701.8,
+      "p90_us": 9124.1,
+      "p99_us": 126604.9,
+      "max_us": 126604.9
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 5.7,
+      "p90_us": 10.5,
+      "p99_us": 15.6,
+      "max_us": 36.1
+     },
+     "embodb": {
+      "p50_us": 18.6,
+      "p90_us": 28.7,
+      "p99_us": 42.4,
+      "max_us": 86.1
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 123.4,
+      "p90_us": 329.1,
+      "p99_us": 5907.1,
+      "max_us": 6178.8
+     },
+     "embodb": {
+      "p50_us": 755.7,
+      "p90_us": 1057.2,
+      "p99_us": 1626.8,
+      "max_us": 4572.9
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 149.0,
+      "p90_us": 326.3,
+      "p99_us": 3027.4,
+      "max_us": 6212.9
+     },
+     "embodb": {
+      "p50_us": 14295.4,
+      "p90_us": 19199.2,
+      "p99_us": 24949.7,
+      "max_us": 67957.8
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.0,
+      "p90_us": 1.7,
+      "p99_us": 2.6,
+      "max_us": 34.7
+     },
+     "embodb": {
+      "p50_us": 58.3,
+      "p90_us": 71.2,
+      "p99_us": 109.2,
+      "max_us": 156.9
+     }
+    }
+   },
+   "close_us": 7495.5,
+   "bytes": {
+    "embodb_trails": 1601536,
+    "nxdb_body_folder": 1502743,
+    "nxdb_checkpoint": 655376
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  },
+  {
+   "reopen_to_recall_us_median_of_7": {
+    "embodb": 80.6,
+    "embodb_live": 85.2,
+    "nxdb_after_fold": 44.5,
+    "nxdb_as_left": 46.5,
+    "nxdb_live_tail": 60.1,
+    "nxdb_live_tail_worst": 93.6,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 31,
+    "tail_records_live_unindexed": 2,
+    "tail_records_live_worst": 103,
+    "tail_records_live_worst_unindexed": 6
+   },
+   "calls_us": {
+    "end_session": {
+     "nxdb": {
+      "p50_us": 117.0,
+      "p90_us": 388.9,
+      "p99_us": 490.8,
+      "max_us": 494.1
+     },
+     "embodb": {
+      "p50_us": 3.2,
+      "p90_us": 4.4,
+      "p99_us": 5.0,
+      "max_us": 5.3
+     }
+    },
+    "forget": {
+     "nxdb": {
+      "p50_us": 182.1,
+      "p90_us": 321.7,
+      "p99_us": 5243.5,
+      "max_us": 5243.5
+     },
+     "embodb": {
+      "p50_us": 2183.4,
+      "p90_us": 3350.3,
+      "p99_us": 4728.2,
+      "max_us": 4728.2
+     }
+    },
+    "recall": {
+     "nxdb": {
+      "p50_us": 6.0,
+      "p90_us": 10.7,
+      "p99_us": 15.0,
+      "max_us": 43.4
+     },
+     "embodb": {
+      "p50_us": 18.5,
+      "p90_us": 28.6,
+      "p99_us": 65.1,
+      "max_us": 96.8
+     }
+    },
+    "save_trail": {
+     "nxdb": {
+      "p50_us": 144.2,
+      "p90_us": 367.9,
+      "p99_us": 5635.2,
+      "max_us": 6343.4
+     },
+     "embodb": {
+      "p50_us": 794.6,
+      "p90_us": 1127.8,
+      "p99_us": 4147.1,
+      "max_us": 5263.7
+     }
+    },
+    "touch": {
+     "nxdb": {
+      "p50_us": 150.3,
+      "p90_us": 339.3,
+      "p99_us": 3064.0,
+      "max_us": 5813.0
+     },
+     "embodb": {
+      "p50_us": 14655.9,
+      "p90_us": 19682.6,
+      "p99_us": 24736.5,
+      "max_us": 44116.9
+     }
+    },
+    "trails_through": {
+     "nxdb": {
+      "p50_us": 1.1,
+      "p90_us": 1.8,
+      "p99_us": 2.8,
+      "max_us": 3.2
+     },
+     "embodb": {
+      "p50_us": 59.2,
+      "p90_us": 70.3,
+      "p99_us": 100.2,
+      "max_us": 160.1
+     }
+    }
+   },
+   "close_us": 7690.2,
+   "bytes": {
+    "embodb_trails": 1601536,
+    "nxdb_body_folder": 1502743,
+    "nxdb_checkpoint": 655376
+   },
+   "recall_same_order": 500,
+   "recalls": 500,
+   "trails_through_same": 500,
+   "forget_counts_same": 50,
+   "recall_same_after_forgets_of_100": 100
+  }
+ ],
+ "L_ab": {
+  "round1": {
+   "59": {
+    "index_off": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 66.5,
+      "embodb_live": 65.4,
+      "nxdb_after_fold": 31.8,
+      "nxdb_as_left": 43.3,
+      "nxdb_live_tail": 42.5,
+      "nxdb_live_tail_worst": 106.0,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 9,
+      "tail_records_live_worst": 99,
+      "tail_records_live_worst_unindexed": 99
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 111.6,
+        "p90_us": 181.9,
+        "p99_us": 289.4,
+        "max_us": 2272.3
+       },
+       "embodb": {
+        "p50_us": 3.2,
+        "p90_us": 4.8,
+        "p99_us": 6.0,
+        "max_us": 9.1
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 166.0,
+        "p90_us": 336.7,
+        "p99_us": 5401.1,
+        "max_us": 5401.1
+       },
+       "embodb": {
+        "p50_us": 1849.5,
+        "p90_us": 2924.0,
+        "p99_us": 4844.3,
+        "max_us": 4844.3
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 6.1,
+        "p90_us": 10.7,
+        "p99_us": 17.6,
+        "max_us": 31.6
+       },
+       "embodb": {
+        "p50_us": 18.7,
+        "p90_us": 29.5,
+        "p99_us": 56.7,
+        "max_us": 88.9
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 98.8,
+        "p90_us": 196.4,
+        "p99_us": 5595.9,
+        "max_us": 6431.9
+       },
+       "embodb": {
+        "p50_us": 597.4,
+        "p90_us": 789.5,
+        "p99_us": 1152.2,
+        "max_us": 1862.0
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 137.1,
+        "p90_us": 199.2,
+        "p99_us": 2341.3,
+        "max_us": 7103.9
+       },
+       "embodb": {
+        "p50_us": 13391.0,
+        "p90_us": 18535.6,
+        "p99_us": 24178.2,
+        "max_us": 43119.5
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.2,
+        "p90_us": 2.0,
+        "p99_us": 2.9,
+        "max_us": 3.6
+       },
+       "embodb": {
+        "p50_us": 55.6,
+        "p90_us": 68.6,
+        "p99_us": 99.9,
+        "max_us": 189.6
+       }
+      }
+     },
+     "close_us": 1087.4,
+     "bytes": {
+      "embodb_trails": 1503232,
+      "nxdb_body_folder": 1469399,
+      "nxdb_checkpoint": 634896
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    },
+    "index_on": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 60.5,
+      "embodb_live": 70.3,
+      "nxdb_after_fold": 34.6,
+      "nxdb_as_left": 37.8,
+      "nxdb_live_tail": 46.7,
+      "nxdb_live_tail_worst": 52.3,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 4,
+      "tail_records_live_worst": 99,
+      "tail_records_live_worst_unindexed": 2
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 109.2,
+        "p90_us": 235.3,
+        "p99_us": 578.6,
+        "max_us": 3024.7
+       },
+       "embodb": {
+        "p50_us": 2.7,
+        "p90_us": 3.8,
+        "p99_us": 5.2,
+        "max_us": 5.6
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 142.2,
+        "p90_us": 587.3,
+        "p99_us": 4434.8,
+        "max_us": 4434.8
+       },
+       "embodb": {
+        "p50_us": 1759.8,
+        "p90_us": 2755.5,
+        "p99_us": 3796.7,
+        "max_us": 3796.7
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.0,
+        "p90_us": 9.3,
+        "p99_us": 14.7,
+        "max_us": 111.3
+       },
+       "embodb": {
+        "p50_us": 16.9,
+        "p90_us": 27.8,
+        "p99_us": 49.7,
+        "max_us": 107.4
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 104.5,
+        "p90_us": 330.5,
+        "p99_us": 5495.2,
+        "max_us": 5964.6
+       },
+       "embodb": {
+        "p50_us": 641.5,
+        "p90_us": 884.9,
+        "p99_us": 1058.1,
+        "max_us": 2147.9
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 136.8,
+        "p90_us": 316.6,
+        "p99_us": 2356.6,
+        "max_us": 5484.5
+       },
+       "embodb": {
+        "p50_us": 13158.8,
+        "p90_us": 18295.7,
+        "p99_us": 24060.3,
+        "max_us": 46002.8
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.0,
+        "p90_us": 1.6,
+        "p99_us": 2.4,
+        "max_us": 16.2
+       },
+       "embodb": {
+        "p50_us": 53.4,
+        "p90_us": 62.4,
+        "p99_us": 88.8,
+        "max_us": 155.1
+       }
+      }
+     },
+     "close_us": 1285.1,
+     "bytes": {
+      "embodb_trails": 1503232,
+      "nxdb_body_folder": 1478796,
+      "nxdb_checkpoint": 634896
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    }
+   },
+   "60": {
+    "index_off": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 73.0,
+      "embodb_live": 80.8,
+      "nxdb_after_fold": 40.4,
+      "nxdb_as_left": 45.5,
+      "nxdb_live_tail": 59.5,
+      "nxdb_live_tail_worst": 125.9,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 9,
+      "tail_records_live_worst": 97,
+      "tail_records_live_worst_unindexed": 97
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 113.6,
+        "p90_us": 172.6,
+        "p99_us": 1228.5,
+        "max_us": 5060.1
+       },
+       "embodb": {
+        "p50_us": 3.2,
+        "p90_us": 5.1,
+        "p99_us": 6.2,
+        "max_us": 7.7
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 176.1,
+        "p90_us": 299.7,
+        "p99_us": 4344.3,
+        "max_us": 4344.3
+       },
+       "embodb": {
+        "p50_us": 1638.5,
+        "p90_us": 2865.1,
+        "p99_us": 3315.8,
+        "max_us": 3315.8
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.6,
+        "p90_us": 10.2,
+        "p99_us": 20.5,
+        "max_us": 33.6
+       },
+       "embodb": {
+        "p50_us": 17.6,
+        "p90_us": 29.1,
+        "p99_us": 52.2,
+        "max_us": 159.7
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 99.2,
+        "p90_us": 197.9,
+        "p99_us": 5470.0,
+        "max_us": 6084.8
+       },
+       "embodb": {
+        "p50_us": 633.4,
+        "p90_us": 861.0,
+        "p99_us": 1198.3,
+        "max_us": 1600.3
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 135.2,
+        "p90_us": 207.5,
+        "p99_us": 2342.7,
+        "max_us": 5334.3
+       },
+       "embodb": {
+        "p50_us": 12711.1,
+        "p90_us": 17942.3,
+        "p99_us": 23471.7,
+        "max_us": 44749.4
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.1,
+        "p90_us": 2.0,
+        "p99_us": 3.6,
+        "max_us": 16.1
+       },
+       "embodb": {
+        "p50_us": 55.4,
+        "p90_us": 67.7,
+        "p99_us": 123.7,
+        "max_us": 460.8
+       }
+      }
+     },
+     "close_us": 834.0,
+     "bytes": {
+      "embodb_trails": 1466368,
+      "nxdb_body_folder": 1453397,
+      "nxdb_checkpoint": 618512
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    },
+    "index_on": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 71.3,
+      "embodb_live": 79.3,
+      "nxdb_after_fold": 38.8,
+      "nxdb_as_left": 54.9,
+      "nxdb_live_tail": 51.8,
+      "nxdb_live_tail_worst": 46.8,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 4,
+      "tail_records_live_worst": 97,
+      "tail_records_live_worst_unindexed": 0
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 112.5,
+        "p90_us": 341.9,
+        "p99_us": 1638.1,
+        "max_us": 5445.3
+       },
+       "embodb": {
+        "p50_us": 3.3,
+        "p90_us": 4.8,
+        "p99_us": 5.5,
+        "max_us": 5.6
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 153.7,
+        "p90_us": 270.6,
+        "p99_us": 4542.8,
+        "max_us": 4542.8
+       },
+       "embodb": {
+        "p50_us": 1590.7,
+        "p90_us": 2486.8,
+        "p99_us": 3103.4,
+        "max_us": 3103.4
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.2,
+        "p90_us": 9.6,
+        "p99_us": 14.0,
+        "max_us": 51.2
+       },
+       "embodb": {
+        "p50_us": 16.8,
+        "p90_us": 27.5,
+        "p99_us": 41.3,
+        "max_us": 62.7
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 112.9,
+        "p90_us": 328.0,
+        "p99_us": 5690.2,
+        "max_us": 6025.1
+       },
+       "embodb": {
+        "p50_us": 684.8,
+        "p90_us": 894.1,
+        "p99_us": 1536.5,
+        "max_us": 2715.7
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 143.0,
+        "p90_us": 316.1,
+        "p99_us": 2625.1,
+        "max_us": 5565.7
+       },
+       "embodb": {
+        "p50_us": 12988.5,
+        "p90_us": 18318.9,
+        "p99_us": 23847.2,
+        "max_us": 32358.0
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.0,
+        "p90_us": 1.8,
+        "p99_us": 2.5,
+        "max_us": 3.5
+       },
+       "embodb": {
+        "p50_us": 55.0,
+        "p90_us": 67.0,
+        "p99_us": 92.6,
+        "max_us": 116.5
+       }
+      }
+     },
+     "close_us": 1459.9,
+     "bytes": {
+      "embodb_trails": 1466368,
+      "nxdb_body_folder": 1460168,
+      "nxdb_checkpoint": 618512
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    }
+   },
+   "61": {
+    "index_off": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 83.8,
+      "embodb_live": 88.4,
+      "nxdb_after_fold": 45.2,
+      "nxdb_as_left": 44.7,
+      "nxdb_live_tail": 75.1,
+      "nxdb_live_tail_worst": 125.6,
+      "same": true,
+      "tail_records_as_left": 0,
+      "tail_records_live": 31,
+      "tail_records_live_unindexed": 31,
+      "tail_records_live_worst": 103,
+      "tail_records_live_worst_unindexed": 103
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 107.5,
+        "p90_us": 142.6,
+        "p99_us": 240.4,
+        "max_us": 951.7
+       },
+       "embodb": {
+        "p50_us": 3.4,
+        "p90_us": 4.8,
+        "p99_us": 13.9,
+        "max_us": 16.6
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 164.5,
+        "p90_us": 239.1,
+        "p99_us": 4405.6,
+        "max_us": 4405.6
+       },
+       "embodb": {
+        "p50_us": 1930.4,
+        "p90_us": 2845.4,
+        "p99_us": 3827.7,
+        "max_us": 3827.7
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.9,
+        "p90_us": 10.6,
+        "p99_us": 21.7,
+        "max_us": 49.1
+       },
+       "embodb": {
+        "p50_us": 18.4,
+        "p90_us": 28.4,
+        "p99_us": 58.6,
+        "max_us": 90.6
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 99.4,
+        "p90_us": 228.4,
+        "p99_us": 5607.6,
+        "max_us": 6034.6
+       },
+       "embodb": {
+        "p50_us": 667.2,
+        "p90_us": 883.4,
+        "p99_us": 1285.8,
+        "max_us": 1458.4
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 143.1,
+        "p90_us": 221.9,
+        "p99_us": 3215.8,
+        "max_us": 8593.9
+       },
+       "embodb": {
+        "p50_us": 14183.4,
+        "p90_us": 19420.0,
+        "p99_us": 26681.5,
+        "max_us": 75288.4
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.1,
+        "p90_us": 1.9,
+        "p99_us": 3.6,
+        "max_us": 6.9
+       },
+       "embodb": {
+        "p50_us": 58.4,
+        "p90_us": 70.8,
+        "p99_us": 96.4,
+        "max_us": 214.9
+       }
+      }
+     },
+     "close_us": 6626.5,
+     "bytes": {
+      "embodb_trails": 1601536,
+      "nxdb_body_folder": 1496779,
+      "nxdb_checkpoint": 655376
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    },
+    "index_on": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 105.7,
+      "embodb_live": 102.1,
+      "nxdb_after_fold": 45.4,
+      "nxdb_as_left": 51.2,
+      "nxdb_live_tail": 60.1,
+      "nxdb_live_tail_worst": 75.6,
+      "same": true,
+      "tail_records_as_left": 0,
+      "tail_records_live": 31,
+      "tail_records_live_unindexed": 2,
+      "tail_records_live_worst": 103,
+      "tail_records_live_worst_unindexed": 6
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 117.9,
+        "p90_us": 333.4,
+        "p99_us": 393.9,
+        "max_us": 440.2
+       },
+       "embodb": {
+        "p50_us": 3.1,
+        "p90_us": 5.0,
+        "p99_us": 21.1,
+        "max_us": 30.8
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 178.4,
+        "p90_us": 386.7,
+        "p99_us": 4391.9,
+        "max_us": 4391.9
+       },
+       "embodb": {
+        "p50_us": 2028.1,
+        "p90_us": 3097.1,
+        "p99_us": 3565.0,
+        "max_us": 3565.0
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 6.4,
+        "p90_us": 12.3,
+        "p99_us": 19.8,
+        "max_us": 38.1
+       },
+       "embodb": {
+        "p50_us": 19.7,
+        "p90_us": 33.9,
+        "p99_us": 52.5,
+        "max_us": 99.9
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 126.1,
+        "p90_us": 377.2,
+        "p99_us": 5810.1,
+        "max_us": 6024.1
+       },
+       "embodb": {
+        "p50_us": 731.7,
+        "p90_us": 1067.3,
+        "p99_us": 1748.7,
+        "max_us": 2396.8
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 145.7,
+        "p90_us": 328.2,
+        "p99_us": 2652.3,
+        "max_us": 5708.0
+       },
+       "embodb": {
+        "p50_us": 14231.7,
+        "p90_us": 19320.4,
+        "p99_us": 24982.4,
+        "max_us": 54331.2
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.3,
+        "p90_us": 2.3,
+        "p99_us": 5.8,
+        "max_us": 71.2
+       },
+       "embodb": {
+        "p50_us": 61.3,
+        "p90_us": 83.1,
+        "p99_us": 103.5,
+        "max_us": 177.8
+       }
+      }
+     },
+     "close_us": 7076.9,
+     "bytes": {
+      "embodb_trails": 1601536,
+      "nxdb_body_folder": 1502743,
+      "nxdb_checkpoint": 655376
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    }
+   }
+  },
+  "round2": {
+   "59": {
+    "index_off": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 61.5,
+      "embodb_live": 66.1,
+      "nxdb_after_fold": 36.8,
+      "nxdb_as_left": 52.5,
+      "nxdb_live_tail": 41.3,
+      "nxdb_live_tail_worst": 114.5,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 9,
+      "tail_records_live_worst": 99,
+      "tail_records_live_worst_unindexed": 99
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 114.2,
+        "p90_us": 159.0,
+        "p99_us": 424.1,
+        "max_us": 2946.3
+       },
+       "embodb": {
+        "p50_us": 3.4,
+        "p90_us": 4.9,
+        "p99_us": 5.8,
+        "max_us": 6.5
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 171.9,
+        "p90_us": 323.7,
+        "p99_us": 5005.9,
+        "max_us": 5005.9
+       },
+       "embodb": {
+        "p50_us": 2083.2,
+        "p90_us": 2897.7,
+        "p99_us": 3867.5,
+        "max_us": 3867.5
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.2,
+        "p90_us": 9.5,
+        "p99_us": 15.9,
+        "max_us": 40.8
+       },
+       "embodb": {
+        "p50_us": 17.2,
+        "p90_us": 27.2,
+        "p99_us": 43.9,
+        "max_us": 76.5
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 106.2,
+        "p90_us": 236.8,
+        "p99_us": 6012.3,
+        "max_us": 6493.7
+       },
+       "embodb": {
+        "p50_us": 714.6,
+        "p90_us": 981.8,
+        "p99_us": 1786.2,
+        "max_us": 2723.1
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 140.4,
+        "p90_us": 214.1,
+        "p99_us": 3157.2,
+        "max_us": 5964.9
+       },
+       "embodb": {
+        "p50_us": 13534.8,
+        "p90_us": 19379.6,
+        "p99_us": 25483.3,
+        "max_us": 37103.0
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.0,
+        "p90_us": 1.7,
+        "p99_us": 2.5,
+        "max_us": 30.0
+       },
+       "embodb": {
+        "p50_us": 54.1,
+        "p90_us": 65.1,
+        "p99_us": 89.1,
+        "max_us": 108.0
+       }
+      }
+     },
+     "close_us": 1329.7,
+     "bytes": {
+      "embodb_trails": 1503232,
+      "nxdb_body_folder": 1469399,
+      "nxdb_checkpoint": 634896
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    },
+    "index_on": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 58.4,
+      "embodb_live": 73.3,
+      "nxdb_after_fold": 34.0,
+      "nxdb_as_left": 42.3,
+      "nxdb_live_tail": 51.5,
+      "nxdb_live_tail_worst": 49.8,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 4,
+      "tail_records_live_worst": 99,
+      "tail_records_live_worst_unindexed": 2
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 118.5,
+        "p90_us": 365.2,
+        "p99_us": 555.9,
+        "max_us": 4047.5
+       },
+       "embodb": {
+        "p50_us": 3.0,
+        "p90_us": 4.4,
+        "p99_us": 5.3,
+        "max_us": 15.8
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 161.3,
+        "p90_us": 322.5,
+        "p99_us": 4735.2,
+        "max_us": 4735.2
+       },
+       "embodb": {
+        "p50_us": 1654.9,
+        "p90_us": 3113.8,
+        "p99_us": 4363.3,
+        "max_us": 4363.3
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 6.1,
+        "p90_us": 11.0,
+        "p99_us": 17.6,
+        "max_us": 46.9
+       },
+       "embodb": {
+        "p50_us": 18.7,
+        "p90_us": 30.9,
+        "p99_us": 43.6,
+        "max_us": 72.6
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 129.4,
+        "p90_us": 333.8,
+        "p99_us": 5830.1,
+        "max_us": 6700.4
+       },
+       "embodb": {
+        "p50_us": 768.0,
+        "p90_us": 1036.6,
+        "p99_us": 1274.9,
+        "max_us": 1925.2
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 144.9,
+        "p90_us": 318.9,
+        "p99_us": 2577.5,
+        "max_us": 6494.2
+       },
+       "embodb": {
+        "p50_us": 13434.2,
+        "p90_us": 18992.5,
+        "p99_us": 24710.4,
+        "max_us": 65270.3
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.1,
+        "p90_us": 1.9,
+        "p99_us": 3.9,
+        "max_us": 10.0
+       },
+       "embodb": {
+        "p50_us": 56.8,
+        "p90_us": 69.3,
+        "p99_us": 104.4,
+        "max_us": 121.1
+       }
+      }
+     },
+     "close_us": 1475.5,
+     "bytes": {
+      "embodb_trails": 1503232,
+      "nxdb_body_folder": 1478796,
+      "nxdb_checkpoint": 634896
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    }
+   },
+   "60": {
+    "index_off": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 174.6,
+      "embodb_live": 85.8,
+      "nxdb_after_fold": 48.4,
+      "nxdb_as_left": 50.5,
+      "nxdb_live_tail": 53.3,
+      "nxdb_live_tail_worst": 127.4,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 9,
+      "tail_records_live_worst": 97,
+      "tail_records_live_worst_unindexed": 97
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 116.6,
+        "p90_us": 197.3,
+        "p99_us": 1690.2,
+        "max_us": 4939.7
+       },
+       "embodb": {
+        "p50_us": 3.5,
+        "p90_us": 5.0,
+        "p99_us": 5.3,
+        "max_us": 5.4
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 161.5,
+        "p90_us": 245.9,
+        "p99_us": 4603.7,
+        "max_us": 4603.7
+       },
+       "embodb": {
+        "p50_us": 1833.6,
+        "p90_us": 2661.4,
+        "p99_us": 3085.4,
+        "max_us": 3085.4
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.8,
+        "p90_us": 10.1,
+        "p99_us": 15.2,
+        "max_us": 48.5
+       },
+       "embodb": {
+        "p50_us": 17.9,
+        "p90_us": 29.1,
+        "p99_us": 49.2,
+        "max_us": 72.5
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 131.2,
+        "p90_us": 253.2,
+        "p99_us": 6028.4,
+        "max_us": 6195.2
+       },
+       "embodb": {
+        "p50_us": 869.0,
+        "p90_us": 1051.7,
+        "p99_us": 1226.9,
+        "max_us": 1333.9
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 143.2,
+        "p90_us": 224.3,
+        "p99_us": 2644.2,
+        "max_us": 6391.4
+       },
+       "embodb": {
+        "p50_us": 13135.9,
+        "p90_us": 19152.4,
+        "p99_us": 25232.9,
+        "max_us": 36965.5
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.2,
+        "p90_us": 2.0,
+        "p99_us": 3.2,
+        "max_us": 18.0
+       },
+       "embodb": {
+        "p50_us": 55.7,
+        "p90_us": 68.2,
+        "p99_us": 93.0,
+        "max_us": 122.8
+       }
+      }
+     },
+     "close_us": 1205.0,
+     "bytes": {
+      "embodb_trails": 1466368,
+      "nxdb_body_folder": 1453397,
+      "nxdb_checkpoint": 618512
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    },
+    "index_on": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 68.7,
+      "embodb_live": 103.8,
+      "nxdb_after_fold": 39.5,
+      "nxdb_as_left": 46.4,
+      "nxdb_live_tail": 54.5,
+      "nxdb_live_tail_worst": 47.5,
+      "same": true,
+      "tail_records_as_left": 9,
+      "tail_records_live": 9,
+      "tail_records_live_unindexed": 4,
+      "tail_records_live_worst": 97,
+      "tail_records_live_worst_unindexed": 0
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 124.2,
+        "p90_us": 390.8,
+        "p99_us": 1151.9,
+        "max_us": 5171.9
+       },
+       "embodb": {
+        "p50_us": 3.5,
+        "p90_us": 4.9,
+        "p99_us": 5.9,
+        "max_us": 6.6
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 163.7,
+        "p90_us": 391.4,
+        "p99_us": 4501.0,
+        "max_us": 4501.0
+       },
+       "embodb": {
+        "p50_us": 1769.5,
+        "p90_us": 2936.9,
+        "p99_us": 3674.8,
+        "max_us": 3674.8
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 5.5,
+        "p90_us": 10.2,
+        "p99_us": 14.5,
+        "max_us": 68.9
+       },
+       "embodb": {
+        "p50_us": 17.1,
+        "p90_us": 28.4,
+        "p99_us": 44.1,
+        "max_us": 103.6
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 113.5,
+        "p90_us": 320.1,
+        "p99_us": 5238.8,
+        "max_us": 6902.9
+       },
+       "embodb": {
+        "p50_us": 693.4,
+        "p90_us": 1007.9,
+        "p99_us": 1636.0,
+        "max_us": 2312.5
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 148.8,
+        "p90_us": 326.1,
+        "p99_us": 2641.0,
+        "max_us": 5959.8
+       },
+       "embodb": {
+        "p50_us": 13186.1,
+        "p90_us": 19188.9,
+        "p99_us": 24753.9,
+        "max_us": 38020.4
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.1,
+        "p90_us": 1.9,
+        "p99_us": 3.3,
+        "max_us": 17.4
+       },
+       "embodb": {
+        "p50_us": 55.5,
+        "p90_us": 69.8,
+        "p99_us": 148.8,
+        "max_us": 349.2
+       }
+      }
+     },
+     "close_us": 1495.7,
+     "bytes": {
+      "embodb_trails": 1466368,
+      "nxdb_body_folder": 1460168,
+      "nxdb_checkpoint": 618512
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    }
+   },
+   "61": {
+    "index_off": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 107.5,
+      "embodb_live": 139.8,
+      "nxdb_after_fold": 45.9,
+      "nxdb_as_left": 43.7,
+      "nxdb_live_tail": 78.9,
+      "nxdb_live_tail_worst": 121.5,
+      "same": true,
+      "tail_records_as_left": 0,
+      "tail_records_live": 31,
+      "tail_records_live_unindexed": 31,
+      "tail_records_live_worst": 103,
+      "tail_records_live_worst_unindexed": 103
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 124.4,
+        "p90_us": 162.2,
+        "p99_us": 239.3,
+        "max_us": 248.8
+       },
+       "embodb": {
+        "p50_us": 3.7,
+        "p90_us": 5.0,
+        "p99_us": 6.1,
+        "max_us": 6.5
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 178.2,
+        "p90_us": 340.7,
+        "p99_us": 5457.5,
+        "max_us": 5457.5
+       },
+       "embodb": {
+        "p50_us": 1984.5,
+        "p90_us": 2988.2,
+        "p99_us": 4004.9,
+        "max_us": 4004.9
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 6.3,
+        "p90_us": 11.1,
+        "p99_us": 18.6,
+        "max_us": 32.3
+       },
+       "embodb": {
+        "p50_us": 19.4,
+        "p90_us": 33.0,
+        "p99_us": 58.7,
+        "max_us": 94.2
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 107.4,
+        "p90_us": 218.2,
+        "p99_us": 6045.0,
+        "max_us": 6921.9
+       },
+       "embodb": {
+        "p50_us": 729.7,
+        "p90_us": 1095.7,
+        "p99_us": 1507.6,
+        "max_us": 2704.9
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 155.2,
+        "p90_us": 238.4,
+        "p99_us": 3465.8,
+        "max_us": 10777.7
+       },
+       "embodb": {
+        "p50_us": 15122.8,
+        "p90_us": 20790.9,
+        "p99_us": 28304.8,
+        "max_us": 47013.4
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.3,
+        "p90_us": 2.4,
+        "p99_us": 4.9,
+        "max_us": 18.9
+       },
+       "embodb": {
+        "p50_us": 61.6,
+        "p90_us": 82.0,
+        "p99_us": 123.2,
+        "max_us": 146.4
+       }
+      }
+     },
+     "close_us": 8628.2,
+     "bytes": {
+      "embodb_trails": 1601536,
+      "nxdb_body_folder": 1496779,
+      "nxdb_checkpoint": 655376
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    },
+    "index_on": {
+     "reopen_to_recall_us_median_of_7": {
+      "embodb": 80.3,
+      "embodb_live": 97.2,
+      "nxdb_after_fold": 44.5,
+      "nxdb_as_left": 48.9,
+      "nxdb_live_tail": 60.5,
+      "nxdb_live_tail_worst": 64.6,
+      "same": true,
+      "tail_records_as_left": 0,
+      "tail_records_live": 31,
+      "tail_records_live_unindexed": 2,
+      "tail_records_live_worst": 103,
+      "tail_records_live_worst_unindexed": 6
+     },
+     "calls_us": {
+      "end_session": {
+       "nxdb": {
+        "p50_us": 121.4,
+        "p90_us": 374.3,
+        "p99_us": 512.9,
+        "max_us": 624.1
+       },
+       "embodb": {
+        "p50_us": 3.3,
+        "p90_us": 5.3,
+        "p99_us": 7.5,
+        "max_us": 7.7
+       }
+      },
+      "forget": {
+       "nxdb": {
+        "p50_us": 205.8,
+        "p90_us": 375.7,
+        "p99_us": 5365.8,
+        "max_us": 5365.8
+       },
+       "embodb": {
+        "p50_us": 2188.4,
+        "p90_us": 3581.1,
+        "p99_us": 4886.6,
+        "max_us": 4886.6
+       }
+      },
+      "recall": {
+       "nxdb": {
+        "p50_us": 6.1,
+        "p90_us": 11.5,
+        "p99_us": 17.9,
+        "max_us": 44.8
+       },
+       "embodb": {
+        "p50_us": 18.9,
+        "p90_us": 31.3,
+        "p99_us": 48.8,
+        "max_us": 74.8
+       }
+      },
+      "save_trail": {
+       "nxdb": {
+        "p50_us": 124.9,
+        "p90_us": 326.8,
+        "p99_us": 5996.0,
+        "max_us": 7042.3
+       },
+       "embodb": {
+        "p50_us": 728.2,
+        "p90_us": 879.9,
+        "p99_us": 1134.8,
+        "max_us": 1190.7
+       }
+      },
+      "touch": {
+       "nxdb": {
+        "p50_us": 159.3,
+        "p90_us": 347.7,
+        "p99_us": 3029.7,
+        "max_us": 6127.3
+       },
+       "embodb": {
+        "p50_us": 14556.4,
+        "p90_us": 20006.7,
+        "p99_us": 25343.1,
+        "max_us": 44733.3
+       }
+      },
+      "trails_through": {
+       "nxdb": {
+        "p50_us": 1.2,
+        "p90_us": 2.0,
+        "p99_us": 3.5,
+        "max_us": 10.1
+       },
+       "embodb": {
+        "p50_us": 59.5,
+        "p90_us": 73.5,
+        "p99_us": 105.0,
+        "max_us": 163.5
+       }
+      }
+     },
+     "close_us": 6692.2,
+     "bytes": {
+      "embodb_trails": 1601536,
+      "nxdb_body_folder": 1502743,
+      "nxdb_checkpoint": 655376
+     },
+     "recall_same_order": 500,
+     "recalls": 500,
+     "trails_through_same": 500,
+     "forget_counts_same": 50,
+     "recall_same_after_forgets_of_100": 100
+    }
+   }
+  }
+ },
+ "K": {
+  "59": {
+   "reopen_us_median_of_7": {
+    "embodb": 103.3,
+    "embodb_live": 113.6,
+    "nxdb_after_fold": 32.9,
+    "nxdb_as_left": 44.2,
+    "nxdb_live_tail": 73.1,
+    "nxdb_live_tail_worst": 95.6,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 60,
+    "tail_records_live_worst": 113
+   },
+   "calls_us": {
+    "assess": {
+     "embodb": {
+      "p50_us": 34.8,
+      "p90_us": 45.0,
+      "p99_us": 77.9,
+      "max_us": 130.9
+     },
+     "nxdb": {
+      "p50_us": 1.3,
+      "p90_us": 1.7,
+      "p99_us": 2.6,
+      "max_us": 78.2
+     }
+    },
+    "record": {
+     "embodb": {
+      "p50_us": 1001.6,
+      "p90_us": 1382.9,
+      "p99_us": 1968.3,
+      "max_us": 8776.2
+     },
+     "nxdb": {
+      "p50_us": 93.5,
+      "p90_us": 173.3,
+      "p99_us": 2000.6,
+      "max_us": 38092.1
+     }
+    },
+    "report": {
+     "embodb": {
+      "p50_us": 8403.5,
+      "p90_us": 8403.5,
+      "p99_us": 8403.5,
+      "max_us": 8403.5
+     },
+     "nxdb": {
+      "p50_us": 734.5,
+      "p90_us": 734.5,
+      "p99_us": 734.5,
+      "max_us": 734.5
+     }
+    }
+   }
+  },
+  "60": {
+   "reopen_us_median_of_7": {
+    "embodb": 135.7,
+    "embodb_live": 127.8,
+    "nxdb_after_fold": 33.8,
+    "nxdb_as_left": 36.7,
+    "nxdb_live_tail": 70.3,
+    "nxdb_live_tail_worst": 97.8,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 58,
+    "tail_records_live_worst": 113
+   },
+   "calls_us": {
+    "assess": {
+     "embodb": {
+      "p50_us": 34.7,
+      "p90_us": 44.4,
+      "p99_us": 76.9,
+      "max_us": 209.0
+     },
+     "nxdb": {
+      "p50_us": 1.3,
+      "p90_us": 1.8,
+      "p99_us": 6.0,
+      "max_us": 17.6
+     }
+    },
+    "record": {
+     "embodb": {
+      "p50_us": 982.4,
+      "p90_us": 1338.3,
+      "p99_us": 1804.9,
+      "max_us": 10804.9
+     },
+     "nxdb": {
+      "p50_us": 96.0,
+      "p90_us": 167.9,
+      "p99_us": 2082.4,
+      "max_us": 27310.1
+     }
+    },
+    "report": {
+     "embodb": {
+      "p50_us": 7973.8,
+      "p90_us": 7973.8,
+      "p99_us": 7973.8,
+      "max_us": 7973.8
+     },
+     "nxdb": {
+      "p50_us": 309.8,
+      "p90_us": 309.8,
+      "p99_us": 309.8,
+      "max_us": 309.8
+     }
+    }
+   }
+  },
+  "61": {
+   "reopen_us_median_of_7": {
+    "embodb": 110.0,
+    "embodb_live": 122.7,
+    "nxdb_after_fold": 38.4,
+    "nxdb_as_left": 35.7,
+    "nxdb_live_tail": 71.2,
+    "nxdb_live_tail_worst": 97.4,
+    "same": true,
+    "tail_records_as_left": 0,
+    "tail_records_live": 57,
+    "tail_records_live_worst": 113
+   },
+   "calls_us": {
+    "assess": {
+     "embodb": {
+      "p50_us": 36.6,
+      "p90_us": 57.2,
+      "p99_us": 107.7,
+      "max_us": 152.2
+     },
+     "nxdb": {
+      "p50_us": 1.4,
+      "p90_us": 2.1,
+      "p99_us": 3.5,
+      "max_us": 16.6
+     }
+    },
+    "record": {
+     "embodb": {
+      "p50_us": 1015.4,
+      "p90_us": 1396.0,
+      "p99_us": 2095.7,
+      "max_us": 10129.9
+     },
+     "nxdb": {
+      "p50_us": 97.6,
+      "p90_us": 180.8,
+      "p99_us": 2039.5,
+      "max_us": 6184.1
+     }
+    },
+    "report": {
+     "embodb": {
+      "p50_us": 8032.6,
+      "p90_us": 8032.6,
+      "p99_us": 8032.6,
+      "max_us": 8032.6
+     },
+     "nxdb": {
+      "p50_us": 268.8,
+      "p90_us": 268.8,
+      "p99_us": 268.8,
+      "max_us": 268.8
+     }
+    }
+   }
+  }
+ },
+ "M": {
+  "59": {
+   "reopen_us_median_of_7": {
+    "embodb": 79.6,
+    "embodb_live": 102.8,
+    "nxdb_after_fold": 29.1,
+    "nxdb_as_left": 33.3,
+    "nxdb_live_tail": 34.4,
+    "nxdb_live_tail_worst": 77.3,
+    "same": true,
+    "tail_records_as_left": 4,
+    "tail_records_live": 4,
+    "tail_records_live_worst": 74
+   },
+   "calls_us": {
+    "observe": {
+     "embodb": {
+      "p50_us": 630.1,
+      "p90_us": 819.0,
+      "p99_us": 1225.9,
+      "max_us": 7245.0
+     },
+     "nxdb": {
+      "p50_us": 100.4,
+      "p90_us": 171.3,
+      "p99_us": 1502.7,
+      "max_us": 7710.5
+     }
+    },
+    "recommend": {
+     "embodb": {
+      "p50_us": 24.7,
+      "p90_us": 36.0,
+      "p99_us": 60.9,
+      "max_us": 443.6
+     },
+     "nxdb": {
+      "p50_us": 2.4,
+      "p90_us": 3.5,
+      "p99_us": 6.6,
+      "max_us": 98.5
+     }
+    }
+   }
+  },
+  "60": {
+   "reopen_us_median_of_7": {
+    "embodb": 77.6,
+    "embodb_live": 98.5,
+    "nxdb_after_fold": 29.0,
+    "nxdb_as_left": 36.5,
+    "nxdb_live_tail": 49.6,
+    "nxdb_live_tail_worst": 73.0,
+    "same": true,
+    "tail_records_as_left": 11,
+    "tail_records_live": 11,
+    "tail_records_live_worst": 74
+   },
+   "calls_us": {
+    "observe": {
+     "embodb": {
+      "p50_us": 623.3,
+      "p90_us": 818.7,
+      "p99_us": 1329.0,
+      "max_us": 7025.9
+     },
+     "nxdb": {
+      "p50_us": 95.2,
+      "p90_us": 179.8,
+      "p99_us": 1501.1,
+      "max_us": 36867.3
+     }
+    },
+    "recommend": {
+     "embodb": {
+      "p50_us": 24.9,
+      "p90_us": 36.7,
+      "p99_us": 59.4,
+      "max_us": 716.2
+     },
+     "nxdb": {
+      "p50_us": 2.4,
+      "p90_us": 3.6,
+      "p99_us": 6.7,
+      "max_us": 1984.3
+     }
+    }
+   }
+  },
+  "61": {
+   "reopen_us_median_of_7": {
+    "embodb": 67.9,
+    "embodb_live": 104.4,
+    "nxdb_after_fold": 29.9,
+    "nxdb_as_left": 47.1,
+    "nxdb_live_tail": 38.8,
+    "nxdb_live_tail_worst": 70.6,
+    "same": true,
+    "tail_records_as_left": 4,
+    "tail_records_live": 4,
+    "tail_records_live_worst": 74
+   },
+   "calls_us": {
+    "observe": {
+     "embodb": {
+      "p50_us": 634.5,
+      "p90_us": 841.9,
+      "p99_us": 1305.9,
+      "max_us": 5831.3
+     },
+     "nxdb": {
+      "p50_us": 98.6,
+      "p90_us": 175.4,
+      "p99_us": 1480.3,
+      "max_us": 4649.2
+     }
+    },
+    "recommend": {
+     "embodb": {
+      "p50_us": 24.6,
+      "p90_us": 36.9,
+      "p99_us": 61.7,
+      "max_us": 4641.2
+     },
+     "nxdb": {
+      "p50_us": 2.3,
+      "p90_us": 3.5,
+      "p99_us": 6.2,
+      "max_us": 97.5
+     }
+    }
+   }
+  }
+ },
+ "N": {
+  "59": {
+   "reopen_us_median_of_7": {
+    "embodb": 63.2,
+    "nxdb_after_fold": 32.7,
+    "nxdb_as_left": 46.1,
+    "nxdb_live_tail": 58.8,
+    "same": true,
+    "tail_records_live": 27
+   },
+   "calls_us": {
+    "done_check": {
+     "embodb": {
+      "p50_us": 23.4,
+      "p90_us": 37.8,
+      "p99_us": 66.2,
+      "max_us": 1880.9
+     },
+     "nxdb": {
+      "p50_us": 3.5,
+      "p90_us": 5.0,
+      "p99_us": 7.7,
+      "max_us": 42.6
+     }
+    },
+    "finish_checked": {
+     "embodb": {
+      "p50_us": 1164.0,
+      "p90_us": 1470.5,
+      "p99_us": 2278.5,
+      "max_us": 10182.6
+     },
+     "nxdb": {
+      "p50_us": 112.4,
+      "p90_us": 221.9,
+      "p99_us": 2916.9,
+      "max_us": 3841.6
+     }
+    },
+    "finish_checked_unmet": {
+     "embodb": {
+      "p50_us": 8.0,
+      "p90_us": 10.4,
+      "p99_us": 29.6,
+      "max_us": 44.6
+     },
+     "nxdb": {
+      "p50_us": 3.5,
+      "p90_us": 4.6,
+      "p99_us": 6.2,
+      "max_us": 26.0
+     }
+    },
+    "register": {
+     "embodb": {
+      "p50_us": 531.3,
+      "p90_us": 572.6,
+      "p99_us": 646.6,
+      "max_us": 646.6
+     },
+     "nxdb": {
+      "p50_us": 87.2,
+      "p90_us": 149.7,
+      "p99_us": 204.0,
+      "max_us": 204.0
+     }
+    }
+   }
+  },
+  "60": {
+   "reopen_us_median_of_7": {
+    "embodb": 52.0,
+    "nxdb_after_fold": 28.5,
+    "nxdb_as_left": 43.6,
+    "nxdb_live_tail": 44.9,
+    "same": true,
+    "tail_records_live": 22
+   },
+   "calls_us": {
+    "done_check": {
+     "embodb": {
+      "p50_us": 24.5,
+      "p90_us": 42.3,
+      "p99_us": 75.6,
+      "max_us": 231.0
+     },
+     "nxdb": {
+      "p50_us": 3.4,
+      "p90_us": 5.5,
+      "p99_us": 9.5,
+      "max_us": 73.0
+     }
+    },
+    "finish_checked": {
+     "embodb": {
+      "p50_us": 1206.9,
+      "p90_us": 1687.7,
+      "p99_us": 2731.8,
+      "max_us": 6554.4
+     },
+     "nxdb": {
+      "p50_us": 116.4,
+      "p90_us": 244.3,
+      "p99_us": 3241.1,
+      "max_us": 6810.9
+     }
+    },
+    "finish_checked_unmet": {
+     "embodb": {
+      "p50_us": 8.2,
+      "p90_us": 16.8,
+      "p99_us": 33.8,
+      "max_us": 75.5
+     },
+     "nxdb": {
+      "p50_us": 3.6,
+      "p90_us": 5.1,
+      "p99_us": 8.4,
+      "max_us": 47.8
+     }
+    },
+    "register": {
+     "embodb": {
+      "p50_us": 577.6,
+      "p90_us": 625.9,
+      "p99_us": 655.6,
+      "max_us": 655.6
+     },
+     "nxdb": {
+      "p50_us": 89.1,
+      "p90_us": 101.2,
+      "p99_us": 200.2,
+      "max_us": 200.2
+     }
+    }
+   }
+  },
+  "61": {
+   "reopen_us_median_of_7": {
+    "embodb": 57.4,
+    "nxdb_after_fold": 29.9,
+    "nxdb_as_left": 35.9,
+    "nxdb_live_tail": 40.0,
+    "same": true,
+    "tail_records_live": 7
+   },
+   "calls_us": {
+    "done_check": {
+     "embodb": {
+      "p50_us": 23.8,
+      "p90_us": 38.6,
+      "p99_us": 68.0,
+      "max_us": 234.8
+     },
+     "nxdb": {
+      "p50_us": 3.3,
+      "p90_us": 5.0,
+      "p99_us": 8.8,
+      "max_us": 177.4
+     }
+    },
+    "finish_checked": {
+     "embodb": {
+      "p50_us": 1180.5,
+      "p90_us": 1493.5,
+      "p99_us": 2326.7,
+      "max_us": 4532.5
+     },
+     "nxdb": {
+      "p50_us": 111.3,
+      "p90_us": 239.4,
+      "p99_us": 2972.7,
+      "max_us": 3786.1
+     }
+    },
+    "finish_checked_unmet": {
+     "embodb": {
+      "p50_us": 8.0,
+      "p90_us": 10.5,
+      "p99_us": 26.3,
+      "max_us": 48.3
+     },
+     "nxdb": {
+      "p50_us": 3.5,
+      "p90_us": 4.6,
+      "p99_us": 9.5,
+      "max_us": 20.8
+     }
+    },
+    "register": {
+     "embodb": {
+      "p50_us": 519.0,
+      "p90_us": 579.7,
+      "p99_us": 602.6,
+      "max_us": 602.6
+     },
+     "nxdb": {
+      "p50_us": 94.6,
+      "p90_us": 122.6,
+      "p99_us": 143.8,
+      "max_us": 143.8
+     }
+    }
+   }
+  }
+ }
+}

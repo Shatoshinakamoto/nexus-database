@@ -82,8 +82,8 @@ Probe totals (seed-59 body, 35-record live tail): open 62 -> 46 us, first recall
 
 ## What is left
 
-* **NXDB-58.11b, live tail.** Partly done (below): the live reopen is now at or under embodb's; the worst live tail
-  (about 100 records) still loses. Row NXDB-58.11d.
+* **NXDB-58.11b, live tail.** Done with NXDB-58.11d (below): the live reopen is at or under embodb's since 58.11b,
+  and the worst live tail (about 100 records) since the tail index of 58.11d.
 * **NXDB-58.11c, end session.** 109 us vs 3 us: embodb does not persist it. Options: write the end in the next
   record of the same session, or no fsync for an end (a lost end only leaves a window that the next touch extends).
 * Competence (bench K) also reads KB2 blocks after its next fold; its numbers with the median-of-7 reopen are in
@@ -161,6 +161,93 @@ touch rewrites the link lists of up to 16 items, many times more bytes than the 
 an **indexed tail** (row NXDB-58.11d): a small, hashed index of the tail records written every few KiB, keyed so a
 reader replays only the records its key depends on, with the full fold kept rare.
 
+## NXDB-58.11d: an indexed tail (2026-12-13)
+
+Row NXDB-58.11d: "bench L worst live reopen to the first recall at or under embodb's with the same answers, write p99
+on K / L / M / N not worse". Data: [data/nxdb58/trails-58.11d.json](data/nxdb58/trails-58.11d.json) (numbers only).
+Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md#tail-index-bodytail-nxdb-5811d).
+
+### What was built
+
+* **The writer tracks what changed.** Since its last fold the trails faculty keeps the set of changed link pairs
+  (each pair once), sessions, items whose trail list changed and trails (at most 32,768; past that it keeps nothing
+  and writes no index until the next fold). Equality of two faculties ignores it.
+* **Every 2 KiB of journal, and at close, the writer writes `body.tail`:** for each changed key the change over the
+  checkpoint's entry (links set or removed, the trail list, the session window, the trail, the counts), as KB4 keyed
+  blocks behind a 232-byte header that binds it to the checkpoint (root, sequence, journal length) and to the last
+  record it covers (sequence, offsets, time, previous hash, hash). It is written after that record is synced, to a
+  new owner-only temp file, then renamed; not synced (a cache). A fold or trim removes it.
+* **A reader** that finds a header that checks and fits the checkpoint scans the journal from that record (whose
+  place, time and hash must match), so it chain-checks only the records after it (at most about 2 KiB, 10 touches
+  here). A keyed recall reads the index entry over the checkpoint entry, then replays those few records. Any other
+  faculty, a full decode, a fold or `verify` reads the skipped records once, chain-checked, and must arrive at the
+  indexed record's hash. Any failure (stale, torn, damaged, of another body, a merged entry that fails the checks)
+  means the plain path: the whole tail, the same answer.
+* **`verify`** replays the journal and compares the index with what a writer would have written at its record,
+  byte for byte (`tail_index`: `none`, `ok`, `unused`, `damaged`; a well-hashed index that differs is an error).
+
+### One write cost found on the way: rename over an existing file on ext4
+
+The first version took about 500 us per index write, 240 us of it in the rename. A rename that replaces an existing
+file on ext4 (default `auto_da_alloc`) starts writing the new file's data at once, because a file replaced without
+an fsync is the classic lost-data case. Measured on the cloud box with a 50 KB file: replace by rename 110-176 us,
+remove the old file then rename 14 us. The writer now removes the old index first (Unix); a reader in that gap finds
+no index and scans the tail. With that and one map lookup per changed pair, an index write takes about 155 us
+(building and encoding about 115, the file about 40).
+
+### Bench L, same-session A/B (median of 7 opens, us; answers equal on every run)
+
+Each seed ran with the index, then with `--no-tail-index`, back to back, twice.
+
+| Reopen to the first recall | index on, round 1 (59 / 60 / 61) | round 2 | index off, round 1 | round 2 | embodb as left, rounds 1 / 2 | embodb, writer open |
+|---|---|---|---|---|---|---|
+| worst live tail (99 / 97 / 103 records) | **52 / 47 / 76** | **50 / 48 / 65** | 106 / 126 / 126 | 115 / 127 / 122 | 61 / 71 / 106, 58 / 69 / 80 | 70 / 79 / 102, 73 / 104 / 97 |
+| records still scanned at that reopen | 2 / 0 / 6 | 2 / 0 / 6 | 99 / 97 / 103 | 99 / 97 / 103 | | |
+| live (tail 9 / 9 / 31) | 47 / 52 / 60 | 52 / 55 / 61 | 43 / 60 / 75 | 41 / 53 / 79 | | |
+| as left | 38 / 55 / 51 | 42 / 46 / 49 | 43 / 46 / 45 | 53 / 51 / 44 | | |
+| after a fold | 35 / 39 / 45 | 34 / 40 / 45 | 32 / 40 / 45 | 37 / 48 / 46 | | |
+
+Over all 15 runs with the index (the two runs above, two earlier runs of 3 seeds and 3 more of seed 61) the worst
+live tail is 47-106 us, at or under embodb's as-left reopen on 14 of 15 (seed 61 once 94 vs 81) and under embodb with
+its writer open on 13 of 15 (seed 61: 106 vs 99, 94 vs 85). Medians per seed: **51 / 49 / 76 us against embodb's
+60 / 74 / 85 as left and 72 / 81 / 97 with its writer open** (58.11b: 102-133). Seed 61 sits higher because its base
+is higher (45 us after a fold vs 34-40) and its probe still scans 6 records. 1,500 / 1,500 recalls in embodb's order
+per run, `trails_through` 1,500 / 1,500, forgets 150 / 150, recalls after forgets 300 / 300.
+
+### Writes
+
+| Touch (us) | index on (6 runs) | index off (6 runs) | embodb |
+|---|---|---|---|
+| p50 | 137-159 | 135-155 | 12,711-15,123 |
+| p90 | **316-348** | 199-238 | 17,942-20,791 |
+| p99 | 2,357-3,030 | 2,341-3,466 | 23,472-28,305 |
+
+The p99 (the in-session fold, about 33 folds in 3,000 touches) is level: 2.36 / 2.63 / 2.65 and 2.58 / 2.64 / 3.03 ms
+with the index against 2.34 / 2.34 / 3.22 and 3.16 / 2.64 / 3.47 ms without, seed by seed. The index write lands on
+about one touch in ten, so it shows at p90 (+110 us); embodb's touch p50 is 12.7-15.1 ms. Benches K / M / N (one run of 3
+seeds; their writers check the index conditions after each commit but have no trails records, so they write none):
+K record p99 2.00 / 2.08 / 2.04 ms (58.11b 2.22-2.27), M observe 1.50 / 1.50 / 1.48 ms (1.55-1.62), N checked finish
+2.92 / 3.24 / 2.97 ms (3.04-3.32): not worse. Their reopens: K worst live 96 / 98 / 97 vs embodb 103-136, M worst
+71-77 vs 68-80 (writer open 98-104), N live 40-59 vs 52-63.
+
+### Kept and its cost (triangle)
+
+* Speed: worst live reopen about 2x faster (from behind embodb to ahead); write p50 and p99 level; p90 +110 us.
+* Accuracy: the same answers on every run; a bad index never changes an answer (tested: torn, flipped header and
+  block bytes, nine re-hashed header edits, forged blocks or faculty bits, stale after a fold, a link at its path).
+* Usage: one extra file per body, a little under the size of the changed trails state (owner-only, removed by every
+  fold); the change set held by the writer is capped at 32,768 entries.
+* Switch: `Body::set_tail_index(false)` per writer (bench `--no-tail-index`).
+
+### What is next
+
+* Only the trails are indexed: competence, waits and done keep the plain tail scan (their worst live tails are
+  already level or ahead: K 96-98 vs 103-136, M 71-77 vs 68-80). Indexing them is the same pattern if a bench shows
+  a loss.
+* A cheaper index write (only the changed blocks, appended) would take the p90 cost away; not built, since write
+  p50 / p99 are level and embodb's p50 is 40x NXDB's p90.
+* 58.11c (ending a session, 109 vs 3 us) and 58.5d (fold cost, which sets every write p99) are still open.
+
 ## Reproduce
 
 ```sh
@@ -173,3 +260,6 @@ for s in 59 60 61; do
   rm -rf "$p"
 done
 ```
+
+NXDB-58.11d A/B: the same loop once more with `--no-tail-index` added (the writers keep no `body.tail`), run right
+after the first so both share the box's state.

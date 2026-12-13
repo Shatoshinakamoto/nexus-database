@@ -70,9 +70,15 @@ const MAX_SCAN_DEPTH: usize = 4;
 const MAX_LISTED: usize = 100;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 
-/// Files inside a member that are never listed: the store's lock file (no data) and the research hit counter
-/// (statistics a read updates, not content).
-const UNLISTED_BY_DESIGN: [&str; 3] = [store_edit::LOCK_FILE, "research-hits.bin", crate::body::LOCK_FILE];
+/// Files inside a member that are never listed: the store's lock file (no data), the research hit counter
+/// (statistics a read updates, not content) and a body's tail index (NXDB-58.11d: a cache of the journal that a
+/// writer rewrites; readers check it against the checkpoint and journal, and work without it).
+const UNLISTED_BY_DESIGN: [&str; 4] = [
+    store_edit::LOCK_FILE,
+    "research-hits.bin",
+    crate::body::LOCK_FILE,
+    crate::body::TAIL_FILE,
+];
 
 /// One listed file of a member: its path inside the member, size, and either the partition Merkle root (`.nxdbp`
 /// files) or the SHA-256 of its bytes (every other file).

@@ -85,6 +85,13 @@ flowchart LR
   `status` and `verify` decode all. A last line
   without a newline is an unfinished write: readers ignore it, the next writer cuts it. A whole line that does not
   match its hash is an error (never silently dropped).
+* **Tail index** (NXDB-58.11d): while records wait after the checkpoint, a writer also keeps `body.tail`, a hashed
+  cache of what they changed in the trails, bound to the checkpoint and to the last record it covers (rewritten every
+  2 KiB of journal and at close, removed by a fold). An open that finds a valid one checks that record on the journal
+  and scans only the records after it; trail recalls read the cache's entry over the checkpoint's. Anything else that
+  needs the skipped records (another faculty, a full decode, a fold, `verify`) reads and chain-checks them once. A
+  missing, stale or damaged cache only means the whole tail is scanned. Layout:
+  [files/nxdb-embodied.md](../files/nxdb-embodied.md#tail-index-bodytail-nxdb-5811d).
 * **Plans** walk adjacency lists in memory (no database query per visited screen). Edges are ordered by reliability,
   then action, then target, which is the order nexus-embodb's primary-key index gives, so both plan the same route
   even when costs tie. Since NXDB-58.1b each state has a number (given at first sight, rebuilt on open, never
@@ -116,6 +123,7 @@ Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 
 | A changed, deleted, reordered or inserted record | Every line is chained by SHA-256 over its sequence, time, previous hash and operation; open checks the tail, verify the whole chain; a bad whole line is an error, never cut | NIST SI-7, AU-10, CWE-345, CWE-353 |
 | A checkpoint that disagrees with the journal | Checkpoints are chunk-verified partitions; verify re-applies the journal and compares the state byte for byte; the checkpoint must sit on the chain at its sequence and offset | NIST SI-7 |
 | A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused when its faculty is first used (`body_damaged`, on every use) and by verify. Skills read from a checkpoint or the journal tail get shape checks only (whether their screens are in the atlas was checked when written); verify replays in journal order with every check | CWE-20, CWE-639, CWE-835 |
+| A tail index (`body.tail`) that is stale, torn, swapped in from another body or edited | Used only when its SHA-256 header checks, it names the checkpoint just read (root, sequence, journal length) and the record it names lies at its offset with its sequence, time and hash; blocks hashed when read; any failure = full tail scan; the records it skips are chain-checked whenever anything else reads them; `verify` compares it with a replay byte for byte and fails on a mismatch; written only after its record is synced, never by a poisoned writer, created new and owner-only | NIST SI-7, CWE-345, CWE-367, CWE-59, CWE-732 |
 | A damaged checkpoint chunk | Each faculty's chunks are SHA-checked against the verified manifest when first read; a failure is `body_damaged` on every use, never an empty faculty; a fold refuses to carry damaged bytes on; other faculties keep working | NIST SI-7, CWE-345 |
 | A killed writer | Write + `fdatasync` per record; a torn last line is ignored and cut; checkpoints are replaced atomically; trim writes new files before it removes old ones | CWE-662 |
 | Two writers | OS advisory lock on `body.lock`, released by the OS when a writer dies; a second writer waits 5 s, then fails | CWE-362, CWE-667 |
@@ -124,7 +132,7 @@ Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 
 | Screen text or typed text leaking | Names become 16 hex characters of SHA-256 of their digit-masked form; names under password roles are dropped; typed text is never part of an action; frames become a 64-bit hash | CWE-200, CWE-359 |
 | Other local users reading tasks | Folder 0700, files 0600 on Unix; owner-only ACLs on Windows (`winacl.rs`) | CWE-732, NIST AC-3 |
 | Hostile sizes | Record 32 KiB, journal 4 GiB, checkpoint segments 1 GiB, tail records held per faculty until first use 1 MiB (past that the faculty is decoded at open), 1,000,000 states, 5,000,000 edges, 100,000 tasks, tree depth 64 and 20,000 nodes, frames 16 MiB, plan 200,000 steps searched | CWE-400, CWE-770 |
-| Path tricks | File names come from fixed patterns (`body-<20 digits>.journal`, `base-<20 digits>.nxdbp`); links and special files are refused | CWE-22, CWE-59 |
+| Path tricks | File names come from fixed patterns (`body-<20 digits>.journal`, `base-<20 digits>.nxdbp`, `body.tail`); links and special files are refused | CWE-22, CWE-59 |
 | Leaking internals in errors | Short codes (`bad_lease`, `cycle`, `cross_app`, ...) or messages without paths | CWE-209 |
 
 The atlas never acts on the computer; executors, the desktop and P2P services stay outside NXDB (plan section 2.16).
@@ -188,7 +196,10 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   keyed block (NXDB-58.5c). After a reopen a skill list takes 2.4 ms against embodb's 2.7 (3.0 with its atlas) and
   one assessment 0.25 ms against 0.43 ([research](../research/nxdb58-keyed-blocks.md)).
 * **A reader that opens while a writer runs replays the live tail** (about 1 us per record cold, up to about 110
-  competence records before the writer's next fold: 0.33 ms worst case on bench K against embodb's 0.37). The
+  competence records before the writer's next fold: 0.33 ms worst case on bench K against embodb's 0.37; since
+  NXDB-58.11b about 0.7 us per record). Since NXDB-58.11d the trails skip it through the tail index (`body.tail`):
+  only the records after the indexed one are scanned (worst live trails reopen 47-76 us vs embodb's 60-106); other
+  faculties still scan their tail. The
   in-session fold rewrites the whole checkpoint (4-6 ms for 1 MB), so frequent folds cost writes: NXDB stays 1.7x
   (skill compile) to 7x (competence record) faster than embodb. A fold whose cost follows the change is row
   NXDB-58.5d.
@@ -229,6 +240,9 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   bench J: [research/nxdb58-skills.md](../research/nxdb58-skills.md).
 * Competence (NXDB-58.10): `tests/body_competence.rs` (5); bench K:
   [research/nxdb58-competence.md](../research/nxdb58-competence.md).
+* Tail index (NXDB-58.11d): `body::tests::{a_tail_index_answers_as_a_replay_of_the_whole_tail,
+  a_bad_tail_index_never_changes_an_answer, the_tail_index_follows_the_writer}` and three `body_trails::tests`;
+  bench L A/B: [research/nxdb58-trails.md](../research/nxdb58-trails.md#nxdb-5811d-an-indexed-tail-2026-12-13).
 * Fast open (NXDB-58.5b): `body::tests::open_decodes_a_faculty_only_when_it_is_used`,
   `a_damaged_segment_fails_only_where_it_is_used_and_every_time`, `a_fold_that_copies_unused_faculties_equals_a_decoded_fold`,
   `tail_records_wait_for_their_faculty_and_equal_an_eager_replay`, `a_tail_record_that_breaks_a_rule_fails_where_it_is_used`,

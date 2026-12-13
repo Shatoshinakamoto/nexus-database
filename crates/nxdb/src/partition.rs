@@ -247,7 +247,7 @@ pub(crate) fn hex(b: &[u8]) -> String {
     s
 }
 
-fn unhex32(s: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex32(s: &str) -> Option<[u8; 32]> {
     // Lowercase hex digits only (uppercase or anything else refused, as before; NXDB-58.11b: decoded in place).
     let nib = |c: u8| match c {
         b'0'..=b'9' => Some(c - b'0'),
@@ -805,6 +805,24 @@ impl std::fmt::Debug for LazySegment {
 }
 
 impl LazySegment {
+    /// NXDB-58.11d: bytes `offset..offset + length` of `file` as a segment WITHOUT chunk hashes (the body's tail
+    /// index: keyed blocks whose index hash comes from the file's own checked header). Only
+    /// [`LazySegment::read_unverified`] works on it; [`LazySegment::read`] fails closed (no chunk to check).
+    ///
+    /// # Security
+    /// The caller checks everything read against SHA-256 hashes it trusts (`body_kb::read_index` with the index
+    /// hash, then each page and block against the index), as for any keyed-blocks read (NIST SI-7).
+    pub(crate) fn unchunked(file: std::sync::Arc<File>, offset: u64, length: u64) -> LazySegment {
+        LazySegment {
+            file,
+            offset,
+            length,
+            chunk_bytes: length.max(1),
+            hashes: Vec::new(),
+            chunks: Vec::new(),
+        }
+    }
+
     /// Segment length in bytes.
     pub(crate) fn len(&self) -> u64 {
         self.length

@@ -41,7 +41,9 @@
 //!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
 //!        [--competence OUTCOMES [--competence-only]] [--trails TOUCHES [--trails-only]]
 //!        [--waits EPISODES [--wait-edges E] [--waits-only]] [--done TASKS [--done-only]]
-//!        [--explain TASKS [--explain-only]]
+//!        [--explain TASKS [--explain-only]] [--no-tail-index]
+//! `--no-tail-index` (NXDB-58.11d A/B): the trails writers keep no `body.tail` index, so readers replay the whole
+//! tail as before 58.11d.
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -55,6 +57,17 @@ use nexus_embodb::ledger::Ledger as ELedger;
 use nxdb::body::Body;
 use nxdb::body_atlas::{Action as NAction, UiNode as NNode};
 use serde_json::{json, Value};
+
+/// Set by `--no-tail-index`: trails writers turn the 58.11d tail index off (same-session A/B).
+static NO_TAIL_INDEX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Applies `--no-tail-index` to a writer.
+fn tail_switch(mut b: Body) -> Body {
+    if NO_TAIL_INDEX.load(std::sync::atomic::Ordering::Relaxed) {
+        b.set_tail_index(false);
+    }
+    b
+}
 
 /// Latency summary in microseconds.
 fn summary(mut v: Vec<f64>) -> Value {
@@ -745,7 +758,7 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
     let item = |t: usize, j: usize| format!("{}:t{}/i{}", kinds[j % 5], letters(t), letters(j));
     let nb = root.join("trails-nxdb-body");
     let ef = root.join("trails-embodb.trails");
-    let mut body = Body::create(&nb).unwrap();
+    let mut body = tail_switch(Body::create(&nb).unwrap());
     let mut emb = ETrails::open(&ef).unwrap();
     let mut rng = Rng(seed ^ 0x5452);
     let mut lat: Lat = Default::default();
@@ -862,8 +875,14 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
             us(t0)
         })
     };
+    // NXDB-58.11d: records a reader still scans at open (after the tail index's record, if one is used).
+    let unindexed = || {
+        let s = Body::open(&nb).unwrap().status().unwrap();
+        s.seq - s.folded_seq.max(s.tail_index_seq)
+    };
     let (mut a, mut b) = (Vec::new(), Vec::new());
     let ta_live = n_first(&mut a);
+    let live_unindexed = unindexed();
     let tb_live = e_first(&mut b);
     let live_same = cmp_recall(&a, &b).0;
     let t0 = Instant::now();
@@ -875,14 +894,14 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
     let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
     let tb = e_first(&mut b);
     let left_same = cmp_recall(&a, &b).0;
-    let mut w = Body::open_rw(&nb).unwrap();
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.fold().unwrap();
     drop(w);
     let ta_fold = n_first(&mut a);
     let fold_same = cmp_recall(&a, &b).0;
     // The worst live tail: a writer one record short of its in-session fold, touching new items in a new session
     // (the probe's links do not change, so its answer still equals embodb's).
-    let mut w = Body::open_rw(&nb).unwrap();
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     w.set_auto_fold(0);
     let st = w.status().unwrap();
     let (j0, limit) = (
@@ -901,11 +920,12 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
     }
     let worst_tail = w.status().unwrap().tail_records;
     let ta_worst = n_first(&mut a);
+    let worst_unindexed = unindexed();
     let worst_same = cmp_recall(&a, &b).0;
     w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
     w.close().unwrap();
     // 50 forgets, then the probes again (the worst-tail items are NXDB-only, so they are forgotten first).
-    let mut w = Body::open_rw(&nb).unwrap();
+    let mut w = tail_switch(Body::open_rw(&nb).unwrap());
     for i in 0..k {
         w.trail_forget(&format!("file:new/{}", letters(i))).unwrap();
     }
@@ -942,6 +962,8 @@ fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
                                    "nxdb_after_fold": ta_fold, "embodb": tb, "tail_records_live": tail,
                                    "tail_records_as_left": tail_left, "nxdb_live_tail_worst": ta_worst,
                                    "tail_records_live_worst": worst_tail,
+                                   "tail_records_live_unindexed": live_unindexed,
+                                   "tail_records_live_worst_unindexed": worst_unindexed,
                                    "same": live_same && left_same && fold_same && worst_same},
            "close_us": close_us,
            "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
@@ -1825,6 +1847,9 @@ fn main() {
     let m: usize = arg(&args, "--pix").map_or(1000, |v| v.parse().unwrap());
     let tasks: usize = arg(&args, "--tasks").map_or(500, |v| v.parse().unwrap());
     let seed: u64 = arg(&args, "--seed").map_or(58, |v| v.parse().unwrap());
+    if args.iter().any(|a| a == "--no-tail-index") {
+        NO_TAIL_INDEX.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     // SECURITY: never write into a folder that already exists (no clobbering of someone else's files).
     std::fs::create_dir(&root).expect("--dir must be a new folder");
     let nd = root.join("nxdb-body");

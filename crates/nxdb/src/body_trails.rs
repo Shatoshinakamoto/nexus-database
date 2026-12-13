@@ -21,6 +21,10 @@
 //            touch would link it again).
 //          The checkpoint segment is keyed blocks (body_kb.rs): one entry per item (its links and the trails
 //          through it), per session and per named trail, so a recall after a reopen reads one block.
+//          NXDB-58.11d: the faculty tracks what changed since the last checkpoint ([`Dirty`]: linked pairs, session
+//          windows, trails-through lists, named trails), so a writer can write the tail index (`body.tail`, see
+//          body.rs): the changed entries as they stand at one journal record, in keyed blocks. A reader puts them
+//          over the checkpoint's entries ([`entry_at`]) and replays only the records after that one.
 // Inputs:  sessions, item references, titles and notes from an agent or a person (UNTRUSTED), stored as data; a
 //          `url:` item is never fetched (no SSRF surface, CWE-918).
 // Outputs: associates (item, strength now), named trails, trails through an item.
@@ -33,7 +37,11 @@
 //   - Arithmetic (CWE-190): fixed-point products in u128 (no overflow: both factors < 2^64), sums saturate, ages
 //     use saturating subtraction.
 //   - Integrity (NIST SI-7): a checkpoint must be self-consistent (every link stored both ways with the same value,
-//     counts and the trails-through index equal to what the entries hold), or it is refused.
+//     counts and the trails-through index equal to what the entries hold), or it is refused. A tail-index entry is
+//     shape-checked as strictly as a checkpoint entry before it is used ([`entry_at`]); `verify` proves the whole
+//     index equal to a replay.
+//   - Bounds of the change tracking (CWE-400): at most [`MAX_DIRTY`] changes are kept; past that the writer keeps
+//     none until its next fold and writes no tail index (readers then scan the whole tail, as before).
 // Dependencies: serde (pinned).
 // =============================================================================
 
@@ -157,6 +165,128 @@ struct EntryRef<'a> {
     m: Option<Meta>,
 }
 
+/// NXDB-58.11d: one entry of the tail index (keyed blocks of `body.tail`), the state at the indexed record of what
+/// changed since the checkpoint: `i:<item>` holds `l` (the links of the item's changed pairs then; `null` = the
+/// link is gone) and / or `x` (the trails through the item then, sorted; empty = none); `s:<session>` holds `s` (its
+/// window then) or nothing (no such session then); `t:<name>` holds `t` (the trail then) or nothing; [`META_KEY`]
+/// holds `m` (the counts then, always present).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TailEntry {
+    #[serde(default)]
+    pub(crate) l: Option<BTreeMap<String, Option<Link>>>,
+    #[serde(default)]
+    pub(crate) x: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) s: Option<Session>,
+    #[serde(default)]
+    pub(crate) t: Option<NamedTrail>,
+    #[serde(default)]
+    pub(crate) m: Option<Meta>,
+}
+
+/// [`TailEntry`] by reference, for encoding without copying the state.
+#[derive(Serialize, Default)]
+struct TailEntryRef<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    l: Option<BTreeMap<&'a str, Option<Link>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<Vec<&'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    s: Option<&'a Session>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    t: Option<&'a NamedTrail>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    m: Option<Meta>,
+}
+
+/// NXDB-58.11d: most changes the faculty tracks between two checkpoints (a changed pair, session, trails-through
+/// list or named trail counts one). Past this nothing is tracked until the next fold, so no tail index is written
+/// (memory and the size of one index write stay bounded, CWE-400).
+pub(crate) const MAX_DIRTY: usize = 1 << 15;
+
+/// NXDB-58.11d: what changed since the last checkpoint, for the tail index. Two faculties with the same state are
+/// equal whatever their history, so equality ignores it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Dirty {
+    /// Changed links, each pair once: the smaller item -> the larger ones.
+    pairs: BTreeMap<String, BTreeSet<String>>,
+    sessions: BTreeSet<String>,
+    /// Items whose list of trails through them changed.
+    through: BTreeSet<String>,
+    trails: BTreeSet<String>,
+    /// Changes held.
+    n: usize,
+    /// More than [`MAX_DIRTY`] changes: nothing is held until [`Dirty::reset`].
+    over: bool,
+}
+
+impl PartialEq for Dirty {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Dirty {
+    /// Whether one more change may be held (past the cap everything is dropped and `over` set).
+    fn room(&mut self) -> bool {
+        if self.over {
+            return false;
+        }
+        if self.n >= MAX_DIRTY {
+            *self = Dirty {
+                over: true,
+                ..Dirty::default()
+            };
+            return false;
+        }
+        true
+    }
+
+    /// The link between `a` and `b` changed (either direction; they are stored both ways with the same value).
+    fn pair(&mut self, a: &str, b: &str) {
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        if self.pairs.get(a).is_some_and(|s| s.contains(b)) || !self.room() {
+            return;
+        }
+        match self.pairs.get_mut(a) {
+            Some(set) => {
+                set.insert(b.to_string());
+            }
+            None => {
+                self.pairs.insert(a.to_string(), BTreeSet::from([b.to_string()]));
+            }
+        }
+        self.n += 1;
+    }
+
+    /// Adds `x` to one of the name sets (when it is new and there is room).
+    fn one(&mut self, which: fn(&mut Dirty) -> &mut BTreeSet<String>, x: &str) {
+        if which(self).contains(x) || !self.room() {
+            return;
+        }
+        which(self).insert(x.to_string());
+        self.n += 1;
+    }
+
+    fn session(&mut self, name: &str) {
+        self.one(|d| &mut d.sessions, name);
+    }
+
+    fn through(&mut self, item: &str) {
+        self.one(|d| &mut d.through, item);
+    }
+
+    fn trail(&mut self, name: &str) {
+        self.one(|d| &mut d.trails, name);
+    }
+
+    /// Nothing changed (after a fold: the checkpoint now holds the state).
+    pub(crate) fn reset(&mut self) {
+        *self = Dirty::default();
+    }
+}
+
 /// The trails faculty.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Trails {
@@ -167,6 +297,8 @@ pub struct Trails {
     pub(crate) trails: BTreeMap<String, NamedTrail>,
     /// item -> names of the trails through it (derived from `trails`).
     through: BTreeMap<String, BTreeSet<String>>,
+    /// NXDB-58.11d: changes since the checkpoint this faculty was decoded from (or the last fold).
+    pub(crate) dirty: Dirty,
 }
 
 /// Checks a typed reference such as `symbol:src/a.rs:Foo::bar`.
@@ -398,6 +530,136 @@ pub(crate) fn meta_entry(e: Entry) -> Result<Meta, String> {
             t: None,
         } if m.links <= MAX_LINKS as u64 && m.sessions <= MAX_SESSIONS as u64 => Ok(m),
         _ => Err("trails checkpoint malformed".into()),
+    }
+}
+
+/// Message of a tail-index entry that breaks the entry rules: the reader then stops using the index and reads the
+/// journal records it skipped instead (NXDB-58.11d).
+pub(crate) const TAIL_MALFORMED: &str = "trails tail index malformed";
+
+/// NXDB-58.11d: checkpoint entry `key` as it stood at the tail index's record: the index's entry (`tail`) over the
+/// checkpoint's (`base`, read only when the index entry does not replace it whole). `Ok(None)` = no such entry then.
+/// An item's index links replace or remove single links of its checkpoint links; its index trails-through list
+/// replaces the checkpoint's; a session, trail or counts entry replaces the checkpoint's.
+///
+/// # Errors
+/// [`TAIL_MALFORMED`] for an index entry that breaks the entry rules; `base`'s errors (the checkpoint's) as they
+/// are.
+///
+/// # Security
+/// The index entry is shape-checked as strictly as a checkpoint entry (references, names, windows, trails, caps)
+/// before it is used, so the merged entry passes the checks a checkpoint entry passes (CWE-20). Its bytes were
+/// checked against SHA-256 hashes under the index header's hash (NIST SI-7); `verify` proves the whole index equal
+/// to a replay of the journal.
+pub(crate) fn entry_at(
+    key: &str,
+    tail: Option<TailEntry>,
+    base: impl FnOnce() -> Result<Option<Entry>, String>,
+) -> Result<Option<Entry>, String> {
+    let Some(TailEntry { l, x, s, t, m }) = tail else {
+        return base();
+    };
+    let bad = || TAIL_MALFORMED.to_string();
+    match key.split_once(':') {
+        None if key == META_KEY => {
+            if l.is_some() || x.is_some() || s.is_some() || t.is_some() {
+                return Err(bad());
+            }
+            let m = meta_entry(Entry { m, ..Entry::default() }).map_err(|_| bad())?;
+            Ok(Some(Entry {
+                m: Some(m),
+                ..Entry::default()
+            }))
+        }
+        Some(("s", name)) => {
+            if l.is_some() || x.is_some() || t.is_some() || m.is_some() {
+                return Err(bad());
+            }
+            check_name(name).map_err(|_| bad())?;
+            let Some(s) = s else {
+                return Ok(None);
+            };
+            let s = session_entry(
+                name,
+                Entry {
+                    s: Some(s),
+                    ..Entry::default()
+                },
+            )
+            .map_err(|_| bad())?;
+            Ok(Some(Entry {
+                s: Some(s),
+                ..Entry::default()
+            }))
+        }
+        Some(("t", name)) => {
+            if l.is_some() || x.is_some() || s.is_some() || m.is_some() {
+                return Err(bad());
+            }
+            check_name(name).map_err(|_| bad())?;
+            let Some(t) = t else {
+                return Ok(None);
+            };
+            let t = trail_entry(
+                name,
+                Entry {
+                    t: Some(t),
+                    ..Entry::default()
+                },
+            )
+            .map_err(|_| bad())?;
+            Ok(Some(Entry {
+                t: Some(t),
+                ..Entry::default()
+            }))
+        }
+        Some(("i", item)) => {
+            if s.is_some() || t.is_some() || m.is_some() || (l.is_none() && x.is_none()) {
+                return Err(bad());
+            }
+            check_ref(item).map_err(|_| bad())?;
+            if l.as_ref()
+                .is_some_and(|l| l.is_empty() || l.keys().any(|b| b == item || check_ref(b).is_err()))
+            {
+                return Err(bad());
+            }
+            if x.as_ref()
+                .is_some_and(|x| x.windows(2).any(|w| w[0] >= w[1]) || x.iter().any(|n| check_name(n).is_err()))
+            {
+                return Err(bad());
+            }
+            let (mut links, base_x) = match base()? {
+                Some(e) => {
+                    let (bl, bx) = item_entry(item, e)?;
+                    (bl.unwrap_or_default(), bx)
+                }
+                None => (BTreeMap::new(), None),
+            };
+            for (b, v) in l.into_iter().flatten() {
+                match v {
+                    Some(v) => {
+                        links.insert(b, v);
+                    }
+                    None => {
+                        links.remove(&b);
+                    }
+                }
+            }
+            let x = match x {
+                Some(x) => (!x.is_empty()).then_some(x),
+                None => base_x,
+            };
+            let l = (!links.is_empty()).then_some(links);
+            if l.is_none() && x.is_none() {
+                return Ok(None);
+            }
+            Ok(Some(Entry {
+                l,
+                x,
+                ..Entry::default()
+            }))
+        }
+        _ => Err(bad()),
     }
 }
 
@@ -701,11 +963,14 @@ impl Trails {
                 .map(|(k, _)| k.clone())
             {
                 self.sessions.remove(&old);
+                self.dirty.session(&old);
             }
         }
         let others = window_push(self.sessions.entry(session.to_string()).or_default(), item, at);
+        self.dirty.session(session);
         for (dist, other) in others.iter().enumerate() {
             let add = add_q32(dist);
+            self.dirty.pair(item, other);
             for (a, b) in [(item, other.as_str()), (other.as_str(), item)] {
                 let m = self.links.entry(a.to_string()).or_default();
                 let old = m.get(b).copied();
@@ -741,6 +1006,7 @@ impl Trails {
 
     /// Removes the link between `a` and `b` (both directions).
     fn remove_pair(&mut self, a: &str, b: &str) {
+        self.dirty.pair(a, b);
         for (x, y) in [(a, b), (b, a)] {
             if let Some(m) = self.links.get_mut(x) {
                 if m.remove(y).is_some() {
@@ -756,7 +1022,9 @@ impl Trails {
     /// Ends a session (forgets its window; links stay). An unknown session is nothing to do.
     pub(crate) fn apply_end(&mut self, session: &str) -> Result<(), String> {
         check_name(session)?;
-        self.sessions.remove(session);
+        if self.sessions.remove(session).is_some() {
+            self.dirty.session(session);
+        }
         Ok(())
     }
 
@@ -773,6 +1041,7 @@ impl Trails {
     pub(crate) fn apply_save(&mut self, name: &str, title: &str, steps: &[TrailStep], t: u64) -> Result<(), String> {
         self.check_save(name, title, steps)?;
         self.unindex(name);
+        self.dirty.trail(name);
         let tr = NamedTrail {
             title: title.to_string(),
             created_ms: t,
@@ -780,6 +1049,7 @@ impl Trails {
         };
         for s in &tr.steps {
             self.through.entry(s.item.clone()).or_default().insert(name.to_string());
+            self.dirty.through(&s.item);
         }
         self.trails.insert(name.to_string(), tr);
         Ok(())
@@ -789,6 +1059,7 @@ impl Trails {
     fn unindex(&mut self, name: &str) {
         if let Some(old) = self.trails.get(name) {
             for s in &old.steps {
+                self.dirty.through(&s.item);
                 if let Some(set) = self.through.get_mut(&s.item) {
                     set.remove(name);
                     if set.is_empty() {
@@ -812,16 +1083,24 @@ impl Trails {
         for b in others {
             self.remove_pair(item, &b);
         }
-        for name in self.through.remove(item).unwrap_or_default() {
-            if let Some(tr) = self.trails.get_mut(&name) {
-                tr.steps.retain(|s| s.item != item);
-                if tr.steps.is_empty() {
-                    self.trails.remove(&name);
+        if let Some(names) = self.through.remove(item) {
+            self.dirty.through(item);
+            for name in names {
+                self.dirty.trail(&name);
+                if let Some(tr) = self.trails.get_mut(&name) {
+                    tr.steps.retain(|s| s.item != item);
+                    if tr.steps.is_empty() {
+                        self.trails.remove(&name);
+                    }
                 }
             }
         }
-        for s in self.sessions.values_mut() {
+        for (n, s) in self.sessions.iter_mut() {
+            let before = s.items.len();
             s.items.retain(|x| x != item);
+            if s.items.len() != before {
+                self.dirty.session(n);
+            }
         }
         self.sessions.retain(|_, s| !s.items.is_empty());
         Ok(before - self.link_count)
@@ -864,6 +1143,69 @@ impl Trails {
         );
         // The counts sit in a block of their own: a keyed recall after a waiting touch reads them every time.
         crate::body_kb::encode_paged(&m, &|k| k == META_KEY)
+    }
+
+    /// NXDB-58.11d: the tail index of this state (keyed blocks of [`TailEntry`]): every entry that changed since the
+    /// checkpoint the faculty was decoded from (or the last fold), as it stands now, plus the counts. Sorted maps,
+    /// so equal states and changes give equal bytes (`verify` compares them). `None` when more than [`MAX_DIRTY`]
+    /// changes were made (no index is written then).
+    ///
+    /// # Errors
+    /// Sizes past the keyed-block index fields.
+    pub(crate) fn tail_index(&self) -> Result<Option<Vec<u8>>, String> {
+        let d = &self.dirty;
+        if d.over {
+            return Ok(None);
+        }
+        // The changed links, per item (both directions of each changed pair; `None` = gone), then one entry per item.
+        // A link is stored both ways with the same value, so each pair is looked up once, from its smaller item.
+        let mut per: BTreeMap<&str, BTreeMap<&str, Option<Link>>> = BTreeMap::new();
+        let mut back: Vec<(&str, &str, Option<Link>)> = Vec::new();
+        for (a, bs) in &d.pairs {
+            let la = self.links.get(a);
+            let pa: BTreeMap<&str, Option<Link>> = bs
+                .iter()
+                .map(|b| (b.as_str(), la.and_then(|m| m.get(b)).copied()))
+                .collect();
+            back.extend(pa.iter().map(|(b, v)| (*b, a.as_str(), *v)));
+            per.insert(a.as_str(), pa);
+        }
+        back.sort_unstable_by(|x, y| x.0.cmp(y.0));
+        for g in back.chunk_by(|x, y| x.0 == y.0) {
+            per.entry(g[0].0)
+                .or_default()
+                .extend(g.iter().map(|(_, a, v)| (*a, *v)));
+        }
+        let mut m: BTreeMap<String, TailEntryRef<'_>> = BTreeMap::new();
+        for (a, l) in per {
+            m.entry(format!("i:{a}")).or_default().l = Some(l);
+        }
+        for a in &d.through {
+            m.entry(format!("i:{a}")).or_default().x = Some(
+                self.through
+                    .get(a)
+                    .map(|x| x.iter().map(String::as_str).collect())
+                    .unwrap_or_default(),
+            );
+        }
+        for n in &d.sessions {
+            m.entry(format!("s:{n}")).or_default().s = self.sessions.get(n);
+        }
+        for n in &d.trails {
+            m.entry(format!("t:{n}")).or_default().t = self.trails.get(n);
+        }
+        m.insert(
+            META_KEY.into(),
+            TailEntryRef {
+                m: Some(Meta {
+                    links: self.link_count as u64,
+                    sessions: self.sessions.len() as u64,
+                }),
+                ..TailEntryRef::default()
+            },
+        );
+        // The counts sit in a block of their own, as in the checkpoint (a recall after a waiting touch reads them).
+        crate::body_kb::encode_paged(&m, &|k| k == META_KEY).map(Some)
     }
 
     /// Rebuilds the faculty from checkpoint entries, checking every entry, the caps, that every link is stored
@@ -1175,5 +1517,172 @@ mod tests {
         let b = t.encode().unwrap();
         let e = crate::body_kb::decode_all::<Entry>(&b, MAX_ENTRIES, MAX_KEY_BYTES).unwrap();
         assert_eq!(Trails::from_entries(e).unwrap(), t);
+    }
+
+    /// Test view of an entry (`Entry` has no `Serialize`): `null` = absent.
+    fn ev(e: Option<Entry>) -> serde_json::Value {
+        e.map_or(
+            serde_json::Value::Null,
+            |e| serde_json::json!({"l": e.l, "x": e.x, "s": e.s, "t": e.t, "m": e.m}),
+        )
+    }
+
+    /// Random trails operations (touches over `sessions` sessions, ends, saves, forgets).
+    fn random_ops(t: &mut Trails, rnd: &mut dyn FnMut(u64) -> u64, n: usize, sessions: u64, at: &mut i64) {
+        let item = |k: u64| format!("{}:{k}", ["file", "symbol", "task"][(k % 3) as usize]);
+        for _ in 0..n {
+            *at += rnd(3_600_000) as i64;
+            let it = item(rnd(40));
+            match rnd(100) {
+                0..=74 => t.apply_touch(&format!("s{}", rnd(sessions)), &it, *at).unwrap(),
+                75..=82 => t.apply_end(&format!("s{}", rnd(sessions))).unwrap(),
+                83..=88 => drop(t.apply_forget(&it).unwrap()),
+                _ => {
+                    let steps: Vec<TrailStep> = (0..1 + rnd(4))
+                        .map(|_| TrailStep {
+                            item: item(rnd(40)),
+                            note: None,
+                        })
+                        .collect();
+                    t.apply_save(&format!("t{}", rnd(4)), "title", &steps, *at as u64)
+                        .unwrap();
+                }
+            }
+        }
+    }
+
+    /// NXDB-58.11d: for EVERY key, the tail index over the checkpoint's entries is the entry of the state now (the
+    /// change tracking misses nothing: touches, ends, forgets, saves, and sessions dropped past the session cap).
+    #[test]
+    fn the_tail_index_over_the_checkpoint_is_the_state_now() {
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut rnd = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for seed in 0..6u64 {
+            let mut t = Trails::default();
+            let mut at = 1_700_000_000_000i64;
+            random_ops(&mut t, &mut rnd, 400, 8, &mut at);
+            let base_bytes = t.encode().unwrap();
+            let decode = |b: &[u8]| crate::body_kb::decode_all::<Entry>(b, MAX_ENTRIES, MAX_KEY_BYTES).unwrap();
+            let mut base = decode(&base_bytes);
+            // As a writer's faculty after a fold: changes are tracked from the checkpoint on.
+            t.dirty.reset();
+            // Seeds 4 and 5 open more sessions than the cap, so the least recently touched ones are dropped.
+            let sessions = if seed >= 4 { MAX_SESSIONS as u64 + 60 } else { 8 };
+            random_ops(&mut t, &mut rnd, 300 + seed as usize * 200, sessions, &mut at);
+            let kb = t.tail_index().unwrap().unwrap();
+            let mut tail = crate::body_kb::decode_all::<TailEntry>(&kb, MAX_ENTRIES, MAX_KEY_BYTES).unwrap();
+            let mut now = decode(&t.encode().unwrap());
+            let keys: BTreeSet<String> = base.keys().chain(now.keys()).chain(tail.keys()).cloned().collect();
+            assert!(tail.contains_key(META_KEY));
+            for k in keys {
+                let b = base.remove(&k);
+                let got = entry_at(&k, tail.remove(&k), || Ok(b)).unwrap();
+                assert_eq!(ev(got), ev(now.remove(&k)), "seed {seed} key {k}");
+            }
+            // Equal state and changes give equal bytes (verify compares them).
+            assert_eq!(t.clone().tail_index().unwrap().unwrap(), kb);
+        }
+    }
+
+    /// NXDB-58.11d: past [`MAX_DIRTY`] changes nothing is tracked and no tail index is made, until a fold resets it.
+    #[test]
+    fn past_the_change_cap_there_is_no_tail_index() {
+        let mut t = Trails::default();
+        let mut k = 0i64;
+        while !t.dirty.over {
+            t.apply_touch("s", &format!("file:{}", k % 5000), k).unwrap();
+            k += 1;
+        }
+        assert!(t.dirty.pairs.is_empty() && t.dirty.n == 0, "nothing held past the cap");
+        assert!(t.tail_index().unwrap().is_none());
+        t.dirty.reset();
+        t.apply_touch("s", "file:x", k).unwrap();
+        assert!(t.tail_index().unwrap().is_some());
+    }
+
+    /// NXDB-58.11d: a tail-index entry that breaks the entry rules is refused as such (the reader then drops the
+    /// index); a good one replaces or edits the checkpoint's entry as documented.
+    #[test]
+    fn tail_index_entries_are_checked_and_merged() {
+        let te = |j: serde_json::Value| -> TailEntry { serde_json::from_value(j).unwrap() };
+        let none = || Ok(None);
+        for (k, j) in [
+            (
+                "#",
+                serde_json::json!({"l": {"file:b": [1, 1]}, "m": {"links": 0, "sessions": 0}}),
+            ),
+            ("#", serde_json::json!({"m": {"links": 2_000_000, "sessions": 0}})),
+            ("#", serde_json::json!({})),
+            (
+                "s:a",
+                serde_json::json!({"t": {"title": "t", "created_ms": 1, "steps": [{"item": "file:a"}]}}),
+            ),
+            ("s:bad name", serde_json::json!({})),
+            ("s:a", serde_json::json!({"s": {"last": 1, "items": []}})),
+            (
+                "t:n",
+                serde_json::json!({"t": {"title": "t", "created_ms": 1, "steps": []}}),
+            ),
+            ("t:n", serde_json::json!({"m": {"links": 0, "sessions": 0}})),
+            ("i:file:a", serde_json::json!({})),
+            ("i:file:a", serde_json::json!({"l": {}})),
+            ("i:file:a", serde_json::json!({"l": {"file:a": [1, 1]}})),
+            ("i:file:a", serde_json::json!({"l": {"exe:b": [1, 1]}})),
+            ("i:file:a", serde_json::json!({"x": ["b", "a"]})),
+            ("i:file:a", serde_json::json!({"x": ["bad name"]})),
+            ("i:exe:a", serde_json::json!({"x": []})),
+            ("q:a", serde_json::json!({"x": []})),
+        ] {
+            assert_eq!(
+                entry_at(k, Some(te(j.clone())), none).unwrap_err(),
+                TAIL_MALFORMED,
+                "{k} {j}"
+            );
+        }
+        assert!(serde_json::from_value::<TailEntry>(serde_json::json!({"z": 1})).is_err());
+        // Merges: links set and removed over the checkpoint's; trails-through replaced; an emptied item is gone.
+        let base = || {
+            Ok(Some(Entry {
+                l: Some(BTreeMap::from([
+                    ("file:b".into(), Link(5, 1)),
+                    ("file:c".into(), Link(6, 1)),
+                ])),
+                x: Some(vec!["n".into()]),
+                ..Entry::default()
+            }))
+        };
+        let got = entry_at(
+            "i:file:a",
+            Some(te(serde_json::json!({"l": {"file:b": null, "file:d": [7, 2]}}))),
+            base,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            got.l.unwrap(),
+            BTreeMap::from([("file:c".into(), Link(6, 1)), ("file:d".into(), Link(7, 2))])
+        );
+        assert_eq!(got.x.unwrap(), vec!["n".to_string()]);
+        let got = entry_at(
+            "i:file:a",
+            Some(te(serde_json::json!({"l": {"file:b": null, "file:c": null}, "x": []}))),
+            base,
+        )
+        .unwrap();
+        assert!(got.is_none(), "no links and no trails through: no entry");
+        assert!(entry_at("s:a", Some(te(serde_json::json!({}))), base)
+            .unwrap()
+            .is_none());
+        // A checkpoint entry that fails is the checkpoint's error, not the index's.
+        let broken = || Err::<Option<Entry>, String>("trails checkpoint malformed".into());
+        assert_eq!(
+            entry_at("i:file:a", Some(te(serde_json::json!({"x": ["n"]}))), broken).unwrap_err(),
+            "trails checkpoint malformed"
+        );
     }
 }

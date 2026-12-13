@@ -1,5 +1,43 @@
 # Security log
 
+## 2026-12-13 — Body tail index: a cache that is used only when bound and checked (NXDB-58.11d)
+- **Type:** hardening (new on-disk cache read from untrusted bytes; fail closed to the plain journal scan)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-59, CWE-345, CWE-367, CWE-400, CWE-732, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`TailHead`, `read_tail`, `write_tail`, `open_tail`, `mark_tail`,
+  `open_inner`, `Skip`, `Src::load_skipped`, `trails_through_tail`, `verify`), `crates/nxdb/src/body_trails.rs`
+  (`Dirty`, `tail_index`, `TailEntry`, `entry_at`), `crates/nxdb/src/partition.rs` (`LazySegment::unchunked`),
+  `crates/nxdb/src/catalog.rs`
+- **What changed:** a writer now also writes `body.tail`, a cache of what the journal tail changed in the trails, and
+  a reader may skip chain-checking the tail records it covers.
+- **Why it is secure now:** (1) Integrity and binding (NIST SI-7, CWE-345): nothing in the file is used unless the
+  header's SHA-256 matches; the header must name the checkpoint just read (manifest root, sequence, journal length),
+  and the record it names must lie at its offsets on the journal with its sequence, time and hash, chaining on to the
+  journal's end; each block is hashed under the header's index hash when read; a merged entry must pass the
+  checkpoint entry's checks. Any failure (torn, stale, of another body, damaged) means the full tail scan, so a bad
+  index can cost time but not change an answer through accident or staleness. (2) Skipped records are still checked:
+  every other faculty, a full trails decode, a fold and `verify` read them once, chain- and SHA-256-checked, and must
+  end on the indexed record's hash (`body_damaged` otherwise). (3) `verify` replays the journal and compares the
+  index byte for byte with what a writer would write at its record; a well-hashed index that differs fails verify.
+  (4) Ordering: the index is written only after the record it names is written and synced, never by a poisoned
+  writer, so it never covers a record a crash could lose. (5) Files (CWE-59, CWE-367, CWE-732): the temp file is
+  created new (`create_new`, never follows a link), 0600 / owner-only ACL, renamed into place; the index is opened
+  with `O_NOFOLLOW | O_NONBLOCK` and checked to be a regular file (a link is refused, as at every body path);
+  leftover temp files are removed by the next writer by exact name. (6) Bounds (CWE-400, CWE-770): blocks at most 64
+  MiB and exactly the file length minus the header; the skipped range at most 1 MiB; the writer's change set capped at
+  32,768 entries (past that no index until the next fold).
+- **Accepted risk:** as for the checkpoint, the hashes are self-hashes, not signatures: someone able to write the
+  owner-only body folder can write an index that checks and differs from the journal, and keyed trail recalls follow
+  it until the next fold; `verify` detects it, and deleting `body.tail` is always safe. The file holds trail items in
+  clear text, as the journal does (owner-only).
+- **Verification:** `cargo test -p nxdb` (new tests: index answers equal a replay of the whole tail over 6 seeds and
+  writer reopens; torn files, flipped header bytes and sampled block bytes, nine re-hashed header edits, forged blocks
+  or faculty bits, a stale index after a fold, a link at its path and a leftover temp file: no answer changes and
+  `verify` reports or refuses each; owner-only mode; written within 2 KiB and at close, removed by fold, trim and the
+  switch): 296 / 296 pass; `cargo clippy -p nxdb --all-targets -- -D warnings` clean; Windows type check of the body
+  files (`cargo check --target x86_64-pc-windows-msvc`) clean; gitleaks on the changed files: no leaks. Bench L: the
+  same answers as embodb on every run, with the index and without.
+
 ## 2026-12-13 — Body files opened without a path race; paged keyed-block pages checked before use (NXDB-58.11b)
 - **Type:** hardening (open path of owner-only body files; new on-disk index layout read from untrusted bytes; fail
   closed)
