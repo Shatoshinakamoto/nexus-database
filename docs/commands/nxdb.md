@@ -168,9 +168,49 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
+| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v1`: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
+| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}}` |
+| `body verify <body-dir>` | folder | path | required | | Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; prints `{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes}`; exit 1 on any damage |
+| `body fold <body-dir>` | folder | path | required | | Writes a checkpoint now (also automatic every 20,000 records); keeps the journal |
+| `body trim <body-dir>` | folder | path | required | | Folds, writes the state as the new base and starts an empty journal; **drops history before now** (`history --at` earlier moments then fails) |
+| `body observe <body-dir>` | folder | path | required | | NXDB-58.1: records a screen; prints `{id, app, source, label, seen, new}` |
+| | `--app APP` | string | required | 1..64 of `A-Z a-z 0-9 . _ - :` | The app the screen belongs to |
+| | `--tree FILE` | path | one of tree / frame | JSON `{role, name?, children?}`, at most 64 MiB, depth < 64, at most 20,000 nodes | Accessibility tree; names are hashed (digit-masked), password names dropped |
+| | `--frame FILE --width W --height H` | path, ints | one of tree / frame | W 9..16,384, H 8..16,384, file = W x H bytes (8-bit gray), at most 16 MiB | Picture state: reduced to a 64-bit difference hash; the nearest known picture state within 6 bits is the same screen |
+| `body record <body-dir>` | folder | path | required | | Records an action's outcome; prints `[ok, fail]` of the edge |
+| | `--from ID` / `--to ID` | 32 hex | required | known states, same app unless `--kind open` | Where the action started and where it led |
+| | `--kind KIND` | string | required | `click, double_click, right_click, type, key, scroll, open, wait` | Action kind (typed text is never stored) |
+| | `--target T` | string | empty | at most 256 bytes, no `\|`, no control characters | Selector or key chord |
+| | `--ok` / `--fail` | switch | required | exactly one | Outcome |
+| `body label <body-dir> <state-id> <label>` | folder, id, text | | required | label printable, at most 128 bytes, unique per app | Names a state; prints the state |
+| `body plan <body-dir>` | folder | path | required | | Read-only: most reliable route; prints `{steps[{from, action, to, reliability}], probability}` or `null` |
+| | `--from ID` | 32 hex | required | | Start state |
+| | `--to ID` / `--to-label LABEL` | 32 hex / text | one required | label of the start state's app | Goal |
+| | `--min-reliability R` | float | 0.2 | 0..1 | Edges below this are not used |
+| `body task add <body-dir> <title>` | folder, text | | required | title 1..512 bytes | NXDB-58.2: adds a task; prints it |
+| | `--parent ID` | int | none | an open task | Parent task |
+| | `--check TEXT` | string | none | at most 2 KiB | How to check it is done |
+| | `--max-attempts N` | int | 3 | 1..20 | Tries before `failed` |
+| `body task dep <body-dir> <task> <needs>` | folder, ids | | required | no self, ancestor or cycle | `task` waits for `needs` |
+| `body task next <body-dir>` | folder | path | required | | Read-only: ready leaves, oldest first |
+| | `--limit N` | int | 10 | 1..1,000 | How many |
+| `body task start <body-dir> <id>` | folder, id | | required | a ready leaf | Starts the step; prints `{task, token, until_ms}`. The token is printed once and only its hash is stored |
+| | `--lease-secs N` | int | 600 | 1..86,400 | Lease length |
+| `body task finish <body-dir> <id>` | folder, id | | required | a running task | Finishes or fails one attempt; prints the task |
+| | `--token TOKEN` | 32 hex | required | the lease token from `start` | Proof of the lease (visible in the process list while the command runs; it only finishes this step) |
+| | `--ok` / `--fail` | switch | required | exactly one | Outcome (`--fail` retries until `max_attempts`) |
+| | `--result TEXT` | string | empty | at most 8 KiB | Result note |
+| `body task recover <body-dir>` | folder | path | required | | Returns steps whose lease expired to pending; prints `{recovered}` |
+| | `--now MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | The moment leases are compared with |
+| `body task list <body-dir>` / `body task checklist <body-dir>` | folder | path | required | | Read-only: every task (JSON), or the checklist text (✓ done, ✱ running, ✗ failed, ⊘ blocked, ○ pending) |
+| `body history <body-dir>` | folder | path | required | | Read-only: the body as it was at a moment: `{at, status, checklist}` |
+| | `--at MOMENT` | time | required | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970, not before the last trim | The moment |
+| `body log <body-dir>` | folder | path | required | | Read-only: journal records `[{seq, t, h, op}]` (task text included; screen text never stored) |
+| | `--from MOMENT` / `--to MOMENT` | time | all | | Time range |
+| | `--limit N` | int | 100 | 1..100,000 | Records shown |
 | `db init <new-db-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-59: creates a database folder with `catalogs/` and the genesis catalog (generation 0, no members); prints `{database, generation, catalog_root, genesis_root, members, files, bytes, seconds}` ([feature](../features/database-catalog.md), [format](../files/nxdb-catalog.md)) |
 | | `--name NAME` | string | required | 1..64 of `[A-Za-z0-9._-]`, not starting with `.` | Database name, kept in every generation |
-| `db commit <db-dir>` | folder | path | required | a database from `db init` | Writes the next generation: every member captured under its store's edit lock (each partition read and checked, other files hashed); links, unfinished writes (`.next`, temp files), files that do not verify and overlapping members are refused; prints the same report as `init` |
+| `db commit <db-dir>` | folder | path | required | a database from `db init` | Writes the next generation: every member captured under its store's edit lock (a body folder, kind `embodied`, under its writer lock after a full `body verify`; a torn journal tail is refused) (each partition read and checked, other files hashed); links, unfinished writes (`.next`, temp files), files that do not verify and overlapping members are refused; prints the same report as `init` |
 | | `--add NAME=PATH` | string, repeatable | none | NAME 1..32 of `[a-z0-9_-]`; PATH relative, 1..4 parts of `[A-Za-z0-9._-]`, an `nxdb-store-v1` folder inside the database | Adds a member (at most 4,096 `--add` / `--remove` in all) |
 | | `--remove NAME` | string, repeatable | none | an existing member | Drops a member from the new generation (its files are not touched) |
 | `db verify <db-dir>` | folder | path | required | | Read-only: compares today's files with a generation; prints `{database, generation, catalog_root, genesis_root, full, ok, members[{name, files, missing, changed, unlisted, missing_paths, changed_paths, unlisted_paths}], seconds}` (100 paths per list); exit 1 when anything differs |
@@ -209,6 +249,9 @@ cache holds only chunk-verified data and never writes to disk.
 ## Examples
 
 ```sh
+# embodied body (NXDB-58): screen map + task list in one journal
+nxdb body init ~/agent-body && nxdb body observe ~/agent-body --app editor --tree home.json
+nxdb body task add ~/agent-body "Ship it" && nxdb body verify ~/agent-body
 # basic
 nxdb detect /home/user/models
 # common: measure a drive gently, then plan

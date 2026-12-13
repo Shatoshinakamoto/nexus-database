@@ -1,0 +1,106 @@
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.lock` (`nxdb-embodied-v1`, NXDB-58.0)
+
+**What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas and task ledger) in one
+hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
+(`crates/nxdb/src/body.rs`). **Read by:** the same, `nxdb db` (catalog members of kind `embodied`), later the
+runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
+[features/embodied-body.md](../features/embodied-body.md).
+
+## Folder
+
+| Path | What | Written |
+|---|---|---|
+| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 256 KiB | by `fold` (automatic every 20,000 records) and `trim`, temp file + atomic rename |
+| `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed |
+| `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
+| `body.lock` | empty file holding the OS advisory writer lock; not listed in catalogs | created by the first writer |
+
+Unix: the folder is created 0700 and every file 0600. Windows: owner-only, non-inherited ACLs (`winacl.rs`). Links and
+special files are refused. A writer removes journals and bases the checkpoint does not name, and its own temp files,
+left by a crash (exact name patterns only).
+
+## Checkpoint attributes
+
+| Attribute | Type | Meaning |
+|---|---|---|
+| `body_format` | string | `nxdb-embodied-v1` |
+| `seq` | decimal | sequence of the last record folded in |
+| `head` | 64 hex | `h` of that record (the genesis head for 0) |
+| `t` | decimal | its time, Unix ms |
+| `journal_len` | decimal | bytes of the journal folded in (where the tail starts) |
+| `base_seq`, `base_head`, `base_t` | decimal, 64 hex, decimal | where the journal starts: the record before its first line; 0 / genesis / 0 until a `trim` |
+
+Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are canonical (no sign, no leading zero).
+
+Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
+`{id: task}`; strict JSON (unknown keys refused), at most 1 GiB each.
+
+| Atlas state key | Type | Meaning |
+|---|---|---|
+| (map key) | 32 hex | state id: first 32 hex of SHA-256(`NEXUS-ATLAS-TREE-V1\0<app>\0<canonical tree>`) or (`NEXUS-ATLAS-PIX-V1\0<app>\0<16 hex hash>`), as nexus-embodb |
+| `app` | string | 1..64 of `A-Z a-z 0-9 . _ - :` |
+| `source` | string | `tree` or `pixels` |
+| `dhash` | u64 | picture hash (present exactly for `pixels`) |
+| `nodes` | u64 | tree nodes (0 for pictures) |
+| `label` | string | optional, printable, at most 128 bytes, unique per app |
+| `seen`, `first_ms`, `last_ms` | u64 | sightings and times |
+
+| Atlas edge key | Type | Meaning |
+|---|---|---|
+| `from`, `to` | 32 hex | states (same app unless the action is `open`) |
+| `action` | string | `kind\|target`; kind in `click, double_click, right_click, type, key, scroll, open, wait`; target at most 256 bytes, no `\|`, no control characters |
+| `ok`, `fail`, `last_ms` | u64 | outcome counts and time |
+| `peer` | bool | counts from a peer pack (dropped by the first local try; never re-shared); absent = false |
+
+| Ledger task key | Type | Meaning |
+|---|---|---|
+| (map key) | u64 | task id, from 1, in creation order |
+| `parent` | u64 | optional, an earlier task |
+| `title` | string | 1..512 bytes, no control characters except tab / newline |
+| `check` | string | optional, at most 2 KiB |
+| `status` | string | `pending`, `running`, `done`, `failed` |
+| `attempts`, `max_attempts` | u32 | tries so far; 1..20 allowed |
+| `lease`, `lease_until` | 32 hex, u64 | present exactly while `running`: the lease id (hash of the token, never the token) and expiry |
+| `result` | string | optional, at most 8 KiB |
+| `created_ms`, `updated_ms` | u64 | times |
+| `needs` | array of u64 | tasks it waits on; absent = none |
+
+## Journal line
+
+```
+<seq> <t> <prev> <h> <op json>\n
+```
+
+* `seq`: base + 1, base + 2, ... (canonical decimal); `t`: Unix ms, never smaller than the line before;
+  `prev`: `h` of the line before (or `base_head`); `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`), 64
+  lower-case hex.
+* A line is at most 32 KiB; the journal at most 4 GiB.
+* A final line without `\n` is an unfinished write (ignored; cut by the next writer). Any other line that does not
+  parse, chain or hash is damage: the body does not open and `verify` fails.
+
+| `op.k` | Fields | Faculty rule applied on write and on every replay |
+|---|---|---|
+| `atlas_state` | `id, app, source, dhash?, nodes` | new state or one more sighting; id shape, app allow-list, source matches `dhash`, caps |
+| `atlas_edge` | `from, action, to, ok` | both states known, same app unless `open`, action allow-list; a peer edge's counts reset first |
+| `atlas_label` | `id, label` | state known, label printable and free in its app |
+| `task_add` | `id, parent?, title, check?, max_attempts` | `id` = next id; parent open; text bounds |
+| `task_dep` | `task, needs` | both known, not itself, not an ancestor, no cycle (inherited dependencies included) |
+| `task_start` | `id, lease, until` | ready leaf; `lease` 32 hex; lease length 1 s..24 h |
+| `task_finish` | `id, lease, ok, result` | running, the lease id matches; done / retry / failed; parents finish |
+| `task_recover` | `ids, now` | every id running with a lease that expired before `now` |
+
+Unknown `k` values and unknown fields are refused.
+
+## Changing this format
+
+A new operation or field is a new format name (`nxdb-embodied-v2`); readers refuse names they do not know. Faculties
+added in later waves (code graph, skills, ...) add operations and checkpoint segments under a new format name, with a
+hostile-input test, a replay test and a verify test.
+
+## Risks of misuse
+
+* Editing the journal by hand breaks the chain on purpose: the body will not open. Restore from a copy or a catalog
+  member instead.
+* The journal holds task titles, checks and results in clear text (it is owner-only, not encrypted): do not put
+  secrets in task text (vault handles come with NXDB-58.17).
+* `trim` drops history before now: run it only when the time travel is no longer needed.

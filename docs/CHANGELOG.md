@@ -2,6 +2,35 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.0..58.2: embodied body spine, screen atlas and task ledger)
+
+### Added
+- `nxdb::body` (`crates/nxdb/src/body.rs`, NXDB-58.0): an embodied body folder (`nxdb-embodied-v1`) where every
+  change of every faculty is one hash-chained journal line (`fdatasync`-ed), folded into a chunk-verified checkpoint
+  partition; open = checkpoint + journal tail; torn last line ignored and cut; `verify` (whole chain, every record
+  re-checked, checkpoint = replay), `history_at`, `records`, `fold` (also every 20,000 records), `trim`.
+- `nxdb::body_atlas` (NXDB-58.1, EMB-1 carried over): screen states (hashed, digit-masked tree structure or 64-bit
+  picture hash), allow-listed actions, outcome counts, most reliable routes, labels, peer-edge reset; ids computed as
+  nexus-embodb; picture states found through a band index.
+- `nxdb::body_ledger` (NXDB-58.2, EMB-2 carried over): task tree, dependencies with cycle checks, leases, recovery,
+  retries, parent auto-finish, blocked dependents, checklist.
+- `nxdb body init / status / verify / fold / trim / observe / record / label / plan / history / log / task
+  add|dep|next|start|finish|recover|list|checklist`.
+- Catalog member kind `embodied`: `nxdb db commit --add` on a body folder captures it under the body's writer lock
+  after a full verify (`body.lock` is not listed).
+- Tests: `body::tests` (10), `tests/body_faculties.rs` (18: all 17 nexus-embodb atlas / ledger tests mirrored, plus a
+  kill test at every byte of the last record), a catalog test for body members.
+- Bench `scripts/bench/body_vs_embodb` (standalone crate; builds nexus-embodb by path) and results
+  [research/nxdb58-body-wave1.md](research/nxdb58-body-wave1.md): same ids, routes and checklists as embodb; writes
+  5-21x, task calls 8-44x, plans 6-10x faster, open after a fold 1.9-2.9x; full history kept (folder 2.5-2.7x
+  embodb's files).
+- Pages [features/embodied-body.md](features/embodied-body.md), [files/nxdb-embodied.md](files/nxdb-embodied.md),
+  [commands/body-vs-embodb.md](commands/body-vs-embodb.md); `nxdb body` rows in [commands/nxdb.md](commands/nxdb.md).
+
+### Changed
+- Plan rows NXDB-58.0, 58.1, 58.2 built; new row NXDB-58.1b (integer state ids in the plan search).
+- `catalog.rs`: member capture split into `capture_files` (shared) + `capture_store` / `capture_body`.
+
 ## 2026-12-13 (Plan: embodied AI carried into NXDB)
 
 ### Added

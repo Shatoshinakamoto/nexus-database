@@ -1,0 +1,20 @@
+# NXDB-58.1 / 58.2 bench (plan section 2.16): the same embodied workloads on the NXDB body spine and on
+# nexus-embodb (SQLite), side by side. Not part of the nexus-database workspace (own [workspace] table) and never
+# shipped. Needs nexus-engine checked out next to nexus-database (path below). Build offline from the local cargo
+# cache with its own target folder, for example:
+#   CARGO_TARGET_DIR=/tmp/bodybench-target cargo build --release --offline
+[package]
+name = "body-vs-embodb"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone: keeps this bench out of the nexus-database workspace and its lockfile.
+[workspace]
+
+[dependencies]
+# The code under test, by path (no registry download).
+nxdb = { path = "../../../crates/nxdb" }
+nexus-embodb = { path = "../../../../nexus-engine/crates/nexus-embodb" }
+# Same pins as nxdb.
+serde_json = "=1.0.157"

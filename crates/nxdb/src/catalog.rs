@@ -1,7 +1,8 @@
 // =============================================================================
 // File: crates/nxdb/src/catalog.rs
 // Purpose: NXDB-59, the database catalog: the one root file over an NXDB database's split files (plan section 2.14).
-//          A database is a folder holding member stores (and, with NXDB-60, models) and `catalog.nxdbp`, which lists
+//          A database is a folder holding member stores, embodied bodies (NXDB-58.0, kind `embodied`; captured under
+//          the body's writer lock after a full chain check) and `catalog.nxdbp`, which lists
 //          every file of every member with its size and Merkle root (partition files) or SHA-256 (other files), a
 //          generation number, the root of the catalog before it and the root of generation 0, the **genesis**
 //          catalog. Each commit writes the next generation to `catalogs/gNNNNNNNN.nxdbp` and then replaces
@@ -71,7 +72,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// Files inside a member that are never listed: the store's lock file (no data) and the research hit counter
 /// (statistics a read updates, not content).
-const UNLISTED_BY_DESIGN: [&str; 2] = [store_edit::LOCK_FILE, "research-hits.bin"];
+const UNLISTED_BY_DESIGN: [&str; 3] = [store_edit::LOCK_FILE, "research-hits.bin", crate::body::LOCK_FILE];
 
 /// One listed file of a member: its path inside the member, size, and either the partition Merkle root (`.nxdbp`
 /// files) or the SHA-256 of its bytes (every other file).
@@ -91,7 +92,7 @@ pub struct FileEntry {
 #[serde(deny_unknown_fields)]
 pub struct Member {
     pub name: String,
-    /// `store` (the only kind so far; others are refused when read).
+    /// `store` or `embodied` (NXDB-58.0, a body folder); other kinds are refused when read.
     pub kind: String,
     /// Folder relative to the database folder, `/`-separated.
     pub path: String,
@@ -262,7 +263,7 @@ fn check(c: &Catalog) -> Result<(), String> {
         if !valid_member_name(&m.name) || !names.insert(m.name.as_str()) {
             return bad("member name not allowed or repeated");
         }
-        if m.kind != "store" {
+        if m.kind != "store" && m.kind != "embodied" {
             return bad("unknown member kind");
         }
         if !valid_member_path(&m.path) {
@@ -465,29 +466,18 @@ fn key(f: &Found) -> &str {
     }
 }
 
-/// Captures one store member under its edit lock: every file's size and root / SHA-256, every partition fully
-/// verified. Refuses links, unfinished writes and file names outside the allow-list.
-fn capture_store(db: &Path, name: &str, rel: &str) -> Result<(Member, u64), String> {
-    let dir = member_dir(db, rel)?;
-    let router = dir.join("router.nxdbp");
-    let rr = PartitionReader::open(&router).map_err(|_| format!("member {name}: {rel} is not an nxdb store"))?;
-    if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(crate::store::STORE_FORMAT) {
-        return Err(format!("member {name}: {rel} is not an nxdb store"));
-    }
-    drop(rr);
-    // SECURITY: hold the store's edit lock while reading it, so no edit lands between two files (a consistent
-    // capture; NIST SI-7). Editors wait up to 5 s, then report the store busy.
-    let _lock = store_edit::lock(&dir).map_err(|e| format!("member {name}: {e}"))?;
+/// Lists every file of a member folder with its size and root (partitions, fully verified) or SHA-256. Refuses
+/// links, unfinished writes and file names outside the allow-list.
+fn capture_files(name: &str, dir: &Path) -> Result<(Vec<FileEntry>, u64), String> {
     let mut files = Vec::new();
     let mut bytes = 0u64;
-    let mut router_root = None;
-    for f in scan(&dir)? {
+    for f in scan(dir)? {
         match f {
             Found::Link(p) => return Err(format!("member {name}: {p} is a link or special file; refused")),
             Found::Unfinished(p) => {
                 return Err(format!(
-                    "member {name}: {p} is an unfinished write; open the store once (any read command) so it \
-                     recovers, then commit again"
+                    "member {name}: {p} is an unfinished write; open the member once for writing (any store \
+                     command, or `nxdb body fold`) so it recovers, then commit again"
                 ))
             }
             Found::File(p, len) => {
@@ -499,11 +489,7 @@ fn capture_store(db: &Path, name: &str, rel: &str) -> Result<(Member, u64), Stri
                     let mut r = PartitionReader::open(&abs).map_err(|e| format!("member {name}: {p}: {e}"))?;
                     r.verify_all()
                         .map_err(|e| format!("member {name}: {p} does not verify: {e}"))?;
-                    let root = r.manifest().root.clone();
-                    if p == "router.nxdbp" {
-                        router_root = Some(root.clone());
-                    }
-                    (Some(root), None)
+                    (Some(r.manifest().root.clone()), None)
                 } else {
                     (None, Some(sha256_file(&abs)?))
                 };
@@ -517,6 +503,62 @@ fn capture_store(db: &Path, name: &str, rel: &str) -> Result<(Member, u64), Stri
             }
         }
     }
+    Ok((files, bytes))
+}
+
+/// Captures one member: a body folder (NXDB-58.0, it holds `body.nxdbp`) or a store.
+fn capture_member(db: &Path, name: &str, rel: &str) -> Result<(Member, u64), String> {
+    let dir = member_dir(db, rel)?;
+    if std::fs::symlink_metadata(dir.join(crate::body::CHECKPOINT_FILE)).is_ok_and(|m| m.is_file()) {
+        capture_body(name, rel, &dir)
+    } else {
+        capture_store(db, name, rel)
+    }
+}
+
+/// Captures one body member (kind `embodied`) under the body's writer lock: the whole journal chain and the
+/// checkpoint are verified first (`Body::verify`), then every file is listed. A journal that ends in an unfinished
+/// write is refused (it would be cut by the next writer, so its hash would not last).
+fn capture_body(name: &str, rel: &str, dir: &Path) -> Result<(Member, u64), String> {
+    // SECURITY: hold the body's writer lock so no record lands between the check and the listing (NIST SI-7).
+    let _lock = crate::body::lock(dir).map_err(|e| format!("member {name}: {e}"))?;
+    let v = crate::body::Body::verify(dir).map_err(|e| format!("member {name}: {e}"))?;
+    if v.torn_tail {
+        return Err(format!(
+            "member {name}: the body journal ends in an unfinished write; run `nxdb body fold` once, then commit again"
+        ));
+    }
+    let (files, bytes) = capture_files(name, dir)?;
+    Ok((
+        Member {
+            name: name.to_string(),
+            kind: "embodied".into(),
+            path: rel.to_string(),
+            router_root: None,
+            files,
+        },
+        bytes,
+    ))
+}
+
+/// Captures one store member under its edit lock: every file's size and root / SHA-256, every partition fully
+/// verified. Refuses links, unfinished writes and file names outside the allow-list.
+fn capture_store(db: &Path, name: &str, rel: &str) -> Result<(Member, u64), String> {
+    let dir = member_dir(db, rel)?;
+    let router = dir.join("router.nxdbp");
+    let rr = PartitionReader::open(&router).map_err(|_| format!("member {name}: {rel} is not an nxdb store"))?;
+    if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(crate::store::STORE_FORMAT) {
+        return Err(format!("member {name}: {rel} is not an nxdb store"));
+    }
+    drop(rr);
+    // SECURITY: hold the store's edit lock while reading it, so no edit lands between two files (a consistent
+    // capture; NIST SI-7). Editors wait up to 5 s, then report the store busy.
+    let _lock = store_edit::lock(&dir).map_err(|e| format!("member {name}: {e}"))?;
+    let (files, bytes) = capture_files(name, &dir)?;
+    let router_root = files
+        .iter()
+        .find(|f| f.path == "router.nxdbp")
+        .and_then(|f| f.root.clone());
     Ok((
         Member {
             name: name.to_string(),
@@ -633,7 +675,7 @@ pub fn commit(db: &Path, add: &[(String, String)], remove: &[String]) -> Result<
     let mut out = Vec::new();
     let mut bytes = 0u64;
     for (n, p) in &members {
-        let (m, b) = capture_store(db, n, p)?;
+        let (m, b) = capture_member(db, n, p)?;
         bytes = bytes.saturating_add(b);
         out.push(m);
     }
@@ -915,6 +957,39 @@ mod tests {
         assert_eq!(l.genesis_root, g0.genesis_root);
         // Generation 1 still describes today's files.
         assert!(verify(&db, Some(1), false).unwrap().ok);
+        std::fs::remove_dir_all(&db).unwrap();
+    }
+
+    #[test]
+    fn an_embodied_body_is_a_member_and_its_new_records_show_as_changes() {
+        let db = tmp("body");
+        init(&db, "demo").unwrap();
+        std::fs::create_dir_all(db.join("bodies")).unwrap();
+        let mut b = crate::body::Body::create(&db.join("bodies/agent")).unwrap();
+        b.task_add(None, "first step", None, 1).unwrap();
+        drop(b);
+        let g = commit(&db, &[("agent".into(), "bodies/agent".into())], &[]).unwrap();
+        let (c, _) = load(&db, None).unwrap();
+        assert_eq!(c.members[0].kind, "embodied");
+        assert_eq!(g.files, 2, "checkpoint and journal listed, lock file not");
+        assert!(verify(&db, None, true).unwrap().ok);
+        // While a writer holds the body, a commit waits for the lock and then reports it busy.
+        let mut b = crate::body::Body::open_rw(&db.join("bodies/agent")).unwrap();
+        assert!(commit(&db, &[], &[]).unwrap_err().contains("another process"));
+        b.task_add(None, "second step", None, 1).unwrap();
+        drop(b);
+        let v = verify(&db, None, false).unwrap();
+        assert_eq!(
+            v.members[0].changed_paths,
+            vec!["body-00000000000000000000.journal".to_string()]
+        );
+        assert!(commit(&db, &[], &[]).is_ok());
+        assert!(verify(&db, None, true).unwrap().ok);
+        // A body whose journal was edited is refused at commit.
+        let jp = db.join("bodies/agent/body-00000000000000000000.journal");
+        let raw = std::fs::read_to_string(&jp).unwrap();
+        std::fs::write(&jp, raw.replace("second step", "secund step")).unwrap();
+        assert!(commit(&db, &[], &[]).unwrap_err().contains("hash"));
         std::fs::remove_dir_all(&db).unwrap();
     }
 

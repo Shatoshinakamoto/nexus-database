@@ -32,6 +32,12 @@
 // Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 
+/// NXDB-58.0: the body spine (one hash-chained journal + checkpoint over every embodied faculty).
+pub mod body;
+/// NXDB-58.1: screen atlas faculty (EMB-1 carried into NXDB).
+pub mod body_atlas;
+/// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).
+pub mod body_ledger;
 pub mod cache;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;

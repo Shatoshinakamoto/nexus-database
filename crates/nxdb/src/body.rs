@@ -1,0 +1,1432 @@
+// =============================================================================
+// File: crates/nxdb/src/body.rs
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v1` folder holds every embodied
+//          faculty of an agent (wave 1: the screen atlas of body_atlas.rs and the task ledger of body_ledger.rs).
+//          Every change is ONE hash-chained journal record; the state is folded into a chunk-verified checkpoint
+//          partition now and then; opening reads the checkpoint plus the journal tail. One timeline gives crash
+//          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
+//          nexus-embodb keeps one SQLite file per faculty.
+//
+// Folder layout (format `nxdb-embodied-v1`):
+//   body.nxdbp                  latest checkpoint (partition; segments atlas/json, ledger/json; attrs below)
+//   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
+//   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
+//   body.lock                   advisory OS lock: one writer at a time
+//
+// Journal line: `<seq> <t> <prev> <h> <op json>\n`, seq counting from base+1, t = Unix ms (never decreasing),
+//   prev = h of the record before (or the base head), h = SHA-256("NXDB-BODY-V1\0" + "<seq> <t> <prev> <op json>").
+//
+// Inputs:  observations, outcomes, labels, tasks and results from an agent or model (UNTRUSTED), and the folder
+//          (UNTRUSTED when opened: every record is parsed, chained and re-validated by the faculty rules).
+// Outputs: faculty state, routes, tasks, leases, status and verify reports.
+// Security controls:
+//   - Integrity (NIST SI-7, CWE-345, CWE-353): every record is chained by SHA-256; a changed, missing, reordered
+//     or inserted record breaks the chain; checkpoints are chunk-verified partitions whose state `verify` proves
+//     equal to a replay of the journal.
+//   - Crash safety (CWE-662): each record is written then `sync_data`-ed before the call returns; a torn last line
+//     (no newline) is ignored by readers and cut by the next writer; a checkpoint is written to a temp file and
+//     renamed over (readers see the old or the new one); `trim` writes new files first and removes old ones last.
+//   - One writer (CWE-362, CWE-667): OS advisory lock on body.lock, released by the OS if the writer dies.
+//   - Lease tokens (CWE-522, CWE-256): only SHA-256 of a task's lease token is stored, so the files cannot be used
+//     to finish someone else's step; tokens come from the OS CSPRNG (ring SystemRandom).
+//   - Privacy (CWE-200, CWE-359): screen text never reaches the spine (body_atlas.rs hashes names); folder 0700 and
+//     files 0600 on Unix, owner-only ACLs on Windows (winacl.rs) because task titles and results may be private.
+//   - Bounds (CWE-400, CWE-770): record <= 32 KiB, journal <= 4 GiB, checkpoint segments <= 1 GiB, faculty caps in
+//     body_atlas.rs / body_ledger.rs; file names checked against fixed patterns (CWE-22); links refused (CWE-59).
+//   - Fail closed: a write failure poisons the in-memory body (every later write refused until reopened), so memory
+//     never runs ahead of disk; errors are short codes or messages without paths (CWE-209).
+// Dependencies: serde / serde_json, sha2, ring (all pinned in Cargo.toml); partition.rs; std File::try_lock
+//               (Rust >= 1.89).
+// =============================================================================
+
+use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
+use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
+use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Folder format name (checkpoint attribute `body_format`).
+pub const FORMAT: &str = "nxdb-embodied-v1";
+/// Latest checkpoint file.
+pub const CHECKPOINT_FILE: &str = "body.nxdbp";
+/// Writer lock file.
+pub const LOCK_FILE: &str = "body.lock";
+/// Largest journal line (bytes, newline included).
+pub const MAX_RECORD_BYTES: usize = 32 * 1024;
+/// Largest journal (bytes): `trim` starts a new one.
+pub const MAX_JOURNAL_BYTES: u64 = 4 << 30;
+/// Records after the last checkpoint that make a writer fold on its own (0 = never).
+pub const DEFAULT_AUTO_FOLD: u64 = 20_000;
+/// Largest checkpoint segment (bytes).
+const MAX_SEGMENT_BYTES: u64 = 1 << 30;
+/// Checkpoint partition chunk size.
+const CHUNK: u64 = 256 << 10;
+/// Domain tag of the record hash.
+const DOMAIN: &[u8] = b"NXDB-BODY-V1\0";
+/// Domain tag of the stored lease id.
+const LEASE_DOMAIN: &[u8] = b"NXDB-BODY-LEASE-V1\0";
+/// How long a writer waits for another writer.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// One journal operation. Each names exactly the change a faculty makes; replaying the same operations in the
+/// same order gives the same state (no clock, randomness or radius is read during a replay).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "k", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Op {
+    /// A screen was seen: a new state or one more sighting.
+    AtlasState {
+        id: String,
+        app: String,
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dhash: Option<u64>,
+        nodes: u64,
+    },
+    /// The outcome of an action (`action` = `kind|target`).
+    AtlasEdge {
+        from: String,
+        action: String,
+        to: String,
+        ok: bool,
+    },
+    /// A state got a label.
+    AtlasLabel { id: String, label: String },
+    /// A task was added (`id` = the ledger's next id).
+    TaskAdd {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<u64>,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        check: Option<String>,
+        max_attempts: u32,
+    },
+    /// `task` needs `needs` done first.
+    TaskDep { task: u64, needs: u64 },
+    /// A task started; `lease` is the stored lease id (SHA-256 of the token, never the token).
+    TaskStart { id: u64, lease: String, until: u64 },
+    /// A task finished (or failed one attempt).
+    TaskFinish {
+        id: u64,
+        lease: String,
+        ok: bool,
+        result: String,
+    },
+    /// Expired leases returned to pending.
+    TaskRecover { ids: Vec<u64>, now: u64 },
+}
+
+/// The faculties a journal changes.
+struct Faculties {
+    atlas: Atlas,
+    ledger: Ledger,
+}
+
+impl Faculties {
+    fn empty() -> Faculties {
+        Faculties {
+            atlas: Atlas::new(),
+            ledger: Ledger::default(),
+        }
+    }
+
+    /// Applies one operation at time `t`. Every faculty rule is checked again here, so a journal written by
+    /// anything else than this code cannot put a faculty into a state its own calls would refuse.
+    fn apply(&mut self, op: &Op, t: u64) -> Result<(), String> {
+        match op {
+            Op::AtlasState {
+                id,
+                app,
+                source,
+                dhash,
+                nodes,
+            } => self.atlas.apply_state(id, app, source, *dhash, *nodes, t),
+            Op::AtlasEdge { from, action, to, ok } => self.atlas.apply_edge(from, action, to, *ok, t),
+            Op::AtlasLabel { id, label } => self.atlas.apply_label(id, label),
+            Op::TaskAdd {
+                id,
+                parent,
+                title,
+                check,
+                max_attempts,
+            } => self
+                .ledger
+                .apply_add(*id, *parent, title, check.as_deref(), *max_attempts, t),
+            Op::TaskDep { task, needs } => self.ledger.apply_dep(*task, *needs),
+            Op::TaskStart { id, lease, until } => self.ledger.apply_start(*id, lease, *until, t),
+            Op::TaskFinish { id, lease, ok, result } => self.ledger.apply_finish(*id, lease, *ok, result, t),
+            Op::TaskRecover { ids, now } => self.ledger.apply_recover(ids, *now, t),
+        }
+    }
+
+    /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes).
+    fn segments(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let a = serde_json::to_vec(&self.atlas.checkpoint()).map_err(|_| "cannot encode the atlas".to_string())?;
+        let l = serde_json::to_vec(&self.ledger.tasks).map_err(|_| "cannot encode the ledger".to_string())?;
+        Ok((a, l))
+    }
+}
+
+/// Checkpoint attributes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ckpt {
+    seq: u64,
+    head: String,
+    t: u64,
+    journal_len: u64,
+    base_seq: u64,
+    base_head: String,
+    base_t: u64,
+}
+
+impl Ckpt {
+    fn journal_name(&self) -> String {
+        journal_name(self.base_seq)
+    }
+}
+
+fn journal_name(base_seq: u64) -> String {
+    format!("body-{base_seq:020}.journal")
+}
+
+fn base_name(base_seq: u64) -> String {
+    format!("base-{base_seq:020}.nxdbp")
+}
+
+/// Head of the empty body (sequence 0).
+fn genesis_head() -> String {
+    hex(&Sha256::digest([DOMAIN, b"genesis"].concat()))
+}
+
+fn hex(b: &[u8]) -> String {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(b.len() * 2);
+    for &x in b {
+        s.push(H[(x >> 4) as usize] as char);
+        s.push(H[(x & 15) as usize] as char);
+    }
+    s
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Record hash over `<seq> <t> <prev> <op json>`.
+fn record_hash(seq: u64, t: u64, prev: &str, op: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(DOMAIN);
+    h.update(format!("{seq} {t} {prev} ").as_bytes());
+    h.update(op.as_bytes());
+    hex(&h.finalize())
+}
+
+/// Stored lease id of a token: 32 hex characters of SHA-256 (CWE-256: the token itself is never stored).
+fn lease_id(token: &str) -> Result<String, String> {
+    if token.len() != 32 || !token.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("bad_lease".into());
+    }
+    let mut h = Sha256::new();
+    h.update(LEASE_DOMAIN);
+    h.update(token.as_bytes());
+    Ok(hex(&h.finalize())[..32].to_string())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// A canonical decimal (no sign, no leading zero).
+fn parse_dec(s: &str) -> Option<u64> {
+    if s.is_empty() || s.len() > 20 || !s.bytes().all(|c| c.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0')) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// One parsed journal record.
+#[derive(Debug, Clone)]
+pub struct Record {
+    pub seq: u64,
+    pub t: u64,
+    pub h: String,
+    pub op: Op,
+}
+
+/// Parses one line (newline removed) and checks it continues the chain at (`seq`, `prev`, `min_t`).
+fn parse_line(line: &[u8], seq: u64, prev: &str, min_t: u64) -> Result<Record, String> {
+    let bad = || format!("journal record {seq} is damaged");
+    let s = std::str::from_utf8(line).map_err(|_| bad())?;
+    let mut it = s.splitn(5, ' ');
+    let (Some(sq), Some(ts), Some(pv), Some(h), Some(op)) = (it.next(), it.next(), it.next(), it.next(), it.next())
+    else {
+        return Err(bad());
+    };
+    let (Some(sq), Some(t)) = (parse_dec(sq), parse_dec(ts)) else {
+        return Err(bad());
+    };
+    if sq != seq || pv != prev || !is_hex64(h) || t < min_t {
+        return Err(format!("journal record {seq} does not continue the chain"));
+    }
+    if record_hash(sq, t, pv, op) != h {
+        return Err(format!("journal record {seq} does not match its hash"));
+    }
+    let op: Op = serde_json::from_str(op).map_err(|_| bad())?;
+    Ok(Record {
+        seq,
+        t,
+        h: h.to_string(),
+        op,
+    })
+}
+
+/// Where a journal scan ended.
+#[derive(Debug, Clone)]
+struct ScanEnd {
+    /// Bytes of whole records (where the next record goes).
+    end: u64,
+    seq: u64,
+    head: String,
+    last_t: u64,
+    /// A partial last line was found (and ignored).
+    torn: bool,
+}
+
+/// Reads records from byte `from` of `f`, continuing the chain at (`seq + 1`, `head`), calling `each` for every
+/// record until it returns `Ok(false)` or the journal ends. A last line without a newline is a torn write: it is
+/// not a record. Any other bad line is an error.
+fn scan(
+    f: &File,
+    from: u64,
+    seq: u64,
+    head: &str,
+    last_t: u64,
+    mut each: impl FnMut(&Record, u64) -> Result<bool, String>,
+) -> Result<ScanEnd, String> {
+    let mut r = BufReader::with_capacity(256 << 10, f);
+    r.seek(SeekFrom::Start(from))
+        .map_err(|_| "cannot read the body journal".to_string())?;
+    let mut end = ScanEnd {
+        end: from,
+        seq,
+        head: head.to_string(),
+        last_t,
+        torn: false,
+    };
+    let mut line = Vec::with_capacity(512);
+    loop {
+        line.clear();
+        let n = (&mut r)
+            .take(MAX_RECORD_BYTES as u64)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| "cannot read the body journal".to_string())?;
+        if n == 0 {
+            return Ok(end);
+        }
+        if line.last() != Some(&b'\n') {
+            if n == MAX_RECORD_BYTES {
+                return Err(format!("journal record {} is too long", end.seq + 1));
+            }
+            // SECURITY: a partial last line is an unfinished write, never a record (CWE-662).
+            end.torn = true;
+            return Ok(end);
+        }
+        let rec = parse_line(&line[..n - 1], end.seq + 1, &end.head, end.last_t)?;
+        let next_end = end.end + n as u64;
+        if !each(&rec, next_end)? {
+            return Ok(end);
+        }
+        end.end = next_end;
+        end.seq = rec.seq;
+        end.last_t = rec.t;
+        end.head = rec.h;
+    }
+}
+
+/// Refuses a path that is a link or not a regular file / folder (CWE-59).
+fn check_plain(p: &Path, dir: bool) -> Result<(), String> {
+    let md = std::fs::symlink_metadata(p).map_err(|_| "the body folder is missing a file".to_string())?;
+    if md.file_type().is_symlink() || (dir && !md.is_dir()) || (!dir && !md.is_file()) {
+        return Err("the body folder holds a link or special file; refused".into());
+    }
+    Ok(())
+}
+
+/// Reads a checkpoint partition: attributes and both faculties, every chunk checked.
+fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
+    check_plain(path, false)?;
+    let mut r = PartitionReader::open(path).map_err(|_| "the body checkpoint does not open".to_string())?;
+    let a = &r.manifest().attrs;
+    let get = |k: &str| a.get(k).map(String::as_str);
+    if get("body_format") != Some(FORMAT) {
+        return Err("not an nxdb body checkpoint".into());
+    }
+    let num = |k: &str| {
+        get(k)
+            .and_then(parse_dec)
+            .ok_or_else(|| "bad body checkpoint".to_string())
+    };
+    let hx = |k: &str| {
+        get(k)
+            .filter(|v| is_hex64(v))
+            .map(str::to_string)
+            .ok_or_else(|| "bad body checkpoint".to_string())
+    };
+    let c = Ckpt {
+        seq: num("seq")?,
+        head: hx("head")?,
+        t: num("t")?,
+        journal_len: num("journal_len")?,
+        base_seq: num("base_seq")?,
+        base_head: hx("base_head")?,
+        base_t: num("base_t")?,
+    };
+    if c.base_seq > c.seq || (c.base_seq == 0 && c.base_head != genesis_head()) || c.journal_len > MAX_JOURNAL_BYTES {
+        return Err("bad body checkpoint".into());
+    }
+    let mut seg = |name: &str| -> Result<Vec<u8>, String> {
+        let len = r.segment(name).map(|s| s.length).ok_or("bad body checkpoint")?;
+        if len > MAX_SEGMENT_BYTES {
+            return Err("body checkpoint segment above the 1 GiB cap".into());
+        }
+        let mut v = Vec::with_capacity(len as usize);
+        r.copy_segment(name, &mut v)
+            .map_err(|_| "the body checkpoint does not verify".to_string())?;
+        Ok(v)
+    };
+    let (aj, lj) = (seg("atlas/json")?, seg("ledger/json")?);
+    let ac: AtlasCheckpoint = serde_json::from_slice(&aj).map_err(|_| "bad body checkpoint".to_string())?;
+    let lc: BTreeMap<u64, TaskRec> = serde_json::from_slice(&lj).map_err(|_| "bad body checkpoint".to_string())?;
+    let f = Faculties {
+        atlas: Atlas::from_checkpoint(ac)?,
+        ledger: Ledger::from_checkpoint(lc)?,
+    };
+    Ok((c, f, r.file_len()))
+}
+
+/// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one).
+fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> {
+    let (a, l) = f.segments()?;
+    if a.len() as u64 > MAX_SEGMENT_BYTES || l.len() as u64 > MAX_SEGMENT_BYTES {
+        return Err("body checkpoint segment above the 1 GiB cap".into());
+    }
+    // Manifest space: one 64-hex chunk hash (plus JSON punctuation) per chunk, plus attributes.
+    let chunks = (a.len() as u64).div_ceil(CHUNK) + (l.len() as u64).div_ceil(CHUNK) + 2;
+    let reserve = 16 * 1024 + chunks * 72;
+    let err = |_| "cannot write the body checkpoint".to_string();
+    let mut w = PartitionWriter::create_replacing(dest, CHUNK, reserve).map_err(err)?;
+    w.set_attr("body_format", FORMAT);
+    for (k, v) in [
+        ("seq", c.seq.to_string()),
+        ("head", c.head.clone()),
+        ("t", c.t.to_string()),
+        ("journal_len", c.journal_len.to_string()),
+        ("base_seq", c.base_seq.to_string()),
+        ("base_head", c.base_head.clone()),
+        ("base_t", c.base_t.to_string()),
+    ] {
+        w.set_attr(k, &v);
+    }
+    w.add_segment(
+        "atlas/json",
+        SegmentKind::Table,
+        BTreeMap::new(),
+        &mut &a[..],
+        a.len() as u64,
+    )
+    .map_err(err)?;
+    w.add_segment(
+        "ledger/json",
+        SegmentKind::Table,
+        BTreeMap::new(),
+        &mut &l[..],
+        l.len() as u64,
+    )
+    .map_err(err)?;
+    w.finish().map_err(err)?;
+    restrict_file(dest)
+}
+
+/// Owner-only permissions for a body file (0600 / owner-only ACL).
+fn restrict_file(p: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| "cannot restrict a body file".to_string())?;
+    }
+    #[cfg(windows)]
+    crate::winacl::restrict_to_owner(p).map_err(|_| "cannot restrict a body file".to_string())?;
+    Ok(())
+}
+
+/// Syncs the folder so renames and new files survive a crash (Unix; Windows has no folder handle sync).
+fn sync_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| "cannot sync the body folder".to_string())?;
+    let _ = dir;
+    Ok(())
+}
+
+/// The held writer lock and journal handle.
+#[derive(Debug)]
+struct Writer {
+    _lock: File,
+    journal: File,
+}
+
+/// Takes the body's writer lock, waiting up to 5 s (also used by the catalog to capture a body consistently).
+pub(crate) fn lock(dir: &Path) -> Result<File, String> {
+    let p = dir.join(LOCK_FILE);
+    if std::fs::symlink_metadata(&p).is_ok_and(|m| !m.is_file()) {
+        return Err("the body lock is a link or special file; refused".into());
+    }
+    let mut o = OpenOptions::new();
+    o.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let f = o.open(&p).map_err(|_| "cannot open the body lock".to_string())?;
+    let t0 = Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(TryLockError::WouldBlock) if t0.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(2)),
+            Err(TryLockError::WouldBlock) => return Err("another process is writing this body".into()),
+            Err(TryLockError::Error(_)) => return Err("cannot lock the body".into()),
+        }
+    }
+}
+
+/// What `verify` found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VerifyReport {
+    pub format: String,
+    /// Records checked (from the base to the end).
+    pub records: u64,
+    pub base_seq: u64,
+    pub seq: u64,
+    pub head: String,
+    /// The latest checkpoint equals a replay of the journal up to its sequence.
+    pub checkpoint_matches: bool,
+    /// A partial last line was found (an unfinished write; the next writer cuts it).
+    pub torn_tail: bool,
+    pub journal_bytes: u64,
+    pub checkpoint_bytes: u64,
+}
+
+/// Counts for a status display.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BodyStatus {
+    pub format: String,
+    pub seq: u64,
+    pub head: String,
+    pub folded_seq: u64,
+    pub base_seq: u64,
+    /// Records after the latest checkpoint (replayed on every open).
+    pub tail_records: u64,
+    pub journal_bytes: u64,
+    pub checkpoint_bytes: u64,
+    pub last_t: u64,
+    pub atlas: AtlasStats,
+    pub tasks: Progress,
+}
+
+/// An embodied body: faculties in memory, the journal on disk.
+#[derive(Debug)]
+pub struct Body {
+    dir: PathBuf,
+    fac: FacultiesBox,
+    ckpt: Ckpt,
+    checkpoint_bytes: u64,
+    seq: u64,
+    head: String,
+    last_t: u64,
+    journal_len: u64,
+    writer: Option<Writer>,
+    poisoned: bool,
+    auto_fold: u64,
+    rng: SystemRandom,
+}
+
+/// Debug-printable holder (faculties can be large; Debug prints counts only).
+struct FacultiesBox(Faculties);
+
+impl std::fmt::Debug for FacultiesBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Faculties({:?})", self.0.atlas.stats())
+    }
+}
+
+impl Body {
+    /// Creates an empty body in folder `dir` (absent or empty) and opens it for writing.
+    ///
+    /// # Errors
+    /// A link, a non-empty folder, or a write failure.
+    ///
+    /// # Security
+    /// Never adopts files it did not write (CWE-59); the folder is created owner-only (0700 / owner ACL).
+    pub fn create(dir: &Path) -> Result<Body, String> {
+        match std::fs::symlink_metadata(dir) {
+            Ok(md) if md.file_type().is_symlink() || !md.is_dir() => {
+                return Err("the body path is a link or a file".into());
+            }
+            Ok(_) => {
+                if std::fs::read_dir(dir)
+                    .map_err(|_| "cannot list the body folder")?
+                    .next()
+                    .is_some()
+                {
+                    return Err("the body folder is not empty".into());
+                }
+            }
+            Err(_) => {
+                // SECURITY: owner-only from the start on Unix (0700; CWE-732); Windows gets an owner ACL below.
+                #[cfg(unix)]
+                let b = {
+                    use std::os::unix::fs::DirBuilderExt;
+                    let mut b = std::fs::DirBuilder::new();
+                    b.mode(0o700);
+                    b
+                };
+                #[cfg(not(unix))]
+                let b = std::fs::DirBuilder::new();
+                b.create(dir).map_err(|_| "cannot create the body folder".to_string())?;
+            }
+        }
+        #[cfg(windows)]
+        crate::winacl::restrict_dir_to_owner(dir).map_err(|_| "cannot restrict the body folder".to_string())?;
+        let _l = lock(dir)?;
+        let c = Ckpt {
+            seq: 0,
+            head: genesis_head(),
+            t: 0,
+            journal_len: 0,
+            base_seq: 0,
+            base_head: genesis_head(),
+            base_t: 0,
+        };
+        new_journal(dir, 0)?;
+        write_checkpoint(&dir.join(CHECKPOINT_FILE), &c, &Faculties::empty())?;
+        sync_dir(dir)?;
+        drop(_l);
+        Body::open_rw(dir)
+    }
+
+    /// Opens a body read-only (no lock; sees every record whole at the moment it is read).
+    ///
+    /// # Errors
+    /// A missing or damaged checkpoint or journal.
+    pub fn open(dir: &Path) -> Result<Body, String> {
+        Body::open_inner(dir, None)
+    }
+
+    /// Opens a body for writing: takes the writer lock, cuts a torn last line, removes files a crashed `trim` or
+    /// fold left behind, and folds when the tail is above the auto-fold count.
+    ///
+    /// # Errors
+    /// Another writer for 5 s, or a missing / damaged checkpoint or journal.
+    pub fn open_rw(dir: &Path) -> Result<Body, String> {
+        check_plain(dir, true)?;
+        let l = lock(dir)?;
+        let mut b = Body::open_inner(dir, Some(l))?;
+        b.cleanup()?;
+        if b.auto_fold > 0 && b.seq - b.ckpt.seq >= b.auto_fold {
+            b.fold()?;
+        }
+        Ok(b)
+    }
+
+    fn open_inner(dir: &Path, lock: Option<File>) -> Result<Body, String> {
+        check_plain(dir, true)?;
+        // A reader racing a writer's `trim` may find the journal its checkpoint names already replaced: read again.
+        let mut tries = 0;
+        let (c, mut fac, cbytes, jf) = loop {
+            let (c, fac, cbytes) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
+            let jp = dir.join(c.journal_name());
+            match check_plain(&jp, false).and_then(|()| {
+                let mut o = OpenOptions::new();
+                o.read(true).write(lock.is_some());
+                o.open(&jp).map_err(|_| "cannot open the body journal".to_string())
+            }) {
+                Ok(f) => break (c, fac, cbytes, f),
+                Err(e) if tries >= 2 || lock.is_some() => return Err(e),
+                Err(_) => tries += 1,
+            }
+        };
+        let flen = jf.metadata().map_err(|_| "cannot read the body journal")?.len();
+        if flen < c.journal_len {
+            return Err("the body journal is shorter than its checkpoint says (damaged)".into());
+        }
+        let end = scan(&jf, c.journal_len, c.seq, &c.head, c.t, |r, _| {
+            fac.apply(&r.op, r.t)?;
+            Ok(true)
+        })?;
+        let writer = match lock {
+            Some(l) => {
+                if end.end < flen {
+                    // SECURITY: a torn append from a crashed writer is cut so the chain stays contiguous (CWE-662).
+                    jf.set_len(end.end)
+                        .map_err(|_| "cannot repair the body journal".to_string())?;
+                    jf.sync_data()
+                        .map_err(|_| "cannot repair the body journal".to_string())?;
+                }
+                Some(Writer { _lock: l, journal: jf })
+            }
+            None => None,
+        };
+        Ok(Body {
+            dir: dir.to_path_buf(),
+            fac: FacultiesBox(fac),
+            checkpoint_bytes: cbytes,
+            seq: end.seq,
+            head: end.head,
+            last_t: end.last_t,
+            journal_len: end.end,
+            ckpt: c,
+            writer,
+            poisoned: false,
+            auto_fold: DEFAULT_AUTO_FOLD,
+            rng: SystemRandom::new(),
+        })
+    }
+
+    /// Removes journals, bases and temp files the checkpoint does not name (left by a crash during `trim` or a
+    /// fold). Only exact body file patterns are touched (CWE-22).
+    fn cleanup(&self) -> Result<(), String> {
+        let keep_j = self.ckpt.journal_name();
+        let keep_b = (self.ckpt.base_seq > 0).then(|| base_name(self.ckpt.base_seq));
+        let rd = std::fs::read_dir(&self.dir).map_err(|_| "cannot list the body folder".to_string())?;
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let numbered = |pre: &str, suf: &str| {
+                n.strip_prefix(pre)
+                    .and_then(|r| r.strip_suffix(suf))
+                    .is_some_and(|d| d.len() == 20 && d.bytes().all(|c| c.is_ascii_digit()))
+            };
+            let stale = (numbered("body-", ".journal") && n != keep_j)
+                || (numbered("base-", ".nxdbp") && Some(&n) != keep_b.as_ref())
+                || n.starts_with(".body.nxdbp.tmp-")
+                || n.starts_with(".base-");
+            if stale && e.file_type().is_ok_and(|t| t.is_file()) {
+                std::fs::remove_file(e.path()).map_err(|_| "cannot remove a stale body file".to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets how many records after the last checkpoint make a writer fold on its own (0 = only `fold`).
+    pub fn set_auto_fold(&mut self, records: u64) {
+        self.auto_fold = records;
+    }
+
+    /// Sets the picture-match radius (bits, default 6). A runtime setting: never journaled, never read by a replay.
+    pub fn set_radius(&mut self, radius: u32) {
+        self.fac.0.atlas.set_radius(radius);
+    }
+
+    /// The screen atlas (read-only: plan, labels, affordances, counts).
+    pub fn atlas(&self) -> &Atlas {
+        &self.fac.0.atlas
+    }
+
+    /// The task ledger (read-only: get, list, next_ready, progress, checklist).
+    pub fn ledger(&self) -> &Ledger {
+        &self.fac.0.ledger
+    }
+
+    /// Time for the next record: now, but never before the last record.
+    fn next_t(&self) -> u64 {
+        now_ms().max(self.last_t)
+    }
+
+    /// Commits one operation at time `t`: applied in memory (every faculty rule checked), then written as one
+    /// chained line and synced. Nothing is written when the rules refuse it.
+    ///
+    /// # Security
+    /// A write or sync failure poisons the body: memory may hold a change the disk lacks, so every later write is
+    /// refused until it is opened again (fail closed).
+    fn commit(&mut self, op: &Op, t: u64) -> Result<(), String> {
+        if self.writer.is_none() {
+            return Err("read_only".into());
+        }
+        if self.poisoned {
+            return Err("body_poisoned: open it again".into());
+        }
+        let opj = serde_json::to_string(op).map_err(|_| "cannot encode a body record".to_string())?;
+        let seq = self.seq + 1;
+        let h = record_hash(seq, t, &self.head, &opj);
+        let line = format!("{seq} {t} {} {h} {opj}\n", self.head);
+        if line.len() > MAX_RECORD_BYTES {
+            return Err("record_too_large".into());
+        }
+        if self.journal_len + line.len() as u64 > MAX_JOURNAL_BYTES {
+            return Err("journal_full: run `nxdb body trim`".into());
+        }
+        self.fac.0.apply(op, t)?;
+        let w = self.writer.as_mut().ok_or("read_only")?;
+        let wrote = w
+            .journal
+            .seek(SeekFrom::Start(self.journal_len))
+            .and_then(|_| w.journal.write_all(line.as_bytes()))
+            .and_then(|()| w.journal.sync_data());
+        if wrote.is_err() {
+            self.poisoned = true;
+            return Err("cannot write the body journal".into());
+        }
+        self.seq = seq;
+        self.head = h;
+        self.last_t = t;
+        self.journal_len += line.len() as u64;
+        if self.auto_fold > 0 && self.seq - self.ckpt.seq >= self.auto_fold {
+            self.fold()?;
+        }
+        Ok(())
+    }
+
+    // ----------------------------------------------------------------------------------------------- atlas
+
+    /// Records that the agent sees the screen described by `tree` in `app` (EMB-1 `observe_tree`).
+    ///
+    /// # Errors
+    /// `bad_app`, tree bounds (depth, nodes, name length), `read_only`, write failures.
+    pub fn observe_tree(&mut self, app: &str, tree: &UiNode) -> Result<StateInfo, String> {
+        let (id, nodes) = Atlas::tree_id(app, tree)?;
+        self.observe(id, app, "tree", None, nodes as u64)
+    }
+
+    /// Records that the agent sees a grayscale frame in `app`; near-identical frames map to one state
+    /// (EMB-1 `observe_pixels`). The frame is reduced to a 64-bit hash and not kept.
+    pub fn observe_pixels(&mut self, app: &str, gray: &[u8], width: usize, height: usize) -> Result<StateInfo, String> {
+        let h = body_atlas::dhash(gray, width, height)?;
+        let id = self.fac.0.atlas.pixel_id(app, h)?;
+        self.observe(id, app, "pixels", Some(h), 0)
+    }
+
+    fn observe(
+        &mut self,
+        id: String,
+        app: &str,
+        source: &str,
+        dhash: Option<u64>,
+        nodes: u64,
+    ) -> Result<StateInfo, String> {
+        let new = self.fac.0.atlas.app_of(&id).is_none();
+        let op = Op::AtlasState {
+            id: id.clone(),
+            app: app.to_string(),
+            source: source.to_string(),
+            dhash,
+            nodes,
+        };
+        self.commit(&op, self.next_t())?;
+        self.fac.0.atlas.info(&id, new).ok_or_else(|| "unknown_state".into())
+    }
+
+    /// Records the outcome of doing `action` in state `from` (EMB-1 `record`).
+    ///
+    /// # Errors
+    /// `bad_action`, `unknown_state`, `cross_app`.
+    pub fn record(&mut self, from: &str, action: &Action, to: &str, ok: bool) -> Result<(), String> {
+        let key = action.key()?;
+        self.fac.0.atlas.check_edge(from, &key, to)?;
+        let op = Op::AtlasEdge {
+            from: from.to_string(),
+            action: key,
+            to: to.to_string(),
+            ok,
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    /// Names a state (labels are unique per app).
+    ///
+    /// # Errors
+    /// `bad_label`, `unknown_state`, `label_taken`.
+    pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
+        self.fac.0.atlas.check_label(id, label)?;
+        let op = Op::AtlasLabel {
+            id: id.to_string(),
+            label: label.to_string(),
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    // ---------------------------------------------------------------------------------------------- ledger
+
+    /// Adds a task (EMB-2 `add`); returns its id.
+    ///
+    /// # Errors
+    /// `bad_text`, `bad_attempts`, `unknown_task`, `parent_not_open`, `too_many_tasks`.
+    pub fn task_add(
+        &mut self,
+        parent: Option<u64>,
+        title: &str,
+        check: Option<&str>,
+        max_attempts: u32,
+    ) -> Result<u64, String> {
+        self.fac.0.ledger.check_add(parent, title, check, max_attempts)?;
+        let id = self.fac.0.ledger.next_id();
+        let op = Op::TaskAdd {
+            id,
+            parent,
+            title: title.to_string(),
+            check: check.map(str::to_string),
+            max_attempts,
+        };
+        self.commit(&op, self.next_t())?;
+        Ok(id)
+    }
+
+    /// `task` needs `needs` done first (EMB-2 `add_dep`; cycles refused).
+    ///
+    /// # Errors
+    /// `unknown_task`, `self_dependency`, `ancestor_dependency`, `cycle`.
+    pub fn task_dep(&mut self, task: u64, needs: u64) -> Result<(), String> {
+        self.fac.0.ledger.check_dep(task, needs)?;
+        self.commit(&Op::TaskDep { task, needs }, self.next_t())
+    }
+
+    /// Starts a ready leaf and returns its lease (`lease_ms` 1 s..=24 h). Only the token's hash is stored.
+    ///
+    /// # Errors
+    /// `not_ready`, `bad_lease`, `unknown_task`.
+    pub fn task_start(&mut self, id: u64, lease_ms: u64) -> Result<Lease, String> {
+        self.fac.0.ledger.check_start(id, lease_ms)?;
+        let mut raw = [0u8; 16];
+        // SECURITY: 128-bit token from the OS CSPRNG (NIST SP 800-90A via the OS; CWE-330).
+        self.rng.fill(&mut raw).map_err(|_| "no randomness".to_string())?;
+        let token = hex(&raw);
+        let t = self.next_t();
+        let until = t.saturating_add(lease_ms);
+        let op = Op::TaskStart {
+            id,
+            lease: lease_id(&token)?,
+            until,
+        };
+        self.commit(&op, t)?;
+        Ok(Lease {
+            task: id,
+            token,
+            until_ms: until,
+        })
+    }
+
+    /// Finishes a running task with its lease token (`ok=false` retries until `max_attempts`, then fails).
+    ///
+    /// # Errors
+    /// `not_running`, `bad_lease` (wrong token: CWE-639), `bad_text`, `unknown_task`.
+    pub fn task_finish(&mut self, id: u64, token: &str, ok: bool, result: &str) -> Result<Task, String> {
+        let lease = lease_id(token)?;
+        self.fac.0.ledger.check_finish(id, &lease, result)?;
+        let op = Op::TaskFinish {
+            id,
+            lease,
+            ok,
+            result: result.to_string(),
+        };
+        self.commit(&op, self.next_t())?;
+        self.fac.0.ledger.get(id)
+    }
+
+    /// Returns running tasks whose lease expired before `now` (Unix ms) to pending; how many.
+    pub fn task_recover(&mut self, now: u64) -> Result<usize, String> {
+        let ids = self.fac.0.ledger.expired(now);
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let n = ids.len();
+        self.commit(&Op::TaskRecover { ids, now }, self.next_t())?;
+        Ok(n)
+    }
+
+    // ----------------------------------------------------------------------------------------------- spine
+
+    /// Folds the journal into a new checkpoint (no-op when nothing changed since the last one). The journal is
+    /// kept whole, so history before the fold stays available.
+    ///
+    /// # Errors
+    /// `read_only`, a poisoned body, or a write failure (the old checkpoint stays valid).
+    pub fn fold(&mut self) -> Result<(), String> {
+        if self.writer.is_none() {
+            return Err("read_only".into());
+        }
+        if self.poisoned {
+            return Err("body_poisoned: open it again".into());
+        }
+        if self.seq == self.ckpt.seq {
+            return Ok(());
+        }
+        let c = Ckpt {
+            seq: self.seq,
+            head: self.head.clone(),
+            t: self.last_t,
+            journal_len: self.journal_len,
+            ..self.ckpt.clone()
+        };
+        let p = self.dir.join(CHECKPOINT_FILE);
+        write_checkpoint(&p, &c, &self.fac.0)?;
+        sync_dir(&self.dir)?;
+        self.checkpoint_bytes = std::fs::metadata(&p).map_or(0, |m| m.len());
+        self.ckpt = c;
+        Ok(())
+    }
+
+    /// Starts a new journal at the current state and drops the history before it: folds, writes the state as the
+    /// new base, points the checkpoint at an empty journal, then removes the old journal and base. A crash at any
+    /// step leaves a body that opens (the checkpoint names only files that exist; leftovers are removed later).
+    ///
+    /// # Errors
+    /// As [`Body::fold`].
+    pub fn trim(&mut self) -> Result<(), String> {
+        self.fold()?;
+        if self.ckpt.base_seq == self.seq {
+            return Ok(());
+        }
+        let old_j = self.dir.join(self.ckpt.journal_name());
+        let old_b = (self.ckpt.base_seq > 0).then(|| self.dir.join(base_name(self.ckpt.base_seq)));
+        let c = Ckpt {
+            seq: self.seq,
+            head: self.head.clone(),
+            t: self.last_t,
+            journal_len: 0,
+            base_seq: self.seq,
+            base_head: self.head.clone(),
+            base_t: self.last_t,
+        };
+        write_checkpoint(&self.dir.join(base_name(c.base_seq)), &c, &self.fac.0)?;
+        let jf = new_journal(&self.dir, c.base_seq)?;
+        sync_dir(&self.dir)?;
+        write_checkpoint(&self.dir.join(CHECKPOINT_FILE), &c, &self.fac.0)?;
+        sync_dir(&self.dir)?;
+        if let Some(w) = self.writer.as_mut() {
+            w.journal = jf;
+        }
+        self.ckpt = c;
+        self.journal_len = 0;
+        self.checkpoint_bytes = std::fs::metadata(self.dir.join(CHECKPOINT_FILE)).map_or(0, |m| m.len());
+        let _ = std::fs::remove_file(old_j);
+        if let Some(b) = old_b {
+            let _ = std::fs::remove_file(b);
+        }
+        sync_dir(&self.dir)
+    }
+
+    /// Counts for a status display.
+    pub fn status(&self) -> BodyStatus {
+        BodyStatus {
+            format: FORMAT.into(),
+            seq: self.seq,
+            head: self.head.clone(),
+            folded_seq: self.ckpt.seq,
+            base_seq: self.ckpt.base_seq,
+            tail_records: self.seq - self.ckpt.seq,
+            journal_bytes: self.journal_len,
+            checkpoint_bytes: self.checkpoint_bytes,
+            last_t: self.last_t,
+            atlas: self.fac.0.atlas.stats(),
+            tasks: self.fac.0.ledger.progress(),
+        }
+    }
+
+    /// The body as it was at time `at` (Unix ms): the base state plus every record up to and including `at`.
+    /// Read-only.
+    ///
+    /// # Errors
+    /// `history_trimmed` when `at` is before the oldest kept state; damage as in [`Body::open`].
+    pub fn history_at(dir: &Path, at: u64) -> Result<Body, String> {
+        let (c, start, cbytes) = base_state(dir)?;
+        if at < c.base_t {
+            return Err("history_trimmed: the body keeps history from its last trim on".into());
+        }
+        let mut fac = start;
+        let jf = open_journal(dir, &c)?;
+        let end = scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |r, _| {
+            if r.t > at {
+                return Ok(false);
+            }
+            fac.apply(&r.op, r.t)?;
+            Ok(true)
+        })?;
+        Ok(Body {
+            dir: dir.to_path_buf(),
+            fac: FacultiesBox(fac),
+            checkpoint_bytes: cbytes,
+            seq: end.seq,
+            head: end.head,
+            last_t: end.last_t,
+            journal_len: end.end,
+            ckpt: c,
+            writer: None,
+            poisoned: false,
+            auto_fold: 0,
+            rng: SystemRandom::new(),
+        })
+    }
+
+    /// Lists the journal records (oldest first) with `t` in `from..=to`, at most `limit`.
+    pub fn records(dir: &Path, from: u64, to: u64, limit: usize) -> Result<Vec<Record>, String> {
+        let (c, _, _) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
+        let jf = open_journal(dir, &c)?;
+        let mut out = Vec::new();
+        scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |r, _| {
+            if r.t > to || out.len() >= limit {
+                return Ok(false);
+            }
+            if r.t >= from {
+                out.push(r.clone());
+            }
+            Ok(true)
+        })?;
+        Ok(out)
+    }
+
+    /// Checks the whole body: every partition chunk, the full journal chain from the base, every record against the
+    /// faculty rules, and that the latest checkpoint equals a replay up to its sequence (NIST SI-7).
+    ///
+    /// # Errors
+    /// The first problem found.
+    pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
+        check_plain(dir, true)?;
+        let cp = dir.join(CHECKPOINT_FILE);
+        let mut r = PartitionReader::open(&cp).map_err(|_| "the body checkpoint does not open".to_string())?;
+        r.verify_all()
+            .map_err(|_| "the body checkpoint does not verify".to_string())?;
+        let (c, latest, cbytes) = read_checkpoint(&cp)?;
+        let (_, mut fac, _) = base_state(dir)?;
+        let jf = open_journal(dir, &c)?;
+        let flen = jf.metadata().map_err(|_| "cannot read the body journal")?.len();
+        let want = latest.segments()?;
+        let mut matched = c.seq == c.base_seq && fac.segments()? == want;
+        let mut at_ckpt = None;
+        let end = scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |rec, end| {
+            fac.apply(&rec.op, rec.t)
+                .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
+            if rec.seq == c.seq {
+                at_ckpt = Some((rec.h.clone(), end));
+                matched = fac.segments()? == want;
+            }
+            Ok(true)
+        })?;
+        if c.seq > c.base_seq && at_ckpt != Some((c.head.clone(), c.journal_len)) {
+            return Err("the body checkpoint does not sit on the journal chain".into());
+        }
+        if !matched {
+            return Err("the body checkpoint does not equal a replay of the journal".into());
+        }
+        Ok(VerifyReport {
+            format: FORMAT.into(),
+            records: end.seq - c.base_seq,
+            base_seq: c.base_seq,
+            seq: end.seq,
+            head: end.head,
+            checkpoint_matches: matched,
+            torn_tail: end.torn || end.end < flen,
+            journal_bytes: end.end,
+            checkpoint_bytes: cbytes,
+        })
+    }
+}
+
+/// The state at the journal's base: genesis (empty) or the `base-<seq>.nxdbp` written by `trim`.
+fn base_state(dir: &Path) -> Result<(Ckpt, Faculties, u64), String> {
+    check_plain(dir, true)?;
+    let (c, _, cbytes) = read_checkpoint(&dir.join(CHECKPOINT_FILE))?;
+    if c.base_seq == 0 {
+        return Ok((c, Faculties::empty(), cbytes));
+    }
+    let (b, fac, _) = read_checkpoint(&dir.join(base_name(c.base_seq)))?;
+    if b.seq != c.base_seq || b.head != c.base_head || b.t != c.base_t {
+        return Err("the body base does not match its checkpoint".into());
+    }
+    Ok((c, fac, cbytes))
+}
+
+fn open_journal(dir: &Path, c: &Ckpt) -> Result<File, String> {
+    let p = dir.join(c.journal_name());
+    check_plain(&p, false)?;
+    File::open(&p).map_err(|_| "cannot open the body journal".to_string())
+}
+
+/// Creates an empty journal `body-<base>.journal` (no-clobber, owner-only, synced).
+fn new_journal(dir: &Path, base_seq: u64) -> Result<File, String> {
+    let p = dir.join(journal_name(base_seq));
+    let mut o = OpenOptions::new();
+    // SECURITY: create_new never follows or reuses an existing path (CWE-59, CWE-367).
+    o.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let f = o.open(&p).map_err(|_| "cannot create the body journal".to_string())?;
+    #[cfg(windows)]
+    crate::winacl::restrict_to_owner(&p).map_err(|_| "cannot restrict the body journal".to_string())?;
+    f.sync_all().map_err(|_| "cannot create the body journal".to_string())?;
+    Ok(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body_atlas::DEFAULT_MIN_RELIABILITY;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-body-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn node(role: &str, name: &str, children: Vec<UiNode>) -> UiNode {
+        UiNode {
+            role: role.into(),
+            name: (!name.is_empty()).then(|| name.into()),
+            children,
+        }
+    }
+
+    fn screen(title: &str, buttons: &[&str]) -> UiNode {
+        node(
+            "window",
+            title,
+            buttons.iter().map(|b| node("button", b, vec![])).collect(),
+        )
+    }
+
+    fn act(kind: &str, target: &str) -> Action {
+        Action {
+            kind: kind.into(),
+            target: target.into(),
+        }
+    }
+
+    #[test]
+    fn ops_refuse_unknown_fields_and_kinds() {
+        assert!(serde_json::from_str::<Op>(r#"{"k":"task_dep","task":1,"needs":2}"#).is_ok());
+        assert!(serde_json::from_str::<Op>(r#"{"k":"task_dep","task":1,"needs":2,"x":1}"#).is_err());
+        assert!(serde_json::from_str::<Op>(r#"{"k":"drop_all"}"#).is_err());
+    }
+
+    #[test]
+    fn writes_survive_reopen_and_verify() {
+        let d = tmp("reopen");
+        let mut b = Body::create(&d).unwrap();
+        let s1 = b.observe_tree("mail", &screen("Inbox (12)", &["Compose"])).unwrap();
+        let s2 = b.observe_tree("mail", &screen("Inbox (13)", &["Compose"])).unwrap();
+        assert_eq!(s1.id, s2.id, "counters must not create new states");
+        assert!(s1.new && !s2.new);
+        assert_eq!(s2.seen, 2);
+        let s3 = b.observe_tree("mail", &screen("Compose", &["Send"])).unwrap();
+        b.record(&s1.id, &act("click", "button:Compose"), &s3.id, true).unwrap();
+        b.label(&s3.id, "compose").unwrap();
+        let t = b.task_add(None, "send the mail", None, 3).unwrap();
+        let lease = b.task_start(t, 60_000).unwrap();
+        drop(b);
+        let mut b = Body::open_rw(&d).unwrap();
+        assert_eq!(b.atlas().find_label("mail", "compose").as_deref(), Some(s3.id.as_str()));
+        let r = b
+            .atlas()
+            .plan(&s1.id, &s3.id, DEFAULT_MIN_RELIABILITY)
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.steps.len(), 1);
+        assert_eq!(b.task_finish(t, &lease.token, true, "sent").unwrap().status, "done");
+        assert_eq!(b.status().seq, 8);
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && !v.torn_tail && v.records == 8);
+        // Reads need no lock and see every committed record.
+        let ro = Body::open(&d).unwrap();
+        assert_eq!(ro.status().seq, 8);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn torn_tail_is_ignored_then_cut_and_tamper_is_refused() {
+        let d = tmp("torn");
+        let mut b = Body::create(&d).unwrap();
+        for i in 0..5 {
+            b.task_add(None, &format!("step {i}"), None, 1).unwrap();
+        }
+        drop(b);
+        let jp = d.join(journal_name(0));
+        let whole = std::fs::read(&jp).unwrap();
+        // A crashed writer left half a line.
+        let mut f = OpenOptions::new().append(true).open(&jp).unwrap();
+        f.write_all(b"6 99999999999999 abc").unwrap();
+        drop(f);
+        assert_eq!(Body::open(&d).unwrap().status().seq, 5);
+        assert!(Body::verify(&d).unwrap().torn_tail);
+        let mut b = Body::open_rw(&d).unwrap();
+        assert_eq!(std::fs::read(&jp).unwrap(), whole, "the writer cuts the torn line");
+        b.task_add(None, "step 5", None, 1).unwrap();
+        drop(b);
+        assert_eq!(Body::verify(&d).unwrap().records, 6);
+        // A changed byte inside a whole record is refused, never cut.
+        let mut bytes = std::fs::read(&jp).unwrap();
+        let i = bytes.windows(6).position(|w| w == b"step 2").unwrap();
+        bytes[i + 5] = b'9';
+        std::fs::write(&jp, &bytes).unwrap();
+        assert!(Body::open(&d).unwrap_err().contains("hash"));
+        assert!(Body::verify(&d).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fold_trim_and_history_at_a_moment_equal_a_replay() {
+        let d = tmp("history");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        let a = b.observe_tree("app", &screen("A", &["Next"])).unwrap();
+        let c = b.observe_tree("app", &screen("B", &["Back"])).unwrap();
+        b.record(&a.id, &act("click", "button:Next"), &c.id, true).unwrap();
+        let mid = b.status().last_t;
+        // Later records get a later time.
+        std::thread::sleep(Duration::from_millis(3));
+        b.record(&a.id, &act("click", "button:Next"), &c.id, false).unwrap();
+        b.record(&a.id, &act("click", "button:Next"), &c.id, false).unwrap();
+        b.fold().unwrap();
+        assert_eq!(b.status().tail_records, 0);
+        b.task_add(None, "after fold", None, 1).unwrap();
+        let then = Body::history_at(&d, mid).unwrap();
+        assert_eq!(
+            then.atlas()
+                .edge_counts(&a.id, &act("click", "button:Next"), &c.id)
+                .unwrap(),
+            (1, 0)
+        );
+        assert_eq!(then.ledger().list().len(), 0);
+        let now = Body::open(&d).unwrap();
+        assert_eq!(
+            now.atlas()
+                .edge_counts(&a.id, &act("click", "button:Next"), &c.id)
+                .unwrap(),
+            (1, 2)
+        );
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        // Trim: new base, empty journal, old files gone, state unchanged, older history refused.
+        b.trim().unwrap();
+        drop(b);
+        let names: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.contains(&journal_name(0)));
+        let b = Body::open_rw(&d).unwrap();
+        assert_eq!(b.status().base_seq, 6);
+        assert_eq!(b.ledger().list().len(), 1);
+        assert!(Body::history_at(&d, mid).unwrap_err().starts_with("history_trimmed"));
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && v.records == 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn checkpoint_that_disagrees_with_the_journal_is_refused_by_verify() {
+        let d = tmp("ckpt");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        b.task_add(None, "one", None, 1).unwrap();
+        b.fold().unwrap();
+        // Forge a checkpoint with the same chain position but other content.
+        let mut f = Faculties::empty();
+        f.ledger.apply_add(1, None, "forged", None, 1, 0).unwrap();
+        write_checkpoint(&d.join(CHECKPOINT_FILE), &b.ckpt, &f).unwrap();
+        drop(b);
+        assert!(Body::verify(&d).unwrap_err().contains("replay"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn leases_store_only_a_hash_and_one_writer_at_a_time() {
+        let d = tmp("lease");
+        let mut b = Body::create(&d).unwrap();
+        let t = b.task_add(None, "x", None, 2).unwrap();
+        let l = b.task_start(t, 5_000).unwrap();
+        let all = std::fs::read(d.join(journal_name(0))).unwrap();
+        assert!(
+            !all.windows(32).any(|w| w == l.token.as_bytes()),
+            "the token is never stored"
+        );
+        assert_eq!(b.task_finish(t, &"0".repeat(32), true, "").unwrap_err(), "bad_lease");
+        assert_eq!(b.task_finish(t, "nope", true, "").unwrap_err(), "bad_lease");
+        assert!(Body::open_rw(&d).unwrap_err().contains("another process"));
+        // Recovery after the lease expired returns the step to pending.
+        assert_eq!(b.task_recover(l.until_ms + 1).unwrap(), 1);
+        assert_eq!(b.ledger().get(t).unwrap().status, "pending");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for n in [CHECKPOINT_FILE.to_string(), journal_name(0)] {
+                assert_eq!(
+                    std::fs::metadata(d.join(n)).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+            assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn no_screen_text_reaches_the_files() {
+        let d = tmp("privacy");
+        let mut b = Body::create(&d).unwrap();
+        let tree = node(
+            "window",
+            "Secret Project Falcon",
+            vec![
+                node("passwordtext", "hunter2hunter2", vec![]),
+                node("button", "Wire funds", vec![]),
+            ],
+        );
+        let s = b.observe_tree("bank", &tree).unwrap();
+        b.record(&s.id, &act("type", "edit:amount"), &s.id, true).unwrap();
+        b.fold().unwrap();
+        drop(b);
+        for e in std::fs::read_dir(&d).unwrap() {
+            let bytes = std::fs::read(e.unwrap().path()).unwrap();
+            for needle in ["Falcon", "falcon", "hunter2", "Wire funds"] {
+                assert!(
+                    !bytes.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                    "{needle} leaked"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn refused_writes_leave_no_record_and_read_only_refuses_writes() {
+        let d = tmp("refuse");
+        let mut b = Body::create(&d).unwrap();
+        let a = b.observe_tree("one", &screen("A", &[])).unwrap();
+        let c = b.observe_tree("two", &screen("B", &[])).unwrap();
+        assert_eq!(
+            b.record(&a.id, &act("click", "x"), &c.id, true).unwrap_err(),
+            "cross_app"
+        );
+        assert_eq!(b.record(&a.id, &act("rm", "x"), &a.id, true).unwrap_err(), "bad_action");
+        let t1 = b.task_add(None, "a", None, 1).unwrap();
+        let t2 = b.task_add(None, "b", None, 1).unwrap();
+        b.task_dep(t2, t1).unwrap();
+        assert_eq!(b.task_dep(t1, t2).unwrap_err(), "cycle");
+        assert_eq!(b.status().seq, 5);
+        drop(b);
+        let mut ro = Body::open(&d).unwrap();
+        assert_eq!(ro.task_add(None, "c", None, 1).unwrap_err(), "read_only");
+        assert!(Body::verify(&d).unwrap().records == 5);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

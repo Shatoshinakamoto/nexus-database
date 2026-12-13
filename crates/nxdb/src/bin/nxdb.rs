@@ -83,6 +83,21 @@ const USAGE: &str = "usage:
   nxdb db verify <db-dir> [--generation N] [--full]
   nxdb db log <db-dir> [--last N]
   nxdb db show <db-dir> [--generation N] [--files]
+  nxdb body init <new-body-dir>
+  nxdb body status|verify|fold|trim <body-dir>
+  nxdb body observe <body-dir> --app APP (--tree TREE.json | --frame GRAY.raw --width W --height H)
+  nxdb body record <body-dir> --from ID --kind KIND [--target T] --to ID (--ok | --fail)
+  nxdb body label <body-dir> <state-id> <label>
+  nxdb body plan <body-dir> --from ID (--to ID | --to-label LABEL) [--min-reliability 0..1]
+  nxdb body task add <body-dir> <title> [--parent ID] [--check TEXT] [--max-attempts 1..20]
+  nxdb body task dep <body-dir> <task> <needs>
+  nxdb body task next <body-dir> [--limit 1..1000]
+  nxdb body task start <body-dir> <id> [--lease-secs 1..86400]
+  nxdb body task finish <body-dir> <id> --token TOKEN (--ok | --fail) [--result TEXT]
+  nxdb body task recover <body-dir> [--now MOMENT]
+  nxdb body task list|checklist <body-dir>
+  nxdb body history <body-dir> --at MOMENT
+  nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
@@ -1373,6 +1388,217 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     .map_err(rt)
                 }
                 _ => Err(usage("db subcommands: init, commit, verify, log, show")),
+            }
+        }
+        Some("body") => {
+            // NXDB-58.0..58.2: the embodied body spine (screen atlas + task ledger in one hash-chained journal).
+            // Paths are operator input; the folder and every JSON input are untrusted and checked by the body
+            // modules (caps, allow-lists, chain, faculty rules). Writes take the body's writer lock.
+            use nxdb::body::Body;
+            use nxdb::body_atlas::{Action, UiNode};
+            let sub = args.get(1).map(String::as_str);
+            let (sub, d) = if sub == Some("task") {
+                (
+                    args.get(2).map(|s| format!("task {s}")),
+                    args.get(3)
+                        .ok_or_else(|| usage("body task needs a subcommand and a body folder"))?,
+                )
+            } else {
+                (
+                    sub.map(str::to_string),
+                    args.get(2)
+                        .ok_or_else(|| usage("body needs a subcommand and a body folder"))?,
+                )
+            };
+            let d = Path::new(d);
+            let pos = |i: usize, what: &str| args.get(i).ok_or_else(|| usage(&format!("body needs {what}")));
+            let id_at = |i: usize, what: &str| -> Result<u64, (u8, String)> {
+                pos(i, what)?
+                    .parse::<u64>()
+                    .map_err(|_| usage(&format!("{what} must be a number")))
+            };
+            let bounded = |name: &str, default: u64, lo: u64, hi: u64| -> Result<u64, (u8, String)> {
+                match num::<u64>(args, name).map_err(|e| usage(&e))? {
+                    None => Ok(default),
+                    Some(v) if (lo..=hi).contains(&v) => Ok(v),
+                    Some(_) => Err(usage(&format!("{name} must be in {lo}..={hi}"))),
+                }
+            };
+            let outcome = || match (args.iter().any(|a| a == "--ok"), args.iter().any(|a| a == "--fail")) {
+                (true, false) => Ok(true),
+                (false, true) => Ok(false),
+                _ => Err(usage("give exactly one of --ok or --fail")),
+            };
+            match sub.as_deref() {
+                Some("init") => {
+                    let b = Body::create(d).map_err(rt)?;
+                    print(&b.status()).map_err(rt)
+                }
+                Some("status") => print(&Body::open(d).map_err(rt)?.status()).map_err(rt),
+                Some("verify") => print(&Body::verify(d).map_err(rt)?).map_err(rt),
+                Some("fold") | Some("trim") => {
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    if sub.as_deref() == Some("trim") {
+                        b.trim().map_err(rt)?;
+                    } else {
+                        b.fold().map_err(rt)?;
+                    }
+                    print(&b.status()).map_err(rt)
+                }
+                Some("observe") => {
+                    let app = flag(args, "--app").ok_or_else(|| usage("body observe needs --app"))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let info = if let Some(f) = flag(args, "--tree") {
+                        // SECURITY: the tree file is capped before parsing (CWE-400) and checked by the atlas.
+                        let t: UiNode = serde_json::from_str(&read_json_file(f).map_err(rt)?)
+                            .map_err(|_| rt("the tree is not a JSON accessibility tree".into()))?;
+                        b.observe_tree(app, &t).map_err(rt)?
+                    } else if let Some(f) = flag(args, "--frame") {
+                        let w = bounded("--width", 0, 9, 16_384)? as usize;
+                        let h = bounded("--height", 0, 8, 16_384)? as usize;
+                        let len = std::fs::metadata(f).map_err(|_| rt(format!("cannot read {f}")))?.len();
+                        if len > nxdb::body_atlas::MAX_FRAME_BYTES as u64 {
+                            return Err(rt("the frame is larger than 16 MiB".into()));
+                        }
+                        let g = std::fs::read(f).map_err(|_| rt(format!("cannot read {f}")))?;
+                        b.observe_pixels(app, &g, w, h).map_err(rt)?
+                    } else {
+                        return Err(usage(
+                            "body observe needs --tree FILE or --frame FILE --width W --height H",
+                        ));
+                    };
+                    print(&info).map_err(rt)
+                }
+                Some("record") => {
+                    let from = flag(args, "--from").ok_or_else(|| usage("body record needs --from"))?;
+                    let to = flag(args, "--to").ok_or_else(|| usage("body record needs --to"))?;
+                    let a = Action {
+                        kind: flag(args, "--kind")
+                            .ok_or_else(|| usage("body record needs --kind"))?
+                            .into(),
+                        target: flag(args, "--target").unwrap_or("").into(),
+                    };
+                    let ok = outcome()?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.record(from, &a, to, ok).map_err(rt)?;
+                    print(&b.atlas().edge_counts(from, &a, to).map_err(rt)?).map_err(rt)
+                }
+                Some("label") => {
+                    let (id, label) = (pos(3, "a state id")?, pos(4, "a label")?);
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.label(id, label).map_err(rt)?;
+                    print(&b.atlas().info(id, false)).map_err(rt)
+                }
+                Some("plan") => {
+                    let b = Body::open(d).map_err(rt)?;
+                    let from = flag(args, "--from").ok_or_else(|| usage("body plan needs --from"))?;
+                    let to = match (flag(args, "--to"), flag(args, "--to-label")) {
+                        (Some(t), None) => t.to_string(),
+                        (None, Some(l)) => {
+                            let app = b.atlas().app_of(from).ok_or_else(|| rt("unknown_state".into()))?;
+                            b.atlas().find_label(app, l).ok_or_else(|| rt("unknown_label".into()))?
+                        }
+                        _ => return Err(usage("body plan needs --to ID or --to-label LABEL")),
+                    };
+                    let min = match flag(args, "--min-reliability") {
+                        None => nxdb::body_atlas::DEFAULT_MIN_RELIABILITY,
+                        Some(v) => v
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|x| (0.0..=1.0).contains(x))
+                            .ok_or_else(|| usage("--min-reliability must be in 0..=1"))?,
+                    };
+                    print(&b.atlas().plan(from, &to, min).map_err(rt)?).map_err(rt)
+                }
+                Some("task add") => {
+                    let title = pos(4, "a task title")?;
+                    let parent = num::<u64>(args, "--parent").map_err(|e| usage(&e))?;
+                    let max = bounded("--max-attempts", 3, 1, 20)? as u32;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let id = b.task_add(parent, title, flag(args, "--check"), max).map_err(rt)?;
+                    print(&b.ledger().get(id).map_err(rt)?).map_err(rt)
+                }
+                Some("task dep") => {
+                    let (t, n) = (id_at(4, "a task id")?, id_at(5, "the id of the task it needs")?);
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.task_dep(t, n).map_err(rt)?;
+                    print(&b.ledger().get(t).map_err(rt)?).map_err(rt)
+                }
+                Some("task next") => {
+                    let n = bounded("--limit", 10, 1, 1000)? as usize;
+                    print(&Body::open(d).map_err(rt)?.ledger().next_ready(n)).map_err(rt)
+                }
+                Some("task start") => {
+                    // The lease token is printed once: the worker needs it to finish the step. Only its hash is
+                    // stored, so the body files cannot finish the step for anyone else.
+                    let id = id_at(4, "a task id")?;
+                    let ms = bounded("--lease-secs", 600, 1, 86_400)? * 1000;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    print(&b.task_start(id, ms).map_err(rt)?).map_err(rt)
+                }
+                Some("task finish") => {
+                    let id = id_at(4, "a task id")?;
+                    let token = flag(args, "--token").ok_or_else(|| usage("body task finish needs --token"))?;
+                    let ok = outcome()?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let t = b
+                        .task_finish(id, token, ok, flag(args, "--result").unwrap_or(""))
+                        .map_err(rt)?;
+                    print(&t).map_err(rt)
+                }
+                Some("task recover") => {
+                    let now = match flag(args, "--now") {
+                        None => std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|t| t.as_millis() as u64)
+                            .unwrap_or(0),
+                        Some(v) => store::parse_moment(v).ok_or_else(|| {
+                            usage("--now must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                        })?,
+                    };
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    print(&serde_json::json!({ "recovered": b.task_recover(now).map_err(rt)? })).map_err(rt)
+                }
+                Some("task list") => print(&Body::open(d).map_err(rt)?.ledger().list()).map_err(rt),
+                Some("task checklist") => {
+                    print!("{}", Body::open(d).map_err(rt)?.ledger().render_checklist());
+                    Ok(())
+                }
+                Some("history") => {
+                    // Read-only time travel: the body as it was at a moment (base state + every record up to it).
+                    let at = match flag(args, "--at") {
+                        None => return Err(usage("body history needs --at")),
+                        Some(v) => store::parse_moment(v).ok_or_else(|| {
+                            usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                        })?,
+                    };
+                    let b = Body::history_at(d, at).map_err(rt)?;
+                    print(&serde_json::json!({
+                        "at": at, "status": b.status(), "checklist": b.ledger().render_checklist(),
+                    }))
+                    .map_err(rt)
+                }
+                Some("log") => {
+                    let from = match flag(args, "--from") {
+                        None => 0,
+                        Some(v) => store::parse_moment(v).ok_or_else(|| usage("--from must be a moment"))?,
+                    };
+                    let to = match flag(args, "--to") {
+                        None => u64::MAX,
+                        Some(v) => store::parse_moment(v).ok_or_else(|| usage("--to must be a moment"))?,
+                    };
+                    let n = bounded("--limit", 100, 1, 100_000)? as usize;
+                    let recs = Body::records(d, from, to, n).map_err(rt)?;
+                    let v: Vec<_> = recs
+                        .iter()
+                        .map(|r| serde_json::json!({"seq": r.seq, "t": r.t, "h": r.h, "op": r.op}))
+                        .collect();
+                    print(&v).map_err(rt)
+                }
+                _ => Err(usage(
+                    "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log or \
+                     task add|dep|next|start|finish|recover|list|checklist",
+                )),
             }
         }
         Some("store") => {

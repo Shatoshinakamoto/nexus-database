@@ -1,5 +1,32 @@
 # Security log
 
+## 2026-12-13 — Embodied body spine: one hash-chained journal for the screen atlas and task ledger (NXDB-58.0..58.2)
+- **Type:** hardening (new store of untrusted agent input and new file format, fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-59, CWE-200, CWE-209, CWE-256, CWE-330, CWE-345,
+  CWE-353, CWE-359, CWE-362, CWE-400, CWE-522, CWE-639, CWE-662, CWE-667, CWE-732, CWE-770, CWE-835
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/body.rs`, `body_atlas.rs`, `body_ledger.rs`; `nxdb body` in
+  `crates/nxdb/src/bin/nxdb.rs`; `catalog.rs` (member kind `embodied`, body captured under its writer lock)
+- **What changed:** every change is one journal line chained by SHA-256 (domain-tagged) over sequence, time, previous
+  hash and operation, written and `fdatasync`-ed before the call returns; open checks the tail, `verify` the whole
+  chain, re-applies every record under the faculty rules and proves the checkpoint equals the replay; a torn last
+  line is ignored and cut, any other bad line refused; a write failure poisons the in-memory body until reopened.
+  One writer per body (OS advisory lock). Lease tokens are 128-bit from the OS CSPRNG and only their SHA-256 is
+  stored (stronger than nexus-embodb, which stores the token). Screen names are hashed and digit-masked, password
+  names dropped, typed text never stored, frames reduced to a 64-bit hash. Folder 0700 / files 0600 (owner-only ACLs
+  on Windows). Caps on record, journal, segment, states, edges, tasks, trees, frames and plan search; file names from
+  fixed patterns; links refused.
+- **Why it is secure now:** tampering anywhere in a body is detected (NIST SI-7, AU-10); a crash loses at most the
+  call in flight (CWE-662); the files cannot be used to finish another worker's step (CWE-639, CWE-256); no screen
+  text is kept (CWE-359); hostile sizes cannot exhaust memory or disk (CWE-400).
+- **Accepted risk:** task titles, checks and results are stored in clear text (owner-only files, not encrypted; vault
+  handles come with NXDB-58.17); `task finish --token` shows the token in the process list while it runs (it only
+  finishes that step); the journal keeps all history until `trim`.
+- **Verification:** `cargo test --release -p nxdb` (body unit tests 10, `tests/body_faculties.rs` 18 including all 17
+  mirrored nexus-embodb atlas / ledger tests and a kill test at every byte, catalog body-member test), clippy
+  `-D warnings` clean; bench `scripts/bench/body_vs_embodb`: 0 id mismatches, 0 route differences, same checklists on
+  1k and 10k screens ([research/nxdb58-body-wave1.md](research/nxdb58-body-wave1.md)).
+
 ## 2026-12-13 — Native model schema: GGUF converted into verified records (NXDB-60a)
 - **Type:** hardening (new parser of untrusted files and new file format, fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-73, CWE-129, CWE-190, CWE-345, CWE-400, CWE-532,

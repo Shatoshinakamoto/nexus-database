@@ -1,0 +1,56 @@
+# `body-vs-embodb`: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.2)
+
+**Purpose:** measures wave 1 of plan section 2.16 the way its rows say ("each faculty measured against
+nexus-embodb on the same task"): the same inputs go to the NXDB body (`crates/nxdb/src/body*.rs`) and to
+nexus-embodb (SQLite) in one process, on one drive, and the program checks that both give the same state ids, the
+same routes and the same checklists while it times them.
+
+**Synopsis:**
+
+```sh
+cd scripts/bench/body_vs_embodb
+CARGO_TARGET_DIR=/tmp/bodybench-target cargo build --release --offline
+/tmp/bodybench-target/release/body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] > result.json
+```
+
+**Privileges:** an ordinary user; writes only inside the new scratch folder (it refuses an existing one). No network.
+
+**Layout needed:** a nexus-engine checkout next to nexus-database (`../nexus-engine`), because the bench builds
+`nexus-embodb` from it by path. The crate has its own `[workspace]` table and lockfile (copied from nexus-engine's,
+so SQLite and the other shared crates are the versions nexus-engine pins); it is never shipped.
+
+| Flag | Type | Default | What it does |
+|---|---|---|---|
+| `--dir DIR` | path | required | New scratch folder (created; refused if it exists) |
+| `--screens N` | int | 1000 | Screens of the simulated app (3 children each, back edges, a flaky shortcut from home to every 5th screen, every 7th child edge also failed once) |
+| `--pix M` | int | 1000 | Random 18x16 frames stored as picture states, then each seen again with one pixel changed |
+| `--tasks T` | int | 500 | Tasks (every 10th a group, the rest its children; every 3rd child needs the one before), run in ready order, every 11th first try failing |
+| `--seed S` | int | 58 | Seed of the plan pairs and frames (xorshift; test data only) |
+
+**Workloads and output** (one JSON object of numbers; no screen or task text):
+
+| Key | What |
+|---|---|
+| `A_write` | observe + record latency (p50 / p90 / p99 / max / mean us), distinct states, state-id mismatches |
+| `B_plan` | plans from home to up to 1,000 screens plus 1,000 random pairs: identical / different routes (steps and probability), latency |
+| `C_open_plus_first_plan` | reopen + one plan: NXDB replaying its tail, NXDB after a fold, embodb |
+| `D_pixels` | picture states: new, seen again (lookup + sighting), NXDB lookup alone; id mismatches; frames seen again as the same state |
+| `E_ledger` | add / dep / start / finish latency; steps run; same checklist |
+| `F_bytes` | NXDB folder, checkpoint and journal; embodb atlas and ledger files |
+| `G_verify` | NXDB full verify (chain + replay) vs embodb ledger chain check (embodb's atlas has no chain) |
+
+Both sides write durably on every call: NXDB one journal line + `fdatasync`; embodb SQLite autocommit with its
+defaults (rollback journal, `synchronous=FULL`).
+
+**Exit codes:** 0 done; non-zero (a panic message) when a workload fails or the two sides disagree on the next ready
+task. **Environment variables:** none read.
+
+**Examples:**
+
+```sh
+/tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-small --screens 300 --pix 300 --tasks 100
+/tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-1k --screens 1000 --pix 1000 --tasks 500 > bb-1k.json
+/tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-10k --screens 10000 --pix 2000 --tasks 1000 > bb-10k.json
+```
+
+Results: [research/nxdb58-body-wave1.md](../research/nxdb58-body-wave1.md).

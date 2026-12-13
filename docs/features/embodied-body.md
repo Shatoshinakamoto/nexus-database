@@ -1,0 +1,167 @@
+# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0, 58.1, 58.2)
+
+## 1. Overview
+
+Owner ask 2026-12-13 09:32Z: pull every embodied-AI idea, plan and built piece into NXDB and implement it here. The
+embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of an agent (screen map, task list,
+code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
+**spine**, and wave 1 builds the spine and the first two faculties:
+
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v1`) in which every change
+  of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
+  partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
+  the whole body. A body can be a member of a database catalog (kind `embodied`).
+* **NXDB-58.1, the screen atlas** (`body_atlas.rs`, EMB-1): each screen of an app is a state (structure hash of the
+  accessibility tree with hashed, digit-masked names, or a 64-bit picture hash), each action an edge with success and
+  failure counts, and a route to a goal is the most reliable path (Dijkstra on -ln of the Laplace reliability). State
+  ids, name tokens, picture hashes and action keys are computed exactly as nexus-embodb computes them.
+* **NXDB-58.2, the task ledger** (`body_ledger.rs`, EMB-2): a task tree with `needs` dependencies (cycle check),
+  ready leaves, leases with a 128-bit token, expiry recovery, retries, parent auto-finish, blocked dependents and a
+  checklist.
+
+Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
+(`crates/nxdb/tests/body_faculties.rs`).
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+  A[agent / model<br/>untrusted calls] -->|observe, record, label,<br/>task add / dep / start / finish / recover| R[faculty rules<br/>atlas + ledger]
+  R -->|refused: nothing written| A
+  R -->|one op| J["body-&lt;base&gt;.journal<br/>seq t prev h op<br/>append + fdatasync"]
+  J -->|fold| C[body.nxdbp<br/>checkpoint partition]
+  C -->|open: checkpoint + journal tail| M[faculties in memory<br/>maps, adjacency lists,<br/>picture band index]
+  J -->|replay to a moment| H[history --at]
+  C & J -->|full chain + replay = checkpoint| V[verify]
+```
+
+* **A write** (any `observe`, `record`, `label`, `task_*`) is checked by the faculty's rules on the in-memory state
+  first. A refused call writes nothing. An accepted one becomes one journal line
+  `<seq> <t> <prev> <h> <op json>`, where `h` = SHA-256(`NXDB-BODY-V1\0` + `<seq> <t> <prev> <op json>`) and `prev`
+  is the previous line's `h`. The line is written and `fdatasync`-ed before the call returns (durable). If the write
+  or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
+* **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
+* **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`; attributes: sequence, head,
+  journal offset, base) through a temp file and an atomic rename. A writer folds by itself every 20,000 records
+  (`set_auto_fold`); the journal is kept whole, so history stays available.
+* **Open** reads the checkpoint (every chunk checked) and replays only the journal tail after its offset; the first
+  tail line must continue the checkpoint's head. A last line without a newline is an unfinished write: readers ignore
+  it, the next writer cuts it. A whole line that does not match its hash is an error (never silently dropped).
+* **Plans** walk adjacency lists in memory (no database query per visited screen). Edges are ordered by reliability,
+  then action, then target, which is the order nexus-embodb's primary-key index gives, so both plan the same route
+  even when costs tie.
+* **Picture states** are found through a band index: the 64-bit hash is cut into radius + 1 bands, so any stored hash
+  within the radius equals the new one exactly in at least one band (pigeonhole); only those candidates are compared
+  bit by bit. Exact up to radius 15; larger radii fall back to a scan (still exact). The nearest state wins, ties by
+  smallest id, as in nexus-embodb.
+* **Lease tokens** are 16 random bytes from the OS (ring `SystemRandom`); the journal and checkpoint hold only the
+  first 32 hex characters of SHA-256(`NXDB-BODY-LEASE-V1\0` + token).
+* **History** (`history --at`) rebuilds the body from its base state plus every record up to the moment; **log**
+  lists records in a time range; **verify** reads every chunk, walks the whole chain from the base, re-applies every
+  record under the faculty rules and checks that the latest checkpoint equals the replay at its sequence.
+* **Trim** starts a new journal at the current state (written as `base-<seq>.nxdbp`) and drops the history before
+  it; the checkpoint names only files that exist at every step, and leftovers of a crash are removed by the next
+  writer.
+* **Catalog**: `nxdb db commit --add NAME=PATH` on a body folder captures it as kind `embodied` under the body's writer
+  lock, after a full `verify`; a journal that ends in an unfinished write is refused.
+
+Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 of
+[roadmap/NXDB-ARCHITECTURE-PLAN.md](../roadmap/NXDB-ARCHITECTURE-PLAN.md).
+
+## 3. How it is secure
+
+| Threat | Control | Reference |
+|---|---|---|
+| A changed, deleted, reordered or inserted record | Every line is chained by SHA-256 over its sequence, time, previous hash and operation; open checks the tail, verify the whole chain; a bad whole line is an error, never cut | NIST SI-7, AU-10, CWE-345, CWE-353 |
+| A checkpoint that disagrees with the journal | Checkpoints are chunk-verified partitions; verify re-applies the journal and compares the state byte for byte; the checkpoint must sit on the chain at its sequence and offset | NIST SI-7 |
+| A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused at open and by verify | CWE-20, CWE-639, CWE-835 |
+| A killed writer | Write + `fdatasync` per record; a torn last line is ignored and cut; checkpoints are replaced atomically; trim writes new files before it removes old ones | CWE-662 |
+| Two writers | OS advisory lock on `body.lock`, released by the OS when a writer dies; a second writer waits 5 s, then fails | CWE-362, CWE-667 |
+| Finishing someone else's step | Only the lease holder's token finishes a step; the files hold only a hash of it, so reading them does not help | CWE-639, CWE-522, CWE-256 |
+| Weak tokens | 128-bit tokens from the OS CSPRNG | CWE-330, CWE-338 |
+| Screen text or typed text leaking | Names become 16 hex characters of SHA-256 of their digit-masked form; names under password roles are dropped; typed text is never part of an action; frames become a 64-bit hash | CWE-200, CWE-359 |
+| Other local users reading tasks | Folder 0700, files 0600 on Unix; owner-only ACLs on Windows (`winacl.rs`) | CWE-732, NIST AC-3 |
+| Hostile sizes | Record 32 KiB, journal 4 GiB, checkpoint segments 1 GiB, 1,000,000 states, 5,000,000 edges, 100,000 tasks, tree depth 64 and 20,000 nodes, frames 16 MiB, plan 200,000 steps searched | CWE-400, CWE-770 |
+| Path tricks | File names come from fixed patterns (`body-<20 digits>.journal`, `base-<20 digits>.nxdbp`); links and special files are refused | CWE-22, CWE-59 |
+| Leaking internals in errors | Short codes (`bad_lease`, `cycle`, `cross_app`, ...) or messages without paths | CWE-209 |
+
+The atlas never acts on the computer; executors, the desktop and P2P services stay outside NXDB (plan section 2.16).
+
+## 4. How to use it
+
+```sh
+nxdb body init ~/agent-body
+# A screen seen through accessibility (tree JSON: {"role", "name", "children"}):
+nxdb body observe ~/agent-body --app editor --tree home.json        # -> {"id": "...", "new": true, ...}
+nxdb body observe ~/agent-body --app game --frame shot.gray --width 640 --height 360
+nxdb body record ~/agent-body --from HOME_ID --kind click --target button:File --to MENU_ID --ok
+nxdb body label ~/agent-body DIALOG_ID "export dialog"
+nxdb body plan ~/agent-body --from HOME_ID --to-label "export dialog"
+
+nxdb body task add ~/agent-body "Ship the export feature" --max-attempts 3     # -> id 1
+nxdb body task add ~/agent-body "Write the tests" --parent 1 --check "cargo test"
+nxdb body task next ~/agent-body
+nxdb body task start ~/agent-body 2 --lease-secs 600     # prints the token once
+nxdb body task finish ~/agent-body 2 --token TOKEN --ok --result "42 passed"
+nxdb body task recover ~/agent-body                      # expired leases back to pending
+nxdb body task checklist ~/agent-body
+
+nxdb body status ~/agent-body
+nxdb body verify ~/agent-body
+nxdb body history ~/agent-body --at 2026-12-13T09:00:00Z
+nxdb body log ~/agent-body --from 2026-12-13T08:00:00Z --limit 50
+nxdb body fold ~/agent-body      # checkpoint now (also automatic every 20,000 records)
+nxdb body trim ~/agent-body      # new journal from now on; history before it is dropped
+
+nxdb db commit ~/db --add agent=bodies/agent             # a body as a catalog member (kind embodied)
+```
+
+From Rust: `nxdb::body::Body::{create, open, open_rw, history_at, verify, records}`, then `observe_tree`,
+`observe_pixels`, `record`, `label`, `task_add`, `task_dep`, `task_start`, `task_finish`, `task_recover`, `fold`,
+`trim`, and the read-only `atlas()` / `ledger()` views.
+
+## 5. Dependencies
+
+No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as pinned in `crates/nxdb/Cargo.toml`
+(OSV check 2026-12-12, clean); `std::fs::File::try_lock` (Rust 1.89, the crate's MSRV). The bench
+(`scripts/bench/body_vs_embodb`) also builds `nexus-embodb` from a nexus-engine checkout; it is never shipped.
+
+## 6. Limitations and known risks
+
+* **Wave 1 only**: atlas and ledger. The code graph, MCP tools, skills, competence, trails, waits, done criteria and
+  explain trace (58.3, 58.4, 58.5, 58.10, 58.11, 58.30, 58.32, 58.34) come next; packs, perception, voice, vault and
+  sagas in waves 2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
+  (`embodied_backend = embodb | nxdb`) is built.
+* **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
+  no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below).
+* **Open cost grows with the checkpoint**: the whole state is parsed and indexed in memory at open (JSON today).
+  Measured below against embodb; a binary checkpoint is the next step if bigger atlases show it matters.
+* **Single writer**: one process writes at a time (5 s wait); readers need no lock.
+* **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
+* **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
+  the command runs; the token only finishes one step, and the MCP tools (58.4) will take it in the request body.
+* Time travel stops at the last `trim`.
+
+## 7. Troubleshooting
+
+| Message | Cause | Fix |
+|---|---|---|
+| `another process is writing this body` | a writer holds `body.lock` for more than 5 s | Wait for it, or stop it; readers (`status`, `plan`, `verify`) need no lock |
+| `journal record N does not match its hash` / `does not continue the chain` | a whole line was changed, removed or inserted | The body was tampered with or damaged: restore it from a copy or a catalog member; never edit the journal |
+| `the body journal is shorter than its checkpoint says (damaged)` | the journal was truncated below the folded offset | Restore from a copy |
+| `the body checkpoint does not equal a replay of the journal` | a checkpoint that disagrees with the journal | Restore; or, if the journal verifies, remove nothing and ask before rebuilding |
+| `body_poisoned: open it again` | a journal write or sync failed (disk full, I/O error) | Fix the drive, open the body again (the last good record stands) |
+| `journal_full: run nxdb body trim` | the journal reached 4 GiB | `nxdb body trim` (drops history before now) |
+| `history_trimmed` | the moment is before the last trim | Use a later moment |
+| `not_ready`, `bad_lease`, `cycle`, `cross_app`, `label_taken`, ... | a faculty rule refused the call (same codes as nexus-embodb) | See the call's documentation in `body.rs` |
+
+## 8. Test evidence
+
+* `cargo test --release -p nxdb` (2026-12-13): `body::tests` (10: reopen + verify, torn tail ignored then cut, a
+  changed byte refused, fold / trim / history at a moment equal to a replay, a forged checkpoint refused, lease hash
+  only and one writer, no screen text in any file, refused writes leave no record, unknown op fields refused),
+  `tests/body_faculties.rs` (18: every nexus-embodb atlas and ledger test mirrored, plus a kill test that cuts the
+  journal at every byte of the last record and checks open, repair and verify), `catalog::tests::
+  an_embodied_body_is_a_member_and_its_new_records_show_as_changes`.
+* Side by side with nexus-embodb (`scripts/bench/body_vs_embodb`, same inputs, same process, same drive):
+  [research/nxdb58-body-wave1.md](../research/nxdb58-body-wave1.md).
