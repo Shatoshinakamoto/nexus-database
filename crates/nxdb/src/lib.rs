@@ -36,11 +36,15 @@
 pub mod body;
 /// NXDB-58.1: screen atlas faculty (EMB-1 carried into NXDB).
 pub mod body_atlas;
+/// NXDB-58.3: code graph (EMB-3 carried into NXDB); its edits are journaled in the body.
+pub mod body_code;
 /// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).
 pub mod body_ledger;
 pub mod cache;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;
+/// NXDB-58.3: source scanners of the code graph (copy of nexus-engine `nexus-codescan`).
+pub mod codescan;
 pub mod compose;
 pub mod decision;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).

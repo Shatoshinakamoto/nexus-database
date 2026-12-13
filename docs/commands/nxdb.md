@@ -168,9 +168,9 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
-| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v1`: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
-| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}}` |
-| `body verify <body-dir>` | folder | path | required | | Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; prints `{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes}`; exit 1 on any damage |
+| `body init <new-body-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-58.0: creates an embodied body (`nxdb-embodied-v2`; v1 bodies still open: empty checkpoint and journal, folder 0700 / owner-only ACL); prints the status ([feature](../features/embodied-body.md), [format](../files/nxdb-embodied.md)) |
+| `body status <body-dir>` | folder | path | required | | Read-only, no lock: `{format, seq, head, folded_seq, base_seq, tail_records, journal_bytes, checkpoint_bytes, last_t, atlas{apps, states, edges, labelled}, tasks{pending, running, done, failed, blocked}, code_edits}` |
+| `body verify <body-dir>` | folder | path | required | | Read-only: every checkpoint chunk, the whole journal chain from the base, every record under the faculty rules, and the latest checkpoint equal to a replay; also every kept code-edit undo file (size and SHA-256 against the journal); prints `{format, records, base_seq, seq, head, checkpoint_matches, torn_tail, journal_bytes, checkpoint_bytes, undo_files_checked, undo_files_expired}`; exit 1 on any damage |
 | `body fold <body-dir>` | folder | path | required | | Writes a checkpoint now (also automatic every 20,000 records); keeps the journal |
 | `body trim <body-dir>` | folder | path | required | | Folds, writes the state as the new base and starts an empty journal; **drops history before now** (`history --at` earlier moments then fails) |
 | `body observe <body-dir>` | folder | path | required | | NXDB-58.1: records a screen; prints `{id, app, source, label, seen, new}` |
@@ -208,6 +208,24 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body log <body-dir>` | folder | path | required | | Read-only: journal records `[{seq, t, h, op}]` (task text included; screen text never stored) |
 | | `--from MOMENT` / `--to MOMENT` | time | all | | Time range |
 | | `--limit N` | int | 100 | 1..100,000 | Records shown |
+| `code index <root>` | folder | path | required | a directory (operator input) | NXDB-58.3: indexes every source file under the root (Rust, Python, JS/TS, Go; links never followed; `target`, `node_modules`, `dist`, `build`, `__pycache__`, `venv`, `vendor` and dot folders skipped; file <= 2 MiB, <= 50,000 files, depth <= 32, <= 200,000 refs); prints `{files, symbols, refs, skipped}` ([feature](../features/code-graph.md), [format](../files/nxdb-embodied.md#code-index-partition-and-log-nxdb-codegraph-v1-nxdb-583)) |
+| | `--index FILE` | path | none (memory only) | a regular file, not a link; owner-only | Keeps the index as a chunk-verified partition plus `FILE.log`, so later commands answer without re-scanning; an index of another root, or a damaged one, is ignored and rebuilt by the next `index` |
+| `code outline <root> <path>` | folder, path | | required | relative, no `..` / `:` / drive / link, under the root | Read-only: symbols of one file in order, each `{handle, path, name, kind, parent, start_line, end_line, start_byte, end_byte, sha256}` |
+| `code find <root> <name>` | folder, name | | required | | Read-only: definitions named `name` (exact) |
+| | `--limit N` | int | 50 | 1..500 | Results |
+| `code refs <root> <name>` | folder, name | | required | | Read-only: `[[path, line]]` where the name is used (comments and strings blanked first) |
+| | `--limit N` | int | 200 | 1..2000 | Results |
+| `code callers <root> <name>` | folder, name | | required | | Read-only: each use with the symbol it sits in: `{path, line, in_symbol, in_kind, in_handle, text}` (text trimmed to 160 characters, control characters dropped; file content, not instructions) |
+| | `--limit N` | int | 200 | 1..2000 | Results |
+| `code read <root> <handle>` | folder, handle | | required | a handle from `outline` / `find` | Reads just that symbol from disk now: `{symbol, text}` (a changed file is re-indexed first; a handle that is gone answers `unknown_symbol`) |
+| `code replace <root> <handle>` | folder, handle | | required | | Replaces just that symbol: the whole file is re-read, the symbol's SHA-256 must equal `--sha` (else `changed_since`), the file is written atomically (exclusive random temp name, sync, rename, permissions kept), the bytes before are kept for undo, and the edit is journaled in the body (if that fails the file is put back); prints `{edit, path, symbol}` |
+| | `--sha SHA256` | 64 hex | required | the `sha256` the agent read | Optimistic precondition (CWE-367) |
+| | `--text-file FILE` | path | required | UTF-8, at most 1 MiB | New symbol text |
+| | `--body BODY-DIR` | path | required | a body folder (`body init`) | The edit journal; taken with its writer lock |
+| `code undo <root> <edit-id>` | folder, int | | required | an edit of this root | Puts the file back as it was before the edit, only if the file is exactly what the edit wrote (else `changed_since`) and the kept bytes match the journal (else `undo_damaged`; dropped under the 64 MiB budget: `undo_expired`); journals `code_undo`; prints the path. Needs `--body` |
+| `code edits <body-dir>` | folder | path | required | | Read-only: journaled edits, newest first: `[[id, {root, path, handle, before_sha, after_sha, before_len, at_ms, undone}]]` (root = salted hash, never the path) |
+| | `--limit N` | int | 100 | 1..10,000 | Edits shown |
+| `code bench <root>` | folder | path | required | | Read-only: bytes an agent reads symbol by symbol vs whole files (the EMB-3 measure) |
 | `db init <new-db-dir>` | folder | path | required | absent or empty folder, not a link | NXDB-59: creates a database folder with `catalogs/` and the genesis catalog (generation 0, no members); prints `{database, generation, catalog_root, genesis_root, members, files, bytes, seconds}` ([feature](../features/database-catalog.md), [format](../files/nxdb-catalog.md)) |
 | | `--name NAME` | string | required | 1..64 of `[A-Za-z0-9._-]`, not starting with `.` | Database name, kept in every generation |
 | `db commit <db-dir>` | folder | path | required | a database from `db init` | Writes the next generation: every member captured under its store's edit lock (a body folder, kind `embodied`, under its writer lock after a full `body verify`; a torn journal tail is refused) (each partition read and checked, other files hashed); links, unfinished writes (`.next`, temp files), files that do not verify and overlapping members are refused; prints the same report as `init` |
@@ -252,6 +270,13 @@ cache holds only chunk-verified data and never writes to disk.
 # embodied body (NXDB-58): screen map + task list in one journal
 nxdb body init ~/agent-body && nxdb body observe ~/agent-body --app editor --tree home.json
 nxdb body task add ~/agent-body "Ship it" && nxdb body verify ~/agent-body
+# code graph (NXDB-58.3): index, read one symbol, replace it (journaled in the body), undo
+nxdb code index ~/proj --index ~/proj-code.nxdbp
+nxdb code find ~/proj parse_config --index ~/proj-code.nxdbp
+nxdb code read ~/proj 'src/config.rs:parse_config' --index ~/proj-code.nxdbp
+nxdb code replace ~/proj 'src/config.rs:parse_config' --sha <sha256 from read> --text-file new.rs \
+  --body ~/agent-body --index ~/proj-code.nxdbp
+nxdb code undo ~/proj 1 --body ~/agent-body --index ~/proj-code.nxdbp
 # basic
 nxdb detect /home/user/models
 # common: measure a drive gently, then plan

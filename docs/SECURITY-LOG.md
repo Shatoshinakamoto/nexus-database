@@ -1,5 +1,37 @@
 # Security log
 
+## 2026-12-13 — Code graph: confined, hash-checked symbol edits journaled in the body (NXDB-58.3)
+- **Type:** hardening (new feature that writes files an agent or model names; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-22, CWE-59, CWE-200, CWE-345, CWE-359, CWE-367, CWE-377,
+  CWE-400, CWE-732, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/body_code.rs`, `crates/nxdb/src/codescan.rs`; `crates/nxdb/src/body.rs`
+  (faculty `code`, format v2, `code-before/`, verify); `nxdb code` in `crates/nxdb/src/bin/nxdb.rs`
+- **What changed:** paths and handles from a model are relative only (no `..`, `:`, drive, UNC or stream prefix;
+  backslashes read as `/`), then canonicalized and required to stay under the canonical root and be regular files;
+  links are never followed while indexing and a link at the index path is refused (CWE-22, CWE-59). A replace needs
+  the SHA-256 of the symbol text the agent read and re-reads the whole file just before writing; an undo only writes
+  when the file is exactly what the edit wrote and the kept bytes match the journaled size and hash (CWE-367,
+  CWE-345). Writes go through an exclusively created temp file with a CSPRNG name in the same folder, synced and
+  renamed, keeping the file's permissions (CWE-377). Every edit and undo is a record of the body's hash-chained
+  journal; if the record cannot be written, the file is put back (no unaudited change). The journal names the root by
+  a domain-tagged SHA-256 of its canonical path (16 hex), never the path, which can hold a user name (CWE-200,
+  CWE-359). The stored index is a chunk-verified partition bound to its root id; its log lines carry their SHA-256 and
+  a bad line ends the replay (derived data: a lost line only costs a re-index). Caps: file 2 MiB, 50,000 files,
+  depth 32, replacement 1 MiB (checked before the file is read), 200,000 references, undo bytes 64 MiB per body,
+  index log 64 MiB (CWE-400, CWE-770). Index, log and undo files are owner-only (0600 / owner-only ACL on Windows,
+  CWE-732). Caller lines returned to a model are trimmed and stripped of control characters (file content is data).
+- **Why it is secure now:** a model cannot read or write outside the root it was given, cannot overwrite a change it
+  has not seen, and every change it makes is tamper-evident and reversible while its undo bytes are kept (NIST AC-3,
+  AU-2, AU-10, SI-7, SC-6; ASVS V5.3, V12.3).
+- **Accepted risk:** `code-before/` keeps whole source files as they were before each edit (owner-only, not
+  encrypted); the stored index holds symbol names and reference lines of the project. Both live where the owner puts
+  the body and the index.
+- **Verification:** `cargo test --release -p nxdb`: 166 unit, 11 code-graph (8 mirrored from nexus-embodb, incl. root
+  confinement with links and `..`, concurrent change, line endings), 18 body faculties, 3 process: all pass.
+  `cargo clippy -p nxdb --all-targets -- -D warnings` clean (Linux and `x86_64-pc-windows-msvc` scratch check of the
+  body modules). Bench: 400 edits and undos on a 1,155-file tree, then `nxdb body verify` with 200 undo files checked.
+
 ## 2026-12-13 — Route plans on numbered states: bounded per-plan memory, non-SipHash map only for internal keys (NXDB-58.1b)
 - **Type:** hardening (resource bounds) and accepted risk (assessed hash choice)
 - **CVE / CWE / advisory:** none; CWE-400, CWE-407 (assessed, not applicable), CWE-20, CWE-190

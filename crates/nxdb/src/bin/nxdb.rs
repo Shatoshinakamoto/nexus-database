@@ -98,6 +98,14 @@ const USAGE: &str = "usage:
   nxdb body task list|checklist <body-dir>
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
+  nxdb code index <root> [--index FILE]
+  nxdb code outline <root> <path> [--index FILE]
+  nxdb code find|refs|callers <root> <name> [--index FILE] [--limit N]
+  nxdb code read <root> <handle> [--index FILE]
+  nxdb code replace <root> <handle> --sha SHA256 --text-file FILE --body BODY-DIR [--index FILE]
+  nxdb code undo <root> <edit-id> --body BODY-DIR [--index FILE]
+  nxdb code edits <body-dir> [--limit 1..10000]
+  nxdb code bench <root> [--index FILE]
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
@@ -1599,6 +1607,64 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log or \
                      task add|dep|next|start|finish|recover|list|checklist",
                 )),
+            }
+        }
+        Some("code") => {
+            // NXDB-58.3: the code graph (EMB-3 carried into NXDB). The root is operator input; handles, paths and
+            // text files are untrusted and checked by body_code (root confinement, caps, hash preconditions).
+            // Edits are journaled in a body (taken with its writer lock); reads need no body.
+            use nxdb::body::Body;
+            use nxdb::body_code::{CodeGraph, MAX_REPLACEMENT_BYTES};
+            let sub = args.get(1).map(String::as_str);
+            let pos = |i: usize, what: &str| args.get(i).ok_or_else(|| usage(&format!("code needs {what}")));
+            let limit = |default: u64, hi: u64| -> Result<usize, (u8, String)> {
+                match num::<u64>(args, "--limit").map_err(|e| usage(&e))? {
+                    None => Ok(default as usize),
+                    Some(v) if (1..=hi).contains(&v) => Ok(v as usize),
+                    Some(_) => Err(usage(&format!("--limit must be in 1..={hi}"))),
+                }
+            };
+            if sub == Some("edits") {
+                let b = Body::open(Path::new(pos(2, "a body folder")?)).map_err(rt)?;
+                return print(&b.code_edits().list(limit(100, 10_000)?)).map_err(rt);
+            }
+            let root = pos(2, "a root folder")?;
+            let index = flag(args, "--index").map(Path::new);
+            let mut g = CodeGraph::open(root, index).map_err(rt)?;
+            let body_dir = || {
+                flag(args, "--body")
+                    .map(Path::new)
+                    .ok_or_else(|| usage("code edits need --body BODY-DIR (the edit journal)"))
+            };
+            match sub {
+                Some("index") => print(&g.index().map_err(rt)?).map_err(rt),
+                Some("outline") => print(&g.outline(pos(3, "a path")?).map_err(rt)?).map_err(rt),
+                Some("find") => print(&g.find(pos(3, "a name")?, limit(50, 500)?).map_err(rt)?).map_err(rt),
+                Some("refs") => print(&g.refs(pos(3, "a name")?, limit(200, 2000)?)).map_err(rt),
+                Some("callers") => print(&g.callers(pos(3, "a name")?, limit(200, 2000)?).map_err(rt)?).map_err(rt),
+                Some("read") => print(&g.read(pos(3, "a handle")?).map_err(rt)?).map_err(rt),
+                Some("replace") => {
+                    let handle = pos(3, "a handle")?;
+                    let sha = flag(args, "--sha").ok_or_else(|| usage("code replace needs --sha"))?;
+                    let f = flag(args, "--text-file").ok_or_else(|| usage("code replace needs --text-file"))?;
+                    // SECURITY: the replacement is capped before it is read (CWE-400).
+                    let len = std::fs::metadata(f).map_err(|_| rt(format!("cannot read {f}")))?.len();
+                    if len > MAX_REPLACEMENT_BYTES as u64 {
+                        return Err(rt("bad_text".into()));
+                    }
+                    let text = std::fs::read_to_string(f).map_err(|_| rt(format!("cannot read {f} as UTF-8")))?;
+                    let mut b = Body::open_rw(body_dir()?).map_err(rt)?;
+                    print(&g.replace(&mut b, handle, sha, &text).map_err(rt)?).map_err(rt)
+                }
+                Some("undo") => {
+                    let id: u64 = pos(3, "an edit id")?
+                        .parse()
+                        .map_err(|_| usage("the edit id must be a number"))?;
+                    let mut b = Body::open_rw(body_dir()?).map_err(rt)?;
+                    print(&g.undo(&mut b, id).map_err(rt)?).map_err(rt)
+                }
+                Some("bench") => print(&g.bench()).map_err(rt),
+                _ => Err(usage("unknown code subcommand")),
             }
         }
         Some("store") => {

@@ -1,17 +1,19 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v1` folder holds every embodied
-//          faculty of an agent (wave 1: the screen atlas of body_atlas.rs and the task ledger of body_ledger.rs).
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v2` folder holds every embodied
+//          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs and,
+//          since NXDB-58.3, the code edit journal of body_code.rs).
 //          Every change is ONE hash-chained journal record; the state is folded into a chunk-verified checkpoint
 //          partition now and then; opening reads the checkpoint plus the journal tail. One timeline gives crash
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v1`):
-//   body.nxdbp                  latest checkpoint (partition; segments atlas/json, ledger/json; attrs below)
+// Folder layout (format `nxdb-embodied-v2`; v1 = the same without code edits, still read):
+//   body.nxdbp                  latest checkpoint (partition; segments atlas/json, ledger/json, code/json)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
+//   code-before/<20 digits>.before  bytes a code edit replaced (for its undo; checked against the journal)
 //
 // Journal line: `<seq> <t> <prev> <h> <op json>\n`, seq counting from base+1, t = Unix ms (never decreasing),
 //   prev = h of the record before (or the base head), h = SHA-256("NXDB-BODY-V1\0" + "<seq> <t> <prev> <op json>").
@@ -40,6 +42,7 @@
 // =============================================================================
 
 use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
+use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -52,7 +55,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`).
-pub const FORMAT: &str = "nxdb-embodied-v1";
+pub const FORMAT: &str = "nxdb-embodied-v2";
+/// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is `nxdb-embodied-v2`.
+pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// Latest checkpoint file.
 pub const CHECKPOINT_FILE: &str = "body.nxdbp";
 /// Writer lock file.
@@ -120,12 +125,26 @@ pub enum Op {
     },
     /// Expired leases returned to pending.
     TaskRecover { ids: Vec<u64>, now: u64 },
+    /// A code graph edit (NXDB-58.3): which root (salted hash), file and symbol, the whole file's hashes before and
+    /// after, and the size of the kept undo bytes (`code-before/<id>.before`).
+    CodeEdit {
+        id: u64,
+        root: String,
+        path: String,
+        handle: String,
+        before_sha: String,
+        after_sha: String,
+        before_len: u64,
+    },
+    /// A code graph edit was undone.
+    CodeUndo { id: u64 },
 }
 
 /// The faculties a journal changes.
 struct Faculties {
     atlas: Atlas,
     ledger: Ledger,
+    code: CodeEdits,
 }
 
 impl Faculties {
@@ -133,6 +152,7 @@ impl Faculties {
         Faculties {
             atlas: Atlas::new(),
             ledger: Ledger::default(),
+            code: CodeEdits::default(),
         }
     }
 
@@ -162,16 +182,42 @@ impl Faculties {
             Op::TaskStart { id, lease, until } => self.ledger.apply_start(*id, lease, *until, t),
             Op::TaskFinish { id, lease, ok, result } => self.ledger.apply_finish(*id, lease, *ok, result, t),
             Op::TaskRecover { ids, now } => self.ledger.apply_recover(ids, *now, t),
+            Op::CodeEdit {
+                id,
+                root,
+                path,
+                handle,
+                before_sha,
+                after_sha,
+                before_len,
+            } => self.code.apply_edit(
+                *id,
+                CodeEditRec {
+                    root: root.clone(),
+                    path: path.clone(),
+                    handle: handle.clone(),
+                    before_sha: before_sha.clone(),
+                    after_sha: after_sha.clone(),
+                    before_len: *before_len,
+                    at_ms: t,
+                    undone: false,
+                },
+            ),
+            Op::CodeUndo { id } => self.code.apply_undo(*id),
         }
     }
 
     /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes).
-    fn segments(&self) -> Result<(Vec<u8>, Vec<u8>), String> {
+    fn segments(&self) -> Result<Segments, String> {
         let a = serde_json::to_vec(&self.atlas.checkpoint()).map_err(|_| "cannot encode the atlas".to_string())?;
         let l = serde_json::to_vec(&self.ledger.tasks).map_err(|_| "cannot encode the ledger".to_string())?;
-        Ok((a, l))
+        let c = serde_json::to_vec(&self.code.edits).map_err(|_| "cannot encode the code edits".to_string())?;
+        Ok((a, l, c))
     }
 }
+
+/// Serialised checkpoint segments: atlas, ledger, code edits.
+type Segments = (Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// Checkpoint attributes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +296,14 @@ fn parse_dec(s: &str) -> Option<u64> {
         return None;
     }
     s.parse().ok()
+}
+
+/// The edit id of an undo file name (`<20 digits>.before`), or None for any other name.
+fn undo_file_id(name: &str) -> Option<u64> {
+    let d = name.strip_suffix(".before")?;
+    (d.len() == 20 && d.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| d.parse().ok())
+        .flatten()
 }
 
 /// One parsed journal record.
@@ -366,9 +420,11 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     let mut r = PartitionReader::open(path).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
-    if get("body_format") != Some(FORMAT) {
-        return Err("not an nxdb body checkpoint".into());
-    }
+    let v1 = match get("body_format") {
+        Some(FORMAT) => false,
+        Some(FORMAT_V1) => true,
+        _ => return Err("not an nxdb body checkpoint (or a newer format)".into()),
+    };
     let num = |k: &str| {
         get(k)
             .and_then(parse_dec)
@@ -392,6 +448,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     if c.base_seq > c.seq || (c.base_seq == 0 && c.base_head != genesis_head()) || c.journal_len > MAX_JOURNAL_BYTES {
         return Err("bad body checkpoint".into());
     }
+    let has_code = r.segment("code/json").is_some();
     let mut seg = |name: &str| -> Result<Vec<u8>, String> {
         let len = r.segment(name).map(|s| s.length).ok_or("bad body checkpoint")?;
         if len > MAX_SEGMENT_BYTES {
@@ -403,23 +460,32 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         Ok(v)
     };
     let (aj, lj) = (seg("atlas/json")?, seg("ledger/json")?);
+    // NXDB-58.3 (format v2) added the `code/json` segment; a v1 checkpoint has no code edits.
+    let cj = match (v1, has_code) {
+        (false, true) => seg("code/json")?,
+        (true, false) => b"{}".to_vec(),
+        _ => return Err("bad body checkpoint".into()),
+    };
     let ac: AtlasCheckpoint = serde_json::from_slice(&aj).map_err(|_| "bad body checkpoint".to_string())?;
     let lc: BTreeMap<u64, TaskRec> = serde_json::from_slice(&lj).map_err(|_| "bad body checkpoint".to_string())?;
+    let cc: BTreeMap<u64, CodeEditRec> = serde_json::from_slice(&cj).map_err(|_| "bad body checkpoint".to_string())?;
     let f = Faculties {
         atlas: Atlas::from_checkpoint(ac)?,
         ledger: Ledger::from_checkpoint(lc)?,
+        code: CodeEdits::from_checkpoint(cc)?,
     };
     Ok((c, f, r.file_len()))
 }
 
 /// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one).
 fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> {
-    let (a, l) = f.segments()?;
-    if a.len() as u64 > MAX_SEGMENT_BYTES || l.len() as u64 > MAX_SEGMENT_BYTES {
+    let (a, l, cd) = f.segments()?;
+    if [&a, &l, &cd].iter().any(|v| v.len() as u64 > MAX_SEGMENT_BYTES) {
         return Err("body checkpoint segment above the 1 GiB cap".into());
     }
     // Manifest space: one 64-hex chunk hash (plus JSON punctuation) per chunk, plus attributes.
-    let chunks = (a.len() as u64).div_ceil(CHUNK) + (l.len() as u64).div_ceil(CHUNK) + 2;
+    let chunks =
+        (a.len() as u64).div_ceil(CHUNK) + (l.len() as u64).div_ceil(CHUNK) + (cd.len() as u64).div_ceil(CHUNK) + 3;
     let reserve = 16 * 1024 + chunks * 72;
     let err = |_| "cannot write the body checkpoint".to_string();
     let mut w = PartitionWriter::create_replacing(dest, CHUNK, reserve).map_err(err)?;
@@ -449,6 +515,14 @@ fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> 
         BTreeMap::new(),
         &mut &l[..],
         l.len() as u64,
+    )
+    .map_err(err)?;
+    w.add_segment(
+        "code/json",
+        SegmentKind::Table,
+        BTreeMap::new(),
+        &mut &cd[..],
+        cd.len() as u64,
     )
     .map_err(err)?;
     w.finish().map_err(err)?;
@@ -525,6 +599,10 @@ pub struct VerifyReport {
     pub torn_tail: bool,
     pub journal_bytes: u64,
     pub checkpoint_bytes: u64,
+    /// Kept undo files of code edits whose size and SHA-256 match the journal.
+    pub undo_files_checked: u64,
+    /// Code edits whose undo bytes were dropped under the budget (they can no longer be undone).
+    pub undo_files_expired: u64,
 }
 
 /// Counts for a status display.
@@ -542,6 +620,8 @@ pub struct BodyStatus {
     pub last_t: u64,
     pub atlas: AtlasStats,
     pub tasks: Progress,
+    /// Code edits journaled (NXDB-58.3).
+    pub code_edits: usize,
 }
 
 /// An embodied body: faculties in memory, the journal on disk.
@@ -559,6 +639,8 @@ pub struct Body {
     poisoned: bool,
     auto_fold: u64,
     rng: SystemRandom,
+    /// Undo bytes kept for code edits (runtime setting, never journaled).
+    undo_budget: u64,
 }
 
 /// Debug-printable holder (faculties can be large; Debug prints counts only).
@@ -700,6 +782,7 @@ impl Body {
             poisoned: false,
             auto_fold: DEFAULT_AUTO_FOLD,
             rng: SystemRandom::new(),
+            undo_budget: MAX_UNDO_BYTES,
         })
     }
 
@@ -724,12 +807,35 @@ impl Body {
                 std::fs::remove_file(e.path()).map_err(|_| "cannot remove a stale body file".to_string())?;
             }
         }
+        // Undo bytes kept by an edit that never reached the journal (crash or refused record), and temp files.
+        let ud = self.dir.join(UNDO_DIR);
+        if std::fs::symlink_metadata(&ud).is_ok() {
+            check_plain(&ud, true)?;
+            let next = self.fac.0.code.next_id();
+            for e in std::fs::read_dir(&ud)
+                .map_err(|_| "cannot list the undo folder".to_string())?
+                .flatten()
+            {
+                let n = e.file_name().to_string_lossy().into_owned();
+                let orphan = undo_file_id(&n).is_some_and(|k| k >= next);
+                let tmp = n.starts_with('.') && n.contains(".before.tmp-");
+                if (orphan || tmp) && e.file_type().is_ok_and(|t| t.is_file()) {
+                    std::fs::remove_file(e.path()).map_err(|_| "cannot remove a stale undo file".to_string())?;
+                }
+            }
+        }
         Ok(())
     }
 
     /// Sets how many records after the last checkpoint make a writer fold on its own (0 = only `fold`).
     pub fn set_auto_fold(&mut self, records: u64) {
         self.auto_fold = records;
+    }
+
+    /// Sets how many bytes of code-edit undo data the body keeps (default 64 MiB; oldest dropped first). A
+    /// runtime setting: never journaled.
+    pub fn set_undo_budget(&mut self, bytes: u64) {
+        self.undo_budget = bytes;
     }
 
     /// Sets the picture-match radius (bits, default 6). A runtime setting: never journaled, never read by a replay.
@@ -952,6 +1058,143 @@ impl Body {
         Ok(n)
     }
 
+    // ------------------------------------------------------------------------------------------------- code
+
+    /// The code edit journal (read-only: get, list).
+    pub fn code_edits(&self) -> &CodeEdits {
+        &self.fac.0.code
+    }
+
+    /// The undo folder, created owner-only on first use.
+    fn undo_dir(&self) -> Result<PathBuf, String> {
+        let d = self.dir.join(UNDO_DIR);
+        match std::fs::symlink_metadata(&d) {
+            Ok(_) => check_plain(&d, true)?,
+            Err(_) => {
+                #[cfg(unix)]
+                let b = {
+                    use std::os::unix::fs::DirBuilderExt;
+                    let mut b = std::fs::DirBuilder::new();
+                    b.mode(0o700);
+                    b
+                };
+                #[cfg(not(unix))]
+                let b = std::fs::DirBuilder::new();
+                b.create(&d).map_err(|_| "cannot create the undo folder".to_string())?;
+                #[cfg(windows)]
+                crate::winacl::restrict_dir_to_owner(&d).map_err(|_| "cannot restrict the undo folder".to_string())?;
+                sync_dir(&self.dir)?;
+            }
+        }
+        Ok(d)
+    }
+
+    /// Keeps the bytes the next code edit replaces (`code-before/<id>.before`, synced, owner-only) and returns
+    /// the id that edit must use. Drops the oldest kept bytes beyond the 64 MiB budget (their edits can no longer
+    /// be undone). Called by `CodeGraph::replace` before it writes the file.
+    ///
+    /// # Errors
+    /// `read_only`, `body_poisoned`, write failures.
+    pub fn code_keep_before(&mut self, before: &[u8]) -> Result<u64, String> {
+        if self.writer.is_none() {
+            return Err("read_only".into());
+        }
+        if self.poisoned {
+            return Err("body_poisoned: open it again".into());
+        }
+        let id = self.fac.0.code.next_id();
+        let d = self.undo_dir()?;
+        let dest = d.join(undo_name(id));
+        // `.<name>.tmp-<pid>`: the catalog treats it as an unfinished write, the next writer removes it.
+        let tmp = d.join(format!(".{}.tmp-{}", undo_name(id), std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let wrote = (|| -> std::io::Result<()> {
+            // SECURITY: create_new refuses a link planted at the temp name (CWE-59); the rename replaces an
+            // orphan from a crashed edit with the same id.
+            let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            f.write_all(before)?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &dest)
+        })();
+        if wrote.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("cannot keep the undo bytes".into());
+        }
+        restrict_file(&dest)?;
+        sync_dir(&d)?;
+        // Budget (CWE-400): newest first, keep while the total fits; the new file always stays.
+        let mut kept: Vec<(u64, u64, PathBuf)> = Vec::new();
+        for e in std::fs::read_dir(&d)
+            .map_err(|_| "cannot list the undo folder".to_string())?
+            .flatten()
+        {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let Some(k) = undo_file_id(&n) else { continue };
+            if e.file_type().is_ok_and(|t| t.is_file()) {
+                kept.push((k, e.metadata().map(|m| m.len()).unwrap_or(0), e.path()));
+            }
+        }
+        kept.sort_by_key(|k| std::cmp::Reverse(k.0));
+        let mut total = 0u64;
+        for (k, len, path) in kept {
+            total = total.saturating_add(len);
+            if k != id && total > self.undo_budget {
+                std::fs::remove_file(&path).map_err(|_| "cannot trim the undo folder".to_string())?;
+            }
+        }
+        Ok(id)
+    }
+
+    /// Journals a code edit whose undo bytes [`Body::code_keep_before`] kept under `id`.
+    ///
+    /// # Errors
+    /// `code_edit: ...` rule failures (id out of sequence, bad hashes or path), `read_only`, write failures.
+    pub fn code_edit(&mut self, id: u64, r: CodeEditRec) -> Result<(), String> {
+        let t = self.next_t();
+        self.commit(
+            &Op::CodeEdit {
+                id,
+                root: r.root,
+                path: r.path,
+                handle: r.handle,
+                before_sha: r.before_sha,
+                after_sha: r.after_sha,
+                before_len: r.before_len,
+            },
+            t,
+        )
+    }
+
+    /// Journals that code edit `id` was undone.
+    ///
+    /// # Errors
+    /// `unknown_edit`, `already_undone`, `read_only`, write failures.
+    pub fn code_undo(&mut self, id: u64) -> Result<(), String> {
+        self.fac.0.code.check_undo(id)?;
+        let t = self.next_t();
+        self.commit(&Op::CodeUndo { id }, t)
+    }
+
+    /// The bytes code edit `id` replaced, checked against the journal.
+    ///
+    /// # Errors
+    /// `unknown_edit`; `undo_expired` when they were dropped under the budget; `undo_damaged` when their size or
+    /// SHA-256 differs from the journal (never written back, NIST SI-7).
+    pub fn code_before(&self, id: u64) -> Result<Vec<u8>, String> {
+        let r = self.fac.0.code.get(id).ok_or("unknown_edit")?;
+        let p = self.dir.join(UNDO_DIR).join(undo_name(id));
+        match std::fs::symlink_metadata(&p) {
+            Err(_) => return Err("undo_expired".into()),
+            Ok(m) if !m.file_type().is_file() || m.len() != r.before_len => return Err("undo_damaged".into()),
+            Ok(_) => {}
+        }
+        let b = std::fs::read(&p).map_err(|_| "undo_expired".to_string())?;
+        if body_atlas::sha256_hex(&b) != r.before_sha {
+            return Err("undo_damaged".into());
+        }
+        Ok(b)
+    }
+
     // ----------------------------------------------------------------------------------------------- spine
 
     /// Folds the journal into a new checkpoint (no-op when nothing changed since the last one). The journal is
@@ -1038,6 +1281,7 @@ impl Body {
             last_t: self.last_t,
             atlas: self.fac.0.atlas.stats(),
             tasks: self.fac.0.ledger.progress(),
+            code_edits: self.fac.0.code.len(),
         }
     }
 
@@ -1073,6 +1317,7 @@ impl Body {
             poisoned: false,
             auto_fold: 0,
             rng: SystemRandom::new(),
+            undo_budget: MAX_UNDO_BYTES,
         })
     }
 
@@ -1126,6 +1371,24 @@ impl Body {
         if !matched {
             return Err("the body checkpoint does not equal a replay of the journal".into());
         }
+        // Undo bytes: present ones must match the journal exactly; missing ones were dropped under the budget.
+        let (mut checked, mut expired) = (0u64, 0u64);
+        let ud = dir.join(UNDO_DIR);
+        for (id, r) in &fac.code.edits {
+            let p = ud.join(undo_name(*id));
+            match std::fs::symlink_metadata(&p) {
+                Err(_) => expired += 1,
+                Ok(m) => {
+                    let ok = m.file_type().is_file()
+                        && m.len() == r.before_len
+                        && std::fs::read(&p).is_ok_and(|b| body_atlas::sha256_hex(&b) == r.before_sha);
+                    if !ok {
+                        return Err(format!("the undo bytes of code edit {id} do not match the journal"));
+                    }
+                    checked += 1;
+                }
+            }
+        }
         Ok(VerifyReport {
             format: FORMAT.into(),
             records: end.seq - c.base_seq,
@@ -1136,6 +1399,8 @@ impl Body {
             torn_tail: end.torn || end.end < flen,
             journal_bytes: end.end,
             checkpoint_bytes: cbytes,
+            undo_files_checked: checked,
+            undo_files_expired: expired,
         })
     }
 }
@@ -1405,6 +1670,85 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_v1_checkpoint_still_opens_and_the_next_fold_writes_v2() {
+        let dir = tmp("v1");
+        let mut b = Body::create(&dir).unwrap();
+        b.task_add(None, "one", None, 3).unwrap();
+        b.fold().unwrap();
+        drop(b);
+        let d = (dir.clone(),);
+        // Rewrite the checkpoint as NXDB-58.0..58.2 wrote it: format v1, no code segment.
+        let cp = d.0.join(CHECKPOINT_FILE);
+        let (c, f, _) = read_checkpoint(&cp).unwrap();
+        let (a, l, _) = f.segments().unwrap();
+        let mut w = PartitionWriter::create_replacing(&cp, CHUNK, 64 * 1024).unwrap();
+        w.set_attr("body_format", FORMAT_V1);
+        for (k, v) in [
+            ("seq", c.seq.to_string()),
+            ("head", c.head.clone()),
+            ("t", c.t.to_string()),
+            ("journal_len", c.journal_len.to_string()),
+            ("base_seq", c.base_seq.to_string()),
+            ("base_head", c.base_head.clone()),
+            ("base_t", c.base_t.to_string()),
+        ] {
+            w.set_attr(k, &v);
+        }
+        for (name, bytes) in [("atlas/json", &a), ("ledger/json", &l)] {
+            w.add_segment(
+                name,
+                SegmentKind::Table,
+                BTreeMap::new(),
+                &mut &bytes[..],
+                bytes.len() as u64,
+            )
+            .unwrap();
+        }
+        w.finish().unwrap();
+        let b = Body::open(&d.0).unwrap();
+        assert_eq!(b.ledger().progress().pending, 1);
+        assert!(b.code_edits().is_empty());
+        assert!(Body::verify(&d.0).is_ok());
+        drop(b);
+        let mut b = Body::open_rw(&d.0).unwrap();
+        b.task_add(None, "two", None, 3).unwrap();
+        b.fold().unwrap();
+        drop(b);
+        let r = PartitionReader::open(&cp).unwrap();
+        assert_eq!(r.manifest().attrs.get("body_format").map(String::as_str), Some(FORMAT));
+        assert!(r.segment("code/json").is_some());
+        // A v2 checkpoint without its code segment is refused (no silent loss of the edit history).
+        let (c, f, _) = read_checkpoint(&cp).unwrap();
+        let (a, l, _) = f.segments().unwrap();
+        let mut w = PartitionWriter::create_replacing(&cp, CHUNK, 64 * 1024).unwrap();
+        w.set_attr("body_format", FORMAT);
+        for (k, v) in [
+            ("seq", c.seq.to_string()),
+            ("head", c.head.clone()),
+            ("t", c.t.to_string()),
+            ("journal_len", c.journal_len.to_string()),
+            ("base_seq", c.base_seq.to_string()),
+            ("base_head", c.base_head.clone()),
+            ("base_t", c.base_t.to_string()),
+        ] {
+            w.set_attr(k, &v);
+        }
+        for (name, bytes) in [("atlas/json", &a), ("ledger/json", &l)] {
+            w.add_segment(
+                name,
+                SegmentKind::Table,
+                BTreeMap::new(),
+                &mut &bytes[..],
+                bytes.len() as u64,
+            )
+            .unwrap();
+        }
+        w.finish().unwrap();
+        assert!(Body::open(&d.0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

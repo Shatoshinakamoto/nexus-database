@@ -9,16 +9,22 @@
 //! shortcut): observe + record latency, state ids compared; (B) plans from the home screen to every screen, routes
 //! compared step by step; (C) reopen + first plan; (D) picture states: M distinct frames inserted, then each seen
 //! again (lookup + sighting), ids compared; (E) task ledger: T tasks with dependencies, started and finished in
-//! ready order, checklists compared; (F) bytes on disk; (G) full verify.
+//! ready order, checklists compared; (F) bytes on disk; (G) full verify; (H, NXDB-58.3, with --code-tree) the code
+//! graph: a copy of a source tree indexed by both, every file's outline and a sample of references compared, reopen,
+//! outline / find / refs / read latency, replace + undo of random symbols (journaled on both sides), bytes.
 //!
-//! Output: one JSON object of numbers (no screen text, no task text) on stdout.
-//! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S]
-//! Security: writes only inside the new scratch folder it creates (refuses an existing one); no network.
+//! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
+//! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
+//!        [--code-only]
+//! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
+//! copied into it first (links skipped), so edits never touch the original; no network.
 
 use std::path::Path;
 use std::time::Instant;
 
 use nexus_embodb::atlas::{Action as EAction, Atlas as EAtlas, UiNode as ENode};
+use nexus_embodb::codegraph::CodeGraph as ECode;
+use nxdb::body_code::CodeGraph as NCode;
 use nexus_embodb::ledger::Ledger as ELedger;
 use nxdb::body::Body;
 use nxdb::body_atlas::{Action as NAction, UiNode as NNode};
@@ -91,6 +97,197 @@ fn file_bytes(p: &Path) -> u64 {
     std::fs::metadata(p).map_or(0, |m| m.len())
 }
 
+/// Copies the source files of `from` into `to` (folders and regular files only; links, dot folders and build
+/// folders skipped). Returns the files copied.
+fn copy_tree(from: &Path, to: &Path) -> usize {
+    std::fs::create_dir_all(to).unwrap();
+    let mut n = 0;
+    let mut rd: Vec<_> = std::fs::read_dir(from).unwrap().flatten().collect();
+    rd.sort_by_key(|e| e.file_name());
+    for e in rd {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ft = std::fs::symlink_metadata(e.path()).unwrap().file_type();
+        if ft.is_dir() {
+            if !name.starts_with('.') && !["target", "node_modules"].contains(&name.as_str()) {
+                n += copy_tree(&e.path(), &to.join(&name));
+            }
+        } else if ft.is_file() {
+            std::fs::copy(e.path(), to.join(&name)).unwrap();
+            n += 1;
+        }
+    }
+    n
+}
+
+/// (H) the code graph on both sides over a copy of `tree`.
+fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
+    let work = root.join("code-tree");
+    let copied = copy_tree(tree, &work);
+    let n_store = root.join("nxdb-code.nxdbp");
+    let e_db = root.join("embodb.code");
+    let mut body = Body::create(&root.join("nxdb-code-body")).unwrap();
+
+    let t = Instant::now();
+    let mut ng = NCode::open(&work, Some(&n_store)).unwrap();
+    let ns = ng.index().unwrap();
+    let n_index = us(t);
+    let t = Instant::now();
+    let eg = ECode::open(&work, Some(&e_db)).unwrap();
+    let es = eg.index().unwrap();
+    let e_index = us(t);
+
+    // Same answers: every file's outline (handle, kind, spans, hash), and references of sampled names.
+    let mut files: Vec<String> = Vec::new();
+    let mut stack = vec![(work.clone(), String::new())];
+    while let Some((d, rel)) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let ft = e.file_type().unwrap();
+            if ft.is_dir() {
+                stack.push((e.path(), r));
+            } else if ft.is_file() && nxdb::codescan::Lang::from_path(&name).is_some() {
+                files.push(r);
+            }
+        }
+    }
+    files.sort();
+    let key = |h: &str, k: &str, a: usize, b: usize, sh: &str| format!("{h}|{k}|{a}|{b}|{sh}");
+    let (mut same_files, mut diff_files) = (0usize, 0usize);
+    let mut names: Vec<String> = Vec::new();
+    let mut handles: Vec<(String, String)> = Vec::new();
+    for f in &files {
+        let a: Vec<String> = ng
+            .outline(f)
+            .unwrap_or_default()
+            .iter()
+            .map(|s| key(&s.handle, &s.kind, s.start_byte, s.end_byte, &s.sha256))
+            .collect();
+        let eo = eg.outline(f).unwrap_or_default();
+        let b: Vec<String> = eo
+            .iter()
+            .map(|s| key(&s.handle, &s.kind, s.start_byte, s.end_byte, &s.sha256))
+            .collect();
+        if a == b {
+            same_files += 1;
+        } else {
+            diff_files += 1;
+        }
+        for s in eo {
+            names.push(s.name.clone());
+            handles.push((s.handle.clone(), s.path.clone()));
+        }
+    }
+    names.sort();
+    names.dedup();
+    let mut rng = Rng(seed ^ 0xC0DE);
+    let pick = |rng: &mut Rng, n: usize| (rng.next() % n.max(1) as u64) as usize;
+    let (mut same_refs, mut diff_refs) = (0usize, 0usize);
+    for _ in 0..300 {
+        let nm = &names[pick(&mut rng, names.len())];
+        if ng.refs(nm, 2000) == eg.refs(nm, 2000).unwrap() {
+            same_refs += 1;
+        } else {
+            diff_refs += 1;
+        }
+    }
+    drop(ng);
+    drop(eg);
+
+    // Reopen.
+    let t = Instant::now();
+    let mut ng = NCode::open(&work, Some(&n_store)).unwrap();
+    let n_open = us(t);
+    let t = Instant::now();
+    let eg = ECode::open(&work, Some(&e_db)).unwrap();
+    let e_open = us(t);
+    let reopened_same = ng.stats().symbols as i64 == eg.stats().unwrap().symbols;
+
+    // Query latency on 1,000 random picks each.
+    let (mut nq, mut eq) = (
+        [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+    );
+    for _ in 0..1000 {
+        let f = files[pick(&mut rng, files.len())].clone();
+        let nm = names[pick(&mut rng, names.len())].clone();
+        let (h, _) = handles[pick(&mut rng, handles.len())].clone();
+        let t = Instant::now();
+        let _ = ng.outline(&f);
+        nq[0].push(us(t));
+        let t = Instant::now();
+        let _ = eg.outline(&f);
+        eq[0].push(us(t));
+        let t = Instant::now();
+        let _ = ng.find(&nm, 50);
+        nq[1].push(us(t));
+        let t = Instant::now();
+        let _ = eg.find(&nm, 50);
+        eq[1].push(us(t));
+        let t = Instant::now();
+        let _ = ng.refs(&nm, 200);
+        nq[2].push(us(t));
+        let t = Instant::now();
+        let _ = eg.refs(&nm, 200);
+        eq[2].push(us(t));
+        let t = Instant::now();
+        let a = ng.read(&h).map(|r| r.symbol.sha256);
+        nq[3].push(us(t));
+        let t = Instant::now();
+        let b = eg.read(&h).map(|r| r.symbol.sha256);
+        eq[3].push(us(t));
+        assert_eq!(a.ok(), b.ok(), "read {h}");
+    }
+
+    // Edits: replace a random symbol (its own text plus a trailing space) and undo it, on each side in turn.
+    let (mut n_rep, mut e_rep, mut n_undo, mut e_undo) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut edits = 0usize;
+    for _ in 0..200 {
+        let (h, _) = handles[pick(&mut rng, handles.len())].clone();
+        let Ok(r) = ng.read(&h) else { continue };
+        if r.text.is_empty() || r.text.contains('\0') {
+            continue;
+        }
+        let new_text = format!("{} ", r.text);
+        let t = Instant::now();
+        let Ok(e) = ng.replace(&mut body, &h, &r.symbol.sha256, &new_text) else { continue };
+        n_rep.push(us(t));
+        let t = Instant::now();
+        ng.undo(&mut body, e.edit).unwrap();
+        n_undo.push(us(t));
+        let r2 = eg.read(&h).unwrap();
+        let t = Instant::now();
+        let e2 = eg.replace(&h, &r2.symbol.sha256, &new_text).unwrap();
+        e_rep.push(us(t));
+        let t = Instant::now();
+        eg.undo(e2.edit).unwrap();
+        e_undo.push(us(t));
+        edits += 1;
+    }
+    let undo_bytes = dir_bytes(&root.join("nxdb-code-body").join("code-before"));
+    drop(body);
+    let v = Body::verify(&root.join("nxdb-code-body")).unwrap();
+    json!({
+        "files_copied": copied,
+        "nxdb_stats": {"files": ns.files, "symbols": ns.symbols, "refs": ns.refs, "skipped": ns.skipped},
+        "embodb_stats": {"files": es.files, "symbols": es.symbols, "refs": es.refs, "skipped": es.skipped},
+        "outline_same_files": same_files, "outline_different_files": diff_files,
+        "refs_same_names": same_refs, "refs_different_names": diff_refs,
+        "nxdb_index_us": n_index, "embodb_index_us": e_index,
+        "nxdb_open_us": n_open, "embodb_open_us": e_open, "reopened_same_symbols": reopened_same,
+        "nxdb_outline": summary(nq[0].clone()), "embodb_outline": summary(eq[0].clone()),
+        "nxdb_find": summary(nq[1].clone()), "embodb_find": summary(eq[1].clone()),
+        "nxdb_refs": summary(nq[2].clone()), "embodb_refs": summary(eq[2].clone()),
+        "nxdb_read": summary(nq[3].clone()), "embodb_read": summary(eq[3].clone()),
+        "edits": edits,
+        "nxdb_replace": summary(n_rep), "embodb_replace": summary(e_rep),
+        "nxdb_undo": summary(n_undo), "embodb_undo": summary(e_undo),
+        "nxdb_index_bytes": file_bytes(&n_store), "nxdb_index_log_bytes": file_bytes(&root.join("nxdb-code.nxdbp.log")),
+        "embodb_db_bytes": file_bytes(&e_db),
+        "nxdb_undo_bytes": undo_bytes, "nxdb_verify_records": v.records, "nxdb_undo_files_checked": v.undo_files_checked,
+    })
+}
+
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter()
         .position(|a| a == name)
@@ -115,6 +312,13 @@ fn main() {
         "config".into(),
         json!({"screens": n, "pix": m, "tasks": tasks, "seed": seed}),
     );
+    if let Some(tree) = arg(&args, "--code-tree") {
+        out.insert("H_code".into(), code_workload(&root, Path::new(&tree), seed));
+        if args.iter().any(|a| a == "--code-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
 
     // ------------------------------------------------------------------ (A) simulated app: observe + record
     let mut body = Body::create(&nd).unwrap();

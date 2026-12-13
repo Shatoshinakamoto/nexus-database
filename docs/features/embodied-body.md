@@ -1,13 +1,14 @@
-# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0, 58.1, 58.2)
+# Embodied body: one journal for every faculty of an agent (`nxdb body`; NXDB-58.0, 58.1, 58.2, 58.3)
 
 ## 1. Overview
 
 Owner ask 2026-12-13 09:32Z: pull every embodied-AI idea, plan and built piece into NXDB and implement it here. The
 embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of an agent (screen map, task list,
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
-**spine**, and wave 1 builds the spine and the first two faculties:
+**spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v1`) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v2` since NXDB-58.3;
+  v1 bodies still open and are written as v2 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).
@@ -18,6 +19,10 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.2, the task ledger** (`body_ledger.rs`, EMB-2): a task tree with `needs` dependencies (cycle check),
   ready leaves, leases with a 128-bit token, expiry recovery, retries, parent auto-finish, blocked dependents and a
   checklist.
+* **NXDB-58.3, the code graph's edit journal** (`body_code.rs`, EMB-3): every symbol replace and undo of the code
+  graph is a `code_edit` / `code_undo` record of the same journal, and the bytes an undo restores are kept under
+  `code-before/` and checked by `verify`. The code index itself is a separate, derived partition. Own page:
+  [code-graph.md](code-graph.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).

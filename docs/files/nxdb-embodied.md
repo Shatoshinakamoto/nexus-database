@@ -1,7 +1,9 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.lock` (`nxdb-embodied-v1`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v2`, NXDB-58.0)
 
-**What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas and task ledger) in one
-hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
+Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
+
+**What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger and the code
+graph's edit journal) in one hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
 (`crates/nxdb/src/body.rs`). **Read by:** the same, `nxdb db` (catalog members of kind `embodied`), later the
 runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 [features/embodied-body.md](../features/embodied-body.md).
@@ -13,6 +15,7 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 | `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 256 KiB | by `fold` (automatic every 20,000 records) and `trim`, temp file + atomic rename |
 | `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
+| `code-before/<20 digits>.before` | the bytes code edit `<id>` replaced (the whole file before the edit), for its undo; checked against `before_len` / `before_sha` before use | by `nxdb code replace` (temp `.<name>.tmp-<pid>` + rename); oldest dropped past the undo budget (64 MiB); files no edit names are removed by the next writer |
 | `body.lock` | empty file holding the OS advisory writer lock; not listed in catalogs | created by the first writer |
 
 Unix: the folder is created 0700 and every file 0600. Windows: owner-only, non-inherited ACLs (`winacl.rs`). Links and
@@ -23,7 +26,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v1` |
+| `body_format` | string | `nxdb-embodied-v2` (written); `nxdb-embodied-v1` is still read (a v1 checkpoint has no `code/json` segment; the next fold writes v2) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -33,7 +36,8 @@ left by a crash (exact name patterns only).
 Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are canonical (no sign, no leading zero).
 
 Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
-`{id: task}`; strict JSON (unknown keys refused), at most 1 GiB each.
+`{id: task}`, `code/json` = `{id: edit}` (v2 only, required there); strict JSON (unknown keys refused), at most
+1 GiB each.
 
 | Atlas state key | Type | Meaning |
 |---|---|---|
@@ -65,6 +69,17 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 | `created_ms`, `updated_ms` | u64 | times |
 | `needs` | array of u64 | tasks it waits on; absent = none |
 
+| Code edit key | Type | Meaning |
+|---|---|---|
+| (map key) | u64 | edit id, from 1, in order |
+| `root` | 16 hex | root id: first 16 hex of SHA-256(`NXDB-CODE-ROOT-V1\0<canonical root path>`); the path itself is never stored |
+| `path` | string | file under the root, `/`-separated, relative, no `..` or `:` |
+| `handle` | string | the symbol replaced (`path:Parent::name`, `#n` for duplicates), printable, at most 2 KiB |
+| `before_sha`, `after_sha` | 64 hex | SHA-256 of the whole file before and after the edit |
+| `before_len` | u64 | size of the file before (= size of its `code-before` file), at most 2 MiB |
+| `at_ms` | u64 | time |
+| `undone` | bool | the edit was undone |
+
 ## Journal line
 
 ```
@@ -88,14 +103,37 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 | `task_start` | `id, lease, until` | ready leaf; `lease` 32 hex; lease length 1 s..24 h |
 | `task_finish` | `id, lease, ok, result` | running, the lease id matches; done / retry / failed; parents finish |
 | `task_recover` | `ids, now` | every id running with a lease that expired before `now` |
+| `code_edit` | `id, root, path, handle, before_sha, after_sha, before_len` | `id` = next edit id; hash shapes; path relative and confined; handle printable; `before_len` <= 2 MiB (v2) |
+| `code_undo` | `id` | edit known and not undone (v2) |
 
 Unknown `k` values and unknown fields are refused.
 
+`verify` also checks every `code-before` file an edit names: present files must match `before_len` and `before_sha`
+(a mismatch fails verify); missing ones are counted as expired (dropped under the budget, their undo answers
+`undo_expired`).
+
+## Code index partition and log (`nxdb-codegraph-v1`, NXDB-58.3)
+
+Where `nxdb code ... --index FILE` points (any path the owner picks; not inside the body). The index is derived data:
+deleting it only means the next `nxdb code index` rebuilds it.
+
+| Path | What | Written |
+|---|---|---|
+| `FILE` | partition, chunk size 256 KiB; attributes `code_format` = `nxdb-codegraph-v1`, `root_id` (16 hex, as above); one segment `files/json` (kind `table`, at most 1 GiB) = JSON array of file entries | by `index`, and by folding the log when it passes 64 MiB; temp file + atomic rename |
+| `FILE.log` | one line per file re-indexed since the partition: `<sha256 of json> <json>\n` | appended after every edit, undo or changed-file read |
+
+File entry (strict JSON): `path` (relative, `/`-separated), `file` (`{sha256, size, lang}`, or `null` = the file left
+the index), `symbols` (array of symbols: `handle, path, name, kind, parent, start_line, end_line, start_byte,
+end_byte, sha256`), `refs` (array of `[name, line]`). Loading: the partition is chunk-verified and must carry the
+right `code_format` and `root_id` (else `bad_store`); the log is replayed in order and stops at the first line whose
+hash, JSON or path is bad (a torn or damaged tail costs only a re-index of those files on their next read). Owner-only
+permissions as the body.
+
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v2`); readers refuse names they do not know. Faculties
-added in later waves (code graph, skills, ...) add operations and checkpoint segments under a new format name, with a
-hostile-input test, a replay test and a verify test.
+A new operation or field is a new format name (`nxdb-embodied-v3`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v2 readers still read v1 bodies). Faculties added in later waves (skills, ...) add operations and
+checkpoint segments under a new format name, with a hostile-input test, a replay test and a verify test.
 
 ## Risks of misuse
 
@@ -104,3 +142,6 @@ hostile-input test, a replay test and a verify test.
 * The journal holds task titles, checks and results in clear text (it is owner-only, not encrypted): do not put
   secrets in task text (vault handles come with NXDB-58.17).
 * `trim` drops history before now: run it only when the time travel is no longer needed.
+* `code-before/` holds whole source files as they were before each edit: same owner-only protection as the
+  journal; keep secrets out of source files the agent edits.
+* Copying a body without its `code-before/` folder keeps the edit history but loses the undos (`undo_expired`).

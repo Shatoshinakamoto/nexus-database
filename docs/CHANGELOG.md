@@ -2,6 +2,37 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.3: code graph on the body)
+
+### Added
+- `nxdb::body_code` (`crates/nxdb/src/body_code.rs`, EMB-3 carried into NXDB): index a project root into files,
+  symbols and references; `outline`, `find`, `refs`, `callers`, `read` of one symbol; `replace` of one symbol with a
+  SHA-256 precondition, a full re-read, an atomic write and a journaled undo; `undo`; `bench` (symbol vs whole-file
+  bytes). Same scanners, handles, error codes and answers as nexus-embodb `codegraph.rs`.
+- `nxdb::codescan` (`crates/nxdb/src/codescan.rs`): copy of nexus-engine `nexus-codescan` (commit 7301dcc0c), the
+  Rust / Python / JS / TS / Go scanners (Symbol also deserializes, for the stored index).
+- The index is kept as one chunk-verified partition (`nxdb-codegraph-v1`, segment `files/json`) plus a log of
+  per-file re-indexes (`<sha256> <json>` lines, folded past 64 MiB); a damaged log tail, a damaged partition or an
+  index of another root is ignored and rebuilt.
+- Body faculty `code`: operations `code_edit` and `code_undo` in the body journal, checkpoint segment `code/json`,
+  undo bytes in `code-before/<id>.before` (64 MiB budget per body, oldest dropped -> `undo_expired`), checked by
+  `nxdb body verify` (`undo_files_checked`, `undo_files_expired`); `status` gains `code_edits`.
+- CLI `nxdb code index | outline | find | refs | callers | read | replace | undo | edits | bench` (`--index FILE`,
+  `--limit`, `--sha`, `--text-file`, `--body`).
+- `tests/body_code.rs`: nexus-embodb's 8 code-graph tests mirrored with the same fixtures and answers, plus edits in
+  the journal, undo bytes checked and budgeted, another root's edit, and the stored index (reopen, log, damage,
+  another root's index).
+- Bench workload H in `scripts/bench/body_vs_embodb` (`--code-tree DIR`, `--code-only`). On nexus-engine's 1,155
+  source files: same outlines (1,155 / 1,155) and references (300 / 300); index 1.13 vs 23.3 s, outline 7.9 vs 33 us,
+  find 3.1 vs 26 us, refs 0.3 vs 12 us, read 42 vs 59 us, replace 4.8 vs 31.7 ms, undo 3.4 vs 30.4 ms, index 13.4 vs
+  49.5 MB; reopen 146 vs 0.3 ms (embodb ahead: fix row NXDB-58.3b). Results in
+  [research/nxdb58-code-graph.md](research/nxdb58-code-graph.md).
+- Plan rows NXDB-58.3 (built) and NXDB-58.3b (fast open of the code index).
+
+### Changed
+- Body format `nxdb-embodied-v2` (adds the `code/json` segment and the code operations); `nxdb-embodied-v1` bodies
+  still open, and their next fold writes v2. Unit test `a_v1_checkpoint_still_opens_and_the_next_fold_writes_v2`.
+
 ## 2026-12-13 (NXDB-58.1b: route plans on numbered states)
 
 ### Changed
