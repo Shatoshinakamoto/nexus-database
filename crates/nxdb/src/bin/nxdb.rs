@@ -1960,7 +1960,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some("index") => print(&g.index().map_err(rt)?).map_err(rt),
                 Some("outline") => print(&g.outline(pos(3, "a path")?).map_err(rt)?).map_err(rt),
                 Some("find") => print(&g.find(pos(3, "a name")?, limit(50, 500)?).map_err(rt)?).map_err(rt),
-                Some("refs") => print(&g.refs(pos(3, "a name")?, limit(200, 2000)?)).map_err(rt),
+                Some("refs") => print(&g.refs(pos(3, "a name")?, limit(200, 2000)?).map_err(rt)?).map_err(rt),
                 Some("callers") => print(&g.callers(pos(3, "a name")?, limit(200, 2000)?).map_err(rt)?).map_err(rt),
                 Some("read") => print(&g.read(pos(3, "a handle")?).map_err(rt)?).map_err(rt),
                 Some("replace") => {
@@ -1983,7 +1983,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut b = Body::open_rw(body_dir()?).map_err(rt)?;
                     print(&g.undo(&mut b, id).map_err(rt)?).map_err(rt)
                 }
-                Some("bench") => print(&g.bench()).map_err(rt),
+                Some("bench") => print(&g.bench().map_err(rt)?).map_err(rt),
                 _ => Err(usage("unknown code subcommand")),
             }
         }

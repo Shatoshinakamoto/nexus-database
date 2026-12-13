@@ -2,6 +2,42 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.3b: the code index opens lazily)
+
+### Changed
+- Code index format `nxdb-codegraph-v2` (`crates/nxdb/src/body_code.rs`): four keyed-block segments `outline/kb`
+  (a file's record under `path:` and its symbols under their handles, kept in one block when they fit), `defs/kb`
+  and `uses/kb` (paged per name), `refs/kb` (per file, read only to rebuild the whole index), with counts in the
+  manifest attributes. A stored index is opened lazily: the manifest is checked, each block index is read and checked
+  on first use, an answer reads one or two checked 8 KiB blocks, the log lies over them as an overlay. The whole
+  index is decoded only for a write or `bench`. A v1 index still opens (decoded whole) and is rewritten as v2 by the
+  next `index`; an index with a key over 4,096 bytes is still written as v1.
+- `CodeGraph::refs` returns `Result` and refuses a bad name (`bad_name`, as `find`); `CodeGraph::bench` returns
+  `Result`. `read` looks its symbol up once when the file did not change.
+- Bench H: one-shot open + find and peak memory in child processes, reopen as the median of 7, the cost of decoding
+  the whole index, laziness flags; the 1,000 timed reads are compared.
+
+### Added
+- Keyed blocks KB3 (`crates/nxdb/src/body_kb.rs`, magic `NXDBKB3\n`): KB2's index and hashes with a binary key table
+  per block, so a read parses only the value it needs; `encode_tabled`, `encode_tabled_grouped` (keeps each group of
+  keys in one block when it fits), prefix reads (`read_prefix`) that stop at an expected count, `LastBlock` (the last
+  checked block of a segment, kept to answer the next read of that block). KB1 / KB2 segments read as before.
+- A block index keeps its first keys in one string (one allocation instead of one per block); every faculty using
+  keyed blocks benefits.
+- MCP: code `index_damaged` passed through; `code_refs` answers `bad_name`.
+- Tests: KB3 round trip and hostile key tables, grouped blocks, the kept block, prefix reads over KB2 and KB3; a lazy
+  index answers exactly as the index in memory before and after logged edits; damaged blocks and block indexes;
+  file-record keys are no symbols; 277 nxdb tests.
+- Docs: research/nxdb58-code-graph.md section 58.3b (+ data/nxdb58/code-graph-58.3b.json), files/nxdb-embodied.md
+  (v2 layout), features/code-graph.md, commands/nxdb.md, commands/body-vs-embodb.md, features/mcp-server.md; plan
+  row NXDB-58.3b built, new row 58.3c.
+
+### Measured
+- Bench H on 1,167 nexus-engine files, 3 seeds, against nexus-embodb: one-shot open + find 310-319 vs 423-441 us,
+  peak memory 5.80-5.88 vs 6.18-6.30 MB, same answers; outline 37-39 vs 45-46 us, find 14 vs 28-30, refs 10.2-10.5
+  vs 13.4-13.8, read 56-60 vs 61-66, replace 3.2-3.5 vs 27.0-27.3 ms, undo 2.1-2.4 vs 26.0-26.4 ms, index 24.2 vs
+  45-50 MB. Still behind: the first write after an open decodes the whole index (194-202 ms) -> NXDB-58.3c.
+
 ## 2026-12-13 (NXDB-58.34: explain a task on the body)
 
 ### Added

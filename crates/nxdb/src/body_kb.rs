@@ -19,8 +19,12 @@
 //          root), so a keyed read hashes the index (a few KiB) and one block (about 4 KiB) instead of the 64 KiB
 //          chunks holding them. KB1 ("NXDBKB1\n", NXDB-58.5c: 24-byte entries without block hashes, every byte
 //          checked through its chunk) is still read.
-//          Blocks are filled in key order until the next pair would pass KB_BLOCK_TARGET bytes (a block always holds
-//          at least one pair), so the same map always gives the same bytes.
+//          NXDB-58.3b (KB3, "NXDBKB3\n", used by the code index): the KB2 header, index and hashes, with each block
+//            u32 n | n x (u32 key length, u32 value length) | the n keys back to back | the n JSON values
+//          so a keyed read finds its key by binary search in the block's table and parses only that value (a KB2
+//          read skims every value of its block: 16 KiB blocks made each code-index read 2x slower than SQLite's).
+//          Blocks are filled in key order until the next pair would pass the target (KB_BLOCK_TARGET bytes, or the
+//          caller's for KB3; a block always holds at least one pair), so the same map always gives the same bytes.
 // Inputs:  segment bytes from a chunk-verified checkpoint (still untrusted: a well-formed file can be hostile).
 // Outputs: the whole map, or one key's value.
 // Security: the header and index are validated before use: magic, counts against caps and the bytes present,
@@ -30,7 +34,8 @@
 //           partition chunk, or (KB2) the index against the manifest attribute and each block against its index
 //           entry; a whole-segment decode also checks every KB2 block hash. A block must start with its index key
 //           and hold only keys below the next block's first key, so a lookup can never be answered by another
-//           block. The caller re-checks every value (faculty rules). No unsafe code.
+//           block. KB3 key tables must tile their block exactly (no hidden or overlapping bytes) with the same key
+//           order rules. The caller re-checks every value (faculty rules). No unsafe code.
 // Dependencies: serde / serde_json, sha2 (pinned); partition.rs lazy segments.
 // =============================================================================
 
@@ -44,7 +49,10 @@ use std::collections::BTreeMap;
 pub(crate) const KB_MAGIC: &[u8; 8] = b"NXDBKB2\n";
 /// Magic of the NXDB-58.5c keyed blocks (no block hashes), still read.
 pub(crate) const KB_MAGIC_V1: &[u8; 8] = b"NXDBKB1\n";
-/// Segment attribute holding the hex SHA-256 of a KB2 segment's header + index + keys.
+/// Magic of KB3 (NXDB-58.3b): the KB2 index, with blocks that carry a binary key table, so a keyed read checks the
+/// block's hash and then parses only the one value it needs (KB2 skims every value of the block).
+pub(crate) const KB_MAGIC_V3: &[u8; 8] = b"NXDBKB3\n";
+/// Segment attribute holding the hex SHA-256 of a KB2 or KB3 segment's header + index + keys.
 pub(crate) const KB_INDEX_ATTR: &str = "kb_index_sha256";
 /// Bytes a block is filled to before the next one starts (one pair may make a block larger).
 pub(crate) const KB_BLOCK_TARGET: usize = 4096;
@@ -63,7 +71,7 @@ fn bad() -> String {
 /// # Errors
 /// A value that does not encode, or sizes past the 32-bit index fields.
 pub(crate) fn encode<V: Serialize>(map: &BTreeMap<String, V>) -> Result<Vec<u8>, String> {
-    encode_version(map, 2, &|_| false)
+    encode_version(map, 2, &|_| false, KB_BLOCK_TARGET)
 }
 
 /// As [`encode`], with the entries whose key `alone` names each in a block of its own (NXDB-58.11: the trails
@@ -73,7 +81,86 @@ pub(crate) fn encode_split<V: Serialize>(
     map: &BTreeMap<String, V>,
     alone: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<u8>, String> {
-    encode_version(map, 2, alone)
+    encode_version(map, 2, alone, KB_BLOCK_TARGET)
+}
+
+/// Encodes `map` as KB3 (NXDB-58.3b): KB2's header and index, blocks filled to `target` bytes (a large map read one
+/// key at a time after a fresh open pays for its whole block index first, so bigger blocks mean a smaller index to
+/// read and check; the code index uses 16 KiB), each block
+///
+/// ```text
+/// u32 n | n x (u32 key length, u32 value length) | the n keys back to back | the n JSON values back to back
+/// ```
+///
+/// (little-endian; keys ascending, the first the block's index key).
+///
+/// # Errors
+/// A value that does not encode, or sizes past the 32-bit fields.
+pub(crate) fn encode_tabled<V: Serialize>(map: &BTreeMap<String, V>, target: usize) -> Result<Vec<u8>, String> {
+    encode_tabled_grouped(map, target, &|k| k)
+}
+
+/// As [`encode_tabled`], keeping each run of keys that share a `group` (contiguous in key order) in one block when
+/// it fits a block: a run that would not fit what is left of the current block starts a new one, and a run larger
+/// than a block starts a new block and is split as usual (NXDB-58.3b: the code index keeps a file's record and all
+/// its symbols in one block, so an outline reads one block). Readers need nothing new: a block is a block.
+///
+/// # Errors
+/// As [`encode_tabled`].
+pub(crate) fn encode_tabled_grouped<V: Serialize>(
+    map: &BTreeMap<String, V>,
+    target: usize,
+    group: &dyn Fn(&str) -> &str,
+) -> Result<Vec<u8>, String> {
+    let target = target.max(64);
+    let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode keyed blocks".to_string());
+    let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    let mut vals: Vec<Vec<u8>> = Vec::with_capacity(map.len());
+    for v in map.values() {
+        vals.push(enc(serde_json::to_vec(v))?);
+    }
+    let starts = |i: usize| i == 0 || group(keys[i - 1]) != group(keys[i]);
+    // Bytes of entry i and the rest of its run after it (computed from the end).
+    let mut run = vec![0usize; keys.len()];
+    for i in (0..keys.len()).rev() {
+        let rest = if i + 1 < keys.len() && !starts(i + 1) {
+            run[i + 1]
+        } else {
+            0
+        };
+        run[i] = 8 + keys[i].len() + vals[i].len() + rest;
+    }
+    // One block being filled: (first key, entries (key, value bytes), bytes so far).
+    type Fill<'a> = (&'a str, Vec<(&'a str, Vec<u8>)>, usize);
+    let mut blocks: Vec<Fill> = Vec::new();
+    for (i, (k, val)) in keys.iter().copied().zip(vals).enumerate() {
+        let add = 8 + k.len() + val.len();
+        let fits = |size: usize| size + add <= target && !(starts(i) && size + run[i] > target);
+        match blocks.last_mut() {
+            Some((_, e, size)) if fits(*size) => {
+                e.push((k, val));
+                *size += add;
+            }
+            _ => blocks.push((k, vec![(k, val)], 4 + add)),
+        }
+    }
+    let mut bytes: Vec<(&str, Vec<u8>)> = Vec::with_capacity(blocks.len());
+    for (first, entries, size) in blocks {
+        let mut b = Vec::with_capacity(size);
+        b.extend_from_slice(&u32::try_from(entries.len()).map_err(|_| bad())?.to_le_bytes());
+        for (k, v) in &entries {
+            b.extend_from_slice(&u32::try_from(k.len()).map_err(|_| bad())?.to_le_bytes());
+            b.extend_from_slice(&u32::try_from(v.len()).map_err(|_| bad())?.to_le_bytes());
+        }
+        for (k, _) in &entries {
+            b.extend_from_slice(k.as_bytes());
+        }
+        for (_, v) in entries {
+            b.extend(v);
+        }
+        bytes.push((first, b));
+    }
+    write_segment(bytes, 3)
 }
 
 /// Encodes `map` as KB2 (`version` 2) or KB1 (1, only to test that old segments still read).
@@ -81,6 +168,7 @@ fn encode_version<V: Serialize>(
     map: &BTreeMap<String, V>,
     version: u8,
     alone: &dyn Fn(&str) -> bool,
+    target: usize,
 ) -> Result<Vec<u8>, String> {
     let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode keyed blocks".to_string());
     // (first key, block bytes)
@@ -94,12 +182,12 @@ fn encode_version<V: Serialize>(
         let solo = alone(k);
         match blocks.last_mut() {
             // `,` + pair + `}` must still fit the target.
-            Some((_, b)) if !solo && !closed && b.len() + pair.len() + 2 <= KB_BLOCK_TARGET => {
+            Some((_, b)) if !solo && !closed && b.len() + pair.len() + 2 <= target => {
                 b.push(b',');
                 b.extend(pair);
             }
             _ => {
-                let mut b = Vec::with_capacity(KB_BLOCK_TARGET);
+                let mut b = Vec::with_capacity(target);
                 b.push(b'{');
                 b.extend(pair);
                 blocks.push((k.as_str(), b));
@@ -110,12 +198,21 @@ fn encode_version<V: Serialize>(
     for (_, b) in &mut blocks {
         b.push(b'}');
     }
-    let v2 = version == 2;
+    write_segment(blocks, version)
+}
+
+/// Header, index (with block hashes from KB2 on), first keys and blocks of a keyed-blocks segment.
+fn write_segment(blocks: Vec<(&str, Vec<u8>)>, version: u8) -> Result<Vec<u8>, String> {
+    let v2 = version >= 2;
     let n = u32::try_from(blocks.len()).map_err(|_| bad())?;
     let key_bytes: usize = blocks.iter().map(|(k, _)| k.len()).sum();
     let entry = if v2 { ENTRY } else { ENTRY_V1 };
     let mut out = Vec::with_capacity(HEADER + blocks.len() * entry + key_bytes);
-    out.extend_from_slice(if v2 { KB_MAGIC } else { KB_MAGIC_V1 });
+    out.extend_from_slice(match version {
+        3 => KB_MAGIC_V3,
+        2 => KB_MAGIC,
+        _ => KB_MAGIC_V1,
+    });
     out.extend_from_slice(&n.to_le_bytes());
     out.extend_from_slice(&u32::try_from(key_bytes).map_err(|_| bad())?.to_le_bytes());
     let (mut start, mut koff) = (0u64, 0u32);
@@ -141,10 +238,10 @@ fn encode_version<V: Serialize>(
     Ok(out)
 }
 
-/// The hex SHA-256 of a KB2 segment's header + index + keys (the writer stores it as the segment's
+/// The hex SHA-256 of a KB2 or KB3 segment's header + index + keys (the writer stores it as the segment's
 /// [`KB_INDEX_ATTR`]); `None` for anything else.
 pub(crate) fn index_digest(b: &[u8]) -> Option<String> {
-    if b.get(..8) != Some(&KB_MAGIC[..]) {
+    if b.get(..8) != Some(&KB_MAGIC[..]) && b.get(..8) != Some(&KB_MAGIC_V3[..]) {
         return None;
     }
     let need = Index::needed(b, usize::MAX, usize::MAX).ok()?;
@@ -154,19 +251,25 @@ pub(crate) fn index_digest(b: &[u8]) -> Option<String> {
 /// A validated block index.
 #[derive(Debug, Clone)]
 pub(crate) struct Index {
-    /// First key of each block, strictly increasing.
-    keys: Vec<String>,
+    /// The first keys of the blocks, back to back (the segment's key area, validated UTF-8): one allocation for
+    /// all of them instead of one per block (NXDB-58.3b: a code index has hundreds of blocks per segment).
+    key_area: String,
+    /// Byte range of each block's first key in `key_area`; keys strictly increasing.
+    key_at: Vec<(u32, u32)>,
     /// Block spans in the segment (absolute offsets).
     spans: Vec<(u64, u64)>,
     /// KB2: each block's SHA-256 (KB1: none; its blocks are checked through their chunks).
     hashes: Option<Vec<[u8; 32]>>,
+    /// KB3: blocks carry a binary key table.
+    tabled: bool,
 }
 
 impl Index {
     /// Parses and validates the header and index from the segment's first bytes (`head` must hold at least
     /// [`Index::needed`] bytes); `seg_len` is the whole segment's length.
     fn parse(head: &[u8], seg_len: u64, max_blocks: usize, max_key: usize) -> Result<Index, String> {
-        let (n, k, v2) = header(head, max_blocks, max_key)?;
+        let (n, k, version) = header(head, max_blocks, max_key)?;
+        let v2 = version >= 2;
         let entry = if v2 { ENTRY } else { ENTRY_V1 };
         let idx_end = HEADER + n * entry;
         let keys_end = idx_end + k;
@@ -174,7 +277,11 @@ impl Index {
             return Err(bad());
         }
         let blocks_at = keys_end as u64;
-        let (mut keys, mut spans) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        // SECURITY: the key area is validated as UTF-8 once; each key must also start and end on a character
+        // boundary (checked by `str::get` below), so every key is valid UTF-8 on its own (CWE-20).
+        let key_area = std::str::from_utf8(&head[idx_end..keys_end]).map_err(|_| bad())?;
+        let (mut key_at, mut spans) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        let mut prev: Option<&str> = None;
         let mut hashes = v2.then(|| Vec::with_capacity(n));
         let (mut want_start, mut want_koff) = (0u64, 0usize);
         for i in 0..n {
@@ -191,15 +298,17 @@ impl Index {
             if kend > k {
                 return Err(bad());
             }
-            let key = std::str::from_utf8(&head[idx_end + koff..idx_end + kend]).map_err(|_| bad())?;
-            if keys.last().is_some_and(|p: &String| p.as_str() >= key) {
+            let key = key_area.get(koff..kend).ok_or_else(bad)?;
+            if prev.is_some_and(|p| p >= key) {
                 return Err(bad());
             }
+            prev = Some(key);
             let abs = (
                 blocks_at.checked_add(start).ok_or_else(bad)?,
                 blocks_at.checked_add(end).ok_or_else(bad)?,
             );
-            keys.push(key.to_string());
+            // kend <= k, a u32 header field, so both offsets fit in u32.
+            key_at.push((koff as u32, kend as u32));
             spans.push(abs);
             if let Some(h) = hashes.as_mut() {
                 h.push(e[24..56].try_into().map_err(|_| bad())?);
@@ -210,13 +319,19 @@ impl Index {
         if want_koff != k || blocks_at.checked_add(want_start) != Some(seg_len) {
             return Err(bad());
         }
-        Ok(Index { keys, spans, hashes })
+        Ok(Index {
+            key_area: key_area.to_string(),
+            key_at,
+            spans,
+            hashes,
+            tabled: version == 3,
+        })
     }
 
     /// Bytes of header + index + keys, from the header's first 16 bytes.
     fn needed(head16: &[u8], max_blocks: usize, max_key: usize) -> Result<usize, String> {
-        let (n, k, v2) = header(head16, max_blocks, max_key)?;
-        let entry = if v2 { ENTRY } else { ENTRY_V1 };
+        let (n, k, version) = header(head16, max_blocks, max_key)?;
+        let entry = if version >= 2 { ENTRY } else { ENTRY_V1 };
         n.checked_mul(entry)
             .and_then(|x| x.checked_add(HEADER + k))
             .ok_or_else(bad)
@@ -231,9 +346,47 @@ impl Index {
         }
     }
 
+    /// The first key of block `i` (`i` < number of blocks).
+    fn key(&self, i: usize) -> &str {
+        let (a, b) = self.key_at[i];
+        &self.key_area[a as usize..b as usize]
+    }
+
+    /// The first key of block `i`, `None` past the last block.
+    fn key_get(&self, i: usize) -> Option<&str> {
+        (i < self.key_at.len()).then(|| self.key(i))
+    }
+
+    /// Number of blocks.
+    fn len(&self) -> usize {
+        self.key_at.len()
+    }
+
+    /// An index over first keys `keys` with no spans (unit tests of the block parsers).
+    #[cfg(test)]
+    fn for_test(keys: &[&str], tabled: bool) -> Index {
+        let mut key_area = String::new();
+        let mut key_at = Vec::new();
+        for k in keys {
+            let a = key_area.len() as u32;
+            key_area.push_str(k);
+            key_at.push((a, key_area.len() as u32));
+        }
+        Index {
+            key_area,
+            key_at,
+            spans: vec![(0, 0); keys.len()],
+            hashes: None,
+            tabled,
+        }
+    }
+
     /// The block that would hold `key` (the last block whose first key is <= `key`).
     fn block_of(&self, key: &str) -> Option<usize> {
-        match self.keys.binary_search_by(|k| k.as_str().cmp(key)) {
+        match self
+            .key_at
+            .binary_search_by(|&(a, b)| self.key_area[a as usize..b as usize].cmp(key))
+        {
             Ok(i) => Some(i),
             Err(0) => None,
             Err(i) => Some(i - 1),
@@ -242,18 +395,19 @@ impl Index {
 
     #[cfg(test)]
     pub(crate) fn blocks(&self) -> usize {
-        self.keys.len()
+        self.len()
     }
 }
 
-/// Checks the magic and returns (block count, key bytes, KB2), counts capped.
-fn header(b: &[u8], max_blocks: usize, max_key: usize) -> Result<(usize, usize, bool), String> {
+/// Checks the magic and returns (block count, key bytes, version 1..=3), counts capped.
+fn header(b: &[u8], max_blocks: usize, max_key: usize) -> Result<(usize, usize, u8), String> {
     if b.len() < HEADER {
         return Err(bad());
     }
-    let v2 = match &b[..8] {
-        m if m == KB_MAGIC => true,
-        m if m == KB_MAGIC_V1 => false,
+    let version = match &b[..8] {
+        m if m == KB_MAGIC_V3 => 3,
+        m if m == KB_MAGIC => 2,
+        m if m == KB_MAGIC_V1 => 1,
         _ => return Err(bad()),
     };
     let n = u32::from_le_bytes(b[8..12].try_into().map_err(|_| bad())?) as usize;
@@ -262,15 +416,107 @@ fn header(b: &[u8], max_blocks: usize, max_key: usize) -> Result<(usize, usize, 
     if n > max_blocks || k > n.saturating_mul(max_key) {
         return Err(bad());
     }
-    Ok((n, k, v2))
+    Ok((n, k, version))
+}
+
+/// KB3: the validated key table of block `i`: each entry's key and value byte ranges in `bytes`.
+///
+/// # Security
+/// The table must tile the block exactly (count, then n length pairs, then the keys, then the values, ending at the
+/// block's end: no hidden or overlapping bytes), with checked arithmetic (CWE-125, CWE-190); keys UTF-8, strictly
+/// increasing, the first equal to the index key and all below the next block's first key, so a lookup can never be
+/// answered by another block (CWE-20). The block's hash was checked before (NIST SI-7).
+#[allow(clippy::type_complexity)]
+fn table(ix: &Index, i: usize, bytes: &[u8]) -> Result<Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>, String> {
+    let rd = |at: usize| -> Result<usize, String> {
+        let b = bytes.get(at..at.checked_add(4).ok_or_else(bad)?).ok_or_else(bad)?;
+        Ok(u32::from_le_bytes(b.try_into().map_err(|_| bad())?) as usize)
+    };
+    let n = rd(0)?;
+    // SECURITY: the count is bounded by the bytes present before any allocation (CWE-400, CWE-770).
+    if n == 0 || n > (bytes.len() - 4) / 8 {
+        return Err(bad());
+    }
+    let mut lens = Vec::with_capacity(n);
+    let (mut kt, mut vt) = (0usize, 0usize);
+    for j in 0..n {
+        let (kl, vl) = (rd(4 + 8 * j)?, rd(8 + 8 * j)?);
+        if kl == 0 {
+            return Err(bad());
+        }
+        kt = kt.checked_add(kl).ok_or_else(bad)?;
+        vt = vt.checked_add(vl).ok_or_else(bad)?;
+        lens.push((kl, vl));
+    }
+    let keys_at = 4 + 8 * n;
+    let vals_at = keys_at.checked_add(kt).ok_or_else(bad)?;
+    if vals_at.checked_add(vt) != Some(bytes.len()) {
+        return Err(bad());
+    }
+    let (mut ko, mut vo) = (keys_at, vals_at);
+    let mut out = Vec::with_capacity(n);
+    let mut prev: Option<&[u8]> = None;
+    for (kl, vl) in lens {
+        let key = &bytes[ko..ko + kl];
+        std::str::from_utf8(key).map_err(|_| bad())?;
+        let in_order = match prev {
+            None => key == ix.key(i).as_bytes(),
+            Some(p) => p < key,
+        };
+        if !in_order || ix.key_get(i + 1).is_some_and(|nx| key >= nx.as_bytes()) {
+            return Err(bad());
+        }
+        prev = Some(key);
+        out.push((ko..ko + kl, vo..vo + vl));
+        ko += kl;
+        vo += vl;
+    }
+    Ok(out)
+}
+
+/// KB3: the value of `key` in block `i`, only that value parsed.
+fn tabled_one<V: DeserializeOwned>(ix: &Index, i: usize, bytes: &[u8], key: &str) -> Result<Option<V>, String> {
+    let t = table(ix, i, bytes)?;
+    match t.binary_search_by(|(k, _)| bytes[k.clone()].cmp(key.as_bytes())) {
+        Ok(j) => Ok(Some(serde_json::from_slice(&bytes[t[j].1.clone()]).map_err(|_| bad())?)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// KB3: the pairs of block `i` whose key starts with `prefix`, and whether a key past them was seen.
+#[allow(clippy::type_complexity)]
+fn tabled_prefix<V: DeserializeOwned>(
+    ix: &Index,
+    i: usize,
+    bytes: &[u8],
+    prefix: &str,
+) -> Result<(Vec<(String, V)>, bool), String> {
+    let (mut found, mut past) = (Vec::new(), false);
+    for (k, v) in table(ix, i, bytes)? {
+        let key = std::str::from_utf8(&bytes[k]).map_err(|_| bad())?;
+        if key.starts_with(prefix) {
+            found.push((key.to_string(), serde_json::from_slice(&bytes[v]).map_err(|_| bad())?));
+        } else if key > prefix {
+            past = true;
+        }
+    }
+    Ok((found, past))
 }
 
 /// Parses block `i` and checks its keys lie in [first key of i, first key of i + 1).
 fn parse_block<V: DeserializeOwned>(ix: &Index, i: usize, bytes: &[u8]) -> Result<BTreeMap<String, V>, String> {
+    if ix.tabled {
+        let mut m = BTreeMap::new();
+        for (k, v) in table(ix, i, bytes)? {
+            let key = std::str::from_utf8(&bytes[k]).map_err(|_| bad())?.to_string();
+            m.insert(key, serde_json::from_slice(&bytes[v]).map_err(|_| bad())?);
+        }
+        return Ok(m);
+    }
     let m: BTreeMap<String, V> = serde_json::from_slice(bytes).map_err(|_| bad())?;
-    let first_ok = m.keys().next().is_some_and(|k| *k == ix.keys[i]);
-    let last_ok = match (m.keys().next_back(), ix.keys.get(i + 1)) {
-        (Some(last), Some(next)) => last < next,
+    let first_ok = m.keys().next().is_some_and(|k| k == ix.key(i));
+    let last_ok = match (m.keys().next_back(), ix.key_get(i + 1)) {
+        (Some(last), Some(next)) => last.as_str() < next,
         (Some(_), None) => true,
         (None, _) => false,
     };
@@ -284,6 +530,9 @@ fn parse_block<V: DeserializeOwned>(ix: &Index, i: usize, bytes: &[u8]) -> Resul
 /// building it. The block's keys are still checked: strictly increasing (as `encode` writes them, so no duplicate
 /// can hide a value), the first equal to the index key, all below the next block's first key.
 fn parse_one<V: DeserializeOwned>(ix: &Index, i: usize, bytes: &[u8], key: &str) -> Result<Option<V>, String> {
+    if ix.tabled {
+        return tabled_one(ix, i, bytes, key);
+    }
     use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
     struct One<'a, V> {
         key: &'a str,
@@ -326,8 +575,8 @@ fn parse_one<V: DeserializeOwned>(ix: &Index, i: usize, bytes: &[u8], key: &str)
     let v = (&mut de)
         .deserialize_map(One::<V> {
             key,
-            first: &ix.keys[i],
-            next: ix.keys.get(i + 1).map(String::as_str),
+            first: ix.key(i),
+            next: ix.key_get(i + 1),
             out: std::marker::PhantomData,
         })
         .map_err(|_| bad())?;
@@ -363,7 +612,7 @@ pub(crate) fn decode_all<V: DeserializeOwned>(
 /// # Errors
 /// A chunk that does not match its hash, or a malformed header / index.
 ///
-/// With `index_sha` (the segment's [`KB_INDEX_ATTR`] from the verified manifest; KB2 only), the header, index and keys
+/// With `index_sha` (the segment's [`KB_INDEX_ATTR`] from the verified manifest; KB2 and KB3), the header, index and keys
 /// are read without their chunks and checked against it instead (a few KiB hashed rather than 64 KiB chunks).
 pub(crate) fn read_index(
     seg: &LazySegment,
@@ -384,7 +633,7 @@ pub(crate) fn read_index(
     // SI-7); the 16 header bytes read first only size the read (capped, CWE-400) and are part of what is hashed.
     let head16 = seg.read_unverified(0, head_len)?;
     let need = Index::needed(&head16, max_blocks, max_key)? as u64;
-    if need > seg.len() || head16.get(..8) != Some(&KB_MAGIC[..]) {
+    if need > seg.len() || (head16.get(..8) != Some(&KB_MAGIC[..]) && head16.get(..8) != Some(&KB_MAGIC_V3[..])) {
         return Err(bad());
     }
     let head = seg.read_unverified(0, need)?;
@@ -399,19 +648,160 @@ pub(crate) fn read_index(
 /// # Errors
 /// A chunk that does not match its hash, or a malformed block.
 pub(crate) fn read_one<V: DeserializeOwned>(seg: &LazySegment, ix: &Index, key: &str) -> Result<Option<V>, String> {
+    read_one_with(seg, ix, key, None)
+}
+
+/// NXDB-58.3b: the last block a segment's reader checked, kept to answer the next read of the same block without
+/// reading and hashing it again (a code `read` asks a symbol and then its file's record, which sit in one block).
+/// Holds at most one block per segment.
+#[derive(Debug, Default)]
+pub(crate) struct LastBlock(std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<u8>>)>>);
+
+/// As [`read_one`], served from (and remembered in) `last`.
+pub(crate) fn read_one_with<V: DeserializeOwned>(
+    seg: &LazySegment,
+    ix: &Index,
+    key: &str,
+    last: Option<&LastBlock>,
+) -> Result<Option<V>, String> {
     let Some(i) = ix.block_of(key) else {
         return Ok(None);
     };
+    parse_one::<V>(ix, i, &block(seg, ix, i, last)?, key)
+}
+
+/// Block `i`, from `last` when it holds that block, else read and checked (and then kept in `last`).
+///
+/// # Security
+/// Only bytes that passed [`read_block`]'s hash check are kept, and they are kept in memory (never re-read from
+/// the file unchecked), keyed by the block's number in this segment's verified, immutable index (NIST SI-7).
+fn block(seg: &LazySegment, ix: &Index, i: usize, last: Option<&LastBlock>) -> Result<std::sync::Arc<Vec<u8>>, String> {
+    if let Some(Ok(g)) = last.map(|l| l.0.lock()) {
+        if let Some((j, b)) = g.as_ref() {
+            if *j == i {
+                return Ok(b.clone());
+            }
+        }
+    }
+    let b = std::sync::Arc::new(read_block(seg, ix, i)?);
+    if let Some(Ok(mut g)) = last.map(|l| l.0.lock()) {
+        *g = Some((i, b.clone()));
+    }
+    Ok(b)
+}
+
+/// Block `i`'s bytes, checked: KB2 against its hash in the (verified) index, KB1 through its chunks.
+fn read_block(seg: &LazySegment, ix: &Index, i: usize) -> Result<Vec<u8>, String> {
     let (s, e) = ix.spans[i];
-    let block = if ix.hashes.is_some() {
-        // KB2: the block alone, checked against its hash in the (verified) index.
+    if ix.hashes.is_some() {
         let b = seg.read_unverified(s, e)?;
         ix.check_block(i, &b)?;
-        b
+        Ok(b)
     } else {
-        seg.read(s, e)?
-    };
-    parse_one::<V>(ix, i, &block, key)
+        seg.read(s, e)
+    }
+}
+
+/// NXDB-58.3b: every key that starts with `prefix` and its value, in key order, reading the blocks that can hold
+/// them one by one (each checked as in [`read_one`]); values of other keys are skipped without being built. The
+/// scan stops once `max` keys are found (a caller that knows how many to expect passes that count, so the block
+/// after them is not read only to see a key past them).
+///
+/// # Errors
+/// A block that does not verify or parse, or more than `max` matching keys (CWE-400).
+///
+/// With `last`, a block it holds is served from it and the last block read is kept in it ([`LastBlock`]).
+pub(crate) fn read_prefix<V: DeserializeOwned>(
+    seg: &LazySegment,
+    ix: &Index,
+    prefix: &str,
+    max: usize,
+    last: Option<&LastBlock>,
+) -> Result<Vec<(String, V)>, String> {
+    let mut out = Vec::new();
+    let mut i = ix.block_of(prefix).unwrap_or(0);
+    while i < ix.len() {
+        // Keys are sorted, so the matching keys are contiguous: a block that starts past them ends the scan.
+        let first = ix.key(i);
+        if first > prefix && !first.starts_with(prefix) {
+            break;
+        }
+        let (got, past) = parse_prefix::<V>(ix, i, &block(seg, ix, i, last)?, prefix)?;
+        out.extend(got);
+        if out.len() > max {
+            return Err(bad());
+        }
+        if past || out.len() == max {
+            break;
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The pairs of block `i` whose key starts with `prefix`, and whether a key past them was seen. Keys are checked
+/// as in [`parse_one`].
+#[allow(clippy::type_complexity)]
+fn parse_prefix<V: DeserializeOwned>(
+    ix: &Index,
+    i: usize,
+    bytes: &[u8],
+    prefix: &str,
+) -> Result<(Vec<(String, V)>, bool), String> {
+    if ix.tabled {
+        return tabled_prefix(ix, i, bytes, prefix);
+    }
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+    struct Pre<'a, V> {
+        prefix: &'a str,
+        first: &'a str,
+        next: Option<&'a str>,
+        out: std::marker::PhantomData<V>,
+    }
+    impl<'de, V: DeserializeOwned> Visitor<'de> for Pre<'_, V> {
+        type Value = (Vec<(String, V)>, bool);
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a keyed block")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+            use serde::de::Error;
+            let mut prev: Option<std::borrow::Cow<'de, str>> = None;
+            let (mut found, mut past) = (Vec::new(), false);
+            while let Some(k) = m.next_key::<std::borrow::Cow<'de, str>>()? {
+                // SECURITY: block keys in order and inside this block's range (CWE-20), as parse_one.
+                let in_order = match &prev {
+                    None => k == self.first,
+                    Some(p) => **p < *k,
+                };
+                if !in_order || self.next.is_some_and(|n| *k >= *n) {
+                    return Err(A::Error::custom("block keys out of order"));
+                }
+                if k.starts_with(self.prefix) {
+                    let v = m.next_value::<V>()?;
+                    found.push((k.to_string(), v));
+                } else {
+                    m.next_value::<IgnoredAny>()?;
+                    past |= *k > *self.prefix;
+                }
+                prev = Some(k);
+            }
+            if prev.is_none() {
+                return Err(A::Error::custom("empty block"));
+            }
+            Ok((found, past))
+        }
+    }
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let v = (&mut de)
+        .deserialize_map(Pre::<V> {
+            prefix,
+            first: ix.key(i),
+            next: ix.key_get(i + 1),
+            out: std::marker::PhantomData,
+        })
+        .map_err(|_| bad())?;
+    de.end().map_err(|_| bad())?;
+    Ok(v)
 }
 
 #[cfg(test)]
@@ -437,10 +827,253 @@ mod tests {
         }
     }
 
+    /// NXDB-58.3b: bigger blocks give fewer index entries; a prefix read returns exactly the keys with the
+    /// prefix, across blocks, from a real partition segment; a damaged block is refused.
+    #[test]
+    fn prefix_reads_over_bigger_blocks() {
+        let m: BTreeMap<String, Vec<u32>> = (0..400)
+            .map(|i| (format!("f{:02}.rs:sym{:03}", i / 20, i % 20), vec![i as u32; 30]))
+            .collect();
+        let small = encode(&m).unwrap();
+        let kb2 = encode_version(&m, 2, &|_| false, 16 << 10).unwrap();
+        let kb3 = encode_tabled(&m, 16 << 10).unwrap();
+        assert_eq!(&kb3[..8], KB_MAGIC_V3);
+        for (n, big) in [kb2, kb3].into_iter().enumerate() {
+            prefix_reads(&m, &small, big, n);
+        }
+    }
+
+    fn prefix_reads(m: &BTreeMap<String, Vec<u32>>, small: &[u8], big: Vec<u8>, n: usize) {
+        use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+        let blocks = |b: &[u8]| Index::parse(b, b.len() as u64, 10_000, 128).unwrap().blocks();
+        assert!(
+            blocks(&big) * 3 < blocks(small),
+            "{} vs {}",
+            blocks(&big),
+            blocks(small)
+        );
+        assert_eq!(&decode_all::<Vec<u32>>(&big, 10_000, 128).unwrap(), m);
+        let dir = std::env::temp_dir().join(format!("nxdb-kb-prefix-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("p.nxdbp");
+        let write = |b: &[u8]| {
+            let mut w = PartitionWriter::create_replacing(&p, 64 * 1024, 64 * 1024).unwrap();
+            let attrs = BTreeMap::from([(KB_INDEX_ATTR.to_string(), index_digest(b).unwrap())]);
+            w.add_segment("t/kb", SegmentKind::Table, attrs, &mut &b[..], b.len() as u64)
+                .unwrap();
+            w.finish().unwrap();
+        };
+        write(&big);
+        let r = PartitionReader::open(&p).unwrap();
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let sha = r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR].clone();
+        let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+        for f in [0, 7, 19] {
+            let pre = format!("f{f:02}.rs:");
+            let got: Vec<(String, Vec<u32>)> = read_prefix(&seg, &ix, &pre, 1000, None).unwrap();
+            let want: Vec<(String, Vec<u32>)> = m
+                .iter()
+                .filter(|(k, _)| k.starts_with(&pre))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            assert_eq!(got, want, "{pre}");
+        }
+        assert!(
+            read_prefix::<Vec<u32>>(&seg, &ix, "f05.rs:", 19, None).is_err(),
+            "more than max"
+        );
+        assert_eq!(
+            read_prefix::<Vec<u32>>(&seg, &ix, "f05.rs:", 20, None).unwrap().len(),
+            20,
+            "stops at max"
+        );
+        assert!(read_prefix::<Vec<u32>>(&seg, &ix, "zz:", 10, None).unwrap().is_empty());
+        assert!(read_prefix::<Vec<u32>>(&seg, &ix, "a:", 10, None).unwrap().is_empty());
+        // A flipped byte inside a block: the read that meets it fails.
+        let mut bad_big = big.clone();
+        let at = bad_big.windows(9).position(|w| w == b"f10.rs:sy").unwrap() + 20;
+        bad_big[at] ^= 0x01;
+        drop((seg, r));
+        write(&bad_big);
+        let r = PartitionReader::open(&p).unwrap();
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let ix = read_index(&seg, 10_000, 128, Some(&index_digest(&bad_big).unwrap())).unwrap();
+        assert!(read_prefix::<Vec<u32>>(&seg, &ix, "f10.rs:", 1000, None).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NXDB-58.3b: KB3 round-trips, answers every key (and absent keys) as the map does, keeps KB2's index and
+    /// digest, and refuses key tables that do not tile their block, keys out of order or outside the block's range.
+    #[test]
+    fn kb3_reads_one_value_and_refuses_bad_tables() {
+        for (n, len, target) in [(1, 1, 64), (300, 5, 4096), (2000, 3, 16 << 10)] {
+            let m = map(n, len);
+            let b = encode_tabled(&m, target).unwrap();
+            assert_eq!(&b[..8], KB_MAGIC_V3);
+            assert_eq!(b, encode_tabled(&m, target).unwrap(), "same map, same bytes");
+            assert_eq!(decode_all::<Vec<u32>>(&b, 10_000, 128).unwrap(), m);
+            assert_eq!(index_digest(&b).unwrap().len(), 64);
+            let ix = Index::parse(&b, b.len() as u64, 10_000, 128).unwrap();
+            assert!(ix.tabled);
+            let block = |i: usize| &b[ix.spans[i].0 as usize..ix.spans[i].1 as usize];
+            for (k, v) in &m {
+                let i = ix.block_of(k).unwrap();
+                ix.check_block(i, block(i)).unwrap();
+                assert_eq!(
+                    parse_one::<Vec<u32>>(&ix, i, block(i), k).unwrap().as_ref(),
+                    Some(v),
+                    "{k}"
+                );
+            }
+            let i = ix.block_of("app:00000x").unwrap();
+            assert_eq!(parse_one::<Vec<u32>>(&ix, i, block(i), "app:00000x").unwrap(), None);
+        }
+        // Hand-built blocks against a one-block index whose key is "b" and a next block at "d".
+        let ix = Index::for_test(&["b", "d"], true);
+        let block = |pairs: &[(&str, &str)]| {
+            let mut out = (pairs.len() as u32).to_le_bytes().to_vec();
+            for (k, v) in pairs {
+                out.extend((k.len() as u32).to_le_bytes());
+                out.extend((v.len() as u32).to_le_bytes());
+            }
+            for (k, _) in pairs {
+                out.extend(k.as_bytes());
+            }
+            for (_, v) in pairs {
+                out.extend(v.as_bytes());
+            }
+            out
+        };
+        let good = block(&[("b", "[1]"), ("c", "[2]")]);
+        assert_eq!(parse_one::<Vec<u32>>(&ix, 0, &good, "c").unwrap(), Some(vec![2]));
+        let mut trailing = good.clone();
+        trailing.push(b' ');
+        let mut short = good.clone();
+        short.pop();
+        let mut huge_count = good.clone();
+        huge_count[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let mut zero_count = good.clone();
+        zero_count[..4].copy_from_slice(&0u32.to_le_bytes());
+        let mut long_value = good.clone();
+        long_value[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        for (why, bad_block) in [
+            ("trailing byte", trailing),
+            ("short", short),
+            ("count past the bytes", huge_count),
+            ("no entries", zero_count),
+            ("length overflow", long_value),
+            ("first key not the index key", block(&[("a", "[1]")])),
+            ("duplicate key", block(&[("b", "[1]"), ("b", "[2]")])),
+            (
+                "keys out of order",
+                block(&[("b", "[1]"), ("bb", "[2]"), ("ba", "[3]")]),
+            ),
+            ("key in the next block", block(&[("b", "[1]"), ("d", "[2]")])),
+            ("empty key", block(&[("b", "[1]"), ("", "[2]")])),
+            ("not UTF-8", {
+                let mut x = block(&[("b", "[1]"), ("c", "[2]")]);
+                let at = 4 + 2 * 8 + 1;
+                x[at] = 0xff;
+                x
+            }),
+            ("bad JSON", block(&[("b", "[1")])),
+            ("empty", Vec::new()),
+        ] {
+            assert!(parse_one::<Vec<u32>>(&ix, 0, &bad_block, "b").is_err(), "{why}");
+            assert!(parse_block::<Vec<u32>>(&ix, 0, &bad_block).is_err(), "{why}");
+        }
+    }
+
+    /// NXDB-58.3b: grouped KB3 keeps each group (here: a file's keys) in one block when it fits, splits a group
+    /// larger than a block, gives the same bytes as plain KB3 when every key is its own group, and decodes the same.
+    #[test]
+    fn grouped_blocks_keep_a_group_together() {
+        let mut m: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        for f in 0..60 {
+            // Files of 1..=12 keys; file 30 is larger than a block.
+            let n = if f == 30 { 200 } else { 1 + f % 12 };
+            m.insert(format!("f{f:02}.rs:"), vec![f]);
+            for i in 0..n {
+                m.insert(format!("f{f:02}.rs:sym{i:03}"), vec![f; 20]);
+            }
+        }
+        fn group(k: &str) -> &str {
+            k.split_once(':').map_or(k, |(p, _)| p)
+        }
+        let target = 4096;
+        let b = encode_tabled_grouped(&m, target, &group).unwrap();
+        assert_eq!(decode_all::<Vec<u32>>(&b, 10_000, 128).unwrap(), m);
+        assert_eq!(
+            encode_tabled_grouped(&m, target, &|k| k).unwrap(),
+            encode_tabled(&m, target).unwrap()
+        );
+        let ix = Index::parse(&b, b.len() as u64, 10_000, 128).unwrap();
+        for f in 0..60 {
+            let first = ix.block_of(&format!("f{f:02}.rs:")).unwrap();
+            let last = ix
+                .block_of(&format!("f{f:02}.rs:sym{:03}", if f == 30 { 199 } else { f % 12 }))
+                .unwrap();
+            if f == 30 {
+                assert!(last > first, "a group larger than a block is split");
+            } else {
+                assert_eq!(first, last, "f{f:02} sits in one block");
+            }
+        }
+        for i in 0..ix.blocks() {
+            let (s, e) = ix.spans[i];
+            assert!(e - s <= target as u64, "block {i} within the target");
+            // Every block starts at a group's first key, except inside the split large group.
+            assert!(
+                ix.key(i).ends_with(':') || ix.key(i).starts_with("f30.rs:"),
+                "block {i}: {}",
+                ix.key(i)
+            );
+        }
+        assert!(ix.blocks() < 60, "small groups share blocks");
+    }
+
+    /// NXDB-58.3b: a [`LastBlock`] answers the next read of the same block from memory (the same bytes) and moves
+    /// to the next block read; reads through it answer as reads without it.
+    #[test]
+    fn last_block_serves_the_same_block_again() {
+        use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+        let m = map(400, 30);
+        let b = encode_tabled(&m, 8192).unwrap();
+        let dir = std::env::temp_dir().join(format!("nxdb-kb-last-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("p.nxdbp");
+        let mut w = PartitionWriter::create_replacing(&p, 64 * 1024, 64 * 1024).unwrap();
+        let attrs = BTreeMap::from([(KB_INDEX_ATTR.to_string(), index_digest(&b).unwrap())]);
+        w.add_segment("t/kb", SegmentKind::Table, attrs, &mut &b[..], b.len() as u64)
+            .unwrap();
+        w.finish().unwrap();
+        let r = PartitionReader::open(&p).unwrap();
+        let seg = r.lazy_segment("t/kb").unwrap();
+        let sha = r.segment("t/kb").unwrap().attrs[KB_INDEX_ATTR].clone();
+        let ix = read_index(&seg, 10_000, 128, Some(&sha)).unwrap();
+        let last = LastBlock::default();
+        for k in ["app:00000", "app:00001", "app:00399", "app:00001", "app:00200x"] {
+            let with: Option<Vec<u32>> = read_one_with(&seg, &ix, k, Some(&last)).unwrap();
+            assert_eq!(with, read_one(&seg, &ix, k).unwrap(), "{k}");
+            assert_eq!(with, m.get(k).cloned(), "{k}");
+            let held = last.0.lock().unwrap().as_ref().map(|(i, _)| *i);
+            assert_eq!(held, ix.block_of(k), "{k}: the block just read is kept");
+        }
+        let a = block(&seg, &ix, 0, Some(&last)).unwrap();
+        let again = block(&seg, &ix, 0, Some(&last)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&a, &again), "served from memory");
+        let got: Vec<(String, Vec<u32>)> = read_prefix(&seg, &ix, "app:001", 1000, Some(&last)).unwrap();
+        assert_eq!(got.len(), 100);
+        drop((seg, r));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn kb1_segments_still_decode() {
         let m = map(300, 20);
-        let v1 = encode_version(&m, 1, &|_| false).unwrap();
+        let v1 = encode_version(&m, 1, &|_| false, KB_BLOCK_TARGET).unwrap();
         assert_eq!(&v1[..8], KB_MAGIC_V1);
         assert_eq!(decode_all::<Vec<u32>>(&v1, 10_000, 128).unwrap(), m);
         assert!(index_digest(&v1).is_none(), "KB1 has no index attribute");
@@ -458,7 +1091,7 @@ mod tests {
         let ix = Index::parse(&b, b.len() as u64, 10_000, 128).unwrap();
         for k in ["app:00000", "app:00150", "app:00299"] {
             let i = ix.block_of(k).unwrap();
-            assert_eq!(ix.keys[i], k, "{k} starts its block");
+            assert_eq!(ix.key(i), k, "{k} starts its block");
             let block = &b[ix.spans[i].0 as usize..ix.spans[i].1 as usize];
             assert_eq!(block.iter().filter(|&&c| c == b'[').count(), 1, "{k} is alone");
             assert_eq!(parse_one::<Vec<u32>>(&ix, i, block, k).unwrap(), m.get(k).cloned());
@@ -487,11 +1120,7 @@ mod tests {
         assert_eq!(parse_one::<Vec<u32>>(&ix, i, block(i), "app:00007x").unwrap(), None);
         // Keys repeated or out of order inside a block, a first key other than the index's, an empty block or
         // trailing bytes are refused (a duplicate could otherwise hide a value).
-        let ix1 = Index {
-            keys: vec!["a".into()],
-            spans: vec![(0, 0)],
-            hashes: None,
-        };
+        let ix1 = Index::for_test(&["a"], false);
         for bad_block in [
             r#"{"a":[1],"a":[2]}"#,
             r#"{"a":[1],"0":[2]}"#,

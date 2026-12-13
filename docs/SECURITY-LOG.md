@@ -1,5 +1,35 @@
 # Security log
 
+## 2026-12-13 — Code index read lazily from checked keyed blocks (NXDB-58.3b)
+- **Type:** hardening (new on-disk layout and read path over an untrusted file; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-400, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_code.rs` (format `nxdb-codegraph-v2`, lazy reader, `index_damaged`, `refs`
+  name check), `crates/nxdb/src/body_kb.rs` (KB3 key tables, grouped encoding, prefix reads, `LastBlock`, block index
+  key storage), `mcp_body.rs`, `bin/nxdb.rs`
+- **What changed:** the code index used to be checked and decoded whole at open (every chunk hashed). Now an answer
+  reads only the blocks it needs. Each byte used is still checked by SHA-256 against a hash that chains to the
+  verified manifest root: a segment's block index against its manifest attribute, each block against its index
+  entry. Damage met on a read answers `index_damaged` (never a wrong answer); a write that meets it refuses and drops
+  the index from memory until `index` rebuilds it.
+- **Why it is secure now:** block indexes and KB3 key tables are parsed with checked arithmetic and capped counts
+  before any allocation (CWE-125, CWE-190, CWE-400, CWE-770): a key table must tile its block exactly, keys must be
+  UTF-8 (each key on character boundaries of one validated key area), strictly increasing, the first equal to the
+  index key and all below the next block's first key, so a lookup can never be answered by another block (CWE-20).
+  Counts come from the verified manifest and are checked against what the blocks hold; record kinds (file record vs
+  symbol) are checked against their keys. A kept block (`LastBlock`, at most one per segment) holds only bytes that
+  passed the hash check, in memory, keyed by the block number in that segment's immutable verified index, so nothing
+  is re-read from the file unchecked (NIST SI-7, CWE-345). Names asked of `refs` / `callers` are 1..=256 bytes
+  without NUL, as `find` (`bad_name`). SHA-256 stays the integrity hash (FIPS 180-4).
+- **Accepted risk:** a hostile writer who can replace the index file can still make a well-hashed index (the manifest
+  root is a self-hash, not a signature), as before: the reader's bounds keep that to wrong-but-bounded answers about
+  the owner's own index, which is owner-only (0600 / owner-only ACL) and derived data; `index` rebuilds it.
+- **Verification:** `cargo test -p nxdb` (277 pass; new: KB3 hostile tables, grouped blocks, kept block, prefix reads
+  over KB2/KB3, lazy-vs-memory answers before and after logged edits, damaged block and block index, file-record keys
+  are no symbols); `cargo clippy -p nxdb --all-targets -- -D warnings` clean; Windows type check of the body files
+  passes; gitleaks clean on the changed files; no new dependency (sha2 0.10.9, serde 1.0.230, serde_json 1.0.157 as
+  pinned, OSV check 2026-12-12 clean).
+
 ## 2026-12-13 — Explain a task: read-only report from the verified journal (NXDB-58.34)
 - **Type:** hardening (new read path over an untrusted folder and model input; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-200, CWE-209, CWE-345, CWE-400, CWE-532

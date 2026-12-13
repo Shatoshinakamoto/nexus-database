@@ -1,0 +1,476 @@
+{
+ "bench": "scripts/bench/body_vs_embodb workload H (--code-tree ../nexus-engine/crates --code-only)",
+ "date": "2026-12-13",
+ "notes": "numbers only; final layout nxdb-codegraph-v2 (outline/kb file-aligned KB3 blocks, defs/uses/refs KB3, 8 KiB blocks, compact symbol records, one verified block kept per segment). one_shot_* = a fresh child process per side opening the stored index and answering one find (median of 7; peak RSS of the child, beside a child that does nothing). reopen_us_median_of_7 = 7 fresh opens per side in turn after the first. Query rows: 1,000 random picks, the same for both sides, each nxdb answer compared (read asserted equal).",
+ "row": "NXDB-58.3b",
+ "runs": {
+  "seed_59": {
+   "edits": 200,
+   "embodb_db_bytes": 50044928,
+   "embodb_find": {
+    "max_us": 437.21299999999997,
+    "mean_us": 31.217520000000015,
+    "n": 1000,
+    "p50_us": 27.538,
+    "p90_us": 42.104,
+    "p99_us": 72.325,
+    "total_s": 0.031217520000000016
+   },
+   "embodb_index_us": 18616426.984,
+   "embodb_open_us": 621.52,
+   "embodb_outline": {
+    "max_us": 731.009,
+    "mean_us": 57.975112,
+    "n": 1000,
+    "p50_us": 44.612,
+    "p90_us": 104.98100000000001,
+    "p99_us": 255.86599999999999,
+    "total_s": 0.057975112
+   },
+   "embodb_read": {
+    "max_us": 792.5659999999999,
+    "mean_us": 85.97142000000002,
+    "n": 1000,
+    "p50_us": 61.889,
+    "p90_us": 130.319,
+    "p99_us": 522.289,
+    "total_s": 0.08597142000000002
+   },
+   "embodb_refs": {
+    "max_us": 105.05000000000001,
+    "mean_us": 15.453718000000004,
+    "n": 1000,
+    "p50_us": 13.516,
+    "p90_us": 18.039,
+    "p99_us": 58.452000000000005,
+    "total_s": 0.015453718000000005
+   },
+   "embodb_replace": {
+    "max_us": 84062.304,
+    "mean_us": 29024.134220000004,
+    "n": 200,
+    "p50_us": 26994.904,
+    "p90_us": 35496.502,
+    "p99_us": 53387.407999999996,
+    "total_s": 5.804826844000001
+   },
+   "embodb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "embodb_undo": {
+    "max_us": 82136.98599999999,
+    "mean_us": 28029.483975000003,
+    "n": 200,
+    "p50_us": 26041.630999999998,
+    "p90_us": 33962.61,
+    "p99_us": 53691.024,
+    "total_s": 5.6058967950000005
+   },
+   "files_copied": 1282,
+   "nxdb_find": {
+    "max_us": 93.839,
+    "mean_us": 15.628034000000007,
+    "n": 1000,
+    "p50_us": 13.784,
+    "p90_us": 20.861,
+    "p99_us": 45.169000000000004,
+    "total_s": 0.015628034000000006
+   },
+   "nxdb_index_bytes": 24210180,
+   "nxdb_index_log_bytes": 12042605,
+   "nxdb_index_us": 1461641.621,
+   "nxdb_lazy_after_queries": true,
+   "nxdb_lazy_open": true,
+   "nxdb_open_and_decode_whole_us": 198693.77099999998,
+   "nxdb_open_us": 808.438,
+   "nxdb_outline": {
+    "max_us": 2093.092,
+    "mean_us": 53.78518000000005,
+    "n": 1000,
+    "p50_us": 36.699000000000005,
+    "p90_us": 93.544,
+    "p99_us": 271.195,
+    "total_s": 0.053785180000000044
+   },
+   "nxdb_read": {
+    "max_us": 858.423,
+    "mean_us": 83.582837,
+    "n": 1000,
+    "p50_us": 57.822,
+    "p90_us": 139.405,
+    "p99_us": 564.65,
+    "total_s": 0.083582837
+   },
+   "nxdb_refs": {
+    "max_us": 150.294,
+    "mean_us": 11.998211000000007,
+    "n": 1000,
+    "p50_us": 10.336,
+    "p90_us": 14.418,
+    "p99_us": 47.988,
+    "total_s": 0.011998211000000007
+   },
+   "nxdb_replace": {
+    "max_us": 183737.37600000002,
+    "mean_us": 5279.0968600000015,
+    "n": 200,
+    "p50_us": 3362.635,
+    "p90_us": 6586.733,
+    "p99_us": 22654.89,
+    "total_s": 1.0558193720000002
+   },
+   "nxdb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "nxdb_undo": {
+    "max_us": 20082.607,
+    "mean_us": 3330.1765299999993,
+    "n": 200,
+    "p50_us": 2192.398,
+    "p90_us": 5728.137000000001,
+    "p99_us": 19167.011000000002,
+    "total_s": 0.6660353059999998
+   },
+   "nxdb_undo_bytes": 15699698,
+   "nxdb_undo_files_checked": 200,
+   "nxdb_verify_records": 400,
+   "one_shot_open_find_us_median_of_7": {
+    "embodb": 441.181,
+    "nxdb": 316.38,
+    "same_answers": 7
+   },
+   "one_shot_peak_rss_kb_median_of_7": {
+    "embodb": 6180.0,
+    "nxdb": 5884.0,
+    "process_baseline": 3700.0
+   },
+   "outline_different_files": 0,
+   "outline_same_files": 1167,
+   "refs_different_names": 0,
+   "refs_same_names": 300,
+   "reopen_us_median_of_7": {
+    "embodb": 268.02500000000003,
+    "nxdb": 182.55300000000003
+   },
+   "reopened_same_symbols": true
+  },
+  "seed_60": {
+   "edits": 200,
+   "embodb_db_bytes": 47976448,
+   "embodb_find": {
+    "max_us": 312.412,
+    "mean_us": 31.822978000000028,
+    "n": 1000,
+    "p50_us": 27.482,
+    "p90_us": 41.798,
+    "p99_us": 73.53,
+    "total_s": 0.03182297800000003
+   },
+   "embodb_index_us": 17659849.987,
+   "embodb_open_us": 290.157,
+   "embodb_outline": {
+    "max_us": 760.557,
+    "mean_us": 59.55311200000007,
+    "n": 1000,
+    "p50_us": 46.04,
+    "p90_us": 108.337,
+    "p99_us": 245.65699999999998,
+    "total_s": 0.05955311200000007
+   },
+   "embodb_read": {
+    "max_us": 790.793,
+    "mean_us": 85.84589100000004,
+    "n": 1000,
+    "p50_us": 61.21699999999999,
+    "p90_us": 132.059,
+    "p99_us": 539.0310000000001,
+    "total_s": 0.08584589100000004
+   },
+   "embodb_refs": {
+    "max_us": 79.269,
+    "mean_us": 15.28004700000001,
+    "n": 1000,
+    "p50_us": 13.439,
+    "p90_us": 19.296999999999997,
+    "p99_us": 48.856,
+    "total_s": 0.01528004700000001
+   },
+   "embodb_replace": {
+    "max_us": 64646.32200000001,
+    "mean_us": 29098.37367500001,
+    "n": 200,
+    "p50_us": 27337.724000000002,
+    "p90_us": 37515.174999999996,
+    "p99_us": 51230.966,
+    "total_s": 5.819674735000002
+   },
+   "embodb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "embodb_undo": {
+    "max_us": 63159.015,
+    "mean_us": 28264.442190000005,
+    "n": 200,
+    "p50_us": 26262.224000000002,
+    "p90_us": 39403.023,
+    "p99_us": 45062.024,
+    "total_s": 5.652888438000001
+   },
+   "files_copied": 1282,
+   "nxdb_find": {
+    "max_us": 90.446,
+    "mean_us": 15.498479999999992,
+    "n": 1000,
+    "p50_us": 13.844,
+    "p90_us": 20.723000000000003,
+    "p99_us": 42.749,
+    "total_s": 0.015498479999999992
+   },
+   "nxdb_index_bytes": 24210180,
+   "nxdb_index_log_bytes": 10916052,
+   "nxdb_index_us": 1449422.277,
+   "nxdb_lazy_after_queries": true,
+   "nxdb_lazy_open": true,
+   "nxdb_open_and_decode_whole_us": 193766.703,
+   "nxdb_open_us": 415.258,
+   "nxdb_outline": {
+    "max_us": 2092.3740000000003,
+    "mean_us": 55.073105,
+    "n": 1000,
+    "p50_us": 37.691,
+    "p90_us": 94.449,
+    "p99_us": 272.572,
+    "total_s": 0.055073105
+   },
+   "nxdb_read": {
+    "max_us": 830.3549999999999,
+    "mean_us": 83.96198399999996,
+    "n": 1000,
+    "p50_us": 55.627,
+    "p90_us": 140.494,
+    "p99_us": 577.042,
+    "total_s": 0.08396198399999995
+   },
+   "nxdb_refs": {
+    "max_us": 205.227,
+    "mean_us": 12.34761500000002,
+    "n": 1000,
+    "p50_us": 10.165000000000001,
+    "p90_us": 15.652,
+    "p99_us": 49.756,
+    "total_s": 0.01234761500000002
+   },
+   "nxdb_replace": {
+    "max_us": 190228.048,
+    "mean_us": 5183.115619999998,
+    "n": 200,
+    "p50_us": 3224.057,
+    "p90_us": 7170.065,
+    "p99_us": 21152.863,
+    "total_s": 1.0366231239999997
+   },
+   "nxdb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "nxdb_undo": {
+    "max_us": 53459.217000000004,
+    "mean_us": 3227.7825100000005,
+    "n": 200,
+    "p50_us": 2057.766,
+    "p90_us": 5507.042,
+    "p99_us": 15027.481,
+    "total_s": 0.6455565020000001
+   },
+   "nxdb_undo_bytes": 13577152,
+   "nxdb_undo_files_checked": 200,
+   "nxdb_verify_records": 400,
+   "one_shot_open_find_us_median_of_7": {
+    "embodb": 423.121,
+    "nxdb": 310.02599999999995,
+    "same_answers": 7
+   },
+   "one_shot_peak_rss_kb_median_of_7": {
+    "embodb": 6296.0,
+    "nxdb": 5804.0,
+    "process_baseline": 3684.0
+   },
+   "outline_different_files": 0,
+   "outline_same_files": 1167,
+   "refs_different_names": 0,
+   "refs_same_names": 300,
+   "reopen_us_median_of_7": {
+    "embodb": 92.482,
+    "nxdb": 77.448
+   },
+   "reopened_same_symbols": true
+  },
+  "seed_61": {
+   "edits": 200,
+   "embodb_db_bytes": 45182976,
+   "embodb_find": {
+    "max_us": 214.10299999999998,
+    "mean_us": 33.25591800000001,
+    "n": 1000,
+    "p50_us": 29.583000000000002,
+    "p90_us": 44.574999999999996,
+    "p99_us": 70.613,
+    "total_s": 0.033255918
+   },
+   "embodb_index_us": 17857575.454,
+   "embodb_open_us": 289.913,
+   "embodb_outline": {
+    "max_us": 721.127,
+    "mean_us": 62.29783800000002,
+    "n": 1000,
+    "p50_us": 45.887,
+    "p90_us": 114.447,
+    "p99_us": 301.44100000000003,
+    "total_s": 0.062297838000000015
+   },
+   "embodb_read": {
+    "max_us": 869.5989999999999,
+    "mean_us": 89.72840800000006,
+    "n": 1000,
+    "p50_us": 66.026,
+    "p90_us": 129.53199999999998,
+    "p99_us": 526.3620000000001,
+    "total_s": 0.08972840800000005
+   },
+   "embodb_refs": {
+    "max_us": 82.113,
+    "mean_us": 16.078306999999988,
+    "n": 1000,
+    "p50_us": 13.847,
+    "p90_us": 20.276,
+    "p99_us": 65.394,
+    "total_s": 0.01607830699999999
+   },
+   "embodb_replace": {
+    "max_us": 65595.29999999999,
+    "mean_us": 28827.327909999993,
+    "n": 200,
+    "p50_us": 27002.753,
+    "p90_us": 34557.165,
+    "p99_us": 51524.702,
+    "total_s": 5.765465581999998
+   },
+   "embodb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "embodb_undo": {
+    "max_us": 65677.181,
+    "mean_us": 27869.92405,
+    "n": 200,
+    "p50_us": 26387.397,
+    "p90_us": 34086.513999999996,
+    "p99_us": 47344.12,
+    "total_s": 5.573984810000001
+   },
+   "files_copied": 1282,
+   "nxdb_find": {
+    "max_us": 92.228,
+    "mean_us": 16.423044999999988,
+    "n": 1000,
+    "p50_us": 14.201,
+    "p90_us": 22.568,
+    "p99_us": 48.802,
+    "total_s": 0.016423044999999987
+   },
+   "nxdb_index_bytes": 24210180,
+   "nxdb_index_log_bytes": 10429289,
+   "nxdb_index_us": 1459677.21,
+   "nxdb_lazy_after_queries": true,
+   "nxdb_lazy_open": true,
+   "nxdb_open_and_decode_whole_us": 201780.504,
+   "nxdb_open_us": 312.95,
+   "nxdb_outline": {
+    "max_us": 1980.416,
+    "mean_us": 57.749354,
+    "n": 1000,
+    "p50_us": 38.799,
+    "p90_us": 105.44,
+    "p99_us": 333.57800000000003,
+    "total_s": 0.057749354
+   },
+   "nxdb_read": {
+    "max_us": 851.632,
+    "mean_us": 85.17765700000005,
+    "n": 1000,
+    "p50_us": 59.778999999999996,
+    "p90_us": 135.78799999999998,
+    "p99_us": 579.479,
+    "total_s": 0.08517765700000005
+   },
+   "nxdb_refs": {
+    "max_us": 168.433,
+    "mean_us": 12.689197000000004,
+    "n": 1000,
+    "p50_us": 10.459,
+    "p90_us": 15.851,
+    "p99_us": 74.97500000000001,
+    "total_s": 0.012689197000000004
+   },
+   "nxdb_replace": {
+    "max_us": 181853.478,
+    "mean_us": 5042.215514999999,
+    "n": 200,
+    "p50_us": 3529.605,
+    "p90_us": 5919.728,
+    "p99_us": 22086.003,
+    "total_s": 1.0084431029999998
+   },
+   "nxdb_stats": {
+    "files": 1167,
+    "refs": 200000,
+    "skipped": 0,
+    "symbols": 33718
+   },
+   "nxdb_undo": {
+    "max_us": 24901.35,
+    "mean_us": 3009.629315,
+    "n": 200,
+    "p50_us": 2440.122,
+    "p90_us": 4600.622,
+    "p99_us": 18646.116,
+    "total_s": 0.6019258630000001
+   },
+   "nxdb_undo_bytes": 10815301,
+   "nxdb_undo_files_checked": 200,
+   "nxdb_verify_records": 400,
+   "one_shot_open_find_us_median_of_7": {
+    "embodb": 428.259,
+    "nxdb": 318.67,
+    "same_answers": 7
+   },
+   "one_shot_peak_rss_kb_median_of_7": {
+    "embodb": 6208.0,
+    "nxdb": 5824.0,
+    "process_baseline": 3684.0
+   },
+   "outline_different_files": 0,
+   "outline_same_files": 1167,
+   "refs_different_names": 0,
+   "refs_same_names": 300,
+   "reopen_us_median_of_7": {
+    "embodb": 94.064,
+    "nxdb": 80.037
+   },
+   "reopened_same_symbols": true
+  }
+ }
+}

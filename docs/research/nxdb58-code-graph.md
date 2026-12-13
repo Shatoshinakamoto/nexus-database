@@ -65,3 +65,77 @@ NXDB-58.3b: compact per-file records and lazy name / reference tables read throu
 38i did for stores), Done-when one-shot open + find on this tree under embodb's.
 
 **Reproduce:** see the [command page](../commands/body-vs-embodb.md).
+
+## NXDB-58.3b: lazy index
+
+Row NXDB-58.3b (2026-12-13) closes the open loss above. Done-when: "one-shot open + find under embodb's on the same
+tree with the same answers; peak memory not above embodb's". The index is now stored as keyed blocks and read
+lazily (format `nxdb-codegraph-v2`, [files page](../files/nxdb-embodied.md#code-index-nxdb-codegraph-v2-nxdb-583b-written-now)):
+open checks the manifest only, each segment's block index is read and checked on first use, and an answer reads and
+checks one or two 8 KiB blocks. A v1 index still opens (decoded whole).
+
+### Method
+
+Same workload H as above on nexus-engine's `crates/` today (1,282 files copied, 1,167 indexed, 33,718 symbols,
+200,000 references), three seeds (59, 60, 61), 4-core cloud box. New in the bench: **one-shot open + find** (a fresh
+child process per side opens the stored index and answers one `find`; time inside the child; 7 random names, the same
+for both sides; median), **peak memory** of that child (VmHWM, beside a child that does nothing: 3.6-3.7 MB), the
+**reopen** as the median of 7 fresh opens per side in turn, and the cost of decoding the whole index (what the first
+write after an open pays). Data: [data/nxdb58/code-graph-58.3b.json](data/nxdb58/code-graph-58.3b.json) (numbers
+only).
+
+### Same answers
+
+1,167 / 1,167 outlines identical (handle, kind, byte span, hash), 300 / 300 sampled names give identical
+references, the 1,000 timed `read`s are asserted equal on both sides, 7 / 7 one-shot finds give the same handles, on
+every seed. In the tests, `lazy_store_answers_as_the_index_in_memory` compares every answer of the lazy reader with
+the index in memory before and after logged edits.
+
+### Results (three seeds; p50 microseconds unless noted, p99 in brackets)
+
+| Workload | NXDB 58.3b | embodb | |
+|---|---|---|---|
+| **One-shot open + find** (child process, median of 7) | **310-319** | 423-441 | NXDB 1.3-1.4x faster (58.3: 146 ms) |
+| **Peak memory of that child** | **5.80-5.88 MB** | 6.18-6.30 MB | NXDB lower (58.3: about 91 MB) |
+| Reopen (median of 7) | **77-183** | 92-268 | NXDB faster on every seed |
+| Outline of a file | **36.7-38.8** (271-334) | 44.6-46.0 (246-301) | p50 1.2x faster, p99 about level |
+| Find a name | **13.8-14.2** (43-49) | 27.5-29.6 (71-74) | 2.0x |
+| References of a name | **10.2-10.5** (48-75) | 13.4-13.8 (49-65) | 1.3x |
+| Read a symbol (re-reads and hashes the file on both sides) | **55.6-59.8** (565-579) | 61.2-66.0 (522-539) | p50 1.1x faster, p99 7-10 % slower |
+| Replace a symbol (durable, journaled) | **3,224-3,530** | 26,995-27,338 | 7.7-8.5x |
+| Undo it | **2,058-2,440** | 26,042-26,387 | 10.8-12.8x |
+| Index the whole tree | **1.45-1.46 s** | 17.7-18.6 s | 12x |
+| Index bytes | **24.2 MB** | 45.2-50.0 MB | half (v1 was 13.4 MB: the v2 block tables and the per-name lists cost space) |
+| Decode the whole index (first write after an open) | 194-202 ms | (none) | new cost, see below |
+
+### What each step gave (seed 59-61 ranges, NXDB vs embodb)
+
+| Step | One-shot open + find | Outline | Find | Refs | Read |
+|---|---|---|---|---|---|
+| 1. Three keyed-block segments, 4 KiB JSON blocks, block indexes read at open | 1,270-1,460 vs 440-510 | 34 vs 44 | 16 vs 34 | 9.5 vs 15 | 222-263 vs 75-85 |
+| 2. Five segments, 16 KiB blocks, block indexes read on first use | 418-476 vs 424-471 | 90 vs 49 | 36 vs 32 | 31 vs 15 | 112 vs 67 |
+| 3. KB3 blocks: a binary key table, only the asked value parsed | 406-423 vs 431-458 | 70-75 vs 47-48 | 23 vs 29-31 | 19 vs 14 | 84-86 vs 64-67 |
+| 4. Compact symbol records (handle and path from the key), 8 KiB blocks, `read` reuses its first lookup, prefix reads stop at the expected count | 399-438 vs 420-476 | 52-55 vs 46-49 | 15 vs 29-30 | 11.5-11.9 vs 13.8-14.1 | 62-63 vs 63-67 |
+| 5. A block index keeps its first keys in one allocation | 310-395 vs 451-495 | 50-55 vs 46-49 | 14-15 vs 29-31 | 10.6-11.0 vs 13.9-14.7 | 62-64 vs 63-68 |
+| 6. A file's record and symbols in one file-aligned block (`outline/kb`), last checked block kept per segment | **310-319 vs 423-441** | **37-39 vs 45-46** | **14 vs 28-30** | **10.2-10.5 vs 13.4-13.8** | **56-60 vs 61-66** |
+
+Profile notes: with SHA extensions the block hash runs at about 1.5 GB/s (OpenSSL `speed`), so a 16 KiB block costs
+about 11 us to check, which is why steps 3-6 shrink the bytes each answer checks (smaller blocks, compact records,
+one block per outline) rather than the number of checks. Under callgrind (no SHA extensions) the hash was 79 % of an
+outline.
+
+### Reading
+
+* **Done-when met:** one-shot open + find under embodb's on every seed with the same answers, peak memory below
+  embodb's. Every steady query is now faster at p50; edits stay 8-13x faster; the index stays half embodb's size.
+* **Still embodb's:** (a) the p99 of `read` (7-10 %) and of `outline` (about level): a cold block costs a disk read
+  plus a hash; (b) **the first write after an open decodes the whole index** (194-202 ms on this tree, once per open):
+  a one-shot `nxdb code replace` costs about 200 ms + 3.4 ms where embodb's costs about 27 ms (estimated from the
+  measured parts; not timed as one call). Fix row **NXDB-58.3c**: re-index and log one file from the stored names
+  (`defs/kb` keys) without decoding the rest.
+* **What the lazy reader keeps:** every byte an answer uses is checked against a SHA-256 that chains up to the
+  manifest root (block -> block index -> manifest attribute), damaged blocks answer `index_damaged` instead of a
+  wrong answer, and at most one checked block per segment is kept in memory.
+
+**Verdict.** Built and kept (NXDB-58.3b): the open loss is closed and the steady queries now beat embodb too; the
+remaining one-shot write cost becomes NXDB-58.3c.

@@ -70,6 +70,8 @@ const PASSED_CODES: &[&str] = &[
     "not_ready",
     // code graph
     "unknown_symbol",
+    // a code index block that does not verify or decode (NXDB-58.3b; `index` rebuilds it)
+    "index_damaged",
     "unknown_file",
     "unknown_edit",
     "already_undone",
@@ -592,7 +594,7 @@ impl BodyTools {
             "code_refs" => {
                 let g = self.code.as_ref().ok_or(McpError("not_configured"))?;
                 let limit = u("limit").unwrap_or(100).clamp(1, 500) as usize;
-                let r = g.refs(req_s("name")?, limit);
+                let r = g.refs(req_s("name")?, limit).map_err(fail)?;
                 Ok(json!({"refs": r.into_iter().map(|(p, l)| json!({"path": p, "line": l})).collect::<Vec<_>>()}))
             }
             "code_replace" => {

@@ -326,7 +326,7 @@ fn outline_find_read_refs_replace_undo() {
         "struct, 2 impls, 3 methods, fn, const"
     );
     assert_eq!(g.find("new", 10).unwrap().len(), 1);
-    let refs = g.refs("Thing", 100);
+    let refs = g.refs("Thing", 100).unwrap();
     assert!(refs.iter().any(|(p, l)| p == "src/a.rs" && *l == 29), "{refs:?}");
     assert!(!refs.iter().any(|(_, l)| *l == 5), "definition line is not a reference");
     let callers = g.callers("Thing", 100).unwrap();
@@ -628,7 +628,11 @@ fn stored_index_reopens_logs_and_ignores_damage() {
         "the stale handle is refreshed away on read"
     );
     drop(g);
-    // Damaged partition: ignored; index() rebuilds it.
+    // NXDB-58.3b: a damaged block is met by the answer that reads it (`index_damaged`, nothing from it is used);
+    // a write then drops the store (empty index, as a store that did not open) and index() rebuilds it.
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    g.index().unwrap();
+    drop(g);
     let mut p = std::fs::read(&idx).unwrap();
     let at = p
         .windows(6)
@@ -637,13 +641,186 @@ fn stored_index_reopens_logs_and_ignores_damage() {
     p[at] ^= 0x20;
     std::fs::write(&idx, &p).unwrap();
     let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(g.lazy(), "the block indexes still verify");
+    assert_eq!(g.stats().files, 2, "counts come from the verified manifest");
+    assert_eq!(g.outline("src/a.rs").unwrap_err(), "index_damaged");
+    assert_eq!(g.read("src/a.rs:Thing::helper").unwrap_err(), "index_damaged");
+    let r = g.replace(&mut b, "m.go:main", &"0".repeat(64), "func main() {}");
+    assert_eq!(r.unwrap_err(), "index_damaged", "a write needs the whole index");
+    assert!(!g.lazy());
     assert_eq!(g.stats().files, 0, "a damaged index is not used");
     assert_eq!(g.index().unwrap().files, 2);
     assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap().stats().files, 2);
+    // Damage in a block index (its hash is in the manifest): met when that index is first read.
+    let mut p = std::fs::read(&idx).unwrap();
+    let at = p
+        .windows(8)
+        .position(|w| w == b"NXDBKB3\n")
+        .expect("a keyed-block segment")
+        + 20;
+    p[at] ^= 0x01;
+    std::fs::write(&idx, &p).unwrap();
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(g.lazy(), "block indexes are read on first use");
+    assert_eq!(
+        g.outline("src/a.rs").unwrap_err(),
+        "index_damaged",
+        "files/kb is the first segment"
+    );
+    assert_eq!(g.index().unwrap().files, 2);
+    assert_eq!(
+        CodeGraph::open(&root.0, Some(&idx))
+            .unwrap()
+            .outline("m.go")
+            .unwrap()
+            .len(),
+        3,
+        "rebuilt"
+    );
     // An index built for another root is not used for this one (it would answer with the other root's symbols).
     let other = tmp("store-other");
     write(&other.0, "lib.py", "def other():\n    return 1\n");
     let g = CodeGraph::open(&other.0, Some(&idx)).unwrap();
     assert_eq!(g.stats().files, 0, "another root's index is ignored");
     assert!(g.find("helper", 10).unwrap().is_empty());
+}
+
+/// NXDB-58.3b: a stored index opened lazily answers exactly as the index in memory, before and after edits that
+/// reach the log (the log is an overlay on the stored blocks), and keeps answering lazily until a write.
+#[test]
+fn lazy_store_answers_as_the_index_in_memory() {
+    let root = tmp("lazy");
+    let st = tmp("lazy-idx");
+    let (_bt, mut b) = body("lazy");
+    write(&root.0, "src/a.rs", RUST);
+    write(&root.0, "py/g.py", PY);
+    write(&root.0, "web/c.ts", TS);
+    write(&root.0, "m.go", GO);
+    // Shared names across files, so names span files and blocks.
+    for i in 0..40 {
+        let text = format!(
+            "fn f{}() -> i32 {{ helper{}() + {} }}\nfn helper{}() -> i32 {{ f{}() }}\n",
+            i % 7,
+            i % 5,
+            i,
+            i % 5,
+            (i + 1) % 7
+        );
+        write(&root.0, &format!("gen/x{i:02}.rs"), &text);
+    }
+    // A name defined in 150 files and used 1,500 times: its definitions and uses span several pages.
+    for i in 0..150 {
+        let uses: String = (0..10).map(|k| format!("    let _v{k} = common();\n")).collect();
+        write(
+            &root.0,
+            &format!("many/m{i:03}.rs"),
+            &format!("fn common() -> i32 {{ {i} }}\nfn user{i}() {{\n{uses}}}\n"),
+        );
+    }
+    let idx = st.0.join("code.nxdbp");
+    let mut mem = CodeGraph::open(&root.0, None).unwrap();
+    mem.index().unwrap();
+    {
+        let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+        g.index().unwrap();
+    }
+    let lazy = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(lazy.lazy());
+    let files: Vec<String> = {
+        let mut v: Vec<String> = (0..40).map(|i| format!("gen/x{i:02}.rs")).collect();
+        v.extend((0..150).map(|i| format!("many/m{i:03}.rs")));
+        v.extend(["src/a.rs", "py/g.py", "web/c.ts", "m.go"].map(String::from));
+        v
+    };
+    // Compares every answer of `a` and `b` over the tree (outline, find, refs, callers, stats, read).
+    let same = |a: &mut CodeGraph, b: &mut CodeGraph| {
+        assert_eq!(a.stats(), b.stats());
+        let mut names = std::collections::BTreeSet::new();
+        let mut handles = Vec::new();
+        for f in &files {
+            let (x, y) = (a.outline(f).unwrap(), b.outline(f).unwrap());
+            assert_eq!(x, y, "outline {f}");
+            for s in x {
+                names.insert(s.name.clone());
+                handles.push(s.handle.clone());
+            }
+        }
+        names.extend(["Thing", "fmt", "self", "nothing_here"].map(String::from));
+        for n in &names {
+            assert_eq!(a.find(n, 500).unwrap(), b.find(n, 500).unwrap(), "find {n}");
+            assert_eq!(a.find(n, 1).unwrap(), b.find(n, 1).unwrap(), "find {n} limit 1");
+            assert_eq!(a.refs(n, 2000).unwrap(), b.refs(n, 2000).unwrap(), "refs {n}");
+            assert_eq!(a.refs(n, 3).unwrap(), b.refs(n, 3).unwrap(), "refs {n} limit 3");
+            assert_eq!(a.callers(n, 2000).unwrap(), b.callers(n, 2000).unwrap(), "callers {n}");
+        }
+        for h in &handles {
+            assert_eq!(a.read(h).unwrap(), b.read(h).unwrap(), "read {h}");
+        }
+        // A file's record key (`path:`) and unknown handles are no symbols, on both sides.
+        for h in ["m.go:", "src/a.rs:", "src/a.rs:Nope", "nope.rs:x"] {
+            assert_eq!(a.read(h).unwrap_err(), "unknown_symbol", "{h}");
+            assert_eq!(b.read(h).unwrap_err(), "unknown_symbol", "{h}");
+        }
+        assert_eq!(a.find("", 5).unwrap_err(), "bad_name");
+        assert_eq!(a.refs("", 5).unwrap_err(), "bad_name");
+        assert_eq!(a.refs(&"x".repeat(257), 5).unwrap_err(), "bad_name");
+    };
+    let mut lazy = lazy;
+    same(&mut lazy, &mut mem);
+    assert!(lazy.lazy(), "reads never decode the whole index");
+
+    // Edits through a stored graph reach the log; a lazy reopen applies them as an overlay.
+    {
+        let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+        let r = g.read("gen/x03.rs:f3").unwrap();
+        g.replace(
+            &mut b,
+            "gen/x03.rs:f3",
+            &r.symbol.sha256,
+            "fn renamed() -> i32 { helper3() + helper3() }",
+        )
+        .unwrap();
+        let r = g.read("m.go:main").unwrap();
+        g.replace(&mut b, "m.go:main", &r.symbol.sha256, "func main() {\n\tf3()\n}")
+            .unwrap();
+        // The same file edited twice: the last log entry wins.
+        let r = g.read("gen/x03.rs:helper3").unwrap();
+        g.replace(
+            &mut b,
+            "gen/x03.rs:helper3",
+            &r.symbol.sha256,
+            "fn helper3() -> i32 { renamed() }",
+        )
+        .unwrap();
+        // A file in the middle of `common`'s pages leaves its definitions and uses.
+        let r = g.read("many/m075.rs:common").unwrap();
+        g.replace(
+            &mut b,
+            "many/m075.rs:common",
+            &r.symbol.sha256,
+            "fn uncommon() -> i32 { 75 }",
+        )
+        .unwrap();
+        let r = g.read("many/m075.rs:user75").unwrap();
+        g.replace(&mut b, "many/m075.rs:user75", &r.symbol.sha256, "fn user75() {}")
+            .unwrap();
+        assert!(!g.lazy(), "a write decodes the index");
+    }
+    assert!(std::fs::metadata(st.0.join("code.nxdbp.log")).unwrap().len() > 0);
+    let mut over = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(over.lazy());
+    let mut whole = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    whole.bench().unwrap();
+    assert!(!whole.lazy(), "bench decodes the index");
+    same(&mut over, &mut whole);
+    assert_eq!(over.find("renamed", 10).unwrap().len(), 1);
+    assert_eq!(over.find("common", 500).unwrap().len(), 149);
+    assert_eq!(over.refs("common", 2000).unwrap().len(), 1490);
+    assert!(over
+        .refs("common", 2000)
+        .unwrap()
+        .iter()
+        .all(|(p, _)| p != "many/m075.rs"));
+    assert!(over.find("f3", 10).unwrap().iter().all(|s| s.path != "gen/x03.rs"));
+    assert!(over.lazy());
 }

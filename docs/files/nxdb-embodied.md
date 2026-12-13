@@ -1,6 +1,7 @@
 # Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v8`, NXDB-58.0)
 
-Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
+Also: the code index partition and its `.log` (`nxdb-codegraph-v2`, NXDB-58.3b; `v1` still read), at the end of
+this page.
 
 **What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger, the code
 graph's edit journal, the skill library, the competence ledger, the associative trails, the learned waits and the
@@ -241,6 +242,8 @@ Unknown `k` values and unknown fields are refused.
 
 ## Code index partition and log (`nxdb-codegraph-v1`, NXDB-58.3)
 
+v1 below is still read (decoded whole) and rewritten as v2 by the next `index`; v2 follows it.
+
 Where `nxdb code ... --index FILE` points (any path the owner picks; not inside the body). The index is derived data:
 deleting it only means the next `nxdb code index` rebuilds it.
 
@@ -255,6 +258,31 @@ end_byte, sha256`), `refs` (array of `[name, line]`). Loading: the partition is 
 right `code_format` and `root_id` (else `bad_store`); the log is replayed in order and stops at the first line whose
 hash, JSON or path is bad (a torn or damaged tail costs only a re-index of those files on their next read). Owner-only
 permissions as the body.
+
+### Code index `nxdb-codegraph-v2` (NXDB-58.3b, written now)
+
+Same `FILE` / `FILE.log` pair; the log is unchanged (file entries as above). The partition (chunk size 256 KiB) has
+attributes `code_format` = `nxdb-codegraph-v2`, `root_id`, and the counts `code_files`, `code_symbols`, `code_refs`
+(decimal; files <= 50,000, references <= 200,000, else `bad_store`), and four segments of kind `table`, each a
+keyed-blocks segment KB3 (`crates/nxdb/src/body_kb.rs`) with its `kb_index_sha256` attribute:
+
+| Segment | Key | Value (compact JSON) |
+|---|---|---|
+| `outline/kb` | `path:` | file record `{"file":{sha256,size,lang},"symbols":N,"refs":N}` |
+| `outline/kb` | a handle `path:Parent::name[#n]` | `[position in the file's outline, name, kind, parent or null, start_line, end_line, start_byte, end_byte, sha256]` (handle and path come from the key) |
+| `defs/kb` | a name (1..=256 bytes, no NUL) | `{"pages":P,"items":[...]}`, up to 64 items `[handle, kind, parent, start_line, end_line, start_byte, end_byte, sha256]` (name from the key, path from the handle) |
+| `defs/kb` | name + NUL + page number (5 digits) | pages 1..P: arrays of the same items |
+| `uses/kb` | a name / name + NUL + page | as `defs/kb`, items `[path, line]`, 512 per page, sorted |
+| `refs/kb` | a path | the file's references `[[name, line], ...]` (read only to rebuild the whole index) |
+
+KB3 layout: magic `NXDBKB3\n`, u32 block count, u32 key bytes, per block (u64 start, u64 end, u32 key offset, u32
+key length, SHA-256 of the block), the blocks' first keys, then the blocks, each `u32 n | n x (u32 key length, u32
+value length) | the n keys | the n values` (little-endian, keys ascending). Blocks are filled to 8 KiB; in
+`outline/kb` a file's keys stay in one block when they fit one (a file larger than a block starts a new block and is
+split). Reading: the manifest must verify and carry the right `code_format`, `root_id` and counts; a block index is
+used only if its SHA-256 matches `kb_index_sha256`, a block only if its SHA-256 matches its index entry; keys must be
+UTF-8, strictly increasing and inside their block's range and a key table must tile its block exactly (else
+`index_damaged`). An index with a key longer than 4,096 bytes is written as v1.
 
 ## Changing this format
 

@@ -114,8 +114,10 @@ person). Body tool errors: `unknown_tool` (a write tool without `--allow-write`,
 faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_too_deep`, `tree_too_big`,
 `label_taken`, `cross_app`, `bad_label`, `bad_app`, `unknown_task`, `bad_text`, `bad_lease`, `bad_attempts`,
 `too_many_tasks`, `self_dependency`, `ancestor_dependency`, `cycle`, `parent_not_open`, `not_running`, `not_ready`,
-`unknown_symbol`, `unknown_file`, `unknown_edit`, `already_undone`, `changed_since`, `file_too_big`, `bad_path`,
-`bad_name`, `undo_expired`, `undo_damaged`, the skill codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`,
+`unknown_symbol`, `index_damaged` (NXDB-58.3b: a block of the stored code index does not match its hash; rebuild
+with `nxdb code index`), `unknown_file`, `unknown_edit`, `already_undone`, `changed_since`, `file_too_big`,
+`bad_path`, `bad_name` (also `code_refs` / `code_callers` since NXDB-58.3b), `undo_expired`, `undo_damaged`, the skill
+codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`,
 `too_long`, `already_there`, `too_many_skills`, `bad_min`, `unknown_skill`, `wrong_start`, `missing_argument`,
 `bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, the competence codes (NXDB-58.10)
 `bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, the trails codes (NXDB-58.11) `bad_ref`,

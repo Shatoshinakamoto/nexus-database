@@ -1450,7 +1450,7 @@ fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     let (mut same_refs, mut diff_refs) = (0usize, 0usize);
     for _ in 0..300 {
         let nm = &names[pick(&mut rng, names.len())];
-        if ng.refs(nm, 2000) == eg.refs(nm, 2000).unwrap() {
+        if ng.refs(nm, 2000).unwrap() == eg.refs(nm, 2000).unwrap() {
             same_refs += 1;
         } else {
             diff_refs += 1;
@@ -1459,14 +1459,74 @@ fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
     drop(ng);
     drop(eg);
 
-    // Reopen.
+    // Reopen: the first open after the build, then (NXDB-58.3b) the median of 7 more fresh opens per side, in turn.
     let t = Instant::now();
-    let mut ng = NCode::open(&work, Some(&n_store)).unwrap();
+    let ng = NCode::open(&work, Some(&n_store)).unwrap();
     let n_open = us(t);
+    drop(ng);
     let t = Instant::now();
     let eg = ECode::open(&work, Some(&e_db)).unwrap();
     let e_open = us(t);
+    drop(eg);
+    let (mut n_opens, mut e_opens) = (Vec::new(), Vec::new());
+    for _ in 0..7 {
+        let t = Instant::now();
+        let g = NCode::open(&work, Some(&n_store)).unwrap();
+        n_opens.push(us(t));
+        drop(g);
+        let t = Instant::now();
+        let g = ECode::open(&work, Some(&e_db)).unwrap();
+        e_opens.push(us(t));
+        drop(g);
+    }
+    let med7 = |mut v: Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    };
+    let (n_open7, e_open7) = (med7(n_opens), med7(e_opens));
+    let mut ng = NCode::open(&work, Some(&n_store)).unwrap();
+    let eg = ECode::open(&work, Some(&e_db)).unwrap();
     let reopened_same = ng.stats().symbols as i64 == eg.stats().unwrap().symbols;
+    let nxdb_lazy_open = ng.lazy();
+
+    // NXDB-58.3b: one-shot open + find, each in a fresh child process (time inside the child; peak RSS of the
+    // child, beside a child that does nothing). 7 random names, the same for both sides; median.
+    let exe = std::env::current_exe().unwrap();
+    let probe = |side: &str, store: &Path, name: &str| -> Value {
+        let o = std::process::Command::new(&exe)
+            .args(["--code-probe", side])
+            .arg(&work)
+            .arg(store)
+            .arg(name)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "probe {side}");
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    let (mut one_n, mut one_e, mut rss_n, mut rss_e, mut rss_0) = (vec![], vec![], vec![], vec![], vec![]);
+    let mut one_same = 0usize;
+    for _ in 0..7 {
+        let nm = names[pick(&mut rng, names.len())].clone();
+        let a = probe("nxdb", &n_store, &nm);
+        let b = probe("embodb", &e_db, &nm);
+        let z = probe("none", &n_store, &nm);
+        one_same += usize::from(a["handles"] == b["handles"]);
+        one_n.push(a["us"].as_f64().unwrap());
+        one_e.push(b["us"].as_f64().unwrap());
+        rss_n.push(a["peak_rss_kb"].as_f64().unwrap());
+        rss_e.push(b["peak_rss_kb"].as_f64().unwrap());
+        rss_0.push(z["peak_rss_kb"].as_f64().unwrap());
+    }
+    let med = |mut v: Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    };
+    // What a write pays on a lazily opened index: open + decode the whole index (bench() decodes it).
+    let t = Instant::now();
+    let mut whole = NCode::open(&work, Some(&n_store)).unwrap();
+    whole.bench().unwrap();
+    let n_decode_whole = us(t);
+    drop(whole);
 
     // Query latency on 1,000 random picks each.
     let (mut nq, mut eq) = (
@@ -1504,6 +1564,8 @@ fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
         assert_eq!(a.ok(), b.ok(), "read {h}");
     }
 
+    let lazy_after_queries = ng.lazy();
+
     // Edits: replace a random symbol (its own text plus a trailing space) and undo it, on each side in turn.
     let (mut n_rep, mut e_rep, mut n_undo, mut e_undo) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut edits = 0usize;
@@ -1540,6 +1602,12 @@ fn code_workload(root: &Path, tree: &Path, seed: u64) -> Value {
         "refs_same_names": same_refs, "refs_different_names": diff_refs,
         "nxdb_index_us": n_index, "embodb_index_us": e_index,
         "nxdb_open_us": n_open, "embodb_open_us": e_open, "reopened_same_symbols": reopened_same,
+        "reopen_us_median_of_7": {"nxdb": n_open7, "embodb": e_open7},
+        "nxdb_lazy_open": nxdb_lazy_open,
+        "one_shot_open_find_us_median_of_7": {"nxdb": med(one_n), "embodb": med(one_e), "same_answers": one_same},
+        "one_shot_peak_rss_kb_median_of_7": {"nxdb": med(rss_n), "embodb": med(rss_e), "process_baseline": med(rss_0)},
+        "nxdb_open_and_decode_whole_us": n_decode_whole,
+        "nxdb_lazy_after_queries": lazy_after_queries,
         "nxdb_outline": summary(nq[0].clone()), "embodb_outline": summary(eq[0].clone()),
         "nxdb_find": summary(nq[1].clone()), "embodb_find": summary(eq[1].clone()),
         "nxdb_refs": summary(nq[2].clone()), "embodb_refs": summary(eq[2].clone()),
@@ -1560,8 +1628,45 @@ fn arg(args: &[String], name: &str) -> Option<String> {
         .cloned()
 }
 
+/// Peak resident memory of this process (`VmHWM`, KiB; Linux), 0 where unknown.
+fn peak_rss_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .and_then(|l| l.split_whitespace().nth(1).and_then(|v| v.parse().ok()))
+        })
+        .unwrap_or(0)
+}
+
+/// NXDB-58.3b one-shot probe, run as a child process by the code workload: `--code-probe SIDE WORK STORE NAME`
+/// opens the code index of WORK kept at STORE (SIDE `nxdb` or `embodb`; `none` only reports the process
+/// baseline), finds NAME once, and prints {us, peak_rss_kb, handles} as one JSON line.
+fn code_probe(args: &[String]) {
+    let (side, work, store, name) = (&args[1], Path::new(&args[2]), Path::new(&args[3]), &args[4]);
+    let t = Instant::now();
+    let handles: Vec<String> = match side.as_str() {
+        "nxdb" => {
+            let g = NCode::open(work, Some(store)).unwrap();
+            g.find(name, 50).unwrap().into_iter().map(|s| s.handle).collect()
+        }
+        "embodb" => {
+            let g = ECode::open(work, Some(store)).unwrap();
+            g.find(name, 50).unwrap().into_iter().map(|s| s.handle).collect()
+        }
+        _ => Vec::new(),
+    };
+    let us = us(t);
+    println!("{}", json!({"us": us, "peak_rss_kb": peak_rss_kb(), "handles": handles}));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--code-probe") {
+        code_probe(&args);
+        return;
+    }
     let root = std::path::PathBuf::from(arg(&args, "--dir").expect("--dir NEW_SCRATCH_DIR"));
     let n: usize = arg(&args, "--screens").map_or(1000, |v| v.parse().unwrap());
     let m: usize = arg(&args, "--pix").map_or(1000, |v| v.parse().unwrap());
