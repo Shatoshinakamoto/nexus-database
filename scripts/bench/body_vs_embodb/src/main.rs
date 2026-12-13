@@ -20,12 +20,16 @@
 //! its second step and gets a replan), exported, cross-imported (embodb export into NXDB and back), reopened;
 //! compiled skills, run statuses, replans and export digests compared, latency per call, bytes; (K, NXDB-58.10,
 //! with --competence OUTCOMES) competence: OUTCOMES weighted outcomes over 200 domains spread over 400 days,
-//! every domain assessed (all numbers compared bit for bit), report, seeding from a 1,000-screen atlas, reopen.
+//! every domain assessed (all numbers compared bit for bit), report, seeding from a 1,000-screen atlas, reopen;
+//! (L, NXDB-58.11, with --trails TOUCHES) trails: TOUCHES touches of 600 items in 30 topics over working sessions
+//! (each on one or two topics, 20..80 touches, then ended), 200 named trails saved, 500 recalls compared (order
+//! and strengths), trails through items compared, 50 forgets, reopen to the first recall (live tail, as left,
+//! after a fold, worst live tail).
 //!
 //! Output: one JSON object of numbers (no screen text, no task text, no source text) on stdout.
 //! Usage: body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] [--code-tree DIR]
 //!        [--code-only] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]]
-//!        [--competence OUTCOMES [--competence-only]]
+//!        [--competence OUTCOMES [--competence-only]] [--trails TOUCHES [--trails-only]]
 //! Security: writes only inside the new scratch folder it creates (refuses an existing one); the code tree is
 //! copied into it first (links skipped), so edits never touch the original; no network.
 
@@ -611,17 +615,29 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     );
     let seed_same = na == nb_ && sa.successes == sb.successes && sa.total == sb.total;
     let tail = body.status().unwrap().tail_records;
+    // Reopen to the first assessment, each the median of 7 fresh opens (NXDB-58.11; was one open each, which
+    // weighed one cold open on each side).
+    let n_first = |lower: &mut f64| {
+        med7(|| {
+            let t0 = Instant::now();
+            let b = Body::open(&nb).unwrap();
+            *lower = b.competence_assess_at(&dom(7), now).unwrap().lower;
+            us(t0)
+        })
+    };
+    let e_first = |lower: &mut f64| {
+        med7(|| {
+            let t0 = Instant::now();
+            let e = EComp::open(&ef).unwrap();
+            *lower = e.assess_at(&dom(7), now).unwrap().lower;
+            us(t0)
+        })
+    };
     // NXDB-58.5c: a reader opening while both writers are still open (NXDB replays the live tail).
-    let t = Instant::now();
-    let live = Body::open(&nb).unwrap();
-    let a = live.competence_assess_at(&dom(7), now).unwrap();
-    let ta_live = us(t);
-    let t = Instant::now();
-    let elive = EComp::open(&ef).unwrap();
-    let b = elive.assess_at(&dom(7), now).unwrap();
-    let tb_live = us(t);
-    let live_same = a.lower.to_bits() == b.lower.to_bits();
-    drop((live, elive));
+    let (mut a, mut b) = (0f64, 0f64);
+    let ta_live = n_first(&mut a);
+    let tb_live = e_first(&mut b);
+    let live_same = a.to_bits() == b.to_bits();
     // Closing the writer folds a tail worth folding (NXDB-58.5c), as SQLite checkpoints at the last close.
     let t = Instant::now();
     body.close().unwrap();
@@ -629,26 +645,15 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     drop(emb);
     drop(ea);
     // Reopen to the first assessment, as the writers left the stores.
-    let t = Instant::now();
-    let body = Body::open(&nb).unwrap();
-    let a = body.competence_assess_at(&dom(7), now).unwrap();
-    let ta = us(t);
-    let tail_left = body.status().unwrap().tail_records;
-    let t = Instant::now();
-    let emb = EComp::open(&ef).unwrap();
-    let b = emb.assess_at(&dom(7), now).unwrap();
-    let tb = us(t);
-    let reopen_same = live_same && a.lower.to_bits() == b.lower.to_bits();
-    drop(body);
+    let ta = n_first(&mut a);
+    let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
+    let tb = e_first(&mut b);
+    let reopen_same = live_same && a.to_bits() == b.to_bits();
     let mut w = Body::open_rw(&nb).unwrap();
     w.fold().unwrap();
     drop(w);
-    let t = Instant::now();
-    let body = Body::open(&nb).unwrap();
-    let a = body.competence_assess_at(&dom(7), now).unwrap();
-    let ta_fold = us(t);
-    let fold_same = a.lower.to_bits() == b.lower.to_bits();
-    drop(body);
+    let ta_fold = n_first(&mut a);
+    let fold_same = a.to_bits() == b.to_bits();
     // The worst live tail: a writer one record short of its in-session fold (NXDB-58.5c rule: tail bytes reach
     // AUTO_FOLD_MIN_BYTES or 1/AUTO_FOLD_CHECKPOINT_SHARE of the checkpoint). Its outcomes go to another domain, so
     // the assessed domain still equals embodb's.
@@ -670,12 +675,8 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
         }
     }
     let worst_tail = w.status().unwrap().tail_records;
-    let t = Instant::now();
-    let live = Body::open(&nb).unwrap();
-    let a = live.competence_assess_at(&dom(7), now).unwrap();
-    let ta_worst = us(t);
-    let worst_same = a.lower.to_bits() == b.lower.to_bits();
-    drop(live);
+    let ta_worst = n_first(&mut a);
+    let worst_same = a.to_bits() == b.to_bits();
     w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
     w.close().unwrap();
     let mut per = serde_json::Map::new();
@@ -694,6 +695,245 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
            "close_us": close_us,
            "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
                      "embodb_competence": file_bytes(&ef)},
+           "calls": per})
+}
+
+/// Compares two recall answers: (same order, largest strength difference at the same rank, largest strength
+/// difference of one item present in both).
+fn cmp_recall(a: &[nxdb::body_trails::Associate], b: &[nexus_embodb::trails::Associate]) -> (bool, f64, f64) {
+    let same = a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.item == y.item);
+    let rank = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x.strength - y.strength).abs())
+        .fold(0.0, f64::max);
+    let by: std::collections::HashMap<&str, f64> = b.iter().map(|y| (y.item.as_str(), y.strength)).collect();
+    let item = a
+        .iter()
+        .filter_map(|x| by.get(x.item.as_str()).map(|s| (x.strength - s).abs()))
+        .fold(0.0, f64::max);
+    (same, rank, item)
+}
+
+/// Median of 7 timed runs of `f` (each a fresh open, so each pays the whole reopen; files stay in the page cache).
+fn med7(mut f: impl FnMut() -> f64) -> f64 {
+    let mut v: Vec<f64> = (0..7).map(|_| f()).collect();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[3]
+}
+
+/// (L) associative trails on both sides (NXDB-58.11).
+fn trails_workload(root: &Path, touches: usize, seed: u64) -> Value {
+    use nexus_embodb::trails::{TrailStep as EStep, Trails as ETrails};
+    use nxdb::body_trails::TrailStep as NStep;
+    const TOPICS: usize = 30;
+    const PER_TOPIC: usize = 20;
+    const MIN: i64 = 60_000;
+    let kinds = ["symbol", "file", "task", "url", "passage"];
+    let item = |t: usize, j: usize| format!("{}:t{}/i{}", kinds[j % 5], letters(t), letters(j));
+    let nb = root.join("trails-nxdb-body");
+    let ef = root.join("trails-embodb.trails");
+    let mut body = Body::create(&nb).unwrap();
+    let mut emb = ETrails::open(&ef).unwrap();
+    let mut rng = Rng(seed ^ 0x5452);
+    let mut lat: Lat = Default::default();
+    let push = |lat: &mut Lat, k: &'static str, a: f64, b: f64| {
+        let e = lat.entry(k).or_default();
+        e.0.push(a);
+        e.1.push(b);
+    };
+    // Working sessions: one or two topics each, 20..80 touches a few minutes apart, then ended; hours to two days
+    // between sessions.
+    let mut at: i64 = 1_800_000_000_000;
+    let (mut done, mut sessions) = (0usize, 0usize);
+    while done < touches {
+        let name = format!("s{sessions}");
+        sessions += 1;
+        let topics = [(rng.next() % TOPICS as u64) as usize, (rng.next() % TOPICS as u64) as usize];
+        let two = rng.next() % 3 == 0;
+        let len = 20 + (rng.next() % 61) as usize;
+        for _ in 0..len.min(touches - done) {
+            let t = if two && rng.next() % 2 == 0 { topics[1] } else { topics[0] };
+            // A few hot items per topic (the function being fixed, its test) and a long tail.
+            let j = if rng.next() % 3 == 0 {
+                (rng.next() % 3) as usize
+            } else {
+                (rng.next() % PER_TOPIC as u64) as usize
+            };
+            let it = item(t, j);
+            at += MIN + (rng.next() % (14 * MIN as u64)) as i64;
+            let t0 = Instant::now();
+            body.trail_touch_at(&name, &it, at).unwrap();
+            let ta = us(t0);
+            let t0 = Instant::now();
+            emb.touch_at(&name, &it, at).unwrap();
+            push(&mut lat, "touch", ta, us(t0));
+            done += 1;
+        }
+        let t0 = Instant::now();
+        body.trail_end(&name).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        emb.end_session(&name);
+        push(&mut lat, "end_session", ta, us(t0));
+        at += 3_600_000 + (rng.next() % (47 * 3_600_000)) as i64;
+    }
+    // Named trails: 200 saves of 3..10 annotated steps.
+    for k in 0..200 {
+        let t = (rng.next() % TOPICS as u64) as usize;
+        let n = 3 + (rng.next() % 8) as usize;
+        let js: Vec<usize> = (0..n).map(|_| (rng.next() % PER_TOPIC as u64) as usize).collect();
+        let ns: Vec<NStep> = js
+            .iter()
+            .map(|&j| NStep { item: item(t, j), note: Some(format!("step note {j}")) })
+            .collect();
+        let es: Vec<EStep> = js
+            .iter()
+            .map(|&j| EStep { item: item(t, j), note: Some(format!("step note {j}")) })
+            .collect();
+        let name = format!("trail-{k}");
+        let t0 = Instant::now();
+        body.trail_save(&name, "how it was found", &ns).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        emb.save_trail(&name, "how it was found", &es).unwrap();
+        push(&mut lat, "save_trail", ta, us(t0));
+    }
+    let now = at + 3_600_000;
+    // 500 recalls (every 6th with a kind filter): order and strengths compared.
+    let probes: Vec<(String, Option<&str>)> = (0..500)
+        .map(|q| {
+            let it = item((rng.next() % TOPICS as u64) as usize, (rng.next() % PER_TOPIC as u64) as usize);
+            (it, (q % 6 == 0).then_some(kinds[q % 5]))
+        })
+        .collect();
+    let (mut order_same, mut max_rank, mut max_item, mut nonempty) = (0usize, 0f64, 0f64, 0usize);
+    let mut through_same = 0usize;
+    for (it, kind) in &probes {
+        let t0 = Instant::now();
+        let a = body.trail_recall_at(it, *kind, 20, now).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let b = emb.recall_at(it, *kind, 20, now).unwrap();
+        push(&mut lat, "recall", ta, us(t0));
+        let (same, r, i) = cmp_recall(&a, &b);
+        order_same += usize::from(same);
+        nonempty += usize::from(!a.is_empty());
+        max_rank = max_rank.max(r);
+        max_item = max_item.max(i);
+        let t0 = Instant::now();
+        let ta_ = body.trails_through(it).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let tb_ = emb.trails_through(it).unwrap();
+        push(&mut lat, "trails_through", ta, us(t0));
+        through_same += usize::from(ta_ == tb_);
+    }
+    let st = body.status().unwrap();
+    let (links, tail) = (st.trail_links, st.tail_records);
+    let probe = probes.iter().find(|p| p.1.is_none()).unwrap().0.clone();
+    // Reopen to the first recall while both writers are still open (NXDB replays the live tail). Each reopen time
+    // is the median of 7 fresh opens.
+    let n_first = |a: &mut Vec<nxdb::body_trails::Associate>| {
+        med7(|| {
+            let t0 = Instant::now();
+            let b = Body::open(&nb).unwrap();
+            *a = b.trail_recall_at(&probe, None, 20, now).unwrap();
+            us(t0)
+        })
+    };
+    let e_first = |b: &mut Vec<nexus_embodb::trails::Associate>| {
+        med7(|| {
+            let t0 = Instant::now();
+            let e = ETrails::open(&ef).unwrap();
+            *b = e.recall_at(&probe, None, 20, now).unwrap();
+            us(t0)
+        })
+    };
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let ta_live = n_first(&mut a);
+    let tb_live = e_first(&mut b);
+    let live_same = cmp_recall(&a, &b).0;
+    let t0 = Instant::now();
+    body.close().unwrap();
+    let close_us = us(t0);
+    drop(emb);
+    // As the writers left the stores.
+    let ta_left = n_first(&mut a);
+    let tail_left = Body::open(&nb).unwrap().status().unwrap().tail_records;
+    let tb = e_first(&mut b);
+    let left_same = cmp_recall(&a, &b).0;
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.fold().unwrap();
+    drop(w);
+    let ta_fold = n_first(&mut a);
+    let fold_same = cmp_recall(&a, &b).0;
+    // The worst live tail: a writer one record short of its in-session fold, touching new items in a new session
+    // (the probe's links do not change, so its answer still equals embodb's).
+    let mut w = Body::open_rw(&nb).unwrap();
+    w.set_auto_fold(0);
+    let st = w.status().unwrap();
+    let (j0, limit) = (
+        st.journal_bytes,
+        nxdb::body::AUTO_FOLD_MIN_BYTES.max(st.checkpoint_bytes / nxdb::body::AUTO_FOLD_CHECKPOINT_SHARE),
+    );
+    let mut k = 0usize;
+    loop {
+        let before = w.status().unwrap().journal_bytes;
+        w.trail_touch_at("worst", &format!("file:new/{}", letters(k)), now).unwrap();
+        let after = w.status().unwrap().journal_bytes;
+        k += 1;
+        if after - j0 + (after - before) >= limit {
+            break;
+        }
+    }
+    let worst_tail = w.status().unwrap().tail_records;
+    let ta_worst = n_first(&mut a);
+    let worst_same = cmp_recall(&a, &b).0;
+    w.set_auto_fold(nxdb::body::DEFAULT_AUTO_FOLD);
+    w.close().unwrap();
+    // 50 forgets, then the probes again (the worst-tail items are NXDB-only, so they are forgotten first).
+    let mut w = Body::open_rw(&nb).unwrap();
+    for i in 0..k {
+        w.trail_forget(&format!("file:new/{}", letters(i))).unwrap();
+    }
+    let emb = ETrails::open(&ef).unwrap();
+    let mut forgot_same = 0usize;
+    for _ in 0..50 {
+        let it = item((rng.next() % TOPICS as u64) as usize, (rng.next() % PER_TOPIC as u64) as usize);
+        let t0 = Instant::now();
+        let na = w.trail_forget(&it).unwrap();
+        let ta = us(t0);
+        let t0 = Instant::now();
+        let nb_ = emb.forget(&it).unwrap();
+        push(&mut lat, "forget", ta, us(t0));
+        forgot_same += usize::from(na == nb_);
+    }
+    let mut after_same = 0usize;
+    for (it, kind) in probes.iter().take(100) {
+        let a = w.trail_recall_at(it, *kind, 20, now).unwrap();
+        let b = emb.recall_at(it, *kind, 20, now).unwrap();
+        after_same += usize::from(cmp_recall(&a, &b).0 && w.trails_through(it).unwrap() == emb.trails_through(it).unwrap());
+    }
+    w.close().unwrap();
+    drop(emb);
+    let mut per = serde_json::Map::new();
+    for (k, (a, b)) in lat {
+        per.insert(k.into(), json!({"nxdb": summary(a), "embodb": summary(b)}));
+    }
+    json!({"touches": touches, "sessions": sessions, "links": links, "named_trails": 200,
+           "recalls": probes.len(), "recalls_nonempty": nonempty, "recall_same_order": order_same,
+           "max_strength_diff_at_rank": max_rank, "max_strength_diff_same_item": max_item,
+           "trails_through_same": through_same, "forget_counts_same": forgot_same,
+           "recall_same_after_forgets_of_100": after_same,
+           "reopen_to_recall_us": {"nxdb_live_tail": ta_live, "embodb_live": tb_live, "nxdb_as_left": ta_left,
+                                   "nxdb_after_fold": ta_fold, "embodb": tb, "tail_records_live": tail,
+                                   "tail_records_as_left": tail_left, "nxdb_live_tail_worst": ta_worst,
+                                   "tail_records_live_worst": worst_tail,
+                                   "same": live_same && left_same && fold_same && worst_same},
+           "close_us": close_us,
+           "bytes": {"nxdb_body_folder": dir_bytes(&nb), "nxdb_checkpoint": file_bytes(&nb.join("body.nxdbp")),
+                     "embodb_trails": file_bytes(&ef)},
            "calls": per})
 }
 
@@ -900,6 +1140,13 @@ fn main() {
     if let Some(c) = arg(&args, "--competence") {
         out.insert("K_competence".into(), competence_workload(&root, c.parse().unwrap(), seed));
         if args.iter().any(|a| a == "--competence-only") {
+            println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
+            return;
+        }
+    }
+    if let Some(c) = arg(&args, "--trails") {
+        out.insert("L_trails".into(), trails_workload(&root, c.parse().unwrap(), seed));
+        if args.iter().any(|a| a == "--trails-only") {
             println!("{}", serde_json::to_string_pretty(&Value::Object(out)).unwrap());
             return;
         }

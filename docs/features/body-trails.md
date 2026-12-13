@@ -1,0 +1,141 @@
+# Associative trails on the body (NXDB-58.11)
+
+## 1. Overview
+
+Trails are the agent's associative memory, after Vannevar Bush's Memex (1945): "what else was in play when I last
+worked on this?" They are EMB-11 of nexus-embodb carried into NXDB (owner ask 2026-12-13 09:32Z, plan section 2.16),
+with the same rules, limits, tool names and answers.
+
+* **Learned links.** Every item the agent touches in a working session (a code symbol, a screen state, a task, a
+  passage, a URL, a file, a skill, a sound) is linked to the session's last 16 distinct items, nearer ones more
+  strongly (`1 / (1 + distance)`). Links strengthen on every co-touch and fade with a 14-day half-life.
+* **Recall.** The strongest associates of an item now, optionally of one kind, at most 100.
+* **Named trails.** An ordered path with a title and a note per step ("how the login bug was tracked down"), saved
+  and read back, and found from any item on it.
+* **Forget.** An item is removed everywhere: links, trail steps, session windows.
+
+What NXDB changes:
+
+* Every touch, session end, saved trail and forget is one record of the body's hash-chained journal
+  ([embodied-body.md](embodied-body.md)): it verifies with the rest of the body and can be read as of any moment
+  (`recall --at`: "what was linked to this last week?").
+* Session windows are part of the state, so a session continues across a restart (embodb keeps them in memory and
+  starts every session empty after a restart).
+* Strengths are fixed point (1.0 = 2^32) and decay uses integer arithmetic, so a replay on any machine gives the same
+  bits and `verify` passes on a body copied between platforms (an `f64` `powf` may differ in its last bit).
+* Past the caps NXDB keeps working: past 1,024 sessions the least recently touched one goes (embodb refuses a new
+  session); past 1,000,000 links the weakest pairs, aged to the time of the touch, go down to 900,000 in one pass,
+  both directions together (embodb deletes the lowest stored strengths, undecayed, one direction at a time).
+* `forget` also clears the item from session windows (embodb would link it again on the next touch).
+
+## 2. How it works
+
+```mermaid
+flowchart LR
+  A[agent / MCP client] -->|trail_touch session item| C[check: name, reference]
+  C -->|refused: nothing written| A
+  C -->|trail_touch op| J[body journal]
+  J --> W[session window: last 16 items]
+  W --> L["links a<->b: old x 2^(-age/14d) + 1/(1+distance)"]
+  A -->|trail_save / trail_forget| J
+  L -->|recall item now| R[strongest first, by kind, <= 100]
+  J -->|fold| K["checkpoint trails/kb<br/>one block per item / session / trail"]
+  K -->|reopen + recall| R
+```
+
+* State: links `a -> b -> (strength Q32, at_ms)`, stored both ways with the same value; open sessions (window and
+  last touch time); named trails; an index item -> trails through it.
+* A touch at `at`: the item moves to the end of its session's window (at most 16 distinct items); for each other item
+  at distance `d` (0 = touched just before) both directions get `decay(old, at - old_at) + 1/(1+d)`. Decay is
+  `2^(-dt / 14 days)` in Q62, raised by squaring; 0 past 64 half-lives.
+* Recall at `now`: each link aged to `now`, strongest first, ties by item name, filtered by kind, cut to the limit.
+* Checkpoint segment `trails/kb` (format `nxdb-embodied-v6`): keyed blocks with one entry per item (`i:<item>`: its
+  links and the trails through it), per open session (`s:<name>`), per trail (`t:<name>`) and the counts (`#`). After
+  a reopen, `recall` reads only the item's block and replays the waiting journal-tail trails records for that item;
+  `trails_through` and `trail_get` read their blocks the same way. Layout and checks:
+  [files/nxdb-embodied.md](../files/nxdb-embodied.md).
+
+## 3. How it is secure
+
+| Threat | Control | Reference |
+|---|---|---|
+| Hostile references, names, titles or notes (from a model, a screen or a page) | Reference kinds allow-listed (`symbol state task passage url file skill sound`), references and notes printable and <= 1 KiB, titles <= 256 bytes, names 1..64 of `A-Z a-z 0-9 . _ -`; checked before anything is written and again on every replay and checkpoint read | CWE-20 |
+| A `url:` item used to reach a network | Items are data only: never fetched, opened or run | CWE-918 |
+| Memory or disk exhaustion | A touch links at most 16 items; <= 1,000,000 links (weakest dropped), <= 1,024 sessions (least recent dropped), <= 10,000 trails of <= 200 steps; recall <= 100; one journal record <= 32 KiB | CWE-400, CWE-770 |
+| Overflow | Fixed-point products in u128 (both factors < 2^64), saturating sums and ages | CWE-190 |
+| Forged or edited history, forged checkpoint | Hash-chained journal (every tail record chain- and SHA-256-checked at open); checkpoint blocks each SHA-256-checked against an index that is itself checked against a manifest attribute covered by the partition root; a full decode refuses links not stored both ways, wrong counts or a trails-through index that disagrees with the trails; a keyed read checks every key of the block it reads and the shape of the value; `verify` recomputes the index attribute and replays every record | NIST SI-7, AU-10, CWE-345 |
+| A tail record read without a parse | Only a touch in the exact form this code writes (no escapes, no control characters, canonical integer) is read from its text, which equals the parse (tested); any other form is parsed. Records a read does not use are skipped by exact leading tag and checked at decode and by `verify` | CWE-20, CWE-345 |
+| A model rewriting the agent's memory | Over MCP `trail_touch` and `trail_save` exist only with `--allow-write`; a read-only server offers `trail_recall` and `trail_get` | NIST AC-6, OWASP LLM06 |
+| Leaking internals in errors | Allow-listed codes only (`bad_ref`, `bad_name`, `bad_trail`, `too_many_trails`, `unknown_trail`, `record_too_large`) | CWE-209 |
+| A recall taken as an instruction | Associates and notes are data an agent reads; they grant nothing | OWASP LLM01 |
+
+## 4. How to use it
+
+```sh
+nxdb body trail touch ~/agent-body work symbol:src/parse.rs:parse_header   # note what is being worked on
+nxdb body trail touch ~/agent-body work file:docs/format.md
+nxdb body trail recall ~/agent-body symbol:src/parse.rs:parse_header       # {associates, trails}
+nxdb body trail recall ~/agent-body symbol:src/parse.rs:parse_header --kind file --limit 5
+nxdb body trail recall ~/agent-body file:docs/format.md --at 2026-12-01T00:00:00Z   # what was linked then
+nxdb body trail save ~/agent-body login-bug "How the login bug was found" steps.json
+nxdb body trail get ~/agent-body login-bug
+nxdb body trail end ~/agent-body work                                      # forget the window; links stay
+nxdb body trail forget ~/agent-body url:https://example.org/old            # everywhere
+```
+
+`steps.json` is an array of `{"item": ref, "note": text}` (`note` optional, nothing else allowed), at most 1 MiB.
+
+MCP (`nxdb mcp --body ~/agent-body [--allow-write]`), same as embodb: `trail_recall {item, kind?, limit?}` ->
+`{associates: [{item, strength}], trails: [{name, title}]}` (10 associates unless asked), `trail_get {name}` ->
+`{title, steps: [{item, note}]}`, `trail_touch {session, item}` (write) -> `{touched: true}`, `trail_save {name,
+title, steps}` (write) -> `{saved: true}`. From Rust: `Body::{trail_touch, trail_touch_at, trail_end, trail_save,
+trail_forget, trail_recall, trail_recall_at, trail_get, trails_through}` and `body.trails()`.
+
+## 5. Dependencies
+
+No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` (OSV check 2026-12-12, clean).
+
+## 6. Limitations and known risks
+
+* One journal record is at most 32 KiB, so a saved trail must encode within it (`record_too_large` otherwise; about
+  200 steps of 100-byte references with short notes fit). embodb takes up to 200 steps of 1 KiB references with
+  1 KiB notes.
+* Strengths are fixed point: they differ from embodb's `f64` by at most about 1e-9, and an exact `f64` tie can come
+  out as a near-tie (so two equally strong associates may swap). Measured on 1,500 recalls: same order on every one
+  ([research](../research/nxdb58-trails.md)).
+* A keyed read after a reopen checks the shape of what it reads; the cross-entry checks (links stored both ways,
+  counts, the trails-through index) run when the faculty is decoded and in `verify`.
+* Items, titles and notes are stored in clear text (owner-only files): keep secrets out of them (a `url:` item keeps
+  its query string).
+* Reopen with a live journal tail (a writer still open, records not folded yet) is slower than embodb: about 0.55 us
+  per tail record at open plus about 0.2 us per waiting touch on each recall (82 us vs 67 with 35 records, 144 vs 67
+  with 95; folded or as left NXDB is faster, 56-59 us vs 78). Rows NXDB-58.11b (live tail) and 58.11c (ending a
+  session costs one journal record, 109 us, where embodb keeps windows in memory only). Numbers:
+  [research](../research/nxdb58-trails.md).
+
+## 7. Troubleshooting
+
+| Code | Cause | Fix |
+|---|---|---|
+| `bad_ref` | not `kind:rest`, an unknown kind, longer than 1 KiB or a control character | Use `symbol:`, `state:`, `task:`, `passage:`, `url:`, `file:`, `skill:`, `sound:` |
+| `bad_name` | session or trail name outside 1..64 of `A-Z a-z 0-9 . _ -` | Rename |
+| `bad_trail` | empty or over-long title, no steps or more than 200, empty or over-long note | Shorten |
+| `too_many_trails` | 10,000 trails already | Replace or forget old ones |
+| `unknown_trail` | no trail of that name (or all its steps were forgotten) | Check `trail_recall`'s `trails` list |
+| `record_too_large` | the trail encodes past 32 KiB | Fewer or shorter steps and notes |
+| `read_only` | the body was opened read-only (or the MCP server lacks `--allow-write`) | Write through a writer |
+
+## 8. Test evidence
+
+* `cargo test -p nxdb` (2026-12-13): `body_trails::tests` (fixed-point decay against the half-life, checks and caps,
+  the 1,000,000-link cap dropping the oldest pairs, hostile checkpoint entries, forget, keyed replay giving up near a
+  cap), `body::tests::trails_recall_as_embodb_and_survive_a_reopen` (embodb's `associative_recall_and_trails` on a
+  body, across fold and reopen), `body::tests::keyed_trail_reads_equal_the_decoded_faculty` (random touches, ends,
+  forgets and saves, folded and live tails: every keyed answer equals the decoded faculty),
+  `body::tests::keyed_block_hashes_catch_changed_bytes`, `body::tests::touch_text_equals_the_parse`,
+  `body_kb::tests` (KB2 round trip, KB1 still read, block-hash and index tampering, entries kept alone),
+  `tests/body_trails.rs` (embodb's MCP trails flow, read-only server, CLI), `tests/mcp_body.rs` (31 tools). 249 nxdb
+  tests pass; clippy `-D warnings` clean; Windows type check of the body files passes.
+* Bench L against nexus-embodb, 3 seeds: 1,500/1,500 recalls in the same order, all `trails_through`, forgets and
+  reopens equal: [research/nxdb58-trails.md](../research/nxdb58-trails.md),
+  [data](../research/data/nxdb58/trails-58.11.json).

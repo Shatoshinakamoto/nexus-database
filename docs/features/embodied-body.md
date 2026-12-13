@@ -7,8 +7,8 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v5` since NXDB-58.5c;
-  v1..v4 bodies still open and are written as v5 at their next fold) in which every change
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v6` since NXDB-58.11;
+  v1..v5 bodies still open and are written as v6 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
   the whole body. A body can be a member of a database catalog (kind `embodied`).
@@ -33,6 +33,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.10, competence** (`body_competence.rs`, EMB-10): outcomes per domain, aged with a half-life, assessed
   by a Wilson lower bound into `act` / `act_with_checks` / `ask_person`; the same numbers as embodb, bit for bit, and
   readable as of any moment. Own page: [body-competence.md](body-competence.md).
+* **NXDB-58.11, trails** (`body_trails.rs`, EMB-11): links learned between items touched in one working session,
+  recall of an item's strongest associates, named trails and forget; the same recalls as embodb, fixed-point strengths,
+  windows that survive a restart. Own page: [body-trails.md](body-trails.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).
@@ -57,7 +60,8 @@ flowchart LR
   or sync fails, the body refuses every later write until it is opened again (memory never runs ahead of disk).
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
 * **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`,
-  and `competence/kb`: keyed blocks, NXDB-58.5c; a checkpoint of format vN holds exactly the segments of vN;
+  `competence/kb` and `trails/kb`: keyed blocks, NXDB-58.5c / 58.11; a checkpoint of format vN holds exactly the
+  segments of vN;
   attributes: sequence, head, journal offset, base) through a temp file and an atomic rename. A writer folds by itself
   every 20,000 records or when the journal tail reaches 16 KiB or a 32nd of the checkpoint, whichever is larger
   (NXDB-58.5c; 64 KiB or an eighth in 58.5b), and when it closes (`close`, or drop) with a tail of at least 4 KiB or a

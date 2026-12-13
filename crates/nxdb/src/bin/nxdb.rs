@@ -107,6 +107,12 @@ const USAGE: &str = "usage:
   nxdb body competence report <body-dir>
   nxdb body competence record <body-dir> <domain> (--ok | --fail) [--weight 1..1000]
   nxdb body competence seed <body-dir> (--app APP | --skills)
+  nxdb body trail touch <body-dir> <session> <item>
+  nxdb body trail end <body-dir> <session>
+  nxdb body trail recall <body-dir> <item> [--kind KIND] [--limit 1..100] [--at MOMENT]
+  nxdb body trail save <body-dir> <name> <title> <steps.json>
+  nxdb body trail get <body-dir> <name>
+  nxdb body trail forget <body-dir> <item>
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
   nxdb code index <root> [--index FILE]
@@ -1425,13 +1431,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
         }
         Some("body") => {
-            // NXDB-58.0..58.5: the embodied body spine (atlas, ledger, skills in one hash-chained journal).
+            // NXDB-58.0..58.11: the embodied body spine (atlas, ledger, code edits, skills, competence and trails in one
+            // hash-chained journal).
             // Paths are operator input; the folder and every JSON input are untrusted and checked by the body
             // modules (caps, allow-lists, chain, faculty rules). Writes take the body's writer lock.
             use nxdb::body::Body;
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
-            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence")) = sub {
+            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence" | "trail")) = sub {
                 (
                     args.get(2).map(|s| format!("{group} {s}")),
                     args.get(3)
@@ -1711,6 +1718,74 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     };
                     print(&serde_json::json!({ "seeded": n })).map_err(rt)
                 }
+                // NXDB-58.11: associative trails (EMB-11). Sessions, items, titles and notes are checked by
+                // body_trails (allow-listed kinds, printable, length caps) before anything is written.
+                Some("trail touch") => {
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.trail_touch(pos(4, "a session")?, pos(5, "an item")?).map_err(rt)?;
+                    print(&serde_json::json!({ "touched": true })).map_err(rt)
+                }
+                Some("trail end") => {
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let ended = b.trail_end(pos(4, "a session")?).map_err(rt)?;
+                    print(&serde_json::json!({ "ended": ended })).map_err(rt)
+                }
+                Some("trail recall") => {
+                    let item = pos(4, "an item")?;
+                    let kind = flag(args, "--kind");
+                    let limit = bounded("--limit", 10, 1, 100)? as usize;
+                    let (b, now) = match flag(args, "--at") {
+                        None => (Body::open(d).map_err(rt)?, None),
+                        Some(v) => {
+                            // Time travel: what was linked at that moment, with strengths as of that moment.
+                            let at = store::parse_moment(v).ok_or_else(|| {
+                                usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                            })?;
+                            (
+                                Body::history_at(d, at).map_err(rt)?,
+                                Some(i64::try_from(at).unwrap_or(i64::MAX)),
+                            )
+                        }
+                    };
+                    let associates = match now {
+                        None => b.trail_recall(item, kind, limit),
+                        Some(t) => b.trail_recall_at(item, kind, limit, t),
+                    }
+                    .map_err(rt)?;
+                    let trails: Vec<_> = b
+                        .trails_through(item)
+                        .map_err(rt)?
+                        .into_iter()
+                        .map(|(n, t)| serde_json::json!({"name": n, "title": t}))
+                        .collect();
+                    print(&serde_json::json!({ "associates": associates, "trails": trails })).map_err(rt)
+                }
+                Some("trail save") => {
+                    // SECURITY: the steps file is untrusted: size cap before reading (CWE-400), strict shape
+                    // (`item`, optional `note`, nothing else), then the trail rules (CWE-20).
+                    let (name, title, f) = (pos(4, "a trail name")?, pos(5, "a title")?, pos(6, "a steps file")?);
+                    let len = std::fs::metadata(f).map_err(|_| rt(format!("cannot read {f}")))?.len();
+                    if len > 1 << 20 {
+                        return Err(usage("a steps file must be at most 1 MiB"));
+                    }
+                    let steps: Vec<nxdb::body_trails::TrailStep> =
+                        serde_json::from_str(&read_json_file(f).map_err(rt)?).map_err(|_| rt("bad_trail".into()))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    b.trail_save(name, title, &steps).map_err(rt)?;
+                    print(&b.trail_get(name).map_err(rt)?).map_err(rt)
+                }
+                Some("trail get") => print(
+                    &Body::open(d)
+                        .map_err(rt)?
+                        .trail_get(pos(4, "a trail name")?)
+                        .map_err(rt)?,
+                )
+                .map_err(rt),
+                Some("trail forget") => {
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let n = b.trail_forget(pos(4, "an item")?).map_err(rt)?;
+                    print(&serde_json::json!({ "links_removed": n })).map_err(rt)
+                }
                 Some("history") => {
                     // Read-only time travel: the body as it was at a moment (base state + every record up to it).
                     let at = match flag(args, "--at") {
@@ -1745,7 +1820,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 _ => Err(usage(
                     "body needs init, status, verify, fold, trim, observe, record, label, plan, history, log, \
                      task add|dep|next|start|finish|recover|list|checklist or \
-                     skill list|compile|suggest|export|import|forget or competence assess|report|record|seed",
+                     skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
+                     trail touch|end|recall|save|get|forget",
                 )),
             }
         }

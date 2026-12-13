@@ -2,6 +2,42 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.11: associative trails on the body)
+
+### Added
+- Trails faculty (`crates/nxdb/src/body_trails.rs`, EMB-11 of nexus-embodb): items touched in one working session are
+  linked to the session's last 16 items (`1/(1+distance)`, 14-day half-life), recall of an item's strongest
+  associates (by kind, <= 100), named trails with notes, forget everywhere. Operations `trail_touch`, `trail_end`,
+  `trail_save`, `trail_forget`; checkpoint segment `trails/kb`; body format `nxdb-embodied-v6` (v1..v5 still read;
+  the next fold writes v6). Fixed-point strengths and integer decay (same bits on every machine); session windows
+  survive a restart; past 1,024 sessions the least recent goes and past 1,000,000 links the weakest pairs go (embodb
+  refuses or drops undecayed one direction at a time).
+- `nxdb body trail touch|end|recall|save|get|forget` (recall `--kind`, `--limit`, `--at`); MCP `trail_recall`,
+  `trail_get` (read) and `trail_touch`, `trail_save` (`--allow-write`), embodb's names and answers (31 body tools);
+  `Body::trail_*`, `Body::trails_through`, status `trail_links`, `trail_sessions`, `trails`.
+- Keyed trails reads after a reopen: `recall` reads one item block and replays the waiting tail records for it
+  (decoding instead when a cap could be passed); `trails_through` and `trail_get` read their blocks.
+- Keyed blocks v2 (`NXDBKB2`): each block's SHA-256 in the index and the index's SHA-256 as segment attribute
+  `kb_index_sha256` (covered by the partition root); `verify` recomputes it. KB1 segments still read.
+- Bench workload L (`--trails TOUCHES [--trails-only]`) against nexus-embodb.
+- Tests: trails faculty (decay, caps, link cap, hostile entries, forget, keyed replay near caps), embodb's trails and
+  MCP trails tests mirrored, keyed reads equal the decoded faculty, block-hash tampering, touch text equals the
+  parse, KB1 still read, entries kept alone, table hex; 249 nxdb tests.
+- Plan: row NXDB-58.11 built; new rows NXDB-58.11b (live-tail reopen) and 58.11c (session end).
+
+### Changed
+- Keyed reads hash one block instead of its 64 KiB chunks; only the key read is built from a block (the others are
+  skipped but still checked ascending and in range).
+- A waiting trail touch in this code's exact form is read from its text without a parse; records a keyed read does not
+  use are skipped by exact leading tag (parsed and checked at decode and by `verify`).
+- `partition::hex` writes from a table (a `format!` per byte): the manifest check at every open 15.8 -> 7.1 us.
+- Bench K and L time each reopen as the median of 7 fresh opens (was one). Bench K re-measured: competence reopen
+  51 us folded / 78 as left vs embodb 112, worst live 111 vs 129, same answers bit for bit.
+- Bench L, 3 seeds: 1,500 / 1,500 recalls in embodb's order (strengths within 1e-9); touch 125-130 us vs
+  13.5-14.6 ms; recall 5.3 vs 17 us; reopen to the first recall 56 us folded / 59 as left vs embodb 78; live tail
+  82 vs 67 us and worst live 144 vs 67 (embodb ahead); end session 109 vs 3 us (embodb ahead, not persisted there).
+  [research](research/nxdb58-trails.md), [data](research/data/nxdb58/trails-58.11.json).
+
 ## 2026-12-13 (NXDB-58.5c: one competence domain read without decoding the rest)
 
 ### Added

@@ -78,6 +78,25 @@ unchanged blocks and segments) would remove the trade: row NXDB-58.5d.
 open plus first plan 4.2 ms vs embodb 5.8, routes identical (1,999 / 1,999). Default 10k: 53 ms vs 94 ms, routes
 identical (2,000 / 2,000).
 
+## Update 2026-12-13 (NXDB-58.11): median of 7 opens, keyed blocks v2
+
+The numbers above time one reopen per state, which weighs one cold open on each side. Bench K now takes the median of
+7 fresh opens for every reopen (same for bench L), and NXDB-58.11 changed what a reopen costs: keyed blocks v2 (each
+block's SHA-256 in the index, the index checked against a manifest attribute, so a keyed read hashes one block instead
+of its 64 KiB chunks), a table hex in the manifest check (15.8 -> 7.1 us per open), and the competence segment written
+as KB2 at the next fold. Re-run with the same seeds (data: `competence_K_median_of_7` in
+[data/nxdb58/trails-58.11.json](data/nxdb58/trails-58.11.json)):
+
+| Reopen to the first assessment, us (59 / 60 / 61) | NXDB | median | embodb | median |
+|---|---|---|---|---|
+| after a fold | 54 / 51 / 47 | **51** | 104 / 131 / 112 (as left) | 112 |
+| as the writer left it (tail 51-55 records) | 110 / 78 / 74 | **78** | 104 / 131 / 112 | 112 |
+| live: writer still open (tail 51-55) | 86 / 93 / 79 | **86** | 108 / 130 / 129 (writer open) | 129 |
+| live, worst: 112 records | 114 / 111 / 109 | **111** | 108 / 130 / 129 | 129 |
+
+Every reopen still answers as embodb bit for bit (0 mismatches over 600 assessments). Calls on an open body (p50):
+assess 1.3 vs 34 us, record 92-94 vs 968-988 us, report 264-293 vs 7,757-8,093 us.
+
 ## Tests added
 
 - `body_kb.rs`: round trip with identical bytes; every truncation and every header or index byte flip refused; caps;

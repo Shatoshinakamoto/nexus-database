@@ -1,5 +1,36 @@
 # Security log
 
+## 2026-12-13 — Trails faculty, keyed blocks v2 with per-block hashes, text-read tail touches (NXDB-58.11)
+- **Type:** hardening (new faculty and on-disk structure parsed from an untrusted folder and from model input;
+  integrity checks moved from chunks to blocks without weakening them; fail closed)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-209, CWE-345, CWE-400, CWE-770, CWE-918
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_trails.rs` (new), `body.rs` (format v6, trail operations, keyed trails reads,
+  `touch_text`, skip tags, verify of the index attribute), `body_kb.rs` (KB2), `partition.rs`
+  (`LazySegment::read_unverified`, table `hex`), `mcp_body.rs` (4 tools), `bin/nxdb.rs` (`body trail`)
+- **What changed:** trail references are allow-listed by kind, <= 1 KiB, no control characters; names 1..64 of
+  `A-Z a-z 0-9 . _ -`; titles and notes printable and bounded; checked before a write and again on every replay and
+  checkpoint read. Caps: 16 items per window, 1,000,000 links, 1,024 sessions, 10,000 trails of <= 200 steps, recall
+  <= 100, a record <= 32 KiB, a steps file <= 1 MiB; fixed-point arithmetic in u128 with saturating sums. Over MCP
+  the two trail writes exist only with `--allow-write`; errors are allow-listed codes. Keyed blocks v2 store each
+  block's SHA-256 in the index; the index's SHA-256 is a segment attribute, which the partition root covers. A keyed
+  read checks the index against the attribute and each block against its hash before using a byte; the new
+  `LazySegment::read_unverified` is only called on that path. `verify` recomputes every index attribute. A waiting
+  touch is read from its text only in the exact form this code writes (no escapes or control characters, canonical
+  integer), which equals the parse (test); records a read does not use are skipped by exact leading tag.
+- **Why it is secure now:** no checkpoint byte is used before its block hash matched an index that matched the
+  verified manifest (NIST SI-7, CWE-345); hostile references, names and sizes are refused before anything is stored
+  (CWE-20, CWE-400, CWE-770); `url:` items are data only, never fetched (CWE-918); a model needs the operator's
+  `--allow-write` to change the agent's memory (NIST AC-6).
+- **Accepted risk:** a keyed recall checks the shape of what it reads; the cross-entry checks (links stored both ways,
+  counts, the trails-through index) run at full decode and in `verify`, and a skipped tail record (a save during a
+  recall, a touch during `trail_get`) is parsed there too. Only someone who can rewrite the owner-only folder can
+  write such inconsistencies. Items, titles and notes are clear text (owner-only), as task text.
+- **Verification:** `cargo test -p nxdb` (249 pass; new: hostile trails entries, caps, keyed reads equal the decoded
+  faculty, block-hash and index tampering, touch text equals the parse, KB1 read, MCP read-only server); `cargo clippy
+  -p nxdb --all-targets -- -D warnings` clean; Windows type check (`cargo check --target x86_64-pc-windows-msvc`) of
+  the body files passes; dependencies unchanged (OSV check 2026-12-12 clean).
+
 ## 2026-12-13 — Keyed competence blocks, tail records parsed on use, fold at close (NXDB-58.5c)
 - **Type:** hardening (new on-disk structure parsed from an untrusted folder; integrity checks kept; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-400, CWE-662

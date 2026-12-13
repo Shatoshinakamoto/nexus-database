@@ -1,0 +1,1179 @@
+// =============================================================================
+// File: crates/nxdb/src/body_trails.rs
+// Purpose: NXDB-58.11 (EMB-11 carried into NXDB, plan section 2.16): associative trails of an embodied body, after
+//          Vannevar Bush's Memex (1945). Two kinds of association across everything the agent touches (code
+//          symbols, screens, tasks, passages, links, files, skills, sounds):
+//          - learned links: items touched in the same working session are linked to the session's last 16 distinct
+//            items (nearer ones more strongly: 1 / (1 + distance)); links strengthen on every touch and fade with a
+//            14-day half-life. `recall` answers "what else was in play when I last worked on this?";
+//          - named trails: an ordered path with a title and a note per step, saved and read back.
+//          Same rules, limits and error codes as nexus-embodb `trails.rs`, so both recall the same associates in
+//          the same order. What NXDB changes:
+//          - every touch, end of session, saved trail and forget is one record of the body's hash-chained journal
+//            (history: "what was linked to this last week?"), and the session windows are part of the state, so a
+//            session continues across a restart and a replay rebuilds exactly the same links;
+//          - strengths are fixed point (Q32, 1.0 = 2^32) and decay uses integer arithmetic (2^(-1/H) in Q62, raised
+//            by squaring), so a replay on any machine gives the same bits (f64 `powf` may differ in its last bit
+//            between platforms and would make `verify` fail on a body copied between them);
+//          - past 1,024 sessions the least recently touched one is dropped (embodb refuses a new one), and past
+//            1,000,000 links the weakest (decayed to the time of the touch) are dropped down to 900,000 in one pass;
+//          - `forget` also removes the item from every session window (embodb keeps it in memory, so the next
+//            touch would link it again).
+//          The checkpoint segment is keyed blocks (body_kb.rs): one entry per item (its links and the trails
+//          through it), per session and per named trail, so a recall after a reopen reads one block.
+// Inputs:  sessions, item references, titles and notes from an agent or a person (UNTRUSTED), stored as data; a
+//          `url:` item is never fetched (no SSRF surface, CWE-918).
+// Outputs: associates (item, strength now), named trails, trails through an item.
+// Security controls:
+//   - Input validation (CWE-20): reference kinds allow-listed (`symbol state task passage url file skill sound`),
+//     references and notes printable (no control characters) and <= 1 KiB, titles <= 256 bytes, session and trail
+//     names 1..64 of `A-Z a-z 0-9 . _ -`; checked on write and on every replay and checkpoint load.
+//   - Bounds (CWE-400, CWE-770): a touch links at most 16 items (bounded work); <= 1,000,000 links, <= 1,024
+//     sessions, <= 10,000 trails x 200 steps; recall returns <= 100.
+//   - Arithmetic (CWE-190): fixed-point products in u128 (no overflow: both factors < 2^64), sums saturate, ages
+//     use saturating subtraction.
+//   - Integrity (NIST SI-7): a checkpoint must be self-consistent (every link stored both ways with the same value,
+//     counts and the trails-through index equal to what the entries hold), or it is refused.
+// Dependencies: serde (pinned).
+// =============================================================================
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
+/// Allowed reference kinds (as nexus-embodb).
+pub const REF_KINDS: &[&str] = &["symbol", "state", "task", "passage", "url", "file", "skill", "sound"];
+/// Items of a session each touch links to.
+pub const WINDOW: usize = 16;
+/// Link half-life (14 days, Unix ms).
+pub const HALF_LIFE_MS: i64 = 14 * 86_400_000;
+/// Most links (each direction counts, as embodb's rows).
+pub const MAX_LINKS: usize = 1_000_000;
+/// Links kept when the cap is passed (weakest dropped first).
+pub const LINKS_AFTER_DROP: usize = MAX_LINKS / 10 * 9;
+/// Most open sessions (the least recently touched is dropped past it).
+pub const MAX_SESSIONS: usize = 1024;
+/// Most named trails.
+pub const MAX_TRAILS: usize = 10_000;
+/// Most steps of a named trail.
+pub const MAX_STEPS: usize = 200;
+/// Longest item reference or note (bytes).
+pub const MAX_REF_BYTES: usize = 1024;
+/// Longest trail title (bytes).
+pub const MAX_TITLE_BYTES: usize = 256;
+/// Most associates one recall returns.
+pub const MAX_RECALL: usize = 100;
+/// Most blocks of a trails checkpoint segment: one entry per item, session, trail and the meta entry, at most.
+pub(crate) const MAX_ENTRIES: usize = MAX_LINKS + MAX_SESSIONS + MAX_TRAILS * (MAX_STEPS + 1) + 1;
+/// Longest checkpoint key: `i:` + a reference.
+pub(crate) const MAX_KEY_BYTES: usize = MAX_REF_BYTES + 2;
+
+/// 1.0 in Q32 (stored strengths).
+const ONE_Q32: u64 = 1 << 32;
+/// 1.0 in Q62 (decay factors).
+const ONE_Q62: u128 = 1 << 62;
+/// 2^(-1 / HALF_LIFE_MS) in Q62, rounded (computed with 80-digit decimals).
+const R_Q62: u128 = 4_611_686_015_784_714_987;
+
+/// A learned link: strength (Q32) as of `at` (Unix ms). Stored as `[strength, at]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link(pub u64, pub i64);
+
+/// A session's window: the time of its last touch and its last distinct items, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    pub last: i64,
+    pub items: VecDeque<String>,
+}
+
+/// One step of a named trail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrailStep {
+    pub item: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A named trail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedTrail {
+    pub title: String,
+    /// Journal time of the save that wrote it (Unix ms).
+    pub created_ms: u64,
+    pub steps: Vec<TrailStep>,
+}
+
+/// An associated item with its strength now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Associate {
+    pub item: String,
+    pub strength: f64,
+}
+
+/// Key of the counts entry: `#` sorts before every `i:` / `s:` / `t:` key, so it sits in the first block, next to
+/// the block index (a keyed read that needs it reads no other chunk).
+pub(crate) const META_KEY: &str = "#";
+
+/// Counts kept in the checkpoint so a keyed read knows whether a waiting touch could pass a cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Meta {
+    pub(crate) links: u64,
+    pub(crate) sessions: u64,
+}
+
+/// One checkpoint entry (keyed blocks): `i:<item>` holds `l` (links) and / or `x` (trails through it, sorted),
+/// `s:<session>` holds `s`, `t:<name>` holds `t`, and [`META_KEY`] holds `m`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Entry {
+    #[serde(default)]
+    pub(crate) l: Option<BTreeMap<String, Link>>,
+    #[serde(default)]
+    pub(crate) x: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) s: Option<Session>,
+    #[serde(default)]
+    pub(crate) t: Option<NamedTrail>,
+    #[serde(default)]
+    pub(crate) m: Option<Meta>,
+}
+
+/// [`Entry`] by reference, for encoding without copying the state.
+#[derive(Serialize)]
+struct EntryRef<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    l: Option<&'a BTreeMap<String, Link>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<&'a BTreeSet<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    s: Option<&'a Session>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    t: Option<&'a NamedTrail>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    m: Option<Meta>,
+}
+
+/// The trails faculty.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Trails {
+    /// a -> b -> link; every link is stored both ways with the same value.
+    pub(crate) links: BTreeMap<String, BTreeMap<String, Link>>,
+    link_count: usize,
+    pub(crate) sessions: BTreeMap<String, Session>,
+    pub(crate) trails: BTreeMap<String, NamedTrail>,
+    /// item -> names of the trails through it (derived from `trails`).
+    through: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Checks a typed reference such as `symbol:src/a.rs:Foo::bar`.
+///
+/// # Errors
+/// `bad_ref`.
+pub fn check_ref(r: &str) -> Result<(), String> {
+    let (kind, rest) = r.split_once(':').ok_or("bad_ref")?;
+    if !REF_KINDS.contains(&kind) || rest.is_empty() || !printable(r, MAX_REF_BYTES) {
+        return Err("bad_ref".into());
+    }
+    Ok(())
+}
+
+/// Checks a session or trail name: 1..64 of `A-Z a-z 0-9 . _ -`.
+///
+/// # Errors
+/// `bad_name`.
+pub fn check_name(n: &str) -> Result<(), String> {
+    if !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        Ok(())
+    } else {
+        Err("bad_name".into())
+    }
+}
+
+/// Non-empty, at most `max` bytes, no control characters (as embodb's `printable`).
+fn printable(s: &str, max: usize) -> bool {
+    !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
+}
+
+/// Checks a whole named trail (title, 1..=200 steps, references and notes).
+///
+/// # Errors
+/// `bad_name`, `bad_ref`, `bad_trail`.
+pub fn check_trail(name: &str, title: &str, steps: &[TrailStep]) -> Result<(), String> {
+    check_name(name)?;
+    if !printable(title, MAX_TITLE_BYTES) || steps.is_empty() || steps.len() > MAX_STEPS {
+        return Err("bad_trail".into());
+    }
+    for s in steps {
+        check_ref(&s.item)?;
+        if s.note.as_deref().is_some_and(|n| !printable(n, MAX_REF_BYTES)) {
+            return Err("bad_trail".into());
+        }
+    }
+    Ok(())
+}
+
+/// 2^(-dt / HALF_LIFE_MS) in Q62 for an age `dt` in ms (1.0 for `dt <= 0`, 0 past 64 half-lives). Integer only,
+/// so every machine computes the same bits.
+fn factor_q62(dt: i64) -> u128 {
+    if dt <= 0 {
+        return ONE_Q62;
+    }
+    if dt >= 64 * HALF_LIFE_MS {
+        return 0;
+    }
+    let (mut out, mut base, mut e) = (ONE_Q62, R_Q62, dt as u64);
+    while e > 0 {
+        if e & 1 == 1 {
+            out = (out * base + (1 << 61)) >> 62;
+        }
+        base = (base * base + (1 << 61)) >> 62;
+        e >>= 1;
+    }
+    out
+}
+
+/// Strength `s` (Q32) aged by `dt` ms.
+pub(crate) fn decay(s: u64, dt: i64) -> u64 {
+    // SECURITY: both factors are below 2^64 and 2^63, so the u128 product cannot overflow (CWE-190).
+    ((u128::from(s) * factor_q62(dt) + (1 << 61)) >> 62) as u64
+}
+
+/// What a link at distance `dist` (0 = the item touched just before) adds: 1 / (1 + dist), in Q32.
+pub(crate) fn add_q32(dist: usize) -> u64 {
+    let d = dist as u64 + 1;
+    (ONE_Q32 + d / 2) / d
+}
+
+/// A link after one more co-touch at `at`: the old strength aged to `at`, plus `add`.
+pub(crate) fn bump(old: Option<Link>, add: u64, at: i64) -> Link {
+    let s = old.map_or(0, |Link(s, t)| decay(s, at.saturating_sub(t)));
+    Link(s.saturating_add(add), at)
+}
+
+/// Puts `item` last in a session window (touched at `at`) and returns the items it links to, nearest first.
+pub(crate) fn window_push(s: &mut Session, item: &str, at: i64) -> Vec<String> {
+    s.items.retain(|x| x != item);
+    let others: Vec<String> = s.items.iter().rev().cloned().collect();
+    s.items.push_back(item.to_string());
+    while s.items.len() > WINDOW {
+        s.items.pop_front();
+    }
+    s.last = at;
+    others
+}
+
+/// Recall order of `links` as of `now`: strongest first, then by item; at most `limit` (<= 100), of kind `kind`.
+///
+/// # Errors
+/// `bad_ref` for an unknown kind.
+pub(crate) fn rank(
+    links: &BTreeMap<String, Link>,
+    kind: Option<&str>,
+    limit: usize,
+    now: i64,
+) -> Result<Vec<Associate>, String> {
+    if kind.is_some_and(|k| !REF_KINDS.contains(&k)) {
+        return Err("bad_ref".into());
+    }
+    let mut v: Vec<(u64, &String)> = links
+        .iter()
+        .filter(|(b, _)| kind.is_none_or(|k| b.strip_prefix(k).is_some_and(|r| r.starts_with(':'))))
+        .map(|(b, &Link(s, t))| (decay(s, now.saturating_sub(t)), b))
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    v.truncate(limit.min(MAX_RECALL));
+    Ok(v.into_iter()
+        .map(|(s, b)| Associate {
+            item: b.clone(),
+            strength: s as f64 / ONE_Q32 as f64,
+        })
+        .collect())
+}
+
+/// Checks a checkpoint entry's links for item `a` (shape only: each a valid reference other than `a`).
+pub(crate) fn check_links(a: &str, l: &BTreeMap<String, Link>) -> Result<(), String> {
+    if l.is_empty() || l.iter().any(|(b, _)| b == a || check_ref(b).is_err()) {
+        return Err("trails checkpoint malformed".into());
+    }
+    Ok(())
+}
+
+/// The links (`l`) and trails-through names (`x`, sorted) of checkpoint entry `i:<item>`, shape-checked.
+///
+/// # Errors
+/// `trails checkpoint malformed`.
+pub(crate) fn item_entry(item: &str, e: Entry) -> Result<ItemEntry, String> {
+    let bad = || "trails checkpoint malformed".to_string();
+    let Entry {
+        l,
+        x,
+        s: None,
+        t: None,
+        m: None,
+    } = e
+    else {
+        return Err(bad());
+    };
+    if l.is_none() && x.is_none() {
+        return Err(bad());
+    }
+    check_ref(item).map_err(|_| bad())?;
+    if let Some(l) = &l {
+        check_links(item, l)?;
+    }
+    if let Some(x) = &x {
+        if x.is_empty() || x.windows(2).any(|w| w[0] >= w[1]) || x.iter().any(|n| check_name(n).is_err()) {
+            return Err(bad());
+        }
+    }
+    Ok((l, x))
+}
+
+/// Links and trails-through names of one item entry.
+pub(crate) type ItemEntry = (Option<BTreeMap<String, Link>>, Option<Vec<String>>);
+
+/// The window of checkpoint entry `s:<name>`, shape-checked (1..=16 distinct valid references).
+///
+/// # Errors
+/// `trails checkpoint malformed`.
+pub(crate) fn session_entry(name: &str, e: Entry) -> Result<Session, String> {
+    let bad = || "trails checkpoint malformed".to_string();
+    let Entry {
+        s: Some(s),
+        l: None,
+        x: None,
+        t: None,
+        m: None,
+    } = e
+    else {
+        return Err(bad());
+    };
+    check_name(name).map_err(|_| bad())?;
+    let distinct: BTreeSet<&String> = s.items.iter().collect();
+    if s.items.is_empty()
+        || s.items.len() > WINDOW
+        || distinct.len() != s.items.len()
+        || s.items.iter().any(|i| check_ref(i).is_err())
+    {
+        return Err(bad());
+    }
+    Ok(s)
+}
+
+/// The named trail of checkpoint entry `t:<name>`, checked as a save checks it.
+///
+/// # Errors
+/// `trails checkpoint malformed`.
+pub(crate) fn trail_entry(name: &str, e: Entry) -> Result<NamedTrail, String> {
+    let bad = || "trails checkpoint malformed".to_string();
+    let Entry {
+        t: Some(tr),
+        l: None,
+        x: None,
+        s: None,
+        m: None,
+    } = e
+    else {
+        return Err(bad());
+    };
+    check_trail(name, &tr.title, &tr.steps).map_err(|_| bad())?;
+    Ok(tr)
+}
+
+/// The counts of checkpoint entry [`META_KEY`].
+///
+/// # Errors
+/// `trails checkpoint malformed`.
+pub(crate) fn meta_entry(e: Entry) -> Result<Meta, String> {
+    match e {
+        Entry {
+            m: Some(m),
+            l: None,
+            x: None,
+            s: None,
+            t: None,
+        } if m.links <= MAX_LINKS as u64 && m.sessions <= MAX_SESSIONS as u64 => Ok(m),
+        _ => Err("trails checkpoint malformed".into()),
+    }
+}
+
+/// A journal-tail operation as the keyed replay sees it (`t` = the record time of a save).
+pub(crate) enum TailStep<'a> {
+    Touch {
+        session: &'a str,
+        item: &'a str,
+        at: i64,
+    },
+    End {
+        session: &'a str,
+    },
+    Forget {
+        item: &'a str,
+    },
+    Save {
+        name: &'a str,
+        title: &'a str,
+        steps: &'a [TrailStep],
+        t: u64,
+    },
+}
+
+/// NXDB-58.11 keyed read: the named trails through `item` (name, title; by name) after the journal-tail `steps`,
+/// from the names its checkpoint entry lists (`names`); the title of a trail no waiting save replaced is read
+/// through `title` (its checkpoint entry, which must hold `item`). Same rules as [`Trails::apply_save`] and
+/// [`Trails::apply_forget`]: a save lists or unlists the trail, a forget of `item` itself removes every one (a
+/// forget of another item never empties a trail that still holds `item`).
+///
+/// # Errors
+/// A step that breaks a faculty rule, or a checkpoint entry that does not check.
+pub(crate) fn replay_item_through(
+    item: &str,
+    names: Vec<String>,
+    steps: &[TailStep<'_>],
+    mut title: impl FnMut(&str) -> Result<NamedTrail, String>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut m: BTreeMap<String, Option<String>> = names.into_iter().map(|n| (n, None)).collect();
+    for s in steps {
+        match *s {
+            TailStep::Save {
+                name, title, steps: st, ..
+            } => {
+                check_trail(name, title, st)?;
+                if st.iter().any(|x| x.item == item) {
+                    m.insert(name.to_string(), Some(title.to_string()));
+                } else {
+                    m.remove(name);
+                }
+            }
+            TailStep::Forget { item: z } => {
+                check_ref(z)?;
+                if z == item {
+                    m.clear();
+                }
+            }
+            TailStep::Touch { .. } | TailStep::End { .. } => {}
+        }
+    }
+    let mut out = Vec::with_capacity(m.len());
+    for (n, t) in m {
+        let t = match t {
+            Some(t) => t,
+            None => {
+                let tr = title(&n)?;
+                // SECURITY: the item's entry must name trails that hold it (no forged index, CWE-345).
+                if !tr.steps.iter().any(|x| x.item == item) {
+                    return Err("trails checkpoint malformed".into());
+                }
+                tr.title
+            }
+        };
+        out.push((n, t));
+    }
+    Ok(out)
+}
+
+/// NXDB-58.11 keyed read: named trail `name` after the journal-tail `steps`, from its checkpoint entry (`ckpt`):
+/// the last waiting save of it replaces it (created at that record's time), forgets remove their item's steps and
+/// a trail left empty is gone.
+///
+/// # Errors
+/// A step that breaks a faculty rule.
+pub(crate) fn replay_trail(
+    name: &str,
+    ckpt: Option<NamedTrail>,
+    steps: &[TailStep<'_>],
+) -> Result<Option<NamedTrail>, String> {
+    let mut cur = ckpt;
+    for s in steps {
+        match *s {
+            TailStep::Save {
+                name: n,
+                title,
+                steps: st,
+                t,
+            } => {
+                check_trail(n, title, st)?;
+                if n == name {
+                    cur = Some(NamedTrail {
+                        title: title.to_string(),
+                        created_ms: t,
+                        steps: st.to_vec(),
+                    });
+                }
+            }
+            TailStep::Forget { item: z } => {
+                check_ref(z)?;
+                if let Some(tr) = cur.as_mut() {
+                    tr.steps.retain(|x| x.item != z);
+                    if tr.steps.is_empty() {
+                        cur = None;
+                    }
+                }
+            }
+            TailStep::Touch { .. } | TailStep::End { .. } => {}
+        }
+    }
+    Ok(cur)
+}
+
+/// NXDB-58.11 keyed read: the links of ONE `item` after the journal-tail operations `steps`, from its checkpoint
+/// links, the checkpoint counts and the checkpoint windows of the sessions the steps touch or end (`session`), with
+/// the same arithmetic as [`Trails::apply_touch`], so the answer equals a full decode. `Ok(None)` when a session or
+/// link cap could be passed on the way (what a full replay drops then depends on every link: decode instead).
+///
+/// # Errors
+/// A step that breaks a faculty rule, or a session entry that does not check.
+pub(crate) fn replay_item_links(
+    item: &str,
+    mut links: BTreeMap<String, Link>,
+    meta: Meta,
+    steps: &[TailStep<'_>],
+    mut session: impl FnMut(&str) -> Result<Option<Session>, String>,
+) -> Result<Option<BTreeMap<String, Link>>, String> {
+    // Every window a step names is read first: a forget changes the windows that later touches see.
+    let mut read: BTreeMap<&str, Option<Session>> = BTreeMap::new();
+    for s in steps {
+        if let TailStep::Touch { session: n, .. } | TailStep::End { session: n } = *s {
+            check_name(n)?;
+            if !read.contains_key(n) {
+                read.insert(n, session(n)?);
+            }
+        }
+    }
+    // The windows borrow their items from the read entries and the steps: a replay copies only the names of the
+    // links it changes (a tail of touches costs no string copies per window item).
+    let mut win: BTreeMap<&str, Option<VecDeque<&str>>> = read
+        .iter()
+        .map(|(n, s)| (*n, s.as_ref().map(|s| s.items.iter().map(String::as_str).collect())))
+        .collect();
+    // Upper bounds of the counts (a forget of a session never read only lowers the real ones).
+    let (mut n_links, mut n_sessions) = (meta.links, meta.sessions);
+    for s in steps {
+        match *s {
+            TailStep::Touch {
+                session: n,
+                item: y,
+                at,
+            } => {
+                check_ref(y)?;
+                let Some(w) = win.get_mut(n) else {
+                    return Ok(None);
+                };
+                if w.is_none() {
+                    if n_sessions >= MAX_SESSIONS as u64 {
+                        return Ok(None);
+                    }
+                    n_sessions += 1;
+                }
+                // Same steps as `window_push`: drop `y`, link it to the rest (nearest first), put it last.
+                let w = w.get_or_insert_with(VecDeque::new);
+                w.retain(|x| *x != y);
+                n_links += 2 * w.len() as u64;
+                if n_links > MAX_LINKS as u64 {
+                    return Ok(None);
+                }
+                if y == item {
+                    for (dist, o) in w.iter().rev().enumerate() {
+                        let l = bump(links.get(*o).copied(), add_q32(dist), at);
+                        links.insert((*o).to_string(), l);
+                    }
+                } else if let Some(dist) = w.iter().rev().position(|o| *o == item) {
+                    let l = bump(links.get(y).copied(), add_q32(dist), at);
+                    links.insert(y.to_string(), l);
+                }
+                w.push_back(y);
+                while w.len() > WINDOW {
+                    w.pop_front();
+                }
+            }
+            TailStep::End { session: n } => {
+                if win.get_mut(n).and_then(Option::take).is_some() {
+                    n_sessions = n_sessions.saturating_sub(1);
+                }
+            }
+            TailStep::Forget { item: z } => {
+                check_ref(z)?;
+                if z == item {
+                    links.clear();
+                } else {
+                    links.remove(z);
+                }
+                for w in win.values_mut() {
+                    if let Some(s) = w {
+                        s.retain(|x| *x != z);
+                        if s.is_empty() {
+                            *w = None;
+                            n_sessions = n_sessions.saturating_sub(1);
+                        }
+                    }
+                }
+            }
+            TailStep::Save { .. } => {}
+        }
+    }
+    Ok(Some(links))
+}
+
+impl Trails {
+    /// Links (each direction counts).
+    pub fn links(&self) -> usize {
+        self.link_count
+    }
+
+    /// Open sessions.
+    pub fn sessions(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Named trails.
+    pub fn trails(&self) -> usize {
+        self.trails.len()
+    }
+
+    /// Whether working session `name` is open.
+    pub fn has_session(&self, name: &str) -> bool {
+        self.sessions.contains_key(name)
+    }
+
+    /// Whether `item` is anywhere: linked, a step of a trail, or in a session window.
+    pub fn holds(&self, item: &str) -> bool {
+        self.links.contains_key(item)
+            || self.through.contains_key(item)
+            || self.sessions.values().any(|s| s.items.iter().any(|x| x == item))
+    }
+
+    /// Links of `item` (each direction counts, as [`Trails::links`]).
+    pub fn links_of(&self, item: &str) -> usize {
+        self.links.get(item).map_or(0, |m| m.len() * 2)
+    }
+
+    /// Strongest associates of `item` as of `now` (Unix ms), optionally of one kind, at most `limit` (<= 100).
+    ///
+    /// # Errors
+    /// `bad_ref`.
+    pub fn recall_at(&self, item: &str, kind: Option<&str>, limit: usize, now: i64) -> Result<Vec<Associate>, String> {
+        check_ref(item)?;
+        match self.links.get(item) {
+            Some(l) => rank(l, kind, limit, now),
+            None => rank(&BTreeMap::new(), kind, limit, now),
+        }
+    }
+
+    /// A named trail.
+    ///
+    /// # Errors
+    /// `bad_name`, `unknown_trail`.
+    pub fn trail(&self, name: &str) -> Result<&NamedTrail, String> {
+        check_name(name)?;
+        self.trails.get(name).ok_or_else(|| "unknown_trail".to_string())
+    }
+
+    /// Named trails through `item`: (name, title), by name.
+    ///
+    /// # Errors
+    /// `bad_ref`.
+    pub fn trails_through(&self, item: &str) -> Result<Vec<(String, String)>, String> {
+        check_ref(item)?;
+        Ok(self
+            .through
+            .get(item)
+            .into_iter()
+            .flatten()
+            .filter_map(|n| self.trails.get(n).map(|t| (n.clone(), t.title.clone())))
+            .collect())
+    }
+
+    /// Applies one touch (write and replay): links `item` to the session's window, then drops the weakest links
+    /// if the cap is passed.
+    pub(crate) fn apply_touch(&mut self, session: &str, item: &str, at: i64) -> Result<(), String> {
+        check_name(session)?;
+        check_ref(item)?;
+        if !self.sessions.contains_key(session) && self.sessions.len() >= MAX_SESSIONS {
+            // The least recently touched session goes (ties by name), so a body never stops taking touches.
+            if let Some(old) = self
+                .sessions
+                .iter()
+                .min_by(|a, b| a.1.last.cmp(&b.1.last).then_with(|| a.0.cmp(b.0)))
+                .map(|(k, _)| k.clone())
+            {
+                self.sessions.remove(&old);
+            }
+        }
+        let others = window_push(self.sessions.entry(session.to_string()).or_default(), item, at);
+        for (dist, other) in others.iter().enumerate() {
+            let add = add_q32(dist);
+            for (a, b) in [(item, other.as_str()), (other.as_str(), item)] {
+                let m = self.links.entry(a.to_string()).or_default();
+                let old = m.get(b).copied();
+                if old.is_none() {
+                    self.link_count += 1;
+                }
+                m.insert(b.to_string(), bump(old, add, at));
+            }
+        }
+        if self.link_count > MAX_LINKS {
+            self.drop_weakest(at);
+        }
+        Ok(())
+    }
+
+    /// Drops the weakest links (both directions, strength aged to `now`, ties by the item pair) down to
+    /// [`LINKS_AFTER_DROP`].
+    fn drop_weakest(&mut self, now: i64) {
+        let mut pairs: Vec<(u64, String, String)> = Vec::with_capacity(self.link_count / 2);
+        for (a, m) in &self.links {
+            for (b, &Link(s, t)) in m.range::<String, _>((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded)) {
+                pairs.push((decay(s, now.saturating_sub(t)), a.clone(), b.clone()));
+            }
+        }
+        pairs.sort();
+        for (_, a, b) in pairs {
+            if self.link_count <= LINKS_AFTER_DROP {
+                break;
+            }
+            self.remove_pair(&a, &b);
+        }
+    }
+
+    /// Removes the link between `a` and `b` (both directions).
+    fn remove_pair(&mut self, a: &str, b: &str) {
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(m) = self.links.get_mut(x) {
+                if m.remove(y).is_some() {
+                    self.link_count -= 1;
+                }
+                if m.is_empty() {
+                    self.links.remove(x);
+                }
+            }
+        }
+    }
+
+    /// Ends a session (forgets its window; links stay). An unknown session is nothing to do.
+    pub(crate) fn apply_end(&mut self, session: &str) -> Result<(), String> {
+        check_name(session)?;
+        self.sessions.remove(session);
+        Ok(())
+    }
+
+    /// Checks that a trail could be saved (the checks `apply_save` makes).
+    pub(crate) fn check_save(&self, name: &str, title: &str, steps: &[TrailStep]) -> Result<(), String> {
+        check_trail(name, title, steps)?;
+        if !self.trails.contains_key(name) && self.trails.len() >= MAX_TRAILS {
+            return Err("too_many_trails".into());
+        }
+        Ok(())
+    }
+
+    /// Saves (or replaces) a named trail written at journal time `t`.
+    pub(crate) fn apply_save(&mut self, name: &str, title: &str, steps: &[TrailStep], t: u64) -> Result<(), String> {
+        self.check_save(name, title, steps)?;
+        self.unindex(name);
+        let tr = NamedTrail {
+            title: title.to_string(),
+            created_ms: t,
+            steps: steps.to_vec(),
+        };
+        for s in &tr.steps {
+            self.through.entry(s.item.clone()).or_default().insert(name.to_string());
+        }
+        self.trails.insert(name.to_string(), tr);
+        Ok(())
+    }
+
+    /// Takes trail `name` out of the trails-through index.
+    fn unindex(&mut self, name: &str) {
+        if let Some(old) = self.trails.get(name) {
+            for s in &old.steps {
+                if let Some(set) = self.through.get_mut(&s.item) {
+                    set.remove(name);
+                    if set.is_empty() {
+                        self.through.remove(&s.item);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Forgets `item` everywhere: its links (both directions), its steps in named trails (a trail left empty is
+    /// removed) and its place in every session window. Returns the links removed (each direction counts).
+    pub(crate) fn apply_forget(&mut self, item: &str) -> Result<usize, String> {
+        check_ref(item)?;
+        let before = self.link_count;
+        let others: Vec<String> = self
+            .links
+            .get(item)
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        for b in others {
+            self.remove_pair(item, &b);
+        }
+        for name in self.through.remove(item).unwrap_or_default() {
+            if let Some(tr) = self.trails.get_mut(&name) {
+                tr.steps.retain(|s| s.item != item);
+                if tr.steps.is_empty() {
+                    self.trails.remove(&name);
+                }
+            }
+        }
+        for s in self.sessions.values_mut() {
+            s.items.retain(|x| x != item);
+        }
+        self.sessions.retain(|_, s| !s.items.is_empty());
+        Ok(before - self.link_count)
+    }
+
+    /// The checkpoint entries (keyed blocks; sorted, so equal states give equal bytes).
+    ///
+    /// # Errors
+    /// Sizes past the keyed-block index fields.
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        let mut m: BTreeMap<String, EntryRef<'_>> = BTreeMap::new();
+        let empty = || EntryRef {
+            l: None,
+            x: None,
+            s: None,
+            t: None,
+            m: None,
+        };
+        for (a, l) in &self.links {
+            m.entry(format!("i:{a}")).or_insert_with(empty).l = Some(l);
+        }
+        for (a, x) in &self.through {
+            m.entry(format!("i:{a}")).or_insert_with(empty).x = Some(x);
+        }
+        for (n, s) in &self.sessions {
+            m.entry(format!("s:{n}")).or_insert_with(empty).s = Some(s);
+        }
+        for (n, t) in &self.trails {
+            m.entry(format!("t:{n}")).or_insert_with(empty).t = Some(t);
+        }
+        m.insert(
+            META_KEY.into(),
+            EntryRef {
+                m: Some(Meta {
+                    links: self.link_count as u64,
+                    sessions: self.sessions.len() as u64,
+                }),
+                ..empty()
+            },
+        );
+        // The counts sit in a block of their own: a keyed recall after a waiting touch reads them every time.
+        crate::body_kb::encode_split(&m, &|k| k == META_KEY)
+    }
+
+    /// Rebuilds the faculty from checkpoint entries, checking every entry, the caps, that every link is stored
+    /// both ways with the same value, and that the counts and the trails-through index equal what the entries hold.
+    pub(crate) fn from_entries(e: BTreeMap<String, Entry>) -> Result<Self, String> {
+        let bad = || "trails checkpoint malformed".to_string();
+        let mut t = Trails::default();
+        let mut meta = None;
+        let mut through: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (k, v) in e {
+            match k.split_once(':') {
+                None if k == META_KEY => meta = Some(meta_entry(v)?),
+                Some(("i", item)) => {
+                    let (l, x) = item_entry(item, v)?;
+                    if let Some(l) = l {
+                        t.link_count += l.len();
+                        t.links.insert(item.to_string(), l);
+                    }
+                    if let Some(x) = x {
+                        through.insert(item.to_string(), x.into_iter().collect());
+                    }
+                }
+                Some(("s", name)) => {
+                    let w = session_entry(name, v)?;
+                    t.sessions.insert(name.to_string(), w);
+                }
+                Some(("t", name)) => {
+                    let tr = trail_entry(name, v)?;
+                    t.trails.insert(name.to_string(), tr);
+                }
+                _ => return Err(bad()),
+            }
+        }
+        let meta = meta.ok_or_else(bad)?;
+        if t.link_count > MAX_LINKS || t.sessions.len() > MAX_SESSIONS || t.trails.len() > MAX_TRAILS {
+            return Err(bad());
+        }
+        if meta.links != t.link_count as u64 || meta.sessions != t.sessions.len() as u64 {
+            return Err(bad());
+        }
+        for (a, m) in &t.links {
+            for (b, l) in m {
+                if t.links.get(b).and_then(|r| r.get(a)) != Some(l) {
+                    return Err(bad());
+                }
+            }
+        }
+        for (name, tr) in &t.trails {
+            for s in &tr.steps {
+                t.through.entry(s.item.clone()).or_default().insert(name.clone());
+            }
+        }
+        if t.through != through {
+            return Err(bad());
+        }
+        Ok(t)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_point_decay_matches_the_half_life() {
+        assert_eq!(decay(ONE_Q32, 0), ONE_Q32);
+        assert_eq!(decay(ONE_Q32, -5), ONE_Q32);
+        let half = decay(ONE_Q32, HALF_LIFE_MS);
+        assert!((half as i64 - (ONE_Q32 / 2) as i64).abs() <= 2, "{half}");
+        let quarter = decay(ONE_Q32, 2 * HALF_LIFE_MS);
+        assert!((quarter as i64 - (ONE_Q32 / 4) as i64).abs() <= 2, "{quarter}");
+        for dt in [1i64, 1_000, 86_400_000, 30 * 86_400_000, 500 * 86_400_000] {
+            let want = 0.5f64.powf(dt as f64 / HALF_LIFE_MS as f64);
+            let got = decay(ONE_Q32 * 1000, dt) as f64 / (ONE_Q32 * 1000) as f64;
+            assert!((got - want).abs() < 1e-9, "{dt}: {got} vs {want}");
+        }
+        assert_eq!(decay(u64::MAX, 0), u64::MAX);
+        assert_eq!(decay(ONE_Q32, 64 * HALF_LIFE_MS), 0);
+        assert_eq!(decay(ONE_Q32, i64::MAX), 0);
+        assert_eq!(add_q32(0), ONE_Q32);
+        assert_eq!(add_q32(1), ONE_Q32 / 2);
+        assert_eq!(add_q32(2), (ONE_Q32 + 1) / 3);
+        assert_eq!(bump(Some(Link(u64::MAX, 0)), ONE_Q32, 0).0, u64::MAX, "saturates");
+    }
+
+    #[test]
+    fn checks_and_caps() {
+        let mut t = Trails::default();
+        for bad in ["nokind", "exe:rm -rf", "url:", "file:a\nb", ""] {
+            assert_eq!(t.apply_touch("work", bad, 0).unwrap_err(), "bad_ref", "{bad}");
+        }
+        assert_eq!(t.apply_touch("a b", "file:x", 0).unwrap_err(), "bad_name");
+        assert_eq!(t.apply_touch(&"s".repeat(65), "file:x", 0).unwrap_err(), "bad_name");
+        let long = format!("file:{}", "a".repeat(MAX_REF_BYTES));
+        assert_eq!(t.apply_touch("w", &long, 0).unwrap_err(), "bad_ref");
+        let step = |i: &str| TrailStep {
+            item: i.into(),
+            note: None,
+        };
+        assert_eq!(t.check_save("n", "t", &[]).unwrap_err(), "bad_trail");
+        assert_eq!(t.check_save("n", "", &[step("file:a")]).unwrap_err(), "bad_trail");
+        assert_eq!(
+            t.check_save(
+                "n",
+                "t",
+                &[TrailStep {
+                    item: "file:a".into(),
+                    note: Some(String::new())
+                }]
+            )
+            .unwrap_err(),
+            "bad_trail"
+        );
+        assert_eq!(
+            t.check_save("n", "t", &vec![step("file:a"); MAX_STEPS + 1])
+                .unwrap_err(),
+            "bad_trail"
+        );
+        // Session cap: the least recently touched session goes.
+        for i in 0..=MAX_SESSIONS as i64 {
+            t.apply_touch(&format!("s{i}"), "file:x", i).unwrap();
+        }
+        assert_eq!(t.sessions(), MAX_SESSIONS);
+        assert!(!t.sessions.contains_key("s0") && t.sessions.contains_key("s1"));
+    }
+
+    #[test]
+    fn link_cap_drops_the_weakest_pairs() {
+        let mut t = Trails::default();
+        // Two new items per step, 1/1000 of a half-life apart, in 1,000 sessions: the run spans ~17 half-lives, so
+        // age outweighs the 1/(1+distance) spread and the oldest pairs are the weakest when the cap is passed.
+        // A touch never leaves more than MAX_LINKS behind, so the drop shows as the count going down.
+        let mut i = 0i64;
+        loop {
+            let before = t.links();
+            let s = format!("p{}", i % 1000);
+            t.apply_touch(&s, &format!("file:a{i}"), i * (HALF_LIFE_MS / 1000))
+                .unwrap();
+            t.apply_touch(&s, &format!("file:b{i}"), i * (HALF_LIFE_MS / 1000))
+                .unwrap();
+            i += 1;
+            assert!(t.links() <= MAX_LINKS);
+            if t.links() < before {
+                break;
+            }
+        }
+        assert!(t.links() <= LINKS_AFTER_DROP + 2 * WINDOW, "{}", t.links());
+        // Symmetric after the drop, and the newest pair survived.
+        for (a, m) in &t.links {
+            for (b, l) in m {
+                assert_eq!(t.links[b].get(a), Some(l));
+            }
+        }
+        let last = i - 1;
+        let linked = |a: &str, b: &str| t.links.get(a).is_some_and(|m| m.contains_key(b));
+        assert!(
+            linked(&format!("file:a{last}"), &format!("file:b{last}")),
+            "the newest pair stayed"
+        );
+        assert!(
+            !linked("file:a0", "file:b0") && !linked("file:b0", "file:a0"),
+            "the oldest pair went"
+        );
+        // The checkpoint round-trips.
+        let b = t.encode().unwrap();
+        let e = crate::body_kb::decode_all::<Entry>(&b, MAX_ENTRIES, MAX_KEY_BYTES).unwrap();
+        assert_eq!(Trails::from_entries(e).unwrap(), t);
+    }
+
+    #[test]
+    fn checkpoint_entries_are_checked() {
+        let mut t = Trails::default();
+        t.apply_touch("w", "file:a", 1).unwrap();
+        t.apply_touch("w", "file:b", 2).unwrap();
+        t.apply_save(
+            "n",
+            "title",
+            &[TrailStep {
+                item: "file:a".into(),
+                note: Some("why".into()),
+            }],
+            3,
+        )
+        .unwrap();
+        let enc = |m: &BTreeMap<String, serde_json::Value>| crate::body_kb::encode(m).unwrap();
+        let dec = |b: &[u8]| {
+            crate::body_kb::decode_all::<Entry>(b, MAX_ENTRIES, MAX_KEY_BYTES).and_then(Trails::from_entries)
+        };
+        let good: BTreeMap<String, serde_json::Value> =
+            crate::body_kb::decode_all(&t.encode().unwrap(), MAX_ENTRIES, MAX_KEY_BYTES).unwrap();
+        assert_eq!(dec(&enc(&good)).unwrap(), t);
+        let mut cases: Vec<BTreeMap<String, serde_json::Value>> = Vec::new();
+        // One direction of a link changed or missing.
+        let mut c = good.clone();
+        c.get_mut("i:file:a").unwrap()["l"]["file:b"][0] = 7.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c.get_mut("i:file:b").unwrap().as_object_mut().unwrap().remove("l");
+        cases.push(c);
+        // Counts that do not match, a missing meta entry, an unknown field, a wrong namespace.
+        let mut c = good.clone();
+        c.get_mut(META_KEY).unwrap()["m"]["links"] = 3.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c.remove(META_KEY);
+        cases.push(c);
+        let mut c = good.clone();
+        c.get_mut("t:n").unwrap()["extra"] = 1.into();
+        cases.push(c);
+        let mut c = good.clone();
+        c.insert("q:x".into(), serde_json::json!({"m": {"links": 0, "sessions": 0}}));
+        cases.push(c);
+        // A trails-through index that disagrees with the trails, a bad reference, a window too long.
+        let mut c = good.clone();
+        c.get_mut("i:file:a").unwrap()["x"] = serde_json::json!(["other"]);
+        cases.push(c);
+        let mut c = good.clone();
+        let v = c.remove("i:file:b").unwrap();
+        c.insert("i:exe:b".into(), v);
+        cases.push(c);
+        let mut c = good.clone();
+        c.get_mut("s:w").unwrap()["s"]["items"] =
+            serde_json::json!((0..17).map(|i| format!("file:{i}")).collect::<Vec<_>>());
+        cases.push(c);
+        for (i, c) in cases.iter().enumerate() {
+            assert!(dec(&enc(c)).is_err(), "case {i}");
+        }
+    }
+
+    #[test]
+    fn keyed_replay_gives_up_where_a_cap_could_drop() {
+        let w = |items: &[&str]| Session {
+            last: 0,
+            items: items.iter().map(|x| x.to_string()).collect(),
+        };
+        let touch = |session, item| TailStep::Touch { session, item, at: 5 };
+        let near = |links: usize, sessions: usize| Meta {
+            links: links as u64,
+            sessions: sessions as u64,
+        };
+        // A touch that may add links past the cap, or open a session past the cap: decode instead.
+        let one = [touch("a", "file:x")];
+        let open = |n: &str| Ok((n == "a").then(|| w(&["file:y"])));
+        assert_eq!(
+            replay_item_links("file:x", BTreeMap::new(), near(MAX_LINKS - 1, 1), &one, open).unwrap(),
+            None
+        );
+        let fresh = [touch("new", "file:x")];
+        assert_eq!(
+            replay_item_links("file:x", BTreeMap::new(), near(0, MAX_SESSIONS), &fresh, |_| Ok(None)).unwrap(),
+            None
+        );
+        // Below the caps it answers: the touch links x to y (distance 0 = full strength).
+        let got = replay_item_links("file:x", BTreeMap::new(), near(0, 1), &one, open)
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.get("file:y"), Some(&Link(ONE_Q32, 5)));
+        // A session ended in the tail no longer counts, so a new one fits again.
+        let steps = [TailStep::End { session: "a" }, touch("new", "file:x")];
+        assert!(
+            replay_item_links("file:x", BTreeMap::new(), near(0, MAX_SESSIONS), &steps, open)
+                .unwrap()
+                .is_some()
+        );
+        // A step that breaks a rule is an error, never skipped.
+        let bad = [touch("a", "exe:x")];
+        assert!(replay_item_links("file:x", BTreeMap::new(), near(0, 1), &bad, open).is_err());
+    }
+
+    #[test]
+    fn forget_removes_an_item_everywhere() {
+        let mut t = Trails::default();
+        for (i, it) in ["file:a", "file:b", "file:c"].iter().enumerate() {
+            t.apply_touch("w", it, i as i64).unwrap();
+        }
+        t.apply_save(
+            "n",
+            "t",
+            &[
+                TrailStep {
+                    item: "file:a".into(),
+                    note: None,
+                },
+                TrailStep {
+                    item: "file:b".into(),
+                    note: None,
+                },
+            ],
+            1,
+        )
+        .unwrap();
+        t.apply_save(
+            "only-a",
+            "t",
+            &[TrailStep {
+                item: "file:a".into(),
+                note: None,
+            }],
+            1,
+        )
+        .unwrap();
+        assert_eq!(t.apply_forget("file:a").unwrap(), 4);
+        assert!(!t.links.contains_key("file:a"));
+        assert_eq!(t.links(), 2);
+        assert_eq!(t.trail("n").unwrap().steps.len(), 1);
+        assert_eq!(t.trail("only-a").unwrap_err(), "unknown_trail");
+        assert!(t.sessions["w"].items.iter().all(|x| x != "file:a"));
+        assert!(t.trails_through("file:a").unwrap().is_empty());
+        let b = t.encode().unwrap();
+        let e = crate::body_kb::decode_all::<Entry>(&b, MAX_ENTRIES, MAX_KEY_BYTES).unwrap();
+        assert_eq!(Trails::from_entries(e).unwrap(), t);
+    }
+}

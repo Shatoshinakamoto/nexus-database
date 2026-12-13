@@ -1,9 +1,10 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v5`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `code-before/`, `body.lock` (`nxdb-embodied-v6`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v1`, NXDB-58.3), at the end of this page.
 
 **What:** the files of one embodied body: every faculty of an agent (wave 1: screen atlas, task ledger, the code
-graph's edit journal, the skill library and the competence ledger) in one hash-chained journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
+graph's edit journal, the skill library, the competence ledger and the associative trails) in one hash-chained
+journal plus a checkpoint. **Written by:** `nxdb body` and `nxdb::body::Body`
 (`crates/nxdb/src/body.rs`). **Read by:** the same, `nxdb db` (catalog members of kind `embodied`), later the
 runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 [features/embodied-body.md](../features/embodied-body.md).
@@ -26,7 +27,7 @@ left by a crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v5` (written since NXDB-58.5c); `-v4` .. `-v1` are still read (see the segment rule below; the next fold writes v5) |
+| `body_format` | string | `nxdb-embodied-v6` (written since NXDB-58.11; v5 since NXDB-58.5c); `-v5` .. `-v1` are still read (see the segment rule below; the next fold writes v6) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -37,30 +38,66 @@ Genesis head = SHA-256(`NXDB-BODY-V1\0genesis`) in lower-case hex. Decimals are 
 
 Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]}`, `ledger/json` =
 `{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3), `competence/json` =
-`{domain: [[ok, weight, at], ...]}` (v4 only), `competence/kb` = the same map as keyed blocks (since v5, below);
-strict JSON (unknown keys refused), at most 1 GiB each.
+`{domain: [[ok, weight, at], ...]}` (v4 only), `competence/kb` = the same map as keyed blocks (since v5, below),
+`trails/kb` = the trails faculty as keyed blocks (since v6, below); strict JSON (unknown keys refused), at most 1 GiB
+each.
 
 **Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
-+ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`). A missing one, or
++ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`).
+A missing one, or
 one from another version, is refused (a v2 checkpoint carrying `skills/json` is damage, not an upgrade). Faculties a
 version does not have start empty.
 
-**Keyed blocks (`competence/kb`, NXDB-58.5c, `crates/nxdb/src/body_kb.rs`):** one domain's outcomes can be read
-without decoding the others.
+**Keyed blocks (`competence/kb` NXDB-58.5c, `trails/kb` NXDB-58.11, `crates/nxdb/src/body_kb.rs`):** one key's value
+(one competence domain, one trails item) can be read without decoding the others.
 
 | Part | Bytes | Meaning |
 |---|---|---|
-| magic | 8 | `NXDBKB1\n` |
+| magic | 8 | `NXDBKB2\n` (KB2, written since NXDB-58.11); `NXDBKB1\n` (KB1, NXDB-58.5c) is still read |
 | `N`, `K` | u32 LE each | blocks, then bytes of all first keys |
-| index | N x 24 | per block: u64 LE start, u64 LE end (offsets in the segment), u32 LE key offset, u32 LE key length (in the key area) |
+| index | N x 56 (KB1: N x 24) | per block: u64 LE start, u64 LE end (offsets in the segment), u32 LE key offset, u32 LE key length (in the key area), and in KB2 the block's SHA-256 (32 bytes) |
 | keys | K | each block's first key, UTF-8, back to back |
-| blocks | rest | each a compact JSON object `{domain: [[ok, weight, at], ...]}`, keys ascending, filled to about 4 KiB (one domain may fill a block alone) |
+| blocks | rest | each a compact JSON object `{key: value, ...}` (competence: `{domain: [[ok, weight, at], ...]}`), keys ascending, filled to about 4 KiB (one key may fill a block alone; the trails counts `#` always sit alone) |
 
-Checks on read (all refused as `body_damaged`): spans contiguous from the end of the key area to the segment end,
-key offsets contiguous, keys valid UTF-8 and strictly ascending, at most 10,000 blocks (the domain cap) and 128-byte keys, each block's
-first key equal to its index key and its last key below the next block's first key; the outcomes of a domain read
-get the same checks as a full decode (`check_checkpoint_domain`). A keyed read hashes only the 64 KiB chunks the
-index and the one block touch.
+**Index attribute (KB2):** the segment's manifest entry carries `kb_index_sha256` = lowercase hex SHA-256 of header +
+index + keys. Segment attributes are part of the segment leaf, so the partition root covers it. A keyed read checks
+the index bytes against the attribute once, then each block it reads against that block's SHA-256 in the index, and
+reads only those bytes (`LazySegment::read_unverified`, never used without that check). `verify` recomputes the
+attribute from the segment and refuses a mismatch. KB1 segments have no attribute and are read through their 64 KiB
+chunks (each chunk SHA-checked against the manifest), as before.
+
+Checks on read (all refused as `body_damaged`): the index against its attribute (KB2), spans contiguous from the end of
+the key area to the segment end, key offsets contiguous, keys valid UTF-8 and strictly ascending, at most as many
+blocks as the faculty has keys (competence 10,000 blocks and 128-byte keys; trails 3,011,025 blocks and 1,026-byte
+keys), each block's bytes against its index hash (KB2), each block's first key equal to its index key and its last key
+below the next block's first key. A one-key read (NXDB-58.11) decodes only that key's value and skips the others
+unbuilt, but still checks every key of the block: strictly ascending (no duplicate can hide a value) and inside the
+block's range. The value read gets the same checks as a full decode (`check_checkpoint_domain`; the trails entry checks
+below). A full decode checks every block hash too.
+
+**Trails keys (`trails/kb`, v6, `crates/nxdb/src/body_trails.rs`):**
+
+| Key | Value | Checks |
+|---|---|---|
+| `#` | `{"m": {"links": n, "sessions": n}}`: link count (each direction) and open sessions; sorts first and sits in a block of its own (about 50 bytes), read by every keyed recall after a waiting touch | `links` <= 1,000,000, `sessions` <= 1,024; equal to what the entries hold (full decode) |
+| `i:<item>` | `{"l": {other: [strength_q32, at_ms], ...}, "x": [trail names]}`, either part optional, not both absent | item a valid reference (below); links non-empty, never to itself, each other a valid reference; strength fixed point (1.0 = 2^32, u64), `at_ms` i64; `x` sorted, unique, valid names. Full decode: every link stored both ways with the same value, `x` equal to the trails that hold the item |
+| `s:<session>` | `{"s": {"last": at_ms, "items": [refs]}}`: an open session's window, oldest first | name valid; 1..16 distinct valid references |
+| `t:<name>` | `{"t": {"title": t, "created_ms": t, "steps": [{"item": ref, "note"?: text}]}}` | as a save: title 1..256 printable bytes, 1..200 steps, notes 1..1024 printable bytes |
+
+References are `kind:rest` with kind in `symbol state task passage url file skill sound`, at most 1 KiB, no control
+characters; names 1..64 of `A-Z a-z 0-9 . _ -`. Unknown fields refused. At most 1,000,000 links, 1,024 sessions and
+10,000 trails.
+
+**Keyed trails reads (NXDB-58.11):** before the trails faculty is decoded, `recall` reads the item's block and replays
+the waiting journal-tail trails records for that one item (a touch written in this code's exact form,
+`{"k":"trail_touch","session":"<s>","item":"<i>","at":<n>}` with no escapes, is read from its text without a parse;
+any other form is parsed, so the result is the same): touches and ends against the windows of the sessions they
+name (read from their `s:` blocks first), forgets, with the same fixed-point arithmetic, so the answer equals a full
+decode. If a waiting touch could pass the session or link cap (counts from `#` plus an upper bound of what the tail
+adds), the faculty is decoded instead, because what a cap drops depends on every link. `trails_through` reads the
+item's `x` list and each listed trail's block (which must hold the item), with waiting saves and forgets applied;
+`trail_get` reads one `t:` block and applies them. Cross-entry checks (both directions, counts, the `x` index) run when
+the faculty is decoded and in `verify`.
 
 **Reading (NXDB-58.5b, 58.5c):** an open checks the attributes, the segment rule and each segment's size, and keeps one
 handle on the file; a segment's chunks are read and SHA-checked against the manifest, and the segment decoded, only
@@ -166,6 +203,10 @@ At most 10,000 domains and 5,000,000 outcomes per body.
 | `skill_count` | `name, ok` | skill known; one more whole run that succeeded (`ok: true`) or failed (v3) |
 | `skill_forget` | `name` | skill known; removed (history keeps it) (v3) |
 | `competence_record` | `domain, ok, weight, at` | domain valid; weight 1..1000; a new domain only under 10,000 domains; under 5,000,000 outcomes unless the domain is at its 100,000 cap (then its oldest outcome is dropped) (v4) |
+| `trail_touch` | `session, item, at` | name and reference valid; links `item` to the session's last 16 distinct items (`1 / (1 + distance)` each, added to the old strength aged to `at` with a 14-day half-life, fixed point); a new session past 1,024 drops the least recently touched one; past 1,000,000 links the weakest (aged to `at`) go down to 900,000 (v6) |
+| `trail_end` | `session` | name valid; the session's window is dropped (links stay) (v6) |
+| `trail_save` | `name, title, steps` | trail rules above; a new name only under 10,000 trails; `created_ms` = the record time (v6) |
+| `trail_forget` | `item` | reference valid; its links (both ways), its steps (a trail left empty goes) and its place in every window removed (v6) |
 
 Unknown `k` values and unknown fields are refused.
 
@@ -192,9 +233,9 @@ permissions as the body.
 
 ## Changing this format
 
-A new operation or field is a new format name (`nxdb-embodied-v6`, `nxdb-codegraph-v2`); readers refuse names they
-do not know (v5 readers still read v1..v4 bodies). A segment that changes encoding gets a new name with a span in
-`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (trails, waits, ...) adds its
+A new operation or field is a new format name (`nxdb-embodied-v7`, `nxdb-codegraph-v2`); readers refuse names they
+do not know (v6 readers still read v1..v5 bodies). A segment that changes encoding gets a new name with a span in
+`SEGMENTS` (`competence/json` v4 only, `competence/kb` v5 on). A faculty added later (waits, done criteria, ...) adds its
 operations and one checkpoint segment under a new format name: one line in `FORMATS` and one in `SEGMENTS`
 (`body.rs`), with a hostile-input test, a replay test and a verify test.
 
@@ -205,6 +246,8 @@ operations and one checkpoint segment under a new format name: one line in `FORM
 * The journal holds task titles, checks and results in clear text (it is owner-only, not encrypted): do not put
   secrets in task text (vault handles come with NXDB-58.17).
 * `trim` drops history before now: run it only when the time travel is no longer needed.
+* Trail items, titles and notes are stored in clear text (owner-only, not encrypted): an item such as
+  `url:https://host/path?token=...` keeps its query string, so keep secrets out of references and notes.
 * An imported skill (`skill_add` with `peer`) is checked against this atlas, but it still came from someone else:
   its steps are only offered one at a time and checked against the screen after each; an executor that acts on
   them keeps its own approvals.

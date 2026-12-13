@@ -58,7 +58,7 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 
 ### Body tools (NXDB-58.4)
 
-27 tools since NXDB-58.10 (skills and competence added). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
+31 tools since NXDB-58.11 (skills and competence added in 58.5 / 58.10, trails in 58.11). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
 lives in `crates/nxdb/src/mcp_body.rs`.
@@ -92,6 +92,10 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `competence_assess` | body | | `domain` (<= 128) | `{domain, successes, total, rate, lower, advice}` (NXDB-58.10); advice `act`, `act_with_checks` or `ask_person` |
 | `competence_report` | body | | none | `{domains: [assessment]}`, weakest first |
 | `competence_record` | body | yes | `domain` (<= 128), `ok` | `{recorded: true}`; journaled |
+| `trail_recall` | body | | `item` (reference, <= 1 KiB), `kind` (a reference kind), `limit` 1..100 (10) | `{associates: [{item, strength}], trails: [{name, title}]}` (NXDB-58.11, [trails](body-trails.md)) |
+| `trail_get` | body | | `name` (1..64 of `A-Z a-z 0-9 . _ -`) | `{title, steps: [{item, note}]}` (`note` null when absent); `unknown_trail` |
+| `trail_touch` | body | yes | `session` (name), `item` (reference) | `{touched: true}`; journaled |
+| `trail_save` | body | yes | `name`, `title` (1..256), `steps` 1..200 of `{item, note?}` | `{saved: true}`; journaled; `bad_trail`, `too_many_trails`, `record_too_large` |
 
 Read tools carry `readOnlyHint: true`; atlas and task writes `readOnlyHint: false, destructiveHint: false`;
 `code_replace` and `code_undo` `destructiveHint: true` (they overwrite source files; embodb marks them

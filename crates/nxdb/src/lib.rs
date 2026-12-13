@@ -46,6 +46,8 @@ mod body_kb;
 pub mod body_ledger;
 /// NXDB-58.5: the skill library of a body (EMB-5).
 pub mod body_skills;
+/// NXDB-58.11: associative trails of a body (EMB-11): learned links and named trails.
+pub mod body_trails;
 pub mod cache;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;

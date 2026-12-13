@@ -215,8 +215,16 @@ fn partition_root(seg_leaves: &[[u8; 32]], chunk_bytes: u64, attrs: &BTreeMap<St
     h.finalize().into()
 }
 
+/// Lowercase hex of `b`. NXDB-58.11: written from a table (a `format!` per byte made the manifest check at every
+/// open cost ~15 µs for a 6-segment checkpoint, and every chunk read paid it again); same output.
 pub(crate) fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    const H: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(b.len() * 2);
+    for &x in b {
+        s.push(H[(x >> 4) as usize] as char);
+        s.push(H[(x & 15) as usize] as char);
+    }
+    s
 }
 
 fn unhex32(s: &str) -> Option<[u8; 32]> {
@@ -756,6 +764,22 @@ impl LazySegment {
         .clone()
     }
 
+    /// Bytes `start..end` of the segment read from the file WITHOUT their chunk check (NXDB-58.11: keyed blocks
+    /// carry finer hashes than the 64 KiB chunks, so hashing whole chunks to read 4 KiB is wasted).
+    ///
+    /// # Security
+    /// The caller must check every byte returned against a SHA-256 that itself comes from the verified manifest
+    /// (directly, or through bytes checked that way) before using it (NIST SI-7, CWE-345); `body_kb.rs` is the only
+    /// caller. The range is checked against the segment length (CWE-125) and bounded by it (CWE-400).
+    pub(crate) fn read_unverified(&self, start: u64, end: u64) -> std::result::Result<Vec<u8>, String> {
+        if start > end || end > self.length {
+            return Err("range past the end of the segment".into());
+        }
+        let mut buf = vec![0u8; (end - start) as usize];
+        read_exact_at(&self.file, &mut buf, self.offset + start).map_err(|e| format!("read failed: {e}"))?;
+        Ok(buf)
+    }
+
     /// Bytes `start..end` of the segment, every chunk they touch checked.
     pub(crate) fn read(&self, start: u64, end: u64) -> std::result::Result<Vec<u8>, String> {
         if start > end || end > self.length {
@@ -869,6 +893,14 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_is_lowercase_two_digits_per_byte() {
+        let all: Vec<u8> = (0..=255).collect();
+        let want: String = all.iter().map(|x| format!("{x:02x}")).collect();
+        assert_eq!(hex(&all), want);
+        assert_eq!(hex(&[]), "");
+    }
 
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("nxdb-part-{tag}-{}", std::process::id()));

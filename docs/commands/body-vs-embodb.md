@@ -12,7 +12,7 @@ cd scripts/bench/body_vs_embodb
 CARGO_TARGET_DIR=/tmp/bodybench-target cargo build --release --offline
 /tmp/bodybench-target/release/body-vs-embodb --dir NEW_SCRATCH_DIR [--screens N] [--pix M] [--tasks T] [--seed S] \
     [--code-tree DIR [--code-only]] [--mcp ROUNDS [--mcp-only]] [--skills CHAINS [--skills-only]] \
-    [--competence OUTCOMES [--competence-only]] > result.json
+    [--competence OUTCOMES [--competence-only]] [--trails TOUCHES [--trails-only]] > result.json
 ```
 
 **Privileges:** an ordinary user; writes only inside the new scratch folder (it refuses an existing one). No network.
@@ -36,6 +36,8 @@ so SQLite and the other shared crates are the versions nexus-engine pins); it is
 | `--skills-only` | switch | off | With `--skills`: run only `J_skills` |
 | `--competence OUTCOMES` | int | none | NXDB-58.10: also run workload `K_competence` with this many outcomes (20,000 in the published run) |
 | `--competence-only` | switch | off | With `--competence`: run only `K_competence` |
+| `--trails TOUCHES` | int | none | NXDB-58.11: also run workload `L_trails` with this many touches (3,000 in the published run) |
+| `--trails-only` | switch | off | With `--trails`: run only `L_trails` |
 
 **Workloads and output** (one JSON object of numbers; no screen or task text):
 
@@ -50,7 +52,8 @@ so SQLite and the other shared crates are the versions nexus-engine pins); it is
 | `G_verify` | NXDB full verify (chain + replay) vs embodb ledger chain check (embodb's atlas has no chain) |
 | `I_mcp` | MCP servers: `nxdb mcp`'s server (body + code root, `--allow-write`) and `nexus-embodb mcp`'s server (atlas + ledger + code, `allow_write`) built in process over two copies of one generated 40-file Rust project; per round the same JSON-RPC calls (`atlas_observe`, `atlas_record`, `atlas_plan`, `task_add`, `task_next`, `task_start`, `task_finish`, `code_find`, `code_read`, `code_replace`, `code_undo`), whole-call latency per tool (parse, validate, act, answer), answers compared (state ids, routes, task ids, ready lists, handles, symbol text, final checklist), both trees checked back to the original; start time (open + index) |
 | `J_skills` | skills: CHAINS chains of 9 screens recorded on both atlases (every edge 2 successes, every fourth also a failure; every third step a `type` step), one skill compiled per chain (`min_successes` 2), `suggest` over 20 labelled pairs, every skill run once (every tenth reports its start screen at step 2: diverged + replan), every skill exported, every fifth forgotten and cross-imported (NXDB takes embodb's export, embodb NXDB's), reopen to the first list (NXDB with the writer still open: `nxdb_live_tail`, `tail_records_live`; as the writer left it after `close`: `nxdb_as_left`, `tail_records_as_left`; and after a fold; embodb skills only and skills + atlas); `close_us` = the writer's close (its fold); everything compared (0 mismatches expected); latency per call; bytes |
-| `K_competence` | competence: OUTCOMES outcomes over 200 domains (whole weights 1..5, times over 400 days, a success rate per domain) recorded on both; every domain assessed (every field compared bit for bit); report order compared; a 1,000-screen atlas recorded on both and `app:sim` seeded from it (counts compared); reopen to the first assessment: both writers still open (`nxdb_live_tail`, `embodb_live`), as the writers left the stores (`nxdb_as_left` after `close`, `embodb`), after a fold, and the worst live tail (`nxdb_live_tail_worst`: a writer one record short of its in-session fold, its outcomes in another domain; `tail_records_live_worst`); `close_us`; `same` = every reopen's answer equals embodb's bit for bit; latency per call; bytes |
+| `K_competence` | competence: OUTCOMES outcomes over 200 domains (whole weights 1..5, times over 400 days, a success rate per domain) recorded on both; every domain assessed (every field compared bit for bit); report order compared; a 1,000-screen atlas recorded on both and `app:sim` seeded from it (counts compared); reopen to the first assessment: both writers still open (`nxdb_live_tail`, `embodb_live`), as the writers left the stores (`nxdb_as_left` after `close`, `embodb`), after a fold, and the worst live tail (`nxdb_live_tail_worst`: a writer one record short of its in-session fold, its outcomes in another domain; `tail_records_live_worst`); each reopen time is the median of 7 fresh opens (since NXDB-58.11; before, one open); `close_us`; `same` = every reopen's answer equals embodb's bit for bit; latency per call; bytes |
+| `L_trails` | trails: 600 items over 30 topics, sessions of 20..80 touches mostly inside one topic until TOUCHES touches, 200 named trails (3..10 annotated steps), on both with the same timestamps; 500 recalls (some by kind) compared (`recall_same_order`, `max_strength_diff_at_rank`, `max_strength_diff_same_item`), 500 `trails_through` compared; reopen to the first recall, each the median of 7 fresh opens: writers still open (`nxdb_live_tail`, `embodb_live`, `tail_records_live`), as left after `close` (`nxdb_as_left`, `embodb`), after a fold, and the worst live tail (`nxdb_live_tail_worst`: a writer one record short of its in-session fold, touching new items in a new session; `tail_records_live_worst`); `same` = every reopen's answer equals embodb's; then 50 forgets (counts compared) and 100 recalls again (`recall_same_after_forgets_of_100`); `close_us`; latency per call; bytes |
 | `H_code` | code graph: index time; every file's outline (handle, kind, spans, hash) and 300 sampled names' references compared; reopen; outline / find / refs / read latency on 1,000 random picks; 200 replace + undo pairs (each side's edits journaled); bytes of each index; NXDB verify of the edit journal and undo files |
 
 Both sides write durably on every call: NXDB one journal line + `fdatasync`; embodb SQLite autocommit with its
@@ -72,6 +75,8 @@ task. **Environment variables:** none read.
 for s in 59 60 61; do /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-sk-$s --skills 200 --skills-only --seed $s > bb-sk-$s.json; done
 # NXDB-58.10: competence, 20,000 outcomes, three seeds
 for s in 59 60 61; do /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-co-$s --competence 20000 --competence-only --seed $s > bb-co-$s.json; done
+# NXDB-58.11: trails, 3,000 touches, three seeds
+for s in 59 60 61; do /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-tr-$s --trails 3000 --trails-only --seed $s > bb-tr-$s.json; done
 ```
 
 **Security of `--code-tree`:** the tree is copied (regular files only) into the new scratch folder and every edit and
@@ -80,4 +85,4 @@ undo runs on the copy; the output holds counts and timings only, never source te
 Results: [research/nxdb58-body-wave1.md](../research/nxdb58-body-wave1.md),
 [research/nxdb58-code-graph.md](../research/nxdb58-code-graph.md),
 [research/nxdb58-mcp-body.md](../research/nxdb58-mcp-body.md), [research/nxdb58-skills.md](../research/nxdb58-skills.md),
-[research/nxdb58-competence.md](../research/nxdb58-competence.md).
+[research/nxdb58-competence.md](../research/nxdb58-competence.md), [research/nxdb58-trails.md](../research/nxdb58-trails.md).

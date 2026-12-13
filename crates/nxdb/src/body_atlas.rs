@@ -304,7 +304,7 @@ impl PixIndex {
 
 /// SHA-256 as lower-case hex.
 pub(crate) fn sha256_hex(b: &[u8]) -> String {
-    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    crate::partition::hex(&Sha256::digest(b))
 }
 
 /// Allow-listed app ids (CWE-20): 1..=64 of `[A-Za-z0-9._:-]`.

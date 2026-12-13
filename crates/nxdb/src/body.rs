@@ -1,18 +1,18 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v5` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v6` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
-//          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5) and the
-//          competence ledger of body_competence.rs (58.10)).
+//          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
+//          competence ledger of body_competence.rs (58.10) and the associative trails of body_trails.rs (58.11)).
 //          Every change is ONE hash-chained journal record; the state is folded into a chunk-verified checkpoint
 //          partition now and then; opening reads the checkpoint plus the journal tail. One timeline gives crash
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v5`; v1..v4 still read; see SEGMENTS):
+// Folder layout (format `nxdb-embodied-v6`; v1..v5 still read; see SEGMENTS):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
-//                               `competence/json` in v4)
+//                               `competence/json` in v4; and trails: `trails/kb` keyed blocks since v6)
 //   body-<20 digits>.journal    the journal; the number is the base sequence (the record before its first one)
 //   base-<20 digits>.nxdbp      the state at the base sequence (only after `trim`; genesis needs none)
 //   body.lock                   advisory OS lock: one writer at a time
@@ -52,6 +52,7 @@ use crate::body_competence::{self, Assessment, Competence, Outcome};
 use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
+use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
 use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -64,7 +65,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
-pub const FORMAT: &str = "nxdb-embodied-v5";
+pub const FORMAT: &str = "nxdb-embodied-v6";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
@@ -73,19 +74,22 @@ pub const FORMAT_V2: &str = "nxdb-embodied-v2";
 pub const FORMAT_V3: &str = "nxdb-embodied-v3";
 /// The format before NXDB-58.5c (competence as one JSON object): still read.
 pub const FORMAT_V4: &str = "nxdb-embodied-v4";
+/// The format before NXDB-58.11 (no trails): still read.
+pub const FORMAT_V5: &str = "nxdb-embodied-v5";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 5] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT];
+const FORMATS: [&str; 6] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
 /// Checkpoint segments: name, the format version that brought it in, the last version that holds it.
-const SEGMENTS: [(&str, usize, usize); 6] = [
+const SEGMENTS: [(&str, usize, usize); 7] = [
     ("atlas/json", 1, NOW),
     ("ledger/json", 1, NOW),
     ("code/json", 2, NOW),
     ("skills/json", 3, NOW),
     ("competence/json", 4, 4),
     ("competence/kb", 5, NOW),
+    ("trails/kb", 6, NOW),
 ];
 /// Longest competence domain name (bytes), as `body_competence::check_domain` allows.
 const MAX_DOMAIN_BYTES: usize = 128;
@@ -204,6 +208,18 @@ pub enum Op {
         weight: u32,
         at: i64,
     },
+    /// `item` was touched in working session `session` at `at` (Unix ms, as given by the caller; NXDB-58.11).
+    TrailTouch { session: String, item: String, at: i64 },
+    /// A working session ended (its window is forgotten; links stay).
+    TrailEnd { session: String },
+    /// A named trail was saved or replaced (its time is the record time).
+    TrailSave {
+        name: String,
+        title: String,
+        steps: Vec<TrailStep>,
+    },
+    /// An item was forgotten everywhere (links, trail steps, session windows).
+    TrailForget { item: String },
 }
 
 /// Journal-tail operations one faculty may hold before it is decoded (bytes of their journal lines). Past this the
@@ -223,6 +239,9 @@ struct Src {
     op_bytes: u64,
     /// Validated block index of a keyed-blocks segment, read on the first keyed read (NXDB-58.5c).
     kb_index: Option<body_kb::Index>,
+    /// The segment's `kb_index_sha256` manifest attribute (NXDB-58.11, KB2): the index is then checked against it
+    /// and each block against its index hash, instead of through 64 KiB chunks.
+    kb_index_sha: Option<String>,
     /// This faculty's number (see `faculty_of`): every waiting operation must parse to one of its operations.
     fac: usize,
 }
@@ -292,11 +311,17 @@ impl<T> Lazy<T> {
 
     /// Faculty number `fac` (see `faculty_of`), decoded from `seg` on first use (`None` = absent segment = `{}`).
     fn pending(seg: Option<LazySegment>, fac: usize) -> Self {
+        Self::pending_kb(seg, fac, None)
+    }
+
+    /// As [`Lazy::pending`], for a keyed-blocks segment with its index attribute (from the verified manifest).
+    fn pending_kb(seg: Option<LazySegment>, fac: usize, kb_index_sha: Option<String>) -> Self {
         Lazy {
             cell: OnceLock::new(),
             src: Mutex::new(Src {
                 seg,
                 fac,
+                kb_index_sha,
                 ..Src::default()
             }),
         }
@@ -564,11 +589,47 @@ fn competence_op(c: &mut Competence, op: &Op, _t: u64) -> Result<(), String> {
     }
 }
 
+/// Trails from a v6 `trails/kb` segment (keyed blocks, NXDB-58.11); an older body (no segment) has none.
+fn dec_trails(b: &[u8], ops: &[(Op, u64)]) -> Result<Trails, String> {
+    let t = if b == b"{}" {
+        Trails::default()
+    } else {
+        let e = body_kb::decode_all::<body_trails::Entry>(b, body_trails::MAX_ENTRIES, body_trails::MAX_KEY_BYTES)?;
+        Trails::from_entries(e)?
+    };
+    with_ops(t, ops, trails_op)
+}
+
+fn trails_op(tr: &mut Trails, op: &Op, t: u64) -> Result<(), String> {
+    match op {
+        Op::TrailTouch { session, item, at } => tr.apply_touch(session, item, *at),
+        Op::TrailEnd { session } => tr.apply_end(session),
+        Op::TrailSave { name, title, steps } => tr.apply_save(name, title, steps, t),
+        Op::TrailForget { item } => tr.apply_forget(item).map(|_| ()),
+        _ => Err("not a trails operation".into()),
+    }
+}
+
+/// Reads one trails checkpoint entry by key (`None` = absent).
+type TrailsRead<'a> = dyn Fn(&str) -> Result<Option<body_trails::Entry>, String> + 'a;
+
+/// A waiting trails operation as the keyed replay sees it (`Src::parse` has checked it is a trails one).
+fn trail_step(op: &Op, t: u64) -> Option<body_trails::TailStep<'_>> {
+    use body_trails::TailStep;
+    match op {
+        Op::TrailTouch { session, item, at } => Some(TailStep::Touch { session, item, at: *at }),
+        Op::TrailEnd { session } => Some(TailStep::End { session }),
+        Op::TrailForget { item } => Some(TailStep::Forget { item }),
+        Op::TrailSave { name, title, steps } => Some(TailStep::Save { name, title, steps, t }),
+        _ => None,
+    }
+}
+
 fn load_atlas(l: &Lazy<Atlas>, radius: Option<u32>) -> Result<&Atlas, String> {
     l.get(&|b, ops| dec_atlas(b, ops, radius))
 }
 
-/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence.
+/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails.
 fn faculty_of(op: &Op) -> usize {
     match op {
         Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } => 0,
@@ -580,6 +641,7 @@ fn faculty_of(op: &Op) -> usize {
         Op::CodeEdit { .. } | Op::CodeUndo { .. } => 2,
         Op::SkillAdd { .. } | Op::SkillCount { .. } | Op::SkillForget { .. } => 3,
         Op::CompetenceRecord { .. } => 4,
+        Op::TrailTouch { .. } | Op::TrailEnd { .. } | Op::TrailSave { .. } | Op::TrailForget { .. } => 5,
     }
 }
 
@@ -590,6 +652,7 @@ struct Faculties {
     code: Lazy<CodeEdits>,
     skills: Lazy<Skills>,
     competence: Lazy<Competence>,
+    trails: Lazy<Trails>,
     /// Picture-match radius set before the atlas was decoded (runtime setting, applied when it is).
     radius: Option<u32>,
     /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
@@ -607,6 +670,7 @@ impl Faculties {
             code: Lazy::ready(CodeEdits::default()),
             skills: Lazy::ready(Skills::default()),
             competence: Lazy::ready(Competence::default()),
+            trails: Lazy::ready(Trails::default()),
             radius: None,
             competence_kb: true,
             current_format: true,
@@ -670,8 +734,15 @@ impl Faculties {
                     return Ok(None);
                 };
                 if src.kb_index.is_none() {
-                    src.kb_index =
-                        Some(body_kb::read_index(seg, body_competence::MAX_DOMAINS, MAX_DOMAIN_BYTES).map_err(dmg)?);
+                    src.kb_index = Some(
+                        body_kb::read_index(
+                            seg,
+                            body_competence::MAX_DOMAINS,
+                            MAX_DOMAIN_BYTES,
+                            src.kb_index_sha.as_deref(),
+                        )
+                        .map_err(dmg)?,
+                    );
                 }
                 let src = &*src;
                 let ix = src.kb_index.as_ref().ok_or("body_damaged: a faculty is unusable")?;
@@ -708,6 +779,124 @@ impl Faculties {
             .map(Option::flatten)
     }
 
+    fn trails(&self) -> Result<&Trails, String> {
+        self.trails.get(&dec_trails)
+    }
+
+    /// Runs `f` with a reader of the trails checkpoint blocks and the waiting journal-tail trail operations (touches
+    /// borrowed from their text, see [`touch_text`]; any other parsed), before the faculty is decoded (NXDB-58.11).
+    /// `None` when it is decoded or the body has no trails segment (an older format): use the faculty.
+    ///
+    /// `skip` lists the leading tags of waiting records this read does not use (they change nothing it answers).
+    ///
+    /// # Security
+    /// The block index is checked against its manifest attribute and each block against its SHA-256 in the index
+    /// (KB2; KB1 blocks through their chunks) before use (NIST SI-7), and every value is shape-checked by the
+    /// faculty's entry rules; the cross-entry checks (links stored both ways, counts) run when the faculty is decoded
+    /// and in `verify`. A skipped record was chain- and hash-checked at open like every other; it is parsed and
+    /// checked when the faculty is decoded and by `verify` (as a competence read skips other domains' records).
+    fn trails_keyed<R>(
+        &self,
+        skip: &[&str],
+        f: impl FnOnce(&TrailsRead<'_>, &[body_trails::TailStep<'_>]) -> Result<Option<R>, String>,
+    ) -> Result<Option<R>, String> {
+        let dmg = |e: String| {
+            if e.starts_with("body_damaged") {
+                e
+            } else {
+                format!("body_damaged: {e}")
+            }
+        };
+        self.trails
+            .with_src(|src| {
+                let Some(seg) = src.seg.as_ref() else {
+                    return Ok(None);
+                };
+                if src.kb_index.is_none() {
+                    src.kb_index = Some(
+                        body_kb::read_index(
+                            seg,
+                            body_trails::MAX_ENTRIES,
+                            body_trails::MAX_KEY_BYTES,
+                            src.kb_index_sha.as_deref(),
+                        )
+                        .map_err(dmg)?,
+                    );
+                }
+                let src = &*src;
+                let ix = src.kb_index.as_ref().ok_or("body_damaged: a faculty is unusable")?;
+                // Waiting touches are read from their text (no parse); records of a kind this read does not use
+                // (`skip`: exact leading tags, so such a text is that operation if it parses at all) wait for the
+                // faculty's decode, which parses and checks them; any other operation is parsed and checked now.
+                let mut tails = Vec::with_capacity(src.ops.len());
+                for o in &src.ops {
+                    let text = src.text(o).map_err(dmg)?;
+                    if skip.iter().any(|p| text.starts_with(p)) {
+                        continue;
+                    }
+                    tails.push(match touch_text(text) {
+                        Some((session, item, at)) => TrailTail::Touch { session, item, at },
+                        None => TrailTail::Op(src.parse(o).map_err(dmg)?, o.t),
+                    });
+                }
+                let steps: Vec<_> = tails.iter().filter_map(TrailTail::step).collect();
+                let get = |k: &str| body_kb::read_one::<body_trails::Entry>(seg, ix, k).map_err(dmg);
+                f(&get, &steps).map_err(dmg)
+            })
+            .map(Option::flatten)
+    }
+
+    /// The links of `item` read from its block, with the waiting touches, ends and forgets replayed for it
+    /// (NXDB-58.11). `None` = decode the faculty (it is decoded, the body is older, or a cap could be passed).
+    fn trails_keyed_links(&self, item: &str) -> Result<Option<BTreeMap<String, Link>>, String> {
+        // A save changes no link.
+        self.trails_keyed(&[SAVE_TAG], |get, steps| {
+            // The counts matter only for a waiting touch (its cap checks); the entry sits in the first block.
+            let meta = if steps.iter().any(|s| matches!(s, body_trails::TailStep::Touch { .. })) {
+                body_trails::meta_entry(get(body_trails::META_KEY)?.ok_or("trails checkpoint malformed")?)?
+            } else {
+                body_trails::Meta { links: 0, sessions: 0 }
+            };
+            let links = match get(&format!("i:{item}"))? {
+                Some(e) => body_trails::item_entry(item, e)?.0.unwrap_or_default(),
+                None => BTreeMap::new(),
+            };
+            body_trails::replay_item_links(item, links, meta, steps, |n| {
+                get(&format!("s:{n}"))?
+                    .map(|e| body_trails::session_entry(n, e))
+                    .transpose()
+            })
+        })
+    }
+
+    /// The named trails through `item` (name, title) read from blocks, with the waiting saves and forgets replayed
+    /// for it (NXDB-58.11). `None` = decode the faculty (it is decoded or the body is older).
+    fn trails_keyed_through(&self, item: &str) -> Result<Option<Vec<(String, String)>>, String> {
+        // Touches and ends change no named trail.
+        self.trails_keyed(&[TOUCH_TAG, END_TAG], |get, steps| {
+            let names = match get(&format!("i:{item}"))? {
+                Some(e) => body_trails::item_entry(item, e)?.1.unwrap_or_default(),
+                None => Vec::new(),
+            };
+            body_trails::replay_item_through(item, names, steps, |n| {
+                body_trails::trail_entry(n, get(&format!("t:{n}"))?.ok_or("trails checkpoint malformed")?)
+            })
+            .map(Some)
+        })
+    }
+
+    /// Named trail `name` read from its block, with the waiting saves and forgets replayed (NXDB-58.11):
+    /// `Some(None)` = no such trail; `None` = decode the faculty (it is decoded or the body is older).
+    fn trails_keyed_trail(&self, name: &str) -> Result<Option<Option<NamedTrail>>, String> {
+        self.trails_keyed(&[TOUCH_TAG, END_TAG], |get, steps| {
+            let ckpt = match get(&format!("t:{name}"))? {
+                Some(e) => Some(body_trails::trail_entry(name, e)?),
+                None => None,
+            };
+            body_trails::replay_trail(name, ckpt, steps).map(Some)
+        })
+    }
+
     fn set_radius(&mut self, radius: u32) {
         self.radius = Some(radius);
         if let Some(a) = self.atlas.cell.get_mut() {
@@ -715,14 +904,15 @@ impl Faculties {
         }
     }
 
-    /// Which faculties are decoded (atlas, ledger, code, skills, competence).
-    fn loaded(&self) -> [bool; 5] {
+    /// Which faculties are decoded (atlas, ledger, code, skills, competence, trails).
+    fn loaded(&self) -> [bool; 6] {
         [
             self.atlas.is_loaded(),
             self.ledger.is_loaded(),
             self.code.is_loaded(),
             self.skills.is_loaded(),
             self.competence.is_loaded(),
+            self.trails.is_loaded(),
         ]
     }
 
@@ -738,7 +928,8 @@ impl Faculties {
                 let s = self.skills.get_mut(&dec_skills)?;
                 skills_op(s, op, t, Some(atlas))
             }
-            _ => competence_op(self.competence_mut()?, op, t),
+            4 => competence_op(self.competence_mut()?, op, t),
+            _ => trails_op(self.trails.get_mut(&dec_trails)?, op, t),
         }
     }
 
@@ -761,7 +952,8 @@ impl Faculties {
             1 => self.ledger.defer(line, bytes)?,
             2 => self.code.defer(line, bytes)?,
             3 => self.skills.defer(line, bytes)?,
-            _ => self.competence.defer(line, bytes)?,
+            4 => self.competence.defer(line, bytes)?,
+            _ => self.trails.defer(line, bytes)?,
         };
         if kept {
             return Ok(());
@@ -800,12 +992,17 @@ impl Faculties {
             Some(b) => b,
             None => body_kb::encode(&self.competence()?.domains)?,
         };
+        let trails = match if pass { self.trails.raw()? } else { None } {
+            Some(b) => b,
+            None => self.trails()?.encode()?,
+        };
         let v = vec![
             ("atlas/json", atlas),
             ("ledger/json", ledger),
             ("code/json", code),
             ("skills/json", skills),
             ("competence/kb", competence),
+            ("trails/kb", trails),
         ];
         debug_assert!(v
             .iter()
@@ -924,6 +1121,7 @@ fn tag_faculty(op: &str) -> Option<usize> {
         ("code_", 2),
         ("skill_", 3),
         ("competence_", 4),
+        ("trail_", 5),
     ]
     .iter()
     .find(|(p, _)| tag.starts_with(p))
@@ -937,6 +1135,54 @@ fn competence_domain_of(op: &str) -> Option<&str> {
     let rest = op.strip_prefix(r#"{"k":"competence_record","domain":""#)?;
     let d = &rest[..rest.find('"')?];
     (!d.contains('\\')).then_some(d)
+}
+
+/// Leading text of the trails operations as this code writes them (exact: serde refuses a second `k`, so a text that
+/// starts so and parses at all is that operation).
+const TOUCH_TAG: &str = r#"{"k":"trail_touch","#;
+const END_TAG: &str = r#"{"k":"trail_end","#;
+const SAVE_TAG: &str = r#"{"k":"trail_save","#;
+
+/// A trail touch read straight from its text (session, item, time) when the text is exactly the form this code
+/// writes (`{"k":"trail_touch","session":"<s>","item":"<i>","at":<n>}`, no escapes, no control characters, a
+/// canonical integer); `None` = parse it (NXDB-58.11: a keyed recall replays every waiting touch, and this is what
+/// keeps that replay from parsing and copying each one).
+///
+/// # Security
+/// Exact: such a text is valid JSON whose strings are their bytes, so serde gives the same operation (test
+/// `touch_text_equals_the_parse`); any other text takes the full parse, which refuses what it must. Names and
+/// refs are checked again by the replay (`check_name`, `check_ref`).
+fn touch_text(op: &str) -> Option<(&str, &str, i64)> {
+    let rest = op.strip_prefix(r#"{"k":"trail_touch","session":""#)?;
+    let (session, rest) = rest.split_once('"')?;
+    let (item, rest) = rest.strip_prefix(r#","item":""#)?.split_once('"')?;
+    let at = rest.strip_prefix(r#","at":"#)?.strip_suffix('}')?;
+    let plain = |v: &str| v.bytes().all(|b| b >= 0x20 && b != b'\\');
+    let digits = at.strip_prefix('-').unwrap_or(at);
+    let canonical_int = !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && at != "-0";
+    if !plain(session) || !plain(item) || !canonical_int {
+        return None;
+    }
+    Some((session, item, at.parse().ok()?))
+}
+
+/// One waiting trail operation for a keyed read: a touch borrowed from its text ([`touch_text`]) or any operation
+/// parsed, with its record time.
+enum TrailTail<'a> {
+    Touch { session: &'a str, item: &'a str, at: i64 },
+    Op(Op, u64),
+}
+
+impl TrailTail<'_> {
+    fn step(&self) -> Option<body_trails::TailStep<'_>> {
+        match self {
+            TrailTail::Touch { session, item, at } => Some(body_trails::TailStep::Touch { session, item, at: *at }),
+            TrailTail::Op(op, t) => trail_step(op, *t),
+        }
+    }
 }
 
 /// Stored lease id of a token: 32 hex characters of SHA-256 (CWE-256: the token itself is never stored).
@@ -1157,19 +1403,23 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
             .map(Some)
             .map_err(|_| "the body checkpoint does not open".to_string())
     };
+    // NXDB-58.11: a keyed-blocks segment's index hash, from the verified manifest (covered by the partition root).
+    let kb_sha = |name: &str| {
+        r.segment(name)
+            .and_then(|s| s.attrs.get(body_kb::KB_INDEX_ATTR))
+            .cloned()
+    };
     let f = Faculties {
         atlas: Lazy::pending(lazy("atlas/json")?, 0),
         ledger: Lazy::pending(lazy("ledger/json")?, 1),
         code: Lazy::pending(lazy("code/json")?, 2),
         skills: Lazy::pending(lazy("skills/json")?, 3),
-        competence: Lazy::pending(
-            if version >= 5 {
-                lazy("competence/kb")?
-            } else {
-                lazy("competence/json")?
-            },
-            4,
-        ),
+        competence: if version >= 5 {
+            Lazy::pending_kb(lazy("competence/kb")?, 4, kb_sha("competence/kb"))
+        } else {
+            Lazy::pending(lazy("competence/json")?, 4)
+        },
+        trails: Lazy::pending_kb(lazy("trails/kb")?, 5, kb_sha("trails/kb")),
         radius: None,
         competence_kb: version >= 5,
         current_format: version == FORMATS.len(),
@@ -1201,7 +1451,13 @@ fn write_checkpoint(dest: &Path, c: &Ckpt, segs: &[(&'static str, Vec<u8>)]) -> 
         w.set_attr(k, &v);
     }
     for (name, v) in segs {
-        w.add_segment(name, SegmentKind::Table, BTreeMap::new(), &mut &v[..], v.len() as u64)
+        // NXDB-58.11: a keyed-blocks segment carries its index hash as an attribute (covered by the partition root),
+        // so a keyed read checks the index and one block instead of whole chunks.
+        let attrs: BTreeMap<String, String> = body_kb::index_digest(v)
+            .map(|d| (body_kb::KB_INDEX_ATTR.to_string(), d))
+            .into_iter()
+            .collect();
+        w.add_segment(name, SegmentKind::Table, attrs, &mut &v[..], v.len() as u64)
             .map_err(err)?;
     }
     w.finish().map_err(err)?;
@@ -1305,6 +1561,12 @@ pub struct BodyStatus {
     pub skills: usize,
     /// Competence domains with outcomes (NXDB-58.10).
     pub competence_domains: usize,
+    /// Learned trail links, each direction counted (NXDB-58.11).
+    pub trail_links: usize,
+    /// Open working sessions of the trails.
+    pub trail_sessions: usize,
+    /// Named trails.
+    pub trails: usize,
 }
 
 /// A writer left without [`Body::close`] folds as `close` does, best effort (NXDB-58.5c).
@@ -1358,7 +1620,7 @@ struct FacultiesBox(Faculties);
 
 impl std::fmt::Debug for FacultiesBox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Which faculties are decoded (atlas, ledger, code, skills, competence); never their content.
+        // Which faculties are decoded (atlas, ledger, code, skills, competence, trails); never their content.
         write!(f, "Faculties(decoded {:?})", self.0.loaded())
     }
 }
@@ -2135,6 +2397,144 @@ impl Body {
         Ok(all.len())
     }
 
+    // ----------------------------------------------------------------------------------------------- trails
+
+    /// The associative trails (read-only), decoded on first use (NXDB-58.11).
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn trails(&self) -> Result<&Trails, String> {
+        self.fac.0.trails()
+    }
+
+    /// Records that `item` (a typed reference such as `symbol:src/a.rs:Foo::bar`) was touched in working session
+    /// `session` now, linking it to the session's last 16 distinct items (EMB-11 `touch`).
+    ///
+    /// # Errors
+    /// `bad_name`, `bad_ref`, `read_only`, journal errors.
+    pub fn trail_touch(&mut self, session: &str, item: &str) -> Result<(), String> {
+        let t = self.next_t();
+        self.trail_touch_at(session, item, i64::try_from(t).unwrap_or(i64::MAX))
+    }
+
+    /// As [`Body::trail_touch`], at time `at` (Unix ms).
+    ///
+    /// # Errors
+    /// As [`Body::trail_touch`].
+    pub fn trail_touch_at(&mut self, session: &str, item: &str, at: i64) -> Result<(), String> {
+        // SECURITY: names and references are checked before anything is written (CWE-20).
+        body_trails::check_name(session)?;
+        body_trails::check_ref(item)?;
+        let op = Op::TrailTouch {
+            session: session.to_string(),
+            item: item.to_string(),
+            at,
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    /// Ends working session `session` (its window is forgotten; links stay). False, and nothing written, when no
+    /// such session is open.
+    ///
+    /// # Errors
+    /// `bad_name`, `read_only`, journal errors.
+    pub fn trail_end(&mut self, session: &str) -> Result<bool, String> {
+        body_trails::check_name(session)?;
+        if !self.fac.0.trails()?.has_session(session) {
+            return Ok(false);
+        }
+        self.commit(
+            &Op::TrailEnd {
+                session: session.to_string(),
+            },
+            self.next_t(),
+        )?;
+        Ok(true)
+    }
+
+    /// Saves (or replaces) named trail `name`: a title (<= 256 bytes) and 1..=200 steps, each a reference with an
+    /// optional note (<= 1 KiB). The whole record must fit the 32 KiB journal record.
+    ///
+    /// # Errors
+    /// `bad_name`, `bad_ref`, `bad_trail`, `too_many_trails`, `record_too_large`, `read_only`, journal errors.
+    pub fn trail_save(&mut self, name: &str, title: &str, steps: &[TrailStep]) -> Result<(), String> {
+        self.fac.0.trails()?.check_save(name, title, steps)?;
+        let op = Op::TrailSave {
+            name: name.to_string(),
+            title: title.to_string(),
+            steps: steps.to_vec(),
+        };
+        self.commit(&op, self.next_t())
+    }
+
+    /// Forgets `item` everywhere: its links, its steps in named trails (a trail left empty goes) and its place in
+    /// every session window. Returns the links removed (each direction counts). Nothing is written when the item is
+    /// nowhere.
+    ///
+    /// # Errors
+    /// `bad_ref`, `read_only`, journal errors.
+    pub fn trail_forget(&mut self, item: &str) -> Result<usize, String> {
+        body_trails::check_ref(item)?;
+        let tr = self.fac.0.trails()?;
+        if !tr.holds(item) {
+            return Ok(0);
+        }
+        let n = tr.links_of(item);
+        self.commit(&Op::TrailForget { item: item.to_string() }, self.next_t())?;
+        Ok(n)
+    }
+
+    /// The strongest associates of `item` now, optionally of one kind, at most `limit` (<= 100).
+    ///
+    /// # Errors
+    /// `bad_ref`, damage.
+    pub fn trail_recall(&self, item: &str, kind: Option<&str>, limit: usize) -> Result<Vec<Associate>, String> {
+        self.trail_recall_at(item, kind, limit, i64::try_from(now_ms()).unwrap_or(i64::MAX))
+    }
+
+    /// As [`Body::trail_recall`], as of `now` (Unix ms). Before the trails faculty is decoded, only the item's
+    /// block (and the windows of sessions the journal tail touches) is read (NXDB-58.11).
+    ///
+    /// # Errors
+    /// `bad_ref`, damage.
+    pub fn trail_recall_at(
+        &self,
+        item: &str,
+        kind: Option<&str>,
+        limit: usize,
+        now: i64,
+    ) -> Result<Vec<Associate>, String> {
+        body_trails::check_ref(item)?;
+        if let Some(links) = self.fac.0.trails_keyed_links(item)? {
+            return body_trails::rank(&links, kind, limit, now);
+        }
+        self.fac.0.trails()?.recall_at(item, kind, limit, now)
+    }
+
+    /// Named trail `name`.
+    ///
+    /// # Errors
+    /// `bad_name`, `unknown_trail`, damage.
+    pub fn trail_get(&self, name: &str) -> Result<NamedTrail, String> {
+        body_trails::check_name(name)?;
+        if let Some(t) = self.fac.0.trails_keyed_trail(name)? {
+            return t.ok_or_else(|| "unknown_trail".to_string());
+        }
+        self.fac.0.trails()?.trail(name).cloned()
+    }
+
+    /// Named trails through `item`: (name, title), by name.
+    ///
+    /// # Errors
+    /// `bad_ref`, damage.
+    pub fn trails_through(&self, item: &str) -> Result<Vec<(String, String)>, String> {
+        body_trails::check_ref(item)?;
+        if let Some(v) = self.fac.0.trails_keyed_through(item)? {
+            return Ok(v);
+        }
+        self.fac.0.trails()?.trails_through(item)
+    }
+
     /// The code edit journal (read-only: get, list), decoded on first use.
     ///
     /// # Errors
@@ -2366,6 +2766,9 @@ impl Body {
             code_edits: self.fac.0.code()?.len(),
             skills: self.fac.0.skills()?.len(),
             competence_domains: self.fac.0.competence()?.domains(),
+            trail_links: self.fac.0.trails()?.links(),
+            trail_sessions: self.fac.0.trails()?.sessions(),
+            trails: self.fac.0.trails()?.trails(),
         })
     }
 
@@ -2435,6 +2838,23 @@ impl Body {
         let mut r = PartitionReader::open(&cp).map_err(|_| "the body checkpoint does not open".to_string())?;
         r.verify_all()
             .map_err(|_| "the body checkpoint does not verify".to_string())?;
+        // NXDB-58.11: a keyed-blocks index attribute must be the hash of that segment's index (a keyed read would
+        // otherwise refuse a body whose full decode works).
+        let kb: Vec<(String, String)> = r
+            .manifest()
+            .segments
+            .iter()
+            .filter_map(|s| s.attrs.get(body_kb::KB_INDEX_ATTR).map(|a| (s.name.clone(), a.clone())))
+            .collect();
+        for (name, attr) in kb {
+            let len = r.segment(&name).map_or(0, |s| s.length);
+            let bytes = r
+                .read_range(&name, 0, len, MAX_SEGMENT_BYTES)
+                .map_err(|_| "the body checkpoint does not verify".to_string())?;
+            if body_kb::index_digest(&bytes).as_deref() != Some(attr.as_str()) {
+                return Err("a keyed-blocks index attribute does not match its segment".into());
+            }
+        }
         let (c, latest, cbytes) = read_checkpoint(&cp)?;
         let (_, mut fac, _) = base_state(dir)?;
         let jf = open_journal(dir, &c)?;
@@ -2890,14 +3310,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn step(item: &str, note: Option<&str>) -> TrailStep {
+        TrailStep {
+            item: item.into(),
+            note: note.map(str::to_string),
+        }
+    }
+
     /// A body with every faculty filled: two atlas states and an edge proven 3 times, a skill over it, two tasks,
-    /// competence outcomes. Folded; returns (dir, skill start state).
+    /// competence outcomes, two linked items and a named trail. Folded; returns (dir, skill start state).
     fn full_body(name: &str) -> (PathBuf, String) {
         let d = tmp(name);
         let mut b = Body::create(&d).unwrap();
         let s1 = b.observe_tree("mail", &screen("Inbox", &["Compose"])).unwrap();
         let s2 = b.observe_tree("mail", &screen("Compose", &["Send"])).unwrap();
-        for _ in 0..3 {
+        for _ in 0..6 {
             b.record(&s1.id, &act("click", "button:Compose"), &s2.id, true).unwrap();
         }
         b.skill_compile("open_compose", &s1.id, &s2.id, 3).unwrap();
@@ -2905,6 +3332,10 @@ mod tests {
         b.task_add(None, "two", None, 3).unwrap();
         b.competence_record("app:mail", true).unwrap();
         b.competence_record("tool:send", false).unwrap();
+        b.trail_touch_at("w", "symbol:src/a.rs:f", 1_700_000_000_000).unwrap();
+        b.trail_touch_at("w", "file:docs/a.md", 1_700_000_000_001).unwrap();
+        b.trail_save("t1", "how", &[step("file:docs/a.md", Some("why"))])
+            .unwrap();
         b.fold().unwrap();
         (d, s1.id)
     }
@@ -2914,23 +3345,23 @@ mod tests {
         let (d, _) = full_body("lazy");
         let eager = Body::open(&d).unwrap().status().unwrap();
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 5], "open decodes nothing");
+        assert_eq!(b.fac.0.loaded(), [false; 6], "open decodes nothing");
         assert_eq!(b.skills().unwrap().len(), 1);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false],
+            [false, false, false, true, false, false],
             "a skill list never decodes the atlas"
         );
         assert!(b.competence_assess("app:mail").unwrap().total > 0.0);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false],
+            [false, false, false, true, false, false],
             "one domain is read from its block"
         );
         assert_eq!(b.status().unwrap(), eager, "lazy answers equal eager ones");
-        assert_eq!(b.fac.0.loaded(), [true; 5]);
+        assert_eq!(b.fac.0.loaded(), [true; 6]);
         // Debug names what is decoded, never the content.
-        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true])"));
+        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true])"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2979,7 +3410,7 @@ mod tests {
         w.fold().unwrap();
         assert_eq!(
             w.fac.0.loaded(),
-            [false, false, false, false, true],
+            [false, false, false, false, true, false],
             "only the changed faculty decoded"
         );
         drop(w);
@@ -3007,13 +3438,13 @@ mod tests {
             w.skill_forget("open_compose").unwrap();
         }
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 5], "tail records are not applied at open");
+        assert_eq!(b.fac.0.loaded(), [false; 6], "tail records are not applied at open");
         assert_eq!(b.seq - b.ckpt.seq, 5);
         assert!(
             b.skills().unwrap().is_empty(),
             "a deferred forget is applied on first use"
         );
-        assert_eq!(b.fac.0.loaded(), [false, false, false, true, false]);
+        assert_eq!(b.fac.0.loaded(), [false, false, false, true, false, false]);
         assert_eq!(b.ledger().unwrap().progress().pending, 3);
         let lazy = b.status().unwrap();
         // The same body replayed record by record (history at the end of time) gives the same state.
@@ -3092,7 +3523,7 @@ mod tests {
             "an unknown domain is no evidence"
         );
         assert_eq!(b.competence_assess_at("no-colon", now).unwrap_err(), "bad_domain");
-        assert_eq!(b.fac.0.loaded(), [false; 5], "no faculty decoded for keyed reads");
+        assert_eq!(b.fac.0.loaded(), [false; 6], "no faculty decoded for keyed reads");
         // Tail records for a domain count in a keyed read, as in a replay.
         {
             let mut w = Body::open_rw(&d).unwrap();
@@ -3307,8 +3738,23 @@ mod tests {
                 weight: 1,
                 at: 1,
             },
+            Op::TrailTouch {
+                session: "w".into(),
+                item: "file:a".into(),
+                at: 1,
+            },
+            Op::TrailEnd { session: "w".into() },
+            Op::TrailSave {
+                name: "n".into(),
+                title: "t".into(),
+                steps: vec![TrailStep {
+                    item: "file:a".into(),
+                    note: Some("why".into()),
+                }],
+            },
+            Op::TrailForget { item: "file:a".into() },
         ];
-        let mut seen = [false; 14];
+        let mut seen = [false; 18];
         for op in &ops {
             seen[match op {
                 Op::AtlasState { .. } => 0,
@@ -3325,6 +3771,10 @@ mod tests {
                 Op::SkillCount { .. } => 11,
                 Op::SkillForget { .. } => 12,
                 Op::CompetenceRecord { .. } => 13,
+                Op::TrailTouch { .. } => 14,
+                Op::TrailEnd { .. } => 15,
+                Op::TrailSave { .. } => 16,
+                Op::TrailForget { .. } => 17,
             }] = true;
             let text = serde_json::to_string(op).unwrap();
             assert_eq!(tag_faculty(&text), Some(faculty_of(op)), "{text}");
@@ -3436,6 +3886,330 @@ mod tests {
         // A read-only body and a body read at a past moment never fold.
         drop(Body::open(&d).unwrap());
         drop(Body::history_at(&d, 0).unwrap());
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.11: the nexus-embodb trails test (`associative_recall_and_trails`) on a body, across a reopen.
+    #[test]
+    fn trails_recall_as_embodb_and_survive_a_reopen() {
+        let d = tmp("trails");
+        let now = 1_000_000_000_000i64;
+        let mut b = Body::create(&d).unwrap();
+        for k in 0..2 {
+            for item in [
+                "symbol:src/parse.rs:parse_header",
+                "symbol:tests/parse.rs:header_ok",
+                "file:docs/format.md",
+                "state:0123456789abcdef0123456789abcdef",
+            ] {
+                b.trail_touch_at("work", item, now + k).unwrap();
+            }
+        }
+        b.trail_touch_at("other", "symbol:src/net.rs:connect", now).unwrap();
+        b.trail_touch_at("other", "url:https://example.org/rfc", now).unwrap();
+        let parse = "symbol:src/parse.rs:parse_header";
+        let r = b.trail_recall_at(parse, None, 10, now).unwrap();
+        let items: Vec<&str> = r.iter().map(|x| x.item.as_str()).collect();
+        assert_eq!(items.len(), 3);
+        assert!(!items.contains(&"symbol:src/net.rs:connect"));
+        let syms = b.trail_recall_at(parse, Some("symbol"), 10, now).unwrap();
+        assert_eq!(syms[0].item, "symbol:tests/parse.rs:header_ok");
+        let later = b.trail_recall_at(parse, None, 10, now + 30 * 86_400_000).unwrap();
+        assert!(later[0].strength < r[0].strength / 3.0);
+        for k in 0..40 {
+            b.trail_touch_at("big", &format!("file:f{k}"), now).unwrap();
+        }
+        assert!(b
+            .trail_recall_at("file:f39", None, 100, now)
+            .unwrap()
+            .iter()
+            .all(|x| x.item != "file:f0"));
+        b.trail_save(
+            "login-bug",
+            "How the login bug was tracked down",
+            &[
+                step("state:0123456789abcdef0123456789abcdef", Some("error shown here")),
+                step(parse, Some("header length off by one")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(b.trail_get("login-bug").unwrap().steps.len(), 2);
+        assert_eq!(b.trails_through(parse).unwrap()[0].0, "login-bug");
+        // The same answers after a fold and a reopen (keyed reads), and the windows survive: a touch in "work"
+        // after the reopen links to the items touched before it.
+        b.fold().unwrap();
+        drop(b);
+        let b = Body::open(&d).unwrap();
+        assert_eq!(b.trail_recall_at(parse, None, 10, now).unwrap(), r);
+        assert_eq!(
+            b.trail_get("login-bug").unwrap().title,
+            "How the login bug was tracked down"
+        );
+        assert_eq!(b.trails_through(parse).unwrap()[0].0, "login-bug");
+        assert_eq!(b.fac.0.loaded(), [false; 6], "keyed reads decode nothing");
+        drop(b);
+        let mut w = Body::open_rw(&d).unwrap();
+        w.trail_touch_at("work", "file:docs/new.md", now + 5).unwrap();
+        assert!(w
+            .trail_recall_at("file:docs/new.md", None, 10, now + 5)
+            .unwrap()
+            .iter()
+            .any(|x| x.item == parse));
+        assert!(w.trail_end("work").unwrap());
+        assert!(
+            !w.trail_end("work").unwrap(),
+            "ending an unknown session writes nothing"
+        );
+        // Forget removes it everywhere.
+        assert!(w.trail_forget(parse).unwrap() > 0);
+        assert_eq!(w.trail_forget(parse).unwrap(), 0);
+        assert!(w
+            .trail_recall_at("symbol:tests/parse.rs:header_ok", Some("symbol"), 10, now)
+            .unwrap()
+            .is_empty());
+        assert_eq!(w.trail_get("login-bug").unwrap().steps.len(), 1);
+        for bad in ["nokind", "exe:rm -rf", "url:", "file:a\nb"] {
+            assert_eq!(w.trail_touch_at("work", bad, now).unwrap_err(), "bad_ref", "{bad}");
+            assert_eq!(w.trail_recall_at(bad, None, 10, now).unwrap_err(), "bad_ref");
+        }
+        assert_eq!(w.trail_recall_at(parse, Some("exe"), 10, now).unwrap_err(), "bad_ref");
+        assert_eq!(w.trail_touch_at("a b", "file:x", now).unwrap_err(), "bad_name");
+        assert_eq!(w.trail_get("nope").unwrap_err(), "unknown_trail");
+        assert_eq!(w.trail_save("n", "t", &[]).unwrap_err(), "bad_trail");
+        // A trail whose record passes the 32 KiB journal record is refused before anything is written.
+        let long: Vec<TrailStep> = (0..40)
+            .map(|i| step(&format!("file:{i}{}", "x".repeat(900)), None))
+            .collect();
+        assert_eq!(w.trail_save("long", "t", &long).unwrap_err(), "record_too_large");
+        let st = w.status().unwrap();
+        assert_eq!((st.trails, st.trail_sessions), (1, 2));
+        drop(w);
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.11: keyed trail reads (one block plus the journal tail replayed for one item) equal the decoded
+    /// faculty, for random touches, session ends, forgets and saves, folded and unfolded.
+    #[test]
+    fn keyed_trail_reads_equal_the_decoded_faculty() {
+        let items: Vec<String> = (0..24)
+            .map(|i| format!("{}:{i}", ["file", "symbol", "task"][i % 3]))
+            .collect();
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut rnd = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for seed in 0..4u64 {
+            let d = tmp(&format!("trails-keyed-{seed}"));
+            let mut b = Body::create(&d).unwrap();
+            b.set_auto_fold(0);
+            let mut at = 1_700_000_000_000i64;
+            for phase in 0..2 {
+                for _ in 0..[300, 80][phase] {
+                    at += rnd(3_600_000) as i64;
+                    let it = &items[rnd(items.len() as u64) as usize];
+                    let sess = format!("s{}", rnd(5));
+                    match rnd(100) {
+                        0..=79 => b.trail_touch_at(&sess, it, at).unwrap(),
+                        80..=89 => drop(b.trail_end(&sess).unwrap()),
+                        // Seeds 0 and 1 keep forgets and saves out of the unfolded tail.
+                        90..=94 if phase == 0 || seed > 1 => drop(b.trail_forget(it).unwrap()),
+                        95..=99 if phase == 0 || seed > 1 => {
+                            let n = 1 + rnd(4) as usize;
+                            let steps: Vec<TrailStep> = (0..n)
+                                .map(|_| step(&items[rnd(items.len() as u64) as usize], None))
+                                .collect();
+                            b.trail_save(&format!("t{}", rnd(3)), "title", &steps).unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                if phase == 0 {
+                    b.fold().unwrap();
+                }
+            }
+            drop(b);
+            let keyed = Body::open(&d).unwrap();
+            assert!(keyed.seq > keyed.ckpt.seq, "a live tail");
+            let full = Body::open(&d).unwrap();
+            full.trails().unwrap();
+            for now in [at, at + 20 * 86_400_000] {
+                for it in &items {
+                    for kind in [None, Some("file"), Some("task")] {
+                        for limit in [3, 100] {
+                            assert_eq!(
+                                keyed.trail_recall_at(it, kind, limit, now).unwrap(),
+                                full.trail_recall_at(it, kind, limit, now).unwrap(),
+                                "seed {seed} {it} {kind:?} {limit}"
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(
+                !keyed.fac.0.trails.is_loaded(),
+                "seed {seed}: recall replays the tail for one item"
+            );
+            for it in &items {
+                assert_eq!(keyed.trails_through(it).unwrap(), full.trails_through(it).unwrap());
+            }
+            for n in ["t0", "t1", "t2"] {
+                assert_eq!(keyed.trail_get(n), full.trail_get(n), "seed {seed} {n}");
+            }
+            assert!(!keyed.fac.0.trails.is_loaded(), "seed {seed}: every read was keyed");
+            assert!(Body::verify(&d).unwrap().checkpoint_matches);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// NXDB-58.11: keyed-blocks v2 reads check the index against its manifest attribute and each block against its
+    /// index hash, without hashing whole chunks: a changed block, or a wrong attribute, is `body_damaged` on the
+    /// keyed read, and verify fails.
+    #[test]
+    fn touch_text_equals_the_parse() {
+        // Every touch this code writes is read from its text, and gives what the parse gives.
+        for (session, item, at) in [
+            ("s1", "file:a.rs", 0i64),
+            ("worker-7", "symbol:a::b", 1_765_000_000_000),
+            ("x", "url:https://example.com/a b", -5),
+            ("é", "file:ünï", i64::MAX),
+            ("m", "file:z", i64::MIN),
+        ] {
+            let op = Op::TrailTouch {
+                session: session.into(),
+                item: item.into(),
+                at,
+            };
+            let text = serde_json::to_string(&op).unwrap();
+            assert_eq!(touch_text(&text), Some((session, item, at)), "{text}");
+            assert_eq!(parse_op(&text, 1).unwrap(), op);
+        }
+        // The tags a keyed read skips are exactly how this code writes those operations, and no other.
+        let text = |op: Op| serde_json::to_string(&op).unwrap();
+        let tags = [TOUCH_TAG, END_TAG, SAVE_TAG];
+        let starts = |t: &str| tags.iter().filter(|p| t.starts_with(**p)).copied().collect::<Vec<_>>();
+        let touch = text(Op::TrailTouch {
+            session: "s".into(),
+            item: "file:a".into(),
+            at: 1,
+        });
+        let end = text(Op::TrailEnd { session: "s".into() });
+        let save = text(Op::TrailSave {
+            name: "n".into(),
+            title: "t".into(),
+            steps: vec![step("file:a", None)],
+        });
+        let forget = text(Op::TrailForget { item: "file:a".into() });
+        assert_eq!(starts(&touch), [TOUCH_TAG]);
+        assert_eq!(starts(&end), [END_TAG]);
+        assert_eq!(starts(&save), [SAVE_TAG]);
+        assert!(starts(&forget).is_empty());
+        // Any other form takes the parse: escapes, spaces, field order, extra fields, non-canonical numbers.
+        for text in [
+            r#"{"k":"trail_touch","session":"a\"b","item":"file:x","at":1}"#,
+            r#"{"k":"trail_touch","session":"a\u0041","item":"file:x","at":1}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":01}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":-0}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":1.0}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":1e3}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":99999999999999999999}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":1 }"#,
+            r#"{"k":"trail_touch","item":"file:x","session":"a","at":1}"#,
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":1,"x":2}"#,
+            "{\"k\":\"trail_touch\",\"session\":\"a\tb\",\"item\":\"file:x\",\"at\":1}",
+            r#"{"k":"trail_touch","session":"a","item":"file:x","at":1}}"#,
+        ] {
+            assert_eq!(touch_text(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn keyed_block_hashes_catch_changed_bytes() {
+        let d = tmp("kb2");
+        let now = 1_700_000_000_100;
+        let mut b = Body::create(&d).unwrap();
+        for k in 0..40 {
+            b.trail_touch_at("w", &format!("file:f{k:02}"), 1_700_000_000_000 + k)
+                .unwrap();
+        }
+        b.fold().unwrap();
+        drop(b);
+        let cp = d.join(CHECKPOINT_FILE);
+        let (c, f, _) = read_checkpoint(&cp).unwrap();
+        let segs = f.segments(false).unwrap();
+        drop(f);
+        let r = PartitionReader::open(&cp).unwrap();
+        let attr = r.segment("trails/kb").unwrap().attrs[body_kb::KB_INDEX_ATTR].clone();
+        drop(r);
+        assert!(Body::open(&d)
+            .unwrap()
+            .trail_recall_at("file:f00", None, 100, now)
+            .is_ok());
+        // One digit inside the block holding `i:file:f00` changed; the checkpoint rewritten with fresh chunk hashes
+        // (the index, and so its attribute, unchanged): the block no longer matches its index hash.
+        let mut bad = segs.clone();
+        let tb = &mut bad.iter_mut().find(|x| x.0 == "trails/kb").unwrap().1;
+        let key = tb.windows(13).rposition(|w| w == b"\"i:file:f00\":").unwrap();
+        let digit = key + tb[key..].iter().position(u8::is_ascii_digit).unwrap();
+        tb[digit] = if tb[digit] == b'9' { b'8' } else { tb[digit] + 1 };
+        write_checkpoint(&cp, &c, &bad).unwrap();
+        let r = PartitionReader::open(&cp).unwrap();
+        assert_eq!(r.segment("trails/kb").unwrap().attrs[body_kb::KB_INDEX_ATTR], attr);
+        drop(r);
+        let e = Body::open(&d)
+            .unwrap()
+            .trail_recall_at("file:f00", None, 100, now)
+            .unwrap_err();
+        assert!(e.starts_with("body_damaged"), "{e}");
+        assert!(
+            Body::open(&d).unwrap().status().is_err(),
+            "a full decode checks every block hash too"
+        );
+        assert!(Body::verify(&d).is_err());
+        // The right bytes under a wrong attribute: the keyed read refuses the index, verify names the attribute.
+        let mut w = PartitionWriter::create_replacing(&cp, CHUNK, 64 * 1024).unwrap();
+        w.set_attr("body_format", FORMAT);
+        for (k, v) in [
+            ("seq", c.seq.to_string()),
+            ("head", c.head.clone()),
+            ("t", c.t.to_string()),
+            ("journal_len", c.journal_len.to_string()),
+            ("base_seq", c.base_seq.to_string()),
+            ("base_head", c.base_head.clone()),
+            ("base_t", c.base_t.to_string()),
+        ] {
+            w.set_attr(k, &v);
+        }
+        for (name, bytes) in &segs {
+            let attrs = if *name == "trails/kb" {
+                BTreeMap::from([(body_kb::KB_INDEX_ATTR.to_string(), "0".repeat(64))])
+            } else {
+                BTreeMap::new()
+            };
+            w.add_segment(name, SegmentKind::Table, attrs, &mut &bytes[..], bytes.len() as u64)
+                .unwrap();
+        }
+        w.finish().unwrap();
+        let e = Body::open(&d)
+            .unwrap()
+            .trail_recall_at("file:f00", None, 100, now)
+            .unwrap_err();
+        assert!(e.starts_with("body_damaged"), "{e}");
+        assert_eq!(
+            Body::verify(&d).unwrap_err(),
+            "a keyed-blocks index attribute does not match its segment"
+        );
+        // Restored, it reads again.
+        write_checkpoint(&cp, &c, &segs).unwrap();
+        assert!(Body::open(&d)
+            .unwrap()
+            .trail_recall_at("file:f00", None, 100, now)
+            .is_ok());
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         let _ = std::fs::remove_dir_all(&d);
     }

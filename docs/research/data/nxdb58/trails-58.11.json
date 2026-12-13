@@ -1,0 +1,817 @@
+{
+ "competence_K_median_of_7": {
+  "59": {
+   "K_competence": {
+    "advice": {
+     "act": 22,
+     "act_with_checks": 70,
+     "ask_person": 108
+    },
+    "assess_mismatches": 0,
+    "bytes": {
+     "embodb_competence": 1175552,
+     "nxdb_body_folder": 6900001,
+     "nxdb_checkpoint": 843885
+    },
+    "calls": {
+     "assess": {
+      "embodb": {
+       "max_us": 1063.7859999999998,
+       "mean_us": 42.450165,
+       "n": 200,
+       "p50_us": 33.982,
+       "p90_us": 44.262,
+       "p99_us": 117.795,
+       "total_s": 0.008490033
+      },
+      "nxdb": {
+       "max_us": 26.021,
+       "mean_us": 1.6150400000000003,
+       "n": 200,
+       "p50_us": 1.3379999999999999,
+       "p90_us": 1.8739999999999999,
+       "p99_us": 3.213,
+       "total_s": 0.00032300800000000006
+      }
+     },
+     "record": {
+      "embodb": {
+       "max_us": 5187.921,
+       "mean_us": 996.9512962000003,
+       "n": 20000,
+       "p50_us": 988.2160000000001,
+       "p90_us": 1317.712,
+       "p99_us": 1840.581,
+       "total_s": 19.939025924000006
+      },
+      "nxdb": {
+       "max_us": 6552.811000000001,
+       "mean_us": 145.92241770000004,
+       "n": 20000,
+       "p50_us": 93.947,
+       "p90_us": 166.683,
+       "p99_us": 1940.1019999999999,
+       "total_s": 2.9184483540000006
+      }
+     },
+     "report": {
+      "embodb": {
+       "max_us": 7756.901,
+       "mean_us": 7756.901,
+       "n": 1,
+       "p50_us": 7756.901,
+       "p90_us": 7756.901,
+       "p99_us": 7756.901,
+       "total_s": 0.007756901
+      },
+      "nxdb": {
+       "max_us": 293.31600000000003,
+       "mean_us": 293.31600000000003,
+       "n": 1,
+       "p50_us": 293.31600000000003,
+       "p90_us": 293.31600000000003,
+       "p99_us": 293.31600000000003,
+       "total_s": 0.000293316
+      }
+     }
+    },
+    "close_us": 486.153,
+    "domains": 200,
+    "max_lower_diff": 0.0,
+    "outcomes": 20000,
+    "reopen_to_assess_us": {
+     "embodb": 104.203,
+     "embodb_live": 107.879,
+     "nxdb_after_fold": 53.522,
+     "nxdb_as_left": 110.242,
+     "nxdb_live_tail": 86.117,
+     "nxdb_live_tail_worst": 113.92099999999999,
+     "same": true,
+     "tail_records_as_left": 55,
+     "tail_records_live": 55,
+     "tail_records_live_worst": 112
+    },
+    "report_same_order": true,
+    "seed": {
+     "edges_embodb": 999,
+     "edges_nxdb": 999,
+     "embodb_us": 2002050.416,
+     "nxdb_us": 203433.988,
+     "same_counts": true
+    }
+   },
+   "config": {
+    "pix": 1000,
+    "screens": 1000,
+    "seed": 59,
+    "tasks": 500
+   }
+  },
+  "60": {
+   "K_competence": {
+    "advice": {
+     "act": 25,
+     "act_with_checks": 65,
+     "ask_person": 110
+    },
+    "assess_mismatches": 0,
+    "bytes": {
+     "embodb_competence": 1183744,
+     "nxdb_body_folder": 6900233,
+     "nxdb_checkpoint": 843885
+    },
+    "calls": {
+     "assess": {
+      "embodb": {
+       "max_us": 118.428,
+       "mean_us": 36.57082000000002,
+       "n": 200,
+       "p50_us": 34.347,
+       "p90_us": 43.015,
+       "p99_us": 73.814,
+       "total_s": 0.007314164000000004
+      },
+      "nxdb": {
+       "max_us": 14.514000000000001,
+       "mean_us": 1.4259400000000009,
+       "n": 200,
+       "p50_us": 1.274,
+       "p90_us": 1.722,
+       "p99_us": 2.264,
+       "total_s": 0.0002851880000000002
+      }
+     },
+     "record": {
+      "embodb": {
+       "max_us": 10549.442,
+       "mean_us": 975.1488562000021,
+       "n": 20000,
+       "p50_us": 968.02,
+       "p90_us": 1310.239,
+       "p99_us": 1784.971,
+       "total_s": 19.502977124000044
+      },
+      "nxdb": {
+       "max_us": 4251.097,
+       "mean_us": 144.11206209999966,
+       "n": 20000,
+       "p50_us": 93.93100000000001,
+       "p90_us": 157.942,
+       "p99_us": 1796.183,
+       "total_s": 2.882241241999993
+      }
+     },
+     "report": {
+      "embodb": {
+       "max_us": 8093.012,
+       "mean_us": 8093.012,
+       "n": 1,
+       "p50_us": 8093.012,
+       "p90_us": 8093.012,
+       "p99_us": 8093.012,
+       "total_s": 0.008093012
+      },
+      "nxdb": {
+       "max_us": 281.625,
+       "mean_us": 281.625,
+       "n": 1,
+       "p50_us": 281.625,
+       "p90_us": 281.625,
+       "p99_us": 281.625,
+       "total_s": 0.000281625
+      }
+     }
+    },
+    "close_us": 504.39799999999997,
+    "domains": 200,
+    "max_lower_diff": 0.0,
+    "outcomes": 20000,
+    "reopen_to_assess_us": {
+     "embodb": 130.70399999999998,
+     "embodb_live": 129.898,
+     "nxdb_after_fold": 51.147999999999996,
+     "nxdb_as_left": 78.152,
+     "nxdb_live_tail": 93.42099999999999,
+     "nxdb_live_tail_worst": 111.309,
+     "same": true,
+     "tail_records_as_left": 52,
+     "tail_records_live": 52,
+     "tail_records_live_worst": 112
+    },
+    "report_same_order": true,
+    "seed": {
+     "edges_embodb": 999,
+     "edges_nxdb": 999,
+     "embodb_us": 2154723.26,
+     "nxdb_us": 207904.951,
+     "same_counts": true
+    }
+   },
+   "config": {
+    "pix": 1000,
+    "screens": 1000,
+    "seed": 60,
+    "tasks": 500
+   }
+  },
+  "61": {
+   "K_competence": {
+    "advice": {
+     "act": 16,
+     "act_with_checks": 73,
+     "ask_person": 111
+    },
+    "assess_mismatches": 0,
+    "bytes": {
+     "embodb_competence": 1187840,
+     "nxdb_body_folder": 6900066,
+     "nxdb_checkpoint": 843885
+    },
+    "calls": {
+     "assess": {
+      "embodb": {
+       "max_us": 108.042,
+       "mean_us": 36.74798000000001,
+       "n": 200,
+       "p50_us": 34.259,
+       "p90_us": 44.461,
+       "p99_us": 71.44,
+       "total_s": 0.007349596000000003
+      },
+      "nxdb": {
+       "max_us": 32.27,
+       "mean_us": 1.5590000000000006,
+       "n": 200,
+       "p50_us": 1.315,
+       "p90_us": 1.782,
+       "p99_us": 2.489,
+       "total_s": 0.00031180000000000015
+      }
+     },
+     "record": {
+      "embodb": {
+       "max_us": 12411.527,
+       "mean_us": 998.7172253500036,
+       "n": 20000,
+       "p50_us": 983.8489999999999,
+       "p90_us": 1315.445,
+       "p99_us": 1801.834,
+       "total_s": 19.97434450700007
+      },
+      "nxdb": {
+       "max_us": 13269.048999999999,
+       "mean_us": 145.97481420000034,
+       "n": 20000,
+       "p50_us": 92.321,
+       "p90_us": 162.946,
+       "p99_us": 1843.9299999999998,
+       "total_s": 2.919496284000007
+      }
+     },
+     "report": {
+      "embodb": {
+       "max_us": 7921.202,
+       "mean_us": 7921.202,
+       "n": 1,
+       "p50_us": 7921.202,
+       "p90_us": 7921.202,
+       "p99_us": 7921.202,
+       "total_s": 0.007921202
+      },
+      "nxdb": {
+       "max_us": 263.947,
+       "mean_us": 263.947,
+       "n": 1,
+       "p50_us": 263.947,
+       "p90_us": 263.947,
+       "p99_us": 263.947,
+       "total_s": 0.000263947
+      }
+     }
+    },
+    "close_us": 438.693,
+    "domains": 200,
+    "max_lower_diff": 0.0,
+    "outcomes": 20000,
+    "reopen_to_assess_us": {
+     "embodb": 111.694,
+     "embodb_live": 129.328,
+     "nxdb_after_fold": 47.35,
+     "nxdb_as_left": 73.528,
+     "nxdb_live_tail": 78.59700000000001,
+     "nxdb_live_tail_worst": 108.91999999999999,
+     "same": true,
+     "tail_records_as_left": 51,
+     "tail_records_live": 51,
+     "tail_records_live_worst": 112
+    },
+    "report_same_order": true,
+    "seed": {
+     "edges_embodb": 999,
+     "edges_nxdb": 999,
+     "embodb_us": 1869158.629,
+     "nxdb_us": 209568.073,
+     "same_counts": true
+    }
+   },
+   "config": {
+    "pix": 1000,
+    "screens": 1000,
+    "seed": 61,
+    "tasks": 500
+   }
+  }
+ },
+ "date": "2026-12-13",
+ "note": "numbers only; reopen times are the median of 7 fresh opens each; per-call times in microseconds; seeds = bench L (--trails 3000 --trails-only); competence_K_median_of_7 = bench K (--competence 20000 --competence-only) re-run with median-of-7 reopens after NXDB-58.11",
+ "row": "NXDB-58.11",
+ "seeds": {
+  "59": {
+   "L_trails": {
+    "bytes": {
+     "embodb_trails": 1503232,
+     "nxdb_body_folder": 1450435,
+     "nxdb_checkpoint": 617604
+    },
+    "calls": {
+     "end_session": {
+      "embodb": {
+       "max_us": 5.113,
+       "mean_us": 3.05345,
+       "n": 60,
+       "p50_us": 2.9730000000000003,
+       "p90_us": 4.1899999999999995,
+       "p99_us": 4.673,
+       "total_s": 0.000183207
+      },
+      "nxdb": {
+       "max_us": 2840.2850000000003,
+       "mean_us": 164.8727166666667,
+       "n": 60,
+       "p50_us": 108.604,
+       "p90_us": 165.091,
+       "p99_us": 271.49399999999997,
+       "total_s": 0.009892363000000001
+      }
+     },
+     "forget": {
+      "embodb": {
+       "max_us": 3787.88,
+       "mean_us": 1709.70728,
+       "n": 50,
+       "p50_us": 1694.631,
+       "p90_us": 2850.13,
+       "p99_us": 3787.88,
+       "total_s": 0.08548536400000001
+      },
+      "nxdb": {
+       "max_us": 4281.959,
+       "mean_us": 220.94232000000002,
+       "n": 50,
+       "p50_us": 128.623,
+       "p90_us": 213.75,
+       "p99_us": 4281.959,
+       "total_s": 0.011047116000000003
+      }
+     },
+     "recall": {
+      "embodb": {
+       "max_us": 78.757,
+       "mean_us": 18.035178,
+       "n": 500,
+       "p50_us": 17.271,
+       "p90_us": 27.845,
+       "p99_us": 44.035000000000004,
+       "total_s": 0.009017589
+      },
+      "nxdb": {
+       "max_us": 34.516,
+       "mean_us": 5.669072,
+       "n": 500,
+       "p50_us": 5.327999999999999,
+       "p90_us": 9.653,
+       "p99_us": 16.03,
+       "total_s": 0.002834536
+      }
+     },
+     "save_trail": {
+      "embodb": {
+       "max_us": 1231.813,
+       "mean_us": 629.996435,
+       "n": 200,
+       "p50_us": 600.282,
+       "p90_us": 785.495,
+       "p99_us": 1087.569,
+       "total_s": 0.125999287
+      },
+      "nxdb": {
+       "max_us": 5904.116,
+       "mean_us": 240.28401499999995,
+       "n": 200,
+       "p50_us": 93.223,
+       "p90_us": 171.70499999999998,
+       "p99_us": 5293.994,
+       "total_s": 0.048056802999999995
+      }
+     },
+     "touch": {
+      "embodb": {
+       "max_us": 66329.633,
+       "mean_us": 12577.278409333323,
+       "n": 3000,
+       "p50_us": 13570.354,
+       "p90_us": 18786.283,
+       "p99_us": 25927.169,
+       "total_s": 37.73183522799997
+      },
+      "nxdb": {
+       "max_us": 7554.464,
+       "mean_us": 188.0397256666664,
+       "n": 3000,
+       "p50_us": 124.98000000000002,
+       "p90_us": 194.124,
+       "p99_us": 2893.746,
+       "total_s": 0.5641191769999993
+      }
+     },
+     "trails_through": {
+      "embodb": {
+       "max_us": 200.018,
+       "mean_us": 55.26922599999994,
+       "n": 500,
+       "p50_us": 53.585,
+       "p90_us": 63.666,
+       "p99_us": 96.284,
+       "total_s": 0.027634612999999968
+      },
+      "nxdb": {
+       "max_us": 34.958,
+       "mean_us": 1.204306,
+       "n": 500,
+       "p50_us": 0.972,
+       "p90_us": 1.6980000000000002,
+       "p99_us": 3.932,
+       "total_s": 0.000602153
+      }
+     }
+    },
+    "close_us": 6628.098,
+    "forget_counts_same": 50,
+    "links": 13272,
+    "max_strength_diff_at_rank": 1.0169607378429646e-09,
+    "max_strength_diff_same_item": 1.0169607378429646e-09,
+    "named_trails": 200,
+    "recall_same_after_forgets_of_100": 100,
+    "recall_same_order": 500,
+    "recalls": 500,
+    "recalls_nonempty": 433,
+    "reopen_to_recall_us": {
+     "embodb": 62.398999999999994,
+     "embodb_live": 63.978,
+     "nxdb_after_fold": 50.199,
+     "nxdb_as_left": 52.933,
+     "nxdb_live_tail": 82.08800000000001,
+     "nxdb_live_tail_worst": 143.67000000000002,
+     "same": true,
+     "tail_records_as_left": 0,
+     "tail_records_live": 35,
+     "tail_records_live_worst": 95
+    },
+    "sessions": 60,
+    "touches": 3000,
+    "trails_through_same": 500
+   },
+   "config": {
+    "pix": 1000,
+    "screens": 1000,
+    "seed": 59,
+    "tasks": 500
+   }
+  },
+  "60": {
+   "L_trails": {
+    "bytes": {
+     "embodb_trails": 1466368,
+     "nxdb_body_folder": 1428070,
+     "nxdb_checkpoint": 594857
+    },
+    "calls": {
+     "end_session": {
+      "embodb": {
+       "max_us": 4.9559999999999995,
+       "mean_us": 2.957203125,
+       "n": 64,
+       "p50_us": 2.874,
+       "p90_us": 3.722,
+       "p99_us": 4.638,
+       "total_s": 0.000189261
+      },
+      "nxdb": {
+       "max_us": 1508.519,
+       "mean_us": 145.93140624999998,
+       "n": 64,
+       "p50_us": 114.31599999999999,
+       "p90_us": 159.66,
+       "p99_us": 262.764,
+       "total_s": 0.009339609999999998
+      }
+     },
+     "forget": {
+      "embodb": {
+       "max_us": 5162.886,
+       "mean_us": 1795.8530600000001,
+       "n": 50,
+       "p50_us": 2024.961,
+       "p90_us": 2665.512,
+       "p99_us": 5162.886,
+       "total_s": 0.089792653
+      },
+      "nxdb": {
+       "max_us": 4094.899,
+       "mean_us": 227.16362,
+       "n": 50,
+       "p50_us": 145.054,
+       "p90_us": 256.28700000000003,
+       "p99_us": 4094.899,
+       "total_s": 0.011358181
+      }
+     },
+     "recall": {
+      "embodb": {
+       "max_us": 74.98100000000001,
+       "mean_us": 17.20804600000001,
+       "n": 500,
+       "p50_us": 16.428,
+       "p90_us": 26.421999999999997,
+       "p99_us": 51.445,
+       "total_s": 0.008604023000000004
+      },
+      "nxdb": {
+       "max_us": 23.762,
+       "mean_us": 5.372601999999999,
+       "n": 500,
+       "p50_us": 5.2780000000000005,
+       "p90_us": 9.804,
+       "p99_us": 17.604999999999997,
+       "total_s": 0.0026863009999999994
+      }
+     },
+     "save_trail": {
+      "embodb": {
+       "max_us": 2912.116,
+       "mean_us": 788.6728849999998,
+       "n": 200,
+       "p50_us": 726.414,
+       "p90_us": 979.5730000000001,
+       "p99_us": 1855.265,
+       "total_s": 0.15773457699999996
+      },
+      "nxdb": {
+       "max_us": 6158.781,
+       "mean_us": 260.6344350000001,
+       "n": 200,
+       "p50_us": 101.678,
+       "p90_us": 227.03799999999998,
+       "p99_us": 5507.626,
+       "total_s": 0.052126887000000025
+      }
+     },
+     "touch": {
+      "embodb": {
+       "max_us": 29472.913,
+       "mean_us": 12541.245225000013,
+       "n": 3000,
+       "p50_us": 13456.265,
+       "p90_us": 19111.237,
+       "p99_us": 23798.685,
+       "total_s": 37.62373567500004
+      },
+      "nxdb": {
+       "max_us": 8002.152999999999,
+       "mean_us": 191.794772,
+       "n": 3000,
+       "p50_us": 129.46,
+       "p90_us": 198.16199999999998,
+       "p99_us": 2578.4990000000003,
+       "total_s": 0.575384316
+      }
+     },
+     "trails_through": {
+      "embodb": {
+       "max_us": 117.038,
+       "mean_us": 54.72252199999996,
+       "n": 500,
+       "p50_us": 53.853,
+       "p90_us": 60.977999999999994,
+       "p99_us": 88.269,
+       "total_s": 0.02736126099999998
+      },
+      "nxdb": {
+       "max_us": 15.642,
+       "mean_us": 1.006482,
+       "n": 500,
+       "p50_us": 0.936,
+       "p90_us": 1.629,
+       "p99_us": 2.844,
+       "total_s": 0.0005032410000000001
+      }
+     }
+    },
+    "close_us": 6069.080999999999,
+    "forget_counts_same": 50,
+    "links": 12888,
+    "max_strength_diff_at_rank": 7.897913434362636e-10,
+    "max_strength_diff_same_item": 7.897913434362636e-10,
+    "named_trails": 200,
+    "recall_same_after_forgets_of_100": 100,
+    "recall_same_order": 500,
+    "recalls": 500,
+    "recalls_nonempty": 408,
+    "reopen_to_recall_us": {
+     "embodb": 78.20100000000001,
+     "embodb_live": 67.11800000000001,
+     "nxdb_after_fold": 56.221000000000004,
+     "nxdb_as_left": 59.181999999999995,
+     "nxdb_live_tail": 90.594,
+     "nxdb_live_tail_worst": 134.321,
+     "same": true,
+     "tail_records_as_left": 0,
+     "tail_records_live": 36,
+     "tail_records_live_worst": 93
+    },
+    "sessions": 64,
+    "touches": 3000,
+    "trails_through_same": 500
+   },
+   "config": {
+    "pix": 1000,
+    "screens": 1000,
+    "seed": 60,
+    "tasks": 500
+   }
+  },
+  "61": {
+   "L_trails": {
+    "bytes": {
+     "embodb_trails": 1601536,
+     "nxdb_body_folder": 1480249,
+     "nxdb_checkpoint": 640100
+    },
+    "calls": {
+     "end_session": {
+      "embodb": {
+       "max_us": 5.021,
+       "mean_us": 2.951983333333333,
+       "n": 60,
+       "p50_us": 2.871,
+       "p90_us": 4.001,
+       "p99_us": 4.683,
+       "total_s": 0.000177119
+      },
+      "nxdb": {
+       "max_us": 301.488,
+       "mean_us": 116.51191666666666,
+       "n": 60,
+       "p50_us": 109.164,
+       "p90_us": 137.184,
+       "p99_us": 241.905,
+       "total_s": 0.006990715
+      }
+     },
+     "forget": {
+      "embodb": {
+       "max_us": 3897.8089999999997,
+       "mean_us": 1969.7983000000004,
+       "n": 50,
+       "p50_us": 2125.995,
+       "p90_us": 3384.585,
+       "p99_us": 3897.8089999999997,
+       "total_s": 0.09848991500000003
+      },
+      "nxdb": {
+       "max_us": 3994.604,
+       "mean_us": 239.18692000000001,
+       "n": 50,
+       "p50_us": 154.728,
+       "p90_us": 313.532,
+       "p99_us": 3994.604,
+       "total_s": 0.011959346000000001
+      }
+     },
+     "recall": {
+      "embodb": {
+       "max_us": 250.21599999999998,
+       "mean_us": 19.653170000000006,
+       "n": 500,
+       "p50_us": 18.04,
+       "p90_us": 30.003,
+       "p99_us": 62.873999999999995,
+       "total_s": 0.009826585000000002
+      },
+      "nxdb": {
+       "max_us": 21.401,
+       "mean_us": 5.7611019999999975,
+       "n": 500,
+       "p50_us": 5.633,
+       "p90_us": 10.482999999999999,
+       "p99_us": 16.132,
+       "total_s": 0.0028805509999999986
+      }
+     },
+     "save_trail": {
+      "embodb": {
+       "max_us": 1327.06,
+       "mean_us": 845.2378149999995,
+       "n": 200,
+       "p50_us": 825.725,
+       "p90_us": 1008.9369999999999,
+       "p99_us": 1283.332,
+       "total_s": 0.1690475629999999
+      },
+      "nxdb": {
+       "max_us": 6520.1759999999995,
+       "mean_us": 307.534465,
+       "n": 200,
+       "p50_us": 128.517,
+       "p90_us": 265.45,
+       "p99_us": 5960.442,
+       "total_s": 0.06150689300000001
+      }
+     },
+     "touch": {
+      "embodb": {
+       "max_us": 45302.437,
+       "mean_us": 13272.883344333324,
+       "n": 3000,
+       "p50_us": 14578.454,
+       "p90_us": 19758.956000000002,
+       "p99_us": 26430.212000000003,
+       "total_s": 39.81865003299997
+      },
+      "nxdb": {
+       "max_us": 5670.2080000000005,
+       "mean_us": 192.14633966666702,
+       "n": 3000,
+       "p50_us": 130.24,
+       "p90_us": 199.433,
+       "p99_us": 2747.64,
+       "total_s": 0.576439019000001
+      }
+     },
+     "trails_through": {
+      "embodb": {
+       "max_us": 1623.442,
+       "mean_us": 63.375119999999946,
+       "n": 500,
+       "p50_us": 57.136,
+       "p90_us": 74.76599999999999,
+       "p99_us": 125.6,
+       "total_s": 0.03168755999999997
+      },
+      "nxdb": {
+       "max_us": 26.093,
+       "mean_us": 1.2381739999999997,
+       "n": 500,
+       "p50_us": 1.037,
+       "p90_us": 1.875,
+       "p99_us": 4.947,
+       "total_s": 0.0006190869999999998
+      }
+     }
+    },
+    "close_us": 1049.508,
+    "forget_counts_same": 50,
+    "links": 13834,
+    "max_strength_diff_at_rank": 9.080523000193352e-10,
+    "max_strength_diff_same_item": 9.080523000193352e-10,
+    "named_trails": 200,
+    "recall_same_after_forgets_of_100": 100,
+    "recall_same_order": 500,
+    "recalls": 500,
+    "recalls_nonempty": 405,
+    "reopen_to_recall_us": {
+     "embodb": 102.72099999999999,
+     "embodb_live": 85.616,
+     "nxdb_after_fold": 73.965,
+     "nxdb_as_left": 72.58999999999999,
+     "nxdb_live_tail": 77.512,
+     "nxdb_live_tail_worst": 157.322,
+     "same": true,
+     "tail_records_as_left": 12,
+     "tail_records_live": 12,
+     "tail_records_live_worst": 100
+    },
+    "sessions": 60,
+    "touches": 3000,
+    "trails_through_same": 500
+   },
+   "config": {
+    "pix": 1000,
+    "screens": 1000,
+    "seed": 61,
+    "tasks": 500
+   }
+  }
+ },
+ "workload": "L (--trails 3000 --trails-only)"
+}

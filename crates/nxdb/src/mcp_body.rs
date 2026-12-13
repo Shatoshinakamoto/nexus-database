@@ -37,6 +37,7 @@ use serde_json::{json, Map, Value};
 use crate::body::Body;
 use crate::body_atlas::{Action, UiNode, ACTION_KINDS, DEFAULT_MIN_RELIABILITY};
 use crate::body_code::CodeGraph;
+use crate::body_trails::{TrailStep, REF_KINDS};
 use crate::mcp::McpError;
 
 /// Error codes a faculty may pass to the model unchanged. Anything else (internal texts, paths, journal damage)
@@ -99,6 +100,11 @@ const PASSED_CODES: &[&str] = &[
     "bad_weight",
     "too_many_domains",
     "too_many_outcomes",
+    // trails (NXDB-58.11; `bad_name` above)
+    "bad_ref",
+    "bad_trail",
+    "too_many_trails",
+    "unknown_trail",
     // body
     "read_only",
     "body_poisoned",
@@ -124,7 +130,8 @@ fn fail(e: String) -> McpError {
 pub(crate) struct BodyToolDef {
     pub name: &'static str,
     pub write: bool,
-    /// `atlas`, `ledger`, `skills` (need the body), `code` (reads) or `code_edit` (needs the body too).
+    /// `atlas`, `ledger`, `skills`, `competence`, `trails` (need the body), `code` (reads) or `code_edit` (needs the
+    /// body too).
     faculty: &'static str,
     pub description: &'static str,
     pub input: Value,
@@ -143,6 +150,7 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
                         "additionalProperties": false});
     let id = json!({"type": "integer", "minimum": 1});
     let handle = json!({"type": "string", "maxLength": 2048});
+    let name = json!({"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"});
     let d = |name, write, faculty, description, input| BodyToolDef {
         name,
         write,
@@ -238,6 +246,24 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
         d("competence_report", false, "competence", "Every known domain, weakest first.", schema(json!({}), &[])),
         d("competence_record", true, "competence", "Record the outcome of one attempt in a domain.",
           schema(json!({"domain": {"type": "string", "maxLength": 128}, "ok": {"type": "boolean"}}), &["domain", "ok"])),
+        // NXDB-58.11 (EMB-11): associative trails.
+        d("trail_recall", false, "trails",
+          "What else was in play when this item (symbol:, state:, task:, passage:, url:, file:, skill:, sound:) was last worked on? Strongest associates first, plus named trails through it.",
+          schema(json!({"item": {"type": "string", "maxLength": 1024}, "kind": {"type": "string", "enum": REF_KINDS},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 100}}), &["item"])),
+        d("trail_get", false, "trails", "Read a named trail (title and annotated steps).",
+          schema(json!({"name": name}), &["name"])),
+        d("trail_touch", true, "trails",
+          "Note that an item is being worked on in this session (links it to the session's recent items).",
+          schema(json!({"session": name, "item": {"type": "string", "maxLength": 1024}}), &["session", "item"])),
+        d("trail_save", true, "trails",
+          "Save a named, annotated trail of items (for example how a bug was tracked down).",
+          schema(json!({"name": name, "title": {"type": "string", "maxLength": 256},
+                        "steps": {"type": "array", "maxItems": 200, "items": {"type": "object",
+                                  "properties": {"item": {"type": "string", "maxLength": 1024},
+                                                 "note": {"type": "string", "maxLength": 1024}},
+                                  "required": ["item"], "additionalProperties": false}}}),
+                 &["name", "title", "steps"])),
     ]
 }
 
@@ -336,7 +362,7 @@ impl BodyTools {
 
     fn has(&self, faculty: &str) -> bool {
         match faculty {
-            "atlas" | "ledger" | "skills" | "competence" => self.body.is_some(),
+            "atlas" | "ledger" | "skills" | "competence" | "trails" => self.body.is_some(),
             "code" => self.code.is_some(),
             "code_edit" => self.code.is_some() && self.body.is_some(),
             _ => false,
@@ -615,6 +641,61 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!({"recorded": true}))
             }
+            "trail_recall" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let item = req_s("item")?;
+                // As embodb: 10 associates unless asked, 1..=100.
+                let limit = u("limit").unwrap_or(10).clamp(1, 100) as usize;
+                let associates = body.trail_recall(item, s("kind"), limit).map_err(fail)?;
+                let trails: Vec<Value> = body
+                    .trails_through(item)
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|(n, t)| json!({"name": n, "title": t}))
+                    .collect();
+                Ok(json!({"associates": associates, "trails": trails}))
+            }
+            "trail_get" => {
+                let t = body
+                    .ok_or(McpError("not_configured"))?
+                    .trail_get(req_s("name")?)
+                    .map_err(fail)?;
+                // Same shape as embodb: every step has `note` (null when none).
+                let steps: Vec<Value> = t
+                    .steps
+                    .iter()
+                    .map(|x| json!({"item": x.item, "note": x.note}))
+                    .collect();
+                Ok(json!({"title": t.title, "steps": steps}))
+            }
+            "trail_touch" => {
+                body.ok_or(McpError("not_configured"))?
+                    .trail_touch(req_s("session")?, req_s("item")?)
+                    .map_err(fail)?;
+                Ok(json!({"touched": true}))
+            }
+            "trail_save" => {
+                // The schema check (mcp.rs) already refused unknown step fields, a missing item and > 200 steps;
+                // each step is read again here so nothing unchecked reaches the journal (CWE-20).
+                let mut steps = Vec::new();
+                for st in args.get("steps").and_then(Value::as_array).ok_or(bad)? {
+                    let o = st.as_object().ok_or(bad)?;
+                    if o.keys().any(|k| k != "item" && k != "note") {
+                        return Err(bad);
+                    }
+                    steps.push(TrailStep {
+                        item: o.get("item").and_then(Value::as_str).ok_or(bad)?.to_string(),
+                        note: match o.get("note") {
+                            None => None,
+                            Some(n) => Some(n.as_str().ok_or(bad)?.to_string()),
+                        },
+                    });
+                }
+                body.ok_or(McpError("not_configured"))?
+                    .trail_save(req_s("name")?, req_s("title")?, &steps)
+                    .map_err(fail)?;
+                Ok(json!({"saved": true}))
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -673,7 +754,11 @@ mod tests {
                 "skill_abort",
                 "competence_assess",
                 "competence_report",
-                "competence_record"
+                "competence_record",
+                "trail_recall",
+                "trail_get",
+                "trail_touch",
+                "trail_save"
             ]
         );
         for d in defs() {
