@@ -1,0 +1,26 @@
+{
+ "what": "Peak RSS (ru_maxrss) of one-shot compose / catdb context, 20 NXDB-38c plain questions, MiB.",
+ "fresh": {
+  "n38h": {
+   "p50": 17.4,
+   "max": 42.8
+  },
+  "n38i": {
+   "p50": 9.1,
+   "max": 34.3
+  },
+  "catdb": {
+   "p50": 9.0
+  }
+ },
+ "learned_2000_pages": {
+  "n38h": {
+   "p50": 22.2,
+   "max": 47.5
+  },
+  "n38i": {
+   "p50": 14.1,
+   "max": 39.5
+  }
+ }
+}

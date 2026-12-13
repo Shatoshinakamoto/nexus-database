@@ -2559,10 +2559,16 @@ pub struct CompactReport {
 pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
     let t0 = Instant::now();
     let _lock = lock(dir)?;
-    let st = Store::open_with(dir, 0, SlicedUse::Off)?;
+    let mut st = Store::open_with(dir, 0, SlicedUse::Off)?;
     // NXDB-36: a v1 router is rewritten as v2 (word-major) even when there are no edits: the upgrade path to the
-    // fast open. A v2 router without edits has nothing to fold.
-    let upgrade = st.router_format != super::ROUTER_FORMAT;
+    // fast open. NXDB-38i: so is a v2 router without stored word totals (`router/word-sums`), the upgrade path to
+    // the lazy open. A v2 router with totals and without edits has nothing to fold.
+    let has_sums = st.router_format == super::ROUTER_FORMAT
+        && PartitionReader::open(&dir.join("router.nxdbp"))
+            .map_err(|e| e.to_string())?
+            .segment(super::WORD_SUMS_SEGMENT)
+            .is_some();
+    let upgrade = !has_sums;
     let e = st.edits.clone();
     if e.is_none() && !upgrade {
         return Ok(CompactReport {
@@ -2595,6 +2601,9 @@ pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
         }
         ids = Some(v);
     }
+    // NXDB-38i: the fold walks every word, so the whole table is read and checked first, and its stored totals
+    // compared with the computed ones (an inconsistent router is refused here, NIST SI-7).
+    st.index.make_words_resident()?;
     let table = st.index.merged_table()?;
     let documents = st.index.total_docs();
     // NXDB-36: the partition list with the roots this store expects (never the roots of files as found: a file

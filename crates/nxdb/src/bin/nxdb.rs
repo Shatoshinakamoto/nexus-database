@@ -1141,7 +1141,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut st = store::Store::open_with(Path::new(d), ram, mode).map_err(rt)?;
                     st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
-                    print(&st.query(q, max_sketch, k, limit, read_topics)).map_err(rt)
+                    let r = st.query(q, max_sketch, k, limit, read_topics);
+                    // NXDB-38i: a router word table failure is an error, never an empty answer (fail closed).
+                    if let Some(e) = &r.router_error {
+                        return Err(rt(e.clone()));
+                    }
+                    print(&r).map_err(rt)
                 }
                 Some("batch") => {
                     let d = args.get(2).ok_or_else(|| usage("store batch needs a store folder"))?;

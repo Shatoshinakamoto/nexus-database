@@ -272,6 +272,10 @@ impl Server {
                     u("limit", 10) as usize,
                     args.get("read_topics").and_then(Value::as_bool).unwrap_or(false),
                 );
+                // NXDB-38i: a damaged router word table is an error with a fixed code (no file details, CWE-209).
+                if r.router_error.is_some() {
+                    return Err(McpError("store_damaged"));
+                }
                 serde_json::to_value(r).map_err(|_| McpError("internal"))
             }
             "nxdb_research_lookup" => {

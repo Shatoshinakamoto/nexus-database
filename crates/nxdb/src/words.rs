@@ -17,10 +17,18 @@
 //          strictly increasing words and leaves, counts >= 1, leaves below the topic count, block offsets equal to
 //          entry starts, caps on words / postings / sizes) so lookups never read out of bounds or loop (CWE-20,
 //          CWE-125, CWE-190, CWE-400, CWE-835); no unsafe code.
-// Dependencies: std only.
+//          NXDB-38i: a router that also stores the table's totals (`router/word-sums`) is opened LAZILY: the data
+//          segment's chunks are read and SHA-256 checked when a lookup first needs them, and each block gets the
+//          same checks as `load` when first used (`load_lazy`, `block`); a failure is kept and makes the caller
+//          refuse the query (`error`). `make_resident` reads and checks everything (compaction).
+// Dependencies: std only (and partition.rs for checked lazy reads).
 // =============================================================================
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::sync::{Arc, OnceLock};
+
+use crate::partition::LazySegment;
 
 /// Magic of the block index segment.
 pub(crate) const WORDS_MAGIC: &[u8; 8] = b"NXDBWRD2";
@@ -142,9 +150,30 @@ fn check_blocks(
     for b in from..to {
         let start = blocks[b].0;
         let end = blocks.get(b + 1).map_or(data.len(), |x| x.0);
-        // Entries must not run past the block: decode within this slice only.
-        let d = &data[..end];
-        let mut pos = start;
+        let next = blocks.get(b + 1).map(|x| &*x.1);
+        // Entries must not run past the block: the block is checked on its own bytes only.
+        check_block(&data[start..end], &blocks[b].1, next, leaves, signed, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// Checks ONE block given as its own bytes `d` (NXDB-38i: a lazily read block is checked like this when it is
+/// first used; `check_blocks` runs the same function over a resident table). `first` is the block's index word,
+/// `next` the next block's index word (None for the last block). Adds the block's words, pairs and per-leaf sums
+/// to `out`.
+///
+/// Security: see `check_blocks`.
+fn check_block(
+    d: &[u8],
+    first: &[u8],
+    next: Option<&[u8]>,
+    leaves: usize,
+    signed: bool,
+    out: &mut BlockSums,
+) -> Result<(), &'static str> {
+    {
+        let end = d.len();
+        let mut pos = 0usize;
         let mut prev: Option<&[u8]> = None;
         let mut k = 0usize;
         while pos < end {
@@ -160,7 +189,7 @@ fn check_blocks(
             if std::str::from_utf8(word).is_err() || prev.is_some_and(|q| q >= word) {
                 return Err("words not UTF-8 or not sorted");
             }
-            if k == 0 && *blocks[b].1 != *word {
+            if k == 0 && first != word {
                 return Err("block index does not match the entries");
             }
             let n = get_varint(d, &mut pos).ok_or("posting count")?;
@@ -196,25 +225,54 @@ fn check_blocks(
             }
             prev = Some(word);
         }
-        if k == 0 || (b + 1 < blocks.len() && k != BLOCK_ENTRIES) {
+        if k == 0 || (next.is_some() && k != BLOCK_ENTRIES) {
             return Err("block size");
         }
-        if let (Some(last), Some(next)) = (prev, blocks.get(b + 1)) {
-            if last >= &*next.1 {
+        if let (Some(last), Some(next)) = (prev, next) {
+            if last >= next {
                 return Err("words not UTF-8 or not sorted");
             }
         }
         out.words += k as u64;
     }
-    Ok(out)
+    Ok(())
 }
+
+/// NXDB-38i: the totals a v2 router stores beside its word table (`router/word-sums`), so a store can open without
+/// reading the table: its word count (the vocabulary size), its (leaf, word) pairs and the sum of counts per leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sums {
+    pub words: u64,
+    pub pairs: u64,
+    pub leaf_total: Vec<u64>,
+}
+
+/// NXDB-38i: the data of a table read on demand: the segment (chunks read and SHA-256 checked on first use) and
+/// one check result per block (decided on first use, then kept).
+#[derive(Debug)]
+struct LazyWords {
+    seg: LazySegment,
+    leaves: usize,
+    /// The totals as the router stores them (compared with the computed ones by `make_resident`).
+    stored: Sums,
+    checked: Vec<OnceLock<Result<(), &'static str>>>,
+    /// The first failure (read, chunk hash or block check). Callers that route must check `WordTable::error` after
+    /// their lookups and fail (a failed lookup reads as "word absent").
+    error: OnceLock<String>,
+}
+
+/// A table's block index: (offset of the block's first entry, first word) per block of 64 entries.
+type Blocks = Vec<(usize, Box<[u8]>)>;
 
 /// Word-major counts: validated bytes plus the block index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WordTable {
+    /// Resident data (empty for a lazy table).
     data: Vec<u8>,
+    /// NXDB-38i: set when the data is read on demand instead (a store opened from a router with stored totals).
+    lazy: Option<Arc<LazyWords>>,
     /// (offset of the block's first entry, first word).
-    blocks: Vec<(usize, Box<[u8]>)>,
+    blocks: Blocks,
     /// Words in the table.
     pub words: u64,
     /// (leaf, word) pairs in the table.
@@ -237,12 +295,20 @@ impl WordTable {
         Ok(b.finish())
     }
 
+    /// Length of the data (`router/words`) in bytes, resident or not.
+    fn data_len(&self) -> usize {
+        match &self.lazy {
+            Some(l) => usize::try_from(l.seg.len()).unwrap_or(usize::MAX),
+            None => self.data.len(),
+        }
+    }
+
     /// The `router/word-index` segment bytes.
     pub(crate) fn index_bytes(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(16 + self.blocks.len() * 16);
         v.extend_from_slice(WORDS_MAGIC);
         v.extend_from_slice(&(self.blocks.len() as u32).to_le_bytes());
-        v.extend_from_slice(&(self.data.len() as u64).to_le_bytes());
+        v.extend_from_slice(&(self.data_len() as u64).to_le_bytes());
         for (off, w) in &self.blocks {
             v.extend_from_slice(&(*off as u64).to_le_bytes());
             v.extend_from_slice(&(w.len() as u16).to_le_bytes());
@@ -251,9 +317,30 @@ impl WordTable {
         v
     }
 
-    /// The `router/words` segment bytes.
+    /// The `router/words` segment bytes of a RESIDENT table (writers only ever hold resident tables; a lazy table
+    /// has none and must be made resident first: `make_resident`).
     pub(crate) fn data_bytes(&self) -> &[u8] {
+        debug_assert!(self.lazy.is_none(), "data_bytes on a lazy word table");
         &self.data
+    }
+
+    /// NXDB-38i: whether the data is read on demand.
+    pub(crate) fn is_lazy(&self) -> bool {
+        self.lazy.is_some()
+    }
+
+    /// NXDB-38i: the table's totals (what a router stores in `router/word-sums`).
+    pub(crate) fn sums(&self) -> Sums {
+        Sums {
+            words: self.words,
+            pairs: self.pairs,
+            leaf_total: self.leaf_total.clone(),
+        }
+    }
+
+    /// NXDB-38i: the first read, hash or block check failure of a lazy table (None: none so far, or resident).
+    pub(crate) fn error(&self) -> Option<String> {
+        self.lazy.as_ref().and_then(|l| l.error.get().cloned())
     }
 
     /// Loads and validates a table from its two segments; `leaves` is the topic count.
@@ -272,45 +359,7 @@ impl WordTable {
 
     fn load_with(index: &[u8], data: Vec<u8>, leaves: usize, signed: bool) -> Result<(WordTable, Vec<i64>), String> {
         let bad = |w: &str| Err(format!("router word table is not valid: {w}"));
-        if index.len() < 20 || &index[..8] != WORDS_MAGIC {
-            return bad("index header");
-        }
-        let nb = u32::from_le_bytes(index[8..12].try_into().expect("4 bytes")) as usize;
-        let dl = u64::from_le_bytes(index[12..20].try_into().expect("8 bytes"));
-        if dl != data.len() as u64 || nb as u64 > MAX_WORDS / BLOCK_ENTRIES as u64 + 1 {
-            return bad("index sizes");
-        }
-        let mut blocks = Vec::with_capacity(nb);
-        let mut p = 20usize;
-        for _ in 0..nb {
-            let Some(h) = index.get(p..p + 10) else {
-                return bad("index truncated");
-            };
-            let off = u64::from_le_bytes(h[..8].try_into().expect("8 bytes"));
-            let wl = u16::from_le_bytes(h[8..10].try_into().expect("2 bytes")) as usize;
-            p += 10;
-            let Some(w) = index.get(p..p + wl) else {
-                return bad("index truncated");
-            };
-            p += wl;
-            let off = usize::try_from(off).map_err(|_| "router word table is not valid: offset".to_string())?;
-            blocks.push((off, Box::<[u8]>::from(w)));
-        }
-        if p != index.len() {
-            return bad("index trailing bytes");
-        }
-        // Block starts: the first at 0, strictly increasing, inside the data (an empty table has no blocks).
-        let offsets_ok = match blocks.first() {
-            None => data.is_empty(),
-            Some(b0) => {
-                b0.0 == 0
-                    && blocks.windows(2).all(|w| w[0].0 < w[1].0)
-                    && blocks.last().is_some_and(|b| b.0 < data.len())
-            }
-        };
-        if !offsets_ok {
-            return bad("block offsets");
-        }
+        let blocks = parse_index(index, data.len() as u64)?;
         // Every block is checked on its own (entries, order, UTF-8, postings, size, the boundary with the next
         // block), so the blocks are split over a few threads (NXDB-36: open time). Same checks on one thread for
         // small tables.
@@ -340,6 +389,7 @@ impl WordTable {
         };
         let mut t = WordTable {
             data,
+            lazy: None,
             blocks,
             words: 0,
             pairs: 0,
@@ -369,7 +419,110 @@ impl WordTable {
         Ok((t, signed_total))
     }
 
-    /// Postings (leaf, count) of `word`, or None when it is not in the table.
+    /// NXDB-38i: loads a table whose data is read ON DEMAND from `seg` (the router's `router/words` segment), with
+    /// the totals the router stores (`sums`), so an open reads neither the data nor every block.
+    ///
+    /// Security: the index is parsed with the same checks as `load` (header, sizes, offsets) and its block words
+    /// must be strictly increasing (the binary search relies on it); the stored totals must fit the index (every
+    /// block but the last holds exactly 64 words) and the topic count. Every chunk is SHA-256 checked when first read
+    /// and every block passes the `load` checks when first used (`block`), so a lookup never uses unchecked bytes
+    /// (CWE-20, CWE-125, CWE-345, CWE-400). Totals that are well formed but disagree with the table (only a hostile
+    /// writer can make that, as it can make any count) are caught by `make_resident` (compaction).
+    pub(crate) fn load_lazy(index: &[u8], seg: LazySegment, leaves: usize, sums: Sums) -> Result<WordTable, String> {
+        let bad = |w: &str| Err(format!("router word table is not valid: {w}"));
+        let blocks = parse_index(index, seg.len())?;
+        if !blocks.windows(2).all(|w| w[0].1 < w[1].1) {
+            return bad("index words not sorted");
+        }
+        let nb = blocks.len() as u64;
+        let words_fit = match nb {
+            0 => sums.words == 0,
+            _ => sums.words > (nb - 1) * BLOCK_ENTRIES as u64 && sums.words <= nb * BLOCK_ENTRIES as u64,
+        };
+        if !words_fit
+            || sums.words > MAX_WORDS
+            || sums.leaf_total.len() != leaves
+            || sums.pairs < sums.words
+            || sums.pairs > sums.words.saturating_mul(leaves as u64)
+        {
+            return bad("stored totals do not fit the table");
+        }
+        let checked = (0..blocks.len()).map(|_| OnceLock::new()).collect();
+        Ok(WordTable {
+            data: Vec::new(),
+            lazy: Some(Arc::new(LazyWords {
+                seg,
+                leaves,
+                stored: sums.clone(),
+                checked,
+                error: OnceLock::new(),
+            })),
+            blocks,
+            words: sums.words,
+            pairs: sums.pairs,
+            leaf_total: sums.leaf_total,
+        })
+    }
+
+    /// NXDB-38i: reads all of a lazy table's data (every chunk checked), runs the full `load` validation and checks
+    /// the stored totals against the computed ones, then keeps the data resident. Used before anything walks the
+    /// whole table (compaction). A resident table is left as it is.
+    ///
+    /// Errors: a failed read, chunk hash or block check, or stored totals that differ from the table's ("the
+    /// store is inconsistent": fail closed, NIST SI-7).
+    pub(crate) fn make_resident(&mut self) -> Result<(), String> {
+        let Some(lz) = self.lazy.clone() else {
+            return Ok(());
+        };
+        if let Some(e) = lz.error.get() {
+            return Err(e.clone());
+        }
+        let data = lz.seg.read(0, lz.seg.len())?;
+        let full = WordTable::load(&self.index_bytes(), data, lz.leaves)?;
+        if full.sums() != lz.stored {
+            return Err("router word totals do not match its word table; the store is inconsistent".into());
+        }
+        *self = full;
+        Ok(())
+    }
+
+    /// Bytes of block `bi`, checked: borrowed from a resident table; for a lazy table read (chunks hashed on first
+    /// read) and checked on first use. A failure is recorded (`error`) and returns None.
+    fn block(&self, bi: usize) -> Option<Cow<'_, [u8]>> {
+        let start = self.blocks.get(bi)?.0;
+        let Some(lz) = &self.lazy else {
+            let end = self.blocks.get(bi + 1).map_or(self.data.len(), |b| b.0);
+            return self.data.get(start..end).map(Cow::Borrowed);
+        };
+        let end = self.blocks.get(bi + 1).map_or(self.data_len(), |b| b.0);
+        let got = lz.seg.read(start as u64, end as u64).and_then(|d| {
+            lz.checked[bi]
+                .get_or_init(|| {
+                    let mut sums = BlockSums {
+                        words: 0,
+                        pairs: 0,
+                        leaf_total: vec![0; lz.leaves],
+                        signed_total: Vec::new(),
+                    };
+                    let next = self.blocks.get(bi + 1).map(|b| &*b.1);
+                    check_block(&d, &self.blocks[bi].1, next, lz.leaves, false, &mut sums)
+                })
+                .map_err(|w| format!("router word table is not valid: {w}"))?;
+            Ok(d)
+        });
+        match got {
+            Ok(d) => Some(Cow::Owned(d)),
+            Err(e) => {
+                // SECURITY: fail closed: the failure is kept so the query that needed this block is refused by its
+                // caller (`Index::word_table_error`), and every later use of the block fails too (NIST SI-7).
+                let _ = lz.error.set(e);
+                None
+            }
+        }
+    }
+
+    /// Postings (leaf, count) of `word`, or None when it is not in the table (or, for a lazy table, when its block
+    /// could not be read or checked: see `error`).
     pub(crate) fn get(&self, word: &str) -> Option<Vec<(u32, u32)>> {
         let w = word.as_bytes();
         // Last block whose first word is <= w.
@@ -377,36 +530,95 @@ impl WordTable {
         if bi == 0 {
             return None;
         }
-        let mut pos = self.blocks[bi - 1].0;
-        let end = self.blocks.get(bi).map_or(self.data.len(), |b| b.0);
-        while pos < end {
-            let e = entry_at(&self.data, &mut pos)?;
+        let d = self.block(bi - 1)?;
+        let mut pos = 0usize;
+        while pos < d.len() {
+            let e = entry_at(&d, &mut pos)?;
             match e.word.cmp(w) {
                 Ordering::Less => continue,
-                Ordering::Equal => return postings_at(&self.data, e.at, e.n),
+                Ordering::Equal => return postings_at(&d, e.at, e.n),
                 Ordering::Greater => return None,
             }
         }
         None
     }
 
-    /// Calls `f` on every (word, postings) in word order.
+    /// Calls `f` on every (word, postings) in word order (a lazy table stops at the first block it cannot read or
+    /// check, recording the failure: `error`).
     pub(crate) fn for_each(&self, mut f: impl FnMut(&str, Vec<(u32, u32)>)) {
-        let mut pos = 0usize;
-        while pos < self.data.len() {
-            let Some(e) = entry_at(&self.data, &mut pos) else {
-                return; // validated at load: not reached
+        for bi in 0..self.blocks.len() {
+            let Some(d) = self.block(bi) else {
+                return;
             };
-            if let (Ok(w), Some(p)) = (std::str::from_utf8(e.word), postings_at(&self.data, e.at, e.n)) {
-                f(w, p);
+            let mut pos = 0usize;
+            while pos < d.len() {
+                let Some(e) = entry_at(&d, &mut pos) else {
+                    return; // checked block: not reached
+                };
+                if let (Ok(w), Some(p)) = (std::str::from_utf8(e.word), postings_at(&d, e.at, e.n)) {
+                    f(w, p);
+                }
             }
         }
     }
 
-    /// RAM held by the table, bytes.
+    /// RAM held by the table, bytes (a lazy table counts the chunks read so far).
     pub(crate) fn bytes(&self) -> usize {
-        self.data.len() + self.blocks.iter().map(|(_, w)| w.len() + 24).sum::<usize>()
+        let data = match &self.lazy {
+            Some(l) => l.seg.loaded_bytes(),
+            None => self.data.len(),
+        };
+        data + self.blocks.iter().map(|(_, w)| w.len() + 24).sum::<usize>()
     }
+}
+
+/// Parses a `router/word-index` blob for a data segment of `data_len` bytes: header, block count against the
+/// word cap, then each block's offset and first word; offsets start at 0, strictly increase and lie inside the
+/// data (an empty table has no blocks).
+///
+/// Security: every read is bounds-checked; the block count is capped before allocation (CWE-125, CWE-400).
+fn parse_index(index: &[u8], data_len: u64) -> Result<Blocks, String> {
+    let bad = |w: &str| Err(format!("router word table is not valid: {w}"));
+    if index.len() < 20 || &index[..8] != WORDS_MAGIC {
+        return bad("index header");
+    }
+    let nb = u32::from_le_bytes(index[8..12].try_into().expect("4 bytes")) as usize;
+    let dl = u64::from_le_bytes(index[12..20].try_into().expect("8 bytes"));
+    if dl != data_len || nb as u64 > MAX_WORDS / BLOCK_ENTRIES as u64 + 1 {
+        return bad("index sizes");
+    }
+    let mut blocks = Vec::with_capacity(nb);
+    let mut p = 20usize;
+    for _ in 0..nb {
+        let Some(h) = index.get(p..p + 10) else {
+            return bad("index truncated");
+        };
+        let off = u64::from_le_bytes(h[..8].try_into().expect("8 bytes"));
+        let wl = u16::from_le_bytes(h[8..10].try_into().expect("2 bytes")) as usize;
+        p += 10;
+        let Some(w) = index.get(p..p + wl) else {
+            return bad("index truncated");
+        };
+        p += wl;
+        let off = usize::try_from(off).map_err(|_| "router word table is not valid: offset".to_string())?;
+        blocks.push((off, Box::<[u8]>::from(w)));
+    }
+    if p != index.len() {
+        return bad("index trailing bytes");
+    }
+    // Block starts: the first at 0, strictly increasing, inside the data (an empty table has no blocks).
+    let offsets_ok = match blocks.first() {
+        None => data_len == 0,
+        Some(b0) => {
+            b0.0 == 0
+                && blocks.windows(2).all(|w| w[0].0 < w[1].0)
+                && blocks.last().is_some_and(|b| (b.0 as u64) < data_len)
+        }
+    };
+    if !offsets_ok {
+        return bad("block offsets");
+    }
+    Ok(blocks)
 }
 
 /// Builds a table entry by entry (words strictly increasing by bytes, postings sorted by leaf, counts >= 1).
@@ -562,5 +774,146 @@ mod tests {
         // Leaf out of range or a zero count in the writer.
         assert!(WordTable::from_sorted([(&b"a"[..], &[(1u32, 1u32)][..])], 1).is_err());
         assert!(WordTable::from_sorted([(&b"a"[..], &[(0u32, 0u32)][..])], 1).is_err());
+    }
+
+    /// An owned (word, postings) item.
+    type OwnedItem = (Vec<u8>, Vec<(u32, u32)>);
+
+    /// NXDB-38i: a table of `n` words over `leaves` topics, large enough to span several 64 KiB chunks.
+    fn big(n: u32, leaves: u32) -> WordTable {
+        let items: Vec<OwnedItem> = (0..n)
+            .map(|i| {
+                let post: Vec<(u32, u32)> = (0..1 + i % 3).map(|k| ((i + k * 7) % leaves, 1 + i % 50)).collect();
+                let mut post = post;
+                post.sort_unstable();
+                post.dedup_by_key(|p| p.0);
+                (format!("word{i:06}-padding").into_bytes(), post)
+            })
+            .collect();
+        WordTable::from_sorted(items.iter().map(|(w, p)| (&w[..], &p[..])), leaves as usize).unwrap()
+    }
+
+    /// Writes `t` as a partition with the router's two word segments (64 KiB chunks) and returns its path.
+    fn write_file(t: &WordTable, tag: &str) -> std::path::PathBuf {
+        use crate::partition::{PartitionWriter, SegmentKind};
+        let d = std::env::temp_dir().join(format!("nxdb-words-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("t.nxdbp");
+        let mut w = PartitionWriter::create(&p, 64 << 10, 64 << 10).unwrap();
+        let (ix, data) = (t.index_bytes(), t.data_bytes().to_vec());
+        for (name, b) in [("router/word-index", &ix[..]), ("router/words", &data[..])] {
+            w.add_segment(name, SegmentKind::Meta, Default::default(), &mut &b[..], b.len() as u64)
+                .unwrap();
+        }
+        w.finish().unwrap();
+        p
+    }
+
+    fn open_lazy(p: &std::path::Path, leaves: usize, sums: Sums) -> Result<WordTable, String> {
+        let mut r = crate::partition::PartitionReader::open(p).unwrap();
+        let ix = r.read_range(
+            "router/word-index",
+            0,
+            r.segment("router/word-index").unwrap().length,
+            1 << 30,
+        );
+        let seg = r.lazy_segment("router/words").unwrap();
+        WordTable::load_lazy(&ix.unwrap(), seg, leaves, sums)
+    }
+
+    #[test]
+    fn lazy_tables_answer_like_resident_ones_and_fail_closed() {
+        let t = big(20_000, 7);
+        assert!(t.data_bytes().len() > 4 * (64 << 10), "the test needs several chunks");
+        let p = write_file(&t, "lazy");
+        let lz = open_lazy(&p, 7, t.sums()).unwrap();
+        assert!(lz.is_lazy());
+        assert!(
+            lz.bytes() < t.bytes() / 4,
+            "nothing read yet: {} of {}",
+            lz.bytes(),
+            t.bytes()
+        );
+        // One lookup reads at most the two chunks its block spans.
+        assert_eq!(lz.get("word010000-padding"), t.get("word010000-padding"));
+        let index_ram = t.bytes() - t.data_bytes().len();
+        assert!(lz.bytes() <= index_ram + 2 * (64 << 10), "{}", lz.bytes());
+        // Same postings for present and absent words.
+        for i in (0..20_000).step_by(997) {
+            let w = format!("word{i:06}-padding");
+            assert_eq!(lz.get(&w), t.get(&w), "{w}");
+        }
+        for w in ["", "a", "word", "word000000", "word019999-paddingz", "zzz"] {
+            assert_eq!(lz.get(w), t.get(w), "{w}");
+        }
+        let mut all = Vec::new();
+        lz.for_each(|w, p| all.push((w.to_string(), p)));
+        let mut want = Vec::new();
+        t.for_each(|w, p| want.push((w.to_string(), p)));
+        assert_eq!(all, want);
+        assert_eq!(lz.error(), None);
+        let mut res = open_lazy(&p, 7, t.sums()).unwrap();
+        res.make_resident().unwrap();
+        assert!(!res.is_lazy());
+        assert_eq!((res.data_bytes(), res.sums()), (t.data_bytes(), t.sums()));
+
+        // Totals that do not fit the index or the topics are refused at load; well-formed totals that disagree with
+        // the table are refused by make_resident (compaction).
+        let mut s = t.sums();
+        s.words += 64;
+        assert!(open_lazy(&p, 7, s).is_err());
+        let mut s = t.sums();
+        s.leaf_total.pop();
+        assert!(open_lazy(&p, 7, s).is_err());
+        let mut s = t.sums();
+        s.pairs = s.words - 1;
+        assert!(open_lazy(&p, 7, s).is_err());
+        let mut s = t.sums();
+        s.leaf_total[0] += 1;
+        let mut off = open_lazy(&p, 7, s).unwrap();
+        assert!(off.make_resident().unwrap_err().contains("do not match"));
+
+        // A changed byte in one chunk: lookups in that chunk fail and the failure is kept; others still answer.
+        let seg = crate::partition::PartitionReader::open(&p)
+            .unwrap()
+            .segment("router/words")
+            .unwrap()
+            .clone();
+        let mut bytes = std::fs::read(&p).unwrap();
+        let at = (seg.offset + 2 * (64 << 10) + 10) as usize;
+        bytes[at] ^= 0x01;
+        std::fs::write(&p, &bytes).unwrap();
+        let dmg = open_lazy(&p, 7, t.sums()).unwrap();
+        assert_eq!(dmg.get("word000000-padding"), t.get("word000000-padding"));
+        assert_eq!(dmg.error(), None);
+        let hit = (0..20_000)
+            .map(|i| format!("word{i:06}-padding"))
+            .find(|w| dmg.get(w).is_none())
+            .expect("a word in the damaged chunk");
+        assert!(t.get(&hit).is_some());
+        assert!(
+            dmg.error().unwrap().contains("does not match its hash"),
+            "{:?}",
+            dmg.error()
+        );
+        let mut dmg2 = open_lazy(&p, 7, t.sums()).unwrap();
+        assert!(dmg2.make_resident().is_err());
+
+        // A hostile table with valid hashes: a block names a topic past the router's (it was written for 9 topics,
+        // the router has 7). Load succeeds (index and totals fit); the block is refused when first used.
+        let h = big(3_000, 9);
+        let hp = write_file(&h, "hostile");
+        let mut s = h.sums();
+        s.leaf_total.truncate(7);
+        let hl = open_lazy(&hp, 7, s).unwrap();
+        let bad = (0..3_000)
+            .map(|i| format!("word{i:06}-padding"))
+            .find(|w| hl.get(w).is_none())
+            .expect("a block with an out-of-range topic");
+        assert!(h.get(&bad).is_some());
+        assert!(hl.error().unwrap().contains("leaf out of range"), "{:?}", hl.error());
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+        let _ = std::fs::remove_dir_all(hp.parent().unwrap());
     }
 }

@@ -18,7 +18,10 @@ naive Bayes topic model plus word-pair sketches.
   bit-identical, and the partition it touched is rewritten to the same bytes and Merkle root.
 * **compact** folds the edits into `router.nxdbp` and the id index, so a store with many edits opens as fast as a
   freshly built one. Since NXDB-36 it also upgrades a store built before NXDB-36 to the v2 router (word-major,
-  with the partition list and roots) even when there are no edits; on a v2 store without edits it does nothing.
+  with the partition list and roots) even when there are no edits. Since NXDB-38i it also rewrites a v2 router
+  that has no `router/word-sums` segment (written before NXDB-38i), so later opens read the word table lazily; it
+  reads the whole table first with every check and compares the stored totals (a mismatch refuses the compaction).
+  On a v2 store with word sums and without edits it does nothing.
 * **Audited:** every teach, forget and compaction is appended to a hash-chained log (`edits-log.jsonl`) with a UTC
   time, the document id, topic, partition, new root and the text's SHA-256 (never the text); `nxdb store log`
   verifies the chain (NXDB-35b).

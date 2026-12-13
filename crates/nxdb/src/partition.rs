@@ -18,6 +18,10 @@
 //   - Writer: temp file created with create_new in the target folder, fsync, then published with a hard link that
 //     fails if the name exists (atomic no-clobber), so a crash never leaves a half-written partition under the final
 //     name and a file created meanwhile is never replaced (CWE-367, CWE-459).
+//   - Lazy segments (NXDB-38i, `lazy_segment`): chunks are read later through a duplicated handle of the file whose
+//     manifest was verified at open, at an explicit position, and each chunk's SHA-256 is checked before its bytes
+//     are used; a failed chunk stays failed (fail closed). A file renamed over the path later is never mixed in,
+//     and a file changed in place fails the hash (NIST SI-7, CWE-345, CWE-367).
 // Dependencies: serde/serde_json (manifest), sha2 (hashes). No new dependency.
 // =============================================================================
 
@@ -657,6 +661,136 @@ impl PartitionReader {
     pub fn file_len(&self) -> u64 {
         self.file_len
     }
+
+    /// NXDB-38i: segment `name` as a [`LazySegment`]: its chunks are read and checked when first needed, through a
+    /// second handle on the same open file (so a file renamed over this one later is never mixed in).
+    ///
+    /// Errors: no such segment, a file handle that cannot be duplicated, or a platform without positional reads.
+    pub(crate) fn lazy_segment(&self, name: &str) -> Result<LazySegment> {
+        let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?;
+        if !cfg!(any(unix, windows)) {
+            return Err(invalid("lazy segment reads are not supported on this platform"));
+        }
+        Ok(LazySegment {
+            file: self.file.try_clone()?,
+            offset: seg.offset,
+            length: seg.length,
+            chunk_bytes: self.manifest.chunk_bytes,
+            hashes: seg.chunks.clone(),
+            chunks: (0..seg.chunks.len()).map(|_| std::sync::OnceLock::new()).collect(),
+        })
+    }
+}
+
+/// NXDB-38i: one segment of an open partition, read chunk by chunk on demand. Each chunk is read once, its
+/// SHA-256 checked against the (already verified) manifest, and kept; a chunk that fails stays failed. Shared
+/// between threads (`&self` reads at a position, no shared file offset).
+///
+/// Security: identical guarantee to `read_range`: every byte returned belongs to a chunk whose SHA-256 matched
+/// the manifest (NIST SI-7, CWE-345); ranges are checked against the segment length with checked arithmetic
+/// (CWE-125, CWE-190); memory is bounded by the segment's length, itself capped by the caller (CWE-400).
+pub(crate) struct LazySegment {
+    file: File,
+    /// File offset of the segment's first byte.
+    offset: u64,
+    length: u64,
+    chunk_bytes: u64,
+    /// Expected chunk hashes (hex), from the verified manifest.
+    hashes: Vec<String>,
+    chunks: Vec<std::sync::OnceLock<std::result::Result<std::sync::Arc<[u8]>, String>>>,
+}
+
+impl std::fmt::Debug for LazySegment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazySegment")
+            .field("length", &self.length)
+            .field("chunks", &self.chunks.len())
+            .field("loaded", &self.loaded_bytes())
+            .finish()
+    }
+}
+
+impl LazySegment {
+    /// Segment length in bytes.
+    pub(crate) fn len(&self) -> u64 {
+        self.length
+    }
+
+    /// Bytes of the chunks read so far (RAM held by this segment).
+    pub(crate) fn loaded_bytes(&self) -> usize {
+        self.chunks
+            .iter()
+            .filter_map(|c| c.get().and_then(|r| r.as_ref().ok()).map(|b| b.len()))
+            .sum()
+    }
+
+    /// Chunk `ci`, read and checked on first use.
+    fn chunk(&self, ci: usize) -> std::result::Result<std::sync::Arc<[u8]>, String> {
+        let cell = self.chunks.get(ci).ok_or("chunk out of range")?;
+        cell.get_or_init(|| {
+            let start = ci as u64 * self.chunk_bytes;
+            let n = self.chunk_bytes.min(self.length - start) as usize;
+            let mut buf = vec![0u8; n];
+            read_exact_at(&self.file, &mut buf, self.offset + start).map_err(|e| format!("read failed: {e}"))?;
+            // SECURITY: the chunk is used only when its SHA-256 matches the manifest (NIST SI-7, CWE-345).
+            if hex(&leaf_hash(&buf)) != self.hashes[ci] {
+                return Err(format!("segment chunk {ci} does not match its hash"));
+            }
+            Ok(std::sync::Arc::from(buf))
+        })
+        .clone()
+    }
+
+    /// Bytes `start..end` of the segment, every chunk they touch checked.
+    pub(crate) fn read(&self, start: u64, end: u64) -> std::result::Result<Vec<u8>, String> {
+        if start > end || end > self.length {
+            return Err("range past the end of the segment".into());
+        }
+        let mut out = Vec::with_capacity((end - start) as usize);
+        if start == end {
+            return Ok(out);
+        }
+        let cb = self.chunk_bytes;
+        for ci in start / cb..=(end - 1) / cb {
+            let c = self.chunk(ci as usize)?;
+            let c_start = ci * cb;
+            let from = (start.max(c_start) - c_start) as usize;
+            let to = (end.min(c_start + c.len() as u64) - c_start) as usize;
+            out.extend_from_slice(&c[from..to]);
+        }
+        Ok(out)
+    }
+}
+
+/// Reads exactly `buf.len()` bytes at `pos` without moving a shared file offset (NXDB-38i).
+#[cfg(unix)]
+fn read_exact_at(f: &File, buf: &mut [u8], pos: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(f, buf, pos)
+}
+
+/// Reads exactly `buf.len()` bytes at `pos` (Windows: `seek_read` may return fewer bytes, so it loops). `seek_read`
+/// also moves the handle's file pointer, which a duplicated handle shares. That is harmless: `PartitionReader` seeks
+/// to an explicit offset before every read, and every read here passes its own offset.
+#[cfg(windows)]
+fn read_exact_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        match std::os::windows::fs::FileExt::seek_read(f, buf, pos) {
+            Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                buf = &mut buf[n..];
+                pos += n as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Platforms without positional reads: `lazy_segment` refuses before any read.
+#[cfg(not(any(unix, windows)))]
+fn read_exact_at(_f: &File, _buf: &mut [u8], _pos: u64) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// Checks a parsed manifest against the file: format, chunk size, names, kinds, attributes, layout (aligned, in

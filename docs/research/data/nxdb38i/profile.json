@@ -1,0 +1,15 @@
+{
+ "what": "Probe build (eprintln timers around open stages, never committed), one-shot compose on the fresh v2 bench store with the 38h code, ms, typical values over repeated runs.",
+ "before_38i": {
+  "open_total": 17.8,
+  "router_words_read_and_sha_9_3_MB": 7.2,
+  "router_words_validate": 6.5,
+  "leaves_parts_json": 1.4,
+  "compose_fn": 6.3,
+  "process_wall": 28
+ },
+ "upgrade": {
+  "compact_seconds": 0.2,
+  "word_sums_segment_bytes": 1491
+ }
+}

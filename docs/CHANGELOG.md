@@ -2,6 +2,37 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-38i: router word table read per block when a query needs it)
+
+### Added
+- Router segment `router/word-sums` (format `nxdb-word-sums-v1`: word count, pair count, one word total per
+  topic), written last by `store build` and `store compact`.
+- `PartitionReader::lazy_segment` and `LazySegment` (`partition.rs`): a segment read chunk by chunk at explicit
+  positions through a duplicated handle of the verified file, each chunk SHA-256 checked on first read and kept.
+- `WordTable::load_lazy`, `make_resident`, `sums`, `error` and `check_block` (`words.rs`); the index parser is now
+  `parse_index`, shared by resident and lazy loads.
+- `Index::word_table_error` and `make_words_resident` (`router.rs`); `QueryReport.router_error` (`store.rs`).
+- MCP error code `store_damaged` (`nxdb_store_query` met a damaged word-table chunk or block).
+- Tests `words::tests::lazy_tables_answer_like_resident_ones_and_fail_closed` and
+  `store::tests::lazy_router_answers_like_resident_and_fails_closed`. Total: 136 unit + 2 process tests.
+- docs/research/nxdb38i-lazy-router.md with data/nxdb38i/{compose,profile,identity,rss,scale2000,bench-a,
+  bench-b}.json.
+
+### Changed
+- Opening a store whose router has `router/word-sums` no longer reads, hashes and validates the whole word table
+  (9.3 MB on the bench store). It parses the block index and uses the stored totals; a block is read and checked
+  when a query first needs it.
+  - One-shot compose, fresh bench store: 34.1 -> 18.1 ms p50 (catdb 42.1); after 2,000 learned pages: 45.6 ->
+    29.1 ms (catdb 41.1; mean 38.8 vs 41.4).
+  - NXDB-38 bench questions about 15 ms faster (document question 23.4 vs catdb 50.1 ms).
+  - Peak RAM of one compose 17.4 -> 9.1 MiB (catdb 9.0).
+  - Contexts identical to NXDB-38h: 15,000 of 15,000 compared.
+- `store compact` reads the whole table with every check and compares the stored totals before folding, and it
+  rewrites a v2 router without `router/word-sums` even when there are no edits (0.2 s on the bench store).
+- A damaged chunk or block met after open makes `store query` exit with an error, `compose`, `batch` and
+  `concurrency` return an error, and the MCP query tool answer `store_damaged`. The error is sticky for the open
+  store.
+
 ## 2026-12-13 (NXDB-38h: edit word counts looked up per query word; fixed vocabulary between compactions)
 
 ### Added

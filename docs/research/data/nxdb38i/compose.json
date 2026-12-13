@@ -1,0 +1,41 @@
+{
+ "what": "One-shot `nxdb compose STORE Q --render` vs catdb `context Q`, one process per question, interleaved per question, 100 NXDB-38c plain questions (3 warm-up), ms wall time. Cloud box, 4 cores, files in the OS page cache.",
+ "fresh_store": {
+  "note": "v2 bench store (241k DBpedia docs). n38h = 38h binary on the store as built; n38i_oldrouter = 38i binary on that same store (router without word sums: resident load); n38i = 38i binary on a copy upgraded by `nxdb store compact` (router/word-sums segment, lazy word table); catdb = full.catdb copy.",
+  "n38h": {
+   "p50": 34.05,
+   "mean": 44.06
+  },
+  "n38i_oldrouter": {
+   "p50": 33.0,
+   "mean": 42.28
+  },
+  "n38i": {
+   "p50": 18.11,
+   "mean": 27.0
+  },
+  "catdb": {
+   "p50": 42.06,
+   "mean": 60.82
+  }
+ },
+ "learned_2000_pages": {
+  "note": "Store + 2,000 remembered pages (nxdb38b_scale.py, seed 7). n38h = 38h binary on the 38h-written store; n38i_oldrouter = 38i binary on that 38h-written store; n38i = 38i binary on the store the 38i scale run wrote (started from the upgraded fresh copy); catdb = the catdb copy from the 38i scale run.",
+  "n38h": {
+   "p50": 45.59,
+   "mean": 56.38
+  },
+  "n38i_oldrouter": {
+   "p50": 44.04,
+   "mean": 53.95
+  },
+  "n38i": {
+   "p50": 29.08,
+   "mean": 38.76
+  },
+  "catdb": {
+   "p50": 41.06,
+   "mean": 41.35
+  }
+ }
+}

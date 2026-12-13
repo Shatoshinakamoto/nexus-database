@@ -1,0 +1,88 @@
+{
+ "pages": 2000,
+ "words": 2000,
+ "vocab": 60000,
+ "seed": 7,
+ "blocks": [
+  {
+   "pages": 250,
+   "nxdb_ms_p50": 10.61,
+   "catdb_ms_p50": 21.41,
+   "nxdb_edits_bytes": 901434,
+   "nxdb_journal_bytes": 424389,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 176258,
+   "nxdb_partitions": 1349
+  },
+  {
+   "pages": 500,
+   "nxdb_ms_p50": 12.18,
+   "catdb_ms_p50": 25.49,
+   "nxdb_edits_bytes": 621437,
+   "nxdb_journal_bytes": 0,
+   "nxdb_research_bytes": 205020,
+   "nxdb_research_journal_bytes": 90325,
+   "nxdb_partitions": 1385
+  },
+  {
+   "pages": 750,
+   "nxdb_ms_p50": 13.0,
+   "catdb_ms_p50": 26.11,
+   "nxdb_edits_bytes": 966293,
+   "nxdb_journal_bytes": 299335,
+   "nxdb_research_bytes": 381360,
+   "nxdb_research_journal_bytes": 4280,
+   "nxdb_partitions": 1421
+  },
+  {
+   "pages": 1000,
+   "nxdb_ms_p50": 13.05,
+   "catdb_ms_p50": 27.03,
+   "nxdb_edits_bytes": 1206892,
+   "nxdb_journal_bytes": 511101,
+   "nxdb_research_bytes": 381360,
+   "nxdb_research_journal_bytes": 180604,
+   "nxdb_partitions": 1456
+  },
+  {
+   "pages": 1250,
+   "nxdb_ms_p50": 13.73,
+   "catdb_ms_p50": 27.2,
+   "nxdb_edits_bytes": 820677,
+   "nxdb_journal_bytes": 93839,
+   "nxdb_research_bytes": 561796,
+   "nxdb_research_journal_bytes": 94691,
+   "nxdb_partitions": 1492
+  },
+  {
+   "pages": 1500,
+   "nxdb_ms_p50": 14.6,
+   "catdb_ms_p50": 27.17,
+   "nxdb_edits_bytes": 997927,
+   "nxdb_journal_bytes": 248165,
+   "nxdb_research_bytes": 738136,
+   "nxdb_research_journal_bytes": 8522,
+   "nxdb_partitions": 1528
+  },
+  {
+   "pages": 1750,
+   "nxdb_ms_p50": 14.42,
+   "catdb_ms_p50": 27.28,
+   "nxdb_edits_bytes": 1163439,
+   "nxdb_journal_bytes": 391712,
+   "nxdb_research_bytes": 738136,
+   "nxdb_research_journal_bytes": 185097,
+   "nxdb_partitions": 1563
+  },
+  {
+   "pages": 2000,
+   "nxdb_ms_p50": 15.14,
+   "catdb_ms_p50": 27.71,
+   "nxdb_edits_bytes": 1328450,
+   "nxdb_journal_bytes": 539340,
+   "nxdb_research_bytes": 922668,
+   "nxdb_research_journal_bytes": 98928,
+   "nxdb_partitions": 1599
+  }
+ ]
+}

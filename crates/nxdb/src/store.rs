@@ -400,6 +400,22 @@ pub(crate) fn parse_hashes(b: &[u8], jsonl_len: u64) -> Option<Vec<(u64, u64)>> 
 
 /// Format label of `router/parts` (NXDB-36).
 const PARTS_FORMAT: &str = "nxdb-router-parts-v1";
+/// NXDB-38i: segment holding the word table's totals, and its format label.
+pub(crate) const WORD_SUMS_SEGMENT: &str = "router/word-sums";
+const WORD_SUMS_FORMAT: &str = "nxdb-word-sums-v1";
+/// Largest `router/word-sums` segment read (one number per topic).
+const MAX_WORD_SUMS_BYTES: u64 = 64 << 20;
+
+/// NXDB-38i: `router/word-sums` of a v2 router: the word table's word count (the smoothing vocabulary size), its
+/// (topic, word) pairs and the sum of counts per topic, so an open does not read the table to get them.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordSumsJson {
+    format: String,
+    words: u64,
+    pairs: u64,
+    leaf_total: Vec<u64>,
+}
 /// Largest `router/parts` segment read.
 const MAX_PARTS_BYTES: u64 = 512 << 20;
 
@@ -446,7 +462,8 @@ struct RouterLeaves {
 }
 
 /// Writes a v2 router file at `path` (a new file; the caller publishes it): `router/leaves`, `router/word-index`,
-/// `router/words`, 64 KiB chunks. Returns its Merkle root. Used by `build` and `compact` (NXDB-36).
+/// `router/words`, and since NXDB-38i `router/word-sums`, 64 KiB chunks. Returns its Merkle root. Used by `build`
+/// and `compact` (NXDB-36). `table` must be resident (writers never hold a lazy one).
 pub(crate) fn write_router(
     path: &Path,
     leaves: &[String],
@@ -467,9 +484,20 @@ pub(crate) fn write_router(
         parts: parts.to_vec(),
     })
     .map_err(|_| "cannot encode the router".to_string())?;
+    if table.is_lazy() {
+        return Err("a router is written from a resident word table".into());
+    }
+    let sums = table.sums();
+    let sj = serde_json::to_vec(&WordSumsJson {
+        format: WORD_SUMS_FORMAT.into(),
+        words: sums.words,
+        pairs: sums.pairs,
+        leaf_total: sums.leaf_total,
+    })
+    .map_err(|_| "cannot encode the router".to_string())?;
     let wi = table.index_bytes();
     let wd = table.data_bytes();
-    let total = (lj.len() + pj.len() + wi.len() + wd.len()) as u64;
+    let total = (lj.len() + pj.len() + wi.len() + wd.len() + sj.len()) as u64;
     let mut w =
         PartitionWriter::create(path, CHUNK, 16 * 1024 + (total / CHUNK + 4) * 80).map_err(|e| e.to_string())?;
     w.set_attr("store_format", STORE_FORMAT);
@@ -484,6 +512,7 @@ pub(crate) fn write_router(
         ("router/parts", &pj[..]),
         ("router/word-index", &wi[..]),
         ("router/words", wd),
+        (WORD_SUMS_SEGMENT, &sj[..]),
     ] {
         w.add_segment(
             name,
@@ -564,8 +593,27 @@ fn read_router(rr: &mut PartitionReader) -> Result<RouterState, String> {
         Some(ROUTER_FORMAT) => {
             let (l, parts) = read_leaves_and_parts(rr)?;
             let index = read_segment(rr, "router/word-index", MAX_WORD_INDEX_BYTES)?;
-            let data = read_segment(rr, "router/words", MAX_TOPICS_BYTES)?;
-            let table = WordTable::load(&index, data, l.leaves.len())?;
+            // NXDB-38i: with stored totals the word data is read on demand (chunk hashes and block checks when a
+            // lookup first needs them): 13.5 ms of a 17.8 ms open of the 241k bench store was reading, hashing and
+            // validating the whole 9.3 MB table for a query that uses a few blocks. Routers without totals (or a
+            // platform without positional reads) load and validate it whole, as before.
+            let lazy = match rr.segment(WORD_SUMS_SEGMENT) {
+                Some(_) => rr.lazy_segment("router/words").ok(),
+                None => None,
+            };
+            let table = match lazy {
+                Some(seg) => {
+                    if seg.len() > MAX_TOPICS_BYTES {
+                        return Err("segment router/words is larger than its cap".into());
+                    }
+                    let sums = read_word_sums(rr, l.leaves.len())?;
+                    WordTable::load_lazy(&index, seg, l.leaves.len(), sums)?
+                }
+                None => {
+                    let data = read_segment(rr, "router/words", MAX_TOPICS_BYTES)?;
+                    WordTable::load(&index, data, l.leaves.len())?
+                }
+            };
             Ok((
                 Index::from_table(l.leaves, l.docs, table, Vec::new())?,
                 ROUTER_FORMAT,
@@ -574,6 +622,23 @@ fn read_router(rr: &mut PartitionReader) -> Result<RouterState, String> {
         }
         Some(_) => Err("unknown router format (written by a newer nxdb?)".into()),
     }
+}
+
+/// NXDB-38i: reads and checks `router/word-sums`: JSON with unknown keys refused, the right format label and one
+/// total per topic (`leaves`). Whether the totals fit the table is checked by `WordTable::load_lazy`.
+///
+/// Security: capped, chunk-verified read; strict schema (CWE-20, CWE-400).
+fn read_word_sums(rr: &mut PartitionReader, leaves: usize) -> Result<crate::words::Sums, String> {
+    let j: WordSumsJson = serde_json::from_slice(&read_segment(rr, WORD_SUMS_SEGMENT, MAX_WORD_SUMS_BYTES)?)
+        .map_err(|_| "router word totals are not valid JSON of the expected shape".to_string())?;
+    if j.format != WORD_SUMS_FORMAT || j.leaf_total.len() != leaves {
+        return Err("router word totals do not match the router".into());
+    }
+    Ok(crate::words::Sums {
+        words: j.words,
+        pairs: j.pairs,
+        leaf_total: j.leaf_total,
+    })
 }
 
 /// NXDB-38b: the router state an edit-only open needs: topic names and document counts and the v2 partition list,
@@ -769,6 +834,10 @@ pub struct QueryReport {
     /// Selected partitions that could not be read or failed their chunk check (shard names, at most 64). Their
     /// content is never used; a non-empty list means the answer may be missing documents (repair or rebuild them).
     pub partitions_unreadable: Vec<String>,
+    /// NXDB-38i: set when the router's word table (read on demand) failed a read, chunk hash or block check during
+    /// this query: the routing is not trustworthy, so `matches` is empty. Callers must treat it as an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub router_error: Option<String>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1211,7 +1280,14 @@ impl Store {
             }
         }
         let cost = |p: usize| read_cost(self.class, self.index.partitions[p].bytes);
+        // SECURITY: a word table block that failed its read or check made some lookups read as "absent"; the result
+        // is withheld and the failure reported (fail closed, NIST SI-7).
+        let router_error = self.index.word_table_error();
+        if router_error.is_some() {
+            acc.matches.clear();
+        }
         QueryReport {
+            router_error,
             path: path.to_string(),
             span_words,
             order: sel
@@ -1443,6 +1519,9 @@ pub fn batch(
     let (mut at_limit, mut unread, mut missed_ids, mut bad_reads) = (0usize, 0usize, Vec::new(), 0usize);
     for q in qs {
         let r = store.query(&q.query, max_sketch, k, MATCH_LIMIT, read_topics);
+        if let Some(e) = r.router_error {
+            return Err(e);
+        }
         let hit = r.matches.iter().any(|m| m.id == q.target_doc);
         found += hit as usize;
         if !hit {
@@ -1579,6 +1658,10 @@ pub fn concurrency(
             .collect();
         handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
+    // NXDB-38i: a word table failure during the run invalidates its numbers (fail closed).
+    if let Some(e) = store.index.word_table_error() {
+        return Err(e);
+    }
     let wall = t0.elapsed().as_secs_f64();
     let mut lat: Vec<f64> = per.iter().flat_map(|x| x.0.iter().copied()).collect();
     lat.sort_by(f64::total_cmp);
@@ -1637,6 +1720,148 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// NXDB-38i: a corpus whose word table spans several 64 KiB chunks (6,000 documents over 40,000 made-up words).
+    fn wide_corpus(dir: &Path) -> PathBuf {
+        let word = |mut n: u64| {
+            let mut w = String::from("q");
+            loop {
+                w.push((b'a' + (n % 26) as u8) as char);
+                n /= 26;
+                if n == 0 {
+                    return w;
+                }
+            }
+        };
+        let mut s = String::new();
+        for i in 0..6_000u64 {
+            let (a, b, c) = if i % 2 == 0 { ("A", "X", "x1") } else { ("B", "Z", "z1") };
+            let text: Vec<String> = (0..12).map(|k| word((i * 7_919 + k * 104_729) % 40_000)).collect();
+            let shard = format!("{a}/{b}/{c}/s00{}", i % 3);
+            let line = serde_json::json!({"id": 1_000 + i, "l1": a, "l2": b, "l3": c, "shard": shard,
+                "text": text.join(" ")});
+            s.push_str(&line.to_string());
+            s.push('\n');
+        }
+        let p = dir.join("wide.jsonl");
+        std::fs::write(&p, s).unwrap();
+        p
+    }
+
+    /// Rewrites `router.nxdbp` as a pre-38i router: the same segments and attributes without `router/word-sums`,
+    /// then writes the id index for it (as a store built before 38i has).
+    fn drop_word_sums(store: &Path) {
+        let path = store.join("router.nxdbp");
+        let mut r = PartitionReader::open(&path).unwrap();
+        let m = r.manifest().clone();
+        let next = store.join("router.nxdbp.next");
+        let mut w = PartitionWriter::create(&next, m.chunk_bytes, 1 << 20).unwrap();
+        for (k, v) in &m.attrs {
+            w.set_attr(k, v);
+        }
+        for seg in m.segments.iter().filter(|s| s.name != WORD_SUMS_SEGMENT) {
+            let b = r.read_range(&seg.name, 0, seg.length, 1 << 30).unwrap();
+            w.add_segment(&seg.name, seg.kind, seg.attrs.clone(), &mut &b[..], b.len() as u64)
+                .unwrap();
+        }
+        w.finish().unwrap();
+        std::fs::rename(&next, &path).unwrap();
+        std::fs::remove_file(store.join("ids.nxdbp")).unwrap();
+        index_ids(store).unwrap();
+    }
+
+    #[test]
+    fn lazy_router_answers_like_resident_and_fails_closed() {
+        let d = tmp("lazy-router");
+        let store = d.join("store");
+        build(&wide_corpus(&d), &store, 4).unwrap();
+        let qs: Vec<String> = std::fs::read_to_string(d.join("wide.jsonl"))
+            .unwrap()
+            .lines()
+            .step_by(150)
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                v["text"]
+                    .as_str()
+                    .unwrap()
+                    .split(' ')
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let answers = |st: &Store| -> Vec<String> {
+            qs.iter()
+                .map(|q| {
+                    let r = st.query(q, 64, 3, 10, true);
+                    assert_eq!(r.router_error, None);
+                    let c = crate::compose::compose(st, q, &crate::compose::ComposeCfg::default()).unwrap();
+                    let post: Vec<u64> = st.index.leaf_posterior(q).iter().map(|p| p.to_bits()).collect();
+                    let ids: Vec<u64> = r.matches.iter().map(|m| m.id).collect();
+                    format!(
+                        "{} {ids:?} {:?} {post:?} {}",
+                        r.path,
+                        r.order,
+                        crate::compose::render(&c)
+                    )
+                })
+                .collect()
+        };
+        // A router written by this version opens lazily: nothing of the word data is read at open.
+        let lazy = Store::open(&store, 64).unwrap();
+        let mut res = Store::open(&store, 64).unwrap();
+        res.index.make_words_resident().unwrap();
+        let (data_lazy, data_res) = (lazy.index.word_stats().3, res.index.word_stats().3);
+        assert!(data_res > 4 * (64 << 10), "the test needs several chunks: {data_res}");
+        assert!(data_lazy < data_res / 4, "{data_lazy} of {data_res} read at open");
+        let want = answers(&res);
+        assert_eq!(answers(&lazy), want);
+        assert!(lazy.index.word_stats().3 <= data_res);
+        assert_eq!(lazy.index.word_stats().0, res.index.word_stats().0);
+        // Nothing to fold, nothing to upgrade.
+        assert!(!compact(&store, false).unwrap().compacted);
+
+        // A router from before 38i (no totals) loads the table whole, answers the same, and compaction upgrades it.
+        drop_word_sums(&store);
+        let old = Store::open(&store, 64).unwrap();
+        assert!(old.index.word_stats().3 >= data_res);
+        assert_eq!(answers(&old), want);
+        drop(old);
+        let rep = compact(&store, false).unwrap();
+        assert!(rep.compacted);
+        let up = Store::open(&store, 64).unwrap();
+        assert!(up.index.word_stats().3 < data_res / 4);
+        assert_eq!(answers(&up), want);
+        drop(up);
+
+        // A changed byte in the word data: the store opens, the query that needs that chunk is refused (no matches,
+        // `router_error`), compose fails, and compaction refuses the store.
+        let seg = PartitionReader::open(&store.join("router.nxdbp"))
+            .unwrap()
+            .segment("router/words")
+            .unwrap()
+            .clone();
+        let mut bytes = std::fs::read(store.join("router.nxdbp")).unwrap();
+        bytes[(seg.offset + 3 * (64 << 10) + 5) as usize] ^= 0x10;
+        std::fs::write(store.join("router.nxdbp"), &bytes).unwrap();
+        let st = Store::open(&store, 64).unwrap();
+        let bad = qs
+            .iter()
+            .find(|q| st.query(q, 64, 3, 10, true).router_error.is_some())
+            .expect("a query that needs the damaged chunk")
+            .clone();
+        let r = st.query(&bad, 64, 3, 10, true);
+        assert!(r.matches.is_empty(), "{r:?}");
+        assert!(r.router_error.unwrap().contains("does not match its hash"));
+        assert!(crate::compose::compose(&st, &bad, &crate::compose::ComposeCfg::default()).is_err());
+        drop(st);
+        // Compaction reads and checks the whole table before folding edits: refused.
+        let mut ed = Store::open(&store, 64).unwrap();
+        ed.teach("A/X/x1", "qzzzq qyyyq fresh words", None).unwrap();
+        drop(ed);
+        assert!(compact(&store, false).unwrap_err().contains("does not match its hash"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

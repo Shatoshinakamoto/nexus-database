@@ -8,7 +8,7 @@ build` (into a folder it creates). **Read by:** `nxdb store query`, `nxdb store 
 
 | Path | What |
 |---|---|
-| `router.nxdbp` | the router. **v2** (NXDB-36, written by `store build` and `store compact`): segments `router/leaves`, `router/word-index`, `router/words`, `router/parts` (all kind `meta`, below) and attribute `router_format=nxdb-router-v2`. **v1** (stores built before NXDB-36, still opened): one segment `router/topics`. Both: attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions`, and after a compaction `edits_generation` (the last edit folded in) |
+| `router.nxdbp` | the router. **v2** (NXDB-36, written by `store build` and `store compact`): segments `router/leaves`, `router/word-index`, `router/words`, `router/parts` and, since NXDB-38i, `router/word-sums` (all kind `meta`, below) and attribute `router_format=nxdb-router-v2`. **v1** (stores built before NXDB-36, still opened): one segment `router/topics`. Both: attributes `store_format=nxdb-store-v1`, `sketch_bits`, `partitions`, and after a compaction `edits_generation` (the last edit folded in) |
 | `parts/p000000.nxdbp` ... | one partition per shard (numbered in shard-name order); attributes `shard` (e.g. `Place/Stream/River/s000`, or `<topic>/nNNNNNN` for a partition `store teach` created) and `leaf` (its topic) |
 | `sketch-sliced.nxdbp` (optional) | the sliced sketch written by `nxdb store slice` (NXDB-5c): every partition's sketch as rows, bound to this store state ([format](nxdb-sliced-sketch.md)) |
 | `ids.nxdbp` | document id index (id -> partition), bound to the router root; written by `store build` (since NXDB-35), `store index-ids`, `store compact` ([format](nxdb-store-edits.md)) |
@@ -68,10 +68,32 @@ The topic counts, stored per word instead of per topic, so open reads them as th
   entries (the last may be shorter) its u64 byte offset in `router/words` and its first word (u16 length + bytes).
   Offsets start at 0 and strictly increase.
 
-At open every block is checked (on up to 4 threads): bounds, UTF-8, sort order across blocks, the first word equal
-to the index entry, exactly 64 entries except in the last block, topic numbers below the topic count, counts at
-least 1, at most 16 Mi words. Any failure refuses the store (`router word table is not valid: ...`). Per-topic word
-totals are summed with saturation.
+Block checks: bounds, UTF-8, sort order across blocks, the first word equal to the index entry, exactly 64
+entries except in the last block, topic numbers below the topic count, counts at least 1, at most 16 Mi words.
+Per-topic word totals are summed with saturation.
+
+* **Router with `router/word-sums` (NXDB-38i, lazy):** open parses and checks the index (magic, block count,
+  offsets increasing and inside the data, first words sorted) and reads the stored totals; `router/words` is NOT
+  read. When a query first needs a block, the file chunks it spans are read through the handle opened at open
+  (positional reads), each chunk's SHA-256 is checked against the verified manifest, and the block gets the checks
+  above, once. A failed chunk or block is a sticky router error: the query that met it and every later one return
+  an error (`router_error` in `store query` output, `store_damaged` over MCP, an error from compose, batch and
+  concurrency). `store compact` reads the whole table, runs every check and compares the recomputed totals with
+  the stored ones before it writes anything.
+* **Router without `router/word-sums`** (written before NXDB-38i), or a platform without positional reads: every
+  block is checked at open (on up to 4 threads) and any failure refuses the store (`router word table is not
+  valid: ...`). `store compact` adds the segment.
+
+## `router/word-sums` (v2, NXDB-38i)
+
+JSON (at most 64 MiB, unknown fields refused): `{"format": "nxdb-word-sums-v1", "words": <entries in
+router/words>, "pairs": <(word, topic) pairs>, "leaf_total": [<sum of the counts per topic>, ...]}` with one total
+per topic in `router/leaves` order. Written last by `store build` and `store compact` (computed from the table they
+write). A lazy open refuses the store when the label or the list length is wrong, the word count does not fit the
+index's block count (64 per block, the last block 1..64), it is above 16 Mi, or the pair count is not between the
+word count and words x topics. These totals are the naive Bayes class totals, so a lazy open uses them instead of reading
+the whole table; they are compared with the table only at compaction (see the accepted risk in the
+[security log](../SECURITY-LOG.md)).
 
 ## `router/parts` (v2)
 
@@ -95,7 +117,8 @@ one record appended to `edits.journal`, folded into the `edits.nxdbp` checkpoint
 replayed every change into the word table), adds their per-topic totals to the class totals, and checks every
 edited partition's root ([features/store-edits.md](../features/store-edits.md)). A query adds a word's changes when
 it looks the word up. The smoothing vocabulary size stays the router table's word count until the next compaction. `store compact` folds the edits into a new
-v2 `router.nxdbp`; on a v1 store it also upgrades the router when there are no edits.
+v2 `router.nxdbp`; on a v1 store, or a v2 router without `router/word-sums` (NXDB-38i), it also rewrites the router
+when there are no edits.
 
 ## Changing the format
 

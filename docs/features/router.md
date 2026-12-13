@@ -50,6 +50,7 @@ Code: `crates/nxdb/src/router.rs`.
 | `scan_corpus`, `TopicCounts::{encode, decode}`, `Bloom::{to_bytes, from_bytes}`, `Index::from_counts` | the router state as bytes, so it can live in partition files (v1 layout, still read) |
 | `words.rs` `WordTable`, `Index::from_table`, `Level` | NXDB-36 router v2: topic counts stored per word (sorted blocks + block index), loaded as bytes and checked in one pass; each tree level is a naive Bayes model computed from the word postings with the same integers and order as v1, so scores are bit-identical |
 | `store.rs`: `build`, `Store::open`, `Store::query`, `batch` | the routed store on partition files (NXDB-5b) |
+| `WordTable::load_lazy`, `LazySegment` (NXDB-38i) | with a `router/word-sums` segment, open reads only the block index and the stored per-topic totals; a block's file chunks are read, hash-checked and validated the first time a query needs it, and kept. A failed chunk or block is a sticky `Index::word_table_error`, and every query surface returns an error from then on. `store compact` makes the table resident with full checks first ([research](../research/nxdb38i-lazy-router.md)) |
 | `Index::set_edit_words`, `current` (NXDB-38h) | with store edits in force, a word's counts are the table's plus its changes in the edit word tables, summed when the word is looked up; the smoothing vocabulary size stays the router table's word count until `store compact` ([store edits](store-edits.md), [research](../research/nxdb38h-lazy-edit-words.md)) |
 
 ## 3. How it is secure
@@ -70,6 +71,7 @@ makes many partitions pass the sketch.
 | Store: partition files found only by the name pattern `p` + 6 digits + `.nxdbp` inside `parts/`, never by names from file contents | `store.rs` | CWE-22 |
 | Store (NXDB-36): the v2 router lists every partition's expected Merkle root; each partition read checks it, so a whole file swapped for another valid partition is refused and reported in `partitions_unreadable`; a partition file the router and edits do not list makes open fail | `store.rs` | NIST SI-7, CWE-345 |
 | Store (NXDB-36): the word table is validated block by block before use (bounds, sort order, UTF-8, topic numbers in range, counts >= 1, size caps); topic totals saturate; an unknown `router_format` is refused | `words.rs`, `store.rs`, `router.rs` | CWE-20, CWE-125, CWE-190, CWE-400 |
+| Store (NXDB-38i): a lazy word table uses a block only after its file chunks match their SHA-256 (from the manifest verified at open) and the block passes the same checks; reads are positional on the handle opened at open, so a file renamed over the router later is never mixed in; a failure is sticky and fails closed (query `router_error`, MCP `store_damaged`, compose / batch / concurrency errors); compaction recomputes and compares the stored totals | `partition.rs`, `words.rs`, `store.rs`, `compose.rs`, `mcp.rs` | NIST SI-7, CWE-345, CWE-367, CWE-20, CWE-125 |
 | Store: `build` creates a new folder (fails if it exists); every file via temp + no-clobber publish | `store.rs` | CWE-367 |
 | Store: sketch RAM cap; over it the router falls back to topics (fail-safe, reported) | `store.rs` | CWE-400 |
 | CLI numbers bounded (`--k` 1..1000, `--max-sketch` 1..100,000, `--limit` 1..10,000, `--sketch-ram-mb` 0..1,048,576); query text <= 64 KiB | `bin/nxdb.rs` | CWE-20, CWE-400 |
@@ -109,7 +111,11 @@ word table and the list of partitions with their roots and sizes, so open reads 
 the 241k-document bench store, was 0.51 s; a one-shot `compose` takes 46 ms against catdb's 104 ms,
 [research](../research/nxdb36-fast-open.md)); partition files are opened when a question reads them, and their
 root must match. Stores built before NXDB-36 still open (converted at open, about 0.68 s); `nxdb store compact`
-upgrades them once. Sketches are read through the partition reader too, so a changed sketch is refused, not
+upgrades them once. Since NXDB-38i the router also stores the word table's totals (`router/word-sums`), so open no
+longer reads, hashes and validates the whole 9.3 MB word table: blocks are checked when a query first reads them.
+One-shot `compose` on the bench store: 34.1 -> 18.1 ms p50 (catdb 42.1), and peak RAM 17.4 -> 9.1 MiB (catdb 9.0).
+Routers written before NXDB-38i are still read whole; `nxdb store compact` adds the totals (0.2 s on the bench
+store) ([research](../research/nxdb38i-lazy-router.md)). Sketches are read through the partition reader too, so a changed sketch is refused, not
 trusted. If all sketches together exceed `--sketch-ram-mb` (default 1,024), they
 are dropped; with a sliced sketch file (`nxdb store slice`, NXDB-5c, [feature](sliced-sketch.md)) the sketch path
 keeps working from disk (4.9 ms p50 per lookup, identical candidates), and without one the router uses topics only:
@@ -138,6 +144,11 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 * The store does not check signatures itself; run `nxdb verify --sig` on its files first when they come from others.
 * Exact matching is by whole words in order (lower-cased, punctuation ignored); ranking inside topic partitions is
   the composer's job (NXDB-6), not the store's.
+* NXDB-38i lazy word table: the stored per-topic totals are compared with the table only by `store compact`. A
+  router whose totals were changed AND whose file still passes its own chunk hashes (only possible by rewriting the
+  file with valid hashes) routes with those totals until then. Run `nxdb verify router.nxdbp` (whole-file hashes)
+  and sign the router when files come from others. A damaged block is found when a query first reads it, not at
+  open: that query and every later one in the process return an error.
 * Word-level naive Bayes topics only; an embedding router is not tested yet. New wording reaches 76 % recall at top-1
   and 96 % at top-20 on this data.
 * Exact sketches miss paraphrases by design; the topic fallback covers them. Since NXDB-38c, a question that holds
@@ -156,6 +167,7 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
 | `topic or shard name not allowed` | a topic with more than 6 levels or an empty level, both `topic` and `l1/l2/l3` (or only part of them) on one line, or a shard not under its topic |
 | `nxdb: ... name ...` refusal | a topic or shard name has characters outside the allow-list |
 | `--sketch-bits must be in 1..=32` | pick 2, 4 (default) or 10 |
+| `router_error: ... does not match its hash` in `store query` output, `store_damaged` from MCP, or the same text from compose | a chunk of `router/words` changed after the store was opened or on disk (NXDB-38i lazy reads). Check with `nxdb verify <store>/router.nxdbp`; restore the store from a copy or rebuild it |
 | Many partitions read for short queries | short phrases share common word pairs; use longer queries or raise `max_sketch` |
 
 ## 8. Test evidence
@@ -171,3 +183,8 @@ standard library. The benchmark script `scripts/bench/prepare_dbpedia.py` uses t
   `store::tests::{router_list_roots_swaps_strays_and_missing_files, v1_router_opens_the_same_and_compact_upgrades_it}`;
   at scale 0 differences in `route-bench` and `route-calib` and 4,000/4,000 identical composed contexts
   ([research](../research/nxdb36-fast-open.md)).
+* NXDB-38i (lazy word table): `words::tests::lazy_tables_answer_like_resident_ones_and_fail_closed` (lookups and
+  walks equal to a resident table, one lookup reads at most two chunks; wrong totals refused; a changed chunk and an out-of-range topic fail closed and
+  stay failed) and `store::tests::lazy_router_answers_like_resident_and_fails_closed` (lazy, resident, old and
+  upgraded routers give identical query / compose / posterior answers; a damaged block sets `router_error`, compose
+  and compact refuse); at scale 25,000 contexts identical to NXDB-38h ([research](../research/nxdb38i-lazy-router.md)).

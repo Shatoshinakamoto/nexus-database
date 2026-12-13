@@ -1011,6 +1011,23 @@ impl Index {
         self.leaf_docs.iter().fold(0u64, |a, d| a.saturating_add(*d))
     }
 
+    /// NXDB-38i: the first failure (read, chunk hash or block check) of a router word table read on demand, if
+    /// any. A failed lookup reads as "word absent", so every caller that routes MUST check this after its lookups
+    /// and refuse the result when it is set (`Store::query`, `compose`, `batch` and the MCP server do; fail closed,
+    /// NIST SI-7).
+    pub fn word_table_error(&self) -> Option<String> {
+        self.words.error()
+    }
+
+    /// NXDB-38i: reads and checks the whole router word table (and its stored totals) and keeps it in RAM: needed
+    /// before anything walks every word (compaction). No-op for a resident table.
+    pub(crate) fn make_words_resident(&mut self) -> Result<(), String> {
+        self.words.make_resident()?;
+        // The index keeps its own class totals (`leaf_total`, edits applied); the table's copy is not used.
+        self.words.leaf_total = Vec::new();
+        Ok(())
+    }
+
     /// (words in the table, (leaf, word) pairs in the table, words changed since it was written, table bytes in
     /// RAM).
     pub fn word_stats(&self) -> (u64, u64, usize, usize) {

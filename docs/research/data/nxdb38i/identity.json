@@ -1,0 +1,46 @@
+{
+ "what": "`nxdb compose-batch` contexts, 38h binary vs 38i binary, every field except compose_ms compared per question (render, ids, path, bytes_read, partitions_read). Question sets: NXDB-34 known 2,000, topical 2,000, NXDB-38c plain 1,000.",
+ "fresh_38h_vs_38i_lazy": {
+  "known": [
+   2000,
+   2000
+  ],
+  "topical": [
+   2000,
+   2000
+  ],
+  "plain": [
+   1000,
+   1000
+  ]
+ },
+ "learned_38h_store_vs_38i_written_store": {
+  "known": [
+   2000,
+   2000
+  ],
+  "topical": [
+   2000,
+   2000
+  ],
+  "plain": [
+   1000,
+   1000
+  ]
+ },
+ "learned_same_store_38h_vs_38i_old_router": {
+  "known": [
+   2000,
+   2000
+  ],
+  "topical": [
+   2000,
+   2000
+  ],
+  "plain": [
+   1000,
+   1000
+  ]
+ },
+ "format": "[identical, total]"
+}

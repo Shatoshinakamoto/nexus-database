@@ -1,5 +1,39 @@
 # Security log
 
+## 2026-12-13 — Router word table verified per block when first read (NXDB-38i)
+- **Type:** hardening (integrity checks moved from open to first use, fail closed) and accepted risk
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-367, CWE-400
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/partition.rs` (`lazy_segment`, `LazySegment`), `words.rs`, `router.rs`,
+  `store.rs`, `store_edit.rs`, `compose.rs`, `mcp.rs`, `bin/nxdb.rs`; router file `router.nxdbp` (new segment
+  `router/word-sums`)
+- **What changed:** when the router stores its word totals, open no longer reads and validates the whole word
+  table. The block index is parsed and checked (magic, offsets increasing and inside the data, first words sorted),
+  the stored totals are checked against it (JSON with unknown keys refused, 64 MiB cap, one total per topic, word
+  count fitting the block count and at most 16 Mi, pair count in range), and a block is used only after the file
+  chunks it spans matched their SHA-256 from the manifest verified at open and the block passed the same checks as
+  before (bounds, UTF-8, order, topic numbers, counts). Reads are positional on a duplicated handle of the file
+  opened at open, so a file renamed over the router later is never mixed in, and a file changed in place fails
+  the hash. A failure is kept (sticky) and every query surface refuses from then on: `store query` exits with the
+  error, `compose`, `batch` and `concurrency` return it, and MCP answers the fixed code `store_damaged` (no paths
+  or internals, CWE-209). `store compact` reads the whole table with every check and refuses when the recomputed
+  totals differ from the stored ones. Routers without the segment, and platforms without positional reads, keep
+  the full check at open.
+- **Why it is secure now:** no byte of the word table is used before its chunk hash and block checks pass (NIST
+  SI-7, CWE-345, CWE-20, CWE-125); counts and ranges use checked arithmetic (CWE-190); RAM is bounded by the
+  capped segment length (CWE-400); damage is never silently skipped (fail closed).
+- **Accepted risk:** the stored totals are compared with the table only by `store compact`. A router rewritten
+  with changed totals AND valid chunk hashes (an attacker who can rewrite the file can already write any valid
+  router) routes with those totals until then; it cannot read out of bounds or return another document's text.
+  `nxdb verify router.nxdbp` still hashes the whole file, and a signed router (`nxdb verify --sig`) proves its
+  origin. Damage to a block is found when a query first reads it, not at open, so a store can open and answer
+  queries that never touch a damaged block.
+- **Verification:** `cargo test --release -p nxdb` passes 136 unit + 2 process tests, including a changed chunk,
+  a hash-valid block with an out-of-range topic, wrong stored totals (at load and at `make_resident`), and a
+  store-level damaged router (query `router_error`, compose and compact refuse). `cargo clippy --release -p nxdb
+  --all-targets -- -D warnings` is clean. The Windows positional read was type-checked for
+  `x86_64-pc-windows-msvc` in a scratch crate. No dependency was added or changed.
+
 ## 2026-12-13 — Word-major edit word tables looked up per query (NXDB-38h)
 - **Type:** hardening (integrity and bounds checks for a new format) and accepted risk
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-400, CWE-682

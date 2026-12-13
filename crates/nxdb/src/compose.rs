@@ -680,6 +680,11 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
             cite: c.cite.clone(),
         });
     }
+    // NXDB-38i: a router word table block that failed its read or check made some lookups read as "absent": the
+    // context is withheld (fail closed, NIST SI-7).
+    if let Some(e) = store.index.word_table_error() {
+        return Err(e);
+    }
     Ok(Composed {
         path: path.to_string(),
         span_words,
