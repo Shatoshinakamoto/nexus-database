@@ -32,6 +32,8 @@
 pub mod cache;
 pub mod compose;
 pub mod decision;
+/// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).
+mod edit_table;
 pub mod escalate;
 pub mod feasibility;
 pub mod gguf;

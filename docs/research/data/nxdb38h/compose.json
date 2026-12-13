@@ -1,0 +1,88 @@
+{
+ "what": "One-shot `nxdb compose STORE Q --render` vs catdb `context Q`, one process per question, interleaved per question, 100 NXDB-38c plain questions (3 warm-up), ms wall time. Script: interleaved timer (scratch, numbers only). Cloud box, 4 cores, files in the OS page cache.",
+ "learned_2000_pages": {
+  "note": "Bench store + 2,000 remembered pages (nxdb38b_scale.py pages, seed 7). old38g = 38g build on the 38g-written store; new38h_v2files = 38h build on the same 38g-written files (converted in memory until the next fold); new38h = 38h build on the same pages remembered by the 38h build. catdb learned the same pages.",
+  "run_1": {
+   "old38g": {
+    "p50": 123.06,
+    "mean": 133.66
+   },
+   "new38h": {
+    "p50": 45.5,
+    "mean": 55.49
+   },
+   "catdb": {
+    "p50": 42.91,
+    "mean": 62.45
+   }
+  },
+  "run_2": {
+   "old38g": {
+    "p50": 125.25,
+    "mean": 135.17
+   },
+   "new38h_v2files": {
+    "p50": 65.88,
+    "mean": 74.8
+   },
+   "new38h": {
+    "p50": 45.53,
+    "mean": 56.18
+   },
+   "catdb": {
+    "p50": 42.67,
+    "mean": 61.33
+   }
+  },
+  "run_3": {
+   "new38h_v2files": {
+    "p50": 65.29,
+    "mean": 76.31
+   },
+   "new38h_after_upgrade_fold": {
+    "p50": 41.24,
+    "mean": 50.41
+   },
+   "new38h": {
+    "p50": 44.85,
+    "mean": 54.66
+   },
+   "catdb": {
+    "p50": 42.55,
+    "mean": 60.88
+   }
+  },
+  "run_3_note": "new38h_after_upgrade_fold = a copy of the 38g-written store after ONE teach by the 38h build, which folded the v2 checkpoint and the 38g journal records into a v3 checkpoint (no journal left; the teach took 59.6 ms once). new38h = the 38h-written store (v3 checkpoint + 539 KB journal of table records)."
+ },
+ "fresh": {
+  "note": "The v2 bench store with no edits.",
+  "run_1": {
+   "old38g": {
+    "p50": 34.67,
+    "mean": 45.23
+   },
+   "new38h": {
+    "p50": 32.88,
+    "mean": 43.59
+   },
+   "catdb": {
+    "p50": 42.54,
+    "mean": 62.32
+   }
+  },
+  "run_2": {
+   "old38g": {
+    "p50": 34.24,
+    "mean": 45.81
+   },
+   "new38h": {
+    "p50": 33.22,
+    "mean": 43.18
+   },
+   "catdb": {
+    "p50": 43.42,
+    "mean": 62.83
+   }
+  }
+ }
+}

@@ -603,6 +603,77 @@ fn read_router_light(rr: &mut PartitionReader) -> Result<(RouterState, bool), St
     }
 }
 
+/// NXDB-38h: what an open needs from a partition file it reads: root, shard and topic attributes, document bytes,
+/// sketch size and scheme check, and (when asked) the sketch itself. Checks that need the store (topic names, the
+/// committed root) are made by the caller.
+struct OpenedPart {
+    root: String,
+    shard: Option<String>,
+    leaf: Option<String>,
+    docs_bytes: Option<u64>,
+    /// (sketch segment bytes, scheme is SKETCH_SCHEME).
+    sketch: Option<(u64, bool)>,
+    /// The sketch, read and chunk-verified, when asked for and the segment exists with the right scheme.
+    own: Option<Result<router::Bloom, String>>,
+}
+
+/// NXDB-38h: opens one partition file (header, manifest; chunk-verified sketch when `want_sketch`).
+fn open_part_meta(path: &Path, want_sketch: bool) -> Result<OpenedPart, String> {
+    let mut r = PartitionReader::open(path).map_err(|e| e.to_string())?;
+    let m = r.manifest();
+    let sketch = r.segment("router/sketch").map(|seg| {
+        (
+            seg.length,
+            seg.attrs.get("scheme").map(String::as_str) == Some(SKETCH_SCHEME),
+        )
+    });
+    let mut o = OpenedPart {
+        root: m.root.clone(),
+        shard: m.attrs.get("shard").cloned(),
+        leaf: m.attrs.get("leaf").cloned(),
+        docs_bytes: r.segment("docs/jsonl").map(|s| s.length),
+        sketch,
+        own: None,
+    };
+    if want_sketch && o.sketch.is_some_and(|(_, ok)| ok) {
+        o.own =
+            Some(read_segment(&mut r, "router/sketch", MAX_SKETCH_BYTES).and_then(|b| router::Bloom::from_bytes(&b)));
+    }
+    Ok(o)
+}
+
+/// Fewest files worth a thread of their own in `open_parts` (below that, one thread).
+const PARALLEL_OPEN_MIN: usize = 32;
+/// Most threads `open_parts` uses.
+const MAX_OPEN_THREADS: usize = 4;
+
+/// NXDB-38h: opens `todo` (file name, read the sketch?) under `parts`, on up to MAX_OPEN_THREADS threads. Every
+/// result (or error) is returned by name; the caller decides what an error means. Read-only.
+fn open_parts(parts: &Path, todo: &[(String, bool)]) -> HashMap<String, Result<OpenedPart, String>> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .clamp(1, MAX_OPEN_THREADS)
+        .min(todo.len() / PARALLEL_OPEN_MIN)
+        .max(1);
+    let one = |chunk: &[(String, bool)]| -> Vec<(String, Result<OpenedPart, String>)> {
+        chunk
+            .iter()
+            .map(|(n, want)| (n.clone(), open_part_meta(&parts.join(n), *want)))
+            .collect()
+    };
+    if threads == 1 {
+        return one(todo).into_iter().collect();
+    }
+    let per = todo.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        let hs: Vec<_> = todo.chunks(per).map(|c| s.spawn(move || one(c))).collect();
+        hs.into_iter()
+            // A panicking thread loses only its results: those files are opened again on the caller's thread.
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
+}
+
 /// Reads a whole segment with a cap, verifying every chunk.
 fn read_segment(r: &mut PartitionReader, name: &str, cap: u64) -> Result<Vec<u8>, String> {
     let len = r
@@ -808,6 +879,37 @@ impl Store {
         let mut deferred: Vec<usize> = Vec::new();
         // NXDB-38g: partitions a crash may have left unpublished (the last journal record's); None = unknown.
         let unpublished = edits.as_ref().and_then(|e| e.disk.unpublished.as_ref());
+        // NXDB-38h: the partition files this open must read (edited ones on a full open, ones the router does not
+        // list) are opened on a few threads first: 11 ms for 286 edited partitions on one thread, mostly the
+        // SHA-256 check of the chunk holding each sketch. The loop below then takes their results in order; a file
+        // whose root is not the committed one is handled there as before (roll forward or refuse).
+        let lazy_edit = |n: &str, pe: Option<&edit::PartEdit>| {
+            pe.is_some_and(|pe| {
+                !models
+                    && unpublished.is_some_and(|u| !u.contains(n))
+                    && pe.bytes.is_some()
+                    && pe.sketch_bytes.is_some()
+            })
+        };
+        // With a router list (v2), only edited partitions can need a read (every other name is listed); a v1
+        // router lists none, so every file is read.
+        let todo: Vec<(String, bool)> = match (&listed, &edits) {
+            (Some(_), None) => Vec::new(),
+            (Some(_), Some(e)) => e
+                .parts
+                .iter()
+                .filter(|(n, pe)| !lazy_edit(n, Some(*pe)))
+                .map(|(n, _)| (n.clone(), models))
+                .collect(),
+            (None, _) => names
+                .iter()
+                .filter_map(|n| {
+                    let pe = edits.as_ref().and_then(|e| e.parts.get(n));
+                    (!lazy_edit(n, pe)).then(|| (n.clone(), pe.is_some() && models))
+                })
+                .collect(),
+        };
+        let mut opened: HashMap<String, Result<OpenedPart, String>> = open_parts(&dir.join("parts"), &todo);
         for n in names {
             let path = dir.join("parts").join(&n);
             let pe = edits.as_ref().and_then(|e| e.parts.get(&n));
@@ -859,14 +961,20 @@ impl Store {
                 files.push(path);
                 continue;
             }
-            let mut r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
+            let want_sketch = pe.is_some() && models;
+            // The pre-opened result when it has the committed root; otherwise (a failure, or a root that differs)
+            // the file is opened again here, on this thread, as before 38h.
+            let mut o = match opened.remove(&n) {
+                Some(Ok(o)) if pe.is_none_or(|pe| o.root == pe.root) => o,
+                _ => open_part_meta(&path, want_sketch).map_err(|e| format!("{n}: {e}"))?,
+            };
             if let Some(pe) = pe {
-                if r.manifest().root != pe.root {
+                if o.root != pe.root {
                     // SECURITY: an edited partition must have exactly the root the committed edit recorded; a
                     // crash between commit and rename is finished from the `.next` file, anything else is refused
                     // (NIST SI-7, CWE-345).
                     edit::roll_forward(dir, &n, &pe.root)?;
-                    r = PartitionReader::open(&path).map_err(|e| format!("{n}: {e}"))?;
+                    o = open_part_meta(&path, want_sketch).map_err(|e| format!("{n}: {e}"))?;
                 }
             }
             match pe {
@@ -875,28 +983,22 @@ impl Store {
                         base_roots.push((n.clone(), b.clone()));
                     }
                 }
-                None => base_roots.push((n.clone(), r.manifest().root.clone())),
+                None => base_roots.push((n.clone(), o.root.clone())),
             }
-            let attrs = &r.manifest().attrs;
-            let shard = attrs.get("shard").cloned().ok_or_else(|| format!("{n}: no shard"))?;
-            let leaf = attrs
-                .get("leaf")
-                .and_then(|l| leaf_of.get(l))
-                .copied()
+            let shard = o.shard.ok_or_else(|| format!("{n}: no shard"))?;
+            let leaf = o
+                .leaf
+                .and_then(|l| leaf_of.get(&l).copied())
                 .ok_or_else(|| format!("{n}: unknown topic"))?;
-            let bytes = r
-                .segment("docs/jsonl")
-                .map(|s| s.length)
-                .ok_or_else(|| format!("{n}: no documents"))?;
-            let seg = r.segment("router/sketch").ok_or_else(|| format!("{n}: no sketch"))?;
-            if seg.attrs.get("scheme").map(String::as_str) != Some(SKETCH_SCHEME) {
+            let bytes = o.docs_bytes.ok_or_else(|| format!("{n}: no documents"))?;
+            let (seg_len, scheme_ok) = o.sketch.ok_or_else(|| format!("{n}: no sketch"))?;
+            if !scheme_ok {
                 return Err(format!("{n}: unknown sketch scheme"));
             }
-            let seg_len = seg.length;
             sketch_bytes = sketch_bytes.saturating_add(seg_len);
-            if pe.is_some() && models {
+            if want_sketch {
                 // Edited partitions override their (stale) sliced rows with their own sketch.
-                let own = router::Bloom::from_bytes(&read_segment(&mut r, "router/sketch", MAX_SKETCH_BYTES)?)?;
+                let own = o.own.take().ok_or_else(|| format!("{n}: no sketch"))??;
                 overrides.push((index.partitions.len(), own));
             } else if pe.is_some() {
                 deferred.push(index.partitions.len());
@@ -908,7 +1010,7 @@ impl Store {
                 sketch: None,
             })?;
             metas.push(PartMeta {
-                root: r.manifest().root.clone(),
+                root: o.root,
                 sketch_bytes: seg_len,
             });
             files.push(path);

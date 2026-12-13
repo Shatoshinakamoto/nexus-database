@@ -558,6 +558,7 @@ pub(crate) fn file_len_kind(kind: &Kind, dir: &Path) -> u64 {
 // Word count blobs
 // ----------------------------------------------------------------------------------------------------------------
 
+#[cfg(test)]
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
@@ -566,6 +567,7 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
+#[cfg(test)]
 fn zigzag(v: i64) -> u64 {
     ((v << 1) ^ (v >> 63)) as u64
 }
@@ -574,7 +576,9 @@ fn unzigzag(v: u64) -> i64 {
     ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
-/// Encodes word count changes canonically (sorted maps, zero changes skipped).
+/// Encodes word count changes canonically (sorted maps, zero changes skipped). NXDB-38h: records and checkpoints
+/// are written as edit word tables now; this 38e encoder stays for tests of reading older stores.
+#[cfg(test)]
 pub(crate) fn encode_words(w: &WordCounts) -> Vec<u8> {
     let mut out = Vec::new();
     let topics: Vec<(&String, &BTreeMap<String, i64>)> =

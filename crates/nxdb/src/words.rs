@@ -101,6 +101,18 @@ struct BlockSums {
     words: u64,
     pairs: u64,
     leaf_total: Vec<u64>,
+    /// NXDB-38h: for a signed table (edit word changes, counts are zigzag-coded), the signed sum per leaf.
+    signed_total: Vec<i64>,
+}
+
+/// NXDB-38h: zigzag code of a signed change (0 never occurs in a table: changes are non-zero).
+pub(crate) fn zigzag(v: i64) -> u64 {
+    ((v << 1) ^ (v >> 63)) as u64
+}
+
+/// NXDB-38h: inverse of [`zigzag`].
+pub(crate) fn unzigzag(v: u64) -> i64 {
+    ((v >> 1) as i64) ^ -((v & 1) as i64)
 }
 
 /// Checks blocks `from..to` of a table: each block's entries lie inside the block, decode, have UTF-8 words in
@@ -108,19 +120,24 @@ struct BlockSums {
 /// last block), postings with leaves increasing and below `leaves` and counts in 1..=u32::MAX; the block's last
 /// word sorts before the next block's first word. Returns word, pair and per-leaf totals.
 ///
+/// `signed` (NXDB-38h): counts are zigzag-coded signed changes; their signed sums per leaf are returned in
+/// `signed_total` (an overflow is refused) instead of `leaf_total`.
+///
 /// Security: every read is bounds-checked against the block's end (CWE-125); counts and loops are bounded by the
-/// block size (CWE-400, CWE-835); totals saturate (CWE-190).
+/// block size (CWE-400, CWE-835); totals saturate, signed totals are checked (CWE-190).
 fn check_blocks(
     data: &[u8],
     blocks: &[(usize, Box<[u8]>)],
     from: usize,
     to: usize,
     leaves: usize,
+    signed: bool,
 ) -> Result<BlockSums, &'static str> {
     let mut out = BlockSums {
         words: 0,
         pairs: 0,
-        leaf_total: vec![0; leaves],
+        leaf_total: if signed { Vec::new() } else { vec![0; leaves] },
+        signed_total: if signed { vec![0; leaves] } else { Vec::new() },
     };
     for b in from..to {
         let start = blocks[b].0;
@@ -165,7 +182,12 @@ fn check_blocks(
                 if c == 0 || c > u32::MAX as u64 {
                     return Err("count");
                 }
-                out.leaf_total[leaf as usize] = out.leaf_total[leaf as usize].saturating_add(c);
+                if signed {
+                    let t = &mut out.signed_total[leaf as usize];
+                    *t = t.checked_add(unzigzag(c)).ok_or("count")?;
+                } else {
+                    out.leaf_total[leaf as usize] = out.leaf_total[leaf as usize].saturating_add(c);
+                }
                 out.pairs += 1;
             }
             k += 1;
@@ -208,39 +230,11 @@ impl WordTable {
     where
         I: IntoIterator<Item = (&'a [u8], &'a [(u32, u32)])>,
     {
-        let mut t = WordTable {
-            leaf_total: vec![0; leaves],
-            ..Default::default()
-        };
-        let mut last: Option<Vec<u8>> = None;
+        let mut b = WordTableBuilder::new(leaves);
         for (w, post) in items {
-            if post.is_empty() {
-                continue;
-            }
-            if last.as_deref().is_some_and(|l| l >= w) || w.is_empty() || w.len() > MAX_WORD_BYTES {
-                return Err("word table input is not sorted or has a bad word".into());
-            }
-            if (t.words as usize).is_multiple_of(BLOCK_ENTRIES) {
-                t.blocks.push((t.data.len(), w.into()));
-            }
-            put_varint(&mut t.data, w.len() as u64);
-            t.data.extend_from_slice(w);
-            put_varint(&mut t.data, post.len() as u64);
-            let mut prev: Option<u32> = None;
-            for &(leaf, c) in post {
-                if prev.is_some_and(|p| leaf <= p) || c == 0 || leaf as usize >= leaves {
-                    return Err("word table postings are not valid".into());
-                }
-                put_varint(&mut t.data, (leaf - prev.unwrap_or(0)) as u64);
-                put_varint(&mut t.data, c as u64);
-                t.leaf_total[leaf as usize] += c as u64;
-                t.pairs += 1;
-                prev = Some(leaf);
-            }
-            t.words += 1;
-            last = Some(w.to_vec());
+            b.push(w, post)?;
         }
-        Ok(t)
+        Ok(b.finish())
     }
 
     /// The `router/word-index` segment bytes.
@@ -266,6 +260,17 @@ impl WordTable {
     ///
     /// Security: everything a lookup relies on is checked here, once (see the file header).
     pub(crate) fn load(index: &[u8], data: Vec<u8>, leaves: usize) -> Result<WordTable, String> {
+        Self::load_with(index, data, leaves, false).map(|(t, _)| t)
+    }
+
+    /// NXDB-38h: loads a SIGNED table (edit word changes: each count is `zigzag(change)`): the same checks as
+    /// [`WordTable::load`], and the signed sum of the changes per leaf (an overflowing sum is refused, CWE-190).
+    /// `leaf_total` of the returned table is left empty.
+    pub(crate) fn load_signed(index: &[u8], data: Vec<u8>, leaves: usize) -> Result<(WordTable, Vec<i64>), String> {
+        Self::load_with(index, data, leaves, true)
+    }
+
+    fn load_with(index: &[u8], data: Vec<u8>, leaves: usize, signed: bool) -> Result<(WordTable, Vec<i64>), String> {
         let bad = |w: &str| Err(format!("router word table is not valid: {w}"));
         if index.len() < 20 || &index[..8] != WORDS_MAGIC {
             return bad("index header");
@@ -318,14 +323,14 @@ impl WordTable {
         let per = nb.div_ceil(threads.max(1)).max(1);
         let ranges: Vec<(usize, usize)> = (0..threads).map(|t| (t * per, ((t + 1) * per).min(nb))).collect();
         let results: Vec<Result<BlockSums, &'static str>> = if threads == 1 {
-            vec![check_blocks(&data, &blocks, 0, nb, leaves)]
+            vec![check_blocks(&data, &blocks, 0, nb, leaves, signed)]
         } else {
             std::thread::scope(|s| {
                 let hs: Vec<_> = ranges
                     .iter()
                     .map(|&(a, b)| {
                         let (d, bl) = (&data, &blocks);
-                        s.spawn(move || check_blocks(d, bl, a, b, leaves))
+                        s.spawn(move || check_blocks(d, bl, a, b, leaves, signed))
                     })
                     .collect();
                 hs.into_iter()
@@ -338,8 +343,9 @@ impl WordTable {
             blocks,
             words: 0,
             pairs: 0,
-            leaf_total: vec![0; leaves],
+            leaf_total: if signed { Vec::new() } else { vec![0; leaves] },
         };
+        let mut signed_total = if signed { vec![0i64; leaves] } else { Vec::new() };
         for r in results {
             let sums = match r {
                 Ok(x) => x,
@@ -350,11 +356,17 @@ impl WordTable {
             for (a, b) in t.leaf_total.iter_mut().zip(&sums.leaf_total) {
                 *a = a.saturating_add(*b);
             }
+            for (a, b) in signed_total.iter_mut().zip(&sums.signed_total) {
+                *a = match a.checked_add(*b) {
+                    Some(v) => v,
+                    None => return bad("count"),
+                };
+            }
         }
         if t.words > MAX_WORDS {
             return bad("too many words");
         }
-        Ok(t)
+        Ok((t, signed_total))
     }
 
     /// Postings (leaf, count) of `word`, or None when it is not in the table.
@@ -394,6 +406,68 @@ impl WordTable {
     /// RAM held by the table, bytes.
     pub(crate) fn bytes(&self) -> usize {
         self.data.len() + self.blocks.iter().map(|(_, w)| w.len() + 24).sum::<usize>()
+    }
+}
+
+/// Builds a table entry by entry (words strictly increasing by bytes, postings sorted by leaf, counts >= 1).
+/// NXDB-38h: used for every edit's journal record, so it keeps no per-word allocation (the previous word is
+/// compared in place in the encoded bytes).
+pub(crate) struct WordTableBuilder {
+    t: WordTable,
+    leaves: usize,
+    /// Byte range of the previous word in `t.data`.
+    last: Option<(usize, usize)>,
+}
+
+impl WordTableBuilder {
+    pub(crate) fn new(leaves: usize) -> WordTableBuilder {
+        WordTableBuilder {
+            t: WordTable {
+                leaf_total: vec![0; leaves],
+                ..Default::default()
+            },
+            leaves,
+            last: None,
+        }
+    }
+
+    /// Appends one word; an empty posting list is skipped. Errors: unsorted or bad input (nothing appended).
+    pub(crate) fn push(&mut self, w: &[u8], post: &[(u32, u32)]) -> Result<(), String> {
+        if post.is_empty() {
+            return Ok(());
+        }
+        let t = &mut self.t;
+        if self.last.is_some_and(|(a, n)| t.data[a..a + n] >= *w) || w.is_empty() || w.len() > MAX_WORD_BYTES {
+            return Err("word table input is not sorted or has a bad word".into());
+        }
+        let mut prev: Option<u32> = None;
+        for &(leaf, c) in post {
+            if prev.is_some_and(|p| leaf <= p) || c == 0 || leaf as usize >= self.leaves {
+                return Err("word table postings are not valid".into());
+            }
+            prev = Some(leaf);
+        }
+        if (t.words as usize).is_multiple_of(BLOCK_ENTRIES) {
+            t.blocks.push((t.data.len(), w.into()));
+        }
+        put_varint(&mut t.data, w.len() as u64);
+        self.last = Some((t.data.len(), w.len()));
+        t.data.extend_from_slice(w);
+        put_varint(&mut t.data, post.len() as u64);
+        let mut prev: Option<u32> = None;
+        for &(leaf, c) in post {
+            put_varint(&mut t.data, (leaf - prev.unwrap_or(0)) as u64);
+            put_varint(&mut t.data, c as u64);
+            t.leaf_total[leaf as usize] += c as u64;
+            t.pairs += 1;
+            prev = Some(leaf);
+        }
+        t.words += 1;
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> WordTable {
+        self.t
     }
 }
 

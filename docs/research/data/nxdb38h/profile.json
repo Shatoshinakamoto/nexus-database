@@ -1,0 +1,37 @@
+{
+ "what": "Probe build (timers around open stages; not committed), one-shot compose on the 2,000-page learned store, ms, typical values over repeated runs.",
+ "before_38h": {
+  "compose_nxdb": 128.5,
+  "compose_catdb": 46.0,
+  "edits_apply": 63,
+  "edits_apply_word_changes": 70892,
+  "edits_apply_word_table_lookups": 41,
+  "edited_partition_open_loop": 11,
+  "edited_partitions": 286,
+  "router_read_and_sha": 7.5,
+  "router_validate": 7,
+  "router_stage": 16.5
+ },
+ "after_compaction_38g": {
+  "compact_s": 1.0,
+  "compose_nxdb": 38.4,
+  "compose_catdb": 47.7
+ },
+ "after_38h": {
+  "router_stage": 16.2,
+  "edits_load": 1.9,
+  "edits_apply_one_thread": 4.2,
+  "edits_apply_checkpoint_read": 1.0,
+  "edits_apply_checkpoint_decode": 0.7,
+  "edits_apply_52_records": 2.3,
+  "open_parts_sequential_open_only": 4.4,
+  "open_parts_sequential_sketch": 7.5,
+  "open_parts_parallel": 3.0,
+  "note": "edits_apply and open_parts were then moved onto up to 4 threads"
+ },
+ "checkpoint_segment_bytes": {
+  "v2_topic_major_gen1990": 474209,
+  "v3_edit_table_gen1948": 608886,
+  "head_json_v3": 159234
+ }
+}

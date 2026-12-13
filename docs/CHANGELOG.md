@@ -2,6 +2,40 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-38h: edit word counts looked up per query word; fixed vocabulary between compactions)
+
+### Added
+- Edit word tables (`crates/nxdb/src/edit_table.rs`, format `nxdb-ewt-v1`). They hold word count changes sorted
+  by word: a topic list, a block index, and entries in the router's v2 word table format whose count is
+  zigzag(change). `WordTableBuilder` and `WordTable::load_signed` (signed per-topic totals) are in `words.rs`.
+- Checkpoint format `nxdb-edits-v3` (segment `router/edit-table`). Journal records carry an edit word table and
+  the head key `word_table: true`.
+- `router::Index::set_edit_words`, `current` and `edit_word_stats`. A word's postings are the router table's plus
+  its committed changes, summed when it is looked up.
+- Full open: edited partitions are opened on up to 4 threads (`store.rs` `open_parts`, from 32 partitions), and
+  edit word tables are decoded on up to 4 threads (`Edits::word_tables`).
+- Tests: `round_trip_lookups_totals_and_canonical_bytes`, `hostile_blobs_are_refused_and_never_panic`,
+  `edit_word_tables_are_added_per_lookup_and_bad_ones_refused` and
+  `older_edit_formats_open_the_same_and_fold_to_v3`. Total: 134 unit + 2 process tests.
+- docs/research/nxdb38h-lazy-edit-words.md with data/nxdb38h/{compose,fixed-vocab,profile,scale2000,
+  scale2000-first-build,scale400,scale400-38g,bench-a,bench-b}.json.
+- Plan rows NXDB-38i (lazy router word table at open) and NXDB-38j (remaining learned-store cost, taking over
+  38h's remember items).
+
+### Changed
+- A full store open no longer replays committed word count changes into the router's word table.
+  - One-shot compose after 2,000 remembered pages: 125 -> 45.5 ms p50 (catdb 42.7; mean 56.2 vs 61.3).
+  - Fresh store: 34.2 -> 33.2 ms (catdb 43.4).
+  - Remember costs 0.2-0.7 ms more than in 38g (15.4 vs catdb 27.4 ms at 2,000 pages).
+  - The NXDB-38 bench is unchanged.
+- The smoothing vocabulary size (`vocab_size`, was `live_words`) is the router table's word count, fixed until
+  the next compaction. Edits no longer change it. Measured after 2,000 pages: known and plain contexts are
+  identical, and topical hits went from 1,758 to 1,773 of 2,000.
+- v1 and v2 checkpoints and journal records from 38e to 38g are converted in memory. The first edit by this
+  version folds them to a v3 checkpoint, a one-time cost: 60 ms on the 2,000-page store. Before that fold a full
+  open converts them each time (65 ms compose); after it, compose takes 41.2 ms (catdb 42.6).
+- `store_journal.rs`: the topic-major word codec is read only (`decode_words`). Its encoder is test-only.
+
 ## 2026-12-13 (NXDB-38g: keyed research cache with a journal; edit-only open without edited partitions)
 
 ### Added

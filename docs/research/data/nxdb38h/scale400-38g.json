@@ -1,0 +1,88 @@
+{
+ "pages": 400,
+ "words": 2000,
+ "vocab": 60000,
+ "seed": 7,
+ "blocks": [
+  {
+   "pages": 50,
+   "nxdb_ms_p50": 9.3,
+   "catdb_ms_p50": 16.71,
+   "nxdb_edits_bytes": 273763,
+   "nxdb_journal_bytes": 126632,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 35249,
+   "nxdb_partitions": 1321
+  },
+  {
+   "pages": 100,
+   "nxdb_ms_p50": 9.53,
+   "catdb_ms_p50": 20.22,
+   "nxdb_edits_bytes": 473946,
+   "nxdb_journal_bytes": 253451,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 70463,
+   "nxdb_partitions": 1328
+  },
+  {
+   "pages": 150,
+   "nxdb_ms_p50": 9.94,
+   "catdb_ms_p50": 21.84,
+   "nxdb_edits_bytes": 421558,
+   "nxdb_journal_bytes": 109417,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 105728,
+   "nxdb_partitions": 1335
+  },
+  {
+   "pages": 200,
+   "nxdb_ms_p50": 10.78,
+   "catdb_ms_p50": 23.7,
+   "nxdb_edits_bytes": 569929,
+   "nxdb_journal_bytes": 221758,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 140993,
+   "nxdb_partitions": 1342
+  },
+  {
+   "pages": 250,
+   "nxdb_ms_p50": 11.14,
+   "catdb_ms_p50": 24.24,
+   "nxdb_edits_bytes": 680422,
+   "nxdb_journal_bytes": 299430,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 176258,
+   "nxdb_partitions": 1349
+  },
+  {
+   "pages": 300,
+   "nxdb_ms_p50": 11.78,
+   "catdb_ms_p50": 25.35,
+   "nxdb_edits_bytes": 757003,
+   "nxdb_journal_bytes": 348433,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 211523,
+   "nxdb_partitions": 1356
+  },
+  {
+   "pages": 350,
+   "nxdb_ms_p50": 12.0,
+   "catdb_ms_p50": 25.83,
+   "nxdb_edits_bytes": 811876,
+   "nxdb_journal_bytes": 379731,
+   "nxdb_research_bytes": 0,
+   "nxdb_research_journal_bytes": 246788,
+   "nxdb_partitions": 1363
+  },
+  {
+   "pages": 400,
+   "nxdb_ms_p50": 11.71,
+   "catdb_ms_p50": 26.13,
+   "nxdb_edits_bytes": 840745,
+   "nxdb_journal_bytes": 388496,
+   "nxdb_research_bytes": 205020,
+   "nxdb_research_journal_bytes": 19796,
+   "nxdb_partitions": 1371
+  }
+ ]
+}

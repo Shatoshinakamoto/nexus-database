@@ -1,5 +1,37 @@
 # Security log
 
+## 2026-12-13 — Word-major edit word tables looked up per query (NXDB-38h)
+- **Type:** hardening (integrity and bounds checks for a new format) and accepted risk
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-190, CWE-400, CWE-682
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** new `crates/nxdb/src/edit_table.rs`; `words.rs`, `router.rs`, `store_edit.rs`, `store_journal.rs`,
+  `store.rs`; files `edits.nxdbp` (new format `nxdb-edits-v3`, segment `router/edit-table`) and `edits.journal`
+  records (head key `word_table`)
+- **What changed:** committed word count changes are kept as word-major edit word tables and summed into a word's
+  counts when a query looks the word up, instead of being replayed into the router at open. `EditTable::decode`
+  validates a whole table before use: magic; topic count against the bytes left and the leaf cap; topic names
+  allow-listed, 1 to 256 bytes, strictly increasing; index length; and the whole word table (block bounds, UTF-8,
+  word order, topic positions in range, non-zero counts) through `WordTable::load_signed`, which sums each topic's
+  signed change with checked arithmetic. `Index::set_edit_words` refuses a table naming an unknown topic, or totals
+  that would take a class below zero or past u64, and changes nothing then. A summed word count outside
+  0..u32::MAX is clamped (never wrapped), counted (`edit_word_stats`), and makes `store compact` refuse. Writers
+  refuse a change that does not fit a 32-bit zigzag count. Older nxdb binaries refuse the new checkpoint format
+  and the new head key (`deny_unknown_fields`), so they cannot misread the blobs. Edited partitions are opened
+  on up to 4 threads, with the same root checks and roll-forward as before.
+- **Why it is secure now:** every byte used is still covered by chunk hashes, Merkle roots or the journal's record
+  chain (NIST SI-7), and every count and length is checked before it is used (no out-of-bounds read, no
+  allocation from a forged count, no overflow).
+- **Accepted risk:** the smoothing vocabulary size is fixed between compactions, so routing scores on an edited
+  store differ slightly from a fresh build of the same corpus until `store compact`. This is measured, not a
+  security issue: topical hits went from 1,758 to 1,773 of 2,000, and known and plain answers were the same.
+  Edit tables that pass their hashes but would make a word's count negative (only possible with hostile files
+  written with the store's own hashes) are clamped at query time instead of refusing the whole store at open.
+  Compaction refuses them.
+- **Verification:** `cargo test --release -p nxdb` passes 134 unit + 2 process tests, including every truncation
+  of a table, a changed byte at each position, wrong magic, unsorted or disallowed topics, an oversized change,
+  unknown topics, and negative totals and counts. `cargo clippy --release -p nxdb --all-targets -- -D warnings`
+  is clean. No dependency was added or changed.
+
 ## 2026-12-13 — Keyed research cache journal and lazy edited partitions (NXDB-38g)
 - **Type:** hardening (integrity checks for the new formats) and accepted risk
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-125, CWE-345, CWE-362, CWE-367, CWE-400, CWE-662

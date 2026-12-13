@@ -91,8 +91,10 @@ count (u64), pair count (u32), pairs of (word id u32, count u32) with strictly i
 
 `store teach` and `store forget` replace one partition file copy-on-write and record the change: since NXDB-38e
 one record appended to `edits.journal`, folded into the `edits.nxdbp` checkpoint when the journal outgrows it;
-`open` applies checkpoint and journal to the word table (as an overlay of changed words) and checks every edited
-partition's root ([features/store-edits.md](../features/store-edits.md)). `store compact` folds the edits into a new
+`open` keeps the checkpoint's and each record's word changes as word-major edit word tables (NXDB-38h; before, it
+replayed every change into the word table), adds their per-topic totals to the class totals, and checks every
+edited partition's root ([features/store-edits.md](../features/store-edits.md)). A query adds a word's changes when
+it looks the word up. The smoothing vocabulary size stays the router table's word count until the next compaction. `store compact` folds the edits into a new
 v2 `router.nxdbp`; on a v1 store it also upgrades the router when there are no edits.
 
 ## Changing the format

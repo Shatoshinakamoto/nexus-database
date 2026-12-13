@@ -392,8 +392,52 @@ pub struct Index {
     leaf_docs: Vec<u64>,
     /// Word occurrences per leaf (the flat model's class totals).
     leaf_total: Vec<u64>,
-    /// Words with a non-zero total: the vocabulary size used for smoothing.
-    live_words: usize,
+    /// The vocabulary size used for smoothing: the router table's word count. NXDB-38h: fixed until the next
+    /// compaction (edits change word counts, not this size), so an open never looks up every edited word to see
+    /// whether it is new. Measured on the 241k store after 2,000 remembered pages: known and plain answers
+    /// identical, topical hits 1,758 -> 1,773 of 2,000 (docs/research/nxdb38h-lazy-edit-words.md).
+    vocab_size: usize,
+    /// NXDB-38h: committed edit word changes, kept as written and added to a word's postings when it is looked up.
+    edits: Option<EditWords>,
+}
+
+/// NXDB-38h: the edit word tables in force (the checkpoint's, then each journal record's), each with its topic
+/// position -> leaf map. A word's postings are the router table's plus the sum of its changes here (then the
+/// overlay, for edits made in this process, replaces them).
+pub(crate) struct EditWords {
+    tables: Vec<(crate::edit_table::EditTable, Vec<u32>)>,
+    /// Lookups where a count went below zero or above u32 (a damaged or hostile but hash-valid store): the count was
+    /// clamped. Reported by `edit_word_stats`; compaction refuses such a store.
+    clamped: std::sync::atomic::AtomicU64,
+}
+
+/// NXDB-38h: adds per-leaf `changes` (leaf, change) to `post` (sorted by leaf). Counts that reach 0 are removed.
+/// Returns false when a count would go below 0 or above u32::MAX (it is clamped then).
+fn add_changes(post: &mut Vec<(u32, u32)>, changes: &[(u32, i64)]) -> bool {
+    let mut ok = true;
+    for &(l, d) in changes {
+        match post.binary_search_by_key(&l, |x| x.0) {
+            Ok(i) => {
+                let now = post[i].1 as i128 + d as i128;
+                if now <= 0 {
+                    ok &= now == 0;
+                    post.remove(i);
+                } else {
+                    ok &= now <= u32::MAX as i128;
+                    post[i].1 = now.min(u32::MAX as i128) as u32;
+                }
+            }
+            Err(i) => {
+                if d > 0 {
+                    ok &= d <= u32::MAX as i64;
+                    post.insert(i, (l, d.min(u32::MAX as i64) as u32));
+                } else {
+                    ok &= d == 0;
+                }
+            }
+        }
+    }
+    ok
 }
 
 /// One corpus line: `{id, l1, l2, l3, shard, text}` (three levels) or, since NXDB-37, `{id, topic, shard, text}`
@@ -764,7 +808,7 @@ impl Index {
             return Err("topic counts are inconsistent".into());
         }
         let leaf_total = std::mem::take(&mut words.leaf_total);
-        let live_words = words.words as usize;
+        let vocab_size = words.words as usize;
         let mut ix = Index {
             words,
             overlay: HashMap::new(),
@@ -779,7 +823,8 @@ impl Index {
             sliced: None,
             leaf_docs,
             leaf_total,
-            live_words,
+            vocab_size,
+            edits: None,
         };
         ix.rebuild_tree();
         for p in parts {
@@ -842,12 +887,85 @@ impl Index {
         }
     }
 
-    /// Current postings of `word` (overlay first, then the table); None when the word is unknown or all its
-    /// occurrences were forgotten.
+    /// Current postings of `word` (overlay first, then the table plus the committed edits); None when the word is
+    /// unknown or all its occurrences were forgotten.
     fn postings(&self, word: &str) -> Option<Vec<(u32, u32)>> {
-        match self.overlay.get(word) {
-            Some(p) => (!p.is_empty()).then(|| p.clone()),
-            None => self.words.get(word),
+        let p = self.current(word);
+        (!p.is_empty()).then_some(p)
+    }
+
+    /// NXDB-38h: `word`'s complete current postings (empty when it has none): the overlay's when this process
+    /// changed the word, else the router table's plus the word's changes in the edit tables, summed per leaf.
+    fn current(&self, word: &str) -> Vec<(u32, u32)> {
+        if let Some(p) = self.overlay.get(word) {
+            return p.clone();
+        }
+        let mut post = self.words.get(word).unwrap_or_default();
+        if let Some(e) = &self.edits {
+            let mut sum: Vec<(u32, i64)> = Vec::new();
+            for (t, leaf_of) in &e.tables {
+                for (pos, d) in t.get(word).unwrap_or_default() {
+                    let Some(&l) = leaf_of.get(pos) else { continue };
+                    match sum.iter_mut().find(|x| x.0 == l) {
+                        Some(x) => x.1 = x.1.saturating_add(d),
+                        None => sum.push((l, d)),
+                    }
+                }
+            }
+            sum.sort_unstable_by_key(|x| x.0);
+            if !add_changes(&mut post, &sum) {
+                // SECURITY: a count below zero can only come from damaged or hostile edits; it is clamped (never
+                // wrapped: CWE-190) and counted, and compaction refuses the store (CWE-682).
+                e.clamped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        post
+    }
+
+    /// NXDB-38h: installs the committed edit word tables (topics must already be leaves: `add_leaf`) and adds each
+    /// table's per-topic totals to the class totals. Call once, before any in-process edit.
+    ///
+    /// Errors: a table names a topic that is not a leaf, or a class total would go below zero (the edits remove
+    /// more than the router holds: CWE-682) or overflow (CWE-190). Nothing is changed then.
+    pub(crate) fn set_edit_words(&mut self, tables: Vec<crate::edit_table::EditTable>) -> Result<(), String> {
+        let bad = || "the edits remove more than the router holds; the store is inconsistent".to_string();
+        let mut totals: Vec<i128> = self.leaf_total.iter().map(|t| *t as i128).collect();
+        let mut mapped = Vec::with_capacity(tables.len());
+        for t in tables {
+            let mut leaf_of = Vec::with_capacity(t.topics().len());
+            for (name, sum) in t.topics().iter().zip(t.totals()) {
+                let l = self.leaf_index(name).ok_or("edit word table names an unknown topic")?;
+                leaf_of.push(l as u32);
+                totals[l] += *sum as i128;
+            }
+            mapped.push((t, leaf_of));
+        }
+        if totals.iter().any(|t| *t < 0 || *t > u64::MAX as i128) {
+            return Err(bad());
+        }
+        self.leaf_total = totals.into_iter().map(|t| t as u64).collect();
+        self.edits = Some(EditWords {
+            tables: mapped,
+            clamped: std::sync::atomic::AtomicU64::new(0),
+        });
+        Ok(())
+    }
+
+    /// Test hook: sets the smoothing vocabulary size (to compare an edited index with its compacted router).
+    #[cfg(test)]
+    pub(crate) fn set_vocab_size(&mut self, n: usize) {
+        self.vocab_size = n;
+    }
+
+    /// NXDB-38h: (edit word tables in force, word entries in them, lookups whose count had to be clamped).
+    pub fn edit_word_stats(&self) -> (usize, u64, u64) {
+        match &self.edits {
+            None => (0, 0, 0),
+            Some(e) => (
+                e.tables.len(),
+                e.tables.iter().map(|(t, _)| t.words()).sum(),
+                e.clamped.load(std::sync::atomic::Ordering::Relaxed),
+            ),
         }
     }
 
@@ -911,11 +1029,7 @@ impl Index {
         if leaf >= self.leaves.len() {
             return Err("unknown topic".into());
         }
-        let mut post = match self.overlay.get(word) {
-            Some(p) => p.clone(),
-            None => self.words.get(word).unwrap_or_default(),
-        };
-        let before: u64 = post.iter().map(|x| x.1 as u64).sum();
+        let mut post = self.current(word);
         let l = leaf as u32;
         match post.binary_search_by_key(&l, |x| x.0) {
             Ok(i) => {
@@ -934,12 +1048,7 @@ impl Index {
             }
         }
         let total = u64::try_from(self.leaf_total[leaf] as i128 + delta as i128).map_err(|_| bad())?;
-        let after: u64 = post.iter().map(|x| x.1 as u64).sum();
-        if before == 0 && after > 0 {
-            self.live_words += 1;
-        } else if before > 0 && after == 0 {
-            self.live_words -= 1;
-        }
+        // NXDB-38h: the vocabulary size stays the router table's (see `vocab_size`).
         self.leaf_total[leaf] = total;
         self.overlay.insert(word.to_string(), post);
         Ok(())
@@ -988,14 +1097,64 @@ impl Index {
     }
 
     /// NXDB-36: the word table with every edit folded in (words at 0 dropped), for writing a compacted router.
+    /// NXDB-38h: the committed edit tables' changes are added here (they are not merged at open).
+    ///
+    /// Errors: an edit change that takes a count below zero or above u32 (inconsistent store: CWE-682, CWE-190).
     pub(crate) fn merged_table(&self) -> Result<WordTable, String> {
+        let bad = || "the edits remove more than the router holds; the store is inconsistent".to_string();
+        // Every edited word's per-leaf change, summed over the tables (compaction only: memory ~ edited words).
+        let mut changes: BTreeMap<String, Vec<(u32, i64)>> = BTreeMap::new();
+        if let Some(e) = &self.edits {
+            for (t, leaf_of) in &e.tables {
+                let mut err = false;
+                t.for_each_pos(|w, pos, d| {
+                    if self.overlay.contains_key(w) {
+                        return;
+                    }
+                    let Some(&l) = leaf_of.get(pos) else {
+                        err = true;
+                        return;
+                    };
+                    let v = changes.entry(w.to_string()).or_default();
+                    match v.iter_mut().find(|x| x.0 == l) {
+                        Some(x) => match x.1.checked_add(d) {
+                            Some(s) => x.1 = s,
+                            None => err = true,
+                        },
+                        None => v.push((l, d)),
+                    }
+                });
+                if err {
+                    return Err(bad());
+                }
+            }
+        }
         let mut items: Vec<(String, Vec<(u32, u32)>)> =
-            Vec::with_capacity(self.words.words as usize + self.overlay.len());
-        self.words.for_each(|w, p| {
-            if !self.overlay.contains_key(w) {
+            Vec::with_capacity(self.words.words as usize + self.overlay.len() + changes.len());
+        let mut ok = true;
+        self.words.for_each(|w, mut p| {
+            if self.overlay.contains_key(w) {
+                return;
+            }
+            if let Some(mut ch) = changes.remove(w) {
+                ch.sort_unstable_by_key(|x| x.0);
+                ok &= add_changes(&mut p, &ch);
+            }
+            if !p.is_empty() {
                 items.push((w.to_string(), p));
             }
         });
+        for (w, mut ch) in changes {
+            ch.sort_unstable_by_key(|x| x.0);
+            let mut p = Vec::new();
+            ok &= add_changes(&mut p, &ch);
+            if !p.is_empty() {
+                items.push((w, p));
+            }
+        }
+        if !ok {
+            return Err(bad());
+        }
         for (w, p) in &self.overlay {
             if !p.is_empty() {
                 items.push((w.clone(), p.clone()));
@@ -1039,14 +1198,14 @@ impl Index {
 
     /// Flat leaf log scores (unnormalised naive-Bayes log joint), for temperature scaling (NXDB-27b).
     pub fn leaf_log_scores(&self, q: &str) -> Vec<f64> {
-        self.flat.log_scores(&self.query_words(q), self.live_words as f64)
+        self.flat.log_scores(&self.query_words(q), self.vocab_size as f64)
     }
 
     /// Beam over the tree: returns (leaf, path probability) for every leaf whose path probability stays within
     /// `ratio` of the best path at every level.
     pub fn beam(&self, q: &str, ratio: f64) -> Vec<(usize, f64)> {
         let qw = self.query_words(q);
-        let v = self.live_words as f64;
+        let v = self.vocab_size as f64;
         let p1 = posterior(&self.l1.log_scores(&qw, v));
         let best1 = p1.iter().copied().fold(0.0, f64::max);
         let mut paths2 = Vec::new();
@@ -2040,13 +2199,18 @@ mod tests {
     /// The v1 model (hash maps per class, as `from_counts` built it before NXDB-36), kept as the reference: log
     /// joint per class for classes that are sets of leaves.
     fn v1_scores(tc: &TopicCounts, classes: &[Vec<usize>], q: &str) -> Vec<f64> {
+        v1_scores_v(tc, classes, q, None)
+    }
+
+    /// The v1 model with an explicit vocabulary size (NXDB-38h: edits keep the router's), or the live words.
+    fn v1_scores_v(tc: &TopicCounts, classes: &[Vec<usize>], q: &str, vocab_size: Option<f64>) -> Vec<f64> {
         let mut word_total = vec![0u64; tc.vocab.len()];
         for lc in &tc.leaf_counts {
             for (t, c) in lc {
                 word_total[*t as usize] += *c as u64;
             }
         }
-        let live = word_total.iter().filter(|c| **c > 0).count() as f64;
+        let live = vocab_size.unwrap_or_else(|| word_total.iter().filter(|c| **c > 0).count() as f64);
         let vocab: HashMap<&str, u32> = tc
             .vocab
             .iter()
@@ -2117,13 +2281,13 @@ mod tests {
             assert_eq!(bits(&ix.leaf_log_scores(q)), want, "{q}");
             assert_eq!(bits(&ix2.leaf_log_scores(q)), want, "{q}");
             assert_eq!(
-                bits(&ix.l1.log_scores(&ix.query_words(q), ix.live_words as f64)),
+                bits(&ix.l1.log_scores(&ix.query_words(q), ix.vocab_size as f64)),
                 bits(&v1_scores(&tc, &l1, q)),
                 "{q}"
             );
         }
-        // Teach a document with a new word, then forget it: scores match the v1 model of the edited counts, then
-        // the original scores exactly.
+        // Teach a document with a new word, then forget it: scores match the v1 model of the edited counts with the
+        // router's vocabulary size (NXDB-38h: edits do not change it), then the original scores exactly.
         let doc = tokens("apple orchard newword newword");
         let leaf = ix.leaf_index("A/X/x2").unwrap();
         let mut ed = Index::from_counts(tc.clone(), Vec::new()).unwrap();
@@ -2136,11 +2300,22 @@ mod tests {
         corpus.push('\n');
         std::fs::write(d.join("taught.jsonl"), corpus).unwrap();
         let tc2 = scan_corpus(&d.join("taught.jsonl"), |_, _, _| {}).unwrap();
+        let base_vocab = Some(ix.vocab_size as f64);
         for q in queries.iter().chain(&["newword apple"]) {
-            assert_eq!(bits(&ed.leaf_log_scores(q)), bits(&v1_scores(&tc2, &flat, q)), "{q}");
+            assert_eq!(
+                bits(&ed.leaf_log_scores(q)),
+                bits(&v1_scores_v(&tc2, &flat, q, base_vocab)),
+                "{q}"
+            );
         }
         let merged = ed.merged_table().unwrap();
         assert_eq!(merged.words, t.words + 1);
+        // Compaction (a router written from the merged table) gives exactly the v1 model of the edited counts,
+        // vocabulary included.
+        let cx = Index::from_table(tc2.leaves.clone(), tc2.leaf_docs.clone(), merged, Vec::new()).unwrap();
+        for q in queries.iter().chain(&["newword apple"]) {
+            assert_eq!(bits(&cx.leaf_log_scores(q)), bits(&v1_scores(&tc2, &flat, q)), "{q}");
+        }
         ed.apply_doc(leaf, &doc, -1).unwrap();
         for q in queries.iter().chain(&["newword apple"]) {
             assert_eq!(bits(&ed.leaf_log_scores(q)), bits(&ix.leaf_log_scores(q)), "{q}");
@@ -2149,6 +2324,63 @@ mod tests {
         assert!(ed.apply_doc(leaf, &tokens("never seen words"), -1).is_err());
         assert_eq!(bits(&ed.leaf_log_scores("apple")), bits(&ix.leaf_log_scores("apple")));
         assert_eq!(ed.merged_table().unwrap().data_bytes(), t.data_bytes());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn edit_word_tables_are_added_per_lookup_and_bad_ones_refused() {
+        // NXDB-38h: committed edit tables are added to a word's postings when it is looked up; class totals move at
+        // install; a change below zero is clamped and counted, and compaction (merged_table) refuses it.
+        use crate::edit_table::{EditTable, WordCounts};
+        let d = std::env::temp_dir().join(format!("nxdb-router-ewt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        tiny(&d);
+        let tc = scan_corpus(&d.join("corpus.jsonl"), |_, _, _| {}).unwrap();
+        let fresh = || Index::from_counts(tc.clone(), Vec::new()).unwrap();
+        let ix = fresh();
+        let leaf = ix.leaf_index("A/X/x2").unwrap();
+        let apple = ix.postings("apple").unwrap();
+        let c = apple.iter().find(|x| x.0 == leaf as u32).map_or(0, |x| x.1) as i64;
+        let table = |pairs: &[(&str, i64)]| {
+            let mut w = WordCounts::new();
+            for (word, v) in pairs {
+                w.entry("A/X/x2".to_string()).or_default().insert(word.to_string(), *v);
+            }
+            EditTable::decode(EditTable::encode(&w).unwrap()).unwrap()
+        };
+        // Two tables (a checkpoint and a record): changes sum per leaf, new words appear, totals move.
+        let mut ed = fresh();
+        let before_total = ed.leaf_total[leaf];
+        ed.set_edit_words(vec![table(&[("apple", 2), ("newword", 3)]), table(&[("newword", -1)])])
+            .unwrap();
+        let mut want = apple.clone();
+        assert!(add_changes(&mut want, &[(leaf as u32, 2)]));
+        assert_eq!(ed.postings("apple").unwrap(), want);
+        assert_eq!(ed.postings("newword").unwrap(), vec![(leaf as u32, 2)]);
+        assert_eq!(ed.leaf_total[leaf], before_total + 4);
+        assert_eq!(ed.edit_word_stats(), (2, 3, 0));
+        // The vocabulary size stays the router's.
+        assert_eq!(ed.vocab_size, ix.vocab_size);
+        // Compaction includes the edits.
+        let m = ed.merged_table().unwrap();
+        assert_eq!(m.get("newword"), Some(vec![(leaf as u32, 2)]));
+        assert_eq!(m.get("apple"), Some(want));
+        // A word count below zero (the class total stays >= 0): clamped, counted, and compaction refuses.
+        let mut bad = fresh();
+        bad.set_edit_words(vec![table(&[("apple", -(c + 1)), ("filler", c + 1)])])
+            .unwrap();
+        assert!(bad
+            .postings("apple")
+            .is_none_or(|p| p.iter().all(|x| x.0 != leaf as u32)));
+        assert_eq!(bad.edit_word_stats().2, 1);
+        assert!(bad.merged_table().is_err());
+        // A class total below zero is refused at install and changes nothing.
+        let mut neg = fresh();
+        let t = neg.leaf_total[leaf] as i64;
+        assert!(neg.set_edit_words(vec![table(&[("apple", -(t + 1))])]).is_err());
+        assert_eq!(neg.leaf_total[leaf] as i64, t);
+        assert!(neg.edits.is_none());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

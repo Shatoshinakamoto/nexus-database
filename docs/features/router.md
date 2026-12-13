@@ -50,6 +50,7 @@ Code: `crates/nxdb/src/router.rs`.
 | `scan_corpus`, `TopicCounts::{encode, decode}`, `Bloom::{to_bytes, from_bytes}`, `Index::from_counts` | the router state as bytes, so it can live in partition files (v1 layout, still read) |
 | `words.rs` `WordTable`, `Index::from_table`, `Level` | NXDB-36 router v2: topic counts stored per word (sorted blocks + block index), loaded as bytes and checked in one pass; each tree level is a naive Bayes model computed from the word postings with the same integers and order as v1, so scores are bit-identical |
 | `store.rs`: `build`, `Store::open`, `Store::query`, `batch` | the routed store on partition files (NXDB-5b) |
+| `Index::set_edit_words`, `current` (NXDB-38h) | with store edits in force, a word's counts are the table's plus its changes in the edit word tables, summed when the word is looked up; the smoothing vocabulary size stays the router table's word count until `store compact` ([store edits](store-edits.md), [research](../research/nxdb38h-lazy-edit-words.md)) |
 
 ## 3. How it is secure
 

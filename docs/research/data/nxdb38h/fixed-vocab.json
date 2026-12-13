@@ -1,0 +1,241 @@
+{
+ "what": "NXDB-38h fixed vocabulary experiment on the 2,000-page learned store (DBpedia bench store + 2,000 remembered pages). exact = router V recounted after every edit (38g behaviour, eager scratch build); fixed = V fixed at the router table word count until compaction (eager scratch build, env NXDB_FIXED_V); lazy = the 38h code (per-query edit word tables, fixed V). Scored with scripts/bench/nxdb34_score.py; plain = the NXDB-38c 1,000 plain questions scored as known items.",
+ "runs": {
+  "exact": {
+   "exact-known": {
+    "system": "nxdb",
+    "set": "known",
+    "questions": 2000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 1982,
+    "hit_rate": 0.991,
+    "hit_ci95": [
+     0.9858179592485349,
+     0.9942995002916332
+    ],
+    "ms_mean": 5.5349189145,
+    "ms_p50": 3.6530460000000002,
+    "ms_p95": 15.453812000000001,
+    "context_chars_mean": 4805.4905,
+    "partitions_read_mean": 1.702,
+    "kb_read_mean": 208.74141845703124,
+    "paths": {
+     "sketch": 2000
+    }
+   },
+   "exact-topical": {
+    "system": "nxdb",
+    "set": "topical",
+    "questions": 2000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 1758,
+    "hit_rate": 0.879,
+    "hit_ci95": [
+     0.8639757775194766,
+     0.8925711006184535
+    ],
+    "ms_mean": 40.963338795999995,
+    "ms_p50": 39.849179,
+    "ms_p95": 67.176236,
+    "context_chars_mean": 4534.83,
+    "leaf_precision_mean": 0.7207746280970498,
+    "partitions_read_mean": 7.9065,
+    "kb_read_mean": 800.7117456054688,
+    "paths": {
+     "topics": 1952,
+     "span": 45,
+     "sketch+topics": 3
+    }
+   },
+   "exact-plain": {
+    "system": "nxdb",
+    "set": "known",
+    "questions": 1000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 976,
+    "hit_rate": 0.976,
+    "hit_ci95": [
+     0.9645370942812993,
+     0.9838198315831997
+    ],
+    "ms_mean": 10.419173949,
+    "ms_p50": 4.379903,
+    "ms_p95": 43.96993,
+    "context_chars_mean": 5013.511,
+    "partitions_read_mean": 3.859,
+    "kb_read_mean": 483.0068056640625,
+    "paths": {
+     "span": 985,
+     "topics": 5,
+     "sketch+topics": 10
+    }
+   }
+  },
+  "fixed": {
+   "fixed-known": {
+    "system": "nxdb",
+    "set": "known",
+    "questions": 2000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 1982,
+    "hit_rate": 0.991,
+    "hit_ci95": [
+     0.9858179592485349,
+     0.9942995002916332
+    ],
+    "ms_mean": 5.146140255000001,
+    "ms_p50": 3.339604,
+    "ms_p95": 14.600515,
+    "context_chars_mean": 4805.4905,
+    "partitions_read_mean": 1.702,
+    "kb_read_mean": 208.74141845703124,
+    "paths": {
+     "sketch": 2000
+    }
+   },
+   "fixed-topical": {
+    "system": "nxdb",
+    "set": "topical",
+    "questions": 2000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 1773,
+    "hit_rate": 0.8865,
+    "hit_ci95": [
+     0.8718508630057046,
+     0.899667259422554
+    ],
+    "ms_mean": 40.6991223045,
+    "ms_p50": 39.306165,
+    "ms_p95": 66.635049,
+    "context_chars_mean": 4536.3965,
+    "leaf_precision_mean": 0.7258651172443403,
+    "partitions_read_mean": 7.9065,
+    "kb_read_mean": 797.6128129882812,
+    "paths": {
+     "topics": 1952,
+     "span": 45,
+     "sketch+topics": 3
+    }
+   },
+   "fixed-plain": {
+    "system": "nxdb",
+    "set": "known",
+    "questions": 1000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 976,
+    "hit_rate": 0.976,
+    "hit_ci95": [
+     0.9645370942812993,
+     0.9838198315831997
+    ],
+    "ms_mean": 10.132190736999998,
+    "ms_p50": 4.234878,
+    "ms_p95": 42.630651,
+    "context_chars_mean": 5013.718,
+    "partitions_read_mean": 3.859,
+    "kb_read_mean": 483.0122666015625,
+    "paths": {
+     "span": 985,
+     "topics": 5,
+     "sketch+topics": 10
+    }
+   }
+  },
+  "lazy": {
+   "lazy-known": {
+    "system": "nxdb",
+    "set": "known",
+    "questions": 2000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 1982,
+    "hit_rate": 0.991,
+    "hit_ci95": [
+     0.9858179592485349,
+     0.9942995002916332
+    ],
+    "ms_mean": 5.374141862,
+    "ms_p50": 3.476674,
+    "ms_p95": 15.110596000000001,
+    "context_chars_mean": 4805.4905,
+    "partitions_read_mean": 1.702,
+    "kb_read_mean": 208.74141845703124,
+    "paths": {
+     "sketch": 2000
+    }
+   },
+   "lazy-topical": {
+    "system": "nxdb",
+    "set": "topical",
+    "questions": 2000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 1773,
+    "hit_rate": 0.8865,
+    "hit_ci95": [
+     0.8718508630057046,
+     0.899667259422554
+    ],
+    "ms_mean": 40.469097488500005,
+    "ms_p50": 39.416992,
+    "ms_p95": 66.39165700000001,
+    "context_chars_mean": 4536.3965,
+    "leaf_precision_mean": 0.7258651172443403,
+    "partitions_read_mean": 7.9065,
+    "kb_read_mean": 797.6128129882812,
+    "paths": {
+     "topics": 1952,
+     "span": 45,
+     "sketch+topics": 3
+    }
+   },
+   "lazy-plain": {
+    "system": "nxdb",
+    "set": "known",
+    "questions": 1000,
+    "missing": 0,
+    "errors": 0,
+    "hit": 976,
+    "hit_rate": 0.976,
+    "hit_ci95": [
+     0.9645370942812993,
+     0.9838198315831997
+    ],
+    "ms_mean": 9.91770002,
+    "ms_p50": 4.0037579999999995,
+    "ms_p95": 42.538496,
+    "context_chars_mean": 5013.718,
+    "partitions_read_mean": 3.859,
+    "kb_read_mean": 483.0122666015625,
+    "paths": {
+     "span": 985,
+     "topics": 5,
+     "sketch+topics": 10
+    }
+   }
+  }
+ },
+ "identical_contexts": {
+  "known": {
+   "questions": 2000,
+   "identical_exact_vs_fixed": 2000,
+   "identical_fixed_vs_lazy": 2000
+  },
+  "topical": {
+   "questions": 2000,
+   "identical_exact_vs_fixed": 1866,
+   "identical_fixed_vs_lazy": 2000
+  },
+  "plain": {
+   "questions": 1000,
+   "identical_exact_vs_fixed": 998,
+   "identical_fixed_vs_lazy": 1000
+  }
+ }
+}
