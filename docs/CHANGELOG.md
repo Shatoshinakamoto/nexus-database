@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-40a / 40b: explain a context, look back in time)
+
+### Added
+- `nxdb explain STORE QUESTION` (NXDB-40a, catdb LRN-11 `explain` equivalent): runs the composer with the same flags as
+  `compose` and prints why the question got its context: known and unknown words, the whole-question sketch pass, the
+  rare runs of words tried (share, partitions), the top topics, the gap between the first two topics split into a prior
+  part and each word's push (`router::Index::topic_gap`), and the passages as sources and numbers. No passage text.
+- `nxdb store history STORE [--at MOMENT]` (NXDB-40b, catdb `knowledge_at` equivalent): folds the hash-chained edit log
+  up to a moment (UTC `YYYY-MM-DDTHH:MM:SSZ` or milliseconds): committed teaches, forgets and compactions before and
+  after it, documents learned and still live per topic, built documents forgotten. Metadata only; stops at a broken
+  chain (exit 1); edits that did not commit are skipped.
+- Feature page [explain-and-history.md](features/explain-and-history.md); plan row NXDB-40 (40c feedback votes open)
+  and a parity row for catdb LRN-8 / LRN-11.
+
 ## 2026-12-13 (NXDB-39b: NXDB stores card in NEXUS Desktop)
 
 ### Added

@@ -82,6 +82,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--sketch-ram-mb N` | int | 1024 | | Sketch RAM cap when opening the store |
 | | `--sliced MODE` | word | one-shot (`compose`), auto (`compose-batch`) | auto, one-shot, off, ram, disk | Sliced sketch use, as for `store query`. A single question defaults to `one-shot` (NXDB-36: rows read from disk, 46 ms per one-shot command on the bench store vs 65 ms with `auto`); a batch keeps `auto` so the rows load once |
 | `compose-batch <store-dir> <questions.jsonl>` | folder, file | paths | required | one `{"id", "question"}` per line (unknown keys refused; id 1..128 of `[A-Za-z0-9._:-]`); 64 MiB / 100,000 lines / 64 KiB per line | Same flags as `compose` (no `--render`); prints one JSON line per question: `{id, render, path, tokens, partitions_read, partitions_unreadable, bytes_read, sources, compose_ms}` or `{id, error}`. Used by the NXDB-8 evaluation |
+| `explain <store-dir> <question>` | folder, text | path, string | required | as for `compose` (`-` reads stdin) | NXDB-40a, read-only: runs the composer with the same flags (no `--render` / `--chat`: usage error exit 2) and prints why the question got its context, sources and numbers only (no passage text): `{path, span_words, words, unknown_words, sketch{pairs, used, partitions}, runs[{words, share, partitions}], topics[{topic, p}], topic_gap{chosen, runner_up, gap, prior_gap, top_words[{word, push}]}?, passages[{n, source, cite?, score, exact, tokens}], tokens, partitions_read, partitions_unreadable, compose_ms}`; word pushes plus `prior_gap` add up to `gap` ([feature](../features/explain-and-history.md)) |
 | `compose-bench` | `--store DIR`, `--dir DIR` | paths | required | store + folder from [prepare-dbpedia](prepare-dbpedia.md) | Read-only: nine composer configurations on topical and known-item questions; hit rate, leaf precision, chunks, tokens, partitions, KB read, mean / p95 ms ([results](../research/nxdb6-composer.md)) |
 | | `--queries N` | int | 200 | 1..100000 | First N questions of each set |
 | | `--budget N` | int | 1024 | 64..32768 | Token budget |
@@ -155,6 +156,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `store index-ids <dir>` | folder | path | required | no edits in force | NXDB-35: writes `ids.nxdbp` for a store built before NXDB-35 (reads every partition, verified); prints `{documents, partitions, bytes, seconds}` |
 | `store log <dir>` | folder | path | required | | NXDB-35b, read-only: verifies the edit log's hash chain; prints `{entries, chain_ok, first_bad_line, uncommitted, teach, forget, compact, tail[...]}`; exit 1 when the chain breaks ([format](../files/nxdb-store-edits.md)) |
 | | `--last N` | int | 20 | 0..100,000 | Entries shown in `tail` |
+| `store history <dir>` | folder | path | required | | NXDB-40b, read-only time travel over `edits-log.jsonl` (metadata only): verifies the chain as `store log` does, skips edits that did not commit, and prints `{at_unix_ms, log_started_unix_ms, chain_ok, first_bad_line, taught_until, forgotten_until, compactions_until, learned_live{topic: documents}, built_forgotten, taught_since, forgotten_since, compactions_since, uncommitted}`; exit 1 when the chain breaks (nothing after the bad line is counted) ([feature](../features/explain-and-history.md)) |
+| | `--at MOMENT` | string | now | `YYYY-MM-DDTHH:MM:SSZ`, `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC, years 1970..9999) or milliseconds since 1970 (at most 16 digits) | The moment asked about; anything else is a usage error (exit 2) |
 | `store edit-bench <copy> <corpus.jsonl>` | folder, file | paths | required | a COPY of a store (it edits it) and the corpus it was built from | NXDB-34/35 benchmark on one open handle: forgets and re-teaches `--n` documents spread over the corpus (timing both), checks that a probe query returns the same documents, then teaches a new document, forgets it and checks that every partition root and routing score is unchanged; prints `{edited, forget_ms_p50/p95/max, teach_ms_p50/p95/max, probe_same_documents, teach_forget_exact, generation, edits_file_bytes, open_seconds, sliced}` |
 | | `--n N` | int | 200 | 1..10,000 | Documents to forget and re-teach |
 | | `--sketch-ram-mb`, `--sliced` | | | | As for `store query` |
@@ -260,6 +263,9 @@ nxdb store log ~/stores/dbpedia --last 5
 nxdb store compact ~/stores/dbpedia
 cp -r ~/stores/dbpedia /tmp/copy && nxdb store edit-bench /tmp/copy ~/rb-data/s200/corpus.jsonl --n 200
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --sketch-ram-mb 0
+# NXDB-40: why a question got its context; what the store had learned at a moment
+nxdb explain ~/stores/dbpedia "Who is Edwin Towler?"
+nxdb store history ~/stores/dbpedia --at 2026-12-12T12:00:00Z
 # NXDB-36: upgrade a store built before NXDB-36 to the v2 router once (opens in ms afterwards)
 nxdb store compact ~/stores/old-store
 nxdb compose ~/stores/dbpedia "rivers of colorado" --sliced auto   # load sliced rows into RAM instead of one-shot

@@ -34,8 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    compose, decision, escalate, feasibility, gguf, guards, mcp, placement, router, safeguards, sign, sliced, storage,
-    store, wear, write_probe,
+    compose, decision, escalate, explain, feasibility, gguf, guards, mcp, placement, router, safeguards, sign, sliced,
+    storage, store, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -65,6 +65,7 @@ const USAGE: &str = "usage:
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
                [--sliced auto|off|ram|disk|one-shot]
   nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
+  nxdb explain <store-dir> <question | -> [same flags as compose, without --render / --chat]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
   nxdb escalate eval <decide-output.jsonl> [more.jsonl ...] [--rates R,R,..] [--thresholds T,T,..]
@@ -86,6 +87,7 @@ const USAGE: &str = "usage:
   nxdb store compact <store-dir> [--no-slice] [--wear-ledger FILE]
   nxdb store index-ids <store-dir>
   nxdb store log <store-dir> [--last N]
+  nxdb store history <store-dir> [--at YYYY-MM-DDTHH:MM:SSZ | --at MILLISECONDS]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
   --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk |
                  one-shot (as auto, but sliced rows are read per query, not loaded: default of compose, store query,
@@ -982,8 +984,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("escalate") => escalate_cmd(args),
         Some("safeguards") => safeguards_cmd(args),
-        Some(cmd @ ("compose" | "compose-batch")) => {
-            // NXDB-6: read-only; question text is untrusted and only used for routing and ranking.
+        Some(cmd @ ("compose" | "compose-batch" | "explain")) => {
+            // NXDB-6: read-only; question text is untrusted and only used for routing and ranking. NXDB-40a:
+            // `explain` takes the same flags and question forms and prints why the question got its context.
             let dir = args.get(1).ok_or_else(|| usage("compose needs a store folder"))?;
             let q = args
                 .get(2)
@@ -1012,7 +1015,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 .map_err(|e| usage(&e))?
                 .unwrap_or(store::DEFAULT_SKETCH_RAM_MB);
             // One question: one-shot sliced use by default; a batch amortises the RAM load (auto).
-            let mode = if cmd == "compose" {
+            let mode = if cmd != "compose-batch" {
                 sliced_flag_or(args, sliced::SlicedUse::OneShot)?
             } else {
                 sliced_flag(args)?
@@ -1054,6 +1057,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 // One output form per call, so a caller never gets a format it did not ask for.
                 return Err(usage("compose takes --render or --chat, not both"));
             }
+            if cmd == "explain" && args.iter().any(|a| a == "--chat" || a == "--render") {
+                return Err(usage("explain prints its own JSON; it takes no --render or --chat"));
+            }
             let stdin_q;
             let q: &str = if q == "-" {
                 stdin_q = read_text_capped("-", MAX_QUESTION_BYTES).map_err(|e| usage(&e))?;
@@ -1061,6 +1067,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             } else {
                 q
             };
+            if cmd == "explain" {
+                // NXDB-40a: sources and numbers only, never passage text (safe to log beside a chat; CWE-532).
+                return print(&explain::explain(&st, q, &cfg).map_err(rt)?).map_err(rt);
+            }
             let c = compose::compose(&st, q, &cfg).map_err(rt)?;
             if args.iter().any(|a| a == "--chat") {
                 // NXDB-39: one JSON object for a chat hook: the rendered context (texts and labels neutralised by
@@ -1449,6 +1459,25 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .get(2)
                         .ok_or_else(|| usage("store index-ids needs a store folder"))?;
                     print(&store::index_ids(Path::new(d)).map_err(rt)?).map_err(rt)
+                }
+                Some("history") => {
+                    // NXDB-40b: read-only time travel over the edit log: what the store had learned at a moment
+                    // (`--at YYYY-MM-DDTHH:MM:SSZ` or milliseconds since 1970; default now) and what changed since.
+                    let d = args.get(2).ok_or_else(|| usage("store history needs a store folder"))?;
+                    let at = match flag(args, "--at") {
+                        None => std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|t| t.as_millis() as u64)
+                            .unwrap_or(0),
+                        Some(v) => store::parse_moment(v)
+                            .ok_or_else(|| usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970"))?,
+                    };
+                    let h = store::history_at(Path::new(d), at).map_err(rt)?;
+                    print(&h).map_err(rt)?;
+                    match h.first_bad_line {
+                        Some(l) => Err(rt(format!("the edit log's hash chain breaks at line {l}"))),
+                        None => Ok(()),
+                    }
                 }
                 Some("log") => {
                     // NXDB-35b: read-only: verify the edit log's hash chain and show the last entries.

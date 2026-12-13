@@ -51,6 +51,7 @@
 | [features/document-import.md](features/document-import.md) | Document import: office files, PDFs, e-books (via nexus-docconv) and Markdown taught as cited parts (`nxdb store import`) |
 | [features/sliced-sketch.md](features/sliced-sketch.md) | Sliced sketch: the router's sketch test from disk or a compact RAM copy (`nxdb store slice`, `--sliced`) |
 | [features/store-edits.md](features/store-edits.md) | Teach and forget one document in a store; append-only commit journal (NXDB-38e); compaction; crash recovery (`nxdb store teach / forget / compact`) |
+| [features/explain-and-history.md](features/explain-and-history.md) | Why a question got its context (`nxdb explain`) and what a store had learned at a moment (`nxdb store history --at`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |

@@ -472,6 +472,182 @@ pub fn read_log(dir: &Path, last: usize) -> Result<LogReport, String> {
     Ok(rep)
 }
 
+/// NXDB-40b: what the store had learned at one moment, from the edit log (time travel over `edits-log.jsonl`).
+///
+/// Metadata only, like catdb's `knowledge_at`: the log keeps ids, topics, roots and text digests, never text, and
+/// partitions are replaced copy-on-write, so the text of a moment that has passed is not kept anywhere.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HistoryAt {
+    /// The moment asked about (UTC milliseconds since 1970).
+    pub at_unix_ms: u64,
+    /// First entry's time (None: empty log). Edits made before the log existed (NXDB-35b) are not counted.
+    pub log_started_unix_ms: Option<u64>,
+    /// Every entry read checks out (see [`read_log`]); entries after a break are not counted.
+    pub chain_ok: bool,
+    pub first_bad_line: Option<u64>,
+    /// Committed teaches, forgets and compactions at or before `at`.
+    pub taught_until: u64,
+    pub forgotten_until: u64,
+    pub compactions_until: u64,
+    /// Documents taught through the log and not forgotten by `at`, per topic (built documents are not counted).
+    pub learned_live: BTreeMap<String, u64>,
+    /// Documents from `store build` forgotten by `at`.
+    pub built_forgotten: u64,
+    /// Committed edits after `at`.
+    pub taught_since: u64,
+    pub forgotten_since: u64,
+    pub compactions_since: u64,
+    /// Entries skipped because their edit did not commit (a later entry repeats their generation).
+    pub uncommitted: u64,
+}
+
+/// Most log entries `history_at` folds (about 1 GiB of log lines; CWE-400).
+const MAX_HISTORY_ENTRIES: usize = 4_000_000;
+
+/// NXDB-40b: folds the edit log up to `at_unix_ms` (read-only).
+///
+/// # Errors
+/// The log cannot be read, is over 1 GiB, is not UTF-8, or holds more than 4,000,000 entries.
+///
+/// # Security
+/// Read-only; the same per-line and total caps and hash-chain checks as [`read_log`] (NIST AU-9, AU-10); a broken
+/// chain stops the fold there and says so (fail closed: nothing after a changed entry is believed, CWE-345).
+pub fn history_at(dir: &Path, at_unix_ms: u64) -> Result<HistoryAt, String> {
+    use std::io::BufRead;
+    let mut h = HistoryAt {
+        at_unix_ms,
+        log_started_unix_ms: None,
+        chain_ok: true,
+        first_bad_line: None,
+        taught_until: 0,
+        forgotten_until: 0,
+        compactions_until: 0,
+        learned_live: BTreeMap::new(),
+        built_forgotten: 0,
+        taught_since: 0,
+        forgotten_since: 0,
+        compactions_since: 0,
+        uncommitted: 0,
+    };
+    let f = match File::open(dir.join(LOG_FILE)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(h),
+        Err(_) => return Err("cannot read the edit log".into()),
+    };
+    if f.metadata().map_err(|_| "cannot read the edit log".to_string())?.len() > MAX_LOG_BYTES {
+        return Err("the edit log is over 1 GiB".into());
+    }
+    let mut entries: Vec<LogEntry> = Vec::new();
+    let mut prev = LOG_GENESIS.to_string();
+    for (i, line) in std::io::BufReader::new(f).lines().enumerate() {
+        let line = line.map_err(|_| "the edit log is not valid UTF-8".to_string())?;
+        let ok_entry = (line.len() <= MAX_LOG_LINE)
+            .then(|| serde_json::from_str::<LogEntry>(&line).ok())
+            .flatten()
+            .filter(|e| e.seq == i as u64 && e.prev == prev && log_hash(e) == e.hash);
+        let Some(e) = ok_entry else {
+            h.chain_ok = false;
+            h.first_bad_line = Some(i as u64 + 1);
+            break;
+        };
+        if entries.len() >= MAX_HISTORY_ENTRIES {
+            return Err("the edit log holds more than 4,000,000 entries".into());
+        }
+        prev = e.hash.clone();
+        entries.push(e);
+    }
+    h.log_started_unix_ms = entries.first().map(|e| e.unix_ms);
+    // An edit whose entry is followed by another entry of the same generation did not commit (the same rule as
+    // `read_log`): it changed nothing and is skipped.
+    let committed: Vec<bool> = (0..entries.len())
+        .map(|i| match entries.get(i + 1) {
+            Some(n) => !(n.generation == entries[i].generation && n.op != "compact" && entries[i].op != "compact"),
+            None => true,
+        })
+        .collect();
+    let mut live: HashMap<u64, String> = HashMap::new();
+    for (e, ok) in entries.iter().zip(committed) {
+        if !ok {
+            h.uncommitted += 1;
+            continue;
+        }
+        let before = e.unix_ms <= at_unix_ms;
+        match (e.op.as_str(), before) {
+            ("teach", true) => {
+                h.taught_until += 1;
+                if let (Some(id), Some(leaf)) = (e.id, &e.leaf) {
+                    live.insert(id, leaf.clone());
+                }
+            }
+            ("forget", true) => {
+                h.forgotten_until += 1;
+                match e.id.and_then(|id| live.remove(&id)) {
+                    Some(_) => {}
+                    None => h.built_forgotten += 1,
+                }
+            }
+            ("teach", false) => h.taught_since += 1,
+            ("forget", false) => h.forgotten_since += 1,
+            (_, true) => h.compactions_until += 1,
+            (_, false) => h.compactions_since += 1,
+        }
+    }
+    for leaf in live.into_values() {
+        *h.learned_live.entry(leaf).or_insert(0) += 1;
+    }
+    Ok(h)
+}
+
+/// NXDB-40b: parses a UTC moment for `store history --at`: `YYYY-MM-DDTHH:MM:SSZ` (or `...:SS.mmmZ`), years
+/// 1970..=9999, or a whole number of milliseconds since 1970. None for anything else (CWE-20).
+pub fn parse_moment(s: &str) -> Option<u64> {
+    if !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse().ok();
+    }
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| -> Option<u64> {
+        let part = s.get(r)?;
+        (!part.is_empty() && part.bytes().all(|c| c.is_ascii_digit())).then(|| part.parse().ok())?
+    };
+    let fixed = b.len() >= 20
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && b[b.len() - 1] == b'Z';
+    if !fixed {
+        return None;
+    }
+    let (y, mo, d) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+    let (hh, mi, ss) = (digits(11..13)?, digits(14..16)?, digits(17..19)?);
+    let ms = match b.len() {
+        20 => 0,
+        24 if b[19] == b'.' => digits(20..23)?,
+        _ => return None,
+    };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mdays = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&mo) || d < 1 || d > mdays[(mo - 1) as usize] {
+        return None;
+    }
+    if hh > 23 || mi > 59 || ss > 59 {
+        return None;
+    }
+    // Days since 1970-01-01 (proleptic Gregorian).
+    let days_before_year = (1970..y)
+        .map(|yy| {
+            if (yy % 4 == 0 && yy % 100 != 0) || yy % 400 == 0 {
+                366
+            } else {
+                365
+            }
+        })
+        .sum::<u64>();
+    let days = days_before_year + mdays[..(mo - 1) as usize].iter().sum::<u64>() + (d - 1);
+    Some(((days * 24 + hh) * 60 + mi) * 60_000 + ss * 1000 + ms)
+}
+
 /// One edited partition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3039,6 +3215,91 @@ mod tests {
         let mut st = Store::open(&dir, 64).unwrap();
         let e = st.teach("A/X/x1", "another plum", None).unwrap_err();
         assert!(e.contains("edit log"), "{e}");
+    }
+
+    #[test]
+    fn history_folds_the_log_up_to_a_moment() {
+        // NXDB-40b: teach two, forget one of them and one built document, compact; then ask about moments.
+        let dir = store("history");
+        let mut st = Store::open(&dir, 64).unwrap();
+        let a = st.teach("A/X/x1", "plum tree fruit", None).unwrap();
+        let b = st.teach("B/Z/z1", "lake shore water", None).unwrap();
+        st.forget(a.id).unwrap();
+        st.forget(104).unwrap();
+        drop(st);
+        compact(&dir, false).unwrap();
+        let all = history_at(&dir, u64::MAX).unwrap();
+        assert!(all.chain_ok);
+        assert_eq!(
+            (
+                all.taught_until,
+                all.forgotten_until,
+                all.compactions_until,
+                all.built_forgotten,
+                all.uncommitted
+            ),
+            (2, 2, 1, 1, 0)
+        );
+        assert_eq!(all.learned_live, BTreeMap::from([("B/Z/z1".to_string(), 1)]));
+        assert_eq!(
+            (all.taught_since, all.forgotten_since, all.compactions_since),
+            (0, 0, 0)
+        );
+        let first = read_log(&dir, 10).unwrap().tail[0].unix_ms;
+        assert_eq!(all.log_started_unix_ms, Some(first));
+        // Before the first entry: nothing yet, everything since.
+        let none = history_at(&dir, first - 1).unwrap();
+        assert_eq!(
+            (none.taught_until, none.forgotten_until, none.learned_live.len()),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (none.taught_since, none.forgotten_since, none.compactions_since),
+            (2, 2, 1)
+        );
+        // Every moment splits the same five edits into "until" and "since".
+        for e in read_log(&dir, 10).unwrap().tail {
+            let h = history_at(&dir, e.unix_ms).unwrap();
+            assert_eq!(h.taught_until + h.taught_since, 2);
+            assert_eq!(h.forgotten_until + h.forgotten_since, 2);
+            assert_eq!(h.compactions_until + h.compactions_since, 1);
+        }
+        assert!(b.id != a.id);
+        // A changed entry stops the fold there (nothing after it is believed).
+        let raw = std::fs::read_to_string(dir.join(LOG_FILE)).unwrap();
+        std::fs::write(
+            dir.join(LOG_FILE),
+            raw.replacen("\"op\":\"forget\"", "\"op\":\"teach\"", 1),
+        )
+        .unwrap();
+        let h = history_at(&dir, u64::MAX).unwrap();
+        assert_eq!((h.chain_ok, h.first_bad_line, h.taught_until), (false, Some(3), 2));
+        // A store without a log has no history.
+        let empty = history_at(&store("history-empty"), 5).unwrap();
+        assert_eq!((empty.log_started_unix_ms, empty.taught_until), (None, 0));
+    }
+
+    #[test]
+    fn moments_parse_strictly() {
+        assert_eq!(parse_moment("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_moment("2026-12-13T08:00:00Z"), Some(1_797_148_800_000));
+        assert_eq!(parse_moment("2000-02-29T12:34:56.789Z"), Some(951_827_696_789));
+        assert_eq!(parse_moment("1797148800000"), Some(1_797_148_800_000));
+        for bad in [
+            "",
+            "abc",
+            "2026-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-12-13 08:00:00Z",
+            "2026-12-13T24:00:00Z",
+            "2026-12-13T08:00:00",
+            "2026-12-13T08:00:00.5Z",
+            "1969-12-31T23:59:59Z",
+            "12345678901234567",
+            "-5",
+        ] {
+            assert_eq!(parse_moment(bad), None, "{bad}");
+        }
     }
 
     const PROBES: [&str; 4] = ["apple orchard", "river delta water", "purple plum fruit", "sand heat"];

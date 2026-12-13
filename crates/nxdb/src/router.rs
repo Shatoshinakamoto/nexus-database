@@ -132,6 +132,27 @@ pub struct Span {
     pub share: f64,
 }
 
+/// NXDB-40: most words an explained topic gap lists.
+pub const MAX_GAP_WORDS: usize = 8;
+
+/// NXDB-40: one question word's push toward one topic over another (natural log units; positive favours the first).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WordPush {
+    pub word: String,
+    pub push: f64,
+}
+
+/// NXDB-40: an explained gap between two topics' scores (`Index::topic_gap`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TopicGap {
+    /// Total log-score gap: `prior_gap` plus every known word's push.
+    pub gap: f64,
+    /// Part of the gap from the topics' sizes (documents held).
+    pub prior_gap: f64,
+    /// Strongest words, largest absolute push first (at most `MAX_GAP_WORDS`).
+    pub top_words: Vec<WordPush>,
+}
+
 /// NXDB-39: sketch passes of word pairs (`"a b"` bytes -> partitions that may hold the pair), kept for one compose.
 pub type PairPasses = HashMap<Vec<u8>, Vec<usize>>;
 
@@ -1233,6 +1254,67 @@ impl Index {
         self.flat.log_scores(&self.query_words(q), self.vocab_size as f64)
     }
 
+    /// NXDB-40: whether any topic holds `word` (an unknown word does not change any topic score).
+    pub fn knows(&self, word: &str) -> bool {
+        self.postings(word).is_some()
+    }
+
+    /// NXDB-40: why the flat topic model scores leaf `a` above (or below) leaf `b` for `q`: the gap
+    /// `leaf_log_scores(q)[a] - leaf_log_scores(q)[b]` split into the part from the topics' sizes and each known
+    /// word's push (`ln((count_a + alpha) / (total_a + alpha * V)) - ln((count_b + alpha) / (total_b + alpha * V))`,
+    /// counted once per occurrence, as the model counts repeats). None when `a` or `b` is not a leaf.
+    ///
+    /// Read-only, the same integers as [`Index::leaf_log_scores`]; at most `MAX_QUERY_TOKENS` words are read
+    /// (CWE-400). Words come from the question itself, so the answer shows nothing the caller did not give.
+    pub fn topic_gap(&self, q: &str, a: usize, b: usize) -> Option<TopicGap> {
+        let n = self.leaves.len();
+        if a >= n || b >= n || self.flat.totals.len() != n {
+            return None;
+        }
+        let v = self.vocab_size as f64;
+        let den_a = (self.flat.totals[a] as f64 + ALPHA * v).ln();
+        let den_b = (self.flat.totals[b] as f64 + ALPHA * v).ln();
+        let count = |post: &[(u32, u32)], leaf: usize| {
+            post.iter()
+                .filter(|x| x.0 as usize == leaf)
+                .fold(0u64, |acc, x| acc.saturating_add(x.1 as u64))
+        };
+        // Distinct known words in first-seen order with their summed push.
+        let mut words: Vec<WordPush> = Vec::new();
+        let mut seen: HashMap<String, Option<(usize, f64)>> = HashMap::new();
+        let mut word_gap = 0.0f64;
+        for t in tokens(q).into_iter().take(MAX_QUERY_TOKENS) {
+            let slot = match seen.get(&t) {
+                Some(s) => *s,
+                None => {
+                    let s = self.postings(&t).map(|post| {
+                        let push = ((count(&post, a) as f64 + ALPHA).ln() - den_a)
+                            - ((count(&post, b) as f64 + ALPHA).ln() - den_b);
+                        words.push(WordPush {
+                            word: t.clone(),
+                            push: 0.0,
+                        });
+                        (words.len() - 1, push)
+                    });
+                    seen.insert(t, s);
+                    s
+                }
+            };
+            if let Some((i, push)) = slot {
+                words[i].push += push;
+                word_gap += push;
+            }
+        }
+        let prior_gap = self.flat.log_prior[a] - self.flat.log_prior[b];
+        words.sort_by(|x, y| y.push.abs().total_cmp(&x.push.abs()).then_with(|| x.word.cmp(&y.word)));
+        words.truncate(MAX_GAP_WORDS);
+        Some(TopicGap {
+            gap: prior_gap + word_gap,
+            prior_gap,
+            top_words: words,
+        })
+    }
+
     /// Beam over the tree: returns (leaf, path probability) for every leaf whose path probability stays within
     /// `ratio` of the best path at every level.
     pub fn beam(&self, q: &str, ratio: f64) -> Vec<(usize, f64)> {
@@ -2297,6 +2379,48 @@ mod tests {
 
     fn bits(v: &[f64]) -> Vec<u64> {
         v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    #[test]
+    fn a_topic_gap_adds_up_to_the_score_difference() {
+        // NXDB-40: prior gap + every word's push must equal the difference of the model's own scores, for every
+        // pair of leaves, with repeated and unknown words; the words are listed strongest first.
+        let d = std::env::temp_dir().join(format!("nxdb-router-gap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        tiny(&d);
+        let tc = scan_corpus(&d.join("corpus.jsonl"), |_, _, _| {}).unwrap();
+        let ix = Index::from_counts(tc.clone(), Vec::new()).unwrap();
+        let n = ix.leaves.len();
+        assert!(n >= 2);
+        for q in [
+            "apple orchard",
+            "river river sea unknownword delta",
+            "",
+            "zzz",
+            "mountain apple banana water heat",
+        ] {
+            let ls = ix.leaf_log_scores(q);
+            for a in 0..n {
+                for b in 0..n {
+                    let g = ix.topic_gap(q, a, b).unwrap();
+                    let want = ls[a] - ls[b];
+                    assert!(
+                        (g.gap - want).abs() <= 1e-9 * want.abs().max(1.0),
+                        "{q} {a} {b}: {} vs {want}",
+                        g.gap
+                    );
+                    assert!(g.top_words.len() <= MAX_GAP_WORDS);
+                    assert!(g.top_words.windows(2).all(|w| w[0].push.abs() >= w[1].push.abs()));
+                    assert!(g.top_words.iter().all(|w| w.word != "unknownword" && w.word != "zzz"));
+                    if a == b {
+                        assert_eq!((g.gap, g.prior_gap), (0.0, 0.0));
+                    }
+                }
+            }
+        }
+        assert!(ix.topic_gap("apple", 0, n).is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

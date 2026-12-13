@@ -80,8 +80,8 @@ pub use research::{
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
 pub use edit::MAX_SOURCE_BYTES;
 pub use edit::{
-    compact, edit_bench, index_ids, read_log, CompactReport, EditBench, EditReport, EditStore, IdsReport, LogEntry,
-    LogReport, EDITS_FILE,
+    compact, edit_bench, history_at, index_ids, parse_moment, read_log, CompactReport, EditBench, EditReport,
+    EditStore, HistoryAt, IdsReport, LogEntry, LogReport, EDITS_FILE,
 };
 
 use crate::cache::{self, CacheStats, Lookup, ParsedPart, PartCache};
