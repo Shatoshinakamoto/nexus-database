@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (Plan: embodied AI carried into NXDB)
+
+### Added
+- Plan section 2.16 (owner 2026-12-13 09:32Z; embodied-DB thread merged into this one 09:35Z): every idea, plan and
+  built piece of the embodied-AI work (nexus-engine EMB-0..47 and `nexus-embodb`, P2P-AI ENW-1..16) mapped to NXDB
+  rows NXDB-58.0..58.34, 58.40..47 and 58.W1..W16, with what NXDB adds (one hash-chained spine over every faculty,
+  journal-cost durable writes, plans on a loaded graph, picture lookup by band index, time travel and explain over
+  the body, packs as signed partitions under the catalog), how each is measured against `nexus-embodb`, carried
+  safety context, PC checks and the build order (waves 1-4).
+
+### Changed
+- Row NXDB-58 expanded into section 2.16.
+
 ## 2026-12-13 (NXDB-60a: native model schema, GGUF converted into keyed records)
 
 ### Added

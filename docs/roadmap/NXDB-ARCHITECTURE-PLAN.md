@@ -18,6 +18,9 @@ this repository, that:
   architecture and runtime type against the triangle (speed, accuracy, usage), and serves models and knowledge from
   NXDB's own network database server with a catalog root file over split files (owner 2026-12-13 08:54Z; sections
   2.12 to 2.15, rows NXDB-59..66, owner decisions O-1..O-8);
+* carries every embodied-AI idea, plan and built faculty (screen atlas, task ledger, code graph, skills, voice,
+  perception, vault, sagas, packs, the P2P-AI embodied network) into NXDB, each measured against `nexus-embodb`
+  (owner 2026-12-13 09:32Z; section 2.16, rows NXDB-58.*);
 * makes MCP and other tools native;
 * has definable, trainable, API-toggleable safety guards that sit outside the weights (owner decision D10: the
   child-safety guard stays locked; every other guard is a switchable default);
@@ -310,7 +313,7 @@ row, not code yet.
 | NXDB-55 | Experience memory: lessons from tool and test failures stored in a lessons partition, raw errors cleared once learned, lessons served to chats (LRN equivalent; with NXDB-40 feedback votes) | not started | LRN tests mirrored on an NXDB store |
 | NXDB-56 | Tiers in use: use-based promotion / demotion of partitions between hot, warm and archive tiers within the wear budget (DBA-2), sealed archives with manifests chained to the previous seal, detach and verified re-attach (DBA-4) | not started | Demotion moves bytes within the wear budget; a re-attached archive is verified before use; a changed byte refused |
 | NXDB-57 | Sharing: read-only public snapshot endpoint (query and context only), remote partitions fetched by byte range and verified per partition root, peer / mesh sharing of signed partitions; database-server runtime per DBA-12 (per-prompt retrieval remote, never per-token experts) | not started | Remote query gives the same contexts as local; a changed remote byte refused; caps and identity per the owner's 2026-12-07 public-gateway rules |
-| NXDB-58 | Embodied stores on NXDB segments: screen atlas (`spatial`), task ledger (`table`), code graph (`graph`), with their MCP tools (EMB equivalent; with NXDB-15) | not started | EMB tests mirrored on NXDB stores; lookups measured against nexus-embodb |
+| NXDB-58 | Embodied stores on NXDB: every EMB / ENW row carried over (owner 2026-12-13 09:32Z), expanded into rows NXDB-58.0..58.34, 58.40..47 and 58.W1..W16 in section 2.16 (spine, atlas, ledger, code graph, MCP, skills, perception, voice, vault, sagas, packs, network) | expanded 2026-12-13; wave 1 in progress | EMB tests mirrored on NXDB stores; each faculty measured against nexus-embodb on the same task |
 
 Security point for NXDB-44: nexus-detect calls a file **polyglot** when it holds two structures, or bytes its
 `.nxm` / `.nexus` header does not account for, and gives it trust `guessed` and safety class S2 (converted or
@@ -528,6 +531,100 @@ that does not depend on them continues.
 | O-6 | Name of the root file | catalog / genesis / other | `catalog` for the file, "genesis" for its first generation |
 | O-7 | SQL views for statistics (catdb has read-only SQL views) | build / skip | Later, read-only, for statistics only; the same facts already come as JSON (`explain`, `store log`, `store history`) |
 | O-8 | Order of conversion | as listed / other | Lookup-memory families first (clearest database win), then MoE, then dense models (needed for completeness, smallest read win) |
+
+### 2.16 Embodied AI in NXDB (owner 2026-12-13 09:32Z)
+
+Owner ask: pull every idea, feature, plan, piece of context and everything already built by the embodied-AI threads
+into this plan, and implement it here, in NXDB. Sources read 2026-12-13: nexus-engine
+`docs/roadmap/EMBODIED-INTELLIGENCE-DB-PLAN.md` (EMB-0..47, EMB-PC-0..11, part 2 brainstorm), the `nexus-embodb`
+crate (34 modules, 14,677 lines, 12 test files, SQLite through rusqlite), P2P-AI
+`docs/roadmap/EMBODIED-NETWORK-PLAN.md` (EMB-40..47, ENW-1..16, ENW-R1..R7, ENW-PC-1..3), the pack v2 notes and PC
+steps in the project files, and both threads' history (owner asks 2026-12-09 04:30Z and 08:21Z, 06:04Z "use the PC
+for tests as you go").
+
+**The idea being carried over.** An AI that works like a living intelligence: eyes, hands, voice (singing and
+sounds others cannot make), a programmer's craft without driving editor windows, and a working brain that goes
+through tasks step by step. The embodied plan gives each faculty its own memory, shaped by how it is used (sense of
+place, task plan, code structure, skills, voice, hearing, self-knowledge, associations), all on one shared spine
+(time, episode ids, content-addressed blobs), all served through one MCP surface, all opt-in and local, and shared
+over the P2P-AI network as signed packs where counts and hashes travel and people's data does not.
+
+**What NXDB adds, and how each claim will be checked.** `nexus-embodb` is the baseline (as catdb is for knowledge):
+an NXDB faculty is kept only when it matches the embodb tests and wins on one side of the triangle, measured on the
+same task (owner rules 2026-12-06 and 2026-12-13 06:09Z; accuracy gains count even when slower).
+
+| NXDB adds | Why it should help | Measured against |
+|---|---|---|
+| **One spine**: every faculty's changes go into one hash-chained journal, folded into chunk-verified checkpoints | the embodied plan's spine was never built as one thing (each faculty is its own SQLite file); one journal gives one timeline, crash recovery and one integrity check for the whole body | SQLite per faculty: recovery after a killed writer, `verify` coverage |
+| **Durable writes at journal cost** | an append + `fdatasync` costs about 90 us here (NXDB-25); SQLite in its default rollback-journal mode syncs several times per committed row | per-write latency of `observe` / `record` / `task_*` (p50, p95) |
+| **Plans on a loaded graph** | embodb's planner runs one SQL query per visited screen; NXDB keeps each app's edges as one adjacency table | route planning time on small and large atlases, same routes |
+| **Picture lookup by band index** | embodb compares a frame's 64-bit hash with every picture state of the app; splitting the hash into 7 bands finds every state within 6 bits by exact band matches (pigeonhole) | lookup time at 1k / 10k / 100k picture states, same matches |
+| **Time travel and explain over the body** | NXDB-40b folds the journal to any moment: "what did the atlas know before the app update?", "why did the agent take that route?" end to end (EMB-34 over every faculty) | new capability (accuracy of answers checked by tests) |
+| **Packs are signed partitions under the catalog** | one format instead of SQLite + pack v1 + pack v2; a whole body is one NXDB database (NXDB-59) with generations, signed by `nxdb sign`, served and replicated by the NXDB server (NXDB-64/65); pack v1/v2 still imported | bytes per pack, verify time, interop vectors |
+| **Content-addressed blobs** (NXDB-62) | keyframe hashes, sound masks, recipes and vocal programs stored once across apps and peers | bytes on disk |
+
+What stays outside NXDB, said plainly: the executors that click, type and speak (UI Automation, TTS, microphone),
+the desktop cards and the P2P-AI gateway services. NXDB is their memory and their format; per the owner's 2026-12-12
+19:21Z rule, only hooks go to nexus-engine (a runtime switch `embodied_backend = embodb | nxdb`), and the P2P-AI
+gateway learns to read NXDB packs the way it reads pack v2 today (vector test, ENW-R7). `nexus-embodb` keeps working
+until each NXDB faculty has passed its row.
+
+**Rows.** `NXDB-58.n` carries over `EMB-n` one to one (same number, so each can be audited against its source);
+`NXDB-58.Wn` carries over `ENW-n`. "Source" says where it exists today.
+
+| Id | From | What NXDB builds | Source today | Wave | Done when |
+|---|---|---|---|---|---|
+| NXDB-58.0 | spine (EMB plan sec 1) | `nxdb-embodied-v1` folder: one hash-chained journal of faculty records + folded checkpoint partition; open = checkpoint + journal tail; `history --at`; `verify`; catalog member kind `embodied` | not built anywhere as one spine | 1 | kill-during-write test recovers; journal chain verified; history at a moment equals a replay |
+| NXDB-58.1 | EMB-1 screen atlas | states (structure hash with hashed, number-masked names; dHash picture states), allow-listed actions, edges with ok/fail, Laplace reliability, Dijkstra on -ln(reliability), labels, peer edges never re-shared | embodb `atlas.rs` | 1 | embodb atlas tests mirrored; same routes on the simulated app; write, plan and picture lookup timed vs embodb |
+| NXDB-58.2 | EMB-2 task ledger | task tree + `needs`, cycle check, leases (128-bit token), recover, retries, parent auto-finish, blocked dependents, checklist rendering; history in the spine journal | embodb `ledger.rs` | 1 | embodb ledger tests mirrored; per-write latency vs embodb |
+| NXDB-58.3 | EMB-3 code graph | symbol index (Rust, Python, JS/TS, Go scanners incl. the EMB-16 fixes), outline / find / read / refs, hash-precondition replace, undo journal, root confinement | embodb `codegraph.rs` | 1 | embodb code-graph tests mirrored; index time and bytes vs embodb on the same tree |
+| NXDB-58.4 | EMB-4, 4b MCP | body tools in `nxdb mcp` (read-only default, `--allow-write`), same tool names as embodb | embodb `mcp.rs` | 1 | MCP tests mirrored |
+| NXDB-58.5 | EMB-5 skills | routes proven `min_successes` times become named skills with parameters, step checks, `diverged` replans, run counts | embodb `skills.rs` | 1 | skill replay + divergence tests |
+| NXDB-58.6 | EMB-6 visual episodes | keyframes kept on >= 10-bit dHash change, linked to state / task / note; recall by band index | embodb `episodes.rs` | 2 | recall test; lookup time vs embodb |
+| NXDB-58.7 | EMB-7 voice bank + `.nxvox` | consent records signed by the speaker's key (re-checked on every use), measured range (YIN), score timeline, F0 contour, guide tone, `fit` | embodb `voice.rs` | 2 | score round trip, consent tamper tests |
+| NXDB-58.8 | EMB-8 sound events | 32-bit band masks per 64 ms, labelled once, matched by best alignment | embodb `episodes.rs` | 2 | fingerprint recall test |
+| NXDB-58.9 | EMB-9 blackboard | specialists post hypotheses; study showed no gain (24/24 vs 23/24) | study only | retest | retest under the 06:09Z rule (accuracy side); build switchable only on a gain |
+| NXDB-58.10 | EMB-10 competence | per-domain outcomes, 30-day half-life, Wilson lower bound, act / act_with_checks / ask_person | embodb `competence.rs` | 1 | advice equals measured success on the simulated app |
+| NXDB-58.11 | EMB-11 trails | typed items linked within a session (last 16, closer stronger), 14-day fade, named trails | embodb `trails.rs` | 1 | trail recall test |
+| NXDB-58.12 | EMB-12 clichés | study: 15/16 vs 14/16 on fitting tasks, 0/8 vs 8/8 elsewhere | study only | retest | retest only on fitting tasks (switchable) under the 06:09Z rule |
+| NXDB-58.13 | EMB-13, 13b runtime + desktop | runtime switch `embodied_backend` and the existing routes / card reading NXDB stores (hooks only, in nexus-engine) | embodb routes, desktop card | 4 | embodb_http tests pass on the NXDB backend |
+| NXDB-58.14 | EMB-14 packs | a pack is a signed partition subset of the body (atlas, skills, recipes, sounds, vocal), Merkle root = partition root; imports pack v1 / v2 | embodb `pack.rs`, `pack_v2.rs` | 4 | pack v1 / v2 vectors import; NXDB pack round trip; Go reader vector (with P2P-AI) |
+| NXDB-58.15 | EMB-15 swarm share | share-only-listed-apps, trusted keys, peer counts capped at 3, never re-shared | runtime `embodb_share.rs` | 4 | two-node lab on NXDB packs |
+| NXDB-58.16 | EMB-16 tree-sitter | not needed (scanners measured 0.987 / 0.997) | closed | — | carried as the scanner fixes in 58.3 |
+| NXDB-58.17 | EMB-17 fact vault | AES-256-GCM fields, `{vault:name}` handles, executor-only fill, leak scan | embodb `vault.rs` | 3 | 0 values in model output, logs or packs on the form set |
+| NXDB-58.18 | EMB-18 saga + file journal | compensations, reversibility class (`undoable`, `compensable`, `irreversible`), irreversible steps need the person (never a model), file / JSON-key actions with exact undo | embodb `saga.rs`, `saga_fs.rs` | 3 | 900/900 exact undo bench mirrored |
+| NXDB-58.19 | EMB-19 prospective memory | signed, rate-limited event-condition triggers that create tasks, never act | embodb `prospective.rs` | 3 | signature + cooldown tests |
+| NXDB-58.20 | EMB-20 affordance manual | per-control observed effects, reversibility, settle time | embodb `affordance.rs` | 3 | tests mirrored |
+| NXDB-58.21 | EMB-21 rehearsal | dry run on an overlay / snapshot, diff shown | embodb `rehearsal.rs` | 3 | 48/48 faults caught study mirrored |
+| NXDB-58.22 | EMB-22 preferences | corrections with evidence and decay, `forget` | embodb `preferences.rs` | 3 | tests mirrored |
+| NXDB-58.23 | EMB-23 receipts | signed action receipts, RFC 6962 daily digest (hashes of stored bytes) | embodb `receipts.rs` | 3 | chain + digest tests; same hashes as embodb for the same receipts |
+| NXDB-58.24 | EMB-24 effector ladder | CLI -> API -> MCP -> accessibility -> pixels with recorded cost and success | embodb `effector.rs` | 3 | tests mirrored |
+| NXDB-58.25 | EMB-25 document twin | cells, ranges, fields, placeholders as hashed handles with replace + undo | embodb `doctwin.rs` | 3 | CSV / JSON / INI / MD tests mirrored |
+| NXDB-58.26 | EMB-26 demonstration capture | consented capture -> skill, typed values become vault handles | embodb `demo_capture.rs` | 3 | tests mirrored |
+| NXDB-58.27 | EMB-27 world atlas | the atlas model over devices (Home Assistant entities, robot poses, phone screens) | embodb `world_atlas.rs` | 3 | tests mirrored |
+| NXDB-58.28 | EMB-28 vocal gestures | parametric sound programs (laugh, hum, sigh, whistle, click) | embodb `vocal_gestures.rs` | 2 | tests mirrored; listener check EMB-PC-10 |
+| NXDB-58.29 | EMB-29 body schema | screens, inputs, sensors, measured click accuracy and latency (GPU only under the display-safety rule) | embodb `body_schema.rs` | 2 | tests mirrored |
+| NXDB-58.30 | EMB-30 learned waits | settle-time histogram per edge | embodb `waits.rs` | 1 | flaky-wait study mirrored (19/400 vs 400/400) |
+| NXDB-58.31 | EMB-31 curiosity | budgeted sandbox exploration | embodb `curiosity.rs` | 3 | coverage study mirrored |
+| NXDB-58.32 | EMB-32 done criteria | proof required before `task_finish` | embodb `done_criteria.rs` | 1 | unmet-proof blocking test |
+| NXDB-58.33 | EMB-33 turn-taking | pause length, barge-in habits, stop words | embodb `turn_taking.rs` | 2 | interruption study mirrored |
+| NXDB-58.34 | EMB-34 explain trace | task -> step -> route / skill -> evidence, over the spine (with history) | embodb `explain.rs` | 1 | trace test; trace at a past moment |
+| NXDB-58.40..47 | EMB-40..47 network | the NXDB server (NXDB-64) serves signed body packs, replay votes, warnings (k >= 5), receipt log heads and revocation lists; replicas pull (NXDB-65); P2P-AI gateways read NXDB packs through a vector-tested reader | P2P-AI gateway + Private master (Go, TS) | 4 | vectors shared with P2P-AI; gateway reads an NXDB pack |
+| NXDB-58.W1..W16 | ENW-1..16 | same split: storage, formats and proofs in NXDB (heads-only federation records, body directory records, consensus skills, gap counts with k-anonymity, witnessed-done receipts, irreversible-intent denylist checked at pack import); services stay in P2P-AI | P2P-AI, Private | 4 | per row, the P2P-AI tests pass against NXDB records |
+
+PC checks carried over (single PC pass, A: drive, CPU only): EMB-PC-1, 2, 5, 9 and ENW-PC-1, 3 are re-run with the
+NXDB backend once wave 1 and 4 land (new ids NXDB-PC-10..15 when scheduled); voice and speaker checks (EMB-PC-4, 6,
+7, 10) only after wave 2; EMB-PC-7 (the owner's own voice) stays opt-in.
+
+Carried context that every row keeps: no screen text, no pixels, no typed text and no audio stored (hashes, masks
+and handles only); consent signed by the speaker for anything voice-derived; irreversible steps only with the
+person's own yes; imported evidence capped and never re-shared; owner-only file permissions on Windows (embodb's
+CWE-732 fix: owner-only DACL on keys and databases); CLI work on a 16 MiB stack thread on Windows (embodb PC-11
+finding); executors replay skills instead of pasting them into prompts (ENW-10: 88 % vs 46 % with a 3B model).
+
+**Build order.** Wave 1 first (58.0 spine, 58.1 atlas, 58.2 ledger, then 58.3, 58.4, 58.5, 58.10, 58.11, 58.30,
+58.32, 58.34), each measured against embodb before the next; then wave 2 (perception and voice), wave 3 (safety
+and action), wave 4 (packs, runtime hook, network). Studies 58.9 and 58.12 are retested, not rebuilt blindly.
 
 ---
 
