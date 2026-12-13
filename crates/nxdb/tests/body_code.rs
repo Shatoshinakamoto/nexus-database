@@ -469,25 +469,28 @@ fn edits_live_in_the_body_journal() {
         )
         .unwrap();
     assert_eq!(e.edit, 1);
-    assert_eq!(b.status().code_edits, 1);
-    let rec = b.code_edits().get(1).unwrap().clone();
+    assert_eq!(b.status().unwrap().code_edits, 1);
+    let rec = b.code_edits().unwrap().get(1).unwrap().clone();
     assert_eq!(rec.root, g.root_id());
     assert_eq!((rec.path.as_str(), rec.handle.as_str()), ("src/a.rs", "src/a.rs:run"));
     assert!(!rec.undone);
     g.undo(&mut b, 1).unwrap();
-    assert!(b.code_edits().get(1).unwrap().undone);
+    assert!(b.code_edits().unwrap().get(1).unwrap().undone);
     let v = Body::verify(&bt.0).unwrap();
     assert_eq!((v.records, v.undo_files_checked, v.undo_files_expired), (2, 1, 0));
     drop(b);
     // Reopen: the edit history comes back from the journal; after a fold, from the checkpoint.
     let mut b = Body::open_rw(&bt.0).unwrap();
-    assert!(b.code_edits().get(1).unwrap().undone);
+    assert!(b.code_edits().unwrap().get(1).unwrap().undone);
     b.fold().unwrap();
     drop(b);
     let b = Body::open(&bt.0).unwrap();
-    assert_eq!(b.code_edits().len(), 1);
+    assert_eq!(b.code_edits().unwrap().len(), 1);
     let past = Body::history_at(&bt.0, before_t).unwrap();
-    assert!(past.code_edits().is_empty(), "the body before the edit has no edit");
+    assert!(
+        past.code_edits().unwrap().is_empty(),
+        "the body before the edit has no edit"
+    );
     // Privacy: no absolute root path in any body file.
     let root_s = root.0.canonicalize().unwrap().to_string_lossy().into_owned();
     for e in std::fs::read_dir(&bt.0).unwrap().flatten() {
@@ -559,7 +562,7 @@ fn undo_bytes_are_checked_budgeted_and_read_only_bodies_refuse() {
         "read_only"
     );
     assert_eq!(std::fs::read(root.0.join("m.go")).unwrap(), now);
-    assert_eq!(ro.code_edits().len(), 2);
+    assert_eq!(ro.code_edits().unwrap().len(), 2);
 }
 
 /// An edit made through one root cannot be undone through another (the journal keeps roots apart).

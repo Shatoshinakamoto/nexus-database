@@ -63,7 +63,7 @@ fn competence_is_conservative_and_decays() {
     assert_eq!(c.competence_record("no-colon", true).unwrap_err(), "bad_domain");
     assert_eq!(c.competence_record_at("app:x", true, 0, NOW).unwrap_err(), "bad_weight");
     // Refused calls wrote nothing.
-    assert_eq!(c.status().seq, 43);
+    assert_eq!(c.status().unwrap().seq, 43);
 }
 
 #[test]
@@ -93,13 +93,14 @@ fn competence_seeded_from_atlas_and_skills() {
     assert_eq!(b.competence_seed_from_atlas("ed", &[x.clone(), y.clone()]).unwrap(), 1);
     assert_eq!(b.competence_assess("app:ed").unwrap().advice, "act");
     b.competence_seed_from_skills().unwrap();
-    let r = b.competence_report();
+    let r = b.competence_report().unwrap();
     assert_eq!(r[0].domain, "app:ed");
     // A skill with runs seeds its own domain.
     let run = b.skill_begin("go", &x, Default::default()).unwrap().run;
     b.skill_observe(&run, &y).unwrap();
     assert_eq!(b.competence_seed_from_skills().unwrap(), 1);
-    assert_eq!(b.competence_assess("skill:go").unwrap().successes, 1.0);
+    // Assessed now: a millisecond between seeding and assessing decays the outcome by ~3e-10 (was a flaky `== 1.0`).
+    assert!((b.competence_assess("skill:go").unwrap().successes - 1.0).abs() < 1e-6);
 }
 
 #[test]
@@ -116,13 +117,13 @@ fn outcomes_live_in_the_journal() {
         b.competence_assess_at("tool:cargo", at).unwrap(),
         b.competence_assess_at("app:mail", at).unwrap(),
     );
-    let t_mid = b.status().last_t;
+    let t_mid = b.status().unwrap().last_t;
     drop(b);
     // Reopen (journal replay), fold (checkpoint) and reopen again: the same numbers, bit for bit.
     let b = Body::open(&d.0).unwrap();
     assert_eq!(b.competence_assess_at("tool:cargo", at).unwrap(), before.0);
     assert_eq!(b.competence_assess_at("app:mail", at).unwrap(), before.1);
-    assert_eq!(b.status().competence_domains, 2);
+    assert_eq!(b.status().unwrap().competence_domains, 2);
     drop(b);
     let mut w = Body::open_rw(&d.0).unwrap();
     w.fold().unwrap();
@@ -130,11 +131,11 @@ fn outcomes_live_in_the_journal() {
     drop(w);
     let b = Body::open(&d.0).unwrap();
     assert_eq!(b.competence_assess_at("tool:cargo", at).unwrap(), before.0);
-    assert_eq!(b.competence().domains(), 3);
+    assert_eq!(b.competence().unwrap().domains(), 3);
     assert!(Body::verify(&d.0).unwrap().checkpoint_matches);
     // History: before the last record there were two domains.
     let h = Body::history_at(&d.0, t_mid).unwrap();
-    assert_eq!(h.competence().domains(), 2);
+    assert_eq!(h.competence().unwrap().domains(), 2);
     // A read-only body refuses records.
     let mut ro = Body::open(&d.0).unwrap();
     assert_eq!(ro.competence_record("tool:cargo", true).unwrap_err(), "read_only");

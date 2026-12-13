@@ -373,7 +373,7 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
         let name = format!("s{c}");
         let mut args_n = std::collections::BTreeMap::new();
         let mut args_e = std::collections::HashMap::new();
-        for p in body.skills().get(&name).unwrap().params {
+        for p in body.skills().unwrap().get(&name).unwrap().params {
             let v = format!("typed {}", rng.next());
             args_n.insert(p.clone(), v.clone());
             args_e.insert(p, v);
@@ -427,7 +427,7 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     for c in 0..chains {
         let name = format!("s{c}");
         let t = Instant::now();
-        let a = body.skills().export(&name).unwrap();
+        let a = body.skills().unwrap().export(&name).unwrap();
         let ta = us(t);
         let t = Instant::now();
         let b = lib.export(&name).unwrap();
@@ -452,18 +452,19 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
         let t = Instant::now();
         lib.import_peer(&emb, a).unwrap();
         push(&mut lat, "import", ta, us(t));
-        let same = body.skills().export(&name).unwrap() == *a && lib.export(&name).unwrap() == *b;
+        let same = body.skills().unwrap().export(&name).unwrap() == *a && lib.export(&name).unwrap() == *b;
         *mismatch.entry("cross_import").or_default() += usize::from(!same);
         cross += 1;
     }
-    let list_n = body.skills().list(None).len();
+    let list_n = body.skills().unwrap().list(None).len();
+    let tail = body.status().unwrap().tail_records;
     drop(body);
     drop(lib);
     drop(emb);
     // Reopen to the first list (NXDB: the whole body; embodb: the skill library only).
     let t = Instant::now();
     let body = Body::open(&nb).unwrap();
-    let a = body.skills().list(None).len();
+    let a = body.skills().unwrap().list(None).len();
     let ta = us(t);
     let t = Instant::now();
     let lib = ELib::open(&es).unwrap();
@@ -484,7 +485,7 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
     drop(w);
     let t = Instant::now();
     let body = Body::open(&nb).unwrap();
-    let a_fold = body.skills().list(None).len();
+    let a_fold = body.skills().unwrap().list(None).len();
     let ta_fold = us(t);
     drop(body);
     let mut per = serde_json::Map::new();
@@ -496,7 +497,7 @@ fn skills_workload(root: &Path, chains: usize, seed: u64) -> Value {
            "cross_imported": cross, "mismatches": mismatch,
            "reopen_to_list_us": {"nxdb_unfolded": ta, "nxdb_after_fold": ta_fold, "embodb_skills_only": tb,
                                  "embodb_skills_plus_atlas": tb_atlas, "skills_nxdb": a, "skills_nxdb_after_fold": a_fold,
-                                 "skills_embodb": b},
+                                 "skills_embodb": b, "tail_records_before_fold": tail},
            "fold_us": fold_us,
            "bytes": {"nxdb_body_folder_unfolded": bytes_before, "nxdb_body_folder_after_fold": dir_bytes(&nb),
                      "embodb_atlas_plus_skills": file_bytes(&ea) + file_bytes(&es)},
@@ -559,7 +560,7 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
     }
     // Report: every domain, weakest first (assessed now on both sides).
     let t = Instant::now();
-    let ra = body.competence_report();
+    let ra = body.competence_report().unwrap();
     let ta = us(t);
     let t = Instant::now();
     let rb = emb.report().unwrap();
@@ -600,7 +601,7 @@ fn competence_workload(root: &Path, outcomes: usize, seed: u64) -> Value {
         emb.assess_at("app:sim", 0).unwrap(),
     );
     let seed_same = na == nb_ && sa.successes == sb.successes && sa.total == sb.total;
-    let tail = body.status().tail_records;
+    let tail = body.status().unwrap().tail_records;
     drop(body);
     drop(emb);
     drop(ea);
@@ -938,7 +939,7 @@ fn main() {
     }
     for &(f, g) in &pairs {
         let t = Instant::now();
-        let a = body.atlas().plan(&ids[f], &ids[g], 0.2).unwrap();
+        let a = body.atlas().unwrap().plan(&ids[f], &ids[g], 0.2).unwrap();
         n_plan.push(us(t));
         let t = Instant::now();
         let b = emb.plan(&ids[f], &ids[g], 0.2).unwrap();
@@ -974,13 +975,13 @@ fn main() {
     );
 
     // ------------------------------------------------------------------ (C) reopen + first plan
-    let tail = body.status().tail_records;
+    let tail = body.status().unwrap().tail_records;
     drop(body);
     drop(emb);
     let goal = n - 1;
     let t = Instant::now();
     let b2 = Body::open(&nd).unwrap();
-    let _ = b2.atlas().plan(&ids[0], &ids[goal], 0.2).unwrap();
+    let _ = b2.atlas().unwrap().plan(&ids[0], &ids[goal], 0.2).unwrap();
     let n_open_tail = us(t);
     drop(b2);
     let mut bw = Body::open_rw(&nd).unwrap();
@@ -988,7 +989,7 @@ fn main() {
     drop(bw);
     let t = Instant::now();
     let b2 = Body::open(&nd).unwrap();
-    let _ = b2.atlas().plan(&ids[0], &ids[goal], 0.2).unwrap();
+    let _ = b2.atlas().unwrap().plan(&ids[0], &ids[goal], 0.2).unwrap();
     let n_open_folded = us(t);
     drop(b2);
     let t = Instant::now();
@@ -1028,7 +1029,7 @@ fn main() {
         g[(i * 31) % (w * h)] = g[(i * 31) % (w * h)].saturating_add(3);
         let hsh = nxdb::body_atlas::dhash(&g, w, h).unwrap();
         let t = Instant::now();
-        let _ = body.atlas().pixel_id("game", hsh).unwrap();
+        let _ = body.atlas().unwrap().pixel_id("game", hsh).unwrap();
         n_lookup.push(us(t));
         let t = Instant::now();
         let a = body.observe_pixels("game", &g, w, h).unwrap();
@@ -1087,7 +1088,7 @@ fn main() {
     }
     let mut k = 0usize;
     loop {
-        let ra: Vec<u64> = body.ledger().next_ready(1).iter().map(|t| t.id).collect();
+        let ra: Vec<u64> = body.ledger().unwrap().next_ready(1).iter().map(|t| t.id).collect();
         let rb: Vec<i64> = led.next_ready(1).unwrap().iter().map(|t| t.id).collect();
         assert_eq!(ra.iter().map(|&x| x as i64).collect::<Vec<_>>(), rb, "same next step");
         let Some(&id) = ra.first() else { break };
@@ -1106,7 +1107,7 @@ fn main() {
         e_fin.push(us(t));
         k += 1;
     }
-    let same_checklist = body.ledger().render_checklist() == led.render_checklist().unwrap();
+    let same_checklist = body.ledger().unwrap().render_checklist() == led.render_checklist().unwrap();
     out.insert(
         "E_ledger".into(),
         json!({"tasks": tasks, "steps_run": k, "same_checklist": same_checklist,
@@ -1117,7 +1118,7 @@ fn main() {
     );
 
     // ------------------------------------------------------------------ (F) bytes, (G) verify
-    let seq = body.status().seq;
+    let seq = body.status().unwrap().seq;
     body.fold().unwrap();
     drop(body);
     let t = Instant::now();

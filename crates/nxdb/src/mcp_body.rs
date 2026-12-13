@@ -42,6 +42,8 @@ use crate::mcp::McpError;
 /// Error codes a faculty may pass to the model unchanged. Anything else (internal texts, paths, journal damage)
 /// becomes `refused` (CWE-209).
 const PASSED_CODES: &[&str] = &[
+    // a checkpoint segment that does not verify or decode when first used (NXDB-58.5b)
+    "body_damaged",
     // atlas
     "unknown_state",
     "unknown_label",
@@ -389,7 +391,7 @@ impl BodyTools {
         match def.name {
             "atlas_plan" => {
                 let body = body.ok_or(McpError("not_configured"))?;
-                let a = body.atlas();
+                let a = body.atlas().map_err(fail)?;
                 let goal = match (s("goal"), s("goal_label")) {
                     (Some(g), _) => g.to_string(),
                     (None, Some(l)) => a.find_label(req_s("app")?, l).ok_or(McpError("unknown_label"))?,
@@ -403,14 +405,18 @@ impl BodyTools {
                 Ok(json!({"goal": goal, "route": r}))
             }
             "atlas_affordances" => {
-                let a = body.ok_or(McpError("not_configured"))?.atlas();
+                let a = body.ok_or(McpError("not_configured"))?.atlas().map_err(fail)?;
                 let st = req_s("state")?;
                 if a.app_of(st).is_none() {
                     return Err(McpError("unknown_state"));
                 }
                 Ok(json!({"actions": a.affordances(st)}))
             }
-            "atlas_stats" => Ok(json!(body.ok_or(McpError("not_configured"))?.atlas().stats())),
+            "atlas_stats" => Ok(json!(body
+                .ok_or(McpError("not_configured"))?
+                .atlas()
+                .map_err(fail)?
+                .stats())),
             "atlas_observe" => {
                 let body = body.ok_or(McpError("not_configured"))?;
                 let tree: UiNode = serde_json::from_value(args.get("tree").cloned().unwrap_or(Value::Null))
@@ -440,10 +446,10 @@ impl BodyTools {
                     body.task_recover(crate::sign::now_ms()).map_err(fail)?;
                 }
                 let limit = u("limit").unwrap_or(5).clamp(1, 50) as usize;
-                Ok(json!({"ready": body.ledger().next_ready(limit)}))
+                Ok(json!({"ready": body.ledger().map_err(fail)?.next_ready(limit)}))
             }
             "task_status" => {
-                let l = body.ok_or(McpError("not_configured"))?.ledger();
+                let l = body.ok_or(McpError("not_configured"))?.ledger().map_err(fail)?;
                 Ok(json!({"checklist": l.render_checklist(), "progress": l.progress()}))
             }
             "task_add" => {
@@ -478,7 +484,7 @@ impl BodyTools {
                         s("result").unwrap_or(""),
                     )
                     .map_err(fail)?;
-                Ok(json!({"task": t, "next": body.ledger().next_ready(5)}))
+                Ok(json!({"task": t, "next": body.ledger().map_err(fail)?.next_ready(5)}))
             }
             "code_outline" => {
                 // Compact outline as embodb (NTI-6): byte offsets, the path the caller gave and each symbol's
@@ -533,7 +539,11 @@ impl BodyTools {
                 Ok(json!({"restored": g.undo(body, req_u("edit")?).map_err(fail)?}))
             }
             "skill_list" => {
-                let sk = body.ok_or(McpError("not_configured"))?.skills().list(s("app"));
+                let sk = body
+                    .ok_or(McpError("not_configured"))?
+                    .skills()
+                    .map_err(fail)?
+                    .list(s("app"));
                 Ok(
                     json!({"skills": sk.into_iter().map(|k| json!({"name": k.name, "app": k.app, "steps": k.steps.len(),
                     "params": k.params, "reliability": k.reliability, "ok": k.ok, "fail": k.fail})).collect::<Vec<_>>()}),
@@ -592,7 +602,9 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!(a))
             }
-            "competence_report" => Ok(json!({"domains": body.ok_or(McpError("not_configured"))?.competence_report()})),
+            "competence_report" => {
+                Ok(json!({"domains": body.ok_or(McpError("not_configured"))?.competence_report().map_err(fail)?}))
+            }
             "competence_record" => {
                 let ok = args
                     .get("ok")

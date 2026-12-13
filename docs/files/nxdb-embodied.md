@@ -12,7 +12,7 @@ runtime's embodied backend and the MCP body tools (NXDB-58.4). Feature page:
 
 | Path | What | Written |
 |---|---|---|
-| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 256 KiB | by `fold` (automatic every 20,000 records) and `trim`, temp file + atomic rename |
+| `body.nxdbp` | latest checkpoint: an ordinary partition ([format](nxdb-partition-format.md)), chunk size 256 KiB | by `fold` (automatic every 20,000 records, or when the journal tail reaches 64 KiB or an eighth of this file, whichever is larger: NXDB-58.5b) and `trim`, temp file + atomic rename |
 | `body-<20 digits>.journal` | the journal; the number is the base sequence (the record just before its first line; `00000000000000000000` until the first `trim`) | one line per change, appended and `fdatasync`-ed |
 | `base-<20 digits>.nxdbp` | the state at the base sequence (same layout as `body.nxdbp`); only after a `trim` | by `trim` |
 | `code-before/<20 digits>.before` | the bytes code edit `<id>` replaced (the whole file before the edit), for its undo; checked against `before_len` / `before_sha` before use | by `nxdb code replace` (temp `.<name>.tmp-<pid>` + rename); oldest dropped past the undo budget (64 MiB); files no edit names are removed by the next writer |
@@ -42,6 +42,14 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 **Segment rule:** a checkpoint of format vN holds exactly the segments brought in up to vN (v1: atlas, ledger; v2:
 + code; v3: + skills; v4: + competence). A missing one of those, or one from a later version, is refused (a v2 checkpoint carrying
 `skills/json` is damage, not an upgrade). Faculties a version does not have start empty.
+
+**Reading (NXDB-58.5b):** an open checks the attributes, the segment rule and each segment's size, and keeps one
+handle on the file; a segment's chunks are read and SHA-checked against the manifest, and the segment decoded, only
+when its faculty is first used (a damaged chunk is `body_damaged` on every use of that faculty, never an empty one).
+Journal-tail records wait for their faculty the same way, up to 1 MiB of lines per faculty. A fold copies the checked
+bytes of a faculty that was never decoded and has no tail records (current format only), so they must already be the
+encoding the faculty would write (sorted maps, no spaces): `verify` decodes every segment of both sides and compares
+encodings.
 
 | Atlas state key | Type | Meaning |
 |---|---|---|

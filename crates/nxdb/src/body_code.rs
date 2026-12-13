@@ -1045,11 +1045,11 @@ impl CodeGraph {
     /// `unknown_edit` (also for an edit of another root), `already_undone`, `undo_expired` (its bytes were dropped
     /// under the 64 MiB budget), `changed_since`, `undo_damaged` (kept bytes do not match the journal), `io`.
     pub fn undo(&mut self, body: &mut Body, id: u64) -> Result<String, String> {
-        let rec = body.code_edits().get(id).cloned().ok_or("unknown_edit")?;
+        let rec = body.code_edits()?.get(id).cloned().ok_or("unknown_edit")?;
         if rec.root != self.root_id {
             return Err("unknown_edit".into());
         }
-        body.code_edits().check_undo(id)?;
+        body.code_edits()?.check_undo(id)?;
         let before = body.code_before(id)?;
         let now = self.read_file(&rec.path)?;
         if sha256_hex(&now) != rec.after_sha {

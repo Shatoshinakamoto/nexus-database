@@ -1466,9 +1466,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             match sub.as_deref() {
                 Some("init") => {
                     let b = Body::create(d).map_err(rt)?;
-                    print(&b.status()).map_err(rt)
+                    print(&b.status().map_err(rt)?).map_err(rt)
                 }
-                Some("status") => print(&Body::open(d).map_err(rt)?.status()).map_err(rt),
+                Some("status") => print(&Body::open(d).map_err(rt)?.status().map_err(rt)?).map_err(rt),
                 Some("verify") => print(&Body::verify(d).map_err(rt)?).map_err(rt),
                 Some("fold") | Some("trim") => {
                     let mut b = Body::open_rw(d).map_err(rt)?;
@@ -1477,7 +1477,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     } else {
                         b.fold().map_err(rt)?;
                     }
-                    print(&b.status()).map_err(rt)
+                    print(&b.status().map_err(rt)?).map_err(rt)
                 }
                 Some("observe") => {
                     let app = flag(args, "--app").ok_or_else(|| usage("body observe needs --app"))?;
@@ -1515,13 +1515,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let ok = outcome()?;
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     b.record(from, &a, to, ok).map_err(rt)?;
-                    print(&b.atlas().edge_counts(from, &a, to).map_err(rt)?).map_err(rt)
+                    print(&b.atlas().map_err(rt)?.edge_counts(from, &a, to).map_err(rt)?).map_err(rt)
                 }
                 Some("label") => {
                     let (id, label) = (pos(3, "a state id")?, pos(4, "a label")?);
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     b.label(id, label).map_err(rt)?;
-                    print(&b.atlas().info(id, false)).map_err(rt)
+                    print(&b.atlas().map_err(rt)?.info(id, false)).map_err(rt)
                 }
                 Some("plan") => {
                     let b = Body::open(d).map_err(rt)?;
@@ -1529,8 +1529,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let to = match (flag(args, "--to"), flag(args, "--to-label")) {
                         (Some(t), None) => t.to_string(),
                         (None, Some(l)) => {
-                            let app = b.atlas().app_of(from).ok_or_else(|| rt("unknown_state".into()))?;
-                            b.atlas().find_label(app, l).ok_or_else(|| rt("unknown_label".into()))?
+                            let app = b
+                                .atlas()
+                                .map_err(rt)?
+                                .app_of(from)
+                                .ok_or_else(|| rt("unknown_state".into()))?;
+                            b.atlas()
+                                .map_err(rt)?
+                                .find_label(app, l)
+                                .ok_or_else(|| rt("unknown_label".into()))?
                         }
                         _ => return Err(usage("body plan needs --to ID or --to-label LABEL")),
                     };
@@ -1542,7 +1549,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             .filter(|x| (0.0..=1.0).contains(x))
                             .ok_or_else(|| usage("--min-reliability must be in 0..=1"))?,
                     };
-                    print(&b.atlas().plan(from, &to, min).map_err(rt)?).map_err(rt)
+                    print(&b.atlas().map_err(rt)?.plan(from, &to, min).map_err(rt)?).map_err(rt)
                 }
                 Some("task add") => {
                     let title = pos(4, "a task title")?;
@@ -1550,17 +1557,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let max = bounded("--max-attempts", 3, 1, 20)? as u32;
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     let id = b.task_add(parent, title, flag(args, "--check"), max).map_err(rt)?;
-                    print(&b.ledger().get(id).map_err(rt)?).map_err(rt)
+                    print(&b.ledger().map_err(rt)?.get(id).map_err(rt)?).map_err(rt)
                 }
                 Some("task dep") => {
                     let (t, n) = (id_at(4, "a task id")?, id_at(5, "the id of the task it needs")?);
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     b.task_dep(t, n).map_err(rt)?;
-                    print(&b.ledger().get(t).map_err(rt)?).map_err(rt)
+                    print(&b.ledger().map_err(rt)?.get(t).map_err(rt)?).map_err(rt)
                 }
                 Some("task next") => {
                     let n = bounded("--limit", 10, 1, 1000)? as usize;
-                    print(&Body::open(d).map_err(rt)?.ledger().next_ready(n)).map_err(rt)
+                    print(&Body::open(d).map_err(rt)?.ledger().map_err(rt)?.next_ready(n)).map_err(rt)
                 }
                 Some("task start") => {
                     // The lease token is printed once: the worker needs it to finish the step. Only its hash is
@@ -1593,14 +1600,24 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     print(&serde_json::json!({ "recovered": b.task_recover(now).map_err(rt)? })).map_err(rt)
                 }
-                Some("task list") => print(&Body::open(d).map_err(rt)?.ledger().list()).map_err(rt),
+                Some("task list") => print(&Body::open(d).map_err(rt)?.ledger().map_err(rt)?.list()).map_err(rt),
                 Some("task checklist") => {
-                    print!("{}", Body::open(d).map_err(rt)?.ledger().render_checklist());
+                    print!(
+                        "{}",
+                        Body::open(d).map_err(rt)?.ledger().map_err(rt)?.render_checklist()
+                    );
                     Ok(())
                 }
                 // NXDB-58.5: the skill library (EMB-5). Runs are agent work and stay on the MCP tools (skill_begin /
                 // observe / abort); the CLI keeps the library itself: list, compile, suggest, export, import, forget.
-                Some("skill list") => print(&Body::open(d).map_err(rt)?.skills().list(flag(args, "--app"))).map_err(rt),
+                Some("skill list") => print(
+                    &Body::open(d)
+                        .map_err(rt)?
+                        .skills()
+                        .map_err(rt)?
+                        .list(flag(args, "--app")),
+                )
+                .map_err(rt),
                 Some("skill compile") => {
                     let name = pos(4, "a skill name")?;
                     let from = flag(args, "--from").ok_or_else(|| usage("body skill compile needs --from"))?;
@@ -1623,7 +1640,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 Some("skill export") => {
                     let name = pos(4, "a skill name")?;
-                    print(&Body::open(d).map_err(rt)?.skills().export(name).map_err(rt)?).map_err(rt)
+                    print(
+                        &Body::open(d)
+                            .map_err(rt)?
+                            .skills()
+                            .map_err(rt)?
+                            .export(name)
+                            .map_err(rt)?,
+                    )
+                    .map_err(rt)
                 }
                 Some("skill import") => {
                     // SECURITY: the export file is untrusted (it may come from another machine): size cap before
@@ -1638,7 +1663,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         serde_json::from_str(&read_json_file(f).map_err(rt)?).map_err(|_| rt("bad_export".into()))?;
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     let name = b.skill_import(&v, args.iter().any(|a| a == "--peer")).map_err(rt)?;
-                    print(&b.skills().get(&name)).map_err(rt)
+                    print(&b.skills().map_err(rt)?.get(&name)).map_err(rt)
                 }
                 Some("skill forget") => {
                     let name = pos(4, "a skill name")?;
@@ -1663,7 +1688,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     };
                     print(&a.map_err(rt)?).map_err(rt)
                 }
-                Some("competence report") => print(&Body::open(d).map_err(rt)?.competence_report()).map_err(rt),
+                Some("competence report") => {
+                    print(&Body::open(d).map_err(rt)?.competence_report().map_err(rt)?).map_err(rt)
+                }
                 Some("competence record") => {
                     let domain = pos(4, "a domain")?;
                     let ok = outcome()?;
@@ -1676,7 +1703,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     let n = match (flag(args, "--app"), args.iter().any(|a| a == "--skills")) {
                         (Some(app), false) => {
-                            let states = b.atlas().states_of(app);
+                            let states = b.atlas().map_err(rt)?.states_of(app);
                             b.competence_seed_from_atlas(app, &states).map_err(rt)?
                         }
                         (None, true) => b.competence_seed_from_skills().map_err(rt)?,
@@ -1694,7 +1721,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     };
                     let b = Body::history_at(d, at).map_err(rt)?;
                     print(&serde_json::json!({
-                        "at": at, "status": b.status(), "checklist": b.ledger().render_checklist(),
+                        "at": at, "status": b.status().map_err(rt)?, "checklist": b.ledger().map_err(rt)?.render_checklist(),
                     }))
                     .map_err(rt)
                 }
@@ -1739,7 +1766,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             };
             if sub == Some("edits") {
                 let b = Body::open(Path::new(pos(2, "a body folder")?)).map_err(rt)?;
-                return print(&b.code_edits().list(limit(100, 10_000)?)).map_err(rt);
+                return print(&b.code_edits().map_err(rt)?.list(limit(100, 10_000)?)).map_err(rt);
             }
             let root = pos(2, "a root folder")?;
             let index = flag(args, "--index").map(Path::new);

@@ -58,11 +58,16 @@ flowchart LR
 * **Time** `t` is Unix ms, never decreasing along the journal (a clock step back reuses the last time).
 * **Fold** writes the whole state to `body.nxdbp` (segments `atlas/json`, `ledger/json`, `code/json`, `skills/json`, `competence/json`;
   a checkpoint of format vN holds exactly the segments brought in up to vN; attributes: sequence, head,
-  journal offset, base) through a temp file and an atomic rename. A writer folds by itself every 20,000 records
-  (`set_auto_fold`); the journal is kept whole, so history stays available.
-* **Open** reads the checkpoint (every chunk checked) and replays only the journal tail after its offset; the first
-  tail line must continue the checkpoint's head. A last line without a newline is an unfinished write: readers ignore
-  it, the next writer cuts it. A whole line that does not match its hash is an error (never silently dropped).
+  journal offset, base) through a temp file and an atomic rename. A writer folds by itself every 20,000 records or
+  when the journal tail reaches 64 KiB or an eighth of the checkpoint, whichever is larger (NXDB-58.5b;
+  `set_auto_fold`, 0 turns both off); the journal is kept whole, so history stays available. A faculty the writer
+  never used is copied into the new checkpoint as its checked bytes instead of decoded and encoded again.
+* **Open** (NXDB-58.5b) reads the checkpoint's manifest and the journal tail after its offset; the first tail line
+  must continue the checkpoint's head and every tail line is hash-checked. Nothing is decoded yet: each faculty is
+  read (every chunk SHA-checked), decoded and given its tail records the first time a call needs it. A skill list
+  never decodes the atlas; an assessment never decodes the ledger; `status` and `verify` decode all. A last line
+  without a newline is an unfinished write: readers ignore it, the next writer cuts it. A whole line that does not
+  match its hash is an error (never silently dropped).
 * **Plans** walk adjacency lists in memory (no database query per visited screen). Edges are ordered by reliability,
   then action, then target, which is the order nexus-embodb's primary-key index gives, so both plan the same route
   even when costs tie. Since NXDB-58.1b each state has a number (given at first sight, rebuilt on open, never
@@ -93,14 +98,15 @@ Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 
 |---|---|---|
 | A changed, deleted, reordered or inserted record | Every line is chained by SHA-256 over its sequence, time, previous hash and operation; open checks the tail, verify the whole chain; a bad whole line is an error, never cut | NIST SI-7, AU-10, CWE-345, CWE-353 |
 | A checkpoint that disagrees with the journal | Checkpoints are chunk-verified partitions; verify re-applies the journal and compares the state byte for byte; the checkpoint must sit on the chain at its sequence and offset | NIST SI-7 |
-| A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused at open and by verify | CWE-20, CWE-639, CWE-835 |
+| A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused when its faculty is first used (`body_damaged`, on every use) and by verify. Skills read from a checkpoint or the journal tail get shape checks only (whether their screens are in the atlas was checked when written); verify replays in journal order with every check | CWE-20, CWE-639, CWE-835 |
+| A damaged checkpoint chunk | Each faculty's chunks are SHA-checked against the verified manifest when first read; a failure is `body_damaged` on every use, never an empty faculty; a fold refuses to carry damaged bytes on; other faculties keep working | NIST SI-7, CWE-345 |
 | A killed writer | Write + `fdatasync` per record; a torn last line is ignored and cut; checkpoints are replaced atomically; trim writes new files before it removes old ones | CWE-662 |
 | Two writers | OS advisory lock on `body.lock`, released by the OS when a writer dies; a second writer waits 5 s, then fails | CWE-362, CWE-667 |
 | Finishing someone else's step | Only the lease holder's token finishes a step; the files hold only a hash of it, so reading them does not help | CWE-639, CWE-522, CWE-256 |
 | Weak tokens | 128-bit tokens from the OS CSPRNG | CWE-330, CWE-338 |
 | Screen text or typed text leaking | Names become 16 hex characters of SHA-256 of their digit-masked form; names under password roles are dropped; typed text is never part of an action; frames become a 64-bit hash | CWE-200, CWE-359 |
 | Other local users reading tasks | Folder 0700, files 0600 on Unix; owner-only ACLs on Windows (`winacl.rs`) | CWE-732, NIST AC-3 |
-| Hostile sizes | Record 32 KiB, journal 4 GiB, checkpoint segments 1 GiB, 1,000,000 states, 5,000,000 edges, 100,000 tasks, tree depth 64 and 20,000 nodes, frames 16 MiB, plan 200,000 steps searched | CWE-400, CWE-770 |
+| Hostile sizes | Record 32 KiB, journal 4 GiB, checkpoint segments 1 GiB, tail records held per faculty until first use 1 MiB (past that the faculty is decoded at open), 1,000,000 states, 5,000,000 edges, 100,000 tasks, tree depth 64 and 20,000 nodes, frames 16 MiB, plan 200,000 steps searched | CWE-400, CWE-770 |
 | Path tricks | File names come from fixed patterns (`body-<20 digits>.journal`, `base-<20 digits>.nxdbp`); links and special files are refused | CWE-22, CWE-59 |
 | Leaking internals in errors | Short codes (`bad_lease`, `cycle`, `cross_app`, ...) or messages without paths | CWE-209 |
 
@@ -154,16 +160,20 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 ## 6. Limitations and known risks
 
-* **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills and competence. Faster open (58.5b), then trails,
-  waits, done criteria and explain trace (58.11, 58.30, 58.32, 58.34) come next; packs, perception, voice, vault and sagas in waves
+* **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence and fast open (58.5b). Keyed
+  competence blocks (58.5c), then trails, waits, done criteria and explain trace (58.11, 58.30, 58.32, 58.34) come
+  next; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
   no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below).
-* **Open cost grows with the checkpoint**: the whole state is parsed and indexed in memory at open (JSON today).
-  With 200 skills over a 1,800-screen atlas a folded body opens in 6.3 ms against embodb's 2.9 ms (SQLite opens
-  lazily; competence: 4.1 vs 0.38 ms): fix row NXDB-58.5b decodes faculty segments on first use and folds by
-  journal bytes as well.
+* **A faculty's first use decodes all of it** (JSON segments). Since NXDB-58.5b a skill list after a reopen takes
+  2.4 ms against embodb's 2.8 (3.1 with its atlas), but one competence assessment after a reopen still takes 2.0 ms
+  against embodb's 0.38, because the whole competence segment is parsed where SQLite reads one domain's rows: fix
+  row NXDB-58.5c (keyed blocks: read only the asked domain's block) ([research](../research/nxdb58-fast-open.md)).
+* **A long-lived reader keeps a handle on the checkpoint it opened** until each faculty is decoded, so a writer's fold
+  renames a new checkpoint over a file still open. Linux allows it; on Windows `std::fs::rename` replaces an open file
+  only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-10.
 * **Single writer**: one process writes at a time (5 s wait); readers need no lock.
 * **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
 * **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
@@ -178,6 +188,7 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 | `journal record N does not match its hash` / `does not continue the chain` | a whole line was changed, removed or inserted | The body was tampered with or damaged: restore it from a copy or a catalog member; never edit the journal |
 | `the body journal is shorter than its checkpoint says (damaged)` | the journal was truncated below the folded offset | Restore from a copy |
 | `the body checkpoint does not equal a replay of the journal` | a checkpoint that disagrees with the journal | Restore; or, if the journal verifies, remove nothing and ask before rebuilding |
+| `body_damaged: ...` | a checkpoint chunk of the faculty a call needed does not match its hash, its segment does not decode, or a journal-tail record breaks its rules (other faculties still answer) | Run `nxdb body verify` to see what; restore from a copy or a catalog member |
 | `body_poisoned: open it again` | a journal write or sync failed (disk full, I/O error) | Fix the drive, open the body again (the last good record stands) |
 | `journal_full: run nxdb body trim` | the journal reached 4 GiB | `nxdb body trim` (drops history before now) |
 | `history_trimmed` | the moment is before the last trim | Use a later moment |
@@ -197,3 +208,8 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   bench J: [research/nxdb58-skills.md](../research/nxdb58-skills.md).
 * Competence (NXDB-58.10): `tests/body_competence.rs` (5); bench K:
   [research/nxdb58-competence.md](../research/nxdb58-competence.md).
+* Fast open (NXDB-58.5b): `body::tests::open_decodes_a_faculty_only_when_it_is_used`,
+  `a_damaged_segment_fails_only_where_it_is_used_and_every_time`, `a_fold_that_copies_unused_faculties_equals_a_decoded_fold`,
+  `tail_records_wait_for_their_faculty_and_equal_an_eager_replay`, `a_tail_record_that_breaks_a_rule_fails_where_it_is_used`,
+  `a_tail_of_big_records_folds_before_the_record_count`; benches J, K and the 1k wave-1 workload:
+  [research/nxdb58-fast-open.md](../research/nxdb58-fast-open.md).

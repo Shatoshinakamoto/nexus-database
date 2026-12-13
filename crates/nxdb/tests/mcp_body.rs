@@ -296,10 +296,10 @@ fn agent_flow_over_all_faculties() {
     assert!(v.checkpoint_matches);
     assert_eq!(v.undo_files_checked, 1);
     let rb = Body::open(&b.0).unwrap();
-    assert_eq!(rb.code_edits().len(), 1);
-    assert!(rb.code_edits().get(1).unwrap().undone);
-    assert_eq!(rb.atlas().stats().edges, 1);
-    assert_eq!(rb.ledger().progress().done, 1);
+    assert_eq!(rb.code_edits().unwrap().len(), 1);
+    assert!(rb.code_edits().unwrap().get(1).unwrap().undone);
+    assert_eq!(rb.atlas().unwrap().stats().edges, 1);
+    assert_eq!(rb.ledger().unwrap().progress().done, 1);
 }
 
 #[test]
@@ -400,5 +400,5 @@ fn cli_stdio_server() {
         "no --allow-write: task_add does not exist"
     );
     // Nothing was written: the read-only server left the journal empty.
-    assert_eq!(Body::open(&b.0).unwrap().status().seq, 0);
+    assert_eq!(Body::open(&b.0).unwrap().status().unwrap().seq, 0);
 }

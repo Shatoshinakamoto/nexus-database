@@ -105,7 +105,8 @@ faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_
 `bad_name`, `undo_expired`, `undo_damaged`, the skill codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`,
 `too_long`, `already_there`, `too_many_skills`, `bad_min`, `unknown_skill`, `wrong_start`, `missing_argument`,
 `bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, the competence codes (NXDB-58.10)
-`bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, and `read_only`, `body_poisoned`,
+`bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, `body_damaged` (NXDB-58.5b: the checkpoint chunks or
+journal-tail records of the faculty a tool needed do not check; other tools still answer), and `read_only`, `body_poisoned`,
 `record_too_large`, `journal_full`, `io`; any other faculty error is answered `refused`.
 
 Skill runs live in the writing server's memory only (as in embodb): the text an agent types reaches the run through

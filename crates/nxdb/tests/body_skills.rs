@@ -113,7 +113,7 @@ fn compile_only_proven_routes() {
     let sug = b.skill_suggest("ed", 2).unwrap();
     assert_eq!(sug, vec![("home".to_string(), "saved".to_string(), 4)]);
     // A refused compile leaves no record: 5 states + 8 edges + 2 labels + 1 skill.
-    assert_eq!(b.status().seq, 16);
+    assert_eq!(b.status().unwrap().seq, 16);
 }
 
 /// Every byte of every file in a folder (recursively), for the privacy checks.
@@ -166,7 +166,7 @@ fn full_run_and_privacy() {
         }
     }
     assert!(done);
-    let k = b.skills().get("save-as").unwrap();
+    let k = b.skills().unwrap().get("save-as").unwrap();
     assert_eq!((k.ok, k.fail), (1, 0));
     // Debug output of the body never shows a run's typed text either (CWE-532).
     let args = BTreeMap::from([("text_1".to_string(), "second-secret.txt".to_string())]);
@@ -218,7 +218,7 @@ fn divergence_stops_and_replans() {
         "unknown_run",
         "a diverged run is over"
     );
-    let k = b.skills().get("save-as").unwrap();
+    let k = b.skills().unwrap().get("save-as").unwrap();
     assert_eq!((k.ok, k.fail), (0, 1));
     assert!(k.reliability < 0.5);
     // Abort counts a failure; unknown runs are refused.
@@ -226,7 +226,7 @@ fn divergence_stops_and_replans() {
     let r = b.skill_begin("save-as", &ids[0], args).unwrap().run;
     b.skill_abort(&r).unwrap();
     assert_eq!(b.skill_abort(&r).unwrap_err(), "unknown_run");
-    assert_eq!(b.skills().get("save-as").unwrap().fail, 2);
+    assert_eq!(b.skills().unwrap().get("save-as").unwrap().fail, 2);
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn export_import_digest() {
     let (_t, mut b) = new_body("export");
     let ids = app(&mut b, 3);
     b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
-    let ex = b.skills().export("save-as").unwrap();
+    let ex = b.skills().unwrap().export("save-as").unwrap();
     // Another body that has seen the same screens.
     let (_t2, mut other) = new_body("import");
     app(&mut other, 1);
@@ -250,15 +250,15 @@ fn export_import_digest() {
     let (_t3, mut empty) = new_body("empty");
     assert_eq!(empty.skill_import(&ex, false).unwrap_err(), "unknown_state");
     assert_eq!(other.skill_import(&ex, false).unwrap(), "save-as");
-    let k = other.skills().get("save-as").unwrap();
+    let k = other.skills().unwrap().get("save-as").unwrap();
     assert_eq!((k.ok, k.fail, k.steps.len()), (0, 0, 4));
-    assert!(!other.skills().is_peer("save-as"));
+    assert!(!other.skills().unwrap().is_peer("save-as"));
     // The export is the same whoever exports it (same digest), and peer imports are marked.
-    assert_eq!(other.skills().export("save-as").unwrap(), ex);
+    assert_eq!(other.skills().unwrap().export("save-as").unwrap(), ex);
     let (_t4, mut peer) = new_body("peer");
     app(&mut peer, 1);
     peer.skill_import(&ex, true).unwrap();
-    assert!(peer.skills().is_peer("save-as"));
+    assert!(peer.skills().unwrap().is_peer("save-as"));
     assert_eq!(peer.skill_import(&ex, true).unwrap_err(), "skill_exists");
 }
 
@@ -267,7 +267,7 @@ fn skills_live_in_the_journal() {
     let (t, mut b) = new_body("journal");
     let ids = app(&mut b, 3);
     b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
-    let before_runs = b.status().last_t;
+    let before_runs = b.status().unwrap().last_t;
     std::thread::sleep(std::time::Duration::from_millis(5));
     let args = BTreeMap::from([("text_1".to_string(), "a".to_string())]);
     let r = b.skill_begin("save-as", &ids[0], args).unwrap().run;
@@ -285,12 +285,12 @@ fn skills_live_in_the_journal() {
     let v = Body::verify(&t.0).unwrap();
     assert!(v.checkpoint_matches);
     let r = Body::open(&t.0).unwrap();
-    let k = r.skills().get("save-as").unwrap();
+    let k = r.skills().unwrap().get("save-as").unwrap();
     assert_eq!((k.ok, k.fail), (1, 1));
-    assert_eq!(r.status().skills, 1);
+    assert_eq!(r.status().unwrap().skills, 1);
     // Time travel: before any run the skill had no counts.
     let h = Body::history_at(&t.0, before_runs).unwrap();
-    let k = h.skills().get("save-as").unwrap();
+    let k = h.skills().unwrap().get("save-as").unwrap();
     assert_eq!((k.ok, k.fail), (0, 0));
     // A read-only body refuses runs (their outcome must be journaled).
     let mut ro = Body::open(&t.0).unwrap();
@@ -304,7 +304,7 @@ fn skills_live_in_the_journal() {
     w.skill_forget("save-as").unwrap();
     assert_eq!(w.skill_observe(&run, &ids[1]).unwrap_err(), "unknown_run");
     assert_eq!(w.skill_forget("save-as").unwrap_err(), "unknown_skill");
-    assert!(w.skills().is_empty());
+    assert!(w.skills().unwrap().is_empty());
     let ops: BTreeSet<String> = Body::records(&t.0, 0, u64::MAX, 100_000)
         .unwrap()
         .iter()

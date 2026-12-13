@@ -1,5 +1,8 @@
 # NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)
 
+> **Update 2026-12-13 (NXDB-58.5b):** the reopen to the first assessment now takes 2.0 ms (folded) and 2.5 ms (as
+> left) against embodb's 0.38; still behind, fix row NXDB-58.5c: [nxdb58-fast-open.md](nxdb58-fast-open.md).
+
 Row NXDB-58.10 (plan section 2.16) carries EMB-10 into NXDB: "per-domain outcomes, 30-day half-life, Wilson lower
 bound, act / act_with_checks / ask_person; done when the advice equals measured success on the simulated app".
 Code: `crates/nxdb/src/body_competence.rs`, wired into `crates/nxdb/src/body.rs` (format `nxdb-embodied-v4`),

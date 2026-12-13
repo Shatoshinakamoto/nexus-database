@@ -1,0 +1,145 @@
+{
+ "format": "nxdb-research-data-v1",
+ "row": "NXDB-58.5b",
+ "what": "reopen of a body after the bench workloads: NXDB lazy per-faculty decode, deferred journal tail, fold by tail bytes, against nexus-embodb (SQLite) and against the NXDB build before 58.5b",
+ "machine": "cloud box, quiet (no eval running); 3 seeds for J and K, 1 run for the 1k wave-1 workload",
+ "before_58_5b": {
+  "J_reopen_to_list_us": {
+   "nxdb_after_fold": 6300,
+   "nxdb_unfolded": 14400,
+   "nxdb_tail_records": 5920,
+   "embodb_skills_only": 2700,
+   "embodb_skills_plus_atlas": 2900
+  },
+  "K_reopen_to_assess_us": {
+   "nxdb_after_fold": 4100,
+   "nxdb_unfolded": 9900,
+   "nxdb_tail_records": 4948,
+   "embodb": 380
+  },
+  "C_open_plus_first_plan_1k_us": {
+   "nxdb_open_folded": 3930.6,
+   "nxdb_open_replay": 7787.2,
+   "nxdb_tail_records": 3936,
+   "embodb": 5740.7
+  },
+  "source": "docs/research/nxdb58-skills.md, nxdb58-competence.md, data/nxdb58/body-vs-embodb-1k-58.1b.json (that 1k run was under eval load)"
+ },
+ "J_skills": {
+  "59": {
+   "reopen_to_list_us": {
+    "embodb_skills_only": 2839.2,
+    "embodb_skills_plus_atlas": 3123.1,
+    "nxdb_after_fold": 2722.7,
+    "nxdb_unfolded": 2312.9,
+    "skills_embodb": 200,
+    "skills_nxdb": 200,
+    "skills_nxdb_after_fold": 200,
+    "tail_records_before_fold": 4
+   },
+   "mismatches": 0,
+   "fold_us": 4958.5
+  },
+  "60": {
+   "reopen_to_list_us": {
+    "embodb_skills_only": 2655.3,
+    "embodb_skills_plus_atlas": 2919.4,
+    "nxdb_after_fold": 2507.3,
+    "nxdb_unfolded": 2474.6,
+    "skills_embodb": 200,
+    "skills_nxdb": 200,
+    "skills_nxdb_after_fold": 200,
+    "tail_records_before_fold": 4
+   },
+   "mismatches": 0,
+   "fold_us": 4899.5
+  },
+  "61": {
+   "reopen_to_list_us": {
+    "embodb_skills_only": 3218.0,
+    "embodb_skills_plus_atlas": 3597.1,
+    "nxdb_after_fold": 2450.0,
+    "nxdb_unfolded": 2394.0,
+    "skills_embodb": 200,
+    "skills_nxdb": 200,
+    "skills_nxdb_after_fold": 200,
+    "tail_records_before_fold": 4
+   },
+   "mismatches": 0,
+   "fold_us": 6334.5
+  }
+ },
+ "K_competence": {
+  "59": {
+   "reopen_to_assess_us": {
+    "embodb": 365.2,
+    "nxdb_after_fold": 2052.9,
+    "nxdb_unfolded": 2461.6,
+    "same": true,
+    "tail_records_before_fold": 6
+   },
+   "assess_mismatches": 0
+  },
+  "60": {
+   "reopen_to_assess_us": {
+    "embodb": 676.0,
+    "nxdb_after_fold": 2037.1,
+    "nxdb_unfolded": 2711.0,
+    "same": true,
+    "tail_records_before_fold": 5
+   },
+   "assess_mismatches": 0
+  },
+  "61": {
+   "reopen_to_assess_us": {
+    "embodb": 384.8,
+    "nxdb_after_fold": 1984.6,
+    "nxdb_unfolded": 2342.5,
+    "same": true,
+    "tail_records_before_fold": 5
+   },
+   "assess_mismatches": 0
+  }
+ },
+ "medians": {
+  "J_nxdb_unfolded": 2394.0,
+  "J_nxdb_after_fold": 2507.3,
+  "J_embodb_skills_only": 2839.2,
+  "J_embodb_skills_plus_atlas": 3123.1,
+  "K_nxdb_unfolded": 2461.6,
+  "K_nxdb_after_fold": 2037.1,
+  "K_embodb": 384.8
+ },
+ "C_open_plus_first_plan_1k": {
+  "embodb_open_us": 5753.549,
+  "nxdb_open_folded_us": 4048.632,
+  "nxdb_open_replay_us": 4433.95,
+  "nxdb_tail_records_replayed": 146
+ },
+ "A_write_1k_p50_p99_us": {
+  "nxdb_observe": {
+   "p50": 115.8,
+   "p99": 605.7
+  },
+  "nxdb_record": {
+   "p50": 95.2,
+   "p99": 551.4
+  },
+  "embodb_observe": {
+   "p50": 536.9,
+   "p99": 1161.1
+  },
+  "embodb_record": {
+   "p50": 507.9,
+   "p99": 1036.8
+  }
+ },
+ "G_verify_1k": {
+  "embodb_atlas_has_chain": false,
+  "embodb_ledger_chain_us": 2224.255,
+  "embodb_ledger_events": 1674,
+  "nxdb_checkpoint_matches": true,
+  "nxdb_full_verify_us": 29175.795000000002,
+  "nxdb_records_checked": 7560
+ }
+}

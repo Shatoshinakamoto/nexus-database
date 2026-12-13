@@ -155,7 +155,7 @@ fn bounds_and_allow_lists() {
     );
     assert_eq!(a.label(&s.id, "bad\nlabel").unwrap_err(), "bad_label");
     // Refused calls leave nothing in the journal: only the three observations are records.
-    assert_eq!(a.status().seq, 2);
+    assert_eq!(a.status().unwrap().seq, 2);
 }
 
 fn frame(seed: u8, noise: u8) -> Vec<u8> {
@@ -209,24 +209,36 @@ fn plans_most_reliable_route_and_labels() {
     }
     a.record(&home, &act("click", "button:Toolbar"), &toolbar, true)
         .unwrap();
-    let r = a.atlas().plan(&home, &dlg, DEFAULT_MIN_RELIABILITY).unwrap().unwrap();
+    let r = a
+        .atlas()
+        .unwrap()
+        .plan(&home, &dlg, DEFAULT_MIN_RELIABILITY)
+        .unwrap()
+        .unwrap();
     assert_eq!(r.steps.len(), 2, "reliable menu route beats the flaky shortcut: {r:?}");
     assert_eq!(r.steps[0].action, act("click", "button:File"));
     assert!(r.probability > 0.8);
     // Already there.
-    assert!(a.atlas().plan(&dlg, &dlg, 0.2).unwrap().unwrap().steps.is_empty());
+    assert!(a
+        .atlas()
+        .unwrap()
+        .plan(&dlg, &dlg, 0.2)
+        .unwrap()
+        .unwrap()
+        .steps
+        .is_empty());
     // No route back.
-    assert!(a.atlas().plan(&dlg, &home, 0.2).unwrap().is_none());
+    assert!(a.atlas().unwrap().plan(&dlg, &home, 0.2).unwrap().is_none());
     // Labels.
     a.label(&dlg, "export dialog").unwrap();
     assert_eq!(
-        a.atlas().find_label("ed", "export dialog").as_deref(),
+        a.atlas().unwrap().find_label("ed", "export dialog").as_deref(),
         Some(dlg.as_str())
     );
     assert_eq!(a.label(&home, "export dialog").unwrap_err(), "label_taken");
-    let st = a.atlas().stats();
+    let st = a.atlas().unwrap().stats();
     assert_eq!((st.apps, st.states, st.labelled), (1, 4, 1));
-    let aff = a.atlas().affordances(&home);
+    let aff = a.atlas().unwrap().affordances(&home);
     assert_eq!(aff[0].action, act("click", "button:File"));
 }
 
@@ -261,7 +273,14 @@ fn simulated_app_route_vs_exploration() {
     let mut planned = 0usize;
     let mut explored = 0usize;
     for goal in 1..n {
-        planned += a.atlas().plan(&ids[0], &ids[goal], 0.2).unwrap().unwrap().steps.len();
+        planned += a
+            .atlas()
+            .unwrap()
+            .plan(&ids[0], &ids[goal], 0.2)
+            .unwrap()
+            .unwrap()
+            .steps
+            .len();
         let mut q = VecDeque::from([0usize]);
         let mut seen = HashSet::from([0usize]);
         let mut actions = 0usize;
@@ -294,10 +313,10 @@ fn dependency_order_and_parent_finish() {
     let docs = l.task_add(Some(build), "Docs", None, 3).unwrap();
     l.task_dep(code, design).unwrap();
     l.task_dep(docs, code).unwrap();
-    let ready: Vec<u64> = l.ledger().next_ready(10).iter().map(|t| t.id).collect();
+    let ready: Vec<u64> = l.ledger().unwrap().next_ready(10).iter().map(|t| t.id).collect();
     assert_eq!(ready, vec![design]);
     for id in [design, code, docs] {
-        assert_eq!(l.ledger().next_ready(10)[0].id, id);
+        assert_eq!(l.ledger().unwrap().next_ready(10)[0].id, id);
         let lease = l.task_start(id, 60_000).unwrap();
         assert_eq!(
             l.task_start(id, 60_000).unwrap_err(),
@@ -307,14 +326,14 @@ fn dependency_order_and_parent_finish() {
         l.task_finish(id, &lease.token, true, "ok").unwrap();
     }
     assert_eq!(
-        l.ledger().get(build).unwrap().status,
+        l.ledger().unwrap().get(build).unwrap().status,
         "done",
         "parent finishes when all children are done"
     );
-    assert!(l.ledger().next_ready(10).is_empty());
+    assert!(l.ledger().unwrap().next_ready(10).is_empty());
     assert_eq!(l.task_add(Some(build), "late", None, 3).unwrap_err(), "parent_not_open");
     assert_eq!(
-        l.ledger().render_checklist(),
+        l.ledger().unwrap().render_checklist(),
         "✓ Build feature\n  ✓ Design\n  ✓ Code\n  ✓ Docs\n"
     );
 }
@@ -327,12 +346,17 @@ fn inherited_dependencies() {
     let b1 = l.task_add(Some(b), "B1", None, 1).unwrap();
     l.task_dep(b, a).unwrap();
     assert_eq!(
-        l.ledger().get(b1).unwrap().waiting_on,
+        l.ledger().unwrap().get(b1).unwrap().waiting_on,
         vec![a],
         "children wait for their parent's dependencies"
     );
     assert_eq!(
-        l.ledger().next_ready(10).iter().map(|t| t.id).collect::<Vec<_>>(),
+        l.ledger()
+            .unwrap()
+            .next_ready(10)
+            .iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>(),
         vec![a]
     );
 }
@@ -372,7 +396,7 @@ fn leases_recovery_retries_and_blocking() {
     assert_eq!(lease.token.len(), 32);
     // Crash: the lease expires, recover puts the step back.
     assert_eq!(l.task_recover(lease.until_ms + 1).unwrap(), 1);
-    assert_eq!(l.ledger().get(a).unwrap().status, "pending");
+    assert_eq!(l.ledger().unwrap().get(a).unwrap().status, "pending");
     assert_eq!(
         l.task_finish(a, &lease.token, true, "").unwrap_err(),
         "not_running",
@@ -383,10 +407,10 @@ fn leases_recovery_retries_and_blocking() {
     assert_ne!(lease.token, lease2.token);
     let t = l.task_finish(a, &lease2.token, false, "test failed").unwrap();
     assert_eq!(t.status, "failed");
-    assert!(l.ledger().get(b).unwrap().blocked);
-    let p = l.ledger().progress();
+    assert!(l.ledger().unwrap().get(b).unwrap().blocked);
+    let p = l.ledger().unwrap().progress();
     assert_eq!((p.failed, p.blocked), (1, 1));
-    assert_eq!(l.ledger().render_checklist(), "✗ flaky\n⊘ after flaky\n");
+    assert_eq!(l.ledger().unwrap().render_checklist(), "✗ flaky\n⊘ after flaky\n");
 }
 
 #[test]
@@ -481,10 +505,10 @@ fn kill_during_write_recovers_at_every_cut_point() {
     for cut in first_end..full.len() {
         std::fs::write(&jp, &full[..cut]).unwrap();
         let ro = Body::open(&t.0).unwrap();
-        assert_eq!(ro.status().seq, 1, "cut at {cut}");
+        assert_eq!(ro.status().unwrap().seq, 1, "cut at {cut}");
         drop(ro);
         let rw = Body::open_rw(&t.0).unwrap();
-        assert_eq!(rw.ledger().list().len(), 1);
+        assert_eq!(rw.ledger().unwrap().list().len(), 1);
         drop(rw);
         assert_eq!(std::fs::read(&jp).unwrap(), &full[..first_end]);
         assert!(!Body::verify(&t.0).unwrap().torn_tail);

@@ -2,6 +2,30 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-13 (NXDB-58.5b: a body opens what a call needs)
+
+### Changed
+- `nxdb::body` opens lazily: each faculty's checkpoint segment is read, SHA-checked and decoded the first time a call
+  needs it, and journal-tail records wait for their faculty (up to 1 MiB of lines each). A skill list after a reopen
+  takes 2.4 ms against embodb's 2.8 (was 6.3 ms folded, 14.4 as left); open + first plan of the 1k workload as left
+  7.8 -> 4.4 ms (embodb 5.8). [research](research/nxdb58-fast-open.md),
+  [data](research/data/nxdb58/fast-open-58.5b.json).
+- Writers also fold when the journal tail reaches 64 KiB or an eighth of the checkpoint (`AUTO_FOLD_MIN_BYTES`);
+  `set_auto_fold(0)` turns both folds off. A fold copies faculties it never decoded as their checked bytes.
+- Skills read from a checkpoint or the journal tail get shape checks only (`Skills::check_add` takes an optional
+  atlas); `verify` still replays in journal order with every check.
+- API: `Body::atlas`, `ledger`, `skills`, `competence`, `code_edits`, `status` and `competence_report` return
+  `Result` (error `body_damaged: ...` when that faculty's bytes or tail records do not check).
+- MCP: new error code `body_damaged`.
+
+### Fixed
+- `tests/body_competence.rs`: a seeded outcome was compared to exactly 1.0 after a clock tick (flaky).
+
+### Added
+- Plan: row NXDB-58.5b built; new rows NXDB-58.5c (keyed competence blocks: one assessment after a reopen is
+  still 2.0 vs 0.38 ms) and NXDB-PC-10 (Windows reader held open across a writer's fold and trim).
+- Bench J reports the tail length before its fold.
+
 ## 2026-12-13 (NXDB-39: chat eval results)
 
 ### Added

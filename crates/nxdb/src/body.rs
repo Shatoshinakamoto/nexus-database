@@ -47,14 +47,15 @@ use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_D
 use crate::body_competence::{self, Assessment, Competence, Outcome};
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
-use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use crate::partition::{LazySegment, PartitionReader, PartitionWriter, SegmentKind};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Folder format name (checkpoint attribute `body_format`) written now.
@@ -86,6 +87,11 @@ pub const MAX_RECORD_BYTES: usize = 32 * 1024;
 pub const MAX_JOURNAL_BYTES: u64 = 4 << 30;
 /// Records after the last checkpoint that make a writer fold on its own (0 = never).
 pub const DEFAULT_AUTO_FOLD: u64 = 20_000;
+/// NXDB-58.5b: a writer also folds when the journal tail reaches this many bytes or an eighth of the checkpoint,
+/// whichever is larger, so an open never replays more than a small share of the state (unless auto-fold is 0).
+pub const AUTO_FOLD_MIN_BYTES: u64 = 64 << 10;
+/// The share of the checkpoint size the tail may reach before a writer folds (1 / this).
+const AUTO_FOLD_CHECKPOINT_SHARE: u64 = 8;
 /// Largest checkpoint segment (bytes).
 const MAX_SEGMENT_BYTES: u64 = 1 << 30;
 /// Checkpoint partition chunk size.
@@ -181,112 +187,449 @@ pub enum Op {
     },
 }
 
-/// The faculties a journal changes.
+/// Journal-tail operations one faculty may hold before it is decoded (bytes of their journal lines). Past this the
+/// faculty is decoded and the operations applied, so memory stays bounded whatever the tail (CWE-400).
+const MAX_DEFERRED_BYTES: u64 = 1 << 20;
+
+/// Where a faculty not decoded yet comes from: its checkpoint segment (`None` = absent in an older format = `{}`)
+/// and the journal-tail operations to apply after it, in journal order.
+#[derive(Default)]
+struct Src {
+    seg: Option<LazySegment>,
+    ops: Vec<(Op, u64)>,
+    op_bytes: u64,
+}
+
+/// One faculty, decoded from its checkpoint segment on first use (NXDB-58.5b). Opening a body reads only the
+/// checkpoint's manifest and the journal tail (every record hash-checked); a skill list never parses the atlas, an
+/// assessment never parses the ledger, and tail records wait until their faculty is used.
+///
+/// # Security
+/// The segment's chunks are SHA-256-checked against the verified manifest when read (NIST SI-7, CWE-345). A chunk,
+/// decode or deferred-record failure is returned on every use and never becomes an empty faculty (fail closed): the
+/// source is kept until it decodes. One decoder at a time per faculty (mutex; skills may then lock the atlas, never
+/// the other way, so there is no lock cycle); a poisoned lock is refused.
+struct Lazy<T> {
+    cell: OnceLock<T>,
+    /// `None`-equivalent (empty `Src`) once decoded.
+    src: Mutex<Src>,
+}
+
+/// Decodes a faculty from segment bytes and applies its deferred tail operations.
+type Decode<'a, T> = &'a dyn Fn(&[u8], &[(Op, u64)]) -> Result<T, String>;
+
+impl<T> Lazy<T> {
+    /// An already decoded faculty.
+    fn ready(v: T) -> Self {
+        Lazy {
+            cell: OnceLock::from(v),
+            src: Mutex::new(Src::default()),
+        }
+    }
+
+    /// A faculty decoded from `seg` on first use (`None` = absent segment = `{}`).
+    fn pending(seg: Option<LazySegment>) -> Self {
+        Lazy {
+            cell: OnceLock::new(),
+            src: Mutex::new(Src { seg, ..Src::default() }),
+        }
+    }
+
+    fn is_loaded(&self) -> bool {
+        self.cell.get().is_some()
+    }
+
+    /// The faculty, decoded by `decode` from the checked segment bytes and its deferred operations on first call.
+    fn get(&self, decode: Decode<'_, T>) -> Result<&T, String> {
+        if let Some(v) = self.cell.get() {
+            return Ok(v);
+        }
+        // SECURITY: one decoder at a time; a lock poisoned by a panic is refused (fail closed, CWE-362).
+        let mut src = self
+            .src
+            .lock()
+            .map_err(|_| "body_damaged: a faculty is unusable".to_string())?;
+        if let Some(v) = self.cell.get() {
+            return Ok(v);
+        }
+        let bytes = match src.seg.as_ref() {
+            // SECURITY: every chunk read is checked against its manifest SHA-256 before use (NIST SI-7).
+            Some(seg) => seg
+                .read(0, seg.len())
+                .map_err(|_| "body_damaged: the body checkpoint does not verify".to_string())?,
+            None => b"{}".to_vec(),
+        };
+        let v = decode(&bytes, &src.ops).map_err(|e| format!("body_damaged: {e}"))?;
+        // Decoded: drop the file handle, the read chunks and the applied operations.
+        *src = Src::default();
+        let _ = self.cell.set(v);
+        self.cell
+            .get()
+            .ok_or_else(|| "body_damaged: a faculty is unusable".to_string())
+    }
+
+    /// As [`Lazy::get`], for a change.
+    fn get_mut(&mut self, decode: Decode<'_, T>) -> Result<&mut T, String> {
+        self.get(decode)?;
+        self.cell
+            .get_mut()
+            .ok_or_else(|| "body_damaged: a faculty is unusable".to_string())
+    }
+
+    /// Keeps tail operation `op` (journal line of `bytes`) for when the faculty is decoded. False when it already is
+    /// (the caller applies it now) or when the faculty holds [`MAX_DEFERRED_BYTES`] already (the caller decodes it).
+    fn defer(&mut self, op: &Op, t: u64, bytes: u64) -> Result<bool, String> {
+        if self.is_loaded() {
+            return Ok(false);
+        }
+        let src = self
+            .src
+            .get_mut()
+            .map_err(|_| "body_damaged: a faculty is unusable".to_string())?;
+        if src.op_bytes + bytes > MAX_DEFERRED_BYTES {
+            return Ok(false);
+        }
+        src.op_bytes += bytes;
+        src.ops.push((op.clone(), t));
+        Ok(true)
+    }
+
+    /// The checked segment bytes of a faculty neither decoded nor holding tail operations (else `None`): what the
+    /// next checkpoint must hold for it, unchanged.
+    fn raw(&self) -> Result<Option<Vec<u8>>, String> {
+        if self.is_loaded() {
+            return Ok(None);
+        }
+        let src = self
+            .src
+            .lock()
+            .map_err(|_| "body_damaged: a faculty is unusable".to_string())?;
+        match src.seg.as_ref() {
+            Some(seg) if src.ops.is_empty() && !self.is_loaded() => seg
+                .read(0, seg.len())
+                .map(Some)
+                .map_err(|_| "body_damaged: the body checkpoint does not verify".to_string()),
+            _ => Ok(None),
+        }
+    }
+}
+
+fn bad_checkpoint<E>(_: E) -> String {
+    "bad body checkpoint".to_string()
+}
+
+/// Applies `ops` in order to a decoded faculty.
+fn with_ops<T>(mut v: T, ops: &[(Op, u64)], f: impl Fn(&mut T, &Op, u64) -> Result<(), String>) -> Result<T, String> {
+    for (op, t) in ops {
+        f(&mut v, op, *t)?;
+    }
+    Ok(v)
+}
+
+// One function per faculty: decode its segment, and apply one of its operations (every faculty rule checked again,
+// so a journal written by anything else than this code cannot put a faculty into a state its own calls would refuse).
+
+fn dec_atlas(b: &[u8], ops: &[(Op, u64)], radius: Option<u32>) -> Result<Atlas, String> {
+    let mut a = Atlas::from_checkpoint(serde_json::from_slice::<AtlasCheckpoint>(b).map_err(bad_checkpoint)?)?;
+    if let Some(r) = radius {
+        a.set_radius(r);
+    }
+    with_ops(a, ops, atlas_op)
+}
+
+fn atlas_op(a: &mut Atlas, op: &Op, t: u64) -> Result<(), String> {
+    match op {
+        Op::AtlasState {
+            id,
+            app,
+            source,
+            dhash,
+            nodes,
+        } => a.apply_state(id, app, source, *dhash, *nodes, t),
+        Op::AtlasEdge { from, action, to, ok } => a.apply_edge(from, action, to, *ok, t),
+        Op::AtlasLabel { id, label } => a.apply_label(id, label),
+        _ => Err("not an atlas operation".into()),
+    }
+}
+
+fn dec_ledger(b: &[u8], ops: &[(Op, u64)]) -> Result<Ledger, String> {
+    let l = Ledger::from_checkpoint(serde_json::from_slice::<BTreeMap<u64, TaskRec>>(b).map_err(bad_checkpoint)?)?;
+    with_ops(l, ops, ledger_op)
+}
+
+fn ledger_op(l: &mut Ledger, op: &Op, t: u64) -> Result<(), String> {
+    match op {
+        Op::TaskAdd {
+            id,
+            parent,
+            title,
+            check,
+            max_attempts,
+        } => l.apply_add(*id, *parent, title, check.as_deref(), *max_attempts, t),
+        Op::TaskDep { task, needs } => l.apply_dep(*task, *needs),
+        Op::TaskStart { id, lease, until } => l.apply_start(*id, lease, *until, t),
+        Op::TaskFinish { id, lease, ok, result } => l.apply_finish(*id, lease, *ok, result, t),
+        Op::TaskRecover { ids, now } => l.apply_recover(ids, *now, t),
+        _ => Err("not a ledger operation".into()),
+    }
+}
+
+fn dec_code(b: &[u8], ops: &[(Op, u64)]) -> Result<CodeEdits, String> {
+    let c =
+        CodeEdits::from_checkpoint(serde_json::from_slice::<BTreeMap<u64, CodeEditRec>>(b).map_err(bad_checkpoint)?)?;
+    with_ops(c, ops, code_op)
+}
+
+fn code_op(c: &mut CodeEdits, op: &Op, t: u64) -> Result<(), String> {
+    match op {
+        Op::CodeEdit {
+            id,
+            root,
+            path,
+            handle,
+            before_sha,
+            after_sha,
+            before_len,
+        } => c.apply_edit(
+            *id,
+            CodeEditRec {
+                root: root.clone(),
+                path: path.clone(),
+                handle: handle.clone(),
+                before_sha: before_sha.clone(),
+                after_sha: after_sha.clone(),
+                before_len: *before_len,
+                at_ms: t,
+                undone: false,
+            },
+        ),
+        Op::CodeUndo { id } => c.apply_undo(*id),
+        _ => Err("not a code operation".into()),
+    }
+}
+
+/// Skills are checked for shape only when decoded, and so are journal-tail additions applied then: whether their
+/// states are in the atlas was checked when each was written, and `verify` proves the checkpoint and the journal
+/// equal to a replay in journal order that checks it. So a skill list never decodes the atlas (3.3 of 5.0 ms of a
+/// reopen after a skill import on bench J did).
+fn dec_skills(b: &[u8], ops: &[(Op, u64)]) -> Result<Skills, String> {
+    let s = Skills::from_checkpoint(serde_json::from_slice::<BTreeMap<String, SkillRec>>(b).map_err(bad_checkpoint)?)?;
+    with_ops(s, ops, |s, op, t| skills_op(s, op, t, None))
+}
+
+fn skills_op(s: &mut Skills, op: &Op, t: u64, atlas: Option<&Atlas>) -> Result<(), String> {
+    match op {
+        Op::SkillAdd {
+            name,
+            app,
+            start_state,
+            goal_state,
+            steps,
+            params,
+            peer,
+        } => {
+            let r = SkillRec {
+                app: app.clone(),
+                start_state: start_state.clone(),
+                goal_state: goal_state.clone(),
+                steps: steps.clone(),
+                params: params.clone(),
+                ok: 0,
+                fail: 0,
+                created_ms: t,
+                updated_ms: t,
+                peer: *peer,
+            };
+            s.apply_add(name, r, atlas, t)
+        }
+        Op::SkillCount { name, ok } => s.apply_count(name, *ok, t),
+        Op::SkillForget { name } => s.apply_forget(name),
+        _ => Err("not a skill operation".into()),
+    }
+}
+
+fn dec_competence(b: &[u8], ops: &[(Op, u64)]) -> Result<Competence, String> {
+    let c = Competence::from_checkpoint(
+        serde_json::from_slice::<BTreeMap<String, VecDeque<Outcome>>>(b).map_err(bad_checkpoint)?,
+    )?;
+    with_ops(c, ops, competence_op)
+}
+
+fn competence_op(c: &mut Competence, op: &Op, _t: u64) -> Result<(), String> {
+    match op {
+        Op::CompetenceRecord { domain, ok, weight, at } => c.apply_record(domain, *ok, *weight, *at),
+        _ => Err("not a competence operation".into()),
+    }
+}
+
+fn load_atlas(l: &Lazy<Atlas>, radius: Option<u32>) -> Result<&Atlas, String> {
+    l.get(&|b, ops| dec_atlas(b, ops, radius))
+}
+
+/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence.
+fn faculty_of(op: &Op) -> usize {
+    match op {
+        Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } => 0,
+        Op::TaskAdd { .. }
+        | Op::TaskDep { .. }
+        | Op::TaskStart { .. }
+        | Op::TaskFinish { .. }
+        | Op::TaskRecover { .. } => 1,
+        Op::CodeEdit { .. } | Op::CodeUndo { .. } => 2,
+        Op::SkillAdd { .. } | Op::SkillCount { .. } | Op::SkillForget { .. } => 3,
+        Op::CompetenceRecord { .. } => 4,
+    }
+}
+
+/// The faculties a journal changes, each decoded on first use.
 struct Faculties {
-    atlas: Atlas,
-    ledger: Ledger,
-    code: CodeEdits,
-    skills: Skills,
-    competence: Competence,
+    atlas: Lazy<Atlas>,
+    ledger: Lazy<Ledger>,
+    code: Lazy<CodeEdits>,
+    skills: Lazy<Skills>,
+    competence: Lazy<Competence>,
+    /// Picture-match radius set before the atlas was decoded (runtime setting, applied when it is).
+    radius: Option<u32>,
+    /// The checkpoint is in the current format, so a faculty never decoded can be written to the next checkpoint
+    /// as its checked bytes (same encoding) instead of decoded and encoded again.
+    current_format: bool,
 }
 
 impl Faculties {
     fn empty() -> Faculties {
         Faculties {
-            atlas: Atlas::new(),
-            ledger: Ledger::default(),
-            code: CodeEdits::default(),
-            skills: Skills::default(),
-            competence: Competence::default(),
+            atlas: Lazy::ready(Atlas::new()),
+            ledger: Lazy::ready(Ledger::default()),
+            code: Lazy::ready(CodeEdits::default()),
+            skills: Lazy::ready(Skills::default()),
+            competence: Lazy::ready(Competence::default()),
+            radius: None,
+            current_format: true,
         }
     }
 
-    /// Applies one operation at time `t`. Every faculty rule is checked again here, so a journal written by
-    /// anything else than this code cannot put a faculty into a state its own calls would refuse.
+    fn atlas(&self) -> Result<&Atlas, String> {
+        load_atlas(&self.atlas, self.radius)
+    }
+
+    fn atlas_mut(&mut self) -> Result<&mut Atlas, String> {
+        let r = self.radius;
+        self.atlas.get_mut(&|b, ops| dec_atlas(b, ops, r))
+    }
+
+    fn ledger(&self) -> Result<&Ledger, String> {
+        self.ledger.get(&dec_ledger)
+    }
+
+    fn ledger_mut(&mut self) -> Result<&mut Ledger, String> {
+        self.ledger.get_mut(&dec_ledger)
+    }
+
+    fn code(&self) -> Result<&CodeEdits, String> {
+        self.code.get(&dec_code)
+    }
+
+    fn code_mut(&mut self) -> Result<&mut CodeEdits, String> {
+        self.code.get_mut(&dec_code)
+    }
+
+    fn skills(&self) -> Result<&Skills, String> {
+        self.skills.get(&dec_skills)
+    }
+
+    fn competence(&self) -> Result<&Competence, String> {
+        self.competence.get(&dec_competence)
+    }
+
+    fn competence_mut(&mut self) -> Result<&mut Competence, String> {
+        self.competence.get_mut(&dec_competence)
+    }
+
+    fn set_radius(&mut self, radius: u32) {
+        self.radius = Some(radius);
+        if let Some(a) = self.atlas.cell.get_mut() {
+            a.set_radius(radius);
+        }
+    }
+
+    /// Which faculties are decoded (atlas, ledger, code, skills, competence).
+    fn loaded(&self) -> [bool; 5] {
+        [
+            self.atlas.is_loaded(),
+            self.ledger.is_loaded(),
+            self.code.is_loaded(),
+            self.skills.is_loaded(),
+            self.competence.is_loaded(),
+        ]
+    }
+
+    /// Applies one operation at time `t`, decoding its faculty first (all rules checked).
     fn apply(&mut self, op: &Op, t: u64) -> Result<(), String> {
-        match op {
-            Op::AtlasState {
-                id,
-                app,
-                source,
-                dhash,
-                nodes,
-            } => self.atlas.apply_state(id, app, source, *dhash, *nodes, t),
-            Op::AtlasEdge { from, action, to, ok } => self.atlas.apply_edge(from, action, to, *ok, t),
-            Op::AtlasLabel { id, label } => self.atlas.apply_label(id, label),
-            Op::TaskAdd {
-                id,
-                parent,
-                title,
-                check,
-                max_attempts,
-            } => self
-                .ledger
-                .apply_add(*id, *parent, title, check.as_deref(), *max_attempts, t),
-            Op::TaskDep { task, needs } => self.ledger.apply_dep(*task, *needs),
-            Op::TaskStart { id, lease, until } => self.ledger.apply_start(*id, lease, *until, t),
-            Op::TaskFinish { id, lease, ok, result } => self.ledger.apply_finish(*id, lease, *ok, result, t),
-            Op::TaskRecover { ids, now } => self.ledger.apply_recover(ids, *now, t),
-            Op::CodeEdit {
-                id,
-                root,
-                path,
-                handle,
-                before_sha,
-                after_sha,
-                before_len,
-            } => self.code.apply_edit(
-                *id,
-                CodeEditRec {
-                    root: root.clone(),
-                    path: path.clone(),
-                    handle: handle.clone(),
-                    before_sha: before_sha.clone(),
-                    after_sha: after_sha.clone(),
-                    before_len: *before_len,
-                    at_ms: t,
-                    undone: false,
-                },
-            ),
-            Op::CodeUndo { id } => self.code.apply_undo(*id),
-            Op::SkillAdd {
-                name,
-                app,
-                start_state,
-                goal_state,
-                steps,
-                params,
-                peer,
-            } => {
-                let r = SkillRec {
-                    app: app.clone(),
-                    start_state: start_state.clone(),
-                    goal_state: goal_state.clone(),
-                    steps: steps.clone(),
-                    params: params.clone(),
-                    ok: 0,
-                    fail: 0,
-                    created_ms: t,
-                    updated_ms: t,
-                    peer: *peer,
-                };
-                self.skills.apply_add(name, r, &self.atlas, t)
+        match faculty_of(op) {
+            0 => atlas_op(self.atlas_mut()?, op, t),
+            1 => ledger_op(self.ledger_mut()?, op, t),
+            2 => code_op(self.code_mut()?, op, t),
+            3 => {
+                // Disjoint fields: the atlas is read while the skills change (a write is checked against it).
+                let atlas = load_atlas(&self.atlas, self.radius)?;
+                let s = self.skills.get_mut(&dec_skills)?;
+                skills_op(s, op, t, Some(atlas))
             }
-            Op::SkillCount { name, ok } => self.skills.apply_count(name, *ok, t),
-            Op::SkillForget { name } => self.skills.apply_forget(name),
-            Op::CompetenceRecord { domain, ok, weight, at } => self.competence.apply_record(domain, *ok, *weight, *at),
+            _ => competence_op(self.competence_mut()?, op, t),
         }
     }
 
-    /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes).
-    fn segments(&self) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    /// A journal-tail operation read at open (journal line of `bytes`): kept for its faculty's first use when that
+    /// faculty is not decoded yet, else applied now. Deferred skill additions get the shape checks of a checkpoint
+    /// (see `dec_skills`); `verify` replays in journal order with every check.
+    fn defer(&mut self, op: &Op, t: u64, bytes: u64) -> Result<(), String> {
+        let kept = match faculty_of(op) {
+            0 => self.atlas.defer(op, t, bytes)?,
+            1 => self.ledger.defer(op, t, bytes)?,
+            2 => self.code.defer(op, t, bytes)?,
+            3 => self.skills.defer(op, t, bytes)?,
+            _ => self.competence.defer(op, t, bytes)?,
+        };
+        if kept {
+            Ok(())
+        } else {
+            self.apply(op, t)
+        }
+    }
+
+    /// Serialised checkpoint segments (sorted maps, so equal states give equal bytes). With `pass_through`, a
+    /// faculty never decoded from a current-format checkpoint and holding no tail operations is copied as its
+    /// checked bytes (a fold of a body that only recorded outcomes does not decode the atlas); without it every
+    /// faculty is decoded (`verify`).
+    fn segments(&self, pass_through: bool) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let enc = |r: serde_json::Result<Vec<u8>>| r.map_err(|_| "cannot encode the body checkpoint".to_string());
+        let pass = pass_through && self.current_format;
+        let atlas = match if pass { self.atlas.raw()? } else { None } {
+            Some(b) => b,
+            None => enc(serde_json::to_vec(&self.atlas()?.checkpoint()))?,
+        };
+        let ledger = match if pass { self.ledger.raw()? } else { None } {
+            Some(b) => b,
+            None => enc(serde_json::to_vec(&self.ledger()?.tasks))?,
+        };
+        let code = match if pass { self.code.raw()? } else { None } {
+            Some(b) => b,
+            None => enc(serde_json::to_vec(&self.code()?.edits))?,
+        };
+        let skills = match if pass { self.skills.raw()? } else { None } {
+            Some(b) => b,
+            None => enc(serde_json::to_vec(&self.skills()?.skills))?,
+        };
+        let competence = match if pass { self.competence.raw()? } else { None } {
+            Some(b) => b,
+            None => enc(serde_json::to_vec(&self.competence()?.domains))?,
+        };
         let v = vec![
-            ("atlas/json", enc(serde_json::to_vec(&self.atlas.checkpoint()))?),
-            ("ledger/json", enc(serde_json::to_vec(&self.ledger.tasks))?),
-            ("code/json", enc(serde_json::to_vec(&self.code.edits))?),
-            ("skills/json", enc(serde_json::to_vec(&self.skills.skills))?),
-            ("competence/json", enc(serde_json::to_vec(&self.competence.domains))?),
+            ("atlas/json", atlas),
+            ("ledger/json", ledger),
+            ("code/json", code),
+            ("skills/json", skills),
+            ("competence/json", competence),
         ];
         debug_assert!(v.iter().map(|x| x.0).eq(SEGMENTS.iter().map(|x| x.0)));
         Ok(v)
@@ -488,10 +831,10 @@ fn check_plain(p: &Path, dir: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads a checkpoint partition: attributes and both faculties, every chunk checked.
+/// Reads a checkpoint partition: its attributes now, each faculty on first use (every chunk checked when read).
 fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     check_plain(path, false)?;
-    let mut r = PartitionReader::open(path).map_err(|_| "the body checkpoint does not open".to_string())?;
+    let r = PartitionReader::open(path).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
     // Format version, 1-based (FORMATS lists every format this code reads).
@@ -529,47 +872,34 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
             return Err("bad body checkpoint".into());
         }
     }
-    let mut seg = |name: &str| -> Result<Vec<u8>, String> {
-        if r.segment(name).is_none() {
-            return Ok(b"{}".to_vec());
-        }
-        let len = r.segment(name).map(|s| s.length).ok_or("bad body checkpoint")?;
+    // NXDB-58.5b: nothing is decoded here. Each present segment is size-capped now and becomes a lazy source whose
+    // chunks are read and SHA-checked when its faculty is first used (absent ones decode as `{}`).
+    let lazy = |name: &str| -> Result<Option<LazySegment>, String> {
+        let Some(len) = r.segment(name).map(|s| s.length) else {
+            return Ok(None);
+        };
         if len > MAX_SEGMENT_BYTES {
             return Err("body checkpoint segment above the 1 GiB cap".into());
         }
-        let mut v = Vec::with_capacity(len as usize);
-        r.copy_segment(name, &mut v)
-            .map_err(|_| "the body checkpoint does not verify".to_string())?;
-        Ok(v)
+        r.lazy_segment(name)
+            .map(Some)
+            .map_err(|_| "the body checkpoint does not open".to_string())
     };
-    let (aj, lj, cj, sj, kj) = (
-        seg("atlas/json")?,
-        seg("ledger/json")?,
-        seg("code/json")?,
-        seg("skills/json")?,
-        seg("competence/json")?,
-    );
-    let ac: AtlasCheckpoint = serde_json::from_slice(&aj).map_err(|_| "bad body checkpoint".to_string())?;
-    let lc: BTreeMap<u64, TaskRec> = serde_json::from_slice(&lj).map_err(|_| "bad body checkpoint".to_string())?;
-    let cc: BTreeMap<u64, CodeEditRec> = serde_json::from_slice(&cj).map_err(|_| "bad body checkpoint".to_string())?;
-    let sc: BTreeMap<String, SkillRec> = serde_json::from_slice(&sj).map_err(|_| "bad body checkpoint".to_string())?;
-    let kc: BTreeMap<String, std::collections::VecDeque<Outcome>> =
-        serde_json::from_slice(&kj).map_err(|_| "bad body checkpoint".to_string())?;
-    let atlas = Atlas::from_checkpoint(ac)?;
-    let skills = Skills::from_checkpoint(sc, &atlas)?;
     let f = Faculties {
-        atlas,
-        ledger: Ledger::from_checkpoint(lc)?,
-        code: CodeEdits::from_checkpoint(cc)?,
-        skills,
-        competence: Competence::from_checkpoint(kc)?,
+        atlas: Lazy::pending(lazy("atlas/json")?),
+        ledger: Lazy::pending(lazy("ledger/json")?),
+        code: Lazy::pending(lazy("code/json")?),
+        skills: Lazy::pending(lazy("skills/json")?),
+        competence: Lazy::pending(lazy("competence/json")?),
+        radius: None,
+        current_format: version == FORMATS.len(),
     };
     Ok((c, f, r.file_len()))
 }
 
-/// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one).
-fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> {
-    let segs = f.segments()?;
+/// Writes a checkpoint partition at `dest` (temp file + atomic rename; replaces an existing one) holding `segs`
+/// (from [`Faculties::segments`]).
+fn write_checkpoint(dest: &Path, c: &Ckpt, segs: &[(&'static str, Vec<u8>)]) -> Result<(), String> {
     if segs.iter().any(|(_, v)| v.len() as u64 > MAX_SEGMENT_BYTES) {
         return Err("body checkpoint segment above the 1 GiB cap".into());
     }
@@ -590,7 +920,7 @@ fn write_checkpoint(dest: &Path, c: &Ckpt, f: &Faculties) -> Result<(), String> 
     ] {
         w.set_attr(k, &v);
     }
-    for (name, v) in &segs {
+    for (name, v) in segs {
         w.add_segment(name, SegmentKind::Table, BTreeMap::new(), &mut &v[..], v.len() as u64)
             .map_err(err)?;
     }
@@ -735,7 +1065,8 @@ struct FacultiesBox(Faculties);
 
 impl std::fmt::Debug for FacultiesBox {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Faculties({:?})", self.0.atlas.stats())
+        // Which faculties are decoded (atlas, ledger, code, skills, competence); never their content.
+        write!(f, "Faculties(decoded {:?})", self.0.loaded())
     }
 }
 
@@ -788,7 +1119,7 @@ impl Body {
             base_t: 0,
         };
         new_journal(dir, 0)?;
-        write_checkpoint(&dir.join(CHECKPOINT_FILE), &c, &Faculties::empty())?;
+        write_checkpoint(&dir.join(CHECKPOINT_FILE), &c, &Faculties::empty().segments(false)?)?;
         sync_dir(dir)?;
         drop(_l);
         Body::open_rw(dir)
@@ -812,7 +1143,7 @@ impl Body {
         let l = lock(dir)?;
         let mut b = Body::open_inner(dir, Some(l))?;
         b.cleanup()?;
-        if b.auto_fold > 0 && b.seq - b.ckpt.seq >= b.auto_fold {
+        if b.fold_due() {
             b.fold()?;
         }
         Ok(b)
@@ -839,8 +1170,11 @@ impl Body {
         if flen < c.journal_len {
             return Err("the body journal is shorter than its checkpoint says (damaged)".into());
         }
-        let end = scan(&jf, c.journal_len, c.seq, &c.head, c.t, |r, _| {
-            fac.apply(&r.op, r.t)?;
+        // NXDB-58.5b: tail records are chain-checked now and applied when their faculty is first used.
+        let mut prev_end = c.journal_len;
+        let end = scan(&jf, c.journal_len, c.seq, &c.head, c.t, |r, rec_end| {
+            fac.defer(&r.op, r.t, rec_end - prev_end)?;
+            prev_end = rec_end;
             Ok(true)
         })?;
         let writer = match lock {
@@ -900,7 +1234,7 @@ impl Body {
         let ud = self.dir.join(UNDO_DIR);
         if std::fs::symlink_metadata(&ud).is_ok() {
             check_plain(&ud, true)?;
-            let next = self.fac.0.code.next_id();
+            let next = self.fac.0.code()?.next_id();
             for e in std::fs::read_dir(&ud)
                 .map_err(|_| "cannot list the undo folder".to_string())?
                 .flatten()
@@ -916,9 +1250,23 @@ impl Body {
         Ok(())
     }
 
-    /// Sets how many records after the last checkpoint make a writer fold on its own (0 = only `fold`).
+    /// Sets how many records after the last checkpoint make a writer fold on its own (0 = only `fold`; this also
+    /// turns off the fold by tail bytes).
     pub fn set_auto_fold(&mut self, records: u64) {
         self.auto_fold = records;
+    }
+
+    /// The tail after the checkpoint is long enough to fold: `auto_fold` records, or [`AUTO_FOLD_MIN_BYTES`] /
+    /// an eighth of the checkpoint in bytes, whichever is larger (NXDB-58.5b: a tail of big records otherwise grew
+    /// to many times the state before 20,000 records and every open replayed it).
+    fn fold_due(&self) -> bool {
+        let records = self.seq - self.ckpt.seq;
+        if self.auto_fold == 0 || records == 0 {
+            return false;
+        }
+        let bytes = self.journal_len.saturating_sub(self.ckpt.journal_len);
+        records >= self.auto_fold
+            || bytes >= AUTO_FOLD_MIN_BYTES.max(self.checkpoint_bytes / AUTO_FOLD_CHECKPOINT_SHARE)
     }
 
     /// Sets how many bytes of code-edit undo data the body keeps (default 64 MiB; oldest dropped first). A
@@ -929,17 +1277,23 @@ impl Body {
 
     /// Sets the picture-match radius (bits, default 6). A runtime setting: never journaled, never read by a replay.
     pub fn set_radius(&mut self, radius: u32) {
-        self.fac.0.atlas.set_radius(radius);
+        self.fac.0.set_radius(radius);
     }
 
-    /// The screen atlas (read-only: plan, labels, affordances, counts).
-    pub fn atlas(&self) -> &Atlas {
-        &self.fac.0.atlas
+    /// The screen atlas (read-only: plan, labels, affordances, counts), decoded on first use (NXDB-58.5b).
+    ///
+    /// # Errors
+    /// A checkpoint chunk that does not match its hash, or a segment that does not decode (on every call).
+    pub fn atlas(&self) -> Result<&Atlas, String> {
+        self.fac.0.atlas()
     }
 
-    /// The task ledger (read-only: get, list, next_ready, progress, checklist).
-    pub fn ledger(&self) -> &Ledger {
-        &self.fac.0.ledger
+    /// The task ledger (read-only: get, list, next_ready, progress, checklist), decoded on first use.
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn ledger(&self) -> Result<&Ledger, String> {
+        self.fac.0.ledger()
     }
 
     /// Time for the next record: now, but never before the last record.
@@ -985,7 +1339,7 @@ impl Body {
         self.head = h;
         self.last_t = t;
         self.journal_len += line.len() as u64;
-        if self.auto_fold > 0 && self.seq - self.ckpt.seq >= self.auto_fold {
+        if self.fold_due() {
             self.fold()?;
         }
         Ok(())
@@ -1006,7 +1360,7 @@ impl Body {
     /// (EMB-1 `observe_pixels`). The frame is reduced to a 64-bit hash and not kept.
     pub fn observe_pixels(&mut self, app: &str, gray: &[u8], width: usize, height: usize) -> Result<StateInfo, String> {
         let h = body_atlas::dhash(gray, width, height)?;
-        let id = self.fac.0.atlas.pixel_id(app, h)?;
+        let id = self.fac.0.atlas()?.pixel_id(app, h)?;
         self.observe(id, app, "pixels", Some(h), 0)
     }
 
@@ -1018,7 +1372,7 @@ impl Body {
         dhash: Option<u64>,
         nodes: u64,
     ) -> Result<StateInfo, String> {
-        let new = self.fac.0.atlas.app_of(&id).is_none();
+        let new = self.fac.0.atlas()?.app_of(&id).is_none();
         let op = Op::AtlasState {
             id: id.clone(),
             app: app.to_string(),
@@ -1027,7 +1381,7 @@ impl Body {
             nodes,
         };
         self.commit(&op, self.next_t())?;
-        self.fac.0.atlas.info(&id, new).ok_or_else(|| "unknown_state".into())
+        self.fac.0.atlas()?.info(&id, new).ok_or_else(|| "unknown_state".into())
     }
 
     /// Records the outcome of doing `action` in state `from` (EMB-1 `record`).
@@ -1036,7 +1390,7 @@ impl Body {
     /// `bad_action`, `unknown_state`, `cross_app`.
     pub fn record(&mut self, from: &str, action: &Action, to: &str, ok: bool) -> Result<(), String> {
         let key = action.key()?;
-        self.fac.0.atlas.check_edge(from, &key, to)?;
+        self.fac.0.atlas()?.check_edge(from, &key, to)?;
         let op = Op::AtlasEdge {
             from: from.to_string(),
             action: key,
@@ -1051,7 +1405,7 @@ impl Body {
     /// # Errors
     /// `bad_label`, `unknown_state`, `label_taken`.
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
-        self.fac.0.atlas.check_label(id, label)?;
+        self.fac.0.atlas()?.check_label(id, label)?;
         let op = Op::AtlasLabel {
             id: id.to_string(),
             label: label.to_string(),
@@ -1072,8 +1426,8 @@ impl Body {
         check: Option<&str>,
         max_attempts: u32,
     ) -> Result<u64, String> {
-        self.fac.0.ledger.check_add(parent, title, check, max_attempts)?;
-        let id = self.fac.0.ledger.next_id();
+        self.fac.0.ledger()?.check_add(parent, title, check, max_attempts)?;
+        let id = self.fac.0.ledger()?.next_id();
         let op = Op::TaskAdd {
             id,
             parent,
@@ -1090,7 +1444,7 @@ impl Body {
     /// # Errors
     /// `unknown_task`, `self_dependency`, `ancestor_dependency`, `cycle`.
     pub fn task_dep(&mut self, task: u64, needs: u64) -> Result<(), String> {
-        self.fac.0.ledger.check_dep(task, needs)?;
+        self.fac.0.ledger()?.check_dep(task, needs)?;
         self.commit(&Op::TaskDep { task, needs }, self.next_t())
     }
 
@@ -1099,7 +1453,7 @@ impl Body {
     /// # Errors
     /// `not_ready`, `bad_lease`, `unknown_task`.
     pub fn task_start(&mut self, id: u64, lease_ms: u64) -> Result<Lease, String> {
-        self.fac.0.ledger.check_start(id, lease_ms)?;
+        self.fac.0.ledger()?.check_start(id, lease_ms)?;
         let mut raw = [0u8; 16];
         // SECURITY: 128-bit token from the OS CSPRNG (NIST SP 800-90A via the OS; CWE-330).
         self.rng.fill(&mut raw).map_err(|_| "no randomness".to_string())?;
@@ -1125,7 +1479,7 @@ impl Body {
     /// `not_running`, `bad_lease` (wrong token: CWE-639), `bad_text`, `unknown_task`.
     pub fn task_finish(&mut self, id: u64, token: &str, ok: bool, result: &str) -> Result<Task, String> {
         let lease = lease_id(token)?;
-        self.fac.0.ledger.check_finish(id, &lease, result)?;
+        self.fac.0.ledger()?.check_finish(id, &lease, result)?;
         let op = Op::TaskFinish {
             id,
             lease,
@@ -1133,12 +1487,12 @@ impl Body {
             result: result.to_string(),
         };
         self.commit(&op, self.next_t())?;
-        self.fac.0.ledger.get(id)
+        self.fac.0.ledger()?.get(id)
     }
 
     /// Returns running tasks whose lease expired before `now` (Unix ms) to pending; how many.
     pub fn task_recover(&mut self, now: u64) -> Result<usize, String> {
-        let ids = self.fac.0.ledger.expired(now);
+        let ids = self.fac.0.ledger()?.expired(now);
         if ids.is_empty() {
             return Ok(0);
         }
@@ -1150,9 +1504,12 @@ impl Body {
     // ------------------------------------------------------------------------------------------------- code
     // ------------------------------------------------------------------------------------------------- skills
 
-    /// The skill library (NXDB-58.5).
-    pub fn skills(&self) -> &Skills {
-        &self.fac.0.skills
+    /// The skill library (NXDB-58.5), decoded on first use (a list never decodes the atlas).
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn skills(&self) -> Result<&Skills, String> {
+        self.fac.0.skills()
     }
 
     /// Compiles the most reliable proven route `from` -> `goal` into skill `name` (EMB-5 `compile`): every edge
@@ -1165,14 +1522,14 @@ impl Body {
         let r = self
             .fac
             .0
-            .skills
-            .compile(&self.fac.0.atlas, name, from, goal, min_successes)?;
+            .skills()?
+            .compile(self.fac.0.atlas()?, name, from, goal, min_successes)?;
         self.skill_add(name, r, false)?;
-        self.fac.0.skills.get(name).ok_or_else(|| "unknown_skill".into())
+        self.fac.0.skills()?.get(name).ok_or_else(|| "unknown_skill".into())
     }
 
     fn skill_add(&mut self, name: &str, r: SkillRec, peer: bool) -> Result<(), String> {
-        self.fac.0.skills.check_add(name, &r, &self.fac.0.atlas)?;
+        self.fac.0.skills()?.check_add(name, &r, Some(self.fac.0.atlas()?))?;
         let op = Op::SkillAdd {
             name: name.to_string(),
             app: r.app,
@@ -1202,7 +1559,7 @@ impl Body {
     /// # Errors
     /// `unknown_skill`, `read_only`, journal errors.
     pub fn skill_forget(&mut self, name: &str) -> Result<(), String> {
-        self.fac.0.skills.check_known(name)?;
+        self.fac.0.skills()?.check_known(name)?;
         self.commit(&Op::SkillForget { name: name.to_string() }, self.next_t())?;
         self.runs.0.retain(|_, r| r.name != name);
         Ok(())
@@ -1210,7 +1567,7 @@ impl Body {
 
     /// Proven multi-step routes between labelled states of `app` that could become skills (nothing stored).
     pub fn skill_suggest(&self, app: &str, min_successes: u64) -> Result<Vec<(String, String, usize)>, String> {
-        self.fac.0.skills.suggest(&self.fac.0.atlas, app, min_successes)
+        self.fac.0.skills()?.suggest(self.fac.0.atlas()?, app, min_successes)
     }
 
     /// Starts a run of skill `name` from screen `current` with values for its parameters; returns the first step.
@@ -1228,7 +1585,7 @@ impl Body {
         if self.writer.is_none() {
             return Err("read_only".into());
         }
-        let skill = self.fac.0.skills.get(name).ok_or("unknown_skill")?;
+        let skill = self.fac.0.skills()?.get(name).ok_or("unknown_skill")?;
         if current != skill.start_state {
             return Err("wrong_start".into());
         }
@@ -1269,8 +1626,8 @@ impl Body {
         if observed != expected {
             let r = self.runs.0.remove(run).ok_or("unknown_run")?;
             self.skill_counted(&r.name, false)?;
-            let replan = if self.fac.0.atlas.app_of(observed).is_some() {
-                self.fac.0.atlas.plan(observed, &r.skill.goal_state, 0.2)?
+            let replan = if self.fac.0.atlas()?.app_of(observed).is_some() {
+                self.fac.0.atlas()?.plan(observed, &r.skill.goal_state, 0.2)?
             } else {
                 None
             };
@@ -1303,7 +1660,7 @@ impl Body {
     }
 
     fn skill_counted(&mut self, name: &str, ok: bool) -> Result<(), String> {
-        self.fac.0.skills.check_known(name)?;
+        self.fac.0.skills()?.check_known(name)?;
         self.commit(
             &Op::SkillCount {
                 name: name.to_string(),
@@ -1314,8 +1671,11 @@ impl Body {
     }
 
     /// The competence ledger (read-only; assess with [`Body::competence_assess`]).
-    pub fn competence(&self) -> &Competence {
-        &self.fac.0.competence
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn competence(&self) -> Result<&Competence, String> {
+        self.fac.0.competence()
     }
 
     /// Sets the half-life of competence outcomes (ms, finite and > 0; default 30 days). A runtime setting: never
@@ -1354,7 +1714,7 @@ impl Body {
     /// # Errors
     /// `bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, `read_only`, journal errors.
     pub fn competence_record_at(&mut self, domain: &str, ok: bool, weight: u32, at: i64) -> Result<(), String> {
-        self.fac.0.competence.check_record(domain, weight)?;
+        self.fac.0.competence()?.check_record(domain, weight)?;
         let op = Op::CompetenceRecord {
             domain: domain.to_string(),
             ok,
@@ -1377,15 +1737,19 @@ impl Body {
     /// # Errors
     /// `bad_domain`.
     pub fn competence_assess_at(&self, domain: &str, now: i64) -> Result<Assessment, String> {
-        self.fac.0.competence.assess_at(domain, now, self.half_life_ms)
+        self.fac.0.competence()?.assess_at(domain, now, self.half_life_ms)
     }
 
     /// Every domain assessed now, weakest first.
-    pub fn competence_report(&self) -> Vec<Assessment> {
-        self.fac
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn competence_report(&self) -> Result<Vec<Assessment>, String> {
+        Ok(self
+            .fac
             .0
-            .competence
-            .report_at(i64::try_from(now_ms()).unwrap_or(i64::MAX), self.half_life_ms)
+            .competence()?
+            .report_at(i64::try_from(now_ms()).unwrap_or(i64::MAX), self.half_life_ms))
     }
 
     /// Seeds `app:<app>` from the atlas: for each of `states` in that app, each outgoing edge's ok / fail counts
@@ -1398,11 +1762,11 @@ impl Body {
         let domain = format!("app:{app}");
         let mut todo = Vec::new();
         for s in states {
-            if self.fac.0.atlas.app_of(s) != Some(app) {
+            if self.fac.0.atlas()?.app_of(s) != Some(app) {
                 continue;
             }
-            for step in self.fac.0.atlas.affordances(s) {
-                let (ok, fail) = self.fac.0.atlas.edge_counts(&step.from, &step.action, &step.to)?;
+            for step in self.fac.0.atlas()?.affordances(s) {
+                let (ok, fail) = self.fac.0.atlas()?.edge_counts(&step.from, &step.action, &step.to)?;
                 todo.push((ok, fail));
             }
         }
@@ -1426,7 +1790,7 @@ impl Body {
         let all: Vec<(String, u64, u64)> = self
             .fac
             .0
-            .skills
+            .skills()?
             .list(None)
             .into_iter()
             .map(|k| (k.name, k.ok, k.fail))
@@ -1444,9 +1808,12 @@ impl Body {
         Ok(all.len())
     }
 
-    /// The code edit journal (read-only: get, list).
-    pub fn code_edits(&self) -> &CodeEdits {
-        &self.fac.0.code
+    /// The code edit journal (read-only: get, list), decoded on first use.
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn code_edits(&self) -> Result<&CodeEdits, String> {
+        self.fac.0.code()
     }
 
     /// The undo folder, created owner-only on first use.
@@ -1486,7 +1853,7 @@ impl Body {
         if self.poisoned {
             return Err("body_poisoned: open it again".into());
         }
-        let id = self.fac.0.code.next_id();
+        let id = self.fac.0.code()?.next_id();
         let d = self.undo_dir()?;
         let dest = d.join(undo_name(id));
         // `.<name>.tmp-<pid>`: the catalog treats it as an unfinished write, the next writer removes it.
@@ -1554,7 +1921,7 @@ impl Body {
     /// # Errors
     /// `unknown_edit`, `already_undone`, `read_only`, write failures.
     pub fn code_undo(&mut self, id: u64) -> Result<(), String> {
-        self.fac.0.code.check_undo(id)?;
+        self.fac.0.code()?.check_undo(id)?;
         let t = self.next_t();
         self.commit(&Op::CodeUndo { id }, t)
     }
@@ -1565,7 +1932,7 @@ impl Body {
     /// `unknown_edit`; `undo_expired` when they were dropped under the budget; `undo_damaged` when their size or
     /// SHA-256 differs from the journal (never written back, NIST SI-7).
     pub fn code_before(&self, id: u64) -> Result<Vec<u8>, String> {
-        let r = self.fac.0.code.get(id).ok_or("unknown_edit")?;
+        let r = self.fac.0.code()?.get(id).ok_or("unknown_edit")?;
         let p = self.dir.join(UNDO_DIR).join(undo_name(id));
         match std::fs::symlink_metadata(&p) {
             Err(_) => return Err("undo_expired".into()),
@@ -1604,7 +1971,7 @@ impl Body {
             ..self.ckpt.clone()
         };
         let p = self.dir.join(CHECKPOINT_FILE);
-        write_checkpoint(&p, &c, &self.fac.0)?;
+        write_checkpoint(&p, &c, &self.fac.0.segments(true)?)?;
         sync_dir(&self.dir)?;
         self.checkpoint_bytes = std::fs::metadata(&p).map_or(0, |m| m.len());
         self.ckpt = c;
@@ -1633,10 +2000,11 @@ impl Body {
             base_head: self.head.clone(),
             base_t: self.last_t,
         };
-        write_checkpoint(&self.dir.join(base_name(c.base_seq)), &c, &self.fac.0)?;
+        let segs = self.fac.0.segments(true)?;
+        write_checkpoint(&self.dir.join(base_name(c.base_seq)), &c, &segs)?;
         let jf = new_journal(&self.dir, c.base_seq)?;
         sync_dir(&self.dir)?;
-        write_checkpoint(&self.dir.join(CHECKPOINT_FILE), &c, &self.fac.0)?;
+        write_checkpoint(&self.dir.join(CHECKPOINT_FILE), &c, &segs)?;
         sync_dir(&self.dir)?;
         if let Some(w) = self.writer.as_mut() {
             w.journal = jf;
@@ -1651,9 +2019,12 @@ impl Body {
         sync_dir(&self.dir)
     }
 
-    /// Counts for a status display.
-    pub fn status(&self) -> BodyStatus {
-        BodyStatus {
+    /// Counts for a status display (decodes every faculty).
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn status(&self) -> Result<BodyStatus, String> {
+        Ok(BodyStatus {
             format: FORMAT.into(),
             seq: self.seq,
             head: self.head.clone(),
@@ -1663,12 +2034,12 @@ impl Body {
             journal_bytes: self.journal_len,
             checkpoint_bytes: self.checkpoint_bytes,
             last_t: self.last_t,
-            atlas: self.fac.0.atlas.stats(),
-            tasks: self.fac.0.ledger.progress(),
-            code_edits: self.fac.0.code.len(),
-            skills: self.fac.0.skills.len(),
-            competence_domains: self.fac.0.competence.domains(),
-        }
+            atlas: self.fac.0.atlas()?.stats(),
+            tasks: self.fac.0.ledger()?.progress(),
+            code_edits: self.fac.0.code()?.len(),
+            skills: self.fac.0.skills()?.len(),
+            competence_domains: self.fac.0.competence()?.domains(),
+        })
     }
 
     /// The body as it was at time `at` (Unix ms): the base state plus every record up to and including `at`.
@@ -1741,15 +2112,16 @@ impl Body {
         let (_, mut fac, _) = base_state(dir)?;
         let jf = open_journal(dir, &c)?;
         let flen = jf.metadata().map_err(|_| "cannot read the body journal")?.len();
-        let want = latest.segments()?;
-        let mut matched = c.seq == c.base_seq && fac.segments()? == want;
+        // Every faculty decoded on both sides (no pass-through): a malformed segment fails here.
+        let want = latest.segments(false)?;
+        let mut matched = c.seq == c.base_seq && fac.segments(false)? == want;
         let mut at_ckpt = None;
         let end = scan(&jf, 0, c.base_seq, &c.base_head, c.base_t, |rec, end| {
             fac.apply(&rec.op, rec.t)
                 .map_err(|e| format!("journal record {} breaks a faculty rule: {e}", rec.seq))?;
             if rec.seq == c.seq {
                 at_ckpt = Some((rec.h.clone(), end));
-                matched = fac.segments()? == want;
+                matched = fac.segments(false)? == want;
             }
             Ok(true)
         })?;
@@ -1762,7 +2134,7 @@ impl Body {
         // Undo bytes: present ones must match the journal exactly; missing ones were dropped under the budget.
         let (mut checked, mut expired) = (0u64, 0u64);
         let ud = dir.join(UNDO_DIR);
-        for (id, r) in &fac.code.edits {
+        for (id, r) in &fac.code()?.edits {
             let p = ud.join(undo_name(*id));
             match std::fs::symlink_metadata(&p) {
                 Err(_) => expired += 1,
@@ -1888,20 +2260,24 @@ mod tests {
         let lease = b.task_start(t, 60_000).unwrap();
         drop(b);
         let mut b = Body::open_rw(&d).unwrap();
-        assert_eq!(b.atlas().find_label("mail", "compose").as_deref(), Some(s3.id.as_str()));
+        assert_eq!(
+            b.atlas().unwrap().find_label("mail", "compose").as_deref(),
+            Some(s3.id.as_str())
+        );
         let r = b
             .atlas()
+            .unwrap()
             .plan(&s1.id, &s3.id, DEFAULT_MIN_RELIABILITY)
             .unwrap()
             .unwrap();
         assert_eq!(r.steps.len(), 1);
         assert_eq!(b.task_finish(t, &lease.token, true, "sent").unwrap().status, "done");
-        assert_eq!(b.status().seq, 8);
+        assert_eq!(b.status().unwrap().seq, 8);
         let v = Body::verify(&d).unwrap();
         assert!(v.checkpoint_matches && !v.torn_tail && v.records == 8);
         // Reads need no lock and see every committed record.
         let ro = Body::open(&d).unwrap();
-        assert_eq!(ro.status().seq, 8);
+        assert_eq!(ro.status().unwrap().seq, 8);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1919,7 +2295,7 @@ mod tests {
         let mut f = OpenOptions::new().append(true).open(&jp).unwrap();
         f.write_all(b"6 99999999999999 abc").unwrap();
         drop(f);
-        assert_eq!(Body::open(&d).unwrap().status().seq, 5);
+        assert_eq!(Body::open(&d).unwrap().status().unwrap().seq, 5);
         assert!(Body::verify(&d).unwrap().torn_tail);
         let mut b = Body::open_rw(&d).unwrap();
         assert_eq!(std::fs::read(&jp).unwrap(), whole, "the writer cuts the torn line");
@@ -1944,25 +2320,27 @@ mod tests {
         let a = b.observe_tree("app", &screen("A", &["Next"])).unwrap();
         let c = b.observe_tree("app", &screen("B", &["Back"])).unwrap();
         b.record(&a.id, &act("click", "button:Next"), &c.id, true).unwrap();
-        let mid = b.status().last_t;
+        let mid = b.status().unwrap().last_t;
         // Later records get a later time.
         std::thread::sleep(Duration::from_millis(3));
         b.record(&a.id, &act("click", "button:Next"), &c.id, false).unwrap();
         b.record(&a.id, &act("click", "button:Next"), &c.id, false).unwrap();
         b.fold().unwrap();
-        assert_eq!(b.status().tail_records, 0);
+        assert_eq!(b.status().unwrap().tail_records, 0);
         b.task_add(None, "after fold", None, 1).unwrap();
         let then = Body::history_at(&d, mid).unwrap();
         assert_eq!(
             then.atlas()
+                .unwrap()
                 .edge_counts(&a.id, &act("click", "button:Next"), &c.id)
                 .unwrap(),
             (1, 0)
         );
-        assert_eq!(then.ledger().list().len(), 0);
+        assert_eq!(then.ledger().unwrap().list().len(), 0);
         let now = Body::open(&d).unwrap();
         assert_eq!(
             now.atlas()
+                .unwrap()
                 .edge_counts(&a.id, &act("click", "button:Next"), &c.id)
                 .unwrap(),
             (1, 2)
@@ -1977,8 +2355,8 @@ mod tests {
             .collect();
         assert!(!names.contains(&journal_name(0)));
         let b = Body::open_rw(&d).unwrap();
-        assert_eq!(b.status().base_seq, 6);
-        assert_eq!(b.ledger().list().len(), 1);
+        assert_eq!(b.status().unwrap().base_seq, 6);
+        assert_eq!(b.ledger().unwrap().list().len(), 1);
         assert!(Body::history_at(&d, mid).unwrap_err().starts_with("history_trimmed"));
         let v = Body::verify(&d).unwrap();
         assert!(v.checkpoint_matches && v.records == 0);
@@ -1994,8 +2372,11 @@ mod tests {
         b.fold().unwrap();
         // Forge a checkpoint with the same chain position but other content.
         let mut f = Faculties::empty();
-        f.ledger.apply_add(1, None, "forged", None, 1, 0).unwrap();
-        write_checkpoint(&d.join(CHECKPOINT_FILE), &b.ckpt, &f).unwrap();
+        f.ledger_mut()
+            .unwrap()
+            .apply_add(1, None, "forged", None, 1, 0)
+            .unwrap();
+        write_checkpoint(&d.join(CHECKPOINT_FILE), &b.ckpt, &f.segments(false).unwrap()).unwrap();
         drop(b);
         assert!(Body::verify(&d).unwrap_err().contains("replay"));
         let _ = std::fs::remove_dir_all(&d);
@@ -2017,7 +2398,7 @@ mod tests {
         assert!(Body::open_rw(&d).unwrap_err().contains("another process"));
         // Recovery after the lease expired returns the step to pending.
         assert_eq!(b.task_recover(l.until_ms + 1).unwrap(), 1);
-        assert_eq!(b.ledger().get(t).unwrap().status, "pending");
+        assert_eq!(b.ledger().unwrap().get(t).unwrap().status, "pending");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -2099,7 +2480,7 @@ mod tests {
         let cp = dir.join(CHECKPOINT_FILE);
         let good = {
             let (c, f, _) = read_checkpoint(&cp).unwrap();
-            (c, f.segments().unwrap())
+            (c, f.segments(false).unwrap())
         };
         // Every older format (v1 atlas + ledger, v2 + code, v3 + skills, ...) opens and verifies with exactly its
         // segments; the faculties it lacks start empty.
@@ -2107,8 +2488,12 @@ mod tests {
         for (i, format) in FORMATS[..FORMATS.len() - 1].iter().enumerate() {
             rewrite_checkpoint(&cp, format, &upto(i + 1), &good);
             let b = Body::open(&dir).unwrap();
-            assert_eq!(b.ledger().progress().pending, 1, "{format}");
-            assert!(b.code_edits().is_empty() && b.skills().is_empty() && b.competence().domains() == 0);
+            assert_eq!(b.ledger().unwrap().progress().pending, 1, "{format}");
+            assert!(
+                b.code_edits().unwrap().is_empty()
+                    && b.skills().unwrap().is_empty()
+                    && b.competence().unwrap().domains() == 0
+            );
             assert!(Body::verify(&dir).is_ok(), "{format}");
         }
         let mut b = Body::open_rw(&dir).unwrap();
@@ -2125,7 +2510,7 @@ mod tests {
         // loss of a faculty, no data an older reader would drop).
         let good = {
             let (c, f, _) = read_checkpoint(&cp).unwrap();
-            (c, f.segments().unwrap())
+            (c, f.segments(false).unwrap())
         };
         let all = upto(FORMATS.len());
         let previous = FORMATS[FORMATS.len() - 2];
@@ -2158,11 +2543,193 @@ mod tests {
         let t2 = b.task_add(None, "b", None, 1).unwrap();
         b.task_dep(t2, t1).unwrap();
         assert_eq!(b.task_dep(t1, t2).unwrap_err(), "cycle");
-        assert_eq!(b.status().seq, 5);
+        assert_eq!(b.status().unwrap().seq, 5);
         drop(b);
         let mut ro = Body::open(&d).unwrap();
         assert_eq!(ro.task_add(None, "c", None, 1).unwrap_err(), "read_only");
         assert!(Body::verify(&d).unwrap().records == 5);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A body with every faculty filled: two atlas states and an edge proven 3 times, a skill over it, two tasks,
+    /// competence outcomes. Folded; returns (dir, skill start state).
+    fn full_body(name: &str) -> (PathBuf, String) {
+        let d = tmp(name);
+        let mut b = Body::create(&d).unwrap();
+        let s1 = b.observe_tree("mail", &screen("Inbox", &["Compose"])).unwrap();
+        let s2 = b.observe_tree("mail", &screen("Compose", &["Send"])).unwrap();
+        for _ in 0..3 {
+            b.record(&s1.id, &act("click", "button:Compose"), &s2.id, true).unwrap();
+        }
+        b.skill_compile("open_compose", &s1.id, &s2.id, 3).unwrap();
+        b.task_add(None, "one", None, 3).unwrap();
+        b.task_add(None, "two", None, 3).unwrap();
+        b.competence_record("app:mail", true).unwrap();
+        b.competence_record("tool:send", false).unwrap();
+        b.fold().unwrap();
+        (d, s1.id)
+    }
+
+    #[test]
+    fn open_decodes_a_faculty_only_when_it_is_used() {
+        let (d, _) = full_body("lazy");
+        let eager = Body::open(&d).unwrap().status().unwrap();
+        let b = Body::open(&d).unwrap();
+        assert_eq!(b.fac.0.loaded(), [false; 5], "open decodes nothing");
+        assert_eq!(b.skills().unwrap().len(), 1);
+        assert_eq!(
+            b.fac.0.loaded(),
+            [false, false, false, true, false],
+            "a skill list never decodes the atlas"
+        );
+        assert!(b.competence_assess("app:mail").unwrap().total > 0.0);
+        assert_eq!(b.fac.0.loaded(), [false, false, false, true, true]);
+        assert_eq!(b.status().unwrap(), eager, "lazy answers equal eager ones");
+        assert_eq!(b.fac.0.loaded(), [true; 5]);
+        // Debug names what is decoded, never the content.
+        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true])"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_damaged_segment_fails_only_where_it_is_used_and_every_time() {
+        let (d, _) = full_body("lazy-damage");
+        let cp = d.join(CHECKPOINT_FILE);
+        let off = PartitionReader::open(&cp)
+            .unwrap()
+            .segment("atlas/json")
+            .unwrap()
+            .offset;
+        let mut bytes = std::fs::read(&cp).unwrap();
+        bytes[off as usize + 1] ^= 0x20;
+        std::fs::write(&cp, &bytes).unwrap();
+        let b = Body::open(&d).unwrap();
+        assert_eq!(
+            b.ledger().unwrap().progress().pending,
+            2,
+            "the ledger does not need the atlas"
+        );
+        assert_eq!(b.skills().unwrap().len(), 1);
+        for _ in 0..2 {
+            assert!(
+                b.atlas().unwrap_err().starts_with("body_damaged"),
+                "fails on every use, never empty"
+            );
+        }
+        assert!(b.status().is_err());
+        assert!(b.skill_suggest("mail", 1).is_err());
+        drop(b);
+        // A writer may still add tasks, but a fold refuses to carry the damaged bytes on (fail closed).
+        let mut w = Body::open_rw(&d).unwrap();
+        w.task_add(None, "three", None, 1).unwrap();
+        assert!(w.fold().unwrap_err().starts_with("body_damaged"));
+        drop(w);
+        assert!(Body::verify(&d).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_fold_that_copies_unused_faculties_equals_a_decoded_fold() {
+        let (d, _) = full_body("lazy-fold");
+        let mut w = Body::open_rw(&d).unwrap();
+        w.competence_record("app:mail", true).unwrap();
+        w.fold().unwrap();
+        assert_eq!(
+            w.fac.0.loaded(),
+            [false, false, false, false, true],
+            "only the changed faculty decoded"
+        );
+        drop(w);
+        let copied = read_checkpoint(&d.join(CHECKPOINT_FILE)).unwrap();
+        let decoded = copied.1.segments(false).unwrap();
+        assert_eq!(
+            copied.1.segments(true).unwrap(),
+            decoded,
+            "copied bytes equal a decode and encode"
+        );
+        assert!(Body::verify(&d).unwrap().checkpoint_matches);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn tail_records_wait_for_their_faculty_and_equal_an_eager_replay() {
+        let (d, s1) = full_body("lazy-tail");
+        {
+            let mut w = Body::open_rw(&d).unwrap();
+            w.set_auto_fold(0);
+            let s3 = w.observe_tree("mail", &screen("Sent", &["Back"])).unwrap();
+            w.record(&s1, &act("click", "button:Send"), &s3.id, true).unwrap();
+            w.task_add(None, "three", None, 1).unwrap();
+            w.competence_record("app:mail", true).unwrap();
+            w.skill_forget("open_compose").unwrap();
+        }
+        let b = Body::open(&d).unwrap();
+        assert_eq!(b.fac.0.loaded(), [false; 5], "tail records are not applied at open");
+        assert_eq!(b.seq - b.ckpt.seq, 5);
+        assert!(
+            b.skills().unwrap().is_empty(),
+            "a deferred forget is applied on first use"
+        );
+        assert_eq!(b.fac.0.loaded(), [false, false, false, true, false]);
+        assert_eq!(b.ledger().unwrap().progress().pending, 3);
+        let lazy = b.status().unwrap();
+        // The same body replayed record by record (history at the end of time) gives the same state.
+        let eager = Body::history_at(&d, u64::MAX).unwrap().status().unwrap();
+        assert_eq!(
+            (lazy.atlas, lazy.tasks, lazy.skills, lazy.competence_domains),
+            (eager.atlas, eager.tasks, eager.skills, eager.competence_domains)
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_tail_record_that_breaks_a_rule_fails_where_it_is_used() {
+        let (d, _) = full_body("lazy-badtail");
+        let b = Body::open(&d).unwrap();
+        // A well-chained record whose operation the ledger refuses (unknown tasks): only a forger writes this.
+        let op = serde_json::to_string(&Op::TaskDep { task: 98, needs: 99 }).unwrap();
+        let (seq, t) = (b.seq + 1, b.last_t + 1);
+        let h = record_hash(seq, t, &b.head, &op);
+        let line = format!("{seq} {t} {} {h} {op}\n", b.head);
+        drop(b);
+        let jp = d.join(journal_name(0));
+        let mut f = OpenOptions::new().append(true).open(&jp).unwrap();
+        f.write_all(line.as_bytes()).unwrap();
+        drop(f);
+        let b = Body::open(&d).unwrap();
+        assert_eq!(b.skills().unwrap().len(), 1, "other faculties still answer");
+        for _ in 0..2 {
+            assert!(b.ledger().unwrap_err().starts_with("body_damaged"));
+        }
+        assert!(Body::verify(&d).unwrap_err().contains("breaks a faculty rule"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_tail_of_big_records_folds_before_the_record_count() {
+        let d = tmp("fold-bytes");
+        let mut b = Body::create(&d).unwrap();
+        let title = "t".repeat(400);
+        let mut folded_at = None;
+        for i in 0..1_000u64 {
+            b.task_add(None, &title, None, 1).unwrap();
+            let st = b.status().unwrap();
+            if st.tail_records == 0 {
+                folded_at = Some((i + 1, st.journal_bytes));
+                break;
+            }
+        }
+        let (records, bytes) = folded_at.expect("folded by bytes");
+        assert!(
+            records < DEFAULT_AUTO_FOLD && bytes >= AUTO_FOLD_MIN_BYTES,
+            "{records} records, {bytes} bytes"
+        );
+        // Off means off: auto-fold 0 never folds, by records or by bytes.
+        b.set_auto_fold(0);
+        for _ in 0..200 {
+            b.task_add(None, &title, None, 1).unwrap();
+        }
+        assert_eq!(b.status().unwrap().tail_records, 200);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

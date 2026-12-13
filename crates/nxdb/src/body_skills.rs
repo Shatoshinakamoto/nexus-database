@@ -178,8 +178,9 @@ impl Skills {
     }
 
     /// Checks a new skill (on write and on every replay, CWE-20). States must be known to `atlas` at this point
-    /// of the journal.
-    pub(crate) fn check_add(&self, name: &str, r: &SkillRec, atlas: &Atlas) -> Result<(), String> {
+    /// of the journal; with `None` (a checkpoint decoded on its own, NXDB-58.5b) only the shape is checked, in the
+    /// same order, and `verify` proves the checkpoint equal to a replay that checked the states.
+    pub(crate) fn check_add(&self, name: &str, r: &SkillRec, atlas: Option<&Atlas>) -> Result<(), String> {
         check_name(name)?;
         if self.skills.contains_key(name) {
             return Err("skill_exists".into());
@@ -199,13 +200,14 @@ impl Skills {
                 return Err("bad_export".into());
             }
         }
-        if atlas.app_of(&r.start_state) != Some(r.app.as_str()) {
+        if atlas.is_some_and(|a| a.app_of(&r.start_state) != Some(r.app.as_str())) {
             return Err("unknown_state".into());
         }
         let mut prev = r.start_state.as_str();
         for s in &r.steps {
             s.action.key()?;
-            if s.expect_from != prev || atlas.app_of(&s.expect_from).is_none() || atlas.app_of(&s.expect_to).is_none() {
+            let known = |st: &str| atlas.is_none_or(|a| a.app_of(st).is_some());
+            if s.expect_from != prev || !known(&s.expect_from) || !known(&s.expect_to) {
                 return Err("unknown_state".into());
             }
             if let Some(p) = &s.param {
@@ -224,7 +226,15 @@ impl Skills {
         Ok(())
     }
 
-    pub(crate) fn apply_add(&mut self, name: &str, mut r: SkillRec, atlas: &Atlas, t: u64) -> Result<(), String> {
+    /// Adds a checked skill. `atlas` as in [`Skills::check_add`] (`None` for a journal-tail record applied when
+    /// the skills are first used: shape checks only, like a checkpoint).
+    pub(crate) fn apply_add(
+        &mut self,
+        name: &str,
+        mut r: SkillRec,
+        atlas: Option<&Atlas>,
+        t: u64,
+    ) -> Result<(), String> {
         self.check_add(name, &r, atlas)?;
         r.created_ms = t;
         r.updated_ms = t;
@@ -258,9 +268,10 @@ impl Skills {
             .ok_or_else(|| "unknown_skill".into())
     }
 
-    /// Rebuilds the faculty from a checkpoint (shape checks; the atlas checks were made when each skill was added
-    /// and the atlas never forgets a state).
-    pub(crate) fn from_checkpoint(c: BTreeMap<String, SkillRec>, atlas: &Atlas) -> Result<Self, String> {
+    /// Rebuilds the faculty from a checkpoint, shape checks only (NXDB-58.5b: a skill list must not decode the
+    /// atlas). The atlas checks were made when each skill was added (the atlas never forgets a state), and `verify`
+    /// proves the checkpoint equal to a replay that makes them again.
+    pub(crate) fn from_checkpoint(c: BTreeMap<String, SkillRec>) -> Result<Self, String> {
         if c.len() > MAX_SKILLS {
             return Err("skills checkpoint above the caps".into());
         }
@@ -274,7 +285,7 @@ impl Skills {
                     fail: 0,
                     ..r.clone()
                 },
-                atlas,
+                None,
             )
             .map_err(|_| "skills checkpoint: bad skill".to_string())?;
             s.skills.insert(

@@ -1,5 +1,30 @@
 # Security log
 
+## 2026-12-13 — Body faculties checked and decoded on first use (NXDB-58.5b)
+- **Type:** hardening (same integrity checks moved from open to first use; fail closed kept)
+- **CVE / CWE / advisory:** none; controls for CWE-20, CWE-345, CWE-362, CWE-400
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`Lazy`, `Faculties`, open, fold, verify), `crates/nxdb/src/body_skills.rs`
+  (`check_add` with an optional atlas), `crates/nxdb/src/mcp_body.rs` (code `body_damaged`), callers of the faculty
+  views (`bin/nxdb.rs`, `body_code.rs`, tests, bench)
+- **What changed:** an open checks the checkpoint's attributes, segment rule and sizes and the hash chain of the
+  journal tail, but reads, SHA-checks and decodes a faculty's segment, and applies its tail records, only when a call
+  first needs that faculty. A chunk, decode or rule failure is `body_damaged` on every use of that faculty (the source
+  is kept; it never becomes an empty faculty) and other faculties keep answering; a fold refuses to carry damaged
+  bytes on. Tail records held per faculty are capped at 1 MiB of lines (CWE-400); one decoder at a time per faculty
+  with a fixed lock order (skills may lock the atlas, never the reverse; CWE-362). Skills read from a checkpoint or
+  the tail get shape checks only. A fold copies an undecoded faculty's checked bytes only for current-format
+  checkpoints; `verify` decodes every segment on both sides and compares encodings.
+- **Why it is secure now:** no byte is used before its chunk matched the manifest (NIST SI-7, CWE-345) and no record
+  before it matched the chain; damage is reported where it is, every time, never silently skipped.
+- **Accepted risk:** a forged skill whose screens are not in the atlas (written by someone who can already rewrite the
+  folder) is accepted by a read until `nxdb body verify`, which replays in journal order with every check and
+  refuses it; the run engine checks every step against the live screen anyway. A forged tail record that breaks a
+  rule is reported at the first use of its faculty instead of at open.
+- **Verification:** `cargo test --release -p nxdb` (all suites pass; six new `body::tests`: lazy open, damaged segment,
+  copied fold, deferred tail, rule-breaking tail record, fold by bytes); `cargo clippy -p nxdb --all-targets -- -D
+  warnings` clean.
+
 ## 2026-12-13 — Competence ledger: bounded, validated outcomes in the body journal (NXDB-58.10)
 - **Type:** hardening (new faculty fed by agents and models; fail closed)
 - **CVE / CWE / advisory:** none; controls for CWE-20, CWE-190, CWE-209, CWE-345, CWE-400, CWE-770; OWASP LLM06

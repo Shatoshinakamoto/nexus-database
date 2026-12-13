@@ -1,5 +1,8 @@
 # NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)
 
+> **Update 2026-12-13 (NXDB-58.5b):** the reopen to the first skill list now takes 2.4 ms against embodb's 2.8
+> (3.1 with its atlas), folded or not: [nxdb58-fast-open.md](nxdb58-fast-open.md).
+
 Row NXDB-58.5 (plan section 2.16) carries EMB-5 into NXDB: "routes proven `min_successes` times become named skills
 with parameters, step checks, `diverged` replans, run counts; done when skill replay and divergence tests pass".
 Code: `crates/nxdb/src/body_skills.rs`, wired into `crates/nxdb/src/body.rs` (format `nxdb-embodied-v3`),
