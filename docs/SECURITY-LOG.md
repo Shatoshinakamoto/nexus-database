@@ -1,5 +1,24 @@
 # Security log
 
+## 2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c)
+- **Type:** hardening (new untrusted-input surface: store records in the journal and checkpoint)
+- **CVE / CWE / advisory:** none; considered CWE-20 (input validation), CWE-400 / CWE-770 (unbounded growth),
+  CWE-345 (data authenticity), CWE-362 (read-decide-write races)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_records.rs` (new), `crates/nxdb/src/body.rs` (`Op::Rec`, `records/kb`,
+  `Body::stores_write`, `stores_change`, tail header byte 154)
+- **What changed:** a generic store faculty. Every kind is an allow-listed name (`[a-z0-9_]`, 32 bytes), keys are
+  at most 512 bytes without control characters, values at most 16 KiB of JSON written in one canonical spelling,
+  at most 64 sets per change and 500,000 entries per body. A change is checked in full before it is journaled and
+  applied all-or-nothing; `stores_change` reads and writes under the body's writer lock.
+- **Why it is secure now:** input validation at the trust boundary (ASVS V5.1, NIST SI-10); records sit in the same
+  hash-chained journal and SHA-256-checked checkpoint as every other faculty (NIST SI-7); bounds cap memory and disk
+  (CWE-770); a checkpoint or journal whose stored spelling is not canonical is refused, so one record cannot hash
+  two ways. A v10 reader that meets a tail index naming the new faculty ignores the index (it requires the byte
+  it does not know to be zero) and replays the tail.
+- **Verification:** `cargo test -p nxdb --offline` (all pass, new tests above), clippy -D warnings clean, Windows
+  `cargo check --target x86_64-pc-windows-msvc` clean.
+
 ## 2026-12-14 — Explain events read from an unchecked anchor, accepted only on the body's head (NXDB-58.34b)
 - **Type:** hardening review of a speed change + accepted risk (narrower check scope for explain)
 - **CVE / CWE / advisory:** none; considered CWE-345 (data authenticity), CWE-20 (untrusted journal bytes used as a

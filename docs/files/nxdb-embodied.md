@@ -1,4 +1,4 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.tail`, `code-before/`, `body.lock` (`nxdb-embodied-v10`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.tail`, `code-before/`, `body.lock` (`nxdb-embodied-v11`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v2`, NXDB-58.3b; `v1` still read), at the end of
 this page.
@@ -33,7 +33,7 @@ crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v10` (written since NXDB-58.0b: the v9 segments; its writers write journal lines v2, [below](#journal-line)); `-v9` since NXDB-58.11b (the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes v10) |
+| `body_format` | string | `nxdb-embodied-v11` (written since NXDB-58.0c: the v10 segments plus `records/kb`, the store faculty); `-v10` since NXDB-58.0b ( the v9 segments; its writers write journal lines v2, [below](#journal-line)); `-v9` since NXDB-58.11b (the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes v10) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |
@@ -46,10 +46,10 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 `{id: task}`, `code/json` = `{id: edit}` (since v2), `skills/json` = `{name: skill}` (since v3), `competence/json` =
 `{domain: [[ok, weight, at], ...]}` (v4 only), `competence/kb` = the same map as keyed blocks (since v5, below),
 `trails/kb` = the trails faculty as keyed blocks (since v6, below), `waits/kb` = the learned waits as keyed blocks
-(since v7, below), `done/kb` = the done criteria as keyed blocks (since v8, below); strict JSON (unknown keys refused), at most 1 GiB each.
+(since v7, below), `done/kb` = the done criteria as keyed blocks (since v8, below), `records/kb` = the store faculty as keyed blocks, key `<kind>\n<key>`, value the entry's canonical JSON text (since v11, NXDB-58.0c; read whole, not by key); strict JSON (unknown keys refused), at most 1 GiB each.
 
 **Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
-+ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`; v8: + `done/kb`; v9: the same segments as v8).
++ code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`; v8: + `done/kb`; v9 and v10: the same segments as v8; v11: + `records/kb`).
 The magic of each keyed segment says how its blocks are laid out (KB1, KB2 or KB4), so a v8 checkpoint whose keyed
 segments are KB2 reads as before; a v9 writer writes KB4.
 A missing one, or
@@ -277,7 +277,8 @@ tries again after the next interval (PC check NXDB-PC-10). Removed by a fold, a 
 | 120..152 | `head` | record S's `h` |
 | 152 | `facs` | one bit per faculty with records in (checkpoint, S] (bit numbers of `faculty_of`; bit 5 = trails) |
 | 153 | `covered` | faculties whose changes the blocks hold: keyed faculties only (bit 4 competence, 5 trails, 6 waits, 7 done), each also set in `facs`; may be 0 (NXDB-58.5e; a 58.11d writer wrote exactly bit 5, and a 58.11d reader ignores any other value) |
-| 154..160 | zero | must be 0 |
+| 154 | `facs` high | faculty bits 8.. (bit 8 = the store faculty, NXDB-58.0c); 0 when the index names no such faculty, so an older reader (which requires 154..160 zero) ignores an index that names one |
+| 155..160 | zero | must be 0 |
 | 160..168 | `kb_len` | u64 LE: bytes of keyed blocks after the header (the rest of the file) |
 | 168..200 | `kb_sha` | the blocks' KB4 index hash (as `kb_index_sha256`) |
 | 200..232 | header hash | SHA-256(`NXDB-BODY-TAIL-V1\0` + bytes 0..200) |
@@ -495,3 +496,20 @@ operations and one checkpoint segment under a new format name: one line in `FORM
   done check) then follow it until the next fold; the same person could rewrite
   the journal and checkpoint too. `verify` catches it (the index is compared with a replay); deleting `body.tail` is
   always safe.
+
+## Store faculty records (`rec`, NXDB-58.0c)
+
+The smaller embodied stores (preferences, affordances, prospective triggers, receipts, vault entries, sagas, ...)
+keep their entries in one faculty (`crates/nxdb/src/body_records.rs`, faculty number 8). A change is one journal
+record:
+
+```
+{"k":"rec","sets":[{"kind":"<kind>","key":"<key>","v":<json>}, {"kind":"<kind>","key":"<key>"}]}
+```
+
+A set with `v` stores the value; one without removes the entry. Every set of a record applies, or none (1..64 sets).
+Kinds are 1..32 bytes of `[a-z0-9_]` starting with a letter; keys 1..512 bytes without control characters; values at
+most 16 KiB of JSON, stored in serde_json's canonical text; at most 500,000 entries per body. The rules are checked on
+write, on replay and on checkpoint load. Each store module (`body_<kind>.rs`) documents its own kind, keys and value
+shape and re-checks every value it reads.
+

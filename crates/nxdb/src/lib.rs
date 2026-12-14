@@ -50,6 +50,7 @@ mod body_kb;
 /// NXDB-58.2: task ledger faculty (EMB-2 carried into NXDB).
 pub mod body_ledger;
 /// NXDB-58.5: the skill library of a body (EMB-5).
+pub mod body_records;
 pub mod body_skills;
 /// NXDB-58.11: associative trails of a body (EMB-11): learned links and named trails.
 pub mod body_trails;

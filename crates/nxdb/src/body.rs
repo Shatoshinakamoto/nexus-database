@@ -1,6 +1,6 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v10` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v11` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
 //          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11), the
@@ -10,7 +10,8 @@
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v10`; v1..v9 still read; see SEGMENTS; v10 = v9's segments, journal lines v2):
+// Folder layout (format `nxdb-embodied-v11`; v1..v10 still read; see SEGMENTS; v10 = v9's segments, journal lines v2;
+// v11 adds `records/kb`, the NXDB-58.0c store faculty):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
 //                               `competence/json` in v4; trails: `trails/kb` keyed blocks since v6; waits:
@@ -70,6 +71,7 @@ use crate::body_done::{self, Done, DoneCheckReport, DoneSpec};
 use crate::body_explain;
 use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
+use crate::body_records::{self, RecSet, Records};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
 use crate::body_waits::{self, WaitRecommendation, Waits};
@@ -85,9 +87,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.0b: v10 holds v9's segments; its
-/// writers write journal lines v2 (the hash once, in base64url: about 40 % fewer bytes per record).
-pub const FORMAT: &str = "nxdb-embodied-v10";
+/// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.0c: v11 adds the records faculty
+/// (`records/kb`, the smaller embodied stores); otherwise v10's segments and journal lines v2.
+pub const FORMAT: &str = "nxdb-embodied-v11";
+/// The format before NXDB-58.0c (no records faculty): still read. NXDB-58.0b: v10 holds v9's segments; its writers
+/// write journal lines v2 (the hash once, in base64url: about 40 % fewer bytes per record).
+pub const FORMAT_V10: &str = "nxdb-embodied-v10";
 /// The format before NXDB-58.3 (no code edits): still read; a writer's next checkpoint is the current format.
 pub const FORMAT_V1: &str = "nxdb-embodied-v1";
 /// The format before NXDB-58.5 (no skills): still read.
@@ -110,13 +115,14 @@ pub const FORMAT_V8: &str = "nxdb-embodied-v8";
 pub const FORMAT_V9: &str = "nxdb-embodied-v9";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 10] = [
-    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9, FORMAT,
+const FORMATS: [&str; 11] = [
+    FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9, FORMAT_V10,
+    FORMAT,
 ];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
 /// Checkpoint segments: name, the format version that brought it in, the last version that holds it.
-const SEGMENTS: [(&str, usize, usize); 9] = [
+const SEGMENTS: [(&str, usize, usize); 10] = [
     ("atlas/json", 1, NOW),
     ("ledger/json", 1, NOW),
     ("code/json", 2, NOW),
@@ -126,6 +132,7 @@ const SEGMENTS: [(&str, usize, usize); 9] = [
     ("trails/kb", 6, NOW),
     ("waits/kb", 7, NOW),
     ("done/kb", 8, NOW),
+    ("records/kb", 11, NOW),
 ];
 /// Longest competence domain name (bytes), as `body_competence::check_domain` allows.
 const MAX_DOMAIN_BYTES: usize = 128;
@@ -162,7 +169,7 @@ pub const AUTO_FOLD_SKILLS_SHARE: u64 = 16;
 /// NXDB-58.5d: faculties read by key (bits of `faculty_of`: competence, trails, waits, done), read in tens of
 /// microseconds: their data in the checkpoint or one of their records in the tail keeps the tighter NXDB-58.5c rule
 /// ([`AUTO_FOLD_MIN_BYTES`]).
-pub const KEYED_FACULTIES: u8 = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7);
+pub const KEYED_FACULTIES: Facs = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7);
 /// NXDB-58.5c: a writer that closes with at least this many tail bytes, or a 64th of the checkpoint, whichever is
 /// larger, folds first, so a body is left folded (as SQLite checkpoints its write-ahead log when the last
 /// connection closes) and the next open replays almost nothing. Off when auto-fold is 0.
@@ -199,6 +206,10 @@ pub const TAIL_MARK_BYTES: u64 = 1280;
 const TAIL_MARK_SHARE: u64 = 48;
 /// Largest tail index (bytes of keyed blocks): a bigger one is neither written nor read (CWE-400).
 const MAX_TAIL_INDEX_BYTES: u64 = 64 << 20;
+/// A set of faculties, one bit per `faculty_of` number (u16 since the records faculty, number 8, NXDB-58.0c).
+type Facs = u16;
+/// Faculties a body has (atlas, ledger, code, skills, competence, trails, waits, done criteria, records).
+const NFAC: usize = 9;
 /// Faculty number of the trails (`faculty_of`).
 const TRAILS_FAC: usize = 5;
 /// NXDB-58.5e: faculty numbers of competence, waits and done criteria (`faculty_of`), which the tail index also
@@ -206,6 +217,8 @@ const TRAILS_FAC: usize = 5;
 const COMPETENCE_FAC: usize = 4;
 const WAITS_FAC: usize = 6;
 const DONE_FAC: usize = 7;
+/// NXDB-58.0c: faculty number of the records (`faculty_of`); read whole (not keyed), so it never sets the tight fold rule.
+const RECORDS_FAC: usize = 8;
 /// NXDB-58.5e: key prefixes of the competence, waits and done entries of a tail index (the trails' keys start with a
 /// lower-case letter or `#`, so no key of one faculty can be another's).
 const TAIL_COMPETENCE: &str = "C:";
@@ -341,6 +354,8 @@ pub enum Op {
     WaitObserve { app: String, edge: String, ms: u32 },
     /// The done criteria of a task type were set or replaced (NXDB-58.32; an operator action, never a model tool).
     DoneRegister { spec: DoneSpec },
+    /// NXDB-58.0c: one change of the records faculty (the smaller embodied stores): every set applies, or none.
+    Rec { sets: Vec<RecSet> },
 }
 
 /// Journal-tail operations one faculty may hold before it is decoded (bytes of their journal lines). Past this the
@@ -1023,6 +1038,27 @@ fn dec_done(b: &[u8], ops: &[(Op, u64)]) -> Result<Done, String> {
     with_ops(d, ops, done_op)
 }
 
+/// NXDB-58.0c: the records faculty from a v11 `records/kb` segment; an older body (no segment) has none.
+fn dec_records(b: &[u8], ops: &[(Op, u64)]) -> Result<Records, String> {
+    let r = if b == b"{}" {
+        Records::default()
+    } else {
+        Records::from_checkpoint(body_kb::decode_all::<String>(
+            b,
+            body_records::MAX_ENTRIES,
+            body_records::MAX_MAP_KEY_BYTES,
+        )?)?
+    };
+    with_ops(r, ops, records_op)
+}
+
+fn records_op(r: &mut Records, op: &Op, _t: u64) -> Result<(), String> {
+    match op {
+        Op::Rec { sets } => r.apply(sets),
+        _ => Err("not a records operation".into()),
+    }
+}
+
 fn done_op(d: &mut Done, op: &Op, _t: u64) -> Result<(), String> {
     match op {
         Op::DoneRegister { spec } => d.apply_register(spec),
@@ -1030,7 +1066,8 @@ fn done_op(d: &mut Done, op: &Op, _t: u64) -> Result<(), String> {
     }
 }
 
-/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails, 6 waits, 7 done criteria.
+/// Faculty of an operation: 0 atlas, 1 ledger, 2 code, 3 skills, 4 competence, 5 trails, 6 waits, 7 done criteria,
+/// 8 records (NXDB-58.0c).
 fn faculty_of(op: &Op) -> usize {
     match op {
         Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } => 0,
@@ -1046,6 +1083,7 @@ fn faculty_of(op: &Op) -> usize {
         Op::TrailTouch { .. } | Op::TrailEnd { .. } | Op::TrailSave { .. } | Op::TrailForget { .. } => 5,
         Op::WaitObserve { .. } => 6,
         Op::DoneRegister { .. } => 7,
+        Op::Rec { .. } => 8,
     }
 }
 
@@ -1059,6 +1097,8 @@ struct Faculties {
     trails: Lazy<Trails>,
     waits: Lazy<Waits>,
     done: Lazy<Done>,
+    /// NXDB-58.0c: the records faculty (the smaller embodied stores, see `body_records.rs`).
+    records: Lazy<Records>,
     /// Picture-match radius set before the atlas was decoded (runtime setting, applied when it is).
     radius: Option<u32>,
     /// The competence segment is keyed blocks (v5) rather than one JSON object (v4).
@@ -1069,7 +1109,7 @@ struct Faculties {
     /// NXDB-58.5d: per faculty (numbers of `faculty_of`), the encoding the last fold wrote for it while it was
     /// decoded, kept until the faculty changes (`apply`), so the next fold copies it instead of encoding again: a
     /// fold encodes only what changed. Writers only (readers never fold).
-    clean: [Option<Vec<u8>>; 8],
+    clean: [Option<Vec<u8>>; NFAC],
 }
 
 impl Faculties {
@@ -1083,6 +1123,7 @@ impl Faculties {
             trails: Lazy::ready(Trails::default()),
             waits: Lazy::ready(Waits::default()),
             done: Lazy::ready(Done::default()),
+            records: Lazy::ready(Records::default()),
             radius: None,
             competence_kb: true,
             current_format: true,
@@ -1335,6 +1376,10 @@ impl Faculties {
         self.done.get(&dec_done)
     }
 
+    fn records(&self) -> Result<&Records, String> {
+        self.records.get(&dec_records)
+    }
+
     /// One edge's settle samples without decoding the waits faculty (NXDB-58.30): the block that holds the edge is
     /// read and checked, and the edge's journal-tail records waiting for the faculty are applied on top (the checks
     /// a checkpoint gets; `verify` replays with every check). `None` when the faculty is decoded or the body has no
@@ -1491,7 +1536,7 @@ impl Faculties {
     }
 
     /// Which faculties are decoded (atlas, ledger, code, skills, competence, trails, waits, done criteria).
-    fn loaded(&self) -> [bool; 8] {
+    fn loaded(&self) -> [bool; NFAC] {
         [
             self.atlas.is_loaded(),
             self.ledger.is_loaded(),
@@ -1501,6 +1546,7 @@ impl Faculties {
             self.trails.is_loaded(),
             self.waits.is_loaded(),
             self.done.is_loaded(),
+            self.records.is_loaded(),
         ]
     }
 
@@ -1521,7 +1567,8 @@ impl Faculties {
             4 => competence_op(self.competence_mut()?, op, t),
             5 => trails_op(self.trails.get_mut(&dec_trails)?, op, t),
             6 => waits_op(self.waits.get_mut(&dec_waits)?, op, t),
-            _ => done_op(self.done.get_mut(&dec_done)?, op, t),
+            7 => done_op(self.done.get_mut(&dec_done)?, op, t),
+            _ => records_op(self.records.get_mut(&dec_records)?, op, t),
         }
     }
 
@@ -1548,7 +1595,8 @@ impl Faculties {
             4 => self.competence.defer(line, bytes)?,
             5 => self.trails.defer(line, bytes)?,
             6 => self.waits.defer(line, bytes)?,
-            _ => self.done.defer(line, bytes)?,
+            7 => self.done.defer(line, bytes)?,
+            _ => self.records.defer(line, bytes)?,
         };
         if kept {
             return Ok(fac);
@@ -1564,9 +1612,9 @@ impl Faculties {
     /// NXDB-58.11d: marks the records `skip` covers as skipped for every faculty in `facs` (bit = faculty number),
     /// and gives the faculties in `covered` (NXDB-58.5e: any keyed one) the tail index that answers for them. Only
     /// right before the tail after the index's record is scanned (no faculty decoded yet).
-    fn attach_skip(&mut self, facs: u8, covered: u8, skip: &Arc<Skip>, tail: Arc<TailIx>) -> Result<(), String> {
+    fn attach_skip(&mut self, facs: Facs, covered: Facs, skip: &Arc<Skip>, tail: Arc<TailIx>) -> Result<(), String> {
         let bit = |f: usize| facs & (1 << f) != 0;
-        let srcs: [(usize, &mut Mutex<Src>); 8] = [
+        let srcs: [(usize, &mut Mutex<Src>); NFAC] = [
             (0, &mut self.atlas.src),
             (1, &mut self.ledger.src),
             (2, &mut self.code.src),
@@ -1575,6 +1623,7 @@ impl Faculties {
             (TRAILS_FAC, &mut self.trails.src),
             (WAITS_FAC, &mut self.waits.src),
             (DONE_FAC, &mut self.done.src),
+            (RECORDS_FAC, &mut self.records.src),
         ];
         for (f, m) in srcs {
             if !bit(f) {
@@ -1611,8 +1660,8 @@ impl Faculties {
     /// NXDB-58.5e: the keyed faculties (bit = faculty number) a tail index can answer for now: decoded, with every
     /// change since the checkpoint tracked (not past the tracking caps). A faculty decoded from the checkpoint tracks
     /// its deferred tail records too, as they are applied at its decode.
-    fn tracked(&self) -> u8 {
-        let mut b = 0u8;
+    fn tracked(&self) -> Facs {
+        let mut b: Facs = 0;
         if self.trails.cell.get().is_some_and(Trails::tracks_changes) {
             b |= 1 << TRAILS_FAC;
         }
@@ -1639,7 +1688,7 @@ impl Faculties {
     /// # Errors
     /// A changed key the faculty does not hold (cannot happen: nothing is ever removed from these faculties), or
     /// sizes past the keyed-block index fields.
-    fn tail_index(&self, want: u8) -> Result<(u8, Vec<u8>), String> {
+    fn tail_index(&self, want: Facs) -> Result<(Facs, Vec<u8>), String> {
         let want = want & self.tracked();
         let mut m: BTreeMap<String, TailVal<'_>> = BTreeMap::new();
         if want & (1 << TRAILS_FAC) != 0 {
@@ -1683,7 +1732,7 @@ impl Faculties {
     /// NXDB-58.5d: the keyed faculties (bit = faculty number) whose checkpoint segment holds data (another length
     /// than an empty body's). An older format counts as holding all of them until its next fold writes the current
     /// one. At open only.
-    fn checkpoint_keyed(&mut self) -> u8 {
+    fn checkpoint_keyed(&mut self) -> Facs {
         fn seg_len<T>(l: &mut Lazy<T>) -> u64 {
             l.src
                 .get_mut()
@@ -1707,7 +1756,7 @@ impl Faculties {
     /// of every decoded faculty for the next fold. A faculty not decoded is copied from its checkpoint bytes anyway.
     fn keep_clean(&mut self, segs: Vec<(&'static str, Vec<u8>)>) {
         let loaded = self.loaded();
-        for (i, (_, bytes)) in segs.into_iter().enumerate().take(8) {
+        for (i, (_, bytes)) in segs.into_iter().enumerate().take(NFAC) {
             self.clean[i] = loaded[i].then_some(bytes);
         }
     }
@@ -1753,6 +1802,10 @@ impl Faculties {
             Some(b) => b,
             None => body_kb::encode_paged(&self.done()?.specs, &|_| false)?,
         };
+        let records = match if pass { self.records.raw()? } else { None }.or_else(|| kept(8)) {
+            Some(b) => b,
+            None => body_kb::encode_paged(&self.records()?.map, &|_| false)?,
+        };
         let v = vec![
             ("atlas/json", atlas),
             ("ledger/json", ledger),
@@ -1762,6 +1815,7 @@ impl Faculties {
             ("trails/kb", trails),
             ("waits/kb", waits),
             ("done/kb", done),
+            ("records/kb", records),
         ];
         debug_assert!(v
             .iter()
@@ -1811,7 +1865,7 @@ fn journal_name(base_seq: u64) -> String {
 /// whole-read rules when its index covers every keyed faculty with tail records, capped at [`MAX_DEFERRED_BYTES`]
 /// (the most tail an index covers). With trails data the 16 KiB / 1/32 rule stays (the rule the trails' index was
 /// measured with in NXDB-58.11d; a trails entry is a touch's link lists, far more than an outcome).
-fn fold_rule(tail_facs: u8, ckpt_keyed: u8, indexed: Option<u8>) -> (u64, u64, u64) {
+fn fold_rule(tail_facs: Facs, ckpt_keyed: Facs, indexed: Option<Facs>) -> (u64, u64, u64) {
     let keyed_tail = tail_facs & KEYED_FACULTIES;
     let keyed = (ckpt_keyed & KEYED_FACULTIES) | keyed_tail;
     let (min, share) = if tail_facs & (1 << SKILLS_FAC) != 0 {
@@ -1828,9 +1882,9 @@ fn fold_rule(tail_facs: u8, ckpt_keyed: u8, indexed: Option<u8>) -> (u64, u64, u
 
 /// NXDB-58.5e: the keyed faculties (bit = faculty number) whose segment lengths `lens` (competence, trails, waits,
 /// done) differ from an empty body's, i.e. that hold data.
-fn keyed_bits(lens: [u64; 4]) -> u8 {
+fn keyed_bits(lens: [u64; 4]) -> Facs {
     let empty = empty_keyed_lens();
-    let mut b = 0u8;
+    let mut b: Facs = 0;
     for (i, f) in [COMPETENCE_FAC, TRAILS_FAC, WAITS_FAC, DONE_FAC]
         .into_iter()
         .enumerate()
@@ -2032,6 +2086,7 @@ fn tag_faculty(op: &str) -> Option<usize> {
         ("trail_", 5),
         ("wait_", 6),
         ("done_", 7),
+        ("rec", 8),
     ]
     .iter()
     .find(|(p, _)| tag.starts_with(p))
@@ -2578,6 +2633,7 @@ fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
         trails: Lazy::pending_kb(lazy("trails/kb")?, 5, kb_sha("trails/kb")),
         waits: Lazy::pending_kb(lazy("waits/kb")?, 6, kb_sha("waits/kb")),
         done: Lazy::pending_kb(lazy("done/kb")?, 7, kb_sha("done/kb")),
+        records: Lazy::pending_kb(lazy("records/kb")?, 8, kb_sha("records/kb")),
         radius: None,
         competence_kb: version >= 5,
         current_format: version == FORMATS.len(),
@@ -2739,6 +2795,8 @@ pub struct BodyStatus {
     pub wait_edges: usize,
     /// Task types with done criteria (NXDB-58.32).
     pub done_types: usize,
+    /// Entries of the records faculty per kind (NXDB-58.0c: the smaller embodied stores).
+    pub stores: BTreeMap<String, usize>,
 }
 
 /// A writer left without [`Body::close`] folds as `close` does, best effort (NXDB-58.5c).
@@ -2788,10 +2846,10 @@ pub struct Body {
     /// Journal length when the tail index was last written, or the writer opened or folded.
     tail_mark_len: u64,
     /// Faculties with records after the checkpoint (bit = `faculty_of` number; kept by a writer).
-    tail_facs: u8,
+    tail_facs: Facs,
     /// NXDB-58.5d: the keyed faculties whose data the last checkpoint holds (bit = `faculty_of` number; NXDB-58.5e:
     /// was one flag), which set the fold rule (see [`fold_rule`]) and whether the tail index is written.
-    keyed_data: u8,
+    keyed_data: Facs,
     /// Bytes of keyed blocks in the last tail index written (spaces the next one, see [`TAIL_MARK_SHARE`]).
     tail_ix_bytes: u64,
     /// The record the tail index answers to: the last one this writer wrote, or the one this reader used at open
@@ -2937,7 +2995,7 @@ impl Body {
         } else {
             None
         };
-        let mut facs = 0u8;
+        let mut facs: Facs = 0;
         let (end, tail_seq) = match tail {
             Some((th, seg)) => {
                 let skip = Arc::new(Skip {
@@ -4484,6 +4542,48 @@ impl Body {
         self.fac.0.waits()
     }
 
+    // ---------------------------------------------------------------------------------------------- records
+
+    /// The records faculty (read-only), decoded on first use (NXDB-58.0c). Store modules (`body_<kind>.rs`) read
+    /// their entries through it as a [`body_records::RecordsView`].
+    ///
+    /// # Errors
+    /// As [`Body::atlas`].
+    pub fn stores(&self) -> Result<&Records, String> {
+        self.fac.0.records()
+    }
+
+    /// Writes one change of the records faculty as one journal record: every set applies, or none (NXDB-58.0c).
+    ///
+    /// # Errors
+    /// `bad_kind`, `bad_key`, `value_too_large`, `empty_change`, `too_many_sets`, `too_many_records`, `read_only`,
+    /// `record_too_large` (the journal line cap), journal errors.
+    ///
+    /// # Security
+    /// The change is checked against the faculty's rules before anything is written (CWE-20, CWE-400); the record
+    /// is chained and hashed like every other (NIST SI-7).
+    pub fn stores_write(&mut self, sets: Vec<RecSet>) -> Result<(), String> {
+        self.fac.0.records()?.check(&sets)?;
+        let op = Op::Rec { sets };
+        self.commit(&op, self.next_t())
+    }
+
+    /// Runs a store module's change: `f` reads the records as they stand and answers with its result and the sets
+    /// to write; the sets (when any) are written as one record. Nothing is written when `f` fails.
+    ///
+    /// # Errors
+    /// `f`'s error, or as [`Body::stores_write`].
+    pub fn stores_change<R>(
+        &mut self,
+        f: impl FnOnce(&Records) -> Result<(R, Vec<RecSet>), String>,
+    ) -> Result<R, String> {
+        let (out, sets) = f(self.fac.0.records()?)?;
+        if !sets.is_empty() {
+            self.stores_write(sets)?;
+        }
+        Ok(out)
+    }
+
     /// Records that the screen of `app` settled `settle_ms` after an action on edge `edge_key` (EMB-30
     /// `wait_observe`). The time is clamped to 1..=10,000 ms as embodb clamps it; the last 64 per edge are kept.
     ///
@@ -4636,6 +4736,7 @@ impl Body {
             tail_index_seq: self.tail_seq,
             wait_edges: self.fac.0.waits()?.edges(),
             done_types: self.fac.0.done()?.types(),
+            stores: self.fac.0.records()?.kinds(),
         })
     }
 
@@ -4761,7 +4862,7 @@ impl Body {
         if c.seq == c.base_seq {
             fac.tracking_reset();
         }
-        let (mut facs, mut prev_end, mut prev_head) = (0u8, 0u64, c.base_head.clone());
+        let (mut facs, mut prev_end, mut prev_head) = (0 as Facs, 0u64, c.base_head.clone());
         let mut tail_checked: Option<Result<&str, String>> = None;
         let end = scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |rec, end| {
             let op = parse_op(rec.op, rec.seq)?;
@@ -4916,8 +5017,8 @@ struct TailHead {
     t: u64,
     prev: [u8; 32],
     head: [u8; 32],
-    facs: u8,
-    covered: u8,
+    facs: Facs,
+    covered: Facs,
     kb_len: u64,
     kb_sha: [u8; 32],
 }
@@ -4940,8 +5041,11 @@ impl TailHead {
         }
         b[88..120].copy_from_slice(&self.prev);
         b[120..152].copy_from_slice(&self.head);
-        b[152] = self.facs;
-        b[153] = self.covered;
+        // NXDB-58.0c: faculty bits 8.. sit in byte 154 (zero for bodies without the records faculty, so an older
+        // reader, which requires it zero, simply does not use an index that names them).
+        b[152] = (self.facs & 0xff) as u8;
+        b[153] = (self.covered & 0xff) as u8;
+        b[154] = (self.facs >> 8) as u8;
         b[160..168].copy_from_slice(&self.kb_len.to_le_bytes());
         b[168..200].copy_from_slice(&self.kb_sha);
         let h = tail_head_digest(&b[..200]);
@@ -4953,7 +5057,7 @@ impl TailHead {
     fn decode(b: &[u8]) -> Option<TailHead> {
         let b: &[u8; TAIL_HEAD] = b.get(..TAIL_HEAD)?.try_into().ok()?;
         // SECURITY: nothing of the header is used unless its SHA-256 matches (NIST SI-7, CWE-345).
-        if &b[..8] != TAIL_MAGIC || b[154..160] != [0u8; 6] || tail_head_digest(&b[..200])[..] != b[200..232] {
+        if &b[..8] != TAIL_MAGIC || b[155..160] != [0u8; 5] || tail_head_digest(&b[..200])[..] != b[200..232] {
             return None;
         }
         let u = |at: usize| {
@@ -4976,8 +5080,8 @@ impl TailHead {
             t: u(80),
             prev: h32(88),
             head: h32(120),
-            facs: b[152],
-            covered: b[153],
+            facs: Facs::from(b[152]) | (Facs::from(b[154]) << 8),
+            covered: Facs::from(b[153]),
             kb_len: u(160),
             kb_sha: h32(168),
         })
@@ -5484,6 +5588,8 @@ mod tests {
             .segments(false)
             .unwrap()
             .into_iter()
+            // A v8 checkpoint has no records segment (NXDB-58.0c).
+            .filter(|(name, _)| *name != "records/kb")
             .map(|(name, bytes)| {
                 if !name.ends_with("/kb") {
                     return (name, bytes);
@@ -5524,7 +5630,11 @@ mod tests {
         w.finish().unwrap();
         let old = Body::open(&d).unwrap();
         assert_eq!(answers(&old), want, "keyed reads of flat blocks");
-        assert_eq!(old.fac.0.loaded(), [false; 8], "answered from blocks, nothing decoded");
+        assert_eq!(
+            old.fac.0.loaded(),
+            [false; NFAC],
+            "answered from blocks, nothing decoded"
+        );
         drop(old);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         let mut w = Body::open_rw(&d).unwrap();
@@ -5607,23 +5717,23 @@ mod tests {
         let (d, _) = full_body("lazy");
         let eager = Body::open(&d).unwrap().status().unwrap();
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 8], "open decodes nothing");
+        assert_eq!(b.fac.0.loaded(), [false; NFAC], "open decodes nothing");
         assert_eq!(b.skills().unwrap().len(), 1);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false, false, false],
+            [false, false, false, true, false, false, false, false, false],
             "a skill list never decodes the atlas"
         );
         assert!(b.competence_assess("app:mail").unwrap().total > 0.0);
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false, false, false],
+            [false, false, false, true, false, false, false, false, false],
             "one domain is read from its block"
         );
         assert_eq!(b.status().unwrap(), eager, "lazy answers equal eager ones");
-        assert_eq!(b.fac.0.loaded(), [true; 8]);
+        assert_eq!(b.fac.0.loaded(), [true; NFAC]);
         // Debug names what is decoded, never the content.
-        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true, true, true])"));
+        assert!(format!("{b:?}").contains("Faculties(decoded [true, true, true, true, true, true, true, true, true])"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -5672,7 +5782,7 @@ mod tests {
         w.fold().unwrap();
         assert_eq!(
             w.fac.0.loaded(),
-            [false, false, false, false, true, false, false, false],
+            [false, false, false, false, true, false, false, false, false],
             "only the changed faculty decoded"
         );
         drop(w);
@@ -5700,7 +5810,7 @@ mod tests {
             w.skill_forget("open_compose").unwrap();
         }
         let b = Body::open(&d).unwrap();
-        assert_eq!(b.fac.0.loaded(), [false; 8], "tail records are not applied at open");
+        assert_eq!(b.fac.0.loaded(), [false; NFAC], "tail records are not applied at open");
         assert_eq!(b.seq - b.ckpt.seq, 5);
         assert!(
             b.skills().unwrap().is_empty(),
@@ -5708,7 +5818,7 @@ mod tests {
         );
         assert_eq!(
             b.fac.0.loaded(),
-            [false, false, false, true, false, false, false, false]
+            [false, false, false, true, false, false, false, false, false]
         );
         assert_eq!(b.ledger().unwrap().progress().pending, 3);
         let lazy = b.status().unwrap();
@@ -5788,7 +5898,7 @@ mod tests {
             "an unknown domain is no evidence"
         );
         assert_eq!(b.competence_assess_at("no-colon", now).unwrap_err(), "bad_domain");
-        assert_eq!(b.fac.0.loaded(), [false; 8], "no faculty decoded for keyed reads");
+        assert_eq!(b.fac.0.loaded(), [false; NFAC], "no faculty decoded for keyed reads");
         // Tail records for a domain count in a keyed read, as in a replay.
         {
             let mut w = Body::open_rw(&d).unwrap();
@@ -5931,14 +6041,14 @@ mod tests {
         let keyed = (AUTO_FOLD_MIN_BYTES, AUTO_FOLD_CHECKPOINT_SHARE, u64::MAX);
         let capped = |r: (u64, u64, u64)| (r.0, r.1, MAX_DEFERRED_BYTES);
         let (comp, trails, waits, done) = (
-            1u8 << COMPETENCE_FAC,
-            1u8 << TRAILS_FAC,
-            1u8 << WAITS_FAC,
-            1u8 << DONE_FAC,
+            (1 as Facs) << COMPETENCE_FAC,
+            (1 as Facs) << TRAILS_FAC,
+            (1 as Facs) << WAITS_FAC,
+            (1 as Facs) << DONE_FAC,
         );
-        let (ledger, skill) = (1u8 << 1, 1u8 << SKILLS_FAC);
+        let (ledger, skill) = ((1 as Facs) << 1, (1 as Facs) << SKILLS_FAC);
         // Without a tail index: the NXDB-58.5d rule for every tail mix.
-        for facs in 0..=u8::MAX {
+        for facs in 0..(1 as Facs) << NFAC {
             let want = if facs & 0xf0 != 0 {
                 keyed
             } else if facs & skill != 0 {
@@ -6009,7 +6119,7 @@ mod tests {
             }
             panic!("no fold");
         };
-        let comp = 1u8 << COMPETENCE_FAC;
+        let comp = (1 as Facs) << COMPETENCE_FAC;
         // A fold lands on the first record past the limit (a task record is about 500 bytes).
         let tight = AUTO_FOLD_MIN_BYTES..AUTO_FOLD_MIN_BYTES + 1024;
         let loose = AUTO_FOLD_WHOLE_MIN_BYTES..AUTO_FOLD_WHOLE_MIN_BYTES + 1024;
@@ -6074,7 +6184,7 @@ mod tests {
         b.fold().unwrap();
         let clean = |b: &Body| b.fac.0.clean.iter().map(Option::is_some).collect::<Vec<_>>();
         // Atlas and ledger were decoded by the writes; nothing else was, so nothing else is kept.
-        assert_eq!(clean(&b), [true, true, false, false, false, false, false, false]);
+        assert_eq!(clean(&b), [true, true, false, false, false, false, false, false, false]);
         let atlas = b.fac.0.clean[0].clone();
         b.task_add(None, "read", None, 1).unwrap();
         assert_eq!(clean(&b)[..2], [true, false]);
@@ -6344,8 +6454,11 @@ mod tests {
                     rules: vec![body_done::CriterionRule::CommandExitZero],
                 },
             },
+            Op::Rec {
+                sets: vec![RecSet::put("pref", "k", serde_json::json!({"a": 1}))],
+            },
         ];
-        let mut seen = [false; 21];
+        let mut seen = [false; 22];
         for op in &ops {
             seen[match op {
                 Op::AtlasState { .. } => 0,
@@ -6369,6 +6482,7 @@ mod tests {
                 Op::WaitObserve { .. } => 18,
                 Op::TaskFinishChecked { .. } => 19,
                 Op::DoneRegister { .. } => 20,
+                Op::Rec { .. } => 21,
             }] = true;
             let text = serde_json::to_string(op).unwrap();
             assert_eq!(tag_faculty(&text), Some(faculty_of(op)), "{text}");
@@ -6415,7 +6529,7 @@ mod tests {
             assert_eq!(wait_key_of(text), None, "{text}");
         }
         // The type of a done registration is read from the text serde writes (exact), else parsed (NXDB-58.32).
-        let rec = serde_json::to_string(ops.last().unwrap()).unwrap();
+        let rec = serde_json::to_string(&ops[ops.len() - 2]).unwrap();
         assert_eq!(done_type_of(&rec), Some("patch-file"));
         for text in [
             r#"{"k":"done_register","spec":{"rules":[],"task_type":"patch-file"}}"#,
@@ -6571,7 +6685,7 @@ mod tests {
             "How the login bug was tracked down"
         );
         assert_eq!(b.trails_through(parse).unwrap()[0].0, "login-bug");
-        assert_eq!(b.fac.0.loaded(), [false; 8], "keyed reads decode nothing");
+        assert_eq!(b.fac.0.loaded(), [false; NFAC], "keyed reads decode nothing");
         drop(b);
         let mut w = Body::open_rw(&d).unwrap();
         w.trail_touch_at("work", "file:docs/new.md", now + 5).unwrap();
@@ -6903,7 +7017,7 @@ mod tests {
             assert_eq!(status(), "unused");
         }
         // NXDB-58.5e: the index covers every keyed faculty with records in the range here.
-        let keyed = (1u8 << COMPETENCE_FAC) | (1 << TRAILS_FAC) | (1 << WAITS_FAC);
+        let keyed = ((1 as Facs) << COMPETENCE_FAC) | (1 << TRAILS_FAC) | (1 << WAITS_FAC);
         assert_eq!((th.facs, th.covered), (keyed, keyed));
         // A covered faculty hidden from `facs`: not used.
         let mut t = th.clone();
@@ -7029,7 +7143,7 @@ mod tests {
                 assert_eq!(skipped(m), bad & (1 << f) == 0, "faculty {f} answered from the index");
             }
         }
-        assert_eq!(r.fac.0.loaded(), [false; 8], "keyed reads decode nothing");
+        assert_eq!(r.fac.0.loaded(), [false; NFAC], "keyed reads decode nothing");
         // The whole faculties, with the skipped records read.
         assert_eq!(r.competence().unwrap(), h.competence().unwrap());
         assert_eq!(r.waits().unwrap().edges, h.waits().unwrap().edges);
@@ -7128,7 +7242,7 @@ mod tests {
         let tp = d.join(TAIL_FILE);
         let good = std::fs::read(&tp).unwrap();
         let th = TailHead::decode(&good).unwrap();
-        let all = (1u8 << COMPETENCE_FAC) | (1 << WAITS_FAC) | (1 << DONE_FAC);
+        let all = ((1 as Facs) << COMPETENCE_FAC) | (1 << WAITS_FAC) | (1 << DONE_FAC);
         assert_eq!(th.covered, all);
         let entries: BTreeMap<String, serde_json::Value> =
             body_kb::decode_all(&good[TAIL_HEAD..], TAIL_MAX_ENTRIES, TAIL_MAX_KEY_BYTES).unwrap();
@@ -7322,7 +7436,7 @@ mod tests {
                 .unwrap();
         }
         let th = TailHead::decode(&std::fs::read(&tp).unwrap()).unwrap();
-        let comp = 1u8 << COMPETENCE_FAC;
+        let comp = (1 as Facs) << COMPETENCE_FAC;
         assert_eq!((th.facs, th.covered), (comp, comp));
         b.trail_touch_at("s", "file:1", 1_700_000_100_000).unwrap();
         drop(b);
@@ -7612,7 +7726,7 @@ mod tests {
             }
         }
         assert!(!keyed.fac.0.waits.is_loaded(), "recommend reads one edge's block");
-        assert_eq!(keyed.fac.0.loaded(), [false; 8]);
+        assert_eq!(keyed.fac.0.loaded(), [false; NFAC]);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -7680,7 +7794,7 @@ mod tests {
         assert!(keyed.done_check("t-300", &proofs[0]).unwrap().passed);
         assert_eq!(keyed.done_check("t-302", &proofs[0]), Err("unknown_task_type".into()));
         assert!(!keyed.fac.0.done.is_loaded(), "a check reads one type's block");
-        assert_eq!(keyed.fac.0.loaded(), [false; 8]);
+        assert_eq!(keyed.fac.0.loaded(), [false; NFAC]);
         assert_eq!(full.done().unwrap().types(), 302);
         assert!(Body::verify(&d).unwrap().checkpoint_matches);
         let _ = std::fs::remove_dir_all(&d);
@@ -7689,6 +7803,63 @@ mod tests {
     /// NXDB-58.34: nexus-embodb tests/part2.rs EMB-34 (`explain_task` summary names the task) on a body, plus what
     /// NXDB adds: the task's journal events (no lease ids), its done rules with the proof fields that closed it,
     /// competence for `app:<app>`, and the same trace as of a past moment.
+    /// NXDB-58.0c: the records faculty (smaller embodied stores) is one record per change, survives reopen, fold
+    /// and verify, reads as of a past moment, and refuses bad changes before writing anything.
+    #[test]
+    fn store_records_are_journaled_folded_and_read_back_in_time() {
+        use body_records::RecordsView;
+        let d = tmp("stores");
+        let mut b = Body::create(&d).unwrap();
+        b.stores_write(vec![
+            RecSet::put("pref", "mail/sig", serde_json::json!({"v": "short"})),
+            RecSet::put("aff", "save", serde_json::json!(1)),
+        ])
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let moment = now_ms();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let n = b
+            .stores_change(|r| {
+                let old = r.get("pref", "mail/sig").unwrap();
+                Ok((
+                    old,
+                    vec![
+                        RecSet::put("pref", "mail/sig", serde_json::json!({"v": "long"})),
+                        RecSet::del("aff", "save"),
+                    ],
+                ))
+            })
+            .unwrap();
+        assert_eq!(n, serde_json::json!({"v": "short"}));
+        let before = b.status().unwrap().seq;
+        assert_eq!(
+            b.stores_write(vec![RecSet::put("Bad", "k", serde_json::json!(1))]),
+            Err("bad_kind".into())
+        );
+        assert_eq!(b.stores_write(vec![]), Err("empty_change".into()));
+        assert_eq!(b.status().unwrap().seq, before, "a refused change writes nothing");
+        drop(b);
+        let r = Body::open(&d).unwrap();
+        assert_eq!(
+            r.stores().unwrap().get("pref", "mail/sig"),
+            Some(serde_json::json!({"v": "long"}))
+        );
+        assert_eq!(r.stores().unwrap().count("aff"), 0);
+        assert_eq!(r.status().unwrap().stores.get("pref"), Some(&1));
+        let past = Body::history_at(&d, moment).unwrap();
+        assert_eq!(past.stores().unwrap().get("aff", "save"), Some(serde_json::json!(1)));
+        let mut w = Body::open_rw(&d).unwrap();
+        w.fold().unwrap();
+        drop(w);
+        let r = Body::open(&d).unwrap();
+        assert_eq!(
+            r.stores().unwrap().get("pref", "mail/sig"),
+            Some(serde_json::json!({"v": "long"}))
+        );
+        assert!(Body::verify(&d).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// NXDB-58.34b: in a long journal the events pass starts next to the task's creation; it gives the events of the
     /// full pass, and any damage after the anchor is still refused.
     #[test]

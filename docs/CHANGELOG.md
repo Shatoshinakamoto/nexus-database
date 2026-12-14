@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-14 (NXDB-58.0c: store faculty, format v11)
+
+### Added
+- `crates/nxdb/src/body_records.rs`: generic store records, (kind, key) -> canonical JSON value, with bounds
+  (kind 32 B `[a-z0-9_]`, key 512 B, value 16 KiB, 500,000 entries, 64 sets per change), `RecordsView` (get, prefix
+  scan, count) and `RecSet` put / delete. The wave 2-3 stores (episodes, vault, saga, prospective, affordances,
+  rehearsal, preferences, receipts, effector, document twin, demo capture, world atlas, curiosity) are built on it.
+- `crates/nxdb/src/body.rs`: faculty 8 `records` (journal op `{"k":"rec","sets":[...]}`: all sets apply or none),
+  checkpoint segment `records/kb` (paged keyed blocks, lazy), `Body::stores`, `stores_write`, `stores_change`
+  (read, decide, write one record under the writer lock), `BodyStatus.stores` (entries per kind).
+- Test `store_records_are_journaled_folded_and_read_back_in_time`, unit test `sets_apply_check_and_scan`.
+
+### Changed
+- Format `nxdb-embodied-v11` (v10's segments + `records/kb`); v1..v10 still read. Faculty masks widened to 16 bits;
+  the tail index header carries the high byte of its faculty mask at byte 154 (was reserved zero), so a v10 reader
+  ignores an index that names the store faculty and replays the tail instead.
+
 ## 2026-12-14 (NXDB-58.34b: explain events start near the task)
 
 ### Changed
