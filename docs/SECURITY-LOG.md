@@ -1,5 +1,27 @@
 # Security log
 
+## 2026-12-14 — Atlas plans from both ends keep the same bounds (NXDB-58.1c)
+- **Type:** hardening (resource bounds kept; memory per plan follows the search on more atlases)
+- **CVE / CWE / advisory:** none; considered CWE-400 / CWE-770 (search and memory bounds), CWE-682 (float
+  comparisons in the band test)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_atlas.rs` (`Atlas::plan_with`, `goal_floor`, `meet_route`, `step`, `inn`,
+  `Dist`, `MAX_PLAN_POPS`, `PLAN_TIE_SLACK`, `DENSE_PLAN_STATES`)
+- **What changed:** a plan runs two Dijkstra searches (from the start and from the goal) and then finishes the start's
+  search inside the band of best routes. The pop bound (200,000) now counts both searches together; a plan stopped by
+  it answers with a real route through a meeting state or `None`. Dense per-plan tables are used only up to 4,096
+  states (was 65,536), so above that the memory a plan takes is bounded by the states it reaches, not by the atlas
+  (NIST SC-6). The new `inn` index is derived in memory (4 bytes per edge), never stored or read from disk.
+- **Why it is secure now:** inputs are unchanged (state ids are looked up, unknown ids refused with
+  `unknown_state`); every loop is bounded by `MAX_PLAN_POPS` and route reconstruction by 10,000 (20,000 for a
+  meeting route) steps, as before; the band test only skips states whose cost is provably above the best route, and
+  its float slack (1e-9 relative) can only keep more states, never drop one, so rounding cannot change a route.
+  Costs are finite and non-negative (Laplace reliability is in (0, 1)), so no comparison meets a NaN.
+- **Verification:** `cargo test -p nxdb --offline` (all pass, including three plan tests that compare every route
+  with the one-end reference on tie-heavy atlases with dense and hash-map tables, and a tiny pop bound), `cargo
+  clippy -p nxdb --all-targets -- -D warnings` clean, Windows type check clean; bench B_plan 1k / 10k, 3 seeds: every
+  route identical to main and embodb.
+
 ## 2026-12-13 — Journal lines v2: the previous hash carried, the record hash in base64url (NXDB-58.0b)
 - **Type:** hardening (strict hash spelling) + accepted risk (older readers report v2 lines as damage)
 - **CVE / CWE / advisory:** none; considered CWE-345 / CWE-353 (chain integrity unchanged), CWE-20 (hash spelling),

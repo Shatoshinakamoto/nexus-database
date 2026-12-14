@@ -2,6 +2,28 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-14 (NXDB-58.1c: atlas plans from both ends, same routes)
+
+### Changed
+- `crates/nxdb/src/body_atlas.rs`: `Atlas::plan` searches from both ends (`out` from the start, new derived `inn`
+  lists from the goal) until the two frontier costs add up to the best route seen, then finishes the start's search
+  only inside the band of best routes (`goal_floor` lower bound, relative float slack `PLAN_TIE_SLACK` 1e-9). The
+  route is exactly the one-end plan's (and nexus-embodb's), ties included. Turns go to the search that has scanned
+  fewer edges; once a route is known the start's search no longer queues states outside the band.
+- The 200,000-pop bound (`MAX_PLAN_POPS`) now counts both searches; a plan cut short answers with the best route
+  seen through a meeting state (a real route) or `None`, where the one-end plan answered with whatever route it held.
+- Dense plan tables only up to 4,096 states (was 65,536); bigger atlases use hash maps sized by the search.
+- `Dist` is generic over the per-state value.
+
+### Added
+- Tests `two_end_plans_keep_the_one_end_route_on_a_tie_heavy_tree` and
+  `a_plan_stopped_by_the_pop_bound_is_a_real_route_or_none`.
+- Docs: research/nxdb58-two-end-plan.md (+ data/nxdb58/two-end-plan-58.1c.json); plan row 58.1c built.
+
+### Measured
+- Bench B_plan, seeds 59-61 against main `6edbf77`: 10k p50 85-91 us vs 1,993-2,067 (embodb 56-59 ms), p99
+  170-208 vs 3,096-3,203 us; 1k p50 20-22 vs 80-82 us. Every route identical step for step on all 11,997 pairs.
+
 ## 2026-12-13 (NXDB-58.30b: small-sample learned waits studied, not built)
 
 ### Added

@@ -1,0 +1,554 @@
+{
+ "row": "NXDB-58.1c",
+ "date": "2026-12-14",
+ "base": "main 6edbf77",
+ "versions": {
+  "main": "one-end Dijkstra (NXDB-58.1b)",
+  "first": "two-end + band finish, turns by cheaper frontier",
+  "final": "two-end + band finish, turns by edges scanned, band test from the first route, dense tables up to 4,096 states"
+ },
+ "bench_B_plan": {
+  "1000_59": {
+   "main": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10200,
+    "nxdb_us": {
+     "p50_us": 81.0,
+     "p90_us": 121.1,
+     "p99_us": 151.6,
+     "max_us": 380.1,
+     "mean_us": 78.3
+    },
+    "embodb_us": {
+     "p50_us": 4167.6,
+     "p90_us": 6866.0,
+     "p99_us": 7505.8
+    }
+   },
+   "first": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10200,
+    "nxdb_us": {
+     "p50_us": 26.8,
+     "p90_us": 49.1,
+     "p99_us": 96.0,
+     "max_us": 157.0,
+     "mean_us": 30.9
+    },
+    "embodb_us": {
+     "p50_us": 4241.4,
+     "p90_us": 6950.8,
+     "p99_us": 7724.6
+    }
+   },
+   "final": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10200,
+    "nxdb_us": {
+     "p50_us": 21.5,
+     "p90_us": 34.9,
+     "p99_us": 52.8,
+     "max_us": 111.4,
+     "mean_us": 22.5
+    },
+    "embodb_us": {
+     "p50_us": 4268.7,
+     "p90_us": 6962.5,
+     "p99_us": 7832.3
+    }
+   }
+  },
+  "1000_60": {
+   "main": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10092,
+    "nxdb_us": {
+     "p50_us": 80.0,
+     "p90_us": 124.5,
+     "p99_us": 153.3,
+     "max_us": 262.7,
+     "mean_us": 78.2
+    },
+    "embodb_us": {
+     "p50_us": 3959.2,
+     "p90_us": 6914.9,
+     "p99_us": 7696.7
+    }
+   },
+   "first": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10092,
+    "nxdb_us": {
+     "p50_us": 27.6,
+     "p90_us": 45.8,
+     "p99_us": 78.1,
+     "max_us": 131.4,
+     "mean_us": 30.1
+    },
+    "embodb_us": {
+     "p50_us": 3994.6,
+     "p90_us": 6937.2,
+     "p99_us": 7560.1
+    }
+   },
+   "final": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10092,
+    "nxdb_us": {
+     "p50_us": 20.7,
+     "p90_us": 33.7,
+     "p99_us": 50.0,
+     "max_us": 76.1,
+     "mean_us": 21.5
+    },
+    "embodb_us": {
+     "p50_us": 4005.6,
+     "p90_us": 6822.6,
+     "p99_us": 7575.9
+    }
+   }
+  },
+  "1000_61": {
+   "main": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10115,
+    "nxdb_us": {
+     "p50_us": 82.1,
+     "p90_us": 127.6,
+     "p99_us": 169.7,
+     "max_us": 643.7,
+     "mean_us": 80.7
+    },
+    "embodb_us": {
+     "p50_us": 4102.1,
+     "p90_us": 6975.0,
+     "p99_us": 7818.7
+    }
+   },
+   "first": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10115,
+    "nxdb_us": {
+     "p50_us": 27.5,
+     "p90_us": 45.1,
+     "p99_us": 85.6,
+     "max_us": 196.9,
+     "mean_us": 30.2
+    },
+    "embodb_us": {
+     "p50_us": 4086.0,
+     "p90_us": 6930.7,
+     "p99_us": 7814.8
+    }
+   },
+   "final": {
+    "plans": 1999,
+    "identical_routes": 1999,
+    "different_routes": 0,
+    "steps_total": 10115,
+    "nxdb_us": {
+     "p50_us": 20.3,
+     "p90_us": 32.2,
+     "p99_us": 47.3,
+     "max_us": 66.8,
+     "mean_us": 21.0
+    },
+    "embodb_us": {
+     "p50_us": 4024.3,
+     "p90_us": 6839.9,
+     "p99_us": 7609.0
+    }
+   }
+  },
+  "10000_59": {
+   "main": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12377,
+    "nxdb_us": {
+     "p50_us": 2066.7,
+     "p90_us": 2845.0,
+     "p99_us": 3135.7,
+     "max_us": 5676.7,
+     "mean_us": 1917.6
+    },
+    "embodb_us": {
+     "p50_us": 57346.6,
+     "p90_us": 93131.0,
+     "p99_us": 100486.4
+    }
+   },
+   "first": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12377,
+    "nxdb_us": {
+     "p50_us": 135.4,
+     "p90_us": 828.9,
+     "p99_us": 1340.5,
+     "max_us": 1896.0,
+     "mean_us": 293.3
+    },
+    "embodb_us": {
+     "p50_us": 58164.6,
+     "p90_us": 94187.2,
+     "p99_us": 102201.4
+    }
+   },
+   "final": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12377,
+    "nxdb_us": {
+     "p50_us": 90.5,
+     "p90_us": 138.5,
+     "p99_us": 208.3,
+     "max_us": 1687.6,
+     "mean_us": 97.3
+    },
+    "embodb_us": {
+     "p50_us": 59179.0,
+     "p90_us": 95648.3,
+     "p99_us": 104109.3
+    }
+   }
+  },
+  "10000_60": {
+   "main": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12253,
+    "nxdb_us": {
+     "p50_us": 1992.6,
+     "p90_us": 2837.1,
+     "p99_us": 3096.0,
+     "max_us": 5162.1,
+     "mean_us": 1859.8
+    },
+    "embodb_us": {
+     "p50_us": 53434.3,
+     "p90_us": 92697.7,
+     "p99_us": 100422.4
+    }
+   },
+   "first": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12253,
+    "nxdb_us": {
+     "p50_us": 134.6,
+     "p90_us": 829.2,
+     "p99_us": 1302.3,
+     "max_us": 2334.8,
+     "mean_us": 290.1
+    },
+    "embodb_us": {
+     "p50_us": 53477.4,
+     "p90_us": 91645.6,
+     "p99_us": 99485.3
+    }
+   },
+   "final": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12253,
+    "nxdb_us": {
+     "p50_us": 86.5,
+     "p90_us": 124.8,
+     "p99_us": 170.4,
+     "max_us": 552.5,
+     "mean_us": 90.3
+    },
+    "embodb_us": {
+     "p50_us": 55646.9,
+     "p90_us": 95452.1,
+     "p99_us": 105544.3
+    }
+   }
+  },
+  "10000_61": {
+   "main": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12336,
+    "nxdb_us": {
+     "p50_us": 2010.9,
+     "p90_us": 2856.3,
+     "p99_us": 3202.6,
+     "max_us": 4035.1,
+     "mean_us": 1891.3
+    },
+    "embodb_us": {
+     "p50_us": 54183.9,
+     "p90_us": 92325.0,
+     "p99_us": 100664.8
+    }
+   },
+   "first": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12336,
+    "nxdb_us": {
+     "p50_us": 135.1,
+     "p90_us": 846.6,
+     "p99_us": 1319.5,
+     "max_us": 1980.5,
+     "mean_us": 295.4
+    },
+    "embodb_us": {
+     "p50_us": 54869.5,
+     "p90_us": 93590.0,
+     "p99_us": 101222.1
+    }
+   },
+   "final": {
+    "plans": 2000,
+    "identical_routes": 2000,
+    "different_routes": 0,
+    "steps_total": 12336,
+    "nxdb_us": {
+     "p50_us": 85.1,
+     "p90_us": 127.2,
+     "p99_us": 178.4,
+     "max_us": 381.4,
+     "mean_us": 90.3
+    },
+    "embodb_us": {
+     "p50_us": 56183.8,
+     "p90_us": 94911.4,
+     "p99_us": 103693.3
+    }
+   }
+  }
+ },
+ "other_workloads_final_vs_main": {
+  "1000_59": {
+   "main": {
+    "record_p50_us": 89.3,
+    "observe_p50_us": 94.8,
+    "open_folded_us": 3863.2,
+    "open_replay_us": 4176.2
+   },
+   "final": {
+    "record_p50_us": 92.4,
+    "observe_p50_us": 90.2,
+    "open_folded_us": 3837.4,
+    "open_replay_us": 4203.3
+   }
+  },
+  "1000_60": {
+   "main": {
+    "record_p50_us": 93.9,
+    "observe_p50_us": 90.9,
+    "open_folded_us": 3922.7,
+    "open_replay_us": 4171.8
+   },
+   "final": {
+    "record_p50_us": 90.8,
+    "observe_p50_us": 89.9,
+    "open_folded_us": 3880.5,
+    "open_replay_us": 4450.4
+   }
+  },
+  "1000_61": {
+   "main": {
+    "record_p50_us": 90.6,
+    "observe_p50_us": 91.0,
+    "open_folded_us": 4502.5,
+    "open_replay_us": 4375.9
+   },
+   "final": {
+    "record_p50_us": 87.5,
+    "observe_p50_us": 91.7,
+    "open_folded_us": 3676.5,
+    "open_replay_us": 4222.7
+   }
+  },
+  "10000_59": {
+   "main": {
+    "record_p50_us": 95.9,
+    "observe_p50_us": 93.3,
+    "open_folded_us": 49265.1,
+    "open_replay_us": 53827.2
+   },
+   "final": {
+    "record_p50_us": 93.9,
+    "observe_p50_us": 92.3,
+    "open_folded_us": 53024.1,
+    "open_replay_us": 57236.3
+   }
+  },
+  "10000_60": {
+   "main": {
+    "record_p50_us": 90.7,
+    "observe_p50_us": 89.2,
+    "open_folded_us": 50406.3,
+    "open_replay_us": 54505.9
+   },
+   "final": {
+    "record_p50_us": 93.5,
+    "observe_p50_us": 94.4,
+    "open_folded_us": 50171.0,
+    "open_replay_us": 55579.0
+   }
+  },
+  "10000_61": {
+   "main": {
+    "record_p50_us": 90.2,
+    "observe_p50_us": 89.9,
+    "open_folded_us": 49718.7,
+    "open_replay_us": 55188.3
+   },
+   "final": {
+    "record_p50_us": 92.0,
+    "observe_p50_us": 95.0,
+    "open_folded_us": 43237.7,
+    "open_replay_us": 49521.7
+   }
+  }
+ },
+ "probe_10k_6000_plans_us": {
+  "first_warm": {
+   "p50": [
+    47.5,
+    47.4,
+    47.5
+   ],
+   "p90": [
+    187.4,
+    189.5,
+    189.4
+   ],
+   "p99": [
+    357.5,
+    353.0,
+    344.0
+   ],
+   "note": "per seed"
+  },
+  "final_dense_warm": {
+   "p50": 24.2,
+   "p90": 34.8,
+   "p99": 57.0
+  },
+  "final_dense_flushed": {
+   "p50": 60.0,
+   "p90": 87.3,
+   "p99": 134.8
+  },
+  "final_sparse_warm": {
+   "p50": 22.1,
+   "p90": 33.5,
+   "p99": 59.8
+  },
+  "final_sparse_flushed": {
+   "p50": 57.3,
+   "p90": 83.3,
+   "p99": 125.6
+  }
+ },
+ "probe_1k_5997_plans_us": {
+  "final_dense_warm": {
+   "p50": 4.6,
+   "p90": 8.1,
+   "p99": 14.1
+  },
+  "final_dense_flushed": {
+   "p50": 19.8,
+   "p90": 31.2,
+   "p99": 71.8
+  },
+  "final_sparse_warm": {
+   "p50": 5.6,
+   "p90": 10.3,
+   "p99": 18.3
+  },
+  "final_sparse_flushed": {
+   "p50": 21.2,
+   "p90": 36.3,
+   "p99": 71.8
+  }
+ },
+ "study_plain_two_end": {
+  "1000": {
+   "one_end_settled_p50": [
+    515,
+    490,
+    497
+   ],
+   "two_end_settled_p50": [
+    17,
+    17,
+    17
+   ],
+   "two_end_settled_p90": [
+    52,
+    51,
+    51
+   ],
+   "same_probability": [
+    1999,
+    1999,
+    1999
+   ],
+   "same_step_count": [
+    1945,
+    1953,
+    1947
+   ],
+   "plans_per_seed": 1999
+  },
+  "10000": {
+   "one_end_settled_p50": [
+    5208,
+    4853,
+    4888
+   ],
+   "two_end_settled_p50": [
+    47,
+    47,
+    47
+   ],
+   "two_end_settled_p90": [
+    106,
+    105,
+    104
+   ],
+   "same_probability": [
+    2000,
+    2000,
+    2000
+   ],
+   "same_step_count": [
+    1989,
+    1980,
+    1987
+   ],
+   "plans_per_seed": 2000
+  }
+ }
+}

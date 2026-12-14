@@ -111,8 +111,11 @@ flowchart LR
   then action, then target, which is the order nexus-embodb's primary-key index gives, so both plan the same route
   even when costs tie. Since NXDB-58.1b each state has a number (given at first sight, rebuilt on open, never
   stored), each state's edge list is kept in that order at write time, each edge keeps its cost, and cost ties break
-  on the id's 128-bit value (the same order as the id string): a 10,000-screen plan takes 2.0 ms instead of 8.7
-  (embodb 53 ms), same routes.
+  on the id's 128-bit value (the same order as the id string): a 10,000-screen plan took 2.0 ms instead of 8.7
+  (embodb 53 ms), same routes. Since NXDB-58.1c a plan searches from both ends until they meet (turns go to the
+  search that has scanned fewer edges), then finishes the start's search only inside the band of best routes, so it
+  returns exactly the one-end route, ties included: 85-91 us p50 at 10,000 screens (main 2.0 ms, embodb 56-59 ms)
+  and 20-22 us at 1,000, every bench route identical ([research](../research/nxdb58-two-end-plan.md)).
 * **Picture states** are found through a band index: the 64-bit hash is cut into radius + 1 bands, so any stored hash
   within the radius equals the new one exactly in at least one band (pigeonhole); only those candidates are compared
   bit by bit. Exact up to radius 15; larger radii fall back to a scan (still exact). The nearest state wins, ties by
@@ -146,7 +149,7 @@ Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 
 | Weak tokens | 128-bit tokens from the OS CSPRNG | CWE-330, CWE-338 |
 | Screen text or typed text leaking | Names become 16 hex characters of SHA-256 of their digit-masked form; names under password roles are dropped; typed text is never part of an action; frames become a 64-bit hash | CWE-200, CWE-359 |
 | Other local users reading tasks | Folder 0700, files 0600 on Unix; owner-only ACLs on Windows (`winacl.rs`) | CWE-732, NIST AC-3 |
-| Hostile sizes | Record 32 KiB, journal 4 GiB, checkpoint segments 1 GiB, tail records held per faculty until first use 1 MiB (past that the faculty is decoded at open), 1,000,000 states, 5,000,000 edges, 100,000 tasks, tree depth 64 and 20,000 nodes, frames 16 MiB, plan 200,000 steps searched | CWE-400, CWE-770 |
+| Hostile sizes | Record 32 KiB, journal 4 GiB, checkpoint segments 1 GiB, tail records held per faculty until first use 1 MiB (past that the faculty is decoded at open), 1,000,000 states, 5,000,000 edges, 100,000 tasks, tree depth 64 and 20,000 nodes, frames 16 MiB, plan 200,000 heap pops (both searches together; a plan cut short answers with the best route seen or none) | CWE-400, CWE-770 |
 | Path tricks | File names come from fixed patterns (`body-<20 digits>.journal`, `base-<20 digits>.nxdbp`, `body.tail`); links and special files are refused | CWE-22, CWE-59 |
 | Leaking internals in errors | Short codes (`bad_lease`, `cycle`, `cross_app`, ...) or messages without paths | CWE-209 |
 
@@ -202,7 +205,7 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 * **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence, fast open (58.5b), keyed
   competence blocks (58.5c), trails (58.11), learned waits (58.30), done criteria (58.32) and explain (58.34).
-  Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b built; 58.1c, 58.30b, 58.34b) come next; packs, perception, voice, vault and sagas in waves
+  Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b, 58.1c built; 58.30b studied, not built; 58.34b) come next; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
@@ -280,6 +283,10 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   `every_operation_tag_names_its_faculty`, `tail_records_written_another_way_read_the_same`,
   `a_writer_folds_when_it_closes`; benches J, K (3 seeds), default 1k and 10k:
   [research/nxdb58-keyed-blocks.md](../research/nxdb58-keyed-blocks.md).
+* Two-end plans (NXDB-58.1c): `body_atlas::tests::{numbered_plans_match_the_string_plan_dense_sparse_and_after_reload,
+  two_end_plans_keep_the_one_end_route_on_a_tie_heavy_tree, a_plan_stopped_by_the_pop_bound_is_a_real_route_or_none}`
+  (a plain two-end search fails the first two); bench B_plan at 1k and 10k, 3 seeds, against main:
+  [research/nxdb58-two-end-plan.md](../research/nxdb58-two-end-plan.md).
 * Journal lines v2 (NXDB-58.0b): `body::tests::{a_line_v2_hash_has_one_spelling,
   journal_lines_v2_chain_as_v1_and_both_read}` plus every chain, kill and history test; benches M, N, K, L and the
   1k workload against main: [research/nxdb58-journal-bytes.md](../research/nxdb58-journal-bytes.md).

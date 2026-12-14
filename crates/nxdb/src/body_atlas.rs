@@ -12,6 +12,9 @@
 //          NXDB-58.1b: every state also gets a number when it is first seen (derived, never stored), each state's
 //          edges are kept in plan order at write time, and each edge keeps its cost (-ln reliability), so a plan
 //          walks integers and pre-sorted lists instead of hashing 32-character ids and sorting at every pop.
+//          NXDB-58.1c: a plan searches from both ends until they meet, then finishes the start's search only
+//          inside the band of best routes, so it settles tens of screens instead of thousands and still returns
+//          exactly the route nexus-embodb returns (ties included; see `Atlas::plan_with`).
 // Inputs:  accessibility trees, grayscale frames, actions and labels from an agent or model (UNTRUSTED).
 // Outputs: state ids, routes, counts. The atlas never acts on the computer.
 // Security controls:
@@ -206,6 +209,9 @@ pub struct Atlas {
     edge_at: HashMap<(u32, u32, String), usize>,
     /// From number -> edge indexes, always in [`edge_cmp`] (the adjacency list a plan walks).
     out: Vec<Vec<u32>>,
+    /// To number -> edge indexes arriving there, in write order (NXDB-58.1c: the goal's search walks these;
+    /// its order never changes a route, see `Atlas::plan_with`).
+    inn: Vec<Vec<u32>>,
     /// (app, label) -> state id.
     labels: HashMap<(String, String), String>,
     /// app -> picture-state band index.
@@ -515,36 +521,58 @@ impl Hasher for NumHasher {
     }
 }
 
-/// Atlases up to this many states plan with a dense distance table (one slot per state, allocated per plan);
-/// bigger ones use a hash map sized by the states a plan actually reaches (memory per plan stays bounded by the
-/// search, not by the atlas: NIST SC-6 resource availability).
-const DENSE_PLAN_STATES: usize = 1 << 16;
+/// Atlases up to this many states plan with dense tables (one slot per state, allocated per plan); bigger ones use
+/// hash maps sized by the states a plan actually reaches (memory per plan stays bounded by the search, not by the
+/// atlas: NIST SC-6 resource availability). Since the two-end plan (NXDB-58.1c) reaches only tens to hundreds of
+/// states, the maps are as fast as the tables at 10,000 states (22 vs 24 us p50) and the tables win only on small
+/// atlases (1,000 states: 4.6 vs 5.6 us), so the switch moved down from 65,536 states.
+const DENSE_PLAN_STATES: usize = 1 << 12;
 
-/// Best known cost and the edge that reached each state during one plan.
-enum Dist {
-    Dense(Vec<(f64, u32)>),
-    Sparse(HashMap<u32, (f64, u32), BuildHasherDefault<NumHasher>>),
+/// Most heap entries one plan pops, both searches together (CWE-400): an atlas can be large, a route is short.
+const MAX_PLAN_POPS: usize = 200_000;
+
+/// Relative float slack of the band a plan finishes in (NXDB-58.1c): the two searches add the same edge costs in
+/// different orders, so their sums may differ in the last bits. The slack only keeps more states, never fewer.
+const PLAN_TIE_SLACK: f64 = 1e-9;
+
+/// Lower bound of the cost from state `n` to the goal during a plan (NXDB-58.1c): exact where the goal's search
+/// finished the state, the goal search's frontier cost `frontier` elsewhere (nothing it has not finished is closer
+/// to the goal than its cheapest queued entry).
+fn goal_floor(bwd: &Dist<(f64, u32, bool)>, n: u32, frontier: f64) -> f64 {
+    let (to_goal, _, done) = bwd.get(n);
+    if done {
+        to_goal
+    } else {
+        frontier
+    }
 }
 
-impl Dist {
-    fn new(states: usize, dense_limit: usize) -> Self {
+/// One plan's per-state numbers (forward: best cost and the edge that reached the state; backward: best cost to
+/// the goal, the edge towards it and whether the cost is final). Unvisited states read as `unset`.
+enum Dist<T> {
+    Dense(Vec<T>),
+    Sparse(HashMap<u32, T, BuildHasherDefault<NumHasher>>, T),
+}
+
+impl<T: Copy> Dist<T> {
+    fn new(states: usize, dense_limit: usize, unset: T) -> Self {
         if states <= dense_limit {
-            Dist::Dense(vec![(f64::INFINITY, u32::MAX); states])
+            Dist::Dense(vec![unset; states])
         } else {
-            Dist::Sparse(HashMap::default())
+            Dist::Sparse(HashMap::default(), unset)
         }
     }
-    fn get(&self, n: u32) -> (f64, u32) {
+    fn get(&self, n: u32) -> T {
         match self {
             Dist::Dense(v) => v[n as usize],
-            Dist::Sparse(m) => m.get(&n).copied().unwrap_or((f64::INFINITY, u32::MAX)),
+            Dist::Sparse(m, unset) => m.get(&n).copied().unwrap_or(*unset),
         }
     }
-    fn set(&mut self, n: u32, cost: f64, via: u32) {
+    fn set(&mut self, n: u32, v: T) {
         match self {
-            Dist::Dense(v) => v[n as usize] = (cost, via),
-            Dist::Sparse(m) => {
-                m.insert(n, (cost, via));
+            Dist::Dense(d) => d[n as usize] = v,
+            Dist::Sparse(m, _) => {
+                m.insert(n, v);
             }
         }
     }
@@ -611,6 +639,7 @@ impl Atlas {
         self.num.insert(id.clone(), n);
         self.keys.push(key);
         self.out.push(Vec::new());
+        self.inn.push(Vec::new());
         self.states.insert(id, s);
         Ok(())
     }
@@ -634,6 +663,7 @@ impl Atlas {
         });
         self.edges.push(e);
         self.edge_at.insert(key, i as usize);
+        self.inn[t as usize].push(i);
         self.place(i);
         Ok(())
     }
@@ -877,49 +907,200 @@ impl Atlas {
     /// # Errors
     /// `unknown_state`; `store` when the route reconstruction is inconsistent.
     pub fn plan(&self, from: &str, goal: &str, min_reliability: f64) -> Result<Option<Route>, String> {
-        self.plan_with(from, goal, min_reliability, DENSE_PLAN_STATES)
+        self.plan_with(from, goal, min_reliability, DENSE_PLAN_STATES, MAX_PLAN_POPS)
     }
 
-    /// [`Atlas::plan`] with the dense / sparse distance-table switch as a parameter (tests run both).
+    /// [`Atlas::plan`] with the dense / sparse distance-table switch and the pop bound as parameters (tests run
+    /// both tables and a tiny bound).
+    ///
+    /// NXDB-58.1c: two searches, one from each end, then the start's search finishes inside the band they found.
+    ///
+    /// 1. Meet. A Dijkstra from the start (over `out`, exactly the one-end plan's order) and one from the goal
+    ///    (over `inn`, the edges reversed) take turns: the next pop goes to the search that will have scanned
+    ///    fewer edges after it. Whenever a state is reached by both, `mu` (cost of the best route seen) may drop.
+    ///    They stop when the two frontier costs add up to `mu` or more: no route can be cheaper than `mu` (the
+    ///    classic two-end stopping rule, which holds for any order of turns).
+    /// 2. Finish. The start's search goes on until it pops the goal, but only into states that can still lie on
+    ///    a best route: cost so far + a lower bound of the cost left must stay within `mu` (plus a float slack).
+    ///    The lower bound is [`goal_floor`]: the goal search's exact cost for states it finished, and its frontier
+    ///    cost for the rest. Step 1 already applies the same test once `mu` is finite.
+    ///
+    /// Why the route is the one-end plan's route, ties included: the one-end plan takes, for each state, the
+    /// first edge (pop order by cost then id, then the state's edge order) that reaches it at its final cost.
+    /// Every such edge into a state of a best route starts at a state of a best route, so the band test never
+    /// skips it; the states it skips cannot reach anything at a best cost, and skipping them leaves the pop order
+    /// of the others unchanged. The forward search therefore sees the same
+    /// edges into the route's states, with the same costs, in the same order, and keeps the same ones.
+    /// `numbered_plans_match_the_string_plan_dense_sparse_and_after_reload` and
+    /// `two_end_plans_keep_the_one_end_route_on_a_tie_heavy_tree` check this against the one-end reference.
+    ///
+    /// Both searches together pop at most `max_pops` entries (CWE-400). If the bound stops them before the goal
+    /// is popped, the best route seen through a meeting state is returned (a real route, possibly not the most
+    /// reliable), or `None` when they never met.
     fn plan_with(
         &self,
         from: &str,
         goal: &str,
         min_reliability: f64,
         dense_limit: usize,
+        max_pops: usize,
     ) -> Result<Option<Route>, String> {
         let (Some(&s), Some(&g)) = (self.num.get(from), self.num.get(goal)) else {
             return Err("unknown_state".into());
         };
-        let mut dist = Dist::new(self.keys.len(), dense_limit);
-        let mut heap = BinaryHeap::new();
-        dist.set(s, 0.0, u32::MAX);
-        heap.push(Node {
+        if s == g {
+            // Already there: the empty route (an empty product is 1).
+            return Ok(Some(Route {
+                steps: Vec::new(),
+                probability: 1.0,
+            }));
+        }
+        let states = self.keys.len();
+        // Forward: (cost from the start, edge that reached the state). Backward: (cost to the goal, edge that
+        // leaves the state towards the goal, cost final).
+        let mut fwd: Dist<(f64, u32)> = Dist::new(states, dense_limit, (f64::INFINITY, u32::MAX));
+        let mut bwd: Dist<(f64, u32, bool)> = Dist::new(states, dense_limit, (f64::INFINITY, u32::MAX, false));
+        let (mut hf, mut hb) = (BinaryHeap::new(), BinaryHeap::new());
+        fwd.set(s, (0.0, u32::MAX));
+        hf.push(Node {
             cost: 0.0,
             key: self.keys[s as usize],
             n: s,
         });
-        // Bound the search (CWE-400): an atlas can be large, a route is short.
+        bwd.set(g, (0.0, u32::MAX, false));
+        hb.push(Node {
+            cost: 0.0,
+            key: self.keys[g as usize],
+            n: g,
+        });
+        // Best route seen through a state both searches reached: its cost and that state.
+        let (mut mu, mut meet) = (f64::INFINITY, u32::MAX);
         let mut pops = 0usize;
-        while let Some(Node { cost, n, .. }) = heap.pop() {
-            pops += 1;
-            if pops > 200_000 || n == g {
+        let frontier = |h: &BinaryHeap<Node>| h.peek().map_or(f64::INFINITY, |x| x.cost);
+
+        // Edges each search has scanned. The next pop goes to the search whose total stays smaller once the edges
+        // of the state it would pop are counted: a home screen with thousands of shortcuts is then expanded only
+        // after the goal's search has done as much work, usually once a route is known and can prune them.
+        let (mut work_f, mut work_b) = (0usize, 0usize);
+
+        // ---- 1. Meet.
+        loop {
+            let (tf, tb) = (frontier(&hf), frontier(&hb));
+            // Also ends when one search ran out of states (its frontier is infinite): then `mu` is final.
+            if tf + tb >= mu {
                 break;
             }
-            if cost > dist.get(n).0 {
-                continue;
+            pops += 1;
+            if pops > max_pops {
+                return self.meet_route(s, g, meet, &fwd, &bwd);
             }
-            // The same order nexus-embodb relaxes edges in (see `edge_cmp`); the list is kept sorted at write.
-            for &i in &self.out[n as usize] {
-                let m = self.meta[i as usize];
-                if m.rel < min_reliability || m.to == n {
+            // Both heaps hold an entry here (an empty one has an infinite frontier and ended the loop).
+            let next_f = hf
+                .peek()
+                .map_or(usize::MAX, |x| work_f.saturating_add(self.out[x.n as usize].len()));
+            let next_b = hb
+                .peek()
+                .map_or(usize::MAX, |x| work_b.saturating_add(self.inn[x.n as usize].len()));
+            if next_f <= next_b {
+                let Some(Node { cost, n: u, .. }) = hf.pop() else { break };
+                if cost > fwd.get(u).0 {
                     continue;
                 }
-                // `cost + (-ln r)` is bit-identical to the `cost - ln r` nexus-embodb computes (IEEE 754).
+                let out = &self.out[u as usize];
+                work_f = work_f.saturating_add(out.len());
+                // Once a route is known (`mu` finite), states that cannot lie on a best route are not queued: the
+                // same test as step 2, with the goal search's current frontier as the floor (infinite `mu`: no test).
+                let bound = mu + PLAN_TIE_SLACK * (1.0 + mu);
+                // The same order nexus-embodb relaxes edges in (see `edge_cmp`); the list is kept sorted at write.
+                for &i in out {
+                    let m = self.meta[i as usize];
+                    if m.rel < min_reliability || m.to == u {
+                        continue;
+                    }
+                    // `cost + (-ln r)` is bit-identical to the `cost - ln r` nexus-embodb computes (IEEE 754).
+                    let c = cost + m.cost;
+                    if c < fwd.get(m.to).0 {
+                        if c + goal_floor(&bwd, m.to, tb) > bound {
+                            continue;
+                        }
+                        fwd.set(m.to, (c, i));
+                        hf.push(Node {
+                            cost: c,
+                            key: self.keys[m.to as usize],
+                            n: m.to,
+                        });
+                        let through = c + bwd.get(m.to).0;
+                        if through < mu {
+                            (mu, meet) = (through, m.to);
+                        }
+                    }
+                }
+            } else {
+                let Some(Node { cost, n: v, .. }) = hb.pop() else { break };
+                let (best, via, _) = bwd.get(v);
+                if cost > best {
+                    continue;
+                }
+                bwd.set(v, (best, via, true));
+                let inn = &self.inn[v as usize];
+                work_b = work_b.saturating_add(inn.len());
+                for &i in inn {
+                    let m = self.meta[i as usize];
+                    if m.rel < min_reliability || m.from == v {
+                        continue;
+                    }
+                    let c = cost + m.cost;
+                    if c < bwd.get(m.from).0 {
+                        bwd.set(m.from, (c, i, false));
+                        hb.push(Node {
+                            cost: c,
+                            key: self.keys[m.from as usize],
+                            n: m.from,
+                        });
+                        let through = fwd.get(m.from).0 + c;
+                        if through < mu {
+                            (mu, meet) = (through, m.from);
+                        }
+                    }
+                }
+            }
+        }
+        if mu.is_infinite() {
+            return Ok(None);
+        }
+
+        // ---- 2. Finish the start's search inside the band of best routes.
+        // SECURITY-relevant correctness: the slack only ever keeps more states (never fewer), so a float rounding
+        // difference between the two searches' sums cannot drop a state of the one-end route. Sums differ by far
+        // less than 1e-12 of their size on routes up to 10,000 steps.
+        let bound = mu + PLAN_TIE_SLACK * (1.0 + mu);
+        let left_floor = frontier(&hb);
+        // Entries the start's search queued before the band was known (a home screen with thousands of shortcuts
+        // can queue them all) are dropped in one pass instead of popped one by one.
+        hf.retain(|x| x.cost + goal_floor(&bwd, x.n, left_floor) <= bound);
+        while let Some(Node { cost, n: u, .. }) = hf.pop() {
+            pops += 1;
+            if pops > max_pops {
+                return self.meet_route(s, g, meet, &fwd, &bwd);
+            }
+            if u == g {
+                break;
+            }
+            if cost > fwd.get(u).0 {
+                continue;
+            }
+            for &i in &self.out[u as usize] {
+                let m = self.meta[i as usize];
+                if m.rel < min_reliability || m.to == u {
+                    continue;
+                }
                 let c = cost + m.cost;
-                if c < dist.get(m.to).0 {
-                    dist.set(m.to, c, i);
-                    heap.push(Node {
+                if c + goal_floor(&bwd, m.to, left_floor) > bound {
+                    continue;
+                }
+                if c < fwd.get(m.to).0 {
+                    fwd.set(m.to, (c, i));
+                    hf.push(Node {
                         cost: c,
                         key: self.keys[m.to as usize],
                         n: m.to,
@@ -927,29 +1108,74 @@ impl Atlas {
                 }
             }
         }
-        if dist.get(g).0.is_infinite() {
-            return Ok(None);
+        if fwd.get(g).0.is_infinite() {
+            // Cannot happen while `mu` is finite (the states of a best route are never skipped); answer with the
+            // meeting route rather than fail.
+            return self.meet_route(s, g, meet, &fwd, &bwd);
         }
         let mut steps = Vec::new();
         let mut cur = g;
         while cur != s {
-            let via = dist.get(cur).1;
-            let (e, m) = (
-                self.edges.get(via as usize).ok_or("store")?,
-                self.meta.get(via as usize).ok_or("store")?,
-            );
-            steps.push(Step {
-                from: e.from.clone(),
-                action: Action::from_key(&e.action),
-                to: e.to.clone(),
-                reliability: m.rel,
-            });
+            let via = fwd.get(cur).1;
+            let m = self.meta.get(via as usize).ok_or("store")?;
+            steps.push(self.step(via)?);
             cur = m.from;
             if steps.len() > 10_000 {
                 return Err("store".into());
             }
         }
         steps.reverse();
+        let probability = steps.iter().map(|s| s.reliability).product();
+        Ok(Some(Route { steps, probability }))
+    }
+
+    /// The route of edge `i` as a [`Step`].
+    fn step(&self, i: u32) -> Result<Step, String> {
+        let (e, m) = (
+            self.edges.get(i as usize).ok_or("store")?,
+            self.meta.get(i as usize).ok_or("store")?,
+        );
+        Ok(Step {
+            from: e.from.clone(),
+            action: Action::from_key(&e.action),
+            to: e.to.clone(),
+            reliability: m.rel,
+        })
+    }
+
+    /// The route through `meet`: the start's search back to the start, then the goal's search on to the goal.
+    /// Only used when the pop bound stops a plan early (`None` when the searches never met).
+    fn meet_route(
+        &self,
+        s: u32,
+        g: u32,
+        meet: u32,
+        fwd: &Dist<(f64, u32)>,
+        bwd: &Dist<(f64, u32, bool)>,
+    ) -> Result<Option<Route>, String> {
+        if meet == u32::MAX {
+            return Ok(None);
+        }
+        let mut steps = Vec::new();
+        let mut cur = meet;
+        while cur != s {
+            let via = fwd.get(cur).1;
+            steps.push(self.step(via)?);
+            cur = self.meta.get(via as usize).ok_or("store")?.from;
+            if steps.len() > 10_000 {
+                return Err("store".into());
+            }
+        }
+        steps.reverse();
+        let mut cur = meet;
+        while cur != g {
+            let via = bwd.get(cur).1;
+            steps.push(self.step(via)?);
+            cur = self.meta.get(via as usize).ok_or("store")?.to;
+            if steps.len() > 20_000 {
+                return Err("store".into());
+            }
+        }
         let probability = steps.iter().map(|s| s.reliability).product();
         Ok(Some(Route { steps, probability }))
     }
@@ -1121,12 +1347,110 @@ mod tests {
             let g = &ids[(next() % n as u64) as usize];
             let want = plan_reference(&a, f, g, 0.2);
             found += usize::from(want.is_some());
-            assert_eq!(route_keys(a.plan_with(f, g, 0.2, usize::MAX).unwrap()), want);
-            assert_eq!(route_keys(a.plan_with(f, g, 0.2, 0).unwrap()), want);
+            assert_eq!(
+                route_keys(a.plan_with(f, g, 0.2, usize::MAX, MAX_PLAN_POPS).unwrap()),
+                want
+            );
+            assert_eq!(route_keys(a.plan_with(f, g, 0.2, 0, MAX_PLAN_POPS).unwrap()), want);
             assert_eq!(route_keys(reloaded.plan(f, g, 0.2).unwrap()), want);
         }
         assert!(found > 300, "most pairs have a route ({found})");
         assert_eq!(a.plan(&ids[0], &"0".repeat(32), 0.2), Err("unknown_state".into()));
+    }
+
+    /// The bench's simulated app (NXDB-58.1c): a three-way tree of screens with Back edges, every 7th child edge
+    /// also failed once, and every 5th screen reachable from home by a flaky shortcut (1 ok, 3 fails). Many
+    /// routes tie exactly (2/3 * 1/2 == 1/3), which is where a two-end search could pick another route.
+    fn tie_heavy_tree(n: usize) -> (Atlas, Vec<String>) {
+        let mut a = Atlas::new();
+        let ids: Vec<String> = (0..n)
+            .map(|i| sha256_hex(format!("t{i}").as_bytes())[..32].to_string())
+            .collect();
+        for (i, id) in ids.iter().enumerate() {
+            a.apply_state(id, "sim", "tree", None, 1, i as u64).unwrap();
+        }
+        let mut t = 0u64;
+        let mut edge = |a: &mut Atlas, f: usize, act: &str, to: usize, ok: bool| {
+            t += 1;
+            a.apply_edge(&ids[f], act, &ids[to], ok, t).unwrap();
+        };
+        for i in 0..n {
+            for k in 1..=3 {
+                let c = 3 * i + k;
+                if c < n {
+                    edge(&mut a, i, &format!("click|to{c}"), c, true);
+                    edge(&mut a, c, "click|Back", i, true);
+                    if c % 7 == 0 {
+                        edge(&mut a, i, &format!("click|to{c}"), c, false);
+                    }
+                }
+            }
+            if i > 0 && i % 5 == 0 {
+                edge(&mut a, 0, &format!("key|ctrl+{i}"), i, true);
+                for _ in 0..3 {
+                    edge(&mut a, 0, &format!("key|ctrl+{i}"), i, false);
+                }
+            }
+        }
+        (a, ids)
+    }
+
+    #[test]
+    fn two_end_plans_keep_the_one_end_route_on_a_tie_heavy_tree() {
+        let (a, ids) = tie_heavy_tree(2_000);
+        let n = ids.len();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        // Home to spread screens and random pairs, at three reliability floors (0.4 and 0.5 drop the shortcuts).
+        let mut pairs: Vec<(usize, usize)> = (1..n).step_by(20).map(|g| (0, g)).collect();
+        for _ in 0..100 {
+            pairs.push(((next() % n as u64) as usize, (next() % n as u64) as usize));
+        }
+        let mut routed = 0;
+        for min_r in [0.2, 0.4, 0.5] {
+            for &(f, g) in &pairs {
+                let want = plan_reference(&a, &ids[f], &ids[g], min_r);
+                routed += usize::from(want.as_ref().is_some_and(|w| !w.is_empty()));
+                let dense = a.plan_with(&ids[f], &ids[g], min_r, usize::MAX, MAX_PLAN_POPS).unwrap();
+                let sparse = a.plan_with(&ids[f], &ids[g], min_r, 0, MAX_PLAN_POPS).unwrap();
+                assert_eq!(route_keys(dense), want, "{f} -> {g} at {min_r}");
+                assert_eq!(route_keys(sparse), want, "{f} -> {g} at {min_r}");
+            }
+        }
+        assert!(routed > 500, "most pairs need steps ({routed})");
+        // A floor above every edge: no route, and the start itself is still the empty route.
+        assert_eq!(a.plan(&ids[0], &ids[7], 0.9), Ok(None));
+        let here = a.plan(&ids[7], &ids[7], 0.9).unwrap().unwrap();
+        assert!(here.steps.is_empty() && here.probability == 1.0);
+    }
+
+    #[test]
+    fn a_plan_stopped_by_the_pop_bound_is_a_real_route_or_none() {
+        let (a, ids) = tie_heavy_tree(600);
+        for max_pops in [0usize, 1, 2, 5, 20, 60, 200] {
+            for (f, g) in [(0usize, 599usize), (598, 3), (17, 400), (250, 251)] {
+                let Some(r) = a.plan_with(&ids[f], &ids[g], 0.2, usize::MAX, max_pops).unwrap() else {
+                    continue;
+                };
+                // Chained from the start to the goal, each step a stored edge, the probability their product.
+                let mut at = ids[f].clone();
+                for st in &r.steps {
+                    assert_eq!(st.from, at);
+                    assert!(a.edge_counts(&st.from, &st.action, &st.to).unwrap().0 > 0);
+                    at = st.to.clone();
+                }
+                assert_eq!(at, ids[g], "bound {max_pops}: {f} -> {g}");
+                assert_eq!(r.probability, r.steps.iter().map(|s| s.reliability).product::<f64>());
+            }
+        }
+        // With room to finish, the bound changes nothing.
+        let full = a.plan(&ids[598], &ids[3], 0.2).unwrap();
+        assert_eq!(route_keys(full), plan_reference(&a, &ids[598], &ids[3], 0.2));
     }
 
     #[test]
