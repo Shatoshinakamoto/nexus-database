@@ -75,7 +75,7 @@ is `pub(crate)`. CVE status: no third-party code added, nothing to look up (2026
 
 ## 6. Limitations & known risks
 
-- Rows smaller than 64 KiB cost a whole chunk to verify: read amplification 20-60x against mmap; RAM is the cache
+- Rows smaller than 64 KiB cost a whole chunk to verify: read amplification 3-25x against mmap in the measured shapes; RAM is the cache
   plus the OS page cache. Use only where integrity matters or where batch/prefetch help.
 - No gain when the working set exceeds the cache (admission refuses it). Prefetch helps only if the next chunks can
   be hashed within the layer's compute time.
