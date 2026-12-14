@@ -20,6 +20,7 @@
 //            - explain:     why a question got its context: sketch, runs, topics and word pushes (NXDB-40a)
 //            - catalog:     database catalog over split files: genesis, generations, verify, chain log (NXDB-59)
 //            - model:       native model schema: GGUF converted into keyed NXDB records and back, byte-identical (NXDB-60a)
+//            - lookup:      lookup-native reads by key: verified-chunk cache, batch, prefetch, MoE experts, placement (NXDB-61)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -96,6 +97,8 @@ pub mod lessons;
 pub mod lightning_route;
 /// Native 622,200-goal Universal Expansion Matrix contract verifier (10K + 100K + 500K).
 pub mod universal_matrix;
+/// NXDB-61: lookup-native execution: keyed row / expert reads with a verified-chunk cache, batch and prefetch.
+pub mod lookup;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;

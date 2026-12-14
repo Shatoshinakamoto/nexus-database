@@ -356,7 +356,7 @@ fn valid_tensor_name(s: &str) -> bool {
 }
 
 /// Model-relative partition paths a schema may name (CWE-22): `globals.nxdbp`, `rows.nxdbp`, `layers/lNNNNN.nxdbp`.
-fn valid_part(s: &str) -> bool {
+pub(crate) fn valid_part(s: &str) -> bool {
     s == "globals.nxdbp"
         || s == "rows.nxdbp"
         || (s.len() == 19
