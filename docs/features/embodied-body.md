@@ -205,7 +205,7 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 
 * **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence, fast open (58.5b), keyed
   competence blocks (58.5c), trails (58.11), learned waits (58.30), done criteria (58.32) and explain (58.34).
-  Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b, 58.1c built; 58.30b studied, not built; 58.34b) come next; packs, perception, voice, vault and sagas in waves
+  Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b, 58.1c, 58.34b built; 58.30b studied, not built) are done; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
 * **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep

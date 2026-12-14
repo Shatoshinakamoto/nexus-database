@@ -82,8 +82,12 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
 
 ## 6. Limitations and known risks
 
-* The events pass reads the journal from its base: about 0.75 us per record (7.5-8.5 ms for 10,127 records). It grows
-  with history until `nxdb body trim`. Row NXDB-58.34b studies starting near the task's creation.
+* The events pass costs about 0.75 us per journal record it reads. Since NXDB-58.34b a journal of 256 KiB or more is
+  read from the last record older than the task (found by bisecting line starts), checked forward to the body's own
+  head: a recent task in a 60,000-record journal explains in 0.98 ms instead of 25.8 ms, a task in the middle in 14 ms
+  instead of 27, an old one as before. The pass must still reach the head, so old tasks pay for the whole journal
+  until `nxdb body trim`. Damage before the task's add record no longer fails its explain (the answer does not
+  depend on those lines); `nxdb body verify` and `history` still check every line.
 * Preferences, affordances, saga steps and receipts stay empty until those faculties are on the body.
 * `competence_advice` is for `app:<app>`. An agent that records outcomes under other domains (`tool:cargo`,
   `skill:<name>`) gets them from `competence_assess`.

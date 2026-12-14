@@ -2,6 +2,22 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-14 (NXDB-58.34b: explain events start near the task)
+
+### Changed
+- `crates/nxdb/src/body.rs`: `Body::task_events` (used by `explain_task`) starts, in a journal of 256 KiB or more, at
+  the last record older than the task (`anchor_before`, bisecting line starts) and checks the chain forward from
+  there; the answer is used only if the pass saw the task's add record and ended on the body's head, otherwise the
+  full pass runs. Damage before the task's add record is left to `verify` / `history`.
+
+### Added
+- Test `events_start_near_the_task_in_a_long_journal_and_equal_the_full_pass`; docs research/nxdb58-explain.md
+  (58.34b section), features/body-explain.md limitations; plan row 58.34b built.
+
+### Measured
+- Explain of a recent task in a 60,000-record journal 0.98 vs 25.8 ms; middle 14 vs 27 ms; bench O p50 5.4-5.7 ms
+  (embodb 16.7-17.1), 300 / 300 reports equal.
+
 ## 2026-12-14 (NXDB-58.1c: atlas plans from both ends, same routes)
 
 ### Changed

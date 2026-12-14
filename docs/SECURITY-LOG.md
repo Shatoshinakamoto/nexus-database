@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-14 — Explain events read from an unchecked anchor, accepted only on the body's head (NXDB-58.34b)
+- **Type:** hardening review of a speed change + accepted risk (narrower check scope for explain)
+- **CVE / CWE / advisory:** none; considered CWE-345 (data authenticity), CWE-20 (untrusted journal bytes used as a
+  search hint), CWE-400 (bounded probe reads)
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body.rs` (`Body::task_events`, `anchor_before`, `events_pass`, `Anchor`)
+- **What changed:** explain's events pass may start at a record found by bisecting the journal's line starts by time.
+  The bytes it reads there are a hint only (no hash check), each probe reads at most 12 KiB.
+- **Why it is secure now:** the pass chain- and hash-checks every record after the anchor (the anchor's hash seeds
+  the next record's, so a forged anchor fails it) and its answer is used only if it ended on this body's own head,
+  which the checkpoint attests, and saw the task's add record (no event about a task precedes its add). Anything else
+  falls back to the full pass from the checkpoint's base, so records after the anchor cannot be lost, added or changed
+  (NIST SI-7). Accepted risk: damage in records before the task's add record no longer fails that task's explain;
+  those records cannot change the answer, and `nxdb body verify` / `history` still read and check every line.
+- **Verification:** `cargo test -p nxdb --offline` (new test: anchored events equal the full pass, a changed byte
+  after the anchor is refused), clippy -D warnings clean; bench O 300 / 300 reports equal.
+
 ## 2026-12-14 — Atlas plans from both ends keep the same bounds (NXDB-58.1c)
 - **Type:** hardening (resource bounds kept; memory per plan follows the search on more atlases)
 - **CVE / CWE / advisory:** none; considered CWE-400 / CWE-770 (search and memory bounds), CWE-682 (float

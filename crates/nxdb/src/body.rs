@@ -2304,6 +2304,15 @@ fn parse_line<'a>(line: &'a [u8], seq: u64, prev: &str, min_t: u64) -> Result<Li
     Ok(Line { seq, t, h: hx, op })
 }
 
+/// Where a pass over the journal starts (NXDB-58.34b): byte offset of the next record, the last record's number,
+/// hash (hex) and time.
+struct Anchor {
+    end: u64,
+    seq: u64,
+    head: String,
+    t: u64,
+}
+
 /// Where a journal scan ended.
 #[derive(Debug, Clone)]
 struct ScanEnd {
@@ -3618,15 +3627,109 @@ impl Body {
     /// `unknown_task`, journal damage.
     ///
     /// # Security
-    /// Every line is chain- and SHA-256-checked as at open (NIST SI-7); lines before the task was added are only
-    /// checked, never parsed; lease ids are left out of the answer.
+    /// Every line the answer depends on is chain- and SHA-256-checked as at open (NIST SI-7); lines before the task
+    /// was added are only checked, never parsed; lease ids are left out of the answer. NXDB-58.34b: in a journal of
+    /// 256 KiB or more the pass starts at the last record older than the task (see [`Body::anchor_before`]) and is
+    /// accepted only if it chains to this body's own head and saw the task's add record; damage before that record
+    /// is left to `verify` and `history`, which read the whole journal.
     pub fn task_events(&self, id: u64, limit: usize) -> Result<(Vec<body_explain::TaskEvent>, bool), String> {
         let created = self.fac.0.ledger()?.created_ms(id).ok_or("unknown_task")?;
         let jf = open_journal(&self.dir, &self.ckpt)?;
-        let (mut out, mut more) = (Vec::new(), false);
-        let last = self.seq;
         let c = &self.ckpt;
-        scan(&jf, 0, None, c.base_seq, &c.base_head, c.base_t, |r, _| {
+        // NXDB-58.34b: in a long journal start next to the task's creation instead of at the journal's base. The
+        // anchored pass is used only when every check below holds; otherwise the full pass answers (and reports
+        // any damage), so the two always give the same events or the same refusal.
+        if let Some(a) = self.anchor_before(&jf, created) {
+            if let Ok((out, more, saw_add, end)) = self.events_pass(&jf, &a, id, created, limit) {
+                if saw_add && end.seq == self.seq && end.head == self.head {
+                    return Ok((out, more));
+                }
+            }
+        }
+        let base = Anchor {
+            end: 0,
+            seq: c.base_seq,
+            head: c.base_head.clone(),
+            t: c.base_t,
+        };
+        let (out, more, _, _) = self.events_pass(&jf, &base, id, created, limit)?;
+        Ok((out, more))
+    }
+
+    /// NXDB-58.34b: the last record of the journal that is older than `created` (found by bisecting byte offsets
+    /// on line starts), as the place a checked pass can start from; `None` for a short journal, or when nothing
+    /// qualifies (then the pass starts at the base).
+    ///
+    /// # Security
+    /// The anchor is only a hint, read without any check. A pass started from it chain-checks every later record
+    /// (the anchor's own hash seeds the next record's, so a wrong anchor fails that record) and the caller uses
+    /// the answer only if the pass saw the task's add record and ended on this body's own head: the head is the
+    /// checkpoint-attested one, so records after the anchor cannot be lost, added or changed. Anything else falls
+    /// back to the full pass. The anchor is before the add record unless a damaged time misled the search, in which
+    /// case the add record is not seen and the full pass runs (CWE-345, NIST SI-7).
+    fn anchor_before(&self, jf: &File, created: u64) -> Option<Anchor> {
+        const MIN_JOURNAL: u64 = 256 << 10;
+        const PROBE: usize = 4096;
+        let flen = jf.metadata().ok()?.len();
+        if flen < MIN_JOURNAL {
+            return None;
+        }
+        // The line starting at or after byte `x`: (start, seq, t, hash hex, end), or None past the last line.
+        let line_at = |x: u64| -> Option<(u64, u64, u64, String, u64)> {
+            let mut buf = vec![0u8; PROBE + MAX_RECORD_BYTES.min(8192)];
+            let got = read_up_to_at(jf, &mut buf, x).ok()?;
+            buf.truncate(got);
+            let mut start = 0usize;
+            if x > 0 {
+                start = find_newline(&buf)? + 1;
+            }
+            let i = find_newline(&buf[start..])?;
+            let s = std::str::from_utf8(&buf[start..start + i]).ok()?;
+            let mut it = s.splitn(4, ' ');
+            let (sq, ts, third, rest) = (it.next()?, it.next()?, it.next()?, it.next()?);
+            let (sq, t) = (parse_dec(sq)?, parse_dec(ts)?);
+            let h = if third.len() == HASH_B64_LEN {
+                String::from_utf8(hex_array(&hash_from_b64(third.as_bytes())?).to_vec()).ok()?
+            } else {
+                let h = rest.split_once(' ')?.0;
+                if !is_hex64(h) {
+                    return None;
+                }
+                h.to_string()
+            };
+            Some((x + start as u64, sq, t, h, x + (start + i + 1) as u64))
+        };
+        let (mut lo, mut hi) = (0u64, flen);
+        let mut best: Option<(u64, u64, u64, String, u64)> = None;
+        while hi - lo > PROBE as u64 {
+            let mid = lo + (hi - lo) / 2;
+            match line_at(mid) {
+                Some(l) if l.2 < created => {
+                    lo = l.4.max(mid);
+                    best = Some(l);
+                }
+                _ => hi = mid,
+            }
+        }
+        let (_, seq, t, head, end) = best?;
+        // Never start past this body's last record (a history body stops at its moment).
+        (seq < self.seq).then_some(Anchor { end, seq, head, t })
+    }
+
+    /// One pass over the journal from `a` (the record before `a.end` has already been read, `a.head` is its hash)
+    /// to this body's last record: the events about task `id`. Also returns whether the task's add record was seen
+    /// and where the pass ended.
+    fn events_pass(
+        &self,
+        jf: &File,
+        a: &Anchor,
+        id: u64,
+        created: u64,
+        limit: usize,
+    ) -> Result<(Vec<body_explain::TaskEvent>, bool, bool, ScanEnd), String> {
+        let (mut out, mut more, mut saw_add) = (Vec::new(), false, false);
+        let last = self.seq;
+        let end = scan(jf, a.end, None, a.seq, &a.head, a.t, |r, _| {
             if r.seq > last {
                 return Ok(false);
             }
@@ -3636,10 +3739,13 @@ impl Body {
             }
             let op = parse_op(r.op, r.seq)?;
             let about = match &op {
-                Op::TaskAdd { id: i, .. }
-                | Op::TaskStart { id: i, .. }
-                | Op::TaskFinish { id: i, .. }
-                | Op::TaskFinishChecked { id: i, .. } => *i == id,
+                Op::TaskAdd { id: i, .. } => {
+                    saw_add |= *i == id;
+                    *i == id
+                }
+                Op::TaskStart { id: i, .. } | Op::TaskFinish { id: i, .. } | Op::TaskFinishChecked { id: i, .. } => {
+                    *i == id
+                }
                 Op::TaskDep { task, needs } => *task == id || *needs == id,
                 Op::TaskRecover { ids, .. } => ids.contains(&id),
                 _ => false,
@@ -3658,7 +3764,7 @@ impl Body {
             }
             Ok(true)
         })?;
-        Ok((out, more))
+        Ok((out, more, saw_add, end))
     }
 
     /// "Why did you do that?" for task `id` in one call (EMB-34 `explain_task`): the task, its parent's title, its
@@ -7583,6 +7689,55 @@ mod tests {
     /// NXDB-58.34: nexus-embodb tests/part2.rs EMB-34 (`explain_task` summary names the task) on a body, plus what
     /// NXDB adds: the task's journal events (no lease ids), its done rules with the proof fields that closed it,
     /// competence for `app:<app>`, and the same trace as of a past moment.
+    /// NXDB-58.34b: in a long journal the events pass starts next to the task's creation; it gives the events of the
+    /// full pass, and any damage after the anchor is still refused.
+    #[test]
+    fn events_start_near_the_task_in_a_long_journal_and_equal_the_full_pass() {
+        let d = tmp("events-anchor");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        for i in 0..2_500 {
+            b.competence_record("app:fill", i % 3 != 0).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let tid = b.task_add(None, "Anchored task", None, 2).unwrap();
+        let l = b.task_start(tid, 60_000).unwrap();
+        b.task_finish(tid, &l.token, true, "ok").unwrap();
+        for i in 0..1_500 {
+            b.competence_record("app:fill", i % 2 == 0).unwrap();
+        }
+        drop(b);
+        let b = Body::open(&d).unwrap();
+        let created = b.fac.0.ledger().unwrap().created_ms(tid).unwrap();
+        let jf = open_journal(&b.dir, &b.ckpt).unwrap();
+        assert!(jf.metadata().unwrap().len() > 256 << 10, "a long journal");
+        let a = b.anchor_before(&jf, created).expect("an anchor in a long journal");
+        assert!(a.seq > 1_000, "starts near the task, not at the base ({})", a.seq);
+        let base = Anchor {
+            end: 0,
+            seq: b.ckpt.base_seq,
+            head: b.ckpt.base_head.clone(),
+            t: b.ckpt.base_t,
+        };
+        let (full, _, _, _) = b.events_pass(&jf, &base, tid, created, 100).unwrap();
+        let (near, _, saw, end) = b.events_pass(&jf, &a, tid, created, 100).unwrap();
+        assert!(saw && end.seq == b.seq && end.head == b.head);
+        assert_eq!(full.len(), 3);
+        assert_eq!(
+            serde_json::to_string(&near).unwrap(),
+            serde_json::to_string(&full).unwrap()
+        );
+        assert_eq!(b.task_events(tid, 100).unwrap().0.len(), 3);
+        drop(jf);
+        // A changed byte in a record after the anchor: refused (the anchored pass fails, the full pass says so).
+        let jp = d.join(b.ckpt.journal_name());
+        let mut bytes = std::fs::read(&jp).unwrap();
+        let at = bytes.len() - 300;
+        bytes[at] = if bytes[at] == b'x' { b'y' } else { b'x' };
+        std::fs::write(&jp, &bytes).unwrap();
+        assert!(b.task_events(tid, 100).is_err());
+    }
+
     #[test]
     fn explain_traces_a_task_to_its_evidence_and_back_in_time() {
         let d = tmp("explain");

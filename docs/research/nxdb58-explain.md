@@ -54,6 +54,26 @@ chain- and SHA-256-checked, and only the task records after the task was added a
 NXDB-58.34b would start the pass near the task's creation instead (study first; only if real bodies need it,
 because NXDB already wins here).
 
+**NXDB-58.34b, built 2026-12-14.** A body keeps all history until `trim`, so a long-lived agent's journal keeps
+growing and every explain paid for all of it. In a journal of 256 KiB or more the pass now starts at the last record
+older than the task, found by bisecting byte offsets on line starts (`Body::anchor_before`). That record is only a
+hint: the pass checks every later record's chain and hash from it (a wrong anchor fails the next record), and its
+answer is used only if it saw the task's add record and ended on the body's own head (checkpoint-attested). Any
+other outcome falls back to the full pass, so the answer and any refusal of damage after the anchor are the same.
+A throwaway probe (60,000 records, 3,000 tasks, release build, explain with app competence, p50):
+
+| Task | Full pass (before) | Anchored pass |
+|---|---|---|
+| Recent (last 5 %) | 25.8 ms | 0.98 ms (26x) |
+| Middle (45-55 %) | 26.9 ms | 14.0 ms |
+| Old (first 5 %) | 27.8 ms | 26.8 ms |
+
+Bench O (3,000 tasks, 10,127 records, tasks drawn from the whole journal; 3 seeds, same session as the probe):
+explain p50 5.4-5.7 ms (was 7.6 ms on 2026-12-13; embodb 16.7-17.1 ms this session, 19.2-19.3 then), 300 / 300
+reports equal. The pass must still reach the head, so the gain is for recent tasks, which is what "why did you do
+that?" usually asks about. Test: `body::tests::events_start_near_the_task_in_a_long_journal_and_equal_the_full_pass`
+(anchored events equal the full pass; a changed byte after the anchor is refused).
+
 ## Re-run after the embodb fix (same day)
 
 This bench found the embodb bug above. It was fixed in nexus-embodb (explain asks `app:<app>`; regression test
