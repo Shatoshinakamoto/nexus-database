@@ -87,6 +87,7 @@ pub mod placement;
 pub mod replica;
 pub mod router;
 pub mod safeguards;
+pub mod self_train;
 pub mod serve;
 pub mod sharing;
 pub mod sign;
