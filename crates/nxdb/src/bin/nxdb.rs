@@ -1060,11 +1060,18 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             // Any public model file in, byte-identical file out. Format is detected from the bytes; the file is never
             // parsed as code, unpickled or executed. Paths are operator input; the model file is untrusted.
             Some("detect") => {
-                let p = args.get(2).ok_or_else(|| usage("convert detect needs a file"))?;
-                let mut head = vec![0u8; 64];
-                let n = std::fs::File::open(p).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).map_err(|e| rt(e.to_string()))?;
-                let name = Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or("");
-                print(&serde_json::json!({"format": formats::detect(&head[..n], name).name()})).map_err(rt)
+                let p = args.get(2).ok_or_else(|| usage("convert detect needs a file or folder"))?;
+                let path = Path::new(p);
+                let meta = std::fs::symlink_metadata(path).map_err(|e| rt(e.to_string()))?;
+                let fmt = if meta.is_dir() {
+                    formats::Format::Folder
+                } else {
+                    let mut head = vec![0u8; 64];
+                    let n = std::fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).map_err(|e| rt(e.to_string()))?;
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    formats::detect(&head[..n], name)
+                };
+                print(&serde_json::json!({"format": fmt.name()})).map_err(rt)
             }
             Some("import") => {
                 let src = args.get(2).ok_or_else(|| usage("convert import needs a model file"))?;

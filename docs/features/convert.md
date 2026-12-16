@@ -8,6 +8,7 @@ Every model file can be put into an NXDB partition and rebuilt byte for byte. No
 | safetensors | tensor-aware | each tensor, plus header, gaps, tail |
 | ONNX | tensor-aware | each embedded initialiser of 4 KiB or more (protobuf framing only) |
 | PyTorch zip (`.pt`, `.pth`, `.bin`) | tensor-aware | each stored zip entry of 4 KiB or more except `*.pkl` |
+| Model folder (diffusers / Hugging Face) | tensor-aware / mixed | splits safetensors/ONNX/PyTorch zip files per tensor; configs and other files stored as verified segments |
 | TFLite, `.nexus`, `.nxm`, `.dbrt`, old pickles, unknown | stored whole | one `raw/file` segment |
 
 Stored whole means archived and verified, not yet split per tensor. A file whose framing does not parse (hostile or
