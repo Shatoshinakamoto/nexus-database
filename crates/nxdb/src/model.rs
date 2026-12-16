@@ -868,6 +868,27 @@ impl Model {
         })
     }
 
+    /// NXDB-50/60: rebuilds the verified source GGUF into memory and returns its bytes.
+    ///
+    /// This is the engine-loading path: the caller gets the exact source bytes (byte-identical SHA-256,
+    /// verified by the rebuild) so it can feed them through the existing GGUF loader and get bit-identical
+    /// logits without re-implementing tensor classification. Only the GGUF header+padding+tensor payloads
+    /// are produced; no temp file is written by this method.
+    ///
+    /// # Security
+    /// - The returned bytes are verified against the recorded source SHA-256 and size (NIST SI-7, CWE-345).
+    /// - Allocation is bounded by the recorded source size (`source.bytes`), which was validated at open;
+    ///   callers that cannot afford the full source in RAM must use `export_gguf` to a temp file instead.
+    pub fn rebuild_bytes(&self) -> Result<Vec<u8>, String> {
+        let cap = usize::try_from(self.schema.source.bytes).map_err(|_| err("source size exceeds address space"))?;
+        let buf = Vec::with_capacity(cap.min(64 * 1024 * 1024));
+        let (n, _sha, out) = self.rebuild(buf)?;
+        if n != self.schema.source.bytes {
+            return Err(err("rebuilt size differs from the source record"));
+        }
+        Ok(out)
+    }
+
     /// Streams header, padding and every tensor (in source offset order) into `w`, hashing as it goes. Returns the
     /// byte count, the SHA-256 and the writer; fails unless both match the source recorded at import (NIST SI-7).
     fn rebuild<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
