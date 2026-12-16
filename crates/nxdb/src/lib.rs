@@ -86,6 +86,7 @@ pub mod sign;
 pub mod sliced;
 pub mod storage;
 pub mod store;
+pub mod tiers;
 pub mod wear;
 #[cfg(windows)]
 mod winacl;
