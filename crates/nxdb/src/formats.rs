@@ -667,6 +667,129 @@ fn parse_nxm_v2(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     Ok(out)
 }
 
+
+const TFLITE_MIN_BUFFER: u64 = 4096;
+
+fn read_u16_at(f: &mut File, file_len: u64, off: u64) -> Result<u16> {
+    use std::io::{Seek, SeekFrom};
+    if off.checked_add(2).map_or(true, |e| e > file_len) {
+        return Err(invalid("tflite u16 out of range"));
+    }
+    f.seek(SeekFrom::Start(off))?;
+    let mut b = [0u8; 2];
+    f.read_exact(&mut b)?;
+    Ok(u16::from_le_bytes(b))
+}
+
+fn read_u32_at(f: &mut File, file_len: u64, off: u64) -> Result<u32> {
+    use std::io::{Seek, SeekFrom};
+    if off.checked_add(4).map_or(true, |e| e > file_len) {
+        return Err(invalid("tflite u32 out of range"));
+    }
+    f.seek(SeekFrom::Start(off))?;
+    let mut b = [0u8; 4];
+    f.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
+}
+
+fn read_i32_at(f: &mut File, file_len: u64, off: u64) -> Result<i32> {
+    use std::io::{Seek, SeekFrom};
+    if off.checked_add(4).map_or(true, |e| e > file_len) {
+        return Err(invalid("tflite i32 out of range"));
+    }
+    f.seek(SeekFrom::Start(off))?;
+    let mut b = [0u8; 4];
+    f.read_exact(&mut b)?;
+    Ok(i32::from_le_bytes(b))
+}
+
+fn fb_vtable(f: &mut File, file_len: u64, table_off: u64) -> Result<(u64, u16)> {
+    let soff = read_i32_at(f, file_len, table_off)?;
+    let vtable_off = i64::try_from(table_off)
+        .ok()
+        .and_then(|t| t.checked_sub(i64::from(soff)))
+        .and_then(|v| u64::try_from(v).ok())
+        .ok_or_else(|| invalid("tflite vtable offset out of range"))?;
+    let vlen = read_u16_at(f, file_len, vtable_off)?;
+    if vlen < 4 || vtable_off.checked_add(u64::from(vlen)).map_or(true, |e| e > file_len) {
+        return Err(invalid("tflite vtable size out of range"));
+    }
+    Ok((vtable_off, vlen))
+}
+
+fn fb_field_u16(f: &mut File, file_len: u64, vtable_off: u64, vlen: u16, slot: u16) -> Result<u16> {
+    let pos = 4u16.saturating_add(slot.saturating_mul(2));
+    if pos + 2 > vlen {
+        return Ok(0);
+    }
+    read_u16_at(f, file_len, vtable_off + u64::from(pos))
+}
+
+/// Splits a `.tflite` FlatBuffer (`TFL3` at bytes 4..8) along `Model.buffers[i].data` (>= 4 KiB).
+/// Walks only FlatBuffer framing; nothing is executed. Any framing doubt falls back to stored-whole.
+fn parse_tflite(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
+    use std::io::{Seek, SeekFrom};
+    if file_len < 16 {
+        return Err(invalid("tflite too short"));
+    }
+    f.seek(SeekFrom::Start(0))?;
+    let mut head = [0u8; 8];
+    f.read_exact(&mut head)?;
+    if &head[4..8] != b"TFL3" {
+        return Err(invalid("bad tflite magic"));
+    }
+    let root_off = u64::from(u32::from_le_bytes(head[0..4].try_into().unwrap()));
+    let (vt_off, vt_len) = fb_vtable(f, file_len, root_off)?;
+    // tflite.Model field 4 = buffers ([Buffer])
+    let bufs_foff = fb_field_u16(f, file_len, vt_off, vt_len, 4)?;
+    if bufs_foff == 0 {
+        return Ok(Vec::new());
+    }
+    let bufs_field_pos = root_off + u64::from(bufs_foff);
+    let bufs_rel = u64::from(read_u32_at(f, file_len, bufs_field_pos)?);
+    let bufs_vec = bufs_field_pos.checked_add(bufs_rel).ok_or_else(|| invalid("tflite buffers vec overflow"))?;
+    let count = u64::from(read_u32_at(f, file_len, bufs_vec)?);
+    if count > 1_000_000 {
+        return Err(invalid("too many tflite buffers"));
+    }
+    let vec_data = bufs_vec + 4;
+    if vec_data.checked_add(count * 4).map_or(true, |e| e > file_len) {
+        return Err(invalid("tflite buffers vector truncated"));
+    }
+    let mut out = Vec::new();
+    for i in 0..count {
+        let elem_pos = vec_data + i * 4;
+        let rel = u64::from(read_u32_at(f, file_len, elem_pos)?);
+        let buf_table = elem_pos.checked_add(rel).ok_or_else(|| invalid("tflite buffer table overflow"))?;
+        let (bvt_off, bvt_len) = fb_vtable(f, file_len, buf_table)?;
+        // tflite.Buffer field 0 = data ([uint8])
+        let data_foff = fb_field_u16(f, file_len, bvt_off, bvt_len, 0)?;
+        if data_foff == 0 {
+            continue;
+        }
+        let data_field_pos = buf_table + u64::from(data_foff);
+        let data_rel = u64::from(read_u32_at(f, file_len, data_field_pos)?);
+        let data_vec = data_field_pos.checked_add(data_rel).ok_or_else(|| invalid("tflite data vec overflow"))?;
+        let byte_len = u64::from(read_u32_at(f, file_len, data_vec)?);
+        let begin = data_vec + 4;
+        let end = begin.checked_add(byte_len).filter(|e| *e <= file_len).ok_or_else(|| invalid("tflite data truncated"))?;
+        if byte_len >= TFLITE_MIN_BUFFER {
+            out.push(Cut {
+                name: format!("buf_{i}"),
+                dtype: "tflite-u8".to_string(),
+                dims: vec![byte_len],
+                begin,
+                end,
+            });
+        }
+    }
+    out.sort_by_key(|c| c.begin);
+    if out.windows(2).any(|w| w[0].end > w[1].begin) {
+        return Err(invalid("tflite buffers overlap"));
+    }
+    Ok(out)
+}
+
 const MAX_FOLDER_FILES: usize = 10_000;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -777,6 +900,10 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                 Format::NxmV2 => {
                     f.seek(std::io::SeekFrom::Start(0))?;
                     parse_nxm_v2(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("nxm", c))
+                }
+                Format::Tflite => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_tflite(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("tflite", c))
                 }
                 _ => None,
             }
@@ -1045,6 +1172,10 @@ pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
         Format::NxmV2 => {
             f.seek(std::io::SeekFrom::Start(0))?;
             parse_nxm_v2(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("nxm", c))
+        }
+        Format::Tflite => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_tflite(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("tflite", c))
         }
         _ => None,
     };
@@ -1505,6 +1636,53 @@ mod tests {
         export_any(&d.join("m.nxm.nxdbp"), &d.join("back.nxm")).unwrap();
         assert_eq!(std::fs::read(d.join("back.nxm")).unwrap(), nxm);
 
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn tflite_buffers_split_and_round_trip() {
+        let d = tmp("tflite");
+        // Build a minimal valid FlatBuffer with TFL3 magic and Model.buffers (slot 4) -> 1 Buffer >= 4096 bytes.
+        let payload: Vec<u8> = (0..5120u32).map(|i| (i % 199) as u8).collect();
+        let mut buf = vec![0u8; 128];
+        // Root table at 16, vtable at 8 (soff = -8? wait: table - vtable = +8 => soff = 8)
+        buf[0..4].copy_from_slice(&16u32.to_le_bytes());
+        buf[4..8].copy_from_slice(b"TFL3");
+        // Model vtable at 8: size=14 (4 + 5*2), obj_size=8, slot 4 (at 8+12=20? wait: 8..22 overlaps 16!)
+        // Put Model vtable at 32 (size=14, obj=8), Model table at 56 (soff = 56 - 32 = 24), field 4 at 56+4=60.
+        buf.resize(256, 0);
+        buf[0..4].copy_from_slice(&56u32.to_le_bytes());
+        buf[32..34].copy_from_slice(&14u16.to_le_bytes()); // vtable_size
+        buf[34..36].copy_from_slice(&8u16.to_le_bytes());  // obj_size
+        buf[32 + 4 + 4 * 2..32 + 4 + 4 * 2 + 2].copy_from_slice(&4u16.to_le_bytes()); // slot 4 -> +4
+        buf[56..60].copy_from_slice(&24i32.to_le_bytes()); // Model soff -> vtable at 32
+        // buffers vector at 80: rel = 80 - 60 = 20
+        buf[60..64].copy_from_slice(&20u32.to_le_bytes());
+        buf[80..84].copy_from_slice(&2u32.to_le_bytes()); // 2 buffers: buf_0 empty, buf_1 large
+        // elem 0 at 84 -> Buffer0 at 100 (rel = 16); elem 1 at 88 -> Buffer1 at 120 (rel = 32)
+        buf[84..88].copy_from_slice(&16u32.to_le_bytes());
+        buf[88..92].copy_from_slice(&32u32.to_le_bytes());
+        // Buffer0 vtable at 94 (size=4, obj=4), Buffer0 table at 100 (soff = 6)
+        buf[94..96].copy_from_slice(&4u16.to_le_bytes());
+        buf[96..98].copy_from_slice(&4u16.to_le_bytes());
+        buf[100..104].copy_from_slice(&6i32.to_le_bytes());
+        // Buffer1 vtable at 110 (size=6, obj=8, slot 0 -> +4), Buffer1 table at 120 (soff = 10)
+        buf[110..112].copy_from_slice(&6u16.to_le_bytes());
+        buf[112..114].copy_from_slice(&8u16.to_le_bytes());
+        buf[114..116].copy_from_slice(&4u16.to_le_bytes());
+        buf[120..124].copy_from_slice(&10i32.to_le_bytes());
+        // data vector at 140: rel = 140 - 124 = 16
+        buf[124..128].copy_from_slice(&16u32.to_le_bytes());
+        buf[140..144].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        buf.resize(144, 0);
+        buf.extend_from_slice(&payload);
+
+        std::fs::write(d.join("m.tflite"), &buf).unwrap();
+        let r = import_any(&d.join("m.tflite"), &d.join("m.tflite.nxdbp")).unwrap();
+        assert_eq!((r.format, r.mode, r.tensors), (Format::Tflite, "tensor-aware", 1));
+        assert_eq!(read_tensor(&d.join("m.tflite.nxdbp"), "buf_1", 1 << 20).unwrap(), payload);
+        export_any(&d.join("m.tflite.nxdbp"), &d.join("back.tflite")).unwrap();
+        assert_eq!(std::fs::read(d.join("back.tflite")).unwrap(), buf);
         std::fs::remove_dir_all(&d).unwrap();
     }
 
