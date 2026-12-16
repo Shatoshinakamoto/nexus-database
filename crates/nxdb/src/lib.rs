@@ -78,6 +78,7 @@ pub mod mcp;
 pub mod mcp_body;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
+pub mod notebook;
 pub mod partition;
 pub mod placement;
 pub mod router;
