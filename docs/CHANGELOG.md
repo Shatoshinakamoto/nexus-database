@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-16 (converters: any public model format into NXDB)
+
+### Added
+- `formats::import_any` / `export_any`: tensor-aware splitting of safetensors, ONNX initialisers and PyTorch zip
+  entries; everything else stored whole; byte-identical rebuild proven by SHA-256.
+- `nxdb convert detect|import|export|tensor` (see `docs/features/convert.md`).
+
 ## 2026-12-14 (NXDB-58.0c: store faculty, format v11)
 
 ### Added

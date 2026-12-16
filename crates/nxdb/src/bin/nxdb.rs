@@ -34,7 +34,7 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    catalog, compose, decision, escalate, explain, feasibility, gguf, guards, mcp, model, placement, router,
+    catalog, compose, decision, escalate, explain, feasibility, formats, gguf, guards, mcp, model, placement, router,
     safeguards, sign, sliced, storage, store, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
@@ -1055,6 +1055,42 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 print(&rep).map_err(rt)
             }
             _ => Err(usage("gguf needs info, import or export")),
+        },
+        Some("convert") => match args.get(1).map(|s| s.as_str()) {
+            // Any public model file in, byte-identical file out. Format is detected from the bytes; the file is never
+            // parsed as code, unpickled or executed. Paths are operator input; the model file is untrusted.
+            Some("detect") => {
+                let p = args.get(2).ok_or_else(|| usage("convert detect needs a file"))?;
+                let mut head = vec![0u8; 64];
+                let n = std::fs::File::open(p).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).map_err(|e| rt(e.to_string()))?;
+                let name = Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or("");
+                print(&serde_json::json!({"format": formats::detect(&head[..n], name).name()})).map_err(rt)
+            }
+            Some("import") => {
+                let src = args.get(2).ok_or_else(|| usage("convert import needs a model file"))?;
+                let dst = args.get(3).ok_or_else(|| usage("convert import needs an output path"))?;
+                let n = file_len(Path::new(src));
+                let charge = wear_begin(args, Path::new(dst), n.saturating_add(n / 100).saturating_add(16 << 20))?;
+                let rep = formats::import_any(Path::new(src), Path::new(dst)).map_err(|e| rt(e.to_string()))?;
+                wear_end(charge, file_len(Path::new(dst)));
+                print(&rep).map_err(rt)
+            }
+            Some("export") => {
+                let src = args.get(2).ok_or_else(|| usage("convert export needs a partition"))?;
+                let dst = args.get(3).ok_or_else(|| usage("convert export needs an output path"))?;
+                let charge = wear_begin(args, Path::new(dst), file_len(Path::new(src)))?;
+                let rep = formats::export_any(Path::new(src), Path::new(dst)).map_err(|e| rt(e.to_string()))?;
+                wear_end(charge, file_len(Path::new(dst)));
+                print(&rep).map_err(rt)
+            }
+            Some("tensor") => {
+                let src = args.get(2).ok_or_else(|| usage("convert tensor needs a partition"))?;
+                let name = args.get(3).ok_or_else(|| usage("convert tensor needs a tensor name"))?;
+                let b = formats::read_tensor(Path::new(src), name, MAX_CAT_RANGE).map_err(|e| rt(e.to_string()))?;
+                let mut out = std::io::stdout();
+                std::io::Write::write_all(&mut out, &b).map_err(|_| rt("write failed".into()))
+            }
+            _ => Err(usage("convert needs detect, import, export or tensor")),
         },
         Some("model") => {
             // NXDB-60a: native model schema. A GGUF is converted into keyed records (schema, metadata, one partition
