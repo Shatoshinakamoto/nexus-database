@@ -81,6 +81,12 @@ pub fn detect(head: &[u8], file_name: &str) -> Format {
     if head.starts_with(b"DBRT\0\x01\0\0") {
         return Format::Dbrt;
     }
+    if head.starts_with(b"NEXUS\0\x01\0") {
+        return Format::NexusV1;
+    }
+    if head.starts_with(b"NXM\0\x02\0\0\0") {
+        return Format::NxmV2;
+    }
     if head.starts_with(b"PK\x03\x04") || head.first() == Some(&0x80) {
         return Format::TorchPickle;
     }
@@ -158,9 +164,9 @@ fn chunk_for(len: u64) -> u64 {
 fn name_ok(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 200
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || "._:+-".contains(c))
-        && n != "."
-        && n != ".."
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || "._/:+-".contains(c))
+        && !n.starts_with('/')
+        && n.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 struct StTensor {
@@ -507,6 +513,160 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
 }
 
 
+
+const MAX_NATIVE_HEADER: u64 = 64 << 20;
+const MAX_NATIVE_TENSORS: usize = 1_000_000;
+
+/// Splits a `.dbrt` file (`DBRT\0\x01\0\0` + u64 header_len + JSON) per tensor.
+/// Any framing doubt returns `Err` so the caller falls back to stored-whole.
+fn parse_dbrt(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
+    if file_len < 16 {
+        return Err(invalid("dbrt too short"));
+    }
+    let mut head = [0u8; 16];
+    f.read_exact(&mut head)?;
+    if &head[..8] != b"DBRT\0\x01\0\0" {
+        return Err(invalid("bad dbrt magic"));
+    }
+    let hlen = u64::from_le_bytes(head[8..16].try_into().unwrap());
+    let data_floor = 16u64.checked_add(hlen).ok_or_else(|| invalid("dbrt header overflow"))?;
+    if hlen > (16 << 20) || data_floor > file_len {
+        return Err(invalid("dbrt header length out of range"));
+    }
+    let mut json = vec![0u8; hlen as usize];
+    f.read_exact(&mut json)?;
+    let v: serde_json::Value = serde_json::from_slice(&json).map_err(|_| invalid("dbrt header is not JSON"))?;
+    let tensors = v.get("tensors").and_then(|t| t.as_object()).ok_or_else(|| invalid("dbrt missing tensors"))?;
+    if tensors.len() > MAX_NATIVE_TENSORS {
+        return Err(invalid("too many dbrt tensors"));
+    }
+    let mut out = Vec::new();
+    for (name, e) in tensors {
+        let dtype = e.get("dtype").and_then(|x| x.as_str()).ok_or_else(|| invalid("dbrt tensor missing dtype"))?;
+        let offset = e.get("offset").and_then(|x| x.as_u64()).ok_or_else(|| invalid("dbrt tensor missing offset"))?;
+        let nbytes = e.get("nbytes").and_then(|x| x.as_u64()).ok_or_else(|| invalid("dbrt tensor missing nbytes"))?;
+        let dims: Vec<u64> = e
+            .get("shape")
+            .and_then(|s| s.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_u64()).collect())
+            .unwrap_or_default();
+        let end = offset.checked_add(nbytes).ok_or_else(|| invalid("dbrt tensor overflow"))?;
+        if offset < data_floor || end > file_len {
+            return Err(invalid("dbrt tensor outside file"));
+        }
+        if nbytes > 0 {
+            out.push(Cut { name: name.clone(), dtype: dtype.to_string(), dims, begin: offset, end });
+        }
+    }
+    out.sort_by_key(|c| c.begin);
+    if out.windows(2).any(|w| w[0].end > w[1].begin) {
+        return Err(invalid("dbrt tensors overlap"));
+    }
+    Ok(out)
+}
+
+/// Splits a `.nexus` v1 file (`NEXUS\0\x01\0` 64-byte header + JSON manifest + aligned payload) per tensor.
+fn parse_nexus(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
+    use std::io::{Seek, SeekFrom};
+    if file_len < 64 {
+        return Err(invalid("nexus too short"));
+    }
+    let mut hdr = [0u8; 64];
+    f.read_exact(&mut hdr)?;
+    if &hdr[..8] != b"NEXUS\0\x01\0" {
+        return Err(invalid("bad nexus magic"));
+    }
+    let man_off = u64::from(u32::from_le_bytes(hdr[12..16].try_into().unwrap()));
+    let man_len = u64::from(u32::from_le_bytes(hdr[16..20].try_into().unwrap()));
+    let pay_off = u64::from(u32::from_le_bytes(hdr[20..24].try_into().unwrap()));
+    let pay_len = u64::from_le_bytes(hdr[24..32].try_into().unwrap());
+    let man_end = man_off.checked_add(man_len).ok_or_else(|| invalid("nexus manifest overflow"))?;
+    let pay_end = pay_off.checked_add(pay_len).ok_or_else(|| invalid("nexus payload overflow"))?;
+    if man_off < 64 || man_len > MAX_NATIVE_HEADER || man_end > pay_off || pay_end > file_len {
+        return Err(invalid("nexus header offsets out of range"));
+    }
+    f.seek(SeekFrom::Start(man_off))?;
+    let mut json = vec![0u8; man_len as usize];
+    f.read_exact(&mut json)?;
+    let v: serde_json::Value = serde_json::from_slice(&json).map_err(|_| invalid("nexus manifest is not JSON"))?;
+    let tensors = v.get("tensors").and_then(|t| t.as_array()).ok_or_else(|| invalid("nexus missing tensors"))?;
+    if tensors.len() > MAX_NATIVE_TENSORS {
+        return Err(invalid("too many nexus tensors"));
+    }
+    let mut out = Vec::with_capacity(tensors.len());
+    for t in tensors {
+        let name = t.get("name").and_then(|x| x.as_str()).ok_or_else(|| invalid("nexus tensor missing name"))?;
+        let byte_off = t.get("byte_offset").and_then(|x| x.as_u64()).ok_or_else(|| invalid("nexus missing byte_offset"))?;
+        let byte_len = t.get("byte_len").and_then(|x| x.as_u64()).ok_or_else(|| invalid("nexus missing byte_len"))?;
+        let dtype = t.get("dtype").and_then(|x| x.as_str()).unwrap_or("nexus");
+        let dims: Vec<u64> = t
+            .get("shape")
+            .and_then(|s| s.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_u64()).collect())
+            .unwrap_or_default();
+        let begin = pay_off.checked_add(byte_off).ok_or_else(|| invalid("nexus tensor offset overflow"))?;
+        let end = begin.checked_add(byte_len).ok_or_else(|| invalid("nexus tensor end overflow"))?;
+        if end > pay_end {
+            return Err(invalid("nexus tensor outside payload"));
+        }
+        if byte_len > 0 {
+            out.push(Cut { name: name.to_string(), dtype: dtype.to_string(), dims, begin, end });
+        }
+    }
+    out.sort_by_key(|c| c.begin);
+    if out.windows(2).any(|w| w[0].end > w[1].begin) {
+        return Err(invalid("nexus tensors overlap"));
+    }
+    Ok(out)
+}
+
+/// Splits an `.nxm` v2 8-segment container (`NXM\0\x02\0\0\0` + 4096B superblock) along its 8 segments.
+fn parse_nxm_v2(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
+    const NAMES: [&str; 8] = [
+        "seg0_superblock",
+        "seg1_execution_dag",
+        "seg2_tiled_weights",
+        "seg3_ssm_state_templates",
+        "seg4_spatial_engram_index",
+        "seg5_verifier_grammar_contracts",
+        "seg6_multimodal_codecs",
+        "seg7_cow_episodic_adapter_ring",
+    ];
+    if file_len < 4096 {
+        return Err(invalid("nxm v2 too short"));
+    }
+    let mut page0 = [0u8; 4096];
+    f.read_exact(&mut page0)?;
+    if &page0[..8] != b"NXM\0\x02\0\0\0" {
+        return Err(invalid("bad nxm v2 magic"));
+    }
+    let mut out = Vec::new();
+    for (i, name) in NAMES.iter().enumerate() {
+        let base = 48 + i * 16;
+        let off = u64::from_le_bytes(page0[base..base + 8].try_into().unwrap());
+        let len = u64::from_le_bytes(page0[base + 8..base + 16].try_into().unwrap());
+        if len == 0 {
+            continue;
+        }
+        let end = off.checked_add(len).ok_or_else(|| invalid("nxm v2 segment overflow"))?;
+        if off < 4096 || end > file_len {
+            return Err(invalid("nxm v2 segment outside file"));
+        }
+        out.push(Cut {
+            name: (*name).to_string(),
+            dtype: "nxm-v2-seg".to_string(),
+            dims: vec![len],
+            begin: off,
+            end,
+        });
+    }
+    out.sort_by_key(|c| c.begin);
+    if out.windows(2).any(|w| w[0].end > w[1].begin) {
+        return Err(invalid("nxm v2 segments overlap"));
+    }
+    Ok(out)
+}
+
 const MAX_FOLDER_FILES: usize = 10_000;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -605,6 +765,18 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
                 Format::TorchPickle => {
                     f.seek(std::io::SeekFrom::Start(0))?;
                     parse_zip(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("pt", c))
+                }
+                Format::Dbrt => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_dbrt(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("dbrt", c))
+                }
+                Format::NexusV1 => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_nexus(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("nexus", c))
+                }
+                Format::NxmV2 => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_nxm_v2(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("nxm", c))
                 }
                 _ => None,
             }
@@ -861,6 +1033,18 @@ pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
         Format::TorchPickle => {
             f.seek(std::io::SeekFrom::Start(0))?;
             parse_zip(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("pt", c))
+        }
+        Format::Dbrt => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_dbrt(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("dbrt", c))
+        }
+        Format::NexusV1 => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_nexus(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("nexus", c))
+        }
+        Format::NxmV2 => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_nxm_v2(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("nxm", c))
         }
         _ => None,
     };
@@ -1252,6 +1436,75 @@ mod tests {
             unet_bytes
         );
         assert!(export_any(&part, &out_dir).is_err(), "never overwrites");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn dbrt_nexus_and_nxm_v2_split_per_tensor_and_round_trip() {
+        let d = tmp("native");
+
+        // 1. .dbrt
+        let dbrt_w = (0..64u8).collect::<Vec<_>>();
+        let hdr = serde_json::json!({
+            "format": 2,
+            "meta": {"kind": "dbrt-nexus-v1"},
+            "tensors": {"t/w": {"dtype": "f32", "shape": [16], "offset": 4096, "nbytes": 64, "sha256": "00"}}
+        });
+        let hbytes = serde_json::to_vec(&hdr).unwrap();
+        let mut dbrt = Vec::new();
+        dbrt.extend_from_slice(b"DBRT\0\x01\0\0");
+        dbrt.extend_from_slice(&(hbytes.len() as u64).to_le_bytes());
+        dbrt.extend_from_slice(&hbytes);
+        dbrt.resize(4096, 0);
+        dbrt.extend_from_slice(&dbrt_w);
+        std::fs::write(d.join("m.dbrt"), &dbrt).unwrap();
+        let r1 = import_any(&d.join("m.dbrt"), &d.join("m.dbrt.nxdbp")).unwrap();
+        assert_eq!((r1.format, r1.mode, r1.tensors), (Format::Dbrt, "tensor-aware", 1));
+        assert_eq!(read_tensor(&d.join("m.dbrt.nxdbp"), "t/w", 1 << 20).unwrap(), dbrt_w);
+        export_any(&d.join("m.dbrt.nxdbp"), &d.join("back.dbrt")).unwrap();
+        assert_eq!(std::fs::read(d.join("back.dbrt")).unwrap(), dbrt);
+
+        // 2. .nexus v1
+        let nx_w = (100..148u8).collect::<Vec<_>>();
+        let man = serde_json::json!({
+            "tensors": [{"name": "blk.0.w", "shape": [12], "dtype": "F32", "byte_offset": 0, "byte_len": 48}]
+        });
+        let mbytes = serde_json::to_vec(&man).unwrap();
+        let pay_off = ((64 + mbytes.len() + 63) / 64 * 64) as u32;
+        let mut nx = Vec::new();
+        nx.extend_from_slice(b"NEXUS\0\x01\0");
+        nx.extend_from_slice(&0u16.to_le_bytes());
+        nx.extend_from_slice(&64u16.to_le_bytes());
+        nx.extend_from_slice(&64u32.to_le_bytes());
+        nx.extend_from_slice(&(mbytes.len() as u32).to_le_bytes());
+        nx.extend_from_slice(&pay_off.to_le_bytes());
+        nx.extend_from_slice(&(nx_w.len() as u64).to_le_bytes());
+        nx.extend_from_slice(&[0u8; 32]);
+        nx.extend_from_slice(&mbytes);
+        nx.resize(pay_off as usize, 0);
+        nx.extend_from_slice(&nx_w);
+        std::fs::write(d.join("m.nexus"), &nx).unwrap();
+        let r2 = import_any(&d.join("m.nexus"), &d.join("m.nexus.nxdbp")).unwrap();
+        assert_eq!((r2.format, r2.mode, r2.tensors), (Format::NexusV1, "tensor-aware", 1));
+        assert_eq!(read_tensor(&d.join("m.nexus.nxdbp"), "blk.0.w", 1 << 20).unwrap(), nx_w);
+        export_any(&d.join("m.nexus.nxdbp"), &d.join("back.nexus")).unwrap();
+        assert_eq!(std::fs::read(d.join("back.nexus")).unwrap(), nx);
+
+        // 3. .nxm v2
+        let seg2 = vec![0x5Au8; 128];
+        let mut nxm = vec![0u8; 4096 + 4096];
+        nxm[..8].copy_from_slice(b"NXM\0\x02\0\0\0");
+        let base = 48 + 2 * 16;
+        nxm[base..base + 8].copy_from_slice(&4096u64.to_le_bytes());
+        nxm[base + 8..base + 16].copy_from_slice(&(seg2.len() as u64).to_le_bytes());
+        nxm[4096..4096 + seg2.len()].copy_from_slice(&seg2);
+        std::fs::write(d.join("m.nxm"), &nxm).unwrap();
+        let r3 = import_any(&d.join("m.nxm"), &d.join("m.nxm.nxdbp")).unwrap();
+        assert_eq!((r3.format, r3.mode, r3.tensors), (Format::NxmV2, "tensor-aware", 1));
+        assert_eq!(read_tensor(&d.join("m.nxm.nxdbp"), "seg2_tiled_weights", 1 << 20).unwrap(), seg2);
+        export_any(&d.join("m.nxm.nxdbp"), &d.join("back.nxm")).unwrap();
+        assert_eq!(std::fs::read(d.join("back.nxm")).unwrap(), nxm);
+
         std::fs::remove_dir_all(&d).unwrap();
     }
 
