@@ -161,6 +161,19 @@ pub struct ExportReport {
     pub seconds: f64,
 }
 
+/// Result of [`Model::selective_cost`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SelectiveCost {
+    pub model_bytes: u64,
+    /// Tensors every request needs (not expert-split, not lookup tables).
+    pub dense_bytes: u64,
+    /// The requested rows and experts only.
+    pub selected_bytes: u64,
+    pub needed_bytes: u64,
+    /// `needed_bytes / model_bytes`.
+    pub fraction_read: f64,
+}
+
 /// One row read by key.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RowRead {
@@ -957,6 +970,85 @@ impl Model {
         Ok((b, rep))
     }
 
+    /// NXDB-61 / step 4: reads ONE expert of a stacked MoE tensor (`blk.<layer>.<role>`, for example
+    /// `ffn_gate_exps.weight`) by key: only that expert's chunks are read and verified; the other experts of the
+    /// tensor stay on disk.
+    ///
+    /// # Errors
+    /// No such layer tensor, a tensor that is not expert-split, an expert past the end, or a chunk that does not
+    /// verify (no bytes are returned).
+    pub fn read_expert(&self, layer: u32, role: &str, expert: u64) -> Result<Vec<u8>, String> {
+        let t = self
+            .schema
+            .tensors
+            .iter()
+            .find(|t| t.kind == "layer" && t.layer == Some(layer) && t.role == role)
+            .ok_or_else(|| format!("no tensor {role} in layer {layer}"))?;
+        let n = t.experts.ok_or("tensor is not split into experts")?;
+        if expert >= n {
+            return Err(format!("expert {expert} is past the tensor's {n} experts"));
+        }
+        let name = format!("{}/e{expert:04}", t.role);
+        let mut r = self.part(&t.part)?;
+        let len = r.segment(&name).ok_or("expert segment missing")?.length;
+        r.read_range(&name, 0, len, len.max(1))
+            .map_err(|e| format!("expert does not verify: {e}"))
+    }
+
+    /// Step 4: what a request would have to read from disk, against the whole model. Always needed: every dense
+    /// tensor (attention, norms, shared and output weights, anything that is neither an expert tensor nor a lookup
+    /// table). Selected: the listed lookup rows and the listed expert segments. Everything else stays unread.
+    /// This is an honest account, not a promise: for a dense model `selected` is small but `dense` is nearly the
+    /// whole file, and the report says so.
+    ///
+    /// # Errors
+    /// An unknown table, layer, role, or an index past the end.
+    pub fn selective_cost(&self, rows: &[(String, u64)], experts: &[(u32, String, u64)]) -> Result<SelectiveCost, String> {
+        let mut dense = 0u64;
+        let mut model = 0u64;
+        for t in &self.schema.tensors {
+            model += t.bytes;
+            if t.experts.is_none() && t.kind != "rows" {
+                dense += t.bytes;
+            }
+        }
+        let mut selected = 0u64;
+        for (table, row) in rows {
+            let t = self
+                .schema
+                .tensors
+                .iter()
+                .find(|t| &t.name == table && t.kind == "rows")
+                .ok_or_else(|| format!("no lookup table named {table}"))?;
+            let n = *t.dims.last().ok_or("table has no dims")?;
+            if n == 0 || *row >= n {
+                return Err(format!("row {row} is past the table's {n} rows"));
+            }
+            selected += t.bytes / n;
+        }
+        for (layer, role, e) in experts {
+            let t = self
+                .schema
+                .tensors
+                .iter()
+                .find(|t| t.kind == "layer" && t.layer == Some(*layer) && &t.role == role)
+                .ok_or_else(|| format!("no tensor {role} in layer {layer}"))?;
+            let n = t.experts.ok_or("tensor is not split into experts")?;
+            if *e >= n {
+                return Err(format!("expert {e} is past the tensor's {n} experts"));
+            }
+            selected += t.bytes / n;
+        }
+        let needed = dense + selected;
+        Ok(SelectiveCost {
+            model_bytes: model,
+            dense_bytes: dense,
+            selected_bytes: selected,
+            needed_bytes: needed,
+            fraction_read: if model == 0 { 0.0 } else { needed as f64 / model as f64 },
+        })
+    }
+
     /// Opens lookup table `table` for many keyed row reads (its partition manifest is parsed once).
     ///
     /// # Errors
@@ -1217,6 +1309,43 @@ mod tests {
             0
         )
         .is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn one_expert_and_a_cost_report_without_reading_the_rest() {
+        let d = tmp("selective");
+        synth_gguf(&d.join("m.gguf"));
+        import_gguf(&d.join("m.gguf"), &d.join("model")).unwrap();
+        let m = Model::open(&d.join("model")).unwrap();
+        let e2 = m.read_expert(0, "ffn_gate_exps.weight", 2).unwrap();
+        let t = m.schema.tensors.iter().find(|t| t.name == "blk.0.ffn_gate_exps.weight").unwrap();
+        assert_eq!(e2.len() as u64, t.bytes / 4);
+        // The expert equals that slice of the source GGUF's tensor bytes.
+        let src = std::fs::read(d.join("m.gguf")).unwrap();
+        let at = (m.schema.source.data_start + t.offset + 2 * (t.bytes / 4)) as usize;
+        assert_eq!(&src[at..at + e2.len()], &e2[..]);
+        assert!(m.read_expert(0, "ffn_gate_exps.weight", 4).is_err());
+        assert!(m.read_expert(1, "ffn_gate_exps.weight", 0).is_err());
+        assert!(m.read_expert(0, "attn_q.weight", 0).is_err());
+
+        let c = m
+            .selective_cost(&[("token_embd.weight".into(), 3)], &[(0, "ffn_gate_exps.weight".into(), 2)])
+            .unwrap();
+        assert!(c.needed_bytes < c.model_bytes && c.fraction_read > 0.0 && c.fraction_read < 1.0);
+        assert_eq!(c.needed_bytes, c.dense_bytes + c.selected_bytes);
+        assert!(m.selective_cost(&[("token_embd.weight".into(), 10)], &[]).is_err());
+        // Tamper with one expert chunk: that expert refuses, nothing is returned.
+        let p = d.join("model/layers/l00000.nxdbp");
+        let mut b = std::fs::read(&p).unwrap();
+        let mlen = u64::from_le_bytes(b[16..24].try_into().unwrap()) as usize;
+        let man: serde_json::Value = serde_json::from_slice(&b[24..24 + mlen]).unwrap();
+        let seg = man["segments"].as_array().unwrap().iter().find(|s| s["name"] == "ffn_gate_exps.weight/e0001").unwrap();
+        b[seg["offset"].as_u64().unwrap() as usize + 1] ^= 0xFF;
+        std::fs::write(&p, b).unwrap();
+        let m = Model::open(&d.join("model")).unwrap();
+        assert!(m.read_expert(0, "ffn_gate_exps.weight", 1).is_err());
+        assert!(m.read_expert(0, "ffn_gate_exps.weight", 2).is_ok(), "other experts are unaffected");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
