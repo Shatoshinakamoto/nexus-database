@@ -4,12 +4,13 @@
 //          nothing is turned away. `import_any` detects the format from its bytes and stores it as a partition:
 //            - GGUF: tensor-aware (the existing `gguf` module);
 //            - safetensors: tensor-aware here (header + one extent per tensor + gaps), keyed reads of single tensors;
-//            - everything else (ONNX, PyTorch pickle/zip, TFLite, diffusers files, Core ML, `.nexus`, `.nxm`,
+//            - ONNX: tensor-aware (protobuf framing walked, never interpreted; large embedded initialisers cut out);
+//            - everything else (PyTorch pickle/zip, TFLite, diffusers files, Core ML, `.nexus`, `.nxm`,
 //              `.dbrt`, unknown): stored whole as `raw/file` with the detected format name. Stored means bytes only:
 //              nothing is parsed as code, unpickled or executed, so formats that can carry code are safe to hold.
 //          `export_any` rebuilds the exact file and deletes it if its SHA-256 differs from the recorded source.
 // Honest limits: "stored whole" formats are archived and verified, not yet split per tensor; per-tensor splitting of
-//          ONNX initialisers, diffusers folders and pickle-free tensor reads are the next converters (each added to
+//          diffusers folders and pickle-free tensor reads are the next converters (each added to
 //          `detect` + a splitter, with the same round-trip test).
 // Inputs:  a model file (UNTRUSTED). Outputs: a partition file (new, never overwritten), reports.
 // Security: caps on header sizes; checked arithmetic; every chunk hashed; publish is no-clobber (CWE-367); the
@@ -212,6 +213,182 @@ fn parse_safetensors(f: &mut File, file_len: u64) -> Result<(u64, Vec<StTensor>)
     Ok((data_start, out))
 }
 
+/// One tensor's byte range in the source file (absolute offsets, file order, non-overlapping).
+struct Cut {
+    name: String,
+    dtype: String,
+    dims: Vec<u64>,
+    begin: u64,
+    end: u64,
+}
+
+fn st_cuts(data_start: u64, ts: Vec<StTensor>) -> Vec<Cut> {
+    ts.into_iter()
+        .filter(|t| t.end > t.begin)
+        .map(|t| Cut { name: t.name, dtype: t.dtype, dims: t.shape, begin: data_start + t.begin, end: data_start + t.end })
+        .collect()
+}
+
+/// Smallest ONNX initialiser worth its own segment; smaller ones stay in the gaps (keeps segment counts sane).
+const ONNX_MIN_TENSOR: u64 = 4096;
+const ONNX_MAX_TENSORS: usize = 1_000_000;
+
+struct Pb<'a> {
+    r: BufReader<&'a mut File>,
+    pos: u64,
+}
+
+impl Pb<'_> {
+    fn byte(&mut self) -> Result<u8> {
+        let mut b = [0u8; 1];
+        self.r.read_exact(&mut b)?;
+        self.pos += 1;
+        Ok(b[0])
+    }
+    fn varint(&mut self) -> Result<u64> {
+        let mut v = 0u64;
+        for i in 0..10 {
+            let b = self.byte()?;
+            v |= u64::from(b & 0x7f) << (7 * i);
+            if b & 0x80 == 0 {
+                return Ok(v);
+            }
+        }
+        Err(invalid("protobuf varint too long"))
+    }
+    fn skip(&mut self, n: u64, end: u64) -> Result<()> {
+        let to = self.pos.checked_add(n).filter(|t| *t <= end).ok_or_else(|| invalid("protobuf field overruns its parent"))?;
+        self.r.seek_relative(i64::try_from(n).map_err(|_| invalid("skip too large"))?)?;
+        self.pos = to;
+        Ok(())
+    }
+    /// Reads the next field header; returns `(field, wire_type)`.
+    fn tag(&mut self) -> Result<(u64, u8)> {
+        let t = self.varint()?;
+        Ok((t >> 3, (t & 7) as u8))
+    }
+    /// Length of a length-delimited field, bounds-checked against `end`.
+    fn len(&mut self, end: u64) -> Result<u64> {
+        let n = self.varint()?;
+        if self.pos.checked_add(n).map_or(true, |t| t > end) {
+            return Err(invalid("protobuf length overruns its parent"));
+        }
+        Ok(n)
+    }
+    fn skip_value(&mut self, wt: u8, end: u64) -> Result<()> {
+        match wt {
+            0 => self.varint().map(|_| ()),
+            1 => self.skip(8, end),
+            2 => {
+                let n = self.len(end)?;
+                self.skip(n, end)
+            }
+            5 => self.skip(4, end),
+            _ => Err(invalid("unsupported protobuf wire type")),
+        }
+    }
+}
+
+/// Splits an ONNX model WITHOUT interpreting it: walks the protobuf framing (`ModelProto.graph` ->
+/// `GraphProto.initializer` -> `TensorProto.raw_data`) and returns each large embedded initialiser's byte range.
+/// Everything else (graph nodes, metadata, small tensors) stays in the gaps. Any framing doubt is an `Err` and the
+/// caller stores the file whole. Initialisers kept in external files are not embedded and are not cut.
+fn parse_onnx(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
+    let mut p = Pb { r: BufReader::new(f), pos: 0 };
+    let mut out = Vec::new();
+    // ModelProto: field 7 = graph.
+    while p.pos < file_len {
+        let (fno, wt) = p.tag()?;
+        if fno == 7 && wt == 2 {
+            let n = p.len(file_len)?;
+            let gend = p.pos + n;
+            onnx_graph(&mut p, gend, &mut out)?;
+            if p.pos != gend {
+                return Err(invalid("graph framing mismatch"));
+            }
+        } else {
+            p.skip_value(wt, file_len)?;
+        }
+    }
+    if p.pos != file_len {
+        return Err(invalid("onnx framing mismatch"));
+    }
+    out.sort_by_key(|c: &Cut| c.begin);
+    if out.windows(2).any(|w| w[0].end > w[1].begin) {
+        return Err(invalid("onnx tensors overlap"));
+    }
+    Ok(out)
+}
+
+fn onnx_graph(p: &mut Pb, end: u64, out: &mut Vec<Cut>) -> Result<()> {
+    while p.pos < end {
+        let (fno, wt) = p.tag()?;
+        if fno == 5 && wt == 2 {
+            let n = p.len(end)?;
+            let tend = p.pos + n;
+            onnx_tensor(p, tend, out)?;
+            if p.pos != tend {
+                return Err(invalid("tensor framing mismatch"));
+            }
+        } else {
+            p.skip_value(wt, end)?;
+        }
+    }
+    Ok(())
+}
+
+fn onnx_tensor(p: &mut Pb, end: u64, out: &mut Vec<Cut>) -> Result<()> {
+    let (mut name, mut dtype, mut dims, mut raw) = (String::new(), 0u64, Vec::new(), None);
+    while p.pos < end {
+        let (fno, wt) = p.tag()?;
+        match (fno, wt) {
+            (1, 0) => dims.push(p.varint()?),
+            (1, 2) => {
+                let n = p.len(end)?;
+                let pend = p.pos + n;
+                while p.pos < pend {
+                    dims.push(p.varint()?);
+                    if dims.len() > 64 {
+                        return Err(invalid("too many dims"));
+                    }
+                }
+                if p.pos != pend {
+                    return Err(invalid("packed dims mismatch"));
+                }
+            }
+            (2, 0) => dtype = p.varint()?,
+            (8, 2) => {
+                let n = p.len(end)?;
+                if n > 1024 {
+                    return Err(invalid("tensor name too long"));
+                }
+                let mut b = vec![0u8; n as usize];
+                p.r.read_exact(&mut b)?;
+                p.pos += n;
+                name = String::from_utf8_lossy(&b).into_owned();
+            }
+            (9, 2) => {
+                let n = p.len(end)?;
+                raw = Some((p.pos, n));
+                p.skip(n, end)?;
+            }
+            _ => p.skip_value(wt, end)?,
+        }
+        if dims.len() > 64 {
+            return Err(invalid("too many dims"));
+        }
+    }
+    if let Some((begin, n)) = raw {
+        if n >= ONNX_MIN_TENSOR {
+            if out.len() >= ONNX_MAX_TENSORS {
+                return Err(invalid("too many tensors"));
+            }
+            out.push(Cut { name, dtype: format!("onnx{dtype}"), dims, begin, end: begin + n });
+        }
+    }
+    Ok(())
+}
+
 /// Imports any model file into a new partition at `dest`. Detects the format; tensor-aware for GGUF and
 /// safetensors, stored whole (and verified) for everything else.
 pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
@@ -236,58 +413,55 @@ pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
     }
 
     let cb = chunk_for(file_len);
-    let (parsed, mode) = if fmt == Format::Safetensors {
-        use std::io::Seek;
-        f.seek(std::io::SeekFrom::Start(0))?;
-        match parse_safetensors(&mut f, file_len) {
-            Ok(p) => (Some(p), "tensor-aware"),
-            // A header that does not parse is still a file worth keeping: store it whole, never refuse.
-            Err(_) => (None, "stored-whole"),
+    use std::io::Seek;
+    // Tensor-aware layout (prefix, cuts) when the format has a safe splitter and it parses; else stored whole.
+    let layout: Option<(&'static str, Vec<Cut>)> = match fmt {
+        Format::Safetensors => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_safetensors(&mut f, file_len).ok().map(|(ds, ts)| ("st", st_cuts(ds, ts)))
         }
-    } else {
-        (None, "stored-whole")
+        Format::Onnx => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_onnx(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("onnx", c))
+        }
+        _ => None,
     };
-    let seg_guess = parsed.as_ref().map(|(_, t)| t.len() * 2 + 4).unwrap_or(2) as u64;
+    let mode = if layout.is_some() { "tensor-aware" } else { "stored-whole" };
+    let seg_guess = layout.as_ref().map(|(_, t)| t.len() * 2 + 4).unwrap_or(2) as u64;
     let reserve = (65_536 + (file_len / cb + seg_guess) * 70 + seg_guess * 1024).min(MAX_MANIFEST_BYTES);
     let mut w = PartitionWriter::create(dest, cb, reserve)?;
-    use std::io::Seek;
     f.seek(std::io::SeekFrom::Start(0))?;
     let mut rd = BufReader::with_capacity(4 << 20, f);
     let mut hasher = Sha256::new();
     let mut tensors = 0usize;
-    match &parsed {
-        Some((data_start, ts)) => {
-            let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
-            w.add_segment("st/header", SegmentKind::Meta, BTreeMap::new(), &mut hr, *data_start)?;
+    match &layout {
+        Some((prefix, cuts)) => {
             let mut cursor = 0u64;
-            for (i, t) in ts.iter().enumerate() {
-                if t.begin > cursor {
+            for (i, c) in cuts.iter().enumerate() {
+                if c.begin > cursor {
+                    let gap = if cursor == 0 { format!("{prefix}/header") } else { format!("{prefix}/gap/{i}") };
                     let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
-                    w.add_segment(&format!("st/gap/{i}"), SegmentKind::Meta, BTreeMap::new(), &mut hr, t.begin - cursor)?;
+                    w.add_segment(&gap, SegmentKind::Meta, BTreeMap::new(), &mut hr, c.begin - cursor)?;
                 }
-                let len = t.end - t.begin;
-                if len > 0 {
-                    let seg = if name_ok(&t.name) { format!("tensor/{}", t.name) } else { format!("tensor-idx/{i}") };
-                    let attrs = BTreeMap::from([
-                        ("dtype".to_string(), t.dtype.clone()),
-                        ("dims".to_string(), t.shape.iter().map(u64::to_string).collect::<Vec<_>>().join("x")),
-                        ("tensor_name".to_string(), t.name.chars().take(1024).filter(|c| !c.is_control()).collect()),
-                    ]);
-                    let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
-                    w.add_segment(&seg, SegmentKind::Extent, attrs, &mut hr, len)?;
-                    tensors += 1;
-                }
-                cursor = t.end;
-            }
-            let data_len = file_len - data_start;
-            if data_len > cursor {
+                let len = c.end - c.begin;
+                let seg = if name_ok(&c.name) { format!("tensor/{}", c.name) } else { format!("tensor-idx/{i}") };
+                let attrs = BTreeMap::from([
+                    ("dtype".to_string(), c.dtype.clone()),
+                    ("dims".to_string(), c.dims.iter().map(u64::to_string).collect::<Vec<_>>().join("x")),
+                    ("tensor_name".to_string(), c.name.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                ]);
                 let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
-                w.add_segment("st/tail", SegmentKind::Meta, BTreeMap::new(), &mut hr, data_len - cursor)?;
+                w.add_segment(&seg, SegmentKind::Extent, attrs, &mut hr, len)?;
+                tensors += 1;
+                cursor = c.end;
+            }
+            if file_len > cursor {
+                let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
+                w.add_segment(&format!("{prefix}/tail"), SegmentKind::Meta, BTreeMap::new(), &mut hr, file_len - cursor)?;
             }
         }
         None => {
             let mut hr = HashingReader { inner: &mut rd, hasher: &mut hasher };
-            // A zero-byte file has nothing to store as a segment; keep one empty-safe path by requiring length > 0.
             if file_len == 0 {
                 return Err(invalid("empty file"));
             }
@@ -369,6 +543,11 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
             Err(e)
         }
     }
+}
+
+/// Reads one tensor of a tensor-aware partition (safetensors or ONNX) by name (verified chunks only).
+pub fn read_tensor(part: &Path, tensor: &str, max_len: u64) -> Result<Vec<u8>> {
+    read_safetensors_tensor(part, tensor, max_len)
 }
 
 /// Reads one tensor of a safetensors partition by name (verified chunks only).
@@ -460,6 +639,75 @@ mod tests {
         std::fs::write(d.join("bad.safetensors"), &f).unwrap();
         let r = import_any(&d.join("bad.safetensors"), &d.join("bad.nxdbp")).unwrap();
         assert_eq!((r.format, r.mode, r.tensors), (Format::Safetensors, "stored-whole", 0));
+        export_any(&d.join("bad.nxdbp"), &d.join("back")).unwrap();
+        assert_eq!(std::fs::read(d.join("back")).unwrap(), f);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Minimal protobuf writer for the ONNX test fixture.
+    fn pb_varint(mut v: u64, o: &mut Vec<u8>) {
+        loop {
+            let b = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                o.push(b);
+                return;
+            }
+            o.push(b | 0x80);
+        }
+    }
+    fn pb_ld(fno: u64, body: &[u8], o: &mut Vec<u8>) {
+        pb_varint(fno << 3 | 2, o);
+        pb_varint(body.len() as u64, o);
+        o.extend(body);
+    }
+    fn onnx_tensor_bytes(name: &str, raw: &[u8]) -> Vec<u8> {
+        let mut t = Vec::new();
+        pb_varint(1 << 3, &mut t);
+        pb_varint(raw.len() as u64 / 4, &mut t); // dims
+        pb_varint(2 << 3, &mut t);
+        pb_varint(1, &mut t); // FLOAT
+        pb_ld(8, name.as_bytes(), &mut t);
+        pb_ld(9, raw, &mut t);
+        t
+    }
+
+    #[test]
+    fn onnx_initialisers_are_split_and_the_file_comes_back_identical() {
+        let d = tmp("onnx");
+        let w1: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
+        let w2: Vec<u8> = (0..5000u32).map(|i| (i % 13) as u8 + 1).collect();
+        let tiny = vec![7u8; 16]; // below the cut-out threshold: stays in a gap
+        let mut graph = Vec::new();
+        pb_ld(1, b"node-bytes-not-interpreted", &mut graph);
+        pb_ld(5, &onnx_tensor_bytes("w1", &w1), &mut graph);
+        pb_ld(5, &onnx_tensor_bytes("tiny", &tiny), &mut graph);
+        pb_ld(5, &onnx_tensor_bytes("w2", &w2), &mut graph);
+        pb_ld(2, b"graph-name", &mut graph);
+        let mut model = Vec::new();
+        pb_varint(1 << 3, &mut model);
+        pb_varint(8, &mut model); // ir_version
+        pb_ld(7, &graph, &mut model);
+        pb_ld(4, b"producer-trailer", &mut model);
+        std::fs::write(d.join("m.onnx"), &model).unwrap();
+        let r = import_any(&d.join("m.onnx"), &d.join("m.nxdbp")).unwrap();
+        assert_eq!((r.format, r.mode, r.tensors), (Format::Onnx, "tensor-aware", 2));
+        assert_eq!(read_tensor(&d.join("m.nxdbp"), "w2", 1 << 20).unwrap(), w2);
+        assert_eq!(read_tensor(&d.join("m.nxdbp"), "w1", 1 << 20).unwrap(), w1);
+        export_any(&d.join("m.nxdbp"), &d.join("back.onnx")).unwrap();
+        assert_eq!(std::fs::read(d.join("back.onnx")).unwrap(), model);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn hostile_onnx_framing_is_stored_whole() {
+        let d = tmp("onnx-bad");
+        // graph claims a length far beyond the file
+        let mut f = vec![0x3a, 0xff, 0xff, 0xff, 0x7f];
+        f.extend([0u8; 32]);
+        std::fs::write(d.join("bad.onnx"), &f).unwrap();
+        let r = import_any(&d.join("bad.onnx"), &d.join("bad.nxdbp")).unwrap();
+        assert_eq!((r.format, r.mode, r.tensors), (Format::Onnx, "stored-whole", 0));
         export_any(&d.join("bad.nxdbp"), &d.join("back")).unwrap();
         assert_eq!(std::fs::read(d.join("back")).unwrap(), f);
         std::fs::remove_dir_all(&d).unwrap();
