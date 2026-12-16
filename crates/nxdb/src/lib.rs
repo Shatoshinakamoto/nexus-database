@@ -68,6 +68,7 @@ mod edit_table;
 pub mod escalate;
 /// NXDB-40a: explain a routing decision (read-only).
 pub mod explain;
+pub mod families;
 pub mod feasibility;
 pub mod formats;
 pub mod gguf;
