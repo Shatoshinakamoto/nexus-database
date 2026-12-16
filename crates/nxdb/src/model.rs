@@ -189,6 +189,29 @@ pub struct RowRead {
 /// A metadata value for people to read (`nxdb model show --metadata`): floats decoded from their bits, arrays as
 /// their element type and length, strings over 200 characters cut (marked with their full length). The stored value
 /// is unchanged; this is display only.
+
+/// Tokenizer vocabulary records extracted from `Model.metadata` (NXDB-60).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelVocab {
+    pub model: Option<String>,
+    pub tokens: Vec<String>,
+    pub scores: Vec<f32>,
+    pub merges: Vec<String>,
+    pub bos_token_id: Option<u64>,
+    pub eos_token_id: Option<u64>,
+    pub unk_token_id: Option<u64>,
+    pub pad_token_id: Option<u64>,
+    pub add_bos_token: Option<bool>,
+    pub add_eos_token: Option<bool>,
+}
+
+/// Chat template and stop-word records extracted from `Model.metadata` (NXDB-60).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelTemplate {
+    pub chat_template: Option<String>,
+    pub stop_words: Vec<String>,
+}
+
 pub fn display_value(kv: &Kv) -> Value {
     match (kv.ty, &kv.v) {
         (6, Value::Number(n)) => n
@@ -875,6 +898,84 @@ impl Model {
         self.header()
     }
 
+    /// Extracts tokenizer vocabulary records (`tokenizer.ggml.*`) from the schema metadata.
+    pub fn vocab(&self) -> ModelVocab {
+        let str_kv = |k: &str| -> Option<String> {
+            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_str().map(str::to_string))
+        };
+        let u64_kv = |k: &str| -> Option<u64> {
+            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64())
+        };
+        let bool_kv = |k: &str| -> Option<bool> {
+            self.metadata.iter().find(|kv| kv.key == k).and_then(|kv| kv.v.as_u64()).map(|b| b != 0)
+        };
+        let str_arr = |k: &str| -> Vec<String> {
+            self.metadata
+                .iter()
+                .find(|kv| kv.key == k)
+                .and_then(|kv| kv.v.get("values"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default()
+        };
+        let scores = self
+            .metadata
+            .iter()
+            .find(|kv| kv.key == "tokenizer.ggml.scores")
+            .and_then(|kv| kv.v.get("values"))
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_u64().map(|bits| f32::from_bits(bits as u32)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        ModelVocab {
+            model: str_kv("tokenizer.ggml.model"),
+            tokens: str_arr("tokenizer.ggml.tokens"),
+            scores,
+            merges: str_arr("tokenizer.ggml.merges"),
+            bos_token_id: u64_kv("tokenizer.ggml.bos_token_id"),
+            eos_token_id: u64_kv("tokenizer.ggml.eos_token_id"),
+            unk_token_id: u64_kv("tokenizer.ggml.unk_token_id"),
+            pad_token_id: u64_kv("tokenizer.ggml.pad_token_id"),
+            add_bos_token: bool_kv("tokenizer.ggml.add_bos_token"),
+            add_eos_token: bool_kv("tokenizer.ggml.add_eos_token"),
+        }
+    }
+
+    /// Extracts chat template (`tokenizer.chat_template`) and stop words from the schema metadata.
+    pub fn template(&self) -> ModelTemplate {
+        let chat_template = self
+            .metadata
+            .iter()
+            .find(|kv| kv.key == "tokenizer.chat_template")
+            .and_then(|kv| kv.v.as_str().map(str::to_string));
+        let mut stop_words: Vec<String> = self
+            .metadata
+            .iter()
+            .find(|kv| kv.key == "tokenizer.stop_words" || kv.key == "general.stop_words")
+            .and_then(|kv| kv.v.get("values"))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        if let Some(eos_id) = self
+            .metadata
+            .iter()
+            .find(|kv| kv.key == "tokenizer.ggml.eos_token_id")
+            .and_then(|kv| kv.v.as_u64())
+        {
+            let v = self.vocab();
+            if let Some(tok) = v.tokens.get(eos_id as usize) {
+                if !stop_words.contains(tok) {
+                    stop_words.push(tok.clone());
+                }
+            }
+        }
+        ModelTemplate { chat_template, stop_words }
+    }
+
     pub fn verify_rebuild(&self) -> Result<ExportReport, String> {
         let t0 = Instant::now();
         let (n, sha, _) = self.rebuild(std::io::sink())?;
@@ -1353,4 +1454,63 @@ mod tests {
         assert!(m.read_expert(0, "ffn_gate_exps.weight", 2).is_ok(), "other experts are unaffected");
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    #[test]
+    fn vocab_and_template_records_extract_from_imported_gguf() {
+        let dir = tmp("vocab");
+        let src = dir.join("m.gguf");
+        let mut g = Vec::new();
+        g.extend_from_slice(&GGUF_MAGIC.to_le_bytes());
+        g.extend_from_slice(&3u32.to_le_bytes()); // v3
+        g.extend_from_slice(&1u64.to_le_bytes()); // 1 tensor
+        g.extend_from_slice(&4u64.to_le_bytes()); // 4 kv
+        let push_str = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        };
+        // 1. tokenizer.ggml.model = "llama"
+        push_str(&mut g, "tokenizer.ggml.model");
+        g.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut g, "llama");
+        // 2. tokenizer.ggml.tokens = ["<s>", "</s>", "hi"]
+        push_str(&mut g, "tokenizer.ggml.tokens");
+        g.extend_from_slice(&9u32.to_le_bytes());
+        g.extend_from_slice(&8u32.to_le_bytes());
+        g.extend_from_slice(&3u64.to_le_bytes());
+        for t in ["<s>", "</s>", "hi"] {
+            push_str(&mut g, t);
+        }
+        // 3. tokenizer.ggml.eos_token_id = 1
+        push_str(&mut g, "tokenizer.ggml.eos_token_id");
+        g.extend_from_slice(&4u32.to_le_bytes());
+        g.extend_from_slice(&1u32.to_le_bytes());
+        // 4. tokenizer.chat_template = "{{ messages }}"
+        push_str(&mut g, "tokenizer.chat_template");
+        g.extend_from_slice(&8u32.to_le_bytes());
+        push_str(&mut g, "{{ messages }}");
+        // 1 tensor: "blk.0.attn_q.weight" F32 [4]
+        push_str(&mut g, "blk.0.attn_q.weight");
+        g.extend_from_slice(&1u32.to_le_bytes());
+        g.extend_from_slice(&4u64.to_le_bytes());
+        g.extend_from_slice(&0u32.to_le_bytes()); // F32
+        g.extend_from_slice(&0u64.to_le_bytes()); // offset 0
+        while g.len() % 32 != 0 {
+            g.push(0);
+        }
+        g.extend_from_slice(&[0u8; 16]); // 4 * f32
+        std::fs::write(&src, &g).unwrap();
+
+        let dst = dir.join("m.nxdb");
+        import_gguf(&src, &dst).unwrap();
+        let m = Model::open(&dst).unwrap();
+        let v = m.vocab();
+        assert_eq!(v.model.as_deref(), Some("llama"));
+        assert_eq!(v.tokens, vec!["<s>", "</s>", "hi"]);
+        assert_eq!(v.eos_token_id, Some(1));
+        let tpl = m.template();
+        assert_eq!(tpl.chat_template.as_deref(), Some("{{ messages }}"));
+        assert_eq!(tpl.stop_words, vec!["</s>"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

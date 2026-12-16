@@ -1136,6 +1136,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let m = model::Model::open(d).map_err(rt)?;
                     print(&m.verify_rebuild().map_err(rt)?).map_err(rt)
                 }
+                Some("vocab") => {
+                    let m = model::Model::open(d).map_err(rt)?;
+                    print(&m.vocab()).map_err(rt)
+                }
+                Some("template") => {
+                    let m = model::Model::open(d).map_err(rt)?;
+                    print(&m.template()).map_err(rt)
+                }
                 Some("show") => {
                     let m = model::Model::open(d).map_err(rt)?;
                     let s = &m.schema;
