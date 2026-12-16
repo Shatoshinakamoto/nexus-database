@@ -81,6 +81,7 @@ pub mod model;
 pub mod notebook;
 pub mod partition;
 pub mod placement;
+pub mod replica;
 pub mod router;
 pub mod safeguards;
 pub mod sharing;
