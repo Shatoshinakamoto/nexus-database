@@ -81,6 +81,7 @@ pub mod partition;
 pub mod placement;
 pub mod router;
 pub mod safeguards;
+pub mod sharing;
 pub mod sign;
 pub mod sliced;
 pub mod storage;
