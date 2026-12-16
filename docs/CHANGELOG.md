@@ -7,6 +7,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Added
 - `formats::import_any` / `export_any`: tensor-aware splitting of safetensors, ONNX initialisers and PyTorch zip
   entries; everything else stored whole; byte-identical rebuild proven by SHA-256.
+- `formats::import_dir` / `export_dir` (dispatched by `import_any` / `export_any`): diffusers and Hugging Face model directories stored in one partition with per-tensor splitting for member safetensors/ONNX/PyTorch zip files and byte-identical directory rebuild (symlinks refused).
 - `nxdb convert detect|import|export|tensor` (see `docs/features/convert.md`).
 
 ## 2026-12-14 (NXDB-58.0c: store faculty, format v11)

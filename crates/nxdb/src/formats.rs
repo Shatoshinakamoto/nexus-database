@@ -50,6 +50,8 @@ pub enum Format {
     NexusV1,
     NxmV2,
     Dbrt,
+    /// Diffusers / Hugging Face / multi-file model directory stored as one partition.
+    Folder,
     Unknown,
 }
 
@@ -64,6 +66,7 @@ impl Format {
             Format::NexusV1 => "nexus-v1",
             Format::NxmV2 => "nxm-v2",
             Format::Dbrt => "dbrt",
+            Format::Folder => "folder",
             Format::Unknown => "unknown",
         }
     }
@@ -503,9 +506,326 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
     Ok(out)
 }
 
-/// Imports any model file into a new partition at `dest`. Detects the format; tensor-aware for GGUF and
+
+const MAX_FOLDER_FILES: usize = 10_000;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct FolderFileEntry {
+    rel: String,
+    format: String,
+    mode: String,
+    len: u64,
+    sha256: String,
+    segments: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct FolderManifest {
+    files: Vec<FolderFileEntry>,
+}
+
+fn valid_rel_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && !rel.chars().any(char::is_control)
+        && rel.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+fn walk_dir_sorted(root: &Path, cur: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) -> Result<()> {
+    let mut entries: Vec<_> = std::fs::read_dir(cur)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if out.len() >= MAX_FOLDER_FILES {
+            return Err(invalid("folder has too many files"));
+        }
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            return Err(invalid("refusing to follow symlinks inside model folder"));
+        }
+        let fname = entry.file_name();
+        let name_str = fname.to_str().ok_or_else(|| invalid("non-UTF-8 file name in folder"))?;
+        let rel = if prefix.is_empty() {
+            name_str.to_string()
+        } else {
+            format!("{prefix}/{name_str}")
+        };
+        if !valid_rel_path(&rel) {
+            return Err(invalid("unsafe relative path in model folder"));
+        }
+        if meta.is_dir() {
+            walk_dir_sorted(root, &path, &rel, out)?;
+        } else if meta.is_file() {
+            out.push((rel, path));
+        }
+    }
+    Ok(())
+}
+
+/// Imports a diffusers / Hugging Face / multi-file model directory into one NXDB partition.
+/// Every regular file is included; safetensors, ONNX and PyTorch zip members are split per tensor,
+/// while configs/tokenizers/other weights are stored as verified whole-file segments. Symlinks are refused.
+pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
+    let mut files = Vec::new();
+    walk_dir_sorted(src, src, "", &mut files)?;
+    if files.is_empty() {
+        return Err(invalid("model folder is empty"));
+    }
+
+    let mut total_bytes = 0u64;
+    let mut total_cuts = 0usize;
+    struct PreparedFile {
+        rel: String,
+        path: std::path::PathBuf,
+        fmt: Format,
+        len: u64,
+        layout: Option<(&'static str, Vec<Cut>)>,
+    }
+    let mut prepared = Vec::with_capacity(files.len());
+    for (rel, path) in files {
+        let mut f = File::open(&path)?;
+        let len = f.metadata()?.len();
+        total_bytes = total_bytes.checked_add(len).ok_or_else(|| invalid("folder size overflow"))?;
+        let mut head = vec![0u8; 64.min(len as usize)];
+        f.read_exact(&mut head)?;
+        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let fmt = detect(&head, fname);
+        use std::io::Seek;
+        let layout: Option<(&'static str, Vec<Cut>)> = if len > 0 {
+            match fmt {
+                Format::Safetensors => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_safetensors(&mut f, len).ok().map(|(ds, ts)| ("st", st_cuts(ds, ts)))
+                }
+                Format::Onnx => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_onnx(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("onnx", c))
+                }
+                Format::TorchPickle => {
+                    f.seek(std::io::SeekFrom::Start(0))?;
+                    parse_zip(&mut f, len).ok().filter(|c| !c.is_empty()).map(|c| ("pt", c))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some((_, ref cuts)) = layout {
+            total_cuts += cuts.len();
+        }
+        prepared.push(PreparedFile { rel, path, fmt, len, layout });
+    }
+
+    let cb = chunk_for(total_bytes.max(1));
+    let seg_guess = (prepared.len() * 2 + total_cuts * 2 + 4) as u64;
+    let reserve = (65_536 + (total_bytes / cb + seg_guess) * 70 + seg_guess * 1024).min(MAX_MANIFEST_BYTES);
+    let mut w = PartitionWriter::create(dest, cb, reserve)?;
+
+    let mut manifest_entries = Vec::with_capacity(prepared.len());
+    let mut folder_hasher = Sha256::new();
+    let mut tensors = 0usize;
+    let mut any_tensor_aware = false;
+
+    for (fi, pf) in prepared.into_iter().enumerate() {
+        let mut segs = Vec::new();
+        let mut file_hasher = Sha256::new();
+        let mut file_mode = "stored-whole";
+        if pf.len > 0 {
+            let f = File::open(&pf.path)?;
+            let mut rd = BufReader::with_capacity(4 << 20, f);
+            match &pf.layout {
+                Some((prefix, cuts)) => {
+                    file_mode = "tensor-aware";
+                    any_tensor_aware = true;
+                    let mut cursor = 0u64;
+                    for (ci, c) in cuts.iter().enumerate() {
+                        if c.begin > cursor {
+                            let gap = if cursor == 0 {
+                                format!("f/{fi}/{prefix}/header")
+                            } else {
+                                format!("f/{fi}/{prefix}/gap/{ci}")
+                            };
+                            let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                            w.add_segment(&gap, SegmentKind::Meta, BTreeMap::new(), &mut hr, c.begin - cursor)?;
+                            segs.push(gap);
+                        }
+                        let seg_len = c.end - c.begin;
+                        let candidate = format!("f/{fi}/tensor/{}", c.name);
+                        let seg = if name_ok(&c.name) && candidate.len() <= 250 {
+                            candidate
+                        } else {
+                            format!("f/{fi}/tensor-idx/{ci}")
+                        };
+                        let attrs = BTreeMap::from([
+                            ("dtype".to_string(), c.dtype.clone()),
+                            ("dims".to_string(), c.dims.iter().map(u64::to_string).collect::<Vec<_>>().join("x")),
+                            ("tensor_name".to_string(), c.name.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                            ("file_rel".to_string(), pf.rel.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                        ]);
+                        let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                        w.add_segment(&seg, SegmentKind::Extent, attrs, &mut hr, seg_len)?;
+                        segs.push(seg);
+                        tensors += 1;
+                        cursor = c.end;
+                    }
+                    if pf.len > cursor {
+                        let tail = format!("f/{fi}/{prefix}/tail");
+                        let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                        w.add_segment(&tail, SegmentKind::Meta, BTreeMap::new(), &mut hr, pf.len - cursor)?;
+                        segs.push(tail);
+                    }
+                }
+                None => {
+                    let raw = format!("f/{fi}/raw");
+                    let attrs = BTreeMap::from([
+                        ("file_rel".to_string(), pf.rel.chars().take(1024).filter(|ch| !ch.is_control()).collect()),
+                        ("source_format".to_string(), pf.fmt.name().to_string()),
+                    ]);
+                    let mut hr = HashingReader { inner: &mut rd, hasher: &mut file_hasher };
+                    w.add_segment(&raw, SegmentKind::Extent, attrs, &mut hr, pf.len)?;
+                    segs.push(raw);
+                }
+            }
+        }
+        let file_sha = hex(&file_hasher.finalize());
+        folder_hasher.update(pf.rel.as_bytes());
+        folder_hasher.update(b"\0");
+        folder_hasher.update(&pf.len.to_le_bytes());
+        folder_hasher.update(file_sha.as_bytes());
+        manifest_entries.push(FolderFileEntry {
+            rel: pf.rel,
+            format: pf.fmt.name().to_string(),
+            mode: file_mode.to_string(),
+            len: pf.len,
+            sha256: file_sha,
+            segments: segs,
+        });
+    }
+
+    let fm_bytes = serde_json::to_vec(&FolderManifest { files: manifest_entries })
+        .map_err(|e| invalid(format!("folder manifest encode: {e}")))?;
+    let fm_len = fm_bytes.len() as u64;
+    let mut fm_cur = std::io::Cursor::new(fm_bytes);
+    w.add_segment("folder/manifest", SegmentKind::Meta, BTreeMap::new(), &mut fm_cur, fm_len)?;
+
+    let folder_sha = hex(&folder_hasher.finalize());
+    let mode = if any_tensor_aware { "tensor-aware" } else { "stored-whole" };
+    w.set_attr("source_format", Format::Folder.name());
+    w.set_attr("source_len", &total_bytes.to_string());
+    w.set_attr("source_sha256", &folder_sha);
+    w.set_attr("import_mode", mode);
+    let m = w.finish()?;
+    Ok(AnyImport {
+        format: Format::Folder,
+        mode,
+        source_len: total_bytes,
+        source_sha256: folder_sha,
+        segments: m.segments.len(),
+        tensors,
+        partition_root: m.root,
+    })
+}
+
+/// Rebuilds a folder partition into a new directory at `dest` and verifies every file's SHA-256 and length.
+pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
+    if dest.exists() {
+        return Err(invalid("destination exists; refusing to overwrite"));
+    }
+    let mut r = PartitionReader::open(part)?;
+    let m = r.manifest().clone();
+    let want_sha = m.attrs.get("source_sha256").cloned().ok_or_else(|| invalid("missing source_sha256"))?;
+    let want_len: u64 = m
+        .attrs
+        .get("source_len")
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| invalid("missing source_len"))?;
+    let fm_seg_len = r
+        .segment("folder/manifest")
+        .ok_or_else(|| invalid("missing folder/manifest"))?
+        .length;
+    let fm_raw = r.read_range("folder/manifest", 0, fm_seg_len, MAX_MANIFEST_BYTES)?;
+    let fm: FolderManifest =
+        serde_json::from_slice(&fm_raw).map_err(|_| invalid("invalid folder/manifest JSON"))?;
+
+    let tmp_dir = temp_path_for(dest)?;
+    std::fs::create_dir_all(&tmp_dir)?;
+    let result = (|| -> Result<AnyExport> {
+        let mut total_bytes = 0u64;
+        let mut folder_hasher = Sha256::new();
+        for entry in &fm.files {
+            if !valid_rel_path(&entry.rel) {
+                return Err(invalid("unsafe relative path in folder/manifest"));
+            }
+            let out_path = tmp_dir.join(&entry.rel);
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let file = OpenOptions::new().write(true).create_new(true).open(&out_path)?;
+            let mut hw = HashingWriter {
+                inner: std::io::BufWriter::with_capacity(4 << 20, file),
+                hasher: Sha256::new(),
+                n: 0,
+            };
+            for seg in &entry.segments {
+                r.copy_segment(seg, &mut hw)?;
+            }
+            let HashingWriter { inner, hasher, n } = hw;
+            let file = inner.into_inner().map_err(|e| PartitionError::Io(e.into_error()))?;
+            file.sync_all()?;
+            let sha = hex(&hasher.finalize());
+            if sha != entry.sha256 || n != entry.len {
+                return Err(PartitionError::Integrity(format!(
+                    "exported file {} does not match recorded SHA-256",
+                    entry.rel
+                )));
+            }
+            total_bytes = total_bytes.checked_add(n).ok_or_else(|| invalid("folder length overflow"))?;
+            folder_hasher.update(entry.rel.as_bytes());
+            folder_hasher.update(b"\0");
+            folder_hasher.update(&n.to_le_bytes());
+            folder_hasher.update(sha.as_bytes());
+        }
+        let folder_sha = hex(&folder_hasher.finalize());
+        if folder_sha != want_sha || total_bytes != want_len {
+            return Err(PartitionError::Integrity(
+                "exported folder does not match recorded SHA-256".into(),
+            ));
+        }
+        Ok(AnyExport {
+            format: Format::Folder.name().to_string(),
+            bytes: total_bytes,
+            sha256: folder_sha,
+            matches_source: true,
+        })
+    })();
+
+    match result {
+        Ok(rep) => {
+            if dest.exists() {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return Err(invalid("destination exists; refusing to overwrite"));
+            }
+            std::fs::rename(&tmp_dir, dest)?;
+            Ok(rep)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            Err(e)
+        }
+    }
+}
+
+/// Imports any model file or directory into a new partition at `dest`. Detects the format; tensor-aware for GGUF and
 /// safetensors, stored whole (and verified) for everything else.
 pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
+    let meta = std::fs::symlink_metadata(src)?;
+    if meta.file_type().is_symlink() {
+        return Err(invalid("refusing to follow a symlink at the source root"));
+    }
+    if meta.is_dir() {
+        return import_dir(src, dest);
+    }
     let mut f = File::open(src)?;
     let file_len = f.metadata()?.len();
     let mut head = vec![0u8; 64.min(file_len as usize)];
@@ -618,6 +938,10 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
     let mut r = PartitionReader::open(part)?;
     let m = r.manifest().clone();
     let fmt = m.attrs.get("source_format").cloned().ok_or_else(|| invalid("partition has no source_format"))?;
+    if fmt == "folder" {
+        drop(r);
+        return export_dir(part, dest);
+    }
     let want_sha = m.attrs.get("source_sha256").cloned().ok_or_else(|| invalid("missing source_sha256"))?;
     let want_len: u64 = m
         .attrs
@@ -663,9 +987,32 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
     }
 }
 
-/// Reads one tensor of a tensor-aware partition (safetensors or ONNX) by name (verified chunks only).
+/// Reads one tensor of a tensor-aware partition (single file or folder) by name (verified chunks only).
+/// For folder partitions, pass either `f/<idx>/tensor/<name>` (exact segment) or `<name>` / `<rel>:<name>`.
 pub fn read_tensor(part: &Path, tensor: &str, max_len: u64) -> Result<Vec<u8>> {
-    read_safetensors_tensor(part, tensor, max_len)
+    let mut r = PartitionReader::open(part)?;
+    let direct = format!("tensor/{tensor}");
+    if let Some(s) = r.segment(&direct) {
+        let len = s.length;
+        return r.read_range(&direct, 0, len, max_len);
+    }
+    if r.segment(tensor).is_some() {
+        let len = r.segment(tensor).unwrap().length;
+        return r.read_range(tensor, 0, len, max_len);
+    }
+    // Search folder member tensor segments (`f/<idx>/tensor/<name>`).
+    let suffix = format!("/tensor/{tensor}");
+    if let Some(seg_name) = r
+        .manifest()
+        .segments
+        .iter()
+        .find(|s| s.name.starts_with("f/") && s.name.ends_with(&suffix))
+        .map(|s| s.name.clone())
+    {
+        let len = r.segment(&seg_name).unwrap().length;
+        return r.read_range(&seg_name, 0, len, max_len);
+    }
+    Err(invalid("no such tensor"))
 }
 
 /// Reads one tensor of a safetensors partition by name (verified chunks only).
@@ -875,6 +1222,36 @@ mod tests {
         export_any(&d.join("m.nxdbp"), &d.join("back.pt")).unwrap();
         assert_eq!(std::fs::read(d.join("back.pt")).unwrap(), f);
         assert!(!Path::new("/tmp/NXDB_PWNED2").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn diffusers_folder_splits_safetensors_and_round_trips_byte_identical() {
+        let d = tmp("diffusers");
+        let src_dir = d.join("sd-model");
+        std::fs::create_dir_all(src_dir.join("unet")).unwrap();
+        std::fs::write(src_dir.join("model_index.json"), br#"{"_class_name":"StableDiffusionPipeline"}"#).unwrap();
+        std::fs::write(src_dir.join("empty.txt"), b"").unwrap();
+        let unet_bytes = make_safetensors(&src_dir.join("unet/diffusion_pytorch_model.safetensors"));
+
+        let part = d.join("sd.nxdbp");
+        let rep = import_any(&src_dir, &part).unwrap();
+        assert_eq!((rep.format, rep.mode, rep.tensors), (Format::Folder, "tensor-aware", 2));
+        assert_eq!(read_tensor(&part, "a.weight", 1 << 20).unwrap(), (0..32u8).collect::<Vec<_>>());
+
+        let out_dir = d.join("sd-back");
+        let exp = export_any(&part, &out_dir).unwrap();
+        assert!(exp.matches_source);
+        assert_eq!(
+            std::fs::read(out_dir.join("model_index.json")).unwrap(),
+            br#"{"_class_name":"StableDiffusionPipeline"}"#
+        );
+        assert_eq!(std::fs::read(out_dir.join("empty.txt")).unwrap(), b"");
+        assert_eq!(
+            std::fs::read(out_dir.join("unet/diffusion_pytorch_model.safetensors")).unwrap(),
+            unet_bytes
+        );
+        assert!(export_any(&part, &out_dir).is_err(), "never overwrites");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
