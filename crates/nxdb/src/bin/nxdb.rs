@@ -34,8 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    catalog, compose, decision, escalate, explain, feasibility, formats, gguf, guards, mcp, model, placement, router,
-    safeguards, sign, sliced, storage, store, wear, write_probe,
+    catalog, compose, decision, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook,
+    placement, replica, router, safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -2381,6 +2381,63 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 )),
             }
         }
+        Some("serve") => {
+            let root = args.get(1).map(Path::new).ok_or_else(|| usage("serve needs <store_dir>"))?;
+            let addr_str = flag(args, "--addr").unwrap_or("127.0.0.1:8787");
+            let tok = flag(args, "--token").map(str::to_string)
+                .or_else(|| std::env::var("NXDB_SERVE_TOKEN").ok())
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| usage("serve needs --token <tok> or NXDB_SERVE_TOKEN"))?;
+            let listener = std::net::TcpListener::bind(&addr_str).map_err(|e| rt(format!("bind {addr_str}: {e}")))?;
+            let cfg = serve::ServeConfig {
+                root: root.to_path_buf(),
+                tokens: vec![serve::TokenPolicy { token: tok, role: serve::Role::Admin, max_rpm: 120 }],
+            };
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            serve::run_server(listener, cfg, stop);
+            Ok(())
+        }
+        Some("replica") => match args.get(1).map(String::as_str) {
+            Some("catalog") => {
+                let dir = args.get(2).map(Path::new).ok_or_else(|| usage("replica catalog needs <dir>"))?;
+                let gen = num::<u64>(args, "--gen").map_err(|e| usage(&e))?.unwrap_or(1);
+                let cat = replica::build_primary_catalog(dir, gen).map_err(rt)?;
+                print(&cat).map_err(rt)
+            }
+            Some("sync") => {
+                let pri = args.get(2).map(Path::new).ok_or_else(|| usage("replica sync needs <primary> <replica>"))?;
+                let rep = args.get(3).map(Path::new).ok_or_else(|| usage("replica sync needs <primary> <replica>"))?;
+                print(&replica::sync_replica(pri, rep).map_err(rt)?).map_err(rt)
+            }
+            _ => Err(usage("replica needs catalog or sync")),
+        },
+        Some("lessons") => match args.get(1).map(String::as_str) {
+            Some("query") => {
+                let dir = args.get(2).map(Path::new).ok_or_else(|| usage("lessons query needs <dir> <query>"))?;
+                let q = args.get(3).ok_or_else(|| usage("lessons query needs <dir> <query>"))?;
+                let st = lessons::LessonStore::open(dir).map_err(rt)?;
+                print(&st.query_for_chat(q, 10).map_err(rt)?).map_err(rt)
+            }
+            _ => Err(usage("lessons needs query")),
+        },
+        Some("notebook") => match args.get(1).map(String::as_str) {
+            Some("pick-role") => {
+                let dir = args.get(2).map(Path::new).ok_or_else(|| usage("notebook pick-role needs <dir> <query>"))?;
+                let q = args.get(3).ok_or_else(|| usage("notebook pick-role needs <dir> <query>"))?;
+                let st = notebook::NotebookStore::open(dir).map_err(rt)?;
+                print(&st.pick_role(q).map_err(rt)?).map_err(rt)
+            }
+            _ => Err(usage("notebook needs pick-role")),
+        },
+        Some("tiers") => match args.get(1).map(String::as_str) {
+            Some("verify-seals") => {
+                let dir = args.get(2).map(Path::new).ok_or_else(|| usage("tiers verify-seals needs <dir>"))?;
+                let st = tiers::TierStore::open(dir).map_err(rt)?;
+                let count = st.verify_seal_chain().map_err(rt)?;
+                print(&serde_json::json!({"verified_seals": count})).map_err(rt)
+            }
+            _ => Err(usage("tiers needs verify-seals")),
+        },
         _ => Err(usage("unknown command")),
     }
 }

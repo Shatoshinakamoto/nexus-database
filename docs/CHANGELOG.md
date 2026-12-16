@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-16 (NXDB roadmap categories: tiers, lessons, notebook, sharing, replica, serve, families, vocab)
+
+### Added
+- `crates/nxdb/src/model.rs`: `Model::vocab()`, `Model::template()`, `Model::gguf_header_bytes()`, `nxdb model vocab|template` (NXDB-60).
+- `crates/nxdb/src/sharing.rs`: `SharedStore` content-addressed blob deduplication & safe GC (NXDB-62).
+- `crates/nxdb/src/tiers.rs`: `TierStore` hot/warm/archive tiering within wear budget, seal chain, detach/reattach (NXDB-56).
+- `crates/nxdb/src/lessons.rs`: `LessonStore` experience memory in `lessons.nxdbp`, raw-error cleanup, feedback votes (NXDB-55).
+- `crates/nxdb/src/notebook.rs`: `NotebookStore` picked-source-only answers with verified citations & specialist roles (NXDB-54).
+- `crates/nxdb/src/replica.rs`: `read_parallel` (NXDB-63) and `sync_replica` root-verified catalog switching (NXDB-65).
+- `crates/nxdb/src/serve.rs`: `nxdb serve` HTTP/1.1 JSON server, auth/rate-limit/audit, `/v1/chat/completions`, and `NxdbClient::fetch_verified_partition` (NXDB-57/64/66).
+- `crates/nxdb/src/families.rs`: SSM snapshots, 2-bit ternary packing, diffusion adapter router & latent cache, vision encoder cache (NXDB-12/13/28/41/42).
+- `crates/nxdb/examples/nxdb61_bench.rs` & `docs/research/nxdb61-lookup-bench.md`: `RowTable::read` / `read_expert` benchmark (NXDB-61).
+- `crates/nxdb/src/bin/nxdb.rs`: `serve`, `replica`, `lessons`, `notebook`, and `tiers` CLI subcommands.
+
 ## 2026-12-16 (converters: any public model format into NXDB)
 
 ### Added
