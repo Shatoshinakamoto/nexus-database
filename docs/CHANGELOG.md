@@ -14,6 +14,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `crates/nxdb/src/serve.rs`: `nxdb serve` HTTP/1.1 JSON server, auth/rate-limit/audit, `/v1/chat/completions`, and `NxdbClient::fetch_verified_partition` (NXDB-57/64/66).
 - `crates/nxdb/src/families.rs`: SSM snapshots, 2-bit ternary packing, diffusion adapter router & latent cache, vision encoder cache (NXDB-12/13/28/41/42).
 - `crates/nxdb/examples/nxdb61_bench.rs` & `docs/research/nxdb61-lookup-bench.md`: `RowTable::read` / `read_expert` benchmark (NXDB-61).
+- `crates/nxdb/src/knowledge.rs`: `EpisodicConsolidator` (NXDB-30), `DocVersionStore` (NXDB-33), `ToolRouter` (NXDB-43).
+- `crates/nxdb/src/bundle.rs`: `BundleStore` heterogeneous routing (NXDB-45), sweep receipts (NXDB-46), reference-linked lineage (NXDB-47).
+- `crates/nxdb/src/self_train.rs`: `SelfTrainStore` dual growth caps & rollback (NXDB-48), audited steering toggles with locked `child_safety` (NXDB-9e).
 - `crates/nxdb/src/bin/nxdb.rs`: `serve`, `replica`, `lessons`, `notebook`, and `tiers` CLI subcommands.
 
 ## 2026-12-16 (converters: any public model format into NXDB)
