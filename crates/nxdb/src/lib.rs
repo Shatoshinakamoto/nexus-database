@@ -73,6 +73,7 @@ pub mod feasibility;
 pub mod formats;
 pub mod gguf;
 pub mod guards;
+pub mod knowledge;
 pub mod lessons;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
