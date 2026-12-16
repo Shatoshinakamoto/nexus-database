@@ -5,7 +5,8 @@
 //            - GGUF: tensor-aware (the existing `gguf` module);
 //            - safetensors: tensor-aware here (header + one extent per tensor + gaps), keyed reads of single tensors;
 //            - ONNX: tensor-aware (protobuf framing walked, never interpreted; large embedded initialisers cut out);
-//            - everything else (PyTorch pickle/zip, TFLite, diffusers files, Core ML, `.nexus`, `.nxm`,
+//            - PyTorch zip checkpoints: tensor-aware along zip entries (pickle never read);
+//            - everything else (other pickles, TFLite, diffusers files, Core ML, `.nexus`, `.nxm`,
 //              `.dbrt`, unknown): stored whole as `raw/file` with the detected format name. Stored means bytes only:
 //              nothing is parsed as code, unpickled or executed, so formats that can carry code are safe to hold.
 //          `export_any` rebuilds the exact file and deletes it if its SHA-256 differs from the recorded source.
@@ -389,6 +390,119 @@ fn onnx_tensor(p: &mut Pb, end: u64, out: &mut Vec<Cut>) -> Result<()> {
     Ok(())
 }
 
+/// Smallest zip entry worth its own segment, and caps for the central directory.
+const ZIP_MIN_ENTRY: u64 = 4096;
+const ZIP_MAX_CD: u64 = 64 << 20;
+
+fn le16(b: &[u8], o: usize) -> Result<u64> {
+    b.get(o..o + 2).map(|x| u64::from(u16::from_le_bytes([x[0], x[1]]))).ok_or_else(|| invalid("zip record is truncated"))
+}
+fn le32(b: &[u8], o: usize) -> Result<u64> {
+    b.get(o..o + 4).map(|x| u64::from(u32::from_le_bytes([x[0], x[1], x[2], x[3]]))).ok_or_else(|| invalid("zip record is truncated"))
+}
+fn le64(b: &[u8], o: usize) -> Result<u64> {
+    b.get(o..o + 8)
+        .map(|x| u64::from_le_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]))
+        .ok_or_else(|| invalid("zip record is truncated"))
+}
+
+/// Splits a PyTorch zip checkpoint (`.pt`/`.pth`/`.bin`) along its zip entries, WITHOUT unpickling anything: only the
+/// zip directory is read. Each STORED (uncompressed) entry of 4 KiB or more, other than `*.pkl`, becomes one tensor
+/// segment (PyTorch stores each tensor's raw bytes as one such entry). Compressed or odd entries, the pickle and the
+/// zip framing stay in the gaps. Any doubt is an `Err` and the file is stored whole.
+fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
+    use std::io::{Seek, SeekFrom};
+    let tail_len = file_len.min(65_536 + 22 + 20 + 56);
+    f.seek(SeekFrom::Start(file_len - tail_len))?;
+    let mut tail = vec![0u8; tail_len as usize];
+    f.read_exact(&mut tail)?;
+    let eocd = (0..tail.len().saturating_sub(21))
+        .rev()
+        .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
+        .ok_or_else(|| invalid("no zip end record"))?;
+    let (mut count, mut cd_size, mut cd_off) = (le16(&tail, eocd + 10)?, le32(&tail, eocd + 12)?, le32(&tail, eocd + 16)?);
+    if count == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_off == 0xFFFF_FFFF {
+        // zip64: locator sits right before the end record and points at the zip64 end record.
+        let loc = eocd.checked_sub(20).ok_or_else(|| invalid("no zip64 locator"))?;
+        if tail[loc..loc + 4] != [0x50, 0x4b, 0x06, 0x07] {
+            return Err(invalid("no zip64 locator"));
+        }
+        let rec_at = le64(&tail, loc + 8)?;
+        if rec_at.checked_add(56).map_or(true, |e| e > file_len) {
+            return Err(invalid("zip64 record outside the file"));
+        }
+        f.seek(SeekFrom::Start(rec_at))?;
+        let mut rec = [0u8; 56];
+        f.read_exact(&mut rec)?;
+        if rec[..4] != [0x50, 0x4b, 0x06, 0x06] {
+            return Err(invalid("bad zip64 record"));
+        }
+        count = le64(&rec, 32)?;
+        cd_size = le64(&rec, 40)?;
+        cd_off = le64(&rec, 48)?;
+    }
+    if cd_size > ZIP_MAX_CD || cd_off.checked_add(cd_size).map_or(true, |e| e > file_len) || count > 1_000_000 {
+        return Err(invalid("zip directory out of range"));
+    }
+    f.seek(SeekFrom::Start(cd_off))?;
+    let mut cd = vec![0u8; cd_size as usize];
+    f.read_exact(&mut cd)?;
+    let mut out: Vec<Cut> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut at = 0usize;
+    for _ in 0..count {
+        if cd.get(at..at + 4) != Some(&[0x50, 0x4b, 0x01, 0x02][..]) {
+            return Err(invalid("bad zip directory entry"));
+        }
+        let (flags, method) = (le16(&cd, at + 8)?, le16(&cd, at + 10)?);
+        let (mut csize, mut usize_, nlen, elen, clen, mut lho) =
+            (le32(&cd, at + 20)?, le32(&cd, at + 24)?, le16(&cd, at + 28)? as usize, le16(&cd, at + 30)? as usize, le16(&cd, at + 32)? as usize, le32(&cd, at + 42)?);
+        let name_b = cd.get(at + 46..at + 46 + nlen).ok_or_else(|| invalid("zip name is truncated"))?;
+        let extra = cd.get(at + 46 + nlen..at + 46 + nlen + elen).ok_or_else(|| invalid("zip extra is truncated"))?;
+        // zip64 extended info (id 1): values appear, in order, for each 32-bit field that was 0xFFFFFFFF.
+        let mut e = 0usize;
+        while e + 4 <= extra.len() {
+            let (id, sz) = (le16(extra, e)?, le16(extra, e + 2)? as usize);
+            if id == 1 {
+                let mut o = e + 4;
+                for fld in [&mut usize_, &mut csize, &mut lho] {
+                    if *fld == 0xFFFF_FFFF {
+                        *fld = le64(extra, o)?;
+                        o += 8;
+                    }
+                }
+            }
+            e += 4 + sz;
+        }
+        at += 46 + nlen + elen + clen;
+        let name = String::from_utf8_lossy(name_b).into_owned();
+        if method != 0 || flags & 1 != 0 || csize != usize_ || name.ends_with('/') || name.ends_with(".pkl") || csize < ZIP_MIN_ENTRY {
+            continue;
+        }
+        f.seek(SeekFrom::Start(lho))?;
+        let mut lh = [0u8; 30];
+        f.read_exact(&mut lh)?;
+        if lh[..4] != [0x50, 0x4b, 0x03, 0x04] {
+            return Err(invalid("bad zip local header"));
+        }
+        let begin = lho + 30 + le16(&lh, 26)? + le16(&lh, 28)?;
+        let end = begin.checked_add(csize).filter(|e| *e <= file_len).ok_or_else(|| invalid("zip entry outside the file"))?;
+        let seg_name: String = name.chars().map(|c| if c == '/' { ':' } else { c }).collect();
+        if !seen.insert(seg_name.clone()) {
+            return Err(invalid("duplicate zip entry names"));
+        }
+        if out.len() >= 1_000_000 {
+            return Err(invalid("too many zip entries"));
+        }
+        out.push(Cut { name: seg_name, dtype: "zip-entry".into(), dims: Vec::new(), begin, end });
+    }
+    out.sort_by_key(|c| c.begin);
+    if out.windows(2).any(|w| w[0].end > w[1].begin) {
+        return Err(invalid("zip entries overlap"));
+    }
+    Ok(out)
+}
+
 /// Imports any model file into a new partition at `dest`. Detects the format; tensor-aware for GGUF and
 /// safetensors, stored whole (and verified) for everything else.
 pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
@@ -423,6 +537,10 @@ pub fn import_any(src: &Path, dest: &Path) -> Result<AnyImport> {
         Format::Onnx => {
             f.seek(std::io::SeekFrom::Start(0))?;
             parse_onnx(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("onnx", c))
+        }
+        Format::TorchPickle => {
+            f.seek(std::io::SeekFrom::Start(0))?;
+            parse_zip(&mut f, file_len).ok().filter(|c| !c.is_empty()).map(|c| ("pt", c))
         }
         _ => None,
     };
@@ -710,6 +828,53 @@ mod tests {
         assert_eq!((r.format, r.mode, r.tensors), (Format::Onnx, "stored-whole", 0));
         export_any(&d.join("bad.nxdbp"), &d.join("back")).unwrap();
         assert_eq!(std::fs::read(d.join("back")).unwrap(), f);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn torch_zip_entries_are_split_without_unpickling_and_round_trip() {
+        let d = tmp("zip");
+        let t0: Vec<u8> = (0..6000u32).map(|i| (i % 7) as u8).collect();
+        let t1: Vec<u8> = (0..4096u32).map(|i| (i % 11) as u8 + 3).collect();
+        let pkl = b"\x80\x02cos\nsystem\n(S'touch /tmp/NXDB_PWNED2'\ntR.".to_vec();
+        let mut f = Vec::new();
+        let mut cd = Vec::new();
+        let mut n = 0u16;
+        for (name, data) in [("a/data.pkl", &pkl), ("a/data/0", &t0), ("a/data/1", &t1)] {
+            let lho = f.len() as u32;
+            f.extend([0x50, 0x4b, 3, 4, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]); // ver..crc(0)
+            f.extend((data.len() as u32).to_le_bytes());
+            f.extend((data.len() as u32).to_le_bytes());
+            f.extend((name.len() as u16).to_le_bytes());
+            f.extend(0u16.to_le_bytes());
+            f.extend(name.as_bytes());
+            f.extend(data.iter());
+            cd.extend([0x50, 0x4b, 1, 2, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            cd.extend((data.len() as u32).to_le_bytes());
+            cd.extend((data.len() as u32).to_le_bytes());
+            cd.extend((name.len() as u16).to_le_bytes());
+            cd.extend([0u8; 8]); // extra, comment, disk, int attr
+            cd.extend([0u8; 4]); // ext attr
+            cd.extend(lho.to_le_bytes());
+            cd.extend(name.as_bytes());
+            n += 1;
+        }
+        let cd_off = f.len() as u32;
+        f.extend(&cd);
+        f.extend([0x50, 0x4b, 5, 6, 0, 0, 0, 0]);
+        f.extend(n.to_le_bytes());
+        f.extend(n.to_le_bytes());
+        f.extend((cd.len() as u32).to_le_bytes());
+        f.extend(cd_off.to_le_bytes());
+        f.extend(0u16.to_le_bytes());
+        std::fs::write(d.join("m.pt"), &f).unwrap();
+        let r = import_any(&d.join("m.pt"), &d.join("m.nxdbp")).unwrap();
+        assert_eq!((r.format, r.mode, r.tensors), (Format::TorchPickle, "tensor-aware", 2));
+        assert_eq!(read_tensor(&d.join("m.nxdbp"), "a:data:0", 1 << 20).unwrap(), t0);
+        assert_eq!(read_tensor(&d.join("m.nxdbp"), "a:data:1", 1 << 20).unwrap(), t1);
+        export_any(&d.join("m.nxdbp"), &d.join("back.pt")).unwrap();
+        assert_eq!(std::fs::read(d.join("back.pt")).unwrap(), f);
+        assert!(!Path::new("/tmp/NXDB_PWNED2").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
