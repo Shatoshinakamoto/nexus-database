@@ -12,7 +12,8 @@ Every model file can be put into an NXDB partition and rebuilt byte for byte. No
 | `.dbrt` | tensor-aware | each tensor extent in the DBRT header |
 | `.nexus` v1 | tensor-aware | each tensor entry in the NEXUS manifest |
 | `.nxm` v2 | tensor-aware | each non-empty segment (`seg0_superblock` .. `seg7_cow_episodic_adapter_ring`) |
-| TFLite, old pickles, unknown | stored whole | one `raw/file` segment |
+| TFLite | tensor-aware | each FlatBuffer `Buffer.data` of 4 KiB or more |
+| Old pickles, unknown | stored whole | one `raw/file` segment |
 
 Stored whole means archived and verified, not yet split per tensor. A file whose framing does not parse (hostile or
 truncated) is also stored whole, never refused.
