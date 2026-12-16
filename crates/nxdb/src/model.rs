@@ -870,6 +870,11 @@ impl Model {
     ///
     /// # Errors
     /// A record that does not verify, a size that differs from the schema, or a rebuilt hash that differs.
+    /// Rebuilds only the GGUF header bytes (magic, counts, KV metadata, tensor directory) for zero-copy loaders.
+    pub fn gguf_header_bytes(&self) -> Result<Vec<u8>, String> {
+        self.header()
+    }
+
     pub fn verify_rebuild(&self) -> Result<ExportReport, String> {
         let t0 = Instant::now();
         let (n, sha, _) = self.rebuild(std::io::sink())?;
