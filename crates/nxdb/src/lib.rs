@@ -72,6 +72,8 @@ pub mod catalog;
 pub mod codescan;
 pub mod compose;
 pub mod decision;
+/// Decentralized Merkle partition sync with central fallback (mutual opt-in) & ecosystem ingestors.
+pub mod decentralized_sync_and_interop;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).
 mod edit_table;
 pub mod escalate;
