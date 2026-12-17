@@ -70,6 +70,8 @@ pub mod catdb_bridge;
 pub mod catalog;
 /// NXDB-58.3: source scanners of the code graph (copy of nexus-engine `nexus-codescan`).
 pub mod codescan;
+/// Colibri 3-tier Hot-GPU / Warm-RAM / Cold-NVMe residency & NorthPole batch-amortization math.
+pub mod colibri_northpole_tiering;
 pub mod compose;
 pub mod decision;
 /// Decentralized Merkle partition sync with central fallback (mutual opt-in) & ecosystem ingestors.
