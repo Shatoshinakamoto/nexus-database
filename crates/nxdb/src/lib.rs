@@ -32,6 +32,8 @@
 // Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 
+/// Pillar C: Storage-physics adaptive I/O (NVMe/SSD/HDD), toggleable topic guards, license/REA ingestion filter.
+pub mod adaptive_io_and_guards;
 /// UNXDB-5 & UNXDB-9: adaptive RAM/NVMe/HDD tier autopilot and PII/secret redaction compactor.
 pub mod autopilot_redact;
 /// NXDB-58.0: the body spine (one hash-chained journal + checkpoint over every embodied faculty).

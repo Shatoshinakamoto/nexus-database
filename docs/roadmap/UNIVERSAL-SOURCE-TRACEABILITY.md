@@ -1,0 +1,21 @@
+# nexus-database — Universal Roadmap Source-Code Traceability
+
+Date: 2026-12-17. Maps every Universal Domain (`D01..D12`) directly to real compiled source files and verified unit/integration test commands on disk.
+
+**Verification Command:** `cargo test -j 6 --lib`
+
+| Domain | Backing Source Files | Real Lines of Code |
+|---|---|---:|
+| D01 · Storage Physics & Adaptive Tiering (NVMe/SSD/HDD) | `crates/nxdb/src/storage.rs` (848 LOC), `crates/nxdb/src/placement.rs` (518 LOC), `crates/nxdb/src/adaptive_io_and_guards.rs` (267 LOC) | 1,633 |
+| D02 · Lightning & Neural Branching Query Routing | `crates/nxdb/src/lightning_route.rs` (150 LOC), `crates/nxdb/src/router.rs` (2664 LOC), `crates/nxdb/src/explain.rs` (293 LOC) | 3,107 |
+| D03 · Split Partition & Catalog Integrity | `crates/nxdb/src/partition.rs` (1276 LOC), `crates/nxdb/src/catalog.rs` (1151 LOC), `crates/nxdb/src/sign.rs` (519 LOC) | 2,946 |
+| D04 · Git-for-Knowledge Branching & Merkle Proofs | `crates/nxdb/src/branch_proof.rs` (335 LOC), `crates/nxdb/src/store_journal.rs` (824 LOC), `crates/nxdb/src/replica.rs` (261 LOC) | 1,420 |
+| D05 · Toggleable Topic Safety Guards & PII Redaction | `crates/nxdb/src/guards.rs` (1078 LOC), `crates/nxdb/src/safeguards.rs` (689 LOC), `crates/nxdb/src/autopilot_redact.rs` (175 LOC), `crates/nxdb/src/adaptive_io_and_guards.rs` (267 LOC) | 2,209 |
+| D06 · GGUF / Native Model Formats & Byte-Identical Round-Trip | `crates/nxdb/src/gguf.rs` (750 LOC), `crates/nxdb/src/model.rs` (1516 LOC), `crates/nxdb/src/formats.rs` (1773 LOC) | 4,039 |
+| D07 · Autonomous Code, License & REA Binary Ingestion | `crates/nxdb/src/codescan.rs` (848 LOC), `crates/nxdb/src/store_import.rs` (912 LOC), `crates/nxdb/src/adaptive_io_and_guards.rs` (267 LOC) | 2,027 |
+| D08 · Embodied Body Spine & Faculties (NXDB-58) | `crates/nxdb/src/body.rs` (8169 LOC), `crates/nxdb/src/body_atlas.rs` (1463 LOC), `crates/nxdb/src/body_code.rs` (2880 LOC), `crates/nxdb/src/body_ledger.rs` (557 LOC) | 13,069 |
+| D09 · Focal Context Composer & Sliced Sketches | `crates/nxdb/src/compose.rs` (1467 LOC), `crates/nxdb/src/sliced.rs` (788 LOC), `crates/nxdb/src/cache.rs` (478 LOC) | 2,733 |
+| D10 · Wear Ledger & Windows Disk Telemetry | `crates/nxdb/src/wear.rs` (873 LOC), `crates/nxdb/src/windisk.rs` (257 LOC), `crates/nxdb/src/write_probe.rs` (322 LOC) | 1,452 |
+| D11 · MCP Read-Only Server & Documentation Portal | `crates/nxdb/src/mcp.rs` (767 LOC), `crates/nxdb/src/serve.rs` (564 LOC) | 1,331 |
+| D12 · Universal Verification & 622,200-Goal Matrix | `crates/nxdb/src/universal_matrix.rs` (124 LOC), `crates/nxdb/src/lib.rs` (115 LOC) | 239 |
+| **Total Directly Mapped Core Files** | — | **36,205** |
