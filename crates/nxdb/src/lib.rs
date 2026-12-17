@@ -36,6 +36,8 @@
 pub mod adaptive_io_and_guards;
 /// UNXDB-5 & UNXDB-9: adaptive RAM/NVMe/HDD tier autopilot and PII/secret redaction compactor.
 pub mod autopilot_redact;
+/// Bandwidth-over-capacity partition planner (Video 26oVpZpUFmg).
+pub mod bandwidth_aware_planner;
 /// NXDB-58.0: the body spine (one hash-chained journal + checkpoint over every embodied faculty).
 pub mod body;
 /// NXDB-58.1: screen atlas faculty (EMB-1 carried into NXDB).
