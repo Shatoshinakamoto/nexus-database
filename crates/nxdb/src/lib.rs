@@ -82,6 +82,8 @@ pub mod knowledge;
 pub mod lessons;
 /// Pillar C Unified Bundle: neural/lightning-path branching router and repo/REA ingestion classifier.
 pub mod lightning_route;
+/// Native 622,200-goal Universal Expansion Matrix contract verifier (10K + 100K + 500K).
+pub mod universal_matrix;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;

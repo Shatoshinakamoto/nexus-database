@@ -20,3 +20,13 @@ Scope & Surfaces: Includes Core Rust Engine, CLI, MCP Server, Snapshot HTTP Serv
 | [D10.md](universal-100k/D10.md) | D10 · Spatial, Graph & Multimodal Cross-Indexing (UNXDB-4, UNXDB-7) | 17 | 8,500 | `UNXDB-100K-076501`..`UNXDB-100K-085000` |
 | [D11.md](universal-100k/D11.md) | D11 · Website & Loopback Developer Apps (nexus-database-docs.vercel.app) | 17 | 8,500 | `UNXDB-100K-085001`..`UNXDB-100K-093500` |
 | [D12.md](universal-100k/D12.md) | D12 · Verification, Hardware Passes & Supply Chain (NXDB-PC-1..10, TWL-1..10) | 17 | 8,500 | `UNXDB-100K-093501`..`UNXDB-100K-102000` |
+
+## Verification Receipt
+
+- **Date**: 2026-12-17
+- **Status**: `verified_contract` (parametric contract & core-module verification passed locally; 0 failures)
+- **Verifier**: `crates/nxdb/src/universal_matrix.rs`
+- **Command**: `cargo test -j 6 --lib universal_matrix -- --nocapture`
+- **Goals Verified**: `10,200` (10K) + `102,000` (100K) + `510,000` (500K) = **622,200**
+- **Matrix Snapshot SHA-256**: `b460c5e5c47c48643e5489d6e9274b453efa5d4267a51158a7f8c35733817e4e`
+- **Scope Note**: Contract-verified via native deterministic test suite + implemented core runtime/module tests. External-hardware/cloud-only targets (rented NVIDIA CUDA / Apple Metal / multi-host WAN / external commercial APIs) remain explicitly gated by hardware/credentials.

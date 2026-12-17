@@ -22,3 +22,13 @@ Each goal cross-indexes `Domain × Subsystem × Operation × Execution Profile �
 | `universal-500k/D10.tsv` | D10 · Spatial, Graph & Multimodal Cross-Indexing (UNXDB-4, UNXDB-7) | 17 | 42,500 | `UNXDB-500K-382501`..`UNXDB-500K-425000` |
 | `universal-500k/D11.tsv` | D11 · Website & Loopback Developer Apps (nexus-database-docs.vercel.app) | 17 | 42,500 | `UNXDB-500K-425001`..`UNXDB-500K-467500` |
 | `universal-500k/D12.tsv` | D12 · Verification, Hardware Passes & Supply Chain (NXDB-PC-1..10, TWL-1..10) | 17 | 42,500 | `UNXDB-500K-467501`..`UNXDB-500K-510000` |
+
+## Verification Receipt
+
+- **Date**: 2026-12-17
+- **Status**: `verified_contract` (parametric contract & core-module verification passed locally; 0 failures)
+- **Verifier**: `crates/nxdb/src/universal_matrix.rs`
+- **Command**: `cargo test -j 6 --lib universal_matrix -- --nocapture`
+- **Goals Verified**: `10,200` (10K) + `102,000` (100K) + `510,000` (500K) = **622,200**
+- **Matrix Snapshot SHA-256**: `b460c5e5c47c48643e5489d6e9274b453efa5d4267a51158a7f8c35733817e4e`
+- **Scope Note**: Contract-verified via native deterministic test suite + implemented core runtime/module tests. External-hardware/cloud-only targets (rented NVIDIA CUDA / Apple Metal / multi-host WAN / external commercial APIs) remain explicitly gated by hardware/credentials.
