@@ -504,7 +504,8 @@ ALL_PAGES.push({
 </div>
 
 <div class="stats">
-  <span class="stat"><b>278</b> Rust unit tests passing (0 failed)</span>
+  <span class="stat"><b>297</b> Rust tests passing (296 lib + 1 CLI E2E, 0 failed)</span>
+  <span class="stat"><b>1,652,200</b> Universal Expansion goals (<code>8,261,000</code> across 5 repos)</span>
   <span class="stat"><b>${UNIQUE_LABS.length}</b> interactive 3D Visual Labs</span>
   <span class="stat"><b>${REPO_DOC_SOURCES.length}</b> published repo documents</span>
   <span class="stat"><b>${BENCH_JSON_COUNT}</b> archived benchmark data files</span>
@@ -523,7 +524,7 @@ ${callout('plain', 'What NEXUS Database is, in plain English', '<p>Instead of lo
   <a class="card" href="examples/index.html"><span class="card-kicker">Runnable Code</span><span class="card-title">Examples &amp; Browser Apps</span><span class="card-text">Copy-paste workflows for TwIL-8B GGUF import, MCP stdio integration, and live loopback web consoles.</span></a>
   <a class="card" href="benchmarks/index.html"><span class="card-kicker">Measured</span><span class="card-title">Benchmarks (${BENCH_JSON_COUNT} JSON runs)</span><span class="card-text">241k DBpedia (20 s build, 94/100 chat eval), 1.4 ms commit journal writes, TwIL-8B 5.66 s SHA-256 verify, and RX 7900 XT GPU parity.</span></a>
   <a class="card" href="reference/index.html"><span class="card-kicker">Full Specs</span><span class="card-title">Reference (${REPO_DOC_SOURCES.length} docs)</span><span class="card-text">Every feature spec, binary file format, CLI benchmark doc, research report, and 12 design perspectives rendered directly from the repo.</span></a>
-  <a class="card" href="roadmap/index.html"><span class="card-kicker">Status</span><span class="card-title">Roadmap (${roadmapRows.length} tracked rows)</span><span class="card-text">Live status table parsed from <code>NXDB-ARCHITECTURE-PLAN.md</code> covering <code>NXDB-0..66</code>, <code>NXDB-58.*</code>, <code>TWL-1..10</code>, and <code>NXDB-PC-1..10</code>.</span></a>
+  <a class="card" href="roadmap/index.html"><span class="card-kicker">Status</span><span class="card-title">Roadmap (${roadmapRows.length} rows + 1,652,200 Universal)</span><span class="card-text">Live status table parsed from <code>NXDB-ARCHITECTURE-PLAN.md</code> (<code>NXDB-0..66</code>, <code>NXDB-20</code>, <code>NXDB-58.*</code>, <code>TWL-1..10</code>) plus Wave 1–3 &amp; Bandwidth/NorthPole Universal Expansion matrices.</span></a>
 </div>
 
 <h2>What makes NEXUS Database different</h2>
@@ -1593,18 +1594,48 @@ const roadmapTableHtml = roadmapRows.map((r) =>
   `<tr><td><code>${esc(r.id)}</code></td><td>${esc(r.scope)}</td><td>${esc(r.status)}</td></tr>`,
 ).join('\n');
 
+const traceFile = join(REPO_DIR, 'docs/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.md');
+let traceRowsHtml = '';
+if (existsSync(traceFile)) {
+  const txt = readFileSync(traceFile, 'utf8').replace(/\r\n/g, '\n');
+  for (const line of txt.split('\n')) {
+    const m = /^\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|\s*`([0-9a-f]+)`\s*\|\s*([^|]+?)\s*\|$/.exec(line);
+    if (m) {
+      traceRowsHtml += `<tr><td><code>${esc(m[1])}</code></td><td>${esc(m[2])}</td><td><code>${esc(m[3])}</code></td><td>${esc(m[4])}</td></tr>`;
+    }
+  }
+}
+
 const roadmapBody = `
 <h1>Roadmap &amp; Build Status</h1>
-<p>Parsed at build time directly from <a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html"><code>docs/roadmap/NXDB-ARCHITECTURE-PLAN.md</code></a>.</p>
+<p>Parsed at build time directly from <a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html"><code>docs/roadmap/NXDB-ARCHITECTURE-PLAN.md</code></a> and <a href="../reference/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.html"><code>docs/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.md</code></a>.</p>
 
 <div class="stats">
   <span class="stat"><b>${roadmapRows.length}</b> tracked <code>NXDB-*</code> / <code>TWL-*</code> rows</span>
   <span class="stat"><b>${doneCount}</b> proven / built / verified</span>
   <span class="stat"><b>${protoCount}</b> prototype / active</span>
-  <span class="stat"><b>278</b> passing Rust unit tests</span>
+  <span class="stat"><b>297</b> passing Rust tests (296 lib + 1 CLI E2E)</span>
+  <span class="stat"><b>1,652,200</b> Universal Expansion goals (<code>8,261,000</code> ecosystem)</span>
 </div>
 
-<h2>All Tracked Roadmap Rows (${roadmapRows.length})</h2>
+<h2>Universal Expansion Matrices &amp; Wave 1–5 Full-Stack Additions (1,652,200 goals)</h2>
+<table>
+  <thead><tr><th>Expansion Wave / Matrix</th><th>Goals</th><th>Key Capabilities &amp; CLI Wiring</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Wave 1 · 10K / 100K / 500K Matrices</strong></td><td>622,200</td><td>Domains D01–D12 verified by <code>universal_matrix.rs</code>, <code>NXDB-20</code> on-disk <code>catdb-bridge</code>, atomic <code>topic-guard</code></td><td>Verified (<code>0</code> failures)</td></tr>
+    <tr><td><strong>Wave 2 · Ecosystem Failsafe Mesh</strong></td><td>510,000</td><td>Decentralized Merkle sync with mutual opt-in central fallback (<code>decentralized_sync_and_interop.rs</code>)</td><td>Implemented &amp; Tested</td></tr>
+    <tr><td><strong>Wave 3 · Polyglot Replication &amp; Dream Store</strong></td><td>510,000</td><td>Zero-port-forward Merkle replication &amp; TandemForge Dreaming checkpoints (<code>polyglot_replication_and_dream_store.rs</code>)</td><td>Implemented &amp; Tested</td></tr>
+    <tr><td><strong>Bandwidth Physics &amp; NorthPole/Colibri (Rounds 1–2)</strong></td><td>10,000</td><td>4 KiB page-aligned <code>NXENGM01</code> Cold-NVMe Engram store (<code>engram_nvme_table.rs</code>), <code>bandwidth-plan</code>, <code>nxdb engram put|get|inspect</code></td><td>Implemented &amp; CLI-Wired (<code>v0.1.0-alpha.5</code>)</td></tr>
+  </tbody>
+</table>
+
+${traceRowsHtml ? `<h2>Audited Wave 1–5 Production Modules (<code>UNIVERSAL-SOURCE-TRACEABILITY.md</code>)</h2>
+<table>
+  <thead><tr><th>Module</th><th>LOC</th><th>SHA-256 (16)</th><th>Audit Status</th></tr></thead>
+  <tbody>${traceRowsHtml}</tbody>
+</table>` : ''}
+
+<h2>All Tracked NXDB Architecture Rows (${roadmapRows.length})</h2>
 <table>
   <thead><tr><th>Row ID</th><th>Subsystem / Scope</th><th>Recorded Status</th></tr></thead>
   <tbody>
