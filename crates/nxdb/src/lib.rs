@@ -32,6 +32,8 @@
 // Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 
+/// UNXDB-5 & UNXDB-9: adaptive RAM/NVMe/HDD tier autopilot and PII/secret redaction compactor.
+pub mod autopilot_redact;
 /// NXDB-58.0: the body spine (one hash-chained journal + checkpoint over every embodied faculty).
 pub mod body;
 /// NXDB-58.1: screen atlas faculty (EMB-1 carried into NXDB).
@@ -57,6 +59,8 @@ pub mod body_skills;
 pub mod body_trails;
 /// NXDB-58.30: learned settle waits of a body (EMB-30): per (app, edge) settle samples, p95 + margin.
 pub mod body_waits;
+/// UNXDB-1 & UNXDB-8: Git-for-Knowledge catalog branching/diff/merge and offline Merkle citation proofs.
+pub mod branch_proof;
 pub mod cache;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;
@@ -76,6 +80,8 @@ pub mod gguf;
 pub mod guards;
 pub mod knowledge;
 pub mod lessons;
+/// Pillar C Unified Bundle: neural/lightning-path branching router and repo/REA ingestion classifier.
+pub mod lightning_route;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;

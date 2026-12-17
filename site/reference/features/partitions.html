@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4) · NEXUS Database</title>
+<meta name="description" content="Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4) 1. Overview An NXDB partition is one file holding named, typed segments : weight extents, postings, vecto…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)">
+<meta property="og:description" content="Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4) 1. Overview An NXDB partition is one file holding named, typed segments : weight extents, postings, vecto…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html" aria-current="page">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Feature Specifications</span><span class="sep">/</span><span>Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</span></p>
+<article class="content prose">
+<h1 id="partition-files-signatures-and-gguf-splitjoin-nxdb-10-nxdb-10b-twl-4">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p>An NXDB <strong>partition</strong> is one file holding named, typed <strong>segments</strong>: weight extents, postings, vectors, graph data,
+tables, caches, tool bundles and metadata. Each segment is cut into fixed-size <strong>chunks</strong> with a SHA-256 per chunk,
+so any byte range of any segment can be read and checked on its own. The partition is the unit the placement planner
+(<a href="storage-planner.html">storage-planner.md</a>) puts on RAM, NVMe, SSD or HDD, and the unit a peer can send.</p>
+<p>The GGUF bridge splits a GGUF model into a partition, one segment per tensor, and joins it back. The join is
+checked to be <strong>byte-identical</strong> to the source (SHA-256), so a model kept in NXDB gives exactly the same logits and
+scores as the original file. This is row TWL-4 for TwIL-8B and the GGUF half of NXDB-20.</p>
+<p>Why a small format of its own instead of nexus-engine's <code>.nxm</code> v2 container (the plan's first idea for NXDB-10):
+this repository does not depend on nexus-engine. Plain <code>.nxm</code> v2 is 8 fixed segments; the <code>.nxm</code> v2.1 composite in
+nexus-engine (<code>nexus-ollama</code> crate) already has Merkle roots and ranged verification, but pulling it in would bring
+the whole Track 2 crate. A partition uses the same ideas (4096-byte alignment, chunk hashes, one root) in about 700
+lines with no new dependency. The bridge in nexus-engine (NXDB-20) can read partitions directly or carry one as a
+v2.1 composite component.</p>
+<h2 id="2-how-it-works">2. How it works</h2>
+<div class="code" data-lang="mermaid"><div class="code-bar"><span>mermaid</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>flowchart LR
+  G[model.gguf] --&gt;|nxdb gguf import| P[model.nxdbp]
+  P --&gt;|nxdb gguf export| G2[copy.gguf]
+  G2 -. SHA-256 equal .- G
+  P --&gt;|nxdb cat / read_range| R[verified bytes of one tensor]
+  P --&gt;|nxdb verify| V[every chunk checked]</code></pre></div><p>File layout (full spec: <a href="../files/nxdb-partition-format.html">files/nxdb-partition-format.md</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Header (24 bytes)</td>
+<td>magic <code>NXDBPRT1</code>, version 1, flags 0, manifest length</td>
+</tr>
+<tr>
+<td>Manifest</td>
+<td>JSON: format name, chunk size, segments (name, kind, offset, length, chunk hashes, root, attributes), partition root, attributes</td>
+</tr>
+<tr>
+<td>Segments</td>
+<td>each at a 4096-byte aligned offset, in manifest order, never overlapping</td>
+</tr>
+</tbody>
+</table>
+<p>Hashes: chunk leaf <code>SHA-256(0x00 || bytes)</code>; tree node <code>SHA-256(0x01 || left || right)</code> (an odd node is carried up);
+segment leaf <code>SHA-256(0x02 || kind || 0 || name || 0 || length || segment root || attributes)</code>; partition root
+<code>SHA-256(0x03 || tree root of segment leaves || chunk size || partition attributes)</code>.</p>
+<p>Writing: segments stream into a temp file in the destination folder; the manifest is written last into space
+reserved at the front, the file is synced, and it is published under the final name with a hard link that fails if
+the name already exists.</p>
+<p>GGUF split: the header parser reads only the GGUF header (key/values and tensor table), with caps. The partition
+gets <code>gguf/header</code> (every byte before the first tensor) plus one <code>extent</code> segment per tensor, named
+<code>tensor/&lt;tensor name&gt;</code>, spanning from its offset to the next tensor's offset (so GGUF alignment padding is kept).
+Segment attributes record the ggml type, dims, GGUF offset and the tensor's exact byte size. Partition attributes
+record <code>source_format=gguf</code>, <code>source_len</code>, <code>source_sha256</code>, <code>gguf.alignment</code> and <code>architecture</code>. Export joins the
+segments in order while verifying every chunk and hashing the output, and keeps the result only if the hash matches.</p>
+<h2 id="3-how-it-is-secure">3. How it is secure</h2>
+<p>Threat model: a partition or GGUF file can come from a download or a peer (STRIDE: tampering, denial of service);
+destination paths come from the operator.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>What it stops</th>
+<th>Standard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hard caps: manifest 64 MiB, 65,536 segments, names 256 bytes, 32 attributes of 1 KiB; GGUF header 512 MiB, strings 16 MiB, arrays 16 Mi items, nesting depth 2, 65,535 tensors, 4 dims, 2^48 elements</td>
+<td>memory and CPU exhaustion from a hostile header</td>
+<td>CWE-400, NIST SC-5</td>
+</tr>
+<tr>
+<td>Checked arithmetic on every offset, length and size</td>
+<td>integer overflow into a wrong read</td>
+<td>CWE-190</td>
+</tr>
+<tr>
+<td>Layout check: segments aligned, in bounds, in order, not overlapping; GGUF tensors in order, inside the file, not overlapping (using each type's block size)</td>
+<td>out-of-bounds reads by later loaders</td>
+<td>CWE-125, CWE-787</td>
+</tr>
+<tr>
+<td>Allow-lists: segment kinds, name characters <code>[A-Za-z0-9._/:+-]</code> with no <code>..</code>/empty parts/leading <code>/</code>, attribute key characters, no control characters in values, GGUF value types, ggml types for size checks</td>
+<td>path traversal when names become file names, log injection</td>
+<td>CWE-22, CWE-117, CWE-1284</td>
+</tr>
+<tr>
+<td>Per-chunk SHA-256 checked on every read; manifest roots recomputed on open</td>
+<td>corrupted or swapped bytes reaching a model</td>
+<td>CWE-345, NIST SI-7</td>
+</tr>
+<tr>
+<td>Domain-separated Merkle tree binding names, kinds, lengths, attributes and chunk size</td>
+<td>renamed, re-typed or re-described segments passing as valid</td>
+<td>NIST SI-7</td>
+</tr>
+<tr>
+<td>Export hashed and deleted on mismatch</td>
+<td>a wrong model file under the final name</td>
+<td>NIST SI-7</td>
+</tr>
+<tr>
+<td>New files only: <code>create_new</code> temp, sync, hard-link publish (no clobber); <code>cat --out</code> uses <code>create_new</code></td>
+<td>overwriting a user's file, check-then-act races</td>
+<td>CWE-367, CWE-459</td>
+</tr>
+<tr>
+<td>Errors are one line with no file contents</td>
+<td>information exposure</td>
+<td>CWE-209</td>
+</tr>
+</tbody>
+</table>
+<p>The root alone does not prove <strong>who</strong> made the file: anyone who can edit it can recompute the hashes. <strong>Signatures
+(NXDB-10b)</strong> add that: <code>nxdb sign</code> writes a detached Ed25519 signature over the root into <code>&lt;file&gt;.sig</code>, and
+<code>nxdb verify --sig</code> accepts it only for a public key the reader lists (<code>--trust</code> / <code>--trust-file</code>). Format and key
+files: <a href="../files/nxdb-partition-signature.html">files/nxdb-partition-signature.md</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>What it stops</th>
+<th>Standard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ed25519 (RFC 8032) over a domain-separated message: format tag, root, signing time, label</td>
+<td>forged origin; a signature made for another NEXUS file type replayed here</td>
+<td>NIST SI-7, IA-9; FIPS 186-5; CWE-345, CWE-347</td>
+</tr>
+<tr>
+<td>Deny by default: only listed public keys; strict lowercase hex, one spelling per key</td>
+<td>a valid signature from an unknown key being accepted</td>
+<td>NIST AC-3, IA-9</td>
+</tr>
+<tr>
+<td>Signed root compared with the root recomputed from the manifest, before and after the full chunk check</td>
+<td>a signature moved onto other content</td>
+<td>CWE-354</td>
+</tr>
+<tr>
+<td>Signing time more than 5 minutes ahead refused</td>
+<td>back-dating tricks with far-future times</td>
+<td>NIST AU-8</td>
+</tr>
+<tr>
+<td>Key file <code>nxdb-signing.key</code>: PKCS#8, created with <code>create_new</code>, mode 0600 (Unix) or owner-only ACL (Windows); symlinks, files over 4 KiB and (Windows) keys owned by another account refused; the private key is never printed</td>
+<td>key theft or key swap by another local account</td>
+<td>CWE-59, CWE-522, CWE-732, NIST SC-12</td>
+</tr>
+</tbody>
+</table>
+<p>Not covered yet: key revocation lists and expiry (remove a key from the trust list to stop trusting it), and
+signatures inside the partition file itself (the detached file keeps the partition format unchanged and allows
+several signers).</p>
+<p>Licences: the tool moves bytes and does not change a model's licence. Do not commit or share partitions of weights
+whose licence forbids it (TwIL-8B is under the webAI Non-Commercial License 1.0).</p>
+<h2 id="4-how-to-use-it">4. How to use it</h2>
+<div class="code" data-lang="sh"><div class="code-bar"><span>sh</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>cargo build --release -p nxdb        <span class="hljs-comment"># -&gt; target/release/nxdb</span>
+<span class="hljs-comment"># pack any files as segments, list, verify, read a range</span>
+nxdb pack notes.nxdbp --seg table docs/readme README.md --seg extent blob/a data.bin
+nxdb <span class="hljs-built_in">ls</span> notes.nxdbp
+nxdb verify notes.nxdbp
+nxdb <span class="hljs-built_in">cat</span> notes.nxdbp blob/a --offset 4096 --len 64 --out first64.bin
+<span class="hljs-comment"># GGUF: inspect, split into a partition, join back byte-identical</span>
+nxdb gguf info model.gguf
+nxdb gguf import model.gguf model.nxdbp
+nxdb gguf <span class="hljs-built_in">export</span> model.nxdbp model-copy.gguf     <span class="hljs-comment"># refuses unless the SHA-256 equals the source</span>
+<span class="hljs-built_in">sha256sum</span> model.gguf model-copy.gguf
+<span class="hljs-comment"># signatures: make (or load) this machine&#x27;s key, sign, and check with the publisher&#x27;s public key</span>
+nxdb key ~/.config/nxdb/keys                      <span class="hljs-comment"># prints {&quot;public_key&quot;: &quot;...&quot;, &quot;created&quot;: true|false}</span>
+nxdb sign model.nxdbp --key-dir ~/.config/nxdb/keys --label <span class="hljs-string">&quot;owner-pc&quot;</span>   <span class="hljs-comment"># writes model.nxdbp.sig</span>
+nxdb verify model.nxdbp --sig model.nxdbp.sig --trust &lt;publisher public key hex&gt;</code></pre></div><p>From Rust: <code>nxdb::partition::{PartitionWriter, PartitionReader}</code>, <code>nxdb::gguf::{read_layout, import_gguf, export_gguf, read_tensor}</code>, <code>nxdb::sign::{load_or_create_key, sign_partition, read_signature, verify_signature}</code>.</p>
+<h2 id="5-dependencies">5. Dependencies</h2>
+<p><code>serde =1.0.230</code>, <code>serde_json =1.0.157</code>, <code>sha2 =0.10.9</code> (pinned in <code>crates/nxdb/Cargo.toml</code>), and for signatures
+<code>ring =0.17.14</code> (Ed25519 and OS randomness; latest stable; the same pin nexus-engine uses for EMB-14 packs) plus,
+on Windows only, <code>windows-sys =0.61.2</code> for the owner-only key ACL. OSV checks on 2026-12-12: no advisories for any of
+them or for the crates they pull in (<code>untrusted 0.9.0</code>, <code>getrandom 0.2.17</code>, build-time <code>cc 1.14.0</code>, full list in
+SECURITY-LOG). Neither
+<code>ring</code> nor <code>sha2</code> is a FIPS 140-3 validated module; a FIPS deployment would swap in a validated provider.</p>
+<h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
+<ul>
+<li>Signatures prove who signed, not that the content is good or allowed: a trusted key can sign a bad model. Keep
+the trust list short, and keep licence rules (no redistributing TwIL-8B weights) regardless of signatures.</li>
+<li>No revocation or expiry yet; a stolen key stays valid until every reader removes it from their trust list.</li>
+<li>Space: each segment starts on a 4096-byte boundary, so a split model is slightly larger than the GGUF (TwIL-8B:
+see <a href="../research/twil-8b.html">research/twil-8b.md</a>). The importer reserves manifest space up front from the file
+size; <code>finish</code> fails cleanly if a hand-built manifest outgrows it.</li>
+<li>On filesystems without hard links (FAT, exFAT, some network shares) publishing falls back to check + rename, which
+has a small race window.</li>
+<li>The GGUF parser accepts versions 2 and 3 only. Unknown ggml types are copied but their size is not checked.</li>
+<li>Loading a model straight from a partition (no export) is NXDB-20 in nexus-engine; today the runtime loads the
+exported GGUF.</li>
+</ul>
+<h2 id="7-troubleshooting">7. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>destination exists; refusing to overwrite</code></td>
+<td>the output path is taken</td>
+<td>choose a new path or remove the old file yourself</td>
+</tr>
+<tr>
+<td><code>manifest needs N bytes; reserve more</code></td>
+<td>many segments or small chunks</td>
+<td>use bigger chunks (<code>--chunk-kb</code>)</td>
+</tr>
+<tr>
+<td><code>integrity check failed: segment chunk K does not match its hash</code></td>
+<td>the file changed on disk or in transit</td>
+<td>fetch or copy the partition again</td>
+</tr>
+<tr>
+<td><code>gguf: only versions 2 and 3 are supported</code></td>
+<td>very old GGUF</td>
+<td>re-convert with a current llama.cpp <code>convert_hf_to_gguf.py</code></td>
+</tr>
+<tr>
+<td><code>exported bytes do not match the source SHA-256</code></td>
+<td>partition damaged or edited</td>
+<td>run <code>nxdb verify</code>, then re-import from the original</td>
+</tr>
+<tr>
+<td><code>signature check failed: untrusted_key</code></td>
+<td>the signer's public key is not in <code>--trust</code> / <code>--trust-file</code></td>
+<td>get the publisher's key from a trusted channel and add it</td>
+</tr>
+<tr>
+<td><code>signature check failed: bad_signature</code></td>
+<td>the signature file was edited (label, time, root, key) or belongs to another key</td>
+<td>fetch the <code>.sig</code> again from the publisher</td>
+</tr>
+<tr>
+<td><code>signature check failed: root_mismatch</code></td>
+<td>the signature is for another version of the partition</td>
+<td>fetch the matching partition or signature</td>
+</tr>
+<tr>
+<td><code>signature check failed: exists</code></td>
+<td><code>sign</code> output path already exists</td>
+<td>pass <code>--out</code> with a new path</td>
+</tr>
+<tr>
+<td><code>signature check failed: bad_key</code></td>
+<td>key file is not an Ed25519 PKCS#8 key, or (Windows) another account owns it</td>
+<td>move it away and run <code>nxdb key</code> to make a new one</td>
+</tr>
+</tbody>
+</table>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/partitions.md"><code>docs/features/partitions.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/partition-cache.html"><span>Previous</span>Shared partition cache (NXDB-18)</a><a class="pager-next" href="../../reference/features/research-cache.html"><span>Next</span>Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-overview">1. Overview</a></li><li class="toc-l2"><a href="#2-how-it-works">2. How it works</a></li><li class="toc-l2"><a href="#3-how-it-is-secure">3. How it is secure</a></li><li class="toc-l2"><a href="#4-how-to-use-it">4. How to use it</a></li><li class="toc-l2"><a href="#5-dependencies">5. Dependencies</a></li><li class="toc-l2"><a href="#6-limitations-and-known-risks">6. Limitations and known risks</a></li><li class="toc-l2"><a href="#7-troubleshooting">7. Troubleshooting</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

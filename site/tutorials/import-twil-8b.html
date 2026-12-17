@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import &amp; Verify a GGUF Model (TwIL-8B) · NEXUS Database</title>
+<meta name="description" content="Convert a 5.35 GB GGUF checkpoint into aligned NXDB-60 Merkle partitions and verify bit-exact SHA-256 parity.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Import &amp; Verify a GGUF Model (TwIL-8B)">
+<meta property="og:description" content="Convert a 5.35 GB GGUF checkpoint into aligned NXDB-60 Merkle partitions and verify bit-exact SHA-256 parity.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="tutorials" data-notoc>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html" aria-current="true">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tutorials <span class="count">8</span></summary><ul><li><a href="../tutorials/index.html">Hands-On Tutorials</a></li><li><a href="../tutorials/quickstart-store.html">Build, Teach, Compose &amp; Explain Your First Store</a></li><li><a href="../tutorials/import-twil-8b.html" aria-current="page">Import &amp; Verify a GGUF Model (TwIL-8B)</a></li><li><a href="../tutorials/storage-tier-plan.html">Detect Physical Disks, Probe Latency &amp; Plan Tiers</a></li><li><a href="../tutorials/mcp-agent-memory.html">Connect NXDB as an MCP Server for AI Agents</a></li><li><a href="../tutorials/safety-guards-api.html">Configure Safety Guards &amp; Test Child-Safety Lock</a></li><li><a href="../tutorials/embodied-body-ledger.html">Record Embodied Trails, Waits &amp; Done-Gates</a></li><li><a href="../tutorials/snapshot-http-server.html">Serve Read-Only Merkle Snapshots Over HTTP</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Import &amp; Verify a GGUF Model (TwIL-8B)</span></p>
+<article class="content prose">
+
+<h1>Import &amp; Verify a GGUF Model (<code>NXDB-60</code>)</h1>
+
+<section class="step" data-step="1">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Check physics bounds for your CPU and GPU</span></label>
+  </div>
+  <div class="step-body">
+    <p>Before importing, inspect the hardware decode speed ceiling computed by <code>nxdb bound</code>:</p>
+<div class="code" data-lang="sh" data-title="Roofline Check"><div class="code-bar"><span>Roofline Check</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb bound --model twil-8b --machine desktop-5900x
+nxdb bound --model twil-8b --machine gpu-24gb</code></pre></div>
+  </div>
+</section>
+
+<section class="step" data-step="2">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Import the GGUF checkpoint into NXDB-60 partitions</span></label>
+  </div>
+  <div class="step-body">
+    <p>On our Ryzen 9 5900X + NVMe <code>pd1</code> machine, importing <code>TwIL-8B-Q4_K_M-verbose.gguf</code> (5.35 GB) creates 43 partitions and 363 aligned tensor records in <strong>56.18 s</strong>:</p>
+<div class="code" data-lang="sh" data-title="Import Model"><div class="code-bar"><span>Import Model</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb model import A:\nexus-tests\twil\TwIL-8B-Q4_K_M-verbose.gguf A:\nexus-tests\twil-nxdb-model
+nxdb model show A:\nexus-tests\twil-nxdb-model</code></pre></div>
+  </div>
+</section>
+
+<section class="step" data-step="3">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Verify bit-exact SHA-256 &amp; Merkle root parity</span></label>
+  </div>
+  <div class="step-body">
+    <p><code>nxdb model verify</code> streams all 43 partitions concurrently and confirms <code>matches_source: true</code> in <strong>5.66 s</strong>:</p>
+<div class="code" data-lang="sh" data-title="Verify Integrity"><div class="code-bar"><span>Verify Integrity</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb model verify A:\nexus-tests\twil-nxdb-model</code></pre></div>
+  </div>
+</section>
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/quickstart-store.html"><span>Previous</span>Build, Teach, Compose &amp; Explain Your First Store</a><a class="pager-next" href="../tutorials/storage-tier-plan.html"><span>Next</span>Detect Physical Disks, Probe Latency &amp; Plan Tiers</a></nav>
+</main>
+
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

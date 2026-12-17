@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Write-wear budget and write probe (NXDB-25, NXDB-26) · NEXUS Database</title>
+<meta name="description" content="Write-wear budget and write probe (NXDB-25, NXDB-26) 1. Overview NXDB reads most of the time, but it also writes: partitions, GGUF imports and exports, routed stores, and later cac…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Write-wear budget and write probe (NXDB-25, NXDB-26)">
+<meta property="og:description" content="Write-wear budget and write probe (NXDB-25, NXDB-26) 1. Overview NXDB reads most of the time, but it also writes: partitions, GGUF imports and exports, routed stores, and later cac…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html" aria-current="page">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Feature Specifications</span><span class="sep">/</span><span>Write-wear budget and write probe (NXDB-25, NXDB-26)</span></p>
+<article class="content prose">
+<h1 id="write-wear-budget-and-write-probe-nxdb-25-nxdb-26">Write-wear budget and write probe (NXDB-25, NXDB-26)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p>NXDB reads most of the time, but it also writes: partitions, GGUF imports and exports, routed stores, and later
+caches and compaction. Flash drives wear out by the bytes written to them, and hard disks have a yearly workload
+rating. Two pieces keep NXDB's writes visible and small:</p>
+<ul>
+<li><strong>Wear budget (NXDB-25).</strong> Each drive gets a daily byte budget for NXDB: by default <strong>10 %</strong> of what its rated
+endurance allows per day. A ledger file counts what NXDB wrote per drive per UTC day. Background writers (disk
+caches, compaction: NXDB-32/30) are refused once the day's budget is used. The NXDB-18 partition cache lives in
+RAM and writes nothing. Jobs you start yourself are counted, and they
+warn when they go over. They are refused only with <code>--enforce-wear</code>.</li>
+<li><strong>Write probe (NXDB-26).</strong> <code>nxdb probe-write</code> measures how fast a drive takes writes on a scratch file you name.
+It reports buffered and durable sequential MB/s, and the latency of one small append made durable with fdatasync
+(what a journal commit costs). It then deletes the file. It is never run automatically.</li>
+</ul>
+<h2 id="2-how-it-works">2. How it works</h2>
+<div class="code" data-lang="mermaid"><div class="code-bar"><span>mermaid</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>flowchart LR
+  J[writer: pack / gguf import / export / store build / probe-write] --&gt;|planned bytes| C{charge}
+  C --&gt;|lock, load| L[(wear ledger JSON)]
+  C --&gt;|within budget or operator job| W[write]
+  C --&gt;|background over budget, or --enforce-wear| R[refuse: nothing written]
+  W --&gt;|bytes really written| S[settle]
+  S --&gt;|lock, load, save atomically| L</code></pre></div><p><strong>Budget.</strong> <code>daily budget = endurance_tb x 10^12 / (over_years x 365.25) x share_pct / 100</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Drive class</th>
+<th>Default rating (replace with the datasheet value)</th>
+<th>Budget at 10 %</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NVMe</td>
+<td>600 TB per TB of capacity over 5 years (Samsung 990 PRO 1 TB datasheet: 600 TBW, 5-year warranty)</td>
+<td>1 TB: 32.9 GB/day</td>
+</tr>
+<tr>
+<td>SATA SSD</td>
+<td>300 TB per TB over 5 years. <strong>Assumption</strong>: half the NVMe figure, because QLC SATA drives endure less</td>
+<td>1 TB: 16.4 GB/day</td>
+</tr>
+<tr>
+<td>HDD</td>
+<td>55 TB/year over 2 years, any size (Seagate BarraCuda 4/8 TB datasheet: 55 TB/year workload rate, 2-year warranty)</td>
+<td>15.1 GB/day</td>
+</tr>
+<tr>
+<td>Network / unknown</td>
+<td>the SATA SSD assumption (the medium is hidden)</td>
+<td>1 TB: 16.4 GB/day</td>
+</tr>
+<tr>
+<td>RAM (tmpfs)</td>
+<td>no limit</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>Capacity comes from <code>/sys/class/block/&lt;dev&gt;/size</code> on Linux. When it is unknown, the drive counts as 1 TB. HDD
+workload ratings count reads too; NXDB only counts its own writes, so the HDD budget is generous by that measure.</p>
+<p><strong>Charging.</strong> With <code>--wear-ledger FILE</code>, a writer first checks that its output does not exist yet, so a job that
+cannot start is never charged. It then charges its planned bytes to the drive that will hold the output:</p>
+<table>
+<thead>
+<tr>
+<th>Writer</th>
+<th>Planned bytes</th>
+<th>Settled to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pack</code></td>
+<td>input files + manifest reserve</td>
+<td>output file size</td>
+</tr>
+<tr>
+<td><code>gguf import</code></td>
+<td>GGUF size + 1 % + 16 MiB</td>
+<td>output file size</td>
+</tr>
+<tr>
+<td><code>gguf export</code></td>
+<td>partition size</td>
+<td>output file size</td>
+</tr>
+<tr>
+<td><code>store build</code></td>
+<td>1.6 x corpus file + 16 MiB (measured 1.24 x on DBpedia)</td>
+<td>sum of the store's files</td>
+</tr>
+<tr>
+<td><code>probe-write</code></td>
+<td>sequential bytes + appends x 4 KiB</td>
+<td>bytes written</td>
+</tr>
+</tbody>
+</table>
+<p>After the job, the charge is replaced by the bytes really written. A job that fails keeps its planned bytes charged:
+a half-written temp file wore the drive too. That errs towards counting more wear, never less.</p>
+<p><strong>Drive keys.</strong> The kernel device name (<code>nvme0n1</code>, <code>sda</code>, <code>vda</code>). Otherwise <code>fs-&lt;type&gt;</code> for RAM and network
+filesystems. On Windows the physical disk number (<code>pd1</code>; <code>pd0_1</code> for a volume that spans two disks), so every volume
+on one SSD shares one budget: the NXDB-PC-8 run found A: and C: on one SSD getting two budgets when keys were drive
+letters (fixed 2026-12-12). Only when Windows does not answer is the drive letter used (<code>vol-A</code>). A ledger written
+before physical-disk keys is carried over: every <code>vol-X</code> entry whose letter is now on the same physical disk is
+folded into the <code>pd&lt;N&gt;</code> entry (day counters added, an operator-set rating and its share kept, a class-default rating
+replaced by today's class default). <code>wear status</code> shows the merged view and lists the old keys in <code>migrated_from</code>
+without writing; the next charge or <code>wear set</code> saves the merge and prints <code>moved entry vol-X to pd&lt;N&gt;</code> on stderr
+(<code>Ledger::adopt_legacy</code>, found by the NXDB-PC-8 rerun).</p>
+<p><strong>Default rating on Windows.</strong> Detection now gives the class (NVMe / SATA SSD / HDD) and the disk size, so a 4 TB
+NVMe defaults to 2,400 TBW over 5 years instead of the &quot;SATA SSD, 300 TBW&quot; guess the NXDB-PC-8 run saw (unknown
+class and unknown size counted as 1 TB). The datasheet rating set with <code>wear set</code> still wins.</p>
+<p><strong>The ledger file</strong> is described in <a href="../files/nxdb-wear-ledger.html">files/nxdb-wear-ledger.md</a>. Days older than 31
+are pruned on every save.</p>
+<p><strong>Write probe.</strong></p>
+<ol>
+<li>Create the scratch file with <code>create_new</code> (mode 0600 on Unix).</li>
+<li>Write N MiB of incompressible data in 1 MiB blocks. The payload is generated before timing starts, and each
+block stamps its number into every 4 KiB page so no page repeats.</li>
+<li>Time until the OS accepted the bytes (buffered), then until <code>fsync</code> returned (durable).</li>
+<li>Run M appends of 4 KiB, each followed by <code>fdatasync</code>, and record p50 / p95 / max latency.</li>
+<li>Delete the file on every exit path.</li>
+</ol>
+<h2 id="3-how-it-is-secure">3. How it is secure</h2>
+<p><strong>Threat model.</strong> The writes themselves are the asset at risk (drive lifetime). The ledger is a local state file
+that may be edited by hand or damaged, so it is untrusted input. The probe's scratch path is operator input. It must
+never overwrite or follow into another file.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>How</th>
+<th>Standard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fail safe on wear</td>
+<td>Background writes over budget are refused; failed jobs stay charged; RAM is the only class without a limit</td>
+<td>NIST SC-5</td>
+</tr>
+<tr>
+<td>Bounded probe</td>
+<td>At most 64 MiB sequential, 256 appends of 4 KiB, and 60 s; defaults 16 MiB, 32 appends, 10 s; never automatic</td>
+<td>CWE-400, NIST SC-5</td>
+</tr>
+<tr>
+<td>No overwrite, no symlink follow</td>
+<td>The scratch file is created with O_CREAT|O_EXCL: an existing file, folder or symlink (even a dangling one) is refused and left untouched</td>
+<td>CWE-59, CWE-367</td>
+</tr>
+<tr>
+<td>Cleanup</td>
+<td>The scratch file is removed on every path, including errors (a guard's Drop)</td>
+<td>CWE-459</td>
+</tr>
+<tr>
+<td>Ledger parsing</td>
+<td>1 MiB cap; strict JSON (unknown keys refused); drive keys <code>[A-Za-z0-9._-]</code> 1..64; day keys must be real dates; ratings finite and in range; share 0.1..100; at most 256 drives and 32 days</td>
+<td>CWE-20, CWE-400</td>
+</tr>
+<tr>
+<td>Ledger writes</td>
+<td>Lock file created with create_new (a regular lock file older than 10 minutes counts as stale; a symlink is never removed as stale). Then a new temp file (0600), fsync and rename, so a crash never leaves half a ledger</td>
+<td>CWE-362, CWE-367, CWE-59</td>
+</tr>
+<tr>
+<td>Counters</td>
+<td>Saturating arithmetic</td>
+<td>CWE-190</td>
+</tr>
+<tr>
+<td>Read-only system data</td>
+<td>Capacity, writes since boot and uptime come from <code>/sys/class/block</code> and <code>/proc/uptime</code>: device names allow-listed, reads capped, no privileges needed</td>
+<td>CWE-22, CWE-400, NIST AC-6</td>
+</tr>
+<tr>
+<td>Payload</td>
+<td>xorshift64* is used only to make data incompressible; it is not used for anything secret</td>
+<td>(not a security RNG)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-how-to-use-it">4. How to use it</h2>
+<div class="code" data-lang="sh"><div class="code-bar"><span>sh</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># 1. See the drive&#x27;s default rating and today&#x27;s use (read-only).</span>
+nxdb wear status ~/.local/state/nxdb/wear.json /data
+<span class="hljs-comment"># 2. Put in the datasheet rating, e.g. a 2 TB NVMe rated 1,200 TBW over 5 years; keep the 10 % share.</span>
+nxdb wear <span class="hljs-built_in">set</span> ~/.local/state/nxdb/wear.json /data --endurance-tb 1200 --over-years 5
+<span class="hljs-comment"># 3. Let writers charge it; refuse jobs over budget.</span>
+nxdb gguf import model.gguf /data/model.nxdbp --wear-ledger ~/.local/state/nxdb/wear.json --enforce-wear
+<span class="hljs-comment"># 4. Measure write speed and commit latency on that drive (16 MiB, 32 appends, then deleted).</span>
+nxdb probe-write /data/nxdb-probe.tmp --wear-ledger ~/.local/state/nxdb/wear.json</code></pre></div><p><code>wear status</code> also prints what the whole system wrote to that device since boot (<code>os.bytes_per_day_since_boot</code>), so
+you can compare NXDB's budget with the drive's real daily load.</p>
+<p>All flags are listed on the <a href="../commands/nxdb.html">command page</a>.</p>
+<h2 id="5-dependencies">5. Dependencies</h2>
+<p>No new dependency: std, serde and serde_json (already pinned, OSV-clean 2026-12-12).</p>
+<h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
+<ul>
+<li>Ratings are defaults until you set the datasheet value. The SATA SSD figure is an assumption, not a datasheet value.</li>
+<li>NXDB counts the bytes it hands to the filesystem. The drive also writes filesystem metadata and journal data, and
+its own write amplification, so real flash wear is higher. The 10 % share leaves room for that.</li>
+<li>The ledger only sees NXDB jobs that are given <code>--wear-ledger</code>. Background writers will pass it by default when
+they are built (NXDB-30/32; the NXDB-18 partition cache is RAM-only).</li>
+<li>A 16 MiB probe fits inside a drive's fast write cache (SLC cache on NVMe), so it reports burst speed, not
+sustained speed. Use <code>--max-mib 64</code> for a slightly longer look; sustained speed needs a long write and costs wear.</li>
+<li>On a virtual disk (cloud <code>vda</code>) the probe measures the host's storage stack, not a physical drive.</li>
+<li>Windows: physical-disk keys, class and size come from query-only IOCTLs (2026-12-12; first real run is the
+NXDB-PC-8 rerun); <code>wear status</code> shows no OS write counters there yet.</li>
+<li>Two machines must not share one ledger file over a network share; the lock is local.</li>
+</ul>
+<h2 id="7-troubleshooting">7. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wear budget: drive ... has X of Y GB used today</code></td>
+<td><code>--enforce-wear</code> and the job does not fit; wait for the next UTC day, raise <code>--share-pct</code>, set the real rating, or drop <code>--enforce-wear</code></td>
+</tr>
+<tr>
+<td><code>wear ledger: ledger_locked</code></td>
+<td>Another nxdb process is updating the ledger; retry. A lock left by a crash clears itself after 10 minutes</td>
+</tr>
+<tr>
+<td><code>wear ledger: bad_ledger_entry</code> / <code>bad_ledger_json</code></td>
+<td>The ledger was edited or damaged; fix it by hand or move it aside (a missing ledger starts empty)</td>
+</tr>
+<tr>
+<td><code>write probe failed: File exists</code></td>
+<td>The scratch path exists (or is a symlink); pick a new name</td>
+</tr>
+<tr>
+<td><code>--max-mib must be in 1..=64</code></td>
+<td>The probe caps are fixed; larger probes need code review because they wear the drive</td>
+</tr>
+<tr>
+<td>Drive key <code>unknown</code></td>
+<td>Detection could not name the device; on Linux check <code>/sys/dev/block</code>; on Windows the key should be <code>pd&lt;N&gt;</code> (or <code>vol-X</code> when Windows did not answer the disk queries)</td>
+</tr>
+<tr>
+<td><code>nxdb probe-write --help</code> printed the usage</td>
+<td>Expected since 2026-12-12: <code>--help</code>/<code>-h</code> anywhere prints the usage and does nothing else; a scratch name starting with <code>-</code> is refused (use <code>./-name</code>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8-test-evidence">8. Test evidence</h2>
+<ul>
+<li>Unit tests (<code>wear.rs</code>, <code>write_probe.rs</code>): dates (including leap day and invalid dates), class ratings against the
+datasheet figures, budget rules (background refused and not charged, operator allowed and flagged, enforce refuses,
+settle, next day fresh, RAM unlimited, saturation, pruning), ledger file (round trip, 0600, no temp files left,
+hostile entries refused, size cap, lock wait and stale lock), Windows volume keys, and the probe (bytes, cleanup,
+existing file and symlink and dangling symlink refused and untouched, caps refused before any file is created,
+zero time cap).</li>
+<li>Process test (<code>tests/wear_cli.rs</code>): probe-write charges exactly the bytes it wrote; <code>wear status</code> leaves the
+ledger byte-identical; flags over the caps exit 2; with a tiny rating, <code>pack --enforce-wear</code> is refused with no
+output file and no charge, and without it the job is written, warned and settled to the file size; an existing
+output is refused before charging.</li>
+<li>Cloud measurements 2026-12-12 (ext4 on a virtio disk <code>vda</code>, classed network; tmpfs), raw JSON in
+<a href="https://github.com/Shatoshinakamoto/nexus-database/tree/main/docs/research/data/nxdb25-26/" rel="noopener noreferrer">data/nxdb25-26</a>:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Size</th>
+<th>Buffered MB/s</th>
+<th>Durable MB/s</th>
+<th>Final fsync</th>
+<th>4 KiB append + fdatasync p50 / p95 / max</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ext4 (vda), 3 runs</td>
+<td>16 MiB</td>
+<td>3,148 / 5,143 / 5,019</td>
+<td>1,590 / 1,890 / 1,926</td>
+<td>5.2-5.6 ms</td>
+<td>87-97 / 199-464 / 397-855 us</td>
+</tr>
+<tr>
+<td>ext4 (vda)</td>
+<td>64 MiB</td>
+<td>1,569</td>
+<td>1,020</td>
+<td>23.0 ms</td>
+<td>96 / 176 / 1,734 us</td>
+</tr>
+<tr>
+<td>tmpfs, 3 runs</td>
+<td>16 MiB</td>
+<td>2,905-3,082</td>
+<td>same (no device)</td>
+<td>0</td>
+<td>1-2 / 3 / 3-4 us</td>
+</tr>
+<tr>
+<td>tmpfs</td>
+<td>64 MiB</td>
+<td>2,994</td>
+<td>same</td>
+<td>0</td>
+<td>1 / 2 / 4 us</td>
+</tr>
+</tbody>
+</table>
+<p>The first version generated the payload inside the timed loop, which capped every result near 2 GB/s (tmpfs even
+looked slower than the disk). Fixed before commit; the table is from the fixed code.</p>
+<ul>
+<li><code>store build</code> of the 1,313-partition DBpedia store with <code>--wear-ledger</code>: planned 1.6 x 183 MB, settled to the
+real 227,353,242 bytes. Ledger after the session: 346,235,546 bytes on <code>vda</code> (probes + store). The default rating
+for this 275 GB virtual disk gives 45.2 GB/day rated and a 4.5 GB/day NXDB budget. Over the same uptime, the whole
+machine wrote at 366.6 GB/day (mostly compiler builds), so NXDB's share stays small.</li>
+<li>PC check NXDB-PC-8 (owner's NVMe, SATA and HDD drives) is still to do: see the plan.</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/wear-budget.md"><code>docs/features/wear-budget.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/store-edits.html"><span>Previous</span>Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a><a class="pager-next" href="../../reference/files/guards-json.html"><span>Next</span>Guard definition file (guards.json)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-overview">1. Overview</a></li><li class="toc-l2"><a href="#2-how-it-works">2. How it works</a></li><li class="toc-l2"><a href="#3-how-it-is-secure">3. How it is secure</a></li><li class="toc-l2"><a href="#4-how-to-use-it">4. How to use it</a></li><li class="toc-l2"><a href="#5-dependencies">5. Dependencies</a></li><li class="toc-l2"><a href="#6-limitations-and-known-risks">6. Limitations and known risks</a></li><li class="toc-l2"><a href="#7-troubleshooting">7. Troubleshooting</a></li><li class="toc-l2"><a href="#8-test-evidence">8. Test evidence</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

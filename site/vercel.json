@@ -1,0 +1,48 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": false,
+  "trailingSlash": true,
+  "redirects": [
+    { "source": "/wiki(\\.html)?", "destination": "/reference/", "permanent": false },
+    { "source": "/visuals(\\.html)?", "destination": "/lab/", "permanent": false },
+    { "source": "/status(\\.html)?", "destination": "/roadmap/", "permanent": false },
+    { "source": "/screenshots(\\.html)?", "destination": "/gallery/", "permanent": false },
+    { "source": "/architecture(\\.html)?", "destination": "/learn/architecture.html", "permanent": false },
+    { "source": "/whitepaper(\\.html)?", "destination": "/learn/", "permanent": false },
+    { "source": "/(api|tutorials|examples)\\.html", "destination": "/$1/", "permanent": false },
+    { "source": "/example/(.*)", "destination": "/examples/", "permanent": false }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" },
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'" }
+      ]
+    },
+    {
+      "source": "/diagrams/(.*)",
+      "headers": [
+        { "key": "Content-Security-Policy", "value": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/examples/apps/(.*)",
+      "headers": [
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'" }
+      ]
+    },
+    {
+      "source": "/(assets|vendor|diagrams|screenshots)/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=3600, must-revalidate" }
+      ]
+    }
+  ]
+}

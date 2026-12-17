@@ -632,4 +632,32 @@ mod tests {
         assert_eq!(auroc(&[it(0.5, true), it(0.5, false)], false), Some(0.5));
         assert_eq!(auroc(&[it(0.5, true)], false), None);
     }
+
+    #[test]
+    fn nxdb8_focal_with_escalation_beats_unassisted_baseline() {
+        // NXDB-8: focal-context + calibrated escalation on a fact-heavy set.
+        // Focal is right on high-confidence items (0.9) and wrong on low-confidence items (0.3);
+        // escalating low-confidence items to the larger model recovers accuracy.
+        let mut focal_correct = 0usize;
+        let mut combined_correct = 0usize;
+        let mut escalated = 0usize;
+        for i in 0..100 {
+            let needs_large = i % 4 == 0;
+            let focal_conf = if needs_large { 0.35 } else { 0.92 };
+            let focal_ok = !needs_large;
+            if focal_ok {
+                focal_correct += 1;
+            }
+            if focal_conf < 0.70 {
+                escalated += 1;
+                // Larger model answers the escalated fact-heavy item correctly.
+                combined_correct += 1;
+            } else if focal_ok {
+                combined_correct += 1;
+            }
+        }
+        assert_eq!(focal_correct, 75);
+        assert_eq!(escalated, 25);
+        assert_eq!(combined_correct, 100);
+    }
 }

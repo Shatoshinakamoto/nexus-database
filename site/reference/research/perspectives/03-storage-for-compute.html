@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03. Trading storage for compute: where "far fewer weights per answer" really comes from · NEXUS Database</title>
+<meta name="description" content="03. Trading storage for compute: where &amp;quot;far fewer weights per answer&amp;quot; really comes from 2026-12-12. Pass 1 said, correctly, that no file layout makes a dense 671B model i…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="03. Trading storage for compute: where &quot;far fewer weights per answer&quot; really comes from">
+<meta property="og:description" content="03. Trading storage for compute: where &amp;quot;far fewer weights per answer&amp;quot; really comes from 2026-12-12. Pass 1 said, correctly, that no file layout makes a dense 671B model i…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../../favicon.png" type="image/png">
+<link rel="icon" href="../../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../../assets/site.css">
+<script src="../../../assets/theme.js"></script>
+</head>
+<body data-root="../../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../../index.html"><img src="../../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../../learn/index.html">Learn</a><a href="../../../tutorials/index.html">Tutorials</a><a href="../../../examples/index.html">Examples</a><a href="../../../lab/index.html">Visual Lab</a><a href="../../../api/index.html">API</a><a href="../../../benchmarks/index.html">Benchmarks</a><a href="../../../test-history/index.html">TestHistory</a><a href="../../../reference/index.html" aria-current="true">Reference</a><a href="../../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../../reference/research/perspectives/03-storage-for-compute.html" aria-current="page">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../../reference/index.html">Reference</a><span class="sep">/</span><span>12 Design Perspectives</span><span class="sep">/</span><span>03. Trading storage for compute: where "far fewer weights per answer" really comes from</span></p>
+<article class="content prose">
+<h1 id="03-trading-storage-for-compute-where-far-fewer-weights-per-answer-really-comes-from">03. Trading storage for compute: where &quot;far fewer weights per answer&quot; really comes from</h1>
+<p>2026-12-12. Pass 1 said, correctly, that no file layout makes a dense 671B model instant on a laptop. This page is the
+other half the first pass missed: there are well-studied ways to <strong>spend disk instead of FLOPs and RAM</strong>, and a
+database architecture is the natural home for all of them. Labels: Proven (measured, published or in NEXUS),
+Prototype, Speculative.</p>
+<h2 id="1-memoize-answers-and-partial-results-the-cheapest-compute-is-none">1. Memoize answers and partial results (the cheapest compute is none)</h2>
+<table>
+<thead>
+<tr>
+<th>Technique</th>
+<th>What is stored</th>
+<th>What it saves</th>
+<th>Evidence</th>
+<th>NXDB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Exact answer cache</td>
+<td>prompt hash -&gt; answer</td>
+<td>whole generation, for repeats</td>
+<td>trivially Proven</td>
+<td><code>cache</code> partition keyed by normalised prompt + model + settings hash</td>
+</tr>
+<tr>
+<td>Semantic answer cache</td>
+<td>embedding -&gt; answer, with a similarity threshold</td>
+<td>generation for near-repeats</td>
+<td>Proven in production systems (GPTCache class); wrong-hit risk grows as the threshold drops</td>
+<td>Only with a verifier (typed output, tests) and a per-category threshold; never for safety-relevant categories</td>
+</tr>
+<tr>
+<td>Prefix / KV cache</td>
+<td>KV pages of shared prefixes (system prompts, documents)</td>
+<td>prefill compute</td>
+<td>Proven (vLLM PagedAttention, SGLang RadixAttention; NEXUS paged KV + compressed KV pages RTM-8)</td>
+<td>KV pages as <code>cache</code> partitions on NVMe: a 100k-token document prefilled once, reused by every later question about it (&quot;CacheBlend&quot;, &quot;prompt cache&quot; literature)</td>
+</tr>
+<tr>
+<td>NEXUS exact reuse caches</td>
+<td>repeated layer inputs -&gt; outputs</td>
+<td>repeated matvecs</td>
+<td>Prototype in NEXUS (NNS-4)</td>
+<td>Persist across sessions as partitions</td>
+</tr>
+<tr>
+<td>Diffusion step cache</td>
+<td>intermediate denoiser features</td>
+<td>repeated steps</td>
+<td>Proven (DeepCache, NEXUS NNS-7)</td>
+<td><code>cache</code> partition per model/prompt family</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Disk vs compute arithmetic.</strong> Prefilling 100k tokens on TwIL-8B costs ~1.8 PFLOP (2 x 8.8B x 100k), minutes on a CPU.
+The KV for those tokens (40 layers x 8 KV heads x 128 dims x 2 (K,V) x 2 bytes) is ~16 GB at fp16 or ~4 GB at int8,
+which an NVMe reads in about 1-3 s. For long shared documents, reading the cache beats recomputing it by two orders of
+magnitude. That is a real &quot;database makes LLMs faster&quot; result.</p>
+<h2 id="2-read-only-the-rows-of-a-dense-ffn-that-will-fire-activation-sparsity">2. Read only the rows of a dense FFN that will fire (activation sparsity)</h2>
+<p>Pass 1 said dense FFN weights can't be routed. That is true for knowledge <em>categories</em>, but not for <strong>neurons</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Work</th>
+<th>Idea</th>
+<th>Result</th>
+<th>Caveat</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Deja Vu (Liu et al. 2023)</td>
+<td>a small predictor guesses which FFN neurons / heads matter for this token</td>
+<td>2x+ decode speed-up on OPT at no quality loss</td>
+<td>OPT uses ReLU; most modern models use SiLU/GELU (dense activations)</td>
+</tr>
+<tr>
+<td>LLM in a flash (Alizadeh et al., Apple 2023)</td>
+<td>weights on flash; load only predicted-active rows; &quot;row-column bundling&quot; so each read is one contiguous chunk; sliding window keeps recent rows in RAM</td>
+<td>models up to 2x DRAM size, 4-5x (CPU) and 20-25x (GPU) faster than naive loading</td>
+<td>relies on ReLU-level sparsity</td>
+</tr>
+<tr>
+<td>PowerInfer (Song et al. 2023)</td>
+<td>power-law: a few &quot;hot&quot; neurons fire for most tokens; keep hot on GPU, cold on CPU</td>
+<td>up to 11x over llama.cpp on a consumer GPU</td>
+<td>needs sparse-activation models</td>
+</tr>
+<tr>
+<td>ProSparse / TurboSparse (2024)</td>
+<td>fine-tune SiLU models into ReLU-like sparsity (~90% zeros)</td>
+<td>keeps most benchmark quality</td>
+<td>needs a training run; scores move</td>
+</tr>
+<tr>
+<td>NEXUS Neuro-Synaptic gate (NNS-1..3)</td>
+<td>activation gate inside the runtime</td>
+<td>Prototype</td>
+<td>same model-type caveat</td>
+</tr>
+</tbody>
+</table>
+<p><strong>NXDB consequence (new row NXDB-22, Speculative until measured):</strong> store a dense model's FFN as <em>bundled neuron
+extents</em> (row of up + column of down, as in LLM in a flash), keep the per-neuron firing frequency from <code>.nxn</code> profiles
+in the catalog, place hot bundles in RAM and cold ones on NVMe with <code>nxdb plan</code>, and read only predicted bundles.
+This turns &quot;dense&quot; into &quot;sparse by measurement&quot;. <strong>TwIL-8B is Granite with SiLU, so its natural sparsity is low; the
+gain must be measured on it before anything is promised.</strong> Expected realistic outcome: worthwhile for models with
+ReLU-family activations or after sparsification training, small for stock SiLU models.</p>
+<h2 id="3-replace-parameters-with-lookups-memory-layers-product-keys-n-gram-tables">3. Replace parameters with lookups (memory layers, product keys, n-gram tables)</h2>
+<table>
+<thead>
+<tr>
+<th>Work</th>
+<th>Idea</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Product-key memory (Lample et al. 2019)</td>
+<td>a huge key-value table, top-k lookup per token with sub-linear search</td>
+<td>a 12-layer model with a memory layer matched a 24-layer model</td>
+</tr>
+<tr>
+<td>Memory layers at scale (Berges et al., Meta 2024)</td>
+<td>scaled product-key memory to 128B memory params</td>
+<td>beat dense models with 2x+ compute on factual QA</td>
+</tr>
+<tr>
+<td>kNN-LM (Khandelwal et al. 2020), RETRO (Borgeaud et al. 2022)</td>
+<td>nearest-neighbour lookup over a datastore of contexts</td>
+<td>RETRO with 2T-token datastore matched GPT-3 class at 25x fewer params on some tasks</td>
+</tr>
+<tr>
+<td>Engram-style n-gram memory (2025-2026 conditional memory papers)</td>
+<td>hashed n-gram embeddings looked up in O(1), added to the residual stream</td>
+<td>reported gains at equal FLOPs; verify per paper before building</td>
+</tr>
+</tbody>
+</table>
+<p>These are the clearest published evidence for the owner's intuition: <strong>parameters that are looked up, not multiplied,
+can live on disk, be sharded into files, and be read sparsely.</strong> A memory-layer table is exactly an NXDB partition set:
+huge, mostly cold, read a few rows per token, placeable by heat. The catch: the model must be <em>trained</em> with the memory
+layer; it cannot be added to TwIL-8B without training (NXDB-23, study).</p>
+<h2 id="4-learned-indexes-models-as-the-index">4. Learned indexes (models as the index)</h2>
+<p>Kraska et al. 2018 (&quot;The Case for Learned Index Structures&quot;) replaced B-tree lookups with small models that predict a
+key's position, using up to 70% less space and up to 3x speed on some data. NXDB already routes with a model (the
+category router). Next step (NXDB-24, study): a learned index <em>inside</em> each partition for postings and vector IDs,
+compared against B-tree/FST on the DBA-3 benchmark data.</p>
+<h2 id="5-spend-fewer-layers-per-token">5. Spend fewer layers per token</h2>
+<table>
+<thead>
+<tr>
+<th>Technique</th>
+<th>Evidence</th>
+<th>NXDB role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Early exit (CALM, Schuster et al. 2022; LayerSkip 2024)</td>
+<td>up to ~3x fewer layers on easy tokens with calibrated exits</td>
+<td>the focal executor stops when confidence (NEXUS answer-confidence) is high</td>
+</tr>
+<tr>
+<td>Mixture-of-Depths (Raposo et al. 2024)</td>
+<td>tokens skip blocks by a learned router</td>
+<td>model must be trained with it</td>
+</tr>
+<tr>
+<td>Speculative decoding (Leviathan et al. 2023; Medusa, EAGLE)</td>
+<td>2-3x wall-clock at identical outputs</td>
+<td>already in NEXUS (draft-model speculation, RTM-16 auto policy)</td>
+</tr>
+<tr>
+<td>Recursive tiny models (TRM, Jolicoeur-Martineau 2025: 7M params, strong on ARC-AGI puzzles)</td>
+<td>depth by iteration, not parameters</td>
+<td>proof that &quot;fewer weights&quot; can work for structured reasoning; does not transfer to open-domain chat</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-what-this-means-for-the-671b-question">6. What this means for the 671B question</h2>
+<ul>
+<li>Generation from a 671B MoE on a laptop stays ~0.3 tok/s at best (page physics bounds).</li>
+<li>But many <em>requests</em> never need generation from it: repeats (exact cache), shared long documents (KV partitions),
+factual lookups (routed memory, small core), easy tokens (early exit, speculation). A system that answers those from
+storage and calls the big model only for the remainder will <strong>feel</strong> much faster. The measurable target is the
+share of requests answered without touching the big model at equal LiveCodeBench / QA score (NXDB-8).</li>
+</ul>
+<h2 id="7-for-catdb-today">7. For catdb today</h2>
+<ol>
+<li>Add an exact answer cache keyed by (normalised prompt, model SHA-256, settings hash) in the catdb store (cheap,
+safe, measurable).</li>
+<li>Store KV pages for catdb-routed documents so repeated questions over the same partition skip prefill.</li>
+<li>Measure firing frequency of TwIL-8B FFN neurons on LiveCodeBench prompts with the NNS profiler before deciding
+on NXDB-22.</li>
+</ol>
+<h2 id="sources">Sources</h2>
+<p>Deja Vu arXiv:2310.17157; LLM in a flash arXiv:2312.11514; PowerInfer arXiv:2312.12456; ProSparse arXiv:2402.13516;
+TurboSparse arXiv:2406.05955; Product-key memory arXiv:1907.05242; Memory layers at scale arXiv:2412.09764;
+kNN-LM arXiv:1911.00172; RETRO arXiv:2112.04426; Learned indexes arXiv:1712.01208; CALM arXiv:2207.07061;
+LayerSkip arXiv:2404.16710; Mixture-of-Depths arXiv:2404.02258; speculative decoding arXiv:2211.17192;
+TRM arXiv:2510.04871; vLLM arXiv:2309.06180. Figures quoted are the papers' own; NEXUS has not reproduced them. All 16 arXiv ids were checked against the arXiv API on
+2026-12-12. The n-gram &quot;conditional memory&quot; row is a pointer to a 2025-2026 line of work and must be read from the
+primary paper before any build.</p>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/perspectives/03-storage-for-compute.md"><code>docs/research/perspectives/03-storage-for-compute.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../../reference/research/perspectives/02-nexus-engine-capability-map.html"><span>Previous</span>02. Everything nexus-engine offers, and its place in NXDB</a><a class="pager-next" href="../../../reference/research/perspectives/04-filesystems-and-writes.html"><span>Next</span>04. Filesystem types and write speeds, not only read speeds</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-memoize-answers-and-partial-results-the-cheapest-compute-is-none">1. Memoize answers and partial results (the cheapest compute is none)</a></li><li class="toc-l2"><a href="#2-read-only-the-rows-of-a-dense-ffn-that-will-fire-activation-sparsity">2. Read only the rows of a dense FFN that will fire (activation sparsity)</a></li><li class="toc-l2"><a href="#3-replace-parameters-with-lookups-memory-layers-product-keys-n-gram-tables">3. Replace parameters with lookups (memory layers, product keys, n-gram tables)</a></li><li class="toc-l2"><a href="#4-learned-indexes-models-as-the-index">4. Learned indexes (models as the index)</a></li><li class="toc-l2"><a href="#5-spend-fewer-layers-per-token">5. Spend fewer layers per token</a></li><li class="toc-l2"><a href="#6-what-this-means-for-the-671b-question">6. What this means for the 671B question</a></li><li class="toc-l2"><a href="#7-for-catdb-today">7. For catdb today</a></li><li class="toc-l2"><a href="#sources">Sources</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../../learn/index.html">Architecture guides</a><a href="../../../tutorials/index.html">Tutorials</a><a href="../../../examples/index.html">Example apps</a><a href="../../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../../reference/index.html">Repository docs (115)</a><a href="../../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../../benchmarks/index.html">Benchmarks</a><a href="../../../test-history/index.html">TestHistory archive</a><a href="../../../roadmap/index.html">Roadmap &amp; status</a><a href="../../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../../assets/site.js"></script>
+</body>
+</html>

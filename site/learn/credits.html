@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credits, Licences &amp; Citations · NEXUS Database</title>
+<meta name="description" content="Dual MIT OR Apache-2.0 licence, research literature inspirations, and cross-repository NEXUS ecosystem credits.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Credits, Licences &amp; Citations">
+<meta property="og:description" content="Dual MIT OR Apache-2.0 licence, research literature inspirations, and cross-repository NEXUS ecosystem credits.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
+<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
+<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
+<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
+<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html" aria-current="page">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Credits, Licences &amp; Citations</span></p>
+<article class="content prose">
+
+<h1>Credits, Licences &amp; Citations</h1>
+<p><strong>NEXUS Database (<code>nxdb</code>)</strong> is dual-licensed under <strong>MIT OR Apache-2.0</strong> at your option. All Rust crates under <code>crates/nxdb</code> are authored from scratch with minimal audited dependencies.</p>
+<h2 id="research-literature-cited-in-docsresearch">Research Literature Cited in <code>docs/research/</code></h2>
+<ul>
+  <li><strong>Retrieval-Augmented &amp; Memory Language Models:</strong> kNN-LM (Khandelwal et al.), RETRO (Borgeaud et al.), Atlas (Izacard et al.).</li>
+  <li><strong>Storage-Aware &amp; Activation-Sparse Inference:</strong> Deja Vu (Liu et al.), LLM in a Flash (Alizadeh et al.), PowerInfer (Song et al.).</li>
+  <li><strong>Probabilistic Data Structures &amp; Caching:</strong> Bit-sliced Bloom signatures, Count-Min Sketch (Cormode &amp; Muthukrishnan), 2Q + TinyLFU admission (Einziger et al.), Temperature Scaling calibration (Guo et al.).</li>
+  <li><strong>Benchmark Corpora &amp; Models:</strong> DBpedia 241k evaluation split and <code>TwIL-8B</code> reasoning checkpoint conversion benchmarks.</li>
+</ul>
+<h2 id="nexus-ecosystem">NEXUS Ecosystem</h2>
+<table>
+  <thead><tr><th>Repository</th><th>Live Docs (Vercel)</th><th>GitHub Source</th><th>Licence</th></tr></thead>
+  <tbody>
+    <tr><td><strong>NEXUS Engine</strong></td><td><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">nexus-engine-docs-sigma.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">Shatoshinakamoto/nexus-engine</a></td><td>MIT OR Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS Database</strong></td><td><a href="../index.html">nexus-database-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">Shatoshinakamoto/nexus-database</a></td><td>MIT OR Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS P2P Network</strong></td><td><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">p2p-ai-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">Shatoshinakamoto/nexus-p2p-network</a></td><td>Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS P2P IDE</strong></td><td><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">nexus-p2p-ide-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">Shatoshinakamoto/nexus-p2p-ide</a></td><td>Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS P2P Private</strong></td><td>Private repository</td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">Shatoshinakamoto/nexus-p2p-private</a></td><td>Private</td></tr>
+  </tbody>
+</table>
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/embodied-faculties.html"><span>Previous</span>Embodied AI Memory Faculties (NXDB-58.*)</a><span></span></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#research-literature-cited-in-docsresearch">Research Literature Cited in docs/research/</a></li><li class="toc-l2"><a href="#nexus-ecosystem">NEXUS Ecosystem</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

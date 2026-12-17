@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API &amp; Developer Reference · NEXUS Database</title>
+<meta name="description" content="Complete developer reference for the nxdb CLI, JSON-RPC 2.0 MCP server, nxdb serve snapshot HTTP routes, nexus-runtime /v1/nexus/nxdb/* endpoints, and Rust crate.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="API &amp; Developer Reference">
+<meta property="og:description" content="Complete developer reference for the nxdb CLI, JSON-RPC 2.0 MCP server, nxdb serve snapshot HTTP routes, nexus-runtime /v1/nexus/nxdb/* endpoints, and Rust crate.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="api" data-notoc>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html" aria-current="true">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API Surfaces <span class="count">5</span></summary><ul><li><a href="../api/index.html" aria-current="page">API &amp; Developer Reference</a></li><li><a href="../api/cli.html">nxdb CLI Reference</a></li><li><a href="../api/mcp.html">MCP Stdio Server Tools</a></li><li><a href="../api/http.html">HTTP Endpoints (Runtime &amp; Snapshot Server)</a></li><li><a href="../api/rust-crate.html">nxdb Rust Crate Modules</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><span>API</span></p>
+<article class="content prose">
+
+<h1>API &amp; Developer Reference</h1>
+<p>NEXUS Database exposes four clean, schema-validated surfaces with identical safety guard and wear-budget enforcement:</p>
+<div class="cards">
+  <a class="card" href="cli.html"><span class="card-kicker">Command Line</span><span class="card-title"><code>nxdb</code> CLI Reference</span><span class="card-text"><code>detect</code>, <code>probe</code>, <code>plan</code>, <code>bound</code>, <code>store</code>, <code>compose</code>, <code>explain</code>, <code>model</code>, <code>mcp</code>, and <code>serve</code>.</span></a>
+  <a class="card" href="mcp.html"><span class="card-kicker">JSON-RPC 2.0</span><span class="card-title">MCP Stdio Server</span><span class="card-text">Knowledge tools (<code>nxdb_*</code>) and embodied agent faculty tools (<code>body_*</code>) with read-only default gating.</span></a>
+  <a class="card" href="http.html"><span class="card-kicker">Loopback &amp; Runtime HTTP</span><span class="card-title">HTTP Endpoints</span><span class="card-text"><code>nxdb serve</code> snapshot &amp; Merkle byte-range API plus <code>nexus-runtime</code> <code>/v1/nexus/nxdb/guards</code> and <code>/op</code>.</span></a>
+  <a class="card" href="rust-crate.html"><span class="card-kicker">Library API</span><span class="card-title"><code>nxdb</code> Rust Crate</span><span class="card-text">Embed partitions, routers, focal composition, MoE expert placement, and embodied records directly in Rust.</span></a>
+</div>
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><span></span><a class="pager-next" href="../api/cli.html"><span>Next</span>nxdb CLI Reference</a></nav>
+</main>
+
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

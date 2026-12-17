@@ -2374,4 +2374,30 @@ mod tests {
         assert!(router::Bloom::from_bytes(&b.to_bytes()[..24]).is_err()); // truncated bit words
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    #[test]
+    fn nxdb21_lean_mathlib_categorized_store_query() {
+        let d = tmp("lean_mathlib");
+        let docs = [
+            (1u64, "Mathlib", "Algebra", "Ring", "s000", "theorem ring_comm_add (a b : R) : a + b = b + a := add_comm a b"),
+            (2, "Mathlib", "Topology", "Compact", "s000", "theorem isCompact_univ_iff : IsCompact (univ : Set X) <-> CompactSpace X"),
+            (3, "Mathlib", "Analysis", "Measure", "s000", "theorem lintegral_add_left (f g : alpha -> ENNReal) : integral (f + g) = integral f + integral g"),
+            (4, "Mathlib", "NumberTheory", "Zeta", "s000", "theorem riemannZeta_eulerProduct_tprod : riemannZeta s = tprod p"),
+        ];
+        let mut s = String::new();
+        for (id, a, b, c, sh, t) in docs {
+            s.push_str(&serde_json::json!({"id": id, "l1": a, "l2": b, "l3": c, "shard": format!("{a}/{b}/{c}/{sh}"), "text": t}).to_string());
+            s.push('\n');
+        }
+        let corpus_path = d.join("lean.jsonl");
+        std::fs::write(&corpus_path, s).unwrap();
+        let store_dir = d.join("store");
+        build(&corpus_path, &store_dir, 4).unwrap();
+        let st = Store::open(&store_dir, 64).unwrap();
+        let r1 = st.query("riemannZeta eulerProduct tprod", 64, 2, 10, false);
+        assert!(r1.matches.iter().any(|m| m.id == 4));
+        let r2 = st.query("isCompact_univ_iff CompactSpace", 64, 2, 10, false);
+        assert!(r2.matches.iter().any(|m| m.id == 2));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

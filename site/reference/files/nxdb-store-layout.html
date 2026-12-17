@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36) · NEXUS Database</title>
+<meta name="description" content="Routed store folder layout ( nxdb-store-v1 , NXDB-5b; router v2 since NXDB-36) What: a folder holding documents and the router state as NXDB partition files. Written by: nxdb store…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)">
+<meta property="og:description" content="Routed store folder layout ( nxdb-store-v1 , NXDB-5b; router v2 since NXDB-36) What: a folder holding documents and the router state as NXDB partition files. Written by: nxdb store…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html" aria-current="page">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>On-Disk File Formats</span><span class="sep">/</span><span>Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</span></p>
+<article class="content prose">
+<h1 id="routed-store-folder-layout-nxdb-store-v1-nxdb-5b-router-v2-since-nxdb-36">Routed store folder layout (<code>nxdb-store-v1</code>, NXDB-5b; router v2 since NXDB-36)</h1>
+<p><strong>What:</strong> a folder holding documents and the router state as NXDB partition files. <strong>Written by:</strong> <code>nxdb store build</code> (into a folder it creates). <strong>Read by:</strong> <code>nxdb store query</code>, <code>nxdb store batch</code>, <code>nxdb route-bench --store</code>
+(<code>crates/nxdb/src/store.rs</code>). Feature page: <a href="../features/router.html">features/router.md</a>.</p>
+<h2 id="folder">Folder</h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>router.nxdbp</code></td>
+<td>the router. <strong>v2</strong> (NXDB-36, written by <code>store build</code> and <code>store compact</code>): segments <code>router/leaves</code>, <code>router/word-index</code>, <code>router/words</code>, <code>router/parts</code> and, since NXDB-38i, <code>router/word-sums</code> (all kind <code>meta</code>, below) and attribute <code>router_format=nxdb-router-v2</code>. <strong>v1</strong> (stores built before NXDB-36, still opened): one segment <code>router/topics</code>. Both: attributes <code>store_format=nxdb-store-v1</code>, <code>sketch_bits</code>, <code>partitions</code>, and after a compaction <code>edits_generation</code> (the last edit folded in)</td>
+</tr>
+<tr>
+<td><code>parts/p000000.nxdbp</code> ...</td>
+<td>one partition per shard (numbered in shard-name order); attributes <code>shard</code> (e.g. <code>Place/Stream/River/s000</code>, or <code>&lt;topic&gt;/nNNNNNN</code> for a partition <code>store teach</code> created) and <code>leaf</code> (its topic)</td>
+</tr>
+<tr>
+<td><code>sketch-sliced.nxdbp</code> (optional)</td>
+<td>the sliced sketch written by <code>nxdb store slice</code> (NXDB-5c): every partition's sketch as rows, bound to this store state (<a href="nxdb-sliced-sketch.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>ids.nxdbp</code></td>
+<td>document id index (id -&gt; partition), bound to the router root; written by <code>store build</code> (since NXDB-35), <code>store index-ids</code>, <code>store compact</code> (<a href="nxdb-store-edits.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>edits.nxdbp</code> (while edits are in force)</td>
+<td>checkpoint of the net teach / forget changes since the router was written (since NXDB-38e rewritten only by a fold) (<a href="nxdb-store-edits.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>edits.journal</code> (while edits are in force)</td>
+<td>NXDB-38e: hash-chained records of the edits made after the checkpoint; appending one is the commit point of each edit (<a href="nxdb-store-edits.html#editsjournal-nxdb-38e">format</a>)</td>
+</tr>
+<tr>
+<td><code>edit.lock</code></td>
+<td>advisory lock file, one editor at a time (<a href="nxdb-store-edits.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>research.nxdbp</code> (optional)</td>
+<td>NXDB-38 research cache checkpoint: cached links (NXDB-38g v3: sorted binary index + one entry per line) and the documents learned from them (<a href="nxdb-research-cache.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>research.journal</code> (optional)</td>
+<td>NXDB-38g: research cache writes since the checkpoint (one hash-chained record per remember; folded into <code>research.nxdbp</code> at 256 KiB) (<a href="nxdb-research-cache.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>research-hits.bin</code> (optional)</td>
+<td>NXDB-38b: counted research lookups since the last fold (40-byte records) (<a href="nxdb-research-cache.html">format</a>)</td>
+</tr>
+<tr>
+<td><code>imports.nxdbp</code> (optional)</td>
+<td>NXDB-38b: finished document imports by key, so an unchanged file is not converted again (<a href="nxdb-store-edits.html#importsnxdbp-nxdb-imports-v1-nxdb-38b">format</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Only files named <code>p</code> + 6 digits + <code>.nxdbp</code> directly in <code>parts/</code> are considered; anything else is ignored. With a v2
+router:</p>
+<ul>
+<li>open reads only <code>router.nxdbp</code> (and <code>edits.nxdbp</code> / <code>edits.journal</code> when edits are in force): a partition file is
+opened when a question reads it, and its Merkle root must equal the root the router (or the committed edits) lists
+for it, or it is refused and named in <code>partitions_unreadable</code>. A whole file swapped for another valid partition is
+caught this way. Edited partitions are the exception at a full open that uses the sliced sketch: their own
+<code>router/sketch</code> bytes are read there, at the offset the committed edit recorded, and used only when they match
+the recorded SHA-256 (NXDB-38j; else the file is opened and its root and chunks checked at open, as before);
+their root is checked when a question reads them (<a href="nxdb-store-edits.html">nxdb-store-edits.md</a>).</li>
+<li>a <code>pNNNNNN.nxdbp</code> file that neither the router nor the edits list makes open fail (<code>not listed by the router</code>): a planted partition is never picked up.</li>
+<li>a listed file that is missing keeps its place and is reported unreadable when a question needs it.</li>
+</ul>
+<p>Every file is an ordinary partition (<a href="nxdb-partition-format.html">nxdb-partition-format.md</a>): chunk SHA-256s and a Merkle root, so
+<code>nxdb verify</code>, <code>nxdb ls</code> and <code>nxdb sign</code> work on each of them.</p>
+<h2 id="segments-inside-a-shard-partition">Segments inside a shard partition</h2>
+<table>
+<thead>
+<tr>
+<th>Segment</th>
+<th>Kind</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>docs/jsonl</code></td>
+<td>table</td>
+<td>one JSON object per line: <code>{&quot;id&quot;: &lt;u64&gt;, &quot;text&quot;: &quot;&lt;document&gt;&quot;}</code>; since NXDB-38 a taught document may add <code>&quot;source&quot;: &quot;&lt;citation&gt;&quot;</code> (a normalised link, <code>link#part-N</code>, or a file name with <code>#part-N</code>; 1 to 4,096 bytes, no control characters). Readers ignore an unknown key, so older binaries still read these lines (they just do not cite)</td>
+</tr>
+<tr>
+<td><code>router/sketch</code></td>
+<td>meta</td>
+<td>the shard's word-pair Bloom filter (below); attributes <code>scheme=nxdb-wordpair-bloom-v1</code>, <code>bits_per_item</code>, and since NXDB-38b <code>items</code> (the word pairs the filter was sized for: a teach that appends extends the filter when the size for the new count is unchanged; a missing or inconsistent value only causes a rebuild)</td>
+</tr>
+<tr>
+<td><code>docs/hashes</code> (NXDB-38b)</td>
+<td>meta</td>
+<td>one 16-byte record per line of <code>docs/jsonl</code>, in line order: the first 8 bytes of SHA-256 of the document's text, then the line's byte offset (both u64 little-endian); attribute <code>scheme=nxdb-text-sha256-64-v1</code>. Teach finds a duplicate text through it (a key match is confirmed against the stored text). Readers check that the length is a whole number of records, the offsets strictly increase and stay inside <code>docs/jsonl</code>, and (before an append) that there is one record per line; anything else is treated as absent. Partitions written before NXDB-38b have none and get one on their next rewrite</td>
+</tr>
+</tbody>
+</table>
+<h2 id="routersketch-bytes-nxdb-wordpair-bloom-v1"><code>router/sketch</code> bytes (<code>nxdb-wordpair-bloom-v1</code>)</h2>
+<p>Little-endian: magic <code>NXDBWPB1</code> (8 bytes), bit count <code>m</code> (u64, a power of two, 64..2^34), hash count <code>k</code> (u32,
+1..32), then <code>m / 64</code> u64 words. Items are word pairs: two lower-cased alphanumeric words joined by one space.
+Hashes: FNV-1a 64 with seeds 1 and 2, double hashing <code>h1 + i * h2 mod m</code> for i in 0..k. Readers refuse a wrong
+magic, out-of-range <code>m</code> or <code>k</code>, or a length that is not exactly <code>20 + m / 8</code> bytes.</p>
+<h2 id="routerleaves-v2"><code>router/leaves</code> (v2)</h2>
+<p>JSON (at most 256 MiB, unknown fields refused): <code>{&quot;format&quot;: &quot;nxdb-router-v2&quot;, &quot;leaves&quot;: [&quot;&lt;topic&gt;&quot;, ...], &quot;docs&quot;: [&lt;documents per topic&gt;, ...]}</code>. Names are allow-listed, unique and have 1 to 6 non-empty levels (NXDB-37;
+the bench corpus uses three); the two lists have the same length (at
+most 1 Mi topics). Topic numbers in the other segments are positions in this list.</p>
+<h2 id="routerword-index-and-routerwords-v2-cratesnxdbsrcwordsrs"><code>router/word-index</code> and <code>router/words</code> (v2, <code>crates/nxdb/src/words.rs</code>)</h2>
+<p>The topic counts, stored per word instead of per topic, so open reads them as they are:</p>
+<ul>
+<li><code>router/words</code>: entries sorted by word bytes, no duplicates. Each entry: varint word length, the word (UTF-8, at
+most 64 KiB), varint n (number of topics holding the word, 1..1 Mi), then n pairs of varint topic delta (the first
+is the topic number itself, later ones the gap to the previous, so topics are strictly increasing) and varint count
+(at least 1). Varints are LEB128, at most 10 bytes, no overflow.</li>
+<li><code>router/word-index</code>: magic <code>NXDBWRD2</code>, u32 block count, u64 length of <code>router/words</code>, then for every block of 64
+entries (the last may be shorter) its u64 byte offset in <code>router/words</code> and its first word (u16 length + bytes).
+Offsets start at 0 and strictly increase.</li>
+</ul>
+<p>Block checks: bounds, UTF-8, sort order across blocks, the first word equal to the index entry, exactly 64
+entries except in the last block, topic numbers below the topic count, counts at least 1, at most 16 Mi words.
+Per-topic word totals are summed with saturation.</p>
+<ul>
+<li><strong>Router with <code>router/word-sums</code> (NXDB-38i, lazy):</strong> open parses and checks the index (magic, block count,
+offsets increasing and inside the data, first words sorted) and reads the stored totals; <code>router/words</code> is NOT
+read. When a query first needs a block, the file chunks it spans are read through the handle opened at open
+(positional reads), each chunk's SHA-256 is checked against the verified manifest, and the block gets the checks
+above, once. A failed chunk or block is a sticky router error: the query that met it and every later one return
+an error (<code>router_error</code> in <code>store query</code> output, <code>store_damaged</code> over MCP, an error from compose, batch and
+concurrency). <code>store compact</code> reads the whole table, runs every check and compares the recomputed totals with
+the stored ones before it writes anything.</li>
+<li><strong>Router without <code>router/word-sums</code></strong> (written before NXDB-38i), or a platform without positional reads: every
+block is checked at open (on up to 4 threads) and any failure refuses the store (<code>router word table is not valid: ...</code>). <code>store compact</code> adds the segment.</li>
+</ul>
+<h2 id="routerword-sums-v2-nxdb-38i"><code>router/word-sums</code> (v2, NXDB-38i)</h2>
+<p>JSON (at most 64 MiB, unknown fields refused): <code>{&quot;format&quot;: &quot;nxdb-word-sums-v1&quot;, &quot;words&quot;: &lt;entries in router/words&gt;, &quot;pairs&quot;: &lt;(word, topic) pairs&gt;, &quot;leaf_total&quot;: [&lt;sum of the counts per topic&gt;, ...]}</code> with one total
+per topic in <code>router/leaves</code> order. Written last by <code>store build</code> and <code>store compact</code> (computed from the table they
+write). A lazy open refuses the store when the label or the list length is wrong, the word count does not fit the
+index's block count (64 per block, the last block 1..64), it is above 16 Mi, or the pair count is not between the
+word count and words x topics. These totals are the naive Bayes class totals, so a lazy open uses them instead of reading
+the whole table; they are compared with the table only at compaction (see the accepted risk in the
+<a href="../SECURITY-LOG.html">security log</a>).</p>
+<h2 id="routerparts-v2"><code>router/parts</code> (v2)</h2>
+<p>JSON (at most 512 MiB, unknown fields refused): <code>{&quot;format&quot;: &quot;nxdb-router-parts-v1&quot;, &quot;parts&quot;: [{&quot;file&quot;: &quot;p000000.nxdbp&quot;, &quot;shard&quot;: &quot;Place/Stream/River/s000&quot;, &quot;leaf&quot;: &lt;topic number&gt;, &quot;bytes&quot;: &lt;docs segment bytes&gt;, &quot;sketch_bytes&quot;: &lt;sketch segment bytes&gt;, &quot;root&quot;: &quot;&lt;64 hex Merkle root&gt;&quot;}, ...]}</code>. File names follow the allow-listed
+pattern and strictly increase; <code>leaf</code> is in range; the shard name starts with its topic's name; the root is 64
+hex characters; the number of entries equals the <code>partitions</code> attribute.</p>
+<h2 id="routertopics-bytes-v1"><code>router/topics</code> bytes (v1)</h2>
+<p>Little-endian: magic <code>NXDBTOP1</code>; word count (u32, at most 16 Mi); leaf count (u32, at most 1 Mi); each word as u16
+length + UTF-8 bytes (at most 64 KiB); then per leaf: name (u16 length + bytes, allow-listed characters), document
+count (u64), pair count (u32), pairs of (word id u32, count u32) with strictly increasing word ids. No trailing bytes.</p>
+<h2 id="edits-nxdb-35">Edits (NXDB-35)</h2>
+<p><code>store teach</code> and <code>store forget</code> replace one partition file copy-on-write and record the change: since NXDB-38e
+one record appended to <code>edits.journal</code>, folded into the <code>edits.nxdbp</code> checkpoint when the journal outgrows it;
+<code>open</code> keeps the checkpoint's and each record's word changes as word-major edit word tables (NXDB-38h; before, it
+replayed every change into the word table), adds their per-topic totals to the class totals, and checks every
+edited partition's root (<a href="../features/store-edits.html">features/store-edits.md</a>). A query adds a word's changes when
+it looks the word up. The smoothing vocabulary size stays the router table's word count until the next compaction. <code>store compact</code> folds the edits into a new
+v2 <code>router.nxdbp</code>; on a v1 store, or a v2 router without <code>router/word-sums</code> (NXDB-38i), it also rewrites the router
+when there are no edits.</p>
+<h2 id="changing-the-format">Changing the format</h2>
+<p>A new layout gets a new <code>store_format</code> value and a new magic; readers refuse values they do not know. The v2 router
+is marked by <code>router_format</code>; a reader that sees a value it does not know refuses the store. Binaries older than
+NXDB-36 cannot open a v2 store: they stop with <code>missing segment router/topics</code> (nothing is misread). New binaries
+open v1 stores by converting the counts at open (slower: 0.68 s on the bench store); <code>nxdb store compact</code> writes the
+v2 router once. Do not edit
+files by hand: any byte change breaks the chunk hash and the store refuses to open.</p>
+<h2 id="risks-of-misuse">Risks of misuse</h2>
+<ul>
+<li>Copying partitions between stores mixes topic counts from one store with sketches from another: rebuild instead.
+With edits in force, a replaced partition makes the store refuse to open.</li>
+<li>The store trusts whoever wrote the files. For stores from other people, check signatures (<code>nxdb verify --sig</code>)
+on <code>router.nxdbp</code> and every partition before opening.</li>
+<li>Document text is stored as given: do not build stores from data you may not redistribute when you plan to share
+them (DBpedia abstracts are CC BY-SA: keep attribution).</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/files/nxdb-store-layout.md"><code>docs/files/nxdb-store-layout.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/files/nxdb-store-edits.html"><span>Previous</span>Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a><a class="pager-next" href="../../reference/files/nxdb-temperatures.html"><span>Next</span>Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#folder">Folder</a></li><li class="toc-l2"><a href="#segments-inside-a-shard-partition">Segments inside a shard partition</a></li><li class="toc-l2"><a href="#routersketch-bytes-nxdb-wordpair-bloom-v1">router/sketch bytes (nxdb-wordpair-bloom-v1)</a></li><li class="toc-l2"><a href="#routerleaves-v2">router/leaves (v2)</a></li><li class="toc-l2"><a href="#routerword-index-and-routerwords-v2-cratesnxdbsrcwordsrs">router/word-index and router/words (v2, crates/nxdb/src/words.rs)</a></li><li class="toc-l2"><a href="#routerword-sums-v2-nxdb-38i">router/word-sums (v2, NXDB-38i)</a></li><li class="toc-l2"><a href="#routerparts-v2">router/parts (v2)</a></li><li class="toc-l2"><a href="#routertopics-bytes-v1">router/topics bytes (v1)</a></li><li class="toc-l2"><a href="#edits-nxdb-35">Edits (NXDB-35)</a></li><li class="toc-l2"><a href="#changing-the-format">Changing the format</a></li><li class="toc-l2"><a href="#risks-of-misuse">Risks of misuse</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

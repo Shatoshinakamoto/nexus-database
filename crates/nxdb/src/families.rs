@@ -328,4 +328,138 @@ mod tests {
 
         let _ = fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn nxdb14_to_17_onnx_graph_audio_and_jepa_executors() {
+        let d = tmp("exec14_17");
+        // NXDB-14: ONNX graph initializer store
+        let onnx = OnnxGraphExecutor::open(&d).unwrap();
+        onnx.put_initializer("conv1.weight", &[1, 2, 3, 4]).unwrap();
+        assert_eq!(onnx.get_initializer("conv1.weight", 4096).unwrap(), vec![1, 2, 3, 4]);
+
+        // NXDB-15: Graph/spatial CSR reachability
+        let mut g = GraphSpatialExecutor::default();
+        g.add_edge(0, 1);
+        g.add_edge(1, 2);
+        assert_eq!(g.two_hop(0), vec![2]);
+
+        // NXDB-16: Audio codec frame store
+        let audio = AudioExecutor::open(&d).unwrap();
+        audio.put_frame("dac-16k", 0, b"audio-tokens-0").unwrap();
+        assert_eq!(audio.get_frame("dac-16k", 0, 4096).unwrap().as_deref(), Some(&b"audio-tokens-0"[..]));
+
+        // NXDB-17: JEPA latent prediction study
+        let mse_latent = JepaLatentStudy::mse(&[0.5, 0.5], &[0.52, 0.48]);
+        let mse_pixel = JepaLatentStudy::mse(&[0.5, 0.5], &[0.9, 0.1]);
+        assert!(mse_latent < mse_pixel);
+
+        let _ = fs::remove_dir_all(&d);
+    }
+}
+
+/// NXDB-14: ONNX graph initializer partition store.
+pub struct OnnxGraphExecutor {
+    root: PathBuf,
+}
+
+impl OnnxGraphExecutor {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let root = dir.join("onnx");
+        fs::create_dir_all(&root).map_err(|e| format!("create onnx dir: {e}"))?;
+        Ok(Self { root })
+    }
+    pub fn put_initializer(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let key = hex(&Sha256::digest(name.as_bytes()));
+        let p = self.root.join(format!("{key}.nxdbp"));
+        let mut w = PartitionWriter::create(&p, 65536, 4096).map_err(|e| e.to_string())?;
+        w.add_segment("onnx/init", SegmentKind::Extent, BTreeMap::new(), &mut &bytes[..], bytes.len() as u64)
+            .map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    pub fn get_initializer(&self, name: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let key = hex(&Sha256::digest(name.as_bytes()));
+        let p = self.root.join(format!("{key}.nxdbp"));
+        let mut r = PartitionReader::open(&p).map_err(|e| e.to_string())?;
+        r.verify_all().map_err(|e| e.to_string())?;
+        let len = r.manifest().segments.iter().find(|s| s.name == "onnx/init").map(|s| s.length).ok_or("missing onnx/init")?;
+        r.read_range("onnx/init", 0, len, max_bytes).map_err(|e| e.to_string())
+    }
+}
+
+/// NXDB-15: Graph & spatial CSR adjacency executor.
+#[derive(Debug, Default)]
+pub struct GraphSpatialExecutor {
+    adj: BTreeMap<usize, Vec<usize>>,
+}
+
+impl GraphSpatialExecutor {
+    pub fn add_edge(&mut self, src: usize, dst: usize) {
+        self.adj.entry(src).or_default().push(dst);
+    }
+    pub fn two_hop(&self, src: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        if let Some(n1) = self.adj.get(&src) {
+            for u in n1 {
+                if let Some(n2) = self.adj.get(u) {
+                    out.extend_from_slice(n2);
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// NXDB-16: Audio codec/token frame partition store.
+pub struct AudioExecutor {
+    root: PathBuf,
+}
+
+impl AudioExecutor {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let root = dir.join("audio");
+        fs::create_dir_all(&root).map_err(|e| format!("create audio dir: {e}"))?;
+        Ok(Self { root })
+    }
+    pub fn put_frame(&self, codec: &str, frame_idx: u64, bytes: &[u8]) -> Result<(), String> {
+        let key = hex(&Sha256::digest(format!("{codec}:{frame_idx}").as_bytes()));
+        let p = self.root.join(format!("{key}.nxdbp"));
+        let mut w = PartitionWriter::create(&p, 65536, 4096).map_err(|e| e.to_string())?;
+        w.add_segment("audio/frame", SegmentKind::Extent, BTreeMap::new(), &mut &bytes[..], bytes.len() as u64)
+            .map_err(|e| e.to_string())?;
+        w.finish().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    pub fn get_frame(&self, codec: &str, frame_idx: u64, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        let key = hex(&Sha256::digest(format!("{codec}:{frame_idx}").as_bytes()));
+        let p = self.root.join(format!("{key}.nxdbp"));
+        if !p.exists() {
+            return Ok(None);
+        }
+        let mut r = PartitionReader::open(&p).map_err(|e| e.to_string())?;
+        r.verify_all().map_err(|e| e.to_string())?;
+        let len = r.manifest().segments.iter().find(|s| s.name == "audio/frame").map(|s| s.length).ok_or("missing audio/frame")?;
+        r.read_range("audio/frame", 0, len, max_bytes).map(Some).map_err(|e| e.to_string())
+    }
+}
+
+/// NXDB-17: JEPA latent-space prediction error study helper.
+pub struct JepaLatentStudy;
+
+impl JepaLatentStudy {
+    pub fn mse(pred: &[f32], target: &[f32]) -> f64 {
+        if pred.is_empty() || pred.len() != target.len() {
+            return f64::INFINITY;
+        }
+        pred.iter()
+            .zip(target.iter())
+            .map(|(&a, &b)| {
+                let d = (a - b) as f64;
+                d * d
+            })
+            .sum::<f64>()
+            / pred.len() as f64
+    }
 }

@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e) · NEXUS Database</title>
+<meta name="description" content="Store edits: teach and forget one document ( nxdb store teach / forget / compact , NXDB-35, 38b, 38e) 1. Overview catdb (nexus-engine nexus-catdb ) can add one passage to a categor…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)">
+<meta property="og:description" content="Store edits: teach and forget one document ( nxdb store teach / forget / compact , NXDB-35, 38b, 38e) 1. Overview catdb (nexus-engine nexus-catdb ) can add one passage to a categor…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html" aria-current="page">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Feature Specifications</span><span class="sep">/</span><span>Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</span></p>
+<article class="content prose">
+<h1 id="store-edits-teach-and-forget-one-document-nxdb-store-teach-forget-compact-nxdb-35-38b-38e">Store edits: teach and forget one document (<code>nxdb store teach / forget / compact</code>, NXDB-35, 38b, 38e)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p>catdb (nexus-engine <code>nexus-catdb</code>) can add one passage to a category and remove it again; before NXDB-35 an NXDB
+store could only be rebuilt from its whole corpus. The NXDB-34 head-to-head with catdb found that gap first, so
+NXDB-35 closes it without giving up what makes the NXDB format different: partitions stay immutable,
+chunk-verified files with a Merkle root (they can be signed and checked one by one), and the router stays a
+naive Bayes topic model plus word-pair sketches.</p>
+<ul>
+<li><strong>teach</strong> adds one document to a topic (1 to 6 levels since NXDB-37, for example <code>Place/Stream/River</code>; created
+if new). The same text taught twice to one topic is stored once: the second teach writes nothing and reports
+the existing document in <code>duplicate_of</code> (catdb's rule, NXDB-37). It is found by the next
+query, by exact phrase (sketch path) and by topic.</li>
+<li><strong>forget</strong> removes one document by id. Its text leaves the live partition file at once, its words leave the
+topic counts.</li>
+<li><strong>Exact:</strong> topic counts are integers, so teaching a document and forgetting it leaves every routing score
+bit-identical, and the partition it touched is rewritten to the same bytes and Merkle root.</li>
+<li><strong>compact</strong> folds the edits into <code>router.nxdbp</code> and the id index, so a store with many edits opens as fast as a
+freshly built one. Since NXDB-36 it also upgrades a store built before NXDB-36 to the v2 router (word-major,
+with the partition list and roots) even when there are no edits. Since NXDB-38i it also rewrites a v2 router
+that has no <code>router/word-sums</code> segment (written before NXDB-38i), so later opens read the word table lazily; it
+reads the whole table first with every check and compares the stored totals (a mismatch refuses the compaction).
+On a v2 store with word sums and without edits it does nothing.</li>
+<li><strong>Audited:</strong> every teach, forget and compaction is appended to a hash-chained log (<code>edits-log.jsonl</code>) with a UTC
+time, the document id, topic, partition, new root and the text's SHA-256 (never the text); <code>nxdb store log</code>
+verifies the chain (NXDB-35b).</li>
+</ul>
+<p>Measured against catdb: <a href="../research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb.md</a>.</p>
+<p>NXDB-38 adds <code>Store::teach_with_source</code> (a document with a citation: a link or a file name, shown by <code>compose</code>),
+used by the <a href="research-cache.html">research cache</a> and <a href="document-import.html">document import</a>, and makes <code>--sliced one-shot</code> the default of the teach and forget commands (one edit per process; 57 -&gt; 31-42 ms per CLI teach on the
+241k store).</p>
+<p>NXDB-38b makes one-shot edits cheap (<a href="../research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes.md</a>):</p>
+<ul>
+<li><strong>Edit-only open (<code>EditStore</code>)</strong>: <code>EditStore::open</code> reads the router's topics and partition list but not the
+9.3 MB topic word table (<code>read_router_light</code>), does not list <code>parts/</code>, does not detect the drive class, and reads
+no sketch at all when no topic has more than 64 partitions. The CLI's teach, forget, research remember and
+import use it. A forget loads the word table, because it checks the topic counts before taking words away.
+<code>EditStore::into_store</code> turns the handle into a full one.</li>
+<li><strong>NXDB-38g: edited partitions are not opened.</strong> Each edited partition's entry in the edits carries its document
+and sketch sizes, so an edit-only open takes it from the edits (as it takes unedited ones from the router list)
+and checks its root only when it reads it. Only the last journal record's partitions are opened, because only an
+edit whose publish a crash interrupted can leave a partition behind its committed root (the open finishes it from
+its <code>.next</code> file). Every taught document's 64-bit text key is kept in the edits too (<code>text_keys</code>), so a large
+topic's duplicate check takes its candidates from the sliced sketch rows (the router's state) plus the edited
+partitions holding that key, and reads no edited partition's sketch. At 2,000 remembered pages these two steps
+saved 13 ms of a remember (290 edited partitions). Edits written before 38g have no keys or sizes: their stores
+open as before until <code>store compact</code>.</li>
+<li><strong>Batches (<code>teach_many</code>)</strong>: several documents are ONE edit: each changed partition is written once, the log
+synced once, the edits file committed once. The files, roots, ids, duplicates and edits equal those of teaching
+the documents one by one.</li>
+<li><strong>Duplicate check by hash records</strong>: every partition written since NXDB-38b (store build and every edit) has a
+<code>docs/hashes</code> segment, one 16-byte record per document (first 8 bytes of SHA-256 of the text, line offset). A
+teach compares 8-byte keys and confirms a match by reading that one line and comparing the text byte for byte.
+Partitions without records are checked the NXDB-37 way.</li>
+<li><strong>Extended sketches</strong>: an append ORs the new documents' word pairs into the partition's Bloom filter when the
+size for the new item count is unchanged (segment attribute <code>items</code>); the result is the file a rebuild writes.</li>
+<li><strong>Next id without the id index</strong>: from the edits file's <code>ids_base</code> attribute, else the id index's <code>max_id</code>
+attribute, else its last record. An explicit id or a forget loads the index.</li>
+<li><strong>Atomic replace</strong>: the edits file (and the research cache and import record files) are written as a synced temp
+file renamed over the old one with one folder sync (<code>PartitionWriter::create_replacing</code>).</li>
+</ul>
+<p>NXDB-38e makes the cost of an edit stop growing with the edits before it
+(<a href="../research/nxdb38e-commit-journal.html">research/nxdb38e-commit-journal.md</a>):</p>
+<ul>
+<li><strong>Append-only commit journal</strong>: an edit appends one hash-chained record (only what it changed) to
+<code>edits.journal</code> and syncs it; that append is the commit point. <code>edits.nxdbp</code> becomes a checkpoint (format
+<code>nxdb-edits-v2</code>: the JSON head without word counts, plus a binary word count segment) that is rewritten only when
+the journal outgrows it (a fold) or by <code>compact</code>. Before, every edit rewrote the whole edits file: 593 KB after
+400 remembered pages, 26 of a remember's 38 ms.</li>
+<li><strong>Smaller learned partitions</strong>: teach appends to a topic's partition while it holds under <strong>64 KiB</strong> (was
+512 KiB). Every edit rewrites its partition whole and a one-shot compose of a learned page reads and checks its
+whole partition, so both got faster (remember 11.0-11.3 vs catdb 11.9-12.2 ms; learned-page questions 38 vs
+catdb 50 ms, before 67 ms). Built partitions keep their size; taught documents go to new partitions next to them.</li>
+<li><code>Store::edits_bytes_written</code> / <code>EditStore::edits_bytes_written</code>: bytes this handle wrote to the journal and
+checkpoint, used by the CLI's wear accounting.</li>
+</ul>
+<h2 id="2-how-it-works">2. How it works</h2>
+<div class="code" data-lang="mermaid"><div class="code-bar"><span>mermaid</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>flowchart TB
+  T[teach leaf, text, id] --&gt; L[edit lock + store unchanged since open?]
+  F[forget id] --&gt; L
+  L --&gt; P[read the partition, chunk-verified]
+  P --&gt; G[append + sync a hash-chained entry to edits-log.jsonl]
+  G --&gt; N[write parts/pNNNNNN.nxdbp.next: new lines + new sketch, synced]
+  N --&gt; E[append one record to edits.journal: what this edit changed; chained digest]
+  E --&gt;|fdatasync = commit| C[record committed]
+  C --&gt; R[rename .next over the partition, sync folder]
+  R --&gt; M[update the open index in RAM: counts, sketch, cache entry]
+  M --&gt; FD{journal &gt;= 256 KiB and larger than the checkpoint's word counts?}
+  FD --&gt;|yes| FO[fold: write merged edits.nxdbp v2 atomically, remove the journal]
+  O[Store::open] --&gt; A[router counts + checkpoint + journal records replayed]
+  O --&gt; V{each edited partition has the committed root?}
+  V --&gt;|no, .next has it| RF[finish the rename: roll forward]
+  V --&gt;|no| X[refuse to open]
+  K[store compact] --&gt; KR[router.nxdbp with folded counts + edits_generation = commit]
+  KR --&gt; KI[ids.nxdbp rewritten, edits.nxdbp and edits.journal removed, sliced sketch rebuilt]</code></pre></div><ul>
+<li><strong>Where a taught document goes:</strong> the topic's smallest partition while it holds under 64 KiB of documents
+(NXDB-38e; 512 KiB before; ties: lowest number), else a new partition <code>parts/pNNNNNN.nxdbp</code> with shard name
+<code>&lt;topic&gt;/nNNNNNN</code>. Only that one file is rewritten (copy-on-write); other partitions, their roots and signatures
+stay as they were.</li>
+<li><strong>The edits in force</strong> (format <a href="../files/nxdb-store-edits.html">nxdb-store-edits.md</a>) are the <em>net</em> change since
+the router was written: per topic the document count and word count deltas, per edited partition its base root
+and current root, ids taught and ids forgotten, a generation number and the root of the router it applies to. A
+partition back at its base root (taught then forgotten) drops out. NXDB-38e stores them as the checkpoint
+<code>edits.nxdbp</code> plus the records of <code>edits.journal</code> after it: a record holds only the entries its edit changed
+(null = entry removed) and that edit's word count changes. Open reads the checkpoint's head and replays each
+record's head. Since NXDB-38h the word count changes are stored word-major (an <em>edit word table</em> per checkpoint
+and per record) and a full open keeps them as they are: it validates them, adds their per-topic totals to the
+class totals, and a query adds a word's changes when it looks that word up (before, the open replayed every change
+into the word table overlay: 63 ms of a 128 ms one-shot compose after 2,000 remembered pages). Since NXDB-38j a
+table stores its word count and per-topic totals (<code>NXDBEWT2</code>), so a full open reads only each table's header and
+block index; a block is checked when a lookup first needs it (the checkpoint's table 64 KiB chunk by chunk
+through the handle the open verified). An edit-only open reads no word counts at all.</li>
+<li><strong>Fold:</strong> after a commit, when the journal holds at least 256 KiB and more bytes than the checkpoint's word
+segment, the merged edits are written as a new checkpoint and the journal is removed. A word count byte is
+rewritten about twice on average, not once per later edit. The first edit by a newer nxdb also folds when the
+checkpoint or a record uses an older table format (since NXDB-38j: anything before v4 / <code>NXDBEWT2</code>).</li>
+<li><strong>The id index</strong> (<code>ids.nxdbp</code>) maps every document id of the router's state to its partition: forget finds a
+document by reading one partition, not the store. It is bound to the router root; stores built before NXDB-35
+get one with <code>nxdb store index-ids</code>.</li>
+<li><strong>Routing during edits:</strong> a word's counts are the router table's plus its committed changes (NXDB-38h, looked
+up per query word), or the overlay for words this process changed (<code>router.rs</code> <code>current</code>, <code>apply_doc</code>,
+<code>shift_word</code>, <code>refresh_models</code>; NXDB-36); class totals and document counts are exact. The vocabulary size used for
+smoothing (<code>vocab_size</code>) is the router table's word count and stays fixed until the next compaction (NXDB-38h;
+before, words whose count reached zero or that edits added were counted at once, which needed a lookup of every
+edited word at open). So scores equal those of a store built from the edited corpus except for that one constant;
+<code>store compact</code> recounts it. Measured after 2,000 remembered pages: known-item and plain-question contexts
+identical, topical hits 1,758 -&gt; 1,773 of 2,000 (<a href="../research/nxdb38h-lazy-edit-words.html">research</a>). Each edited
+partition gets a new sketch; with a sliced sketch file (NXDB-5c) the edited partitions' own sketches override
+their stale rows, and new partitions are tested with their own sketch. Since NXDB-38j each edit records where
+that sketch is in the file it wrote and its SHA-256: a full open reads those bytes there and uses them only when
+the hash matches (else it opens the file as before), and checks the file's root when a query reads it.</li>
+<li><strong>Compaction</strong> writes a new v2 router with the folded word table, the partition list with every partition's
+expected root (the roots the store expects, never those of files as found), and attribute <code>edits_generation</code>,
+then the id index, removes the edits files and rebuilds the sliced sketch if there was one and edits were folded
+(<code>--no-slice</code> skips that). A store with
+edits in force refuses <code>store slice</code> and <code>store index-ids</code> until it is compacted.</li>
+<li><strong>No duplicate text in a topic</strong> (NXDB-37): before writing, teach walks the topic's partitions. A partition with
+hash records (NXDB-38b) is checked by key; a matching key reads that line and compares the text byte for byte. A
+partition without records is taken when its word-pair sketch holds the text's first 32 word pairs (a sketch
+never misses; a partition without a sketch in RAM is always taken), and its verified documents are compared.
+A match ends the teach with <code>duplicate_of</code> set and nothing written, logged or committed. The same text in
+another topic is a new document.</li>
+</ul>
+<p>Key code: <code>crates/nxdb/src/store_edit.rs</code> (<code>Store::teach</code>, <code>Store::forget</code>, <code>compact</code>, <code>index_ids</code>,
+<code>edit_bench</code>, <code>Edits</code>, <code>Edits::commit</code>, <code>Edits::maybe_fold</code>, <code>Edits::word_tables</code>, <code>IdIndex</code>, NXDB-38j
+<code>SketchRef</code>), <code>store_journal.rs</code> (journal file, legacy word count codec), <code>edit_table.rs</code> (NXDB-38h edit word
+tables; NXDB-38j <code>decode_lazy</code>, <code>decode_lazy_segment</code>, <code>make_resident</code>), <code>words.rs</code> (<code>LazySrc</code>), <code>router.rs</code> (<code>apply_doc</code>,
+<code>shift_word</code>, <code>add_leaf</code>, <code>push_partition</code>, <code>set_edit_words</code>, <code>current</code>, <code>merged_table</code>),
+<code>store.rs</code> (<code>open_with</code> applies edits and rolls forward; NXDB-38h <code>open_parts</code> opens edited partitions on up to 4
+threads when there are 32 or more; NXDB-38j <code>read_sketch_refs</code>), <code>cache.rs</code> (<code>invalidate</code>).</p>
+<h2 id="3-how-it-is-secure">3. How it is secure</h2>
+<table>
+<thead>
+<tr>
+<th>Threat</th>
+<th>Control</th>
+<th>Where</th>
+<th>Standard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Two writers overwrite each other's edits</td>
+<td>OS advisory lock on <code>edit.lock</code> (<code>File::try_lock</code>, released by the OS if the holder dies; 5 s wait then refuse); an editor also refuses when the router root or edits generation changed since it opened the store. NXDB-38: a research remember or document import holds the lock across all its teaches and forgets (the thread records which store folder it holds, so a teach inside it does not wait for itself, and a lock on one store never skips locking another)</td>
+<td><code>store_edit.rs</code> <code>lock</code>, <code>lock_once</code>, <code>begin_edit</code></td>
+<td>CWE-362, CWE-367, CWE-667</td>
+</tr>
+<tr>
+<td>Unbounded citation labels (NXDB-38)</td>
+<td><code>teach_with_source</code>: a document's <code>source</code> is 1 to 4,096 bytes without control characters; <code>compose</code> neutralises it like the text</td>
+<td><code>store_edit.rs</code> <code>teach_with_source</code>, <code>compose.rs</code> <code>render</code></td>
+<td>CWE-20, CWE-74</td>
+</tr>
+<tr>
+<td>A crash leaves a half-applied edit</td>
+<td>fixed order: partition <code>.next</code> synced; journal record appended and data-synced (commit; NXDB-38e, before: edits <code>.next</code> renamed); partition renamed; folder synced. On open, an edited partition whose root differs from the committed one is finished from its <code>.next</code> file if that has the right root, else the store is refused</td>
+<td><code>store_edit.rs</code>, <code>store.rs</code></td>
+<td>NIST SI-7, CWE-345, CWE-662</td>
+</tr>
+<tr>
+<td>A crash during an append (NXDB-38e)</td>
+<td>a last record that is short or fails its hashes, with nothing after it, was never committed (its partition was never published): it is ignored and cut by the next append. Should a committed last record be damaged instead, its partition (already published) no longer matches the edits in force: the store refuses to open, or reports that partition unreadable when it is read</td>
+<td><code>store_journal.rs</code> <code>read</code>, <code>Journal::append</code></td>
+<td>CWE-662, NIST SI-7</td>
+</tr>
+<tr>
+<td>Changed, dropped, reordered or foreign journal records (NXDB-38e)</td>
+<td>each record carries the SHA-256 of its head and word bytes and a digest chained from SHA-256 of the journal header, which names the base generation and Merkle root it extends: a bad record with bytes after it is refused; a journal for another base is refused unless every record is already folded; generations must rise</td>
+<td><code>store_journal.rs</code> <code>read</code></td>
+<td>NIST SI-7, CWE-345, CWE-353</td>
+</tr>
+<tr>
+<td>Malformed journal or word segment (NXDB-38e)</td>
+<td>journal &lt;= 64 MiB, head &lt;= 16 MiB, word blob &lt;= 32 MiB; varints &lt;= 10 bytes; every count checked against the bytes left before a loop; topics allow-listed, words single tokens of 1 to 1,024 bytes, strictly increasing, no zero change; record heads JSON with unknown keys refused and the merged result validated like the checkpoint</td>
+<td><code>store_journal.rs</code> <code>decode_words</code>, <code>store_edit.rs</code> <code>Edits::validate</code></td>
+<td>CWE-20, CWE-400, CWE-190, CWE-129</td>
+</tr>
+<tr>
+<td>Malformed edit word table (NXDB-38h)</td>
+<td><code>EditTable::decode</code> checks magic, topic count against the bytes left and the leaf cap, topic names (allow-listed, 1 to 256 bytes, strictly increasing), index length, then the whole table (block bounds, UTF-8, word order, topic positions in range, no zero count) and sums each topic's change with checked arithmetic; at open a table naming an unknown topic, or totals taking a class below zero or past u64, are refused and nothing is changed. Writes refuse changes that do not fit 32-bit zigzag counts</td>
+<td><code>edit_table.rs</code>, <code>words.rs</code> <code>load_signed</code>, <code>router.rs</code> <code>set_edit_words</code></td>
+<td>CWE-20, CWE-125, CWE-190, CWE-400</td>
+</tr>
+<tr>
+<td>A word count below zero from hash-valid but hostile edits (NXDB-38h)</td>
+<td>the sum of a word's changes is clamped to 0..u32::MAX per topic (never wrapped), each clamp is counted (<code>Index::edit_word_stats</code>), and <code>store compact</code> refuses to fold such edits</td>
+<td><code>router.rs</code> <code>add_changes</code>, <code>current</code>, <code>merged_table</code></td>
+<td>CWE-190, CWE-682</td>
+</tr>
+<tr>
+<td>An older binary misreads the new blobs (NXDB-38h)</td>
+<td>v3 checkpoints carry a new <code>edits_format</code>, word-major journal records the head key <code>word_table</code>; older readers refuse both (unknown format / unknown key) instead of decoding them as topic-major counts. NXDB-38j: v4 checkpoints, the <code>parts</code> key <code>sketch</code> and the <code>NXDBEWT2</code> magic are refused the same way by older readers</td>
+<td><code>store_edit.rs</code>, <code>edit_table.rs</code></td>
+<td>NIST SI-7, CWE-20</td>
+</tr>
+<tr>
+<td>A damaged edit word table block met after open (NXDB-38j)</td>
+<td>a lazily read table checks its header, topics, block index and that the stored counts fit the index at open; a block is used only after its checkpoint chunk passed SHA-256 (or the journal record's hash) and the block passed the full table checks; a failure is sticky (<code>Index::word_table_error</code>) and makes every query surface fail closed (<code>router_error</code>, MCP <code>store_damaged</code>, compose / batch errors); fold and compaction decode the whole table and compare the stored words, pairs and totals with the computed ones</td>
+<td><code>edit_table.rs</code> <code>decode_lazy*</code>, <code>make_resident</code>, <code>words.rs</code> <code>LazySrc</code>, <code>router.rs</code></td>
+<td>NIST SI-7, CWE-20, CWE-354, CWE-636 avoided</td>
+</tr>
+<tr>
+<td>A changed sketch of an edited partition (NXDB-38j)</td>
+<td>the bytes read at the recorded place are used only when their SHA-256 equals the one in the committed edit (hash-chained journal or chunk-verified checkpoint), the length is capped before allocating, reads are positional and bounded; otherwise the file is opened, its root compared with the committed one and the sketch read through its chunk hashes (a mismatch refuses the open). The file's root is checked when its documents are read</td>
+<td><code>store.rs</code> <code>read_sketch_refs</code>, <code>open_inner</code></td>
+<td>NIST SI-7, CWE-345, CWE-400, CWE-125</td>
+</tr>
+<tr>
+<td>Damaged or tampered edits or id files</td>
+<td>both are partition files (chunk SHA-256 + Merkle root); edits JSON is schema-checked with unknown keys refused, roots must be 64 hex digits, names allow-listed, counts checked so no count goes below zero; the id index must be sorted, unique, bound to the router root and name only existing partitions</td>
+<td><code>store_edit.rs</code> <code>Edits::validate</code>, <code>IdIndex::load</code></td>
+<td>CWE-20, CWE-191, CWE-129, CWE-345</td>
+</tr>
+<tr>
+<td>A damaged partition hides a duplicate (NXDB-37)</td>
+<td>a candidate partition that fails its root or chunk check stops the teach with an error instead of being skipped</td>
+<td><code>store_edit.rs</code> <code>find_duplicate</code></td>
+<td>NIST SI-7, CWE-345</td>
+</tr>
+<tr>
+<td>A hash collision merges two texts (NXDB-38b)</td>
+<td>an 8-byte key match is only a candidate: the line is read from the verified partition and compared byte for byte</td>
+<td><code>store_edit.rs</code> <code>hash_match</code></td>
+<td>CWE-328, CWE-345</td>
+</tr>
+<tr>
+<td>Malformed hash records</td>
+<td>the segment is inside the partition's Merkle root; a record count other than the line count, a size not a multiple of 16, or offsets not strictly rising inside the documents make the records count as absent (old check used)</td>
+<td><code>store.rs</code> <code>parse_hashes</code>, <code>store_edit.rs</code> <code>read_hashes</code></td>
+<td>CWE-20, CWE-129</td>
+</tr>
+<tr>
+<td>A crash during a file replace</td>
+<td>synced temp file, rename, folder sync (Unix): a reader sees the old or the new file, never half of one. A fold publishes the new checkpoint before it removes the journal; a journal left behind by a crash between the two is recognised as folded (every record at or below the checkpoint's generation) and replaced by the next append</td>
+<td><code>partition.rs</code> <code>create_replacing</code>, <code>store_edit.rs</code> <code>maybe_fold</code></td>
+<td>CWE-367, CWE-662</td>
+</tr>
+<tr>
+<td>Edit-only handle skipping checks</td>
+<td><code>EditStore</code> still checks the router manifest, the edits file and every partition it reads by root; it only skips files an edit does not need (word table, sketches of small topics; since NXDB-38g edited partitions' manifests and sketches, except the last record's partitions, which are opened and rolled forward)</td>
+<td><code>store.rs</code> <code>open_inner</code>, <code>store_edit.rs</code></td>
+<td>NIST SI-7</td>
+</tr>
+<tr>
+<td>Duplicate hidden by the key path (NXDB-38g)</td>
+<td>Used only when every document taught since the router has a text key; a key naming a partition the handle does not know is an error; candidates are confirmed by reading the partition (root and chunks checked) and comparing the text byte for byte; forget checks the partition's root before rewriting it</td>
+<td><code>store_edit.rs</code> <code>find_duplicate</code>, <code>forget</code></td>
+<td>NIST SI-7, CWE-345</td>
+</tr>
+<tr>
+<td>Oversized input exhausts memory</td>
+<td>text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file &lt;= 256 MiB, journal &lt;= 64 MiB, id index &lt;= 1 GiB, CLI reads at most cap + 1 bytes</td>
+<td><code>store_edit.rs</code>, <code>store_journal.rs</code>, <code>bin/nxdb.rs</code> <code>read_text_capped</code></td>
+<td>CWE-400, CWE-20</td>
+</tr>
+<tr>
+<td>Path tricks through names in files</td>
+<td>partition files only from the <code>pNNNNNN.nxdbp</code> pattern; names in the edits file must match it too</td>
+<td><code>store.rs</code>, <code>store_edit.rs</code></td>
+<td>CWE-22</td>
+</tr>
+<tr>
+<td>Forgotten text kept somewhere</td>
+<td>the partition is replaced at once; the edits files (checkpoint and journal) hold only word counts, roots and ids, never text; the partition cache entry is invalidated</td>
+<td><code>store_edit.rs</code>, <code>cache.rs</code></td>
+<td>CWE-212</td>
+</tr>
+<tr>
+<td>Edits without accountability (who removed what, when)</td>
+<td>each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; <code>store log</code> finds the first changed or removed entry</td>
+<td><code>store_edit.rs</code> <code>log_append</code>, <code>read_log</code></td>
+<td>NIST AU-2, AU-3, AU-9, AU-10</td>
+</tr>
+<tr>
+<td>Disk wear from many small edits</td>
+<td><code>teach</code>, <code>forget</code>, <code>compact</code> take <code>--wear-ledger</code> like other writers (teach / forget plan 2 MiB plus twice the edits files; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written: since NXDB-38e the partition plus the journal and checkpoint bytes the handle wrote, <code>edits_bytes_written</code>)</td>
+<td><code>bin/nxdb.rs</code></td>
+<td>NXDB-25</td>
+</tr>
+</tbody>
+</table>
+<p>Forget removes the text from the live file. As with any file deletion, SSDs and copy-on-write file systems may
+keep old blocks until the device reuses them; a store whose forgotten text must not be recoverable from the raw
+device belongs on an encrypted volume.</p>
+<h2 id="4-how-to-use-it">4. How to use it</h2>
+<div class="code" data-lang="bash"><div class="code-bar"><span>bash</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># once, for a store built before NXDB-35 (builds since then write ids.nxdbp themselves)</span>
+nxdb store index-ids ~/stores/dbpedia
+
+<span class="hljs-comment"># teach: text from a file or stdin (-), id optional (the next free id is used)</span>
+nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file note.txt
+<span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;Tomichi Creek joins the Gunnison River near Gunnison, Colorado.&quot;</span> | \
+  nxdb store teach ~/stores/dbpedia --leaf Place/Stream/River --file - --<span class="hljs-built_in">id</span> 900000001
+nxdb store query ~/stores/dbpedia <span class="hljs-string">&quot;Tomichi Creek joins the Gunnison River&quot;</span>
+
+<span class="hljs-comment"># forget by id</span>
+nxdb store forget ~/stores/dbpedia 900000001
+
+<span class="hljs-comment"># audit: verify the edit log&#x27;s hash chain and show the last 5 entries</span>
+nxdb store <span class="hljs-built_in">log</span> ~/stores/dbpedia --last 5
+
+<span class="hljs-comment"># fold edits into the router (do it after many edits; rebuilds the sliced sketch if the store has one)</span>
+nxdb store compact ~/stores/dbpedia
+nxdb store compact ~/stores/dbpedia --no-slice
+
+<span class="hljs-comment"># benchmark on a COPY (it forgets and re-teaches n documents, then checks exactness)</span>
+<span class="hljs-built_in">cp</span> -r ~/stores/dbpedia /tmp/dbpedia-copy
+nxdb store edit-bench /tmp/dbpedia-copy ~/rb-data/s200/corpus.jsonl --n 200</code></pre></div><p>Each edit prints a JSON report: <code>op</code>, <code>id</code>, <code>leaf</code>, <code>shard</code>, <code>partition</code>, <code>new_partition</code>, <code>root</code>, <code>generation</code>,
+<code>partition_doc_bytes</code>, <code>ms</code>.</p>
+<h2 id="5-dependencies">5. Dependencies</h2>
+<p>No new crate. <code>std::fs::File::try_lock</code> needs Rust 1.89 or newer, so the workspace <code>rust-version</code> moved from 1.80
+to 1.89. Uses <code>sha2</code> =0.10.9, <code>serde</code> =1.0.230, <code>serde_json</code> =1.0.157 (pinned; OSV clean 2026-12-12).</p>
+<h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
+<ul>
+<li>Each edit rewrites one partition (since NXDB-38e at most 64 KiB plus one document for a taught partition; a
+forget in a built DBpedia partition rewrites about 140 KiB). Since NXDB-38e the edits cost no longer grows with
+every earlier edit, and since NXDB-38g an edit-only open no longer opens every edited partition: a remember takes
+9.8 ms after 50 remembered pages, 12.1 ms after 400 and 14.7 ms after 2,000 (catdb 16.1, 25.1, 26.6 ms;
+<a href="../research/nxdb38g-flat-remember.html">research/nxdb38g-flat-remember.md</a>). What still grows is the edits head
+(taught ids, text keys and partition entries are JSON, parsed at every open: 1.6 ms at 1,660 pages) and, at a
+full open, the edit word tables' validation and the edited partitions (fix row NXDB-38j). After 2,000
+remembered pages a one-shot compose takes 45.5 ms p50 (catdb 42.9, NXDB on a fresh store 32.9; before NXDB-38h
+123 ms); run <code>store compact</code> from time to time. The checkpoint plus journal take
+up to about twice the net edits on disk (817 KB after 400 pages). Older measured numbers:
+<a href="../research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb.md</a>; with the v2 router
+(NXDB-36) the 200-document edit run opens in 0.048 s instead of 0.67 s and 402 edits compact in 0.57 s instead of
+1.7 s (<a href="../research/nxdb36-fast-open.html">research/nxdb36-fast-open.md</a>).</li>
+<li>Other open handles (another process, an MCP server) see edits only after they reopen the store; a stale
+handle refuses to edit.</li>
+<li>While edits are in force the sliced sketch is not rebuilt; edited and new partitions are tested with their own
+sketches (correct, a little more RAM); <code>compact</code> restores one sliced file.</li>
+<li>Windows: the folder sync after a rename is not available through std (NTFS journals the rename itself), so it
+runs on Unix only (<code>#[cfg(unix)]</code>); crash recovery is tested on Linux. A Windows crash test is a PC check.</li>
+<li>Stores built before NXDB-38b have no hash records until a partition is rewritten (an edit) or the store is
+rebuilt; their duplicate check is the NXDB-37 one.</li>
+<li>NXDB-38e: a smaller append cap means more partition files for taught text (400 pages of about 12 KB added 58
+partitions to 1,313). <code>compact</code> does not merge small partitions; each adds one router entry (about 190 bytes of
+JSON read at open). A store that learns gigabytes should be rebuilt from its corpus now and then.</li>
+<li>NXDB-38e: a binary that predates the journal refuses a v2 checkpoint (<code>unknown format</code>) and does not read
+<code>edits.journal</code>: with a journal in force it misses those edits, so a partition the journal created makes its open
+fail (<code>not listed by the router</code>) and a rewritten one is reported unreadable. Run <code>store compact</code> before opening
+a store edited by this version with an older binary.</li>
+<li>The log may hold an entry for an edit that crashed before its commit; <code>store log</code> counts these as
+<code>uncommitted</code> (a later entry repeats the generation). The log has no size cap while writing; reading it is
+capped at 1 GiB. A log can be deleted by anyone who can delete store files (detect that by keeping signed
+copies or shipping entries elsewhere: NIST AU-9 (2)).</li>
+<li>A store that only topic-routes (sketches over the RAM cap and no sliced file) still finds taught documents by
+topic, as before.</li>
+<li>NXDB-38g: edits written by this version carry <code>bytes</code>, <code>sketch_bytes</code> and <code>text_keys</code>, which an older binary
+refuses (unknown keys): run <code>store compact</code> before opening such a store with an older nxdb. A full open (queries)
+still opens every edited partition and reads its sketch (since NXDB-38h on up to 4 threads). NXDB-38j: a full
+open reads only the edited partitions' sketch bytes, at the places the edits recorded (2.1 ms for 286 partitions
+on 4 threads, mostly SHA-256 and memory faults; row NXDB-38k).</li>
+<li>NXDB-38h: the smoothing vocabulary size is fixed between compactions, so a store with many edits ranks a little
+differently from the same corpus built fresh (measured: topical hits +15 of 2,000, known and plain answers the
+same) until <code>store compact</code>. The first edit by 38h folds edits written by an older nxdb into a v3 checkpoint (one
+slower edit: 60 ms on a 2,000-page store). A v3 checkpoint or a word-table journal record is refused by an nxdb
+older than 38h:
+compact first. A query word is looked up in every edit word table in force (one per journal record plus the
+checkpoint's; a fold merges them into one), so a long journal costs one lookup per record and query word.</li>
+<li>NXDB-38j: after 2,000 remembered pages a one-shot compose takes 25.8 ms p50 (catdb 38.3; the same binary on the
+fresh store 18.2); still 7.5 ms over fresh: the edits head JSON (190 KB, 1.7 ms), the edited partitions' sketches
+(2.1 ms) and freeing them at exit are row NXDB-38k. A v4 checkpoint, a <code>sketch</code> entry or an <code>NXDBEWT2</code> table is
+refused by an nxdb older than 38j: compact first. The stored totals of a lazily read table are compared with its
+entries only at fold and compaction (accepted risk: a hostile file that passes its hashes could skew smoothing
+weights until then; docs/SECURITY-LOG.md).</li>
+</ul>
+<h2 id="7-troubleshooting">7. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>no document id index: run nxdb store index-ids ...</code></td>
+<td>store built before NXDB-35</td>
+<td>run <code>nxdb store index-ids &lt;dir&gt;</code> once</td>
+</tr>
+<tr>
+<td><code>ids.nxdbp belongs to another router state</code></td>
+<td>the router changed after the index was written (old copy, or a compaction stopped half way)</td>
+<td><code>nxdb store index-ids &lt;dir&gt;</code></td>
+</tr>
+<tr>
+<td><code>another process is editing this store; try again</code></td>
+<td>another editor holds the lock for more than 5 s</td>
+<td>wait and retry</td>
+</tr>
+<tr>
+<td><code>the store changed since it was opened ...</code></td>
+<td>another writer or a compaction changed the store</td>
+<td>open it again (the CLI does this per command)</td>
+</tr>
+<tr>
+<td><code>edits are in force: run nxdb store compact</code></td>
+<td><code>slice</code> or <code>index-ids</code> on a store with edits</td>
+<td><code>nxdb store compact &lt;dir&gt;</code></td>
+</tr>
+<tr>
+<td><code>partition ... does not have the root the edits require</code></td>
+<td>a partition changed outside NXDB or was damaged</td>
+<td>restore it from a copy or rebuild the store</td>
+</tr>
+<tr>
+<td><code>the edit log's last entry does not match its hash</code></td>
+<td><code>edits-log.jsonl</code> was changed or damaged</td>
+<td>inspect with <code>nxdb store log</code>; restore the log from a copy (edits stay stopped until the tail is valid)</td>
+</tr>
+<tr>
+<td><code>too many edits since the last compaction</code></td>
+<td>edits file would pass 256 MiB</td>
+<td><code>nxdb store compact &lt;dir&gt;</code></td>
+</tr>
+<tr>
+<td><code>edits.journal is damaged ...</code></td>
+<td>a journal record failed its hash or chain with bytes after it (disk damage or tampering)</td>
+<td>restore the store folder from a copy; never cut the file by hand</td>
+</tr>
+<tr>
+<td><code>too many edits since the last compaction</code> on a teach (NXDB-38e)</td>
+<td>the journal would pass 64 MiB (folds keep it far smaller unless the merged edits passed the checkpoint caps)</td>
+<td><code>nxdb store compact &lt;dir&gt;</code></td>
+</tr>
+<tr>
+<td><code>edits.journal is too large; the store is inconsistent</code></td>
+<td>a journal over 64 MiB, which NXDB never writes</td>
+<td>restore the store folder from a copy</td>
+</tr>
+<tr>
+<td><code>edits.journal does not extend the edits in force</code></td>
+<td>the journal belongs to another checkpoint or router (files restored separately)</td>
+<td>restore the whole folder from one copy</td>
+</tr>
+<tr>
+<td><code>edits.journal shrank since it was read; open the store again</code></td>
+<td>another process changed the journal while this handle was open (should not happen under the edit lock)</td>
+<td>rerun the command</td>
+</tr>
+<tr>
+<td><code>topic must be 1 to 6 levels like Place/Stream/River</code></td>
+<td>topic name format</td>
+<td>use 1 to 6 non-empty <code>/</code>-separated parts of letters, digits, <code>_</code></td>
+</tr>
+<tr>
+<td>report has <code>duplicate_of</code></td>
+<td>the topic already holds exactly this text (NXDB-37); nothing was written</td>
+<td>nothing to do; forget that id first to store it again, or teach it to another topic</td>
+</tr>
+<tr>
+<td><code>partition ... of this topic failed its check; cannot look for a duplicate</code></td>
+<td>a partition of the topic is damaged, so a duplicate could be hidden</td>
+<td><code>nxdb verify</code> the store's partitions; restore the damaged one from a copy or rebuild</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8-test-evidence">8. Test evidence</h2>
+<ul>
+<li>Unit tests (<code>store::edit::tests</code>): <code>teach_then_forget_is_exact_and_survives_reopen</code>,
+<code>forget_base_new_topic_sliced_overrides_and_compact</code>, <code>crash_after_commit_rolls_forward_and_damage_is_refused</code>,
+<code>refusals_and_two_writers</code>, <code>stores_without_id_index_get_one</code>, <code>edit_log_chains_and_detects_changes</code>,
+NXDB-37 <code>duplicate_text_is_not_stored_twice_in_one_topic</code>, <code>topics_from_one_to_six_levels</code>;
+<code>cargo test -p nxdb</code> 93 + 2 pass, clippy
+<code>-D warnings</code> clean (2026-12-12).</li>
+<li>Bench on the 240,942-document store and the catdb comparison:
+<a href="../research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb.md</a>.</li>
+<li>NXDB-37 on the same store (<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb37/runs.json" rel="noopener noreferrer">data/nxdb37/runs.json</a>): 200 corpus documents
+taught again were all reported as <code>duplicate_of</code> their own id with nothing written (6.3 ms p50 per check through
+the CLI); edit-bench teach p50 5.13 ms (5.06 ms before the duplicate check), forget 7.23 ms; a fresh build gives a
+byte-identical router and partitions and <code>route-bench</code> has 0 differences.</li>
+<li>NXDB-38b (2026-12-13): <code>batch_teach_equals_one_by_one_and_edit_only_equals_full</code> (20 documents of 60 KB taught
+through <code>Store</code>, <code>teach_many</code> and <code>EditStore</code>: same roots, edits and reports; a rebuild from the edited corpus
+gives the same partition roots), <code>duplicate_check_by_hash_is_exact_and_falls_back_without_records</code>,
+<code>partition::tests::replacing_writer_swaps_the_file_in_one_step</code>; <code>cargo test --release -p nxdb</code> 121 + 2 pass,
+clippy <code>--all-targets -D warnings</code> clean. Benchmarks:
+<a href="../research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes.md</a>.</li>
+<li>NXDB-38e (2026-12-13): <code>journal_commits_replay_and_fold_exactly</code> (24 teaches and forgets across three topics: after
+every step a fresh open has the live handle's counts, generation and edits, journal-only and folded states both
+reached, an edit-only handle's append seen by a full open, its wear count equal to the bytes it added, a crash
+between a fold's checkpoint and the journal removal recovered, compaction equal),
+<code>torn_journal_tails_are_not_committed_and_damage_is_refused</code>, <code>v1_edits_files_are_read_and_upgraded_by_the_next_edit</code>,
+<code>store::journal::tests::words_round_trip_canonically_and_refuse_bad_blobs</code>,
+<code>appends_chain_from_the_base_and_torn_tails_are_cut</code>; <code>cargo test --release -p nxdb</code> 126 + 2 pass, clippy
+<code>--all-targets -D warnings</code> clean. Benchmarks: <a href="../research/nxdb38e-commit-journal.html">research/nxdb38e-commit-journal.md</a>.</li>
+<li>NXDB-38g (2026-12-13): <code>edit_only_open_skips_edited_partitions_and_finds_duplicates_by_key</code> (a 70-partition topic
+with a sliced sketch: texts taught earlier found by key across reopens, base texts by sliced rows, a crash between
+commit and publish of the last record finished by the edit-only open, a forgotten text's key removed, a damaged
+edited partition refused by the duplicate check); <code>cargo test --release -p nxdb</code> 130 + 2 pass, clippy
+<code>--all-targets -D warnings</code> clean. Benchmarks: <a href="../research/nxdb38g-flat-remember.html">research/nxdb38g-flat-remember.md</a>.</li>
+<li>NXDB-38h (2026-12-13): <code>edit_table::tests::round_trip_lookups_totals_and_canonical_bytes</code>,
+<code>hostile_blobs_are_refused_and_never_panic</code>, <code>router::tests::edit_word_tables_are_added_per_lookup_and_bad_ones_refused</code>,
+<code>store::edit::tests::older_edit_formats_open_the_same_and_fold_to_v3</code> (a store rewritten as v2 checkpoint + 38e
+records, old and new mixed, opens with the same postings, totals and answers, and one teach folds it to v3 with no
+journal left); <code>scores_match_the_v1_model</code>
+and <code>forget_base_new_topic_sliced_overrides_and_compact</code> now compare with the fixed vocabulary size;
+<code>cargo test --release -p nxdb</code> 134 + 2 pass, clippy <code>--all-targets -D warnings</code> clean. Benchmarks:
+<a href="../research/nxdb38h-lazy-edit-words.html">research/nxdb38h-lazy-edit-words.md</a>.</li>
+<li>NXDB-38j (2026-12-13): <code>edit_table::tests::v2_lazy_tables_match_whole_ones_and_fail_closed</code>,
+<code>v2_tables_read_from_a_segment_on_demand</code>, <code>store::edit::tests::v3_edits_open_the_same_and_fold_to_v4</code> (a store
+rewritten as a 38i v3 checkpoint with <code>NXDBEWT1</code> tables opens with the same counts, scores and answers, and one
+teach folds it to v4 with no journal left), <code>lazy_edit_tables_and_sketch_places_fail_closed</code> (a changed byte in
+the table's last chunk fails the lookup that reads it, compose and compaction; a changed sketch byte refuses the
+open; a changed document byte is reported unreadable and never served; restored files open with the same
+counts); <code>cargo test --release -p nxdb</code> 140 + 2 pass, clippy <code>--all-targets -D warnings</code> clean. Compose
+contexts identical to 38i on 15,000 of 15,000 questions (fresh, learned v3, folded v4). Benchmarks:
+<a href="../research/nxdb38j-lazy-edit-tables.html">research/nxdb38j-lazy-edit-tables.md</a>.</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/store-edits.md"><code>docs/features/store-edits.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/storage-planner.html"><span>Previous</span>Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a><a class="pager-next" href="../../reference/features/wear-budget.html"><span>Next</span>Write-wear budget and write probe (NXDB-25, NXDB-26)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-overview">1. Overview</a></li><li class="toc-l2"><a href="#2-how-it-works">2. How it works</a></li><li class="toc-l2"><a href="#3-how-it-is-secure">3. How it is secure</a></li><li class="toc-l2"><a href="#4-how-to-use-it">4. How to use it</a></li><li class="toc-l2"><a href="#5-dependencies">5. Dependencies</a></li><li class="toc-l2"><a href="#6-limitations-and-known-risks">6. Limitations and known risks</a></li><li class="toc-l2"><a href="#7-troubleshooting">7. Troubleshooting</a></li><li class="toc-l2"><a href="#8-test-evidence">8. Test evidence</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

@@ -711,6 +711,41 @@ pub fn commit(db: &Path, add: &[(String, String)], remove: &[String]) -> Result<
     })
 }
 
+/// NXDB-59: opens a `"store"` member through the current catalog after verifying its files (missing,
+/// changed, and unlisted files are refused).
+///
+/// # Security
+/// Fails closed (NIST SI-7, CWE-345): refuses non-store members, symlinked paths, missing/changed
+/// files, and unlisted files in the member folder before opening `Store`.
+pub fn open_verified_store(db: &Path, member: &str, sketch_ram_mb: u64) -> Result<crate::store::Store, String> {
+    if !valid_member_name(member) {
+        return Err(format!("invalid member name: {member}"));
+    }
+    let (c, _) = load(db, None)?;
+    let m = c
+        .members
+        .iter()
+        .find(|m| m.name == member)
+        .ok_or_else(|| format!("member not in catalog: {member}"))?;
+    if m.kind != "store" {
+        return Err(format!("member {member} is kind {}, expected store", m.kind));
+    }
+    let rep = verify(db, None, false)?;
+    let chk = rep
+        .members
+        .iter()
+        .find(|mc| mc.name == member)
+        .ok_or_else(|| format!("member check missing for {member}"))?;
+    if chk.missing > 0 || chk.changed > 0 || chk.unlisted > 0 {
+        return Err(format!(
+            "catalog verification failed for {member}: missing={} changed={} unlisted={}",
+            chk.missing, chk.changed, chk.unlisted
+        ));
+    }
+    let dir = member_dir(db, &m.path)?;
+    crate::store::Store::open(&dir, sketch_ram_mb)
+}
+
 /// Reads generation `g` (None: the current catalog).
 pub fn load(db: &Path, g: Option<u64>) -> Result<(Catalog, String), String> {
     match g {
@@ -1102,6 +1137,15 @@ mod tests {
         std::fs::write(db.join("stores/wiki/router.nxdbp.next"), b"x").unwrap();
         let e = commit(&db, &[("wiki".into(), "stores/wiki".into())], &[]).unwrap_err();
         assert!(e.contains("unfinished"), "{e}");
+        std::fs::remove_file(db.join("stores/wiki/router.nxdbp.next")).unwrap();
+        commit(&db, &[("wiki".into(), "stores/wiki".into())], &[]).unwrap();
+
+        // NXDB-59: open_verified_store succeeds on a clean catalog and refuses planted/tampered files.
+        let st = open_verified_store(&db, "wiki", 64).unwrap();
+        drop(st);
+        std::fs::write(db.join("stores/wiki/planted.txt"), b"unlisted").unwrap();
+        let err = open_verified_store(&db, "wiki", 64).err().unwrap();
+        assert!(err.contains("unlisted=1"), "{err}");
         std::fs::remove_dir_all(&db).unwrap();
     }
 }

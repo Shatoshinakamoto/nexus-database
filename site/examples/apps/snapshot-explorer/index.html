@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NXDB Snapshot Server Explorer · NEXUS Database</title>
+<link rel="stylesheet" href="../../../assets/site.css">
+<script src="../../../assets/theme.js"></script>
+</head>
+<body data-noside data-notoc>
+<main class="main">
+  <article class="content prose">
+    <h1>NXDB Snapshot Server Explorer (<code>NXDB-57</code>)</h1>
+    <p>Connects from your browser strictly to a loopback <code>nxdb serve</code> endpoint (default <code>http://127.0.0.1:7440</code>) to run focal snapshot queries and verify partition Merkle roots.</p>
+    <p><a href="../../index.html">&larr; Back to Examples</a></p>
+    <div class="callout note">
+      <p class="callout-title">Start a local snapshot server first</p>
+      <div class="callout-body"><pre><code>nxdb serve ./my-store --listen 127.0.0.1:7440</code></pre></div>
+    </div>
+    <form id="snap-form">
+      <p><label>Loopback Endpoint<br><input id="snap-url" type="url" value="http://127.0.0.1:7440" required></label></p>
+      <p><label>Query<br><input id="snap-q" type="text" value="How does Tokio schedule tasks across worker threads?" required></label></p>
+      <p><label>Token Budget<br><input id="snap-budget" type="number" min="64" max="8192" value="512"></label></p>
+      <p><button class="btn" type="submit">Run /v1/snapshot/query</button></p>
+    </form>
+    <h2>Response</h2>
+    <pre><code id="snap-out">Ready. Click "Run /v1/snapshot/query" while nxdb serve is listening on loopback.</code></pre>
+  </article>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

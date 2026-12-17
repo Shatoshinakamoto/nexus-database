@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document import (nxdb store import, NXDB-38) · NEXUS Database</title>
+<meta name="description" content="Document import ( nxdb store import , NXDB-38) 1. Overview Teach a whole document to a topic of an NXDB store: office files (doc, docx, odt, rtf, ppt, pptx, odp, xls, xlsx, ods, cs…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Document import (nxdb store import, NXDB-38)">
+<meta property="og:description" content="Document import ( nxdb store import , NXDB-38) 1. Overview Teach a whole document to a topic of an NXDB store: office files (doc, docx, odt, rtf, ppt, pptx, odp, xls, xlsx, ods, cs…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html" aria-current="page">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Feature Specifications</span><span class="sep">/</span><span>Document import (nxdb store import, NXDB-38)</span></p>
+<article class="content prose">
+<h1 id="document-import-nxdb-store-import-nxdb-38">Document import (<code>nxdb store import</code>, NXDB-38)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p>Teach a whole document to a topic of an NXDB store: office files (doc, docx, odt, rtf, ppt, pptx, odp, xls, xlsx,
+ods, csv, ...), PDFs and e-books (epub) are converted to Markdown by nexus-engine's isolated <code>nexus-docconv</code>;
+Markdown (<code>.md</code>, <code>.markdown</code>) and text (<code>.txt</code>) files are read directly. The Markdown is split into heading-aware
+parts of about 4,000 characters, each taught as one document with the file name as its source (<code>report.docx</code>,
+<code>report.docx#part-2</code>, ...), so <code>compose</code> cites the file and part an answer came from.</p>
+<p>This is catdb's document teach (nexus-engine NTI-71, <code>nexus-catdb teach --file</code>) on an NXDB store: same converter,
+same format list, same part rules and citations. Importing the same document again writes nothing (teach's
+duplicate rule, per part), and an unchanged file is answered from the import record without converting it again
+(NXDB-38b). All parts of one import are one committed edit. Measured against catdb:
+<a href="../research/nxdb38-research-import.html">research/nxdb38-research-import.md</a> and
+<a href="../research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes.md</a>.</p>
+<h2 id="2-how-it-works">2. How it works</h2>
+<div class="code" data-lang="mermaid"><div class="code-bar"><span>mermaid</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>flowchart LR
+  F[document file] --&gt; H[import key: SHA-256 of topic, name, part size, label, converter identity, file hash]
+  H --&gt;|record in imports.nxdbp, every id still there| O
+  H --&gt;|no usable record| X{extension}
+  X --&gt;|md, markdown, txt| R[read as UTF-8, max 16 MiB]
+  X --&gt;|converter format| C[nexus-docconv - --format L --timeout S]
+  C --&gt;|stdin: bytes, stdout: Markdown| R
+  R --&gt; K[chunk_markdown: heading-aware parts, context line + Source line]
+  K --&gt; T[teach_many: all parts as ONE edit, source name / name#part-N]
+  T --&gt; I[record the import under its key]
+  I --&gt; O[report: topic, source, doc ids, new, parts, truncated]</code></pre></div><ul>
+<li>
+<p><strong>Edit-only open</strong>: the CLI opens the store with <code>EditStore</code> (no topic word table, no <code>parts/</code> listing, no
+sketches for topics of up to 64 partitions), see <a href="store-edits.html">store-edits.md</a>.</p>
+</li>
+<li>
+<p><strong>One edit</strong>: every part goes through <code>teach_many</code>; each changed partition is written once, the log synced once
+and the edits file committed once. The result equals teaching the parts one by one.</p>
+</li>
+<li>
+<p><strong>Re-import fast path</strong> (<code>imports.nxdbp</code>, layout in
+<a href="../files/nxdb-store-edits.html#importsnxdbp">files/nxdb-store-edits.md</a>): after a committed import the record
+<code>key -&gt; (topic, name, ids, added ids, parts, truncated)</code> is saved, bound to the router root, at most 10,000
+records (oldest dropped). The key is SHA-256 over length-prefixed fields: topic, citation name, part size, format
+label, converter identity (<code>text</code> for files read directly; else the converter's path, size and modification
+time) and the SHA-256 of the file. A later import with the same key answers from the record, but only when every
+id the record added is still in the edits' added ids and no other id it names was forgotten. Anything else (a
+forget, a compaction, a new router, a damaged record file) runs a normal import.</p>
+</li>
+<li>
+<p><strong>Converter</strong>: <code>nexus-docconv</code> (nexus-engine, NTI-45) parses the document inside its own isolated helper
+(seccomp CPU-parser profile, rlimits, no network) and writes Markdown. NXDB finds it at the absolute path in
+<code>NEXUS_DOCCONV_BIN</code>, or next to the <code>nxdb</code> program; never on <code>PATH</code>.</p>
+</li>
+<li>
+<p><strong>Parts</strong> (<code>chunk_markdown</code>, ported from catdb <code>chunk_capped</code>): a heading starts a new part once the current one
+holds a quarter of the part size; a part that would exceed the size is closed at a line boundary; one over-long
+line is cut. Each part starts with <code>title › heading</code> and <code>Source: name</code>, so a part says where it came from when
+shown alone and two documents never share a part (the duplicate rule cannot merge them). At most 1,024 parts
+(<code>truncated</code> reports a longer document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
+bytes of text plus the context lines, under the 64 KiB document cap, so no part is ever cut (catdb allows 64,000
+characters and cuts parts at its 256 KiB cap).</p>
+</li>
+<li>
+<p><strong>Citation name</strong>: the file name only (folders stripped, control characters removed, 512 characters), or
+<code>--name</code>; never a local path.</p>
+</li>
+</ul>
+<h2 id="3-how-it-is-secure">3. How it is secure</h2>
+<table>
+<thead>
+<tr>
+<th>Threat</th>
+<th>Control</th>
+<th>Reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Parser exploits in hostile documents</td>
+<td>NXDB never parses office formats; <code>nexus-docconv</code> parses in an isolated helper (Linux x86_64) started as a separate program</td>
+<td>CWE-20, NIST SC-39</td>
+</tr>
+<tr>
+<td>Command injection</td>
+<td>Fixed argument vector (<code>-</code>, <code>--format LABEL</code>, <code>--timeout S</code>), no shell; the label comes from an allow-list</td>
+<td>CWE-78</td>
+</tr>
+<tr>
+<td>Planting a fake converter</td>
+<td>Absolute operator-set path or the sibling of <code>nxdb</code>; a relative <code>NEXUS_DOCCONV_BIN</code> is ignored, <code>PATH</code> never searched</td>
+<td>CWE-426, CWE-427</td>
+</tr>
+<tr>
+<td>Secrets reaching the converter</td>
+<td>Its environment is cleared (only <code>SystemRoot</code> on Windows)</td>
+<td>CWE-214</td>
+</tr>
+<tr>
+<td>Resource exhaustion</td>
+<td>Input 32 MiB, Markdown 16 MiB (the converter is drained past the cap so it cannot block), error text 4 KiB, wall-clock limit with kill (1 to 600 s, default 120 s); the caller stops waiting at the limit even when a leftover process holds the pipes; at most 1,024 parts</td>
+<td>CWE-400</td>
+</tr>
+<tr>
+<td>Document text leaking through errors</td>
+<td>Only a sanitised refusal code leaves a failed conversion (<code>docconv-...</code>, <code>[a-z0-9:=,&gt;_-]</code>, 96 characters); anything else becomes <code>docconv-failed</code></td>
+<td>CWE-209, CWE-532, CWE-117</td>
+</tr>
+<tr>
+<td>Local paths leaking into the store</td>
+<td>Cited by file name only</td>
+<td>CWE-200</td>
+</tr>
+<tr>
+<td>Links and folders as input</td>
+<td>The CLI reads regular files only (no symlink, no folder)</td>
+<td>CWE-59</td>
+</tr>
+<tr>
+<td>Interleaved writers</td>
+<td>The import holds the store's edit lock across all its parts</td>
+<td>CWE-362</td>
+</tr>
+<tr>
+<td>A stale or forged import record answering for a changed file</td>
+<td>The key covers the file's SHA-256, the converter's identity and every option; the record is bound to the router root; every id it names is checked against the committed edits before it answers</td>
+<td>CWE-345, CWE-367</td>
+</tr>
+<tr>
+<td>A damaged or oversized import record file</td>
+<td>Read with a size cap, strict JSON (<code>deny_unknown_fields</code>), at most 10,000 records; anything wrong is ignored and the import runs normally</td>
+<td>CWE-20, CWE-400</td>
+</tr>
+<tr>
+<td>The converter's local path leaking</td>
+<td>It is hashed into the key, never stored</td>
+<td>CWE-200</td>
+</tr>
+<tr>
+<td>A crash between the import and its record</td>
+<td>The record is written after the commit, best effort; a lost record only costs a normal re-import</td>
+<td>CWE-662</td>
+</tr>
+<tr>
+<td>Prompt injection inside documents</td>
+<td>Parts are shown by <code>compose</code> as reference data, with the source neutralised</td>
+<td>OWASP LLM01</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-how-to-use-it">4. How to use it</h2>
+<div class="code" data-lang="sh"><div class="code-bar"><span>sh</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Converter: build nexus-engine&#x27;s helper (Linux x86_64) and point NXDB at it</span>
+<span class="hljs-built_in">export</span> NEXUS_DOCCONV_BIN=/opt/nexus/bin/nexus-docconv
+
+nxdb store import ./store report.docx --leaf docs/finance
+nxdb store import ./store notes.md --leaf docs/team --name team-notes.md --chunk-chars 2000
+nxdb store import ./store manual.pdf --leaf docs/manuals --<span class="hljs-built_in">timeout</span> 300 --wear-ledger ./wear.json
+
+nxdb compose ./store <span class="hljs-string">&#x27;When do the new laptops arrive?&#x27;</span> --render   <span class="hljs-comment"># cites report.docx#part-N</span></code></pre></div><p>From Rust: <code>Store::import_document(topic, name, markdown, chunk_chars)</code> (or <code>EditStore::import_document_keyed</code>
+with a key from <code>store::import_key</code>, checked first with <code>store::import_unchanged</code>) and
+<code>ExternalConverter::from_env(timeout).convert(bytes, label)</code>. Every flag: <a href="../commands/nxdb.html">commands/nxdb.md</a>.</p>
+<h2 id="5-dependencies">5. Dependencies</h2>
+<p>No new crate (std <code>process</code>, <code>thread</code>, <code>mpsc</code>). External program: nexus-engine <code>nexus-docconv</code> (feature <code>docconv</code>,
+anydoc =0.2.5 inside its helper; OSV checked by nexus-engine on 2026-12-12, see its security log). The converter
+client and the part splitter are ported from nexus-engine <code>crates/nexus-catdb/src/{docs,chunk}.rs</code> (same owner and
+licence, MIT OR Apache-2.0).</p>
+<h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
+<ul>
+<li>Converter formats need <code>nexus-docconv</code>, which runs on Linux x86_64 only (Windows AppContainer path is nexus-engine
+NTI-70); elsewhere import reads Markdown and text files only.</li>
+<li>PDF tables: the converter can list table cells after the table text (nexus-engine NTI-72).</li>
+<li>Import speed (NXDB-38b, 2026-12-13, 241k-document store): 120 parts take 0.08 s (docx) and 0.20 s (pdf) against
+catdb's 1.0 s and 1.5 s; importing the same file again 4-5 ms against 35-177 ms.</li>
+<li>The converter's identity is its path, size and modification time, not a hash of the program: a converter
+replaced in place with the same size and time would answer from old records. Touch or move it when replacing it.</li>
+<li>A damaged record file, or one from before a compaction (another router root), is replaced by a new one holding
+only the next import: earlier files then take one normal re-import each.</li>
+<li>Re-importing a changed version adds the changed parts; the old parts stay until forgotten by id.</li>
+</ul>
+<h2 id="7-troubleshooting">7. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nexus-docconv not found</code></td>
+<td>Set <code>NEXUS_DOCCONV_BIN</code> to its absolute path, or put it next to <code>nxdb</code></td>
+</tr>
+<tr>
+<td><code>docconv-unavailable:platform</code></td>
+<td>The converter runs on Linux x86_64 only; convert elsewhere to Markdown and import the <code>.md</code></td>
+</tr>
+<tr>
+<td><code>docconv-timeout</code></td>
+<td>Raise <code>--timeout</code> (max 600 s) or split the document</td>
+</tr>
+<tr>
+<td><code>docconv-needs-ocr:pages=...</code></td>
+<td>A scanned PDF: run OCR first</td>
+</tr>
+<tr>
+<td><code>docconv-failed</code></td>
+<td>The converter refused without a known code (its output is not shown, it may contain document text)</td>
+</tr>
+<tr>
+<td><code>store import takes .md, .markdown, .txt or a format nexus-docconv reads</code></td>
+<td>Unknown extension: convert first or rename a plain text file to <code>.txt</code></td>
+</tr>
+<tr>
+<td><code>the document has no text</code></td>
+<td>Nothing with words after conversion</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8-test-evidence">8. Test evidence</h2>
+<ul>
+<li>Unit tests: <code>store_import::tests</code> (part rules, citations, duplicate rule,
+<code>reimport_of_an_unchanged_file_skips_the_conversion</code>), <code>store_edit::tests::batch_teach_equals_one_by_one_and_edit_only_equals_full</code>.</li>
+<li>Benchmarks: <a href="../research/nxdb38-research-import.html">research/nxdb38-research-import.md</a>,
+<a href="../research/nxdb38b-one-shot-writes.html">research/nxdb38b-one-shot-writes.md</a>.</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/document-import.md"><code>docs/features/document-import.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/database-catalog.html"><span>Previous</span>Database catalog: one root file over split files (nxdb db; NXDB-59)</a><a class="pager-next" href="../../reference/features/embodied-body.html"><span>Next</span>Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-overview">1. Overview</a></li><li class="toc-l2"><a href="#2-how-it-works">2. How it works</a></li><li class="toc-l2"><a href="#3-how-it-is-secure">3. How it is secure</a></li><li class="toc-l2"><a href="#4-how-to-use-it">4. How to use it</a></li><li class="toc-l2"><a href="#5-dependencies">5. Dependencies</a></li><li class="toc-l2"><a href="#6-limitations-and-known-risks">6. Limitations and known risks</a></li><li class="toc-l2"><a href="#7-troubleshooting">7. Troubleshooting</a></li><li class="toc-l2"><a href="#8-test-evidence">8. Test evidence</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

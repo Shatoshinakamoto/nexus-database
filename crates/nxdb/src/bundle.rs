@@ -306,6 +306,38 @@ mod tests {
         assert_eq!(lin.bytes_written, 256);
         assert_eq!(lin.full_copy_bytes, 100_256);
 
+        // NXDB-49: build from existing models/experts by category tags
+        let built = bs.build_from_existing_experts("quick-rust-model", "text", "rust", &[( "head.w", &[9u8; 64] )]).unwrap();
+        assert_eq!(built.method, "build-from-existing");
+        assert!(!built.sources.is_empty());
+
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+impl BundleStore {
+    /// NXDB-49: Builds a new linked model quickly by picking existing per-category experts/adapters
+    /// matching `(modality, category_query)` and writing only the new head/routing delta.
+    pub fn build_from_existing_experts(
+        &self,
+        new_id: &str,
+        modality: &str,
+        category_query: &str,
+        delta_tensors: &[(&str, &[u8])],
+    ) -> Result<LineageRecord, String> {
+        let picked = self.route_executor(modality, category_query)?;
+        if picked.is_empty() {
+            return Err("no matching source experts found".into());
+        }
+        let w = 1.0f32 / picked.len() as f32;
+        let sources: Vec<LineageSource> = picked
+            .iter()
+            .map(|p| LineageSource {
+                id: p.id.clone(),
+                weight: w,
+                root_sha256: p.root_sha256.clone(),
+            })
+            .collect();
+        self.derive_linked(new_id, "build-from-existing", sources, true, &[], delta_tensors)
     }
 }

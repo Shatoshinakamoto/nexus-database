@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Examples &amp; Runnable Browser Apps · NEXUS Database</title>
+<meta name="description" content="Runnable loopback web apps and copy-paste Rust, CLI, Python, and HTTP recipes for NEXUS Database.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Examples &amp; Runnable Browser Apps">
+<meta property="og:description" content="Runnable loopback web apps and copy-paste Rust, CLI, Python, and HTTP recipes for NEXUS Database.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="examples">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html" aria-current="true">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Examples &amp; Recipes <span class="count">3</span></summary><ul><li><a href="../examples/index.html" aria-current="page">All Examples &amp; Recipes</a></li><li><a href="../examples/apps/snapshot-explorer/index.html">App: Snapshot Server Explorer</a></li><li><a href="../examples/apps/guards-console/index.html">App: Safety Guards Console</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><span>Examples</span></p>
+<article class="content prose">
+
+<h1>Examples &amp; Runnable Browser Apps</h1>
+<p>Every example below runs against a real local <code>nxdb</code> or <code>nexus-runtime</code> process — zero mocks, zero external cloud keys.</p>
+
+<h2 id="interactive-loopback-browser-apps">Interactive Loopback Browser Apps</h2>
+<div class="cards">
+  <a class="card" href="apps/snapshot-explorer/index.html"><span class="card-kicker">Live Web App &middot; NXDB-57</span><span class="card-title">Snapshot Server Explorer</span><span class="card-text">Connects from your browser to <code>http://127.0.0.1:7440/v1/snapshot/query</code> to test focal composition and Merkle citations live.</span></a>
+  <a class="card" href="apps/guards-console/index.html"><span class="card-kicker">Live Web App &middot; NXDB-9b / 52</span><span class="card-title">Runtime Safety Guards Console</span><span class="card-text">Inspects locked <code>child_safety</code> and evaluates prompts against <code>http://127.0.0.1:11436/v1/nexus/nxdb/guards</code>.</span></a>
+</div>
+
+<h2 id="1-end-to-end-corpus-build-live-teach-forget-amp-compact">1. End-to-End Corpus Build, Live Teach, Forget &amp; Compact</h2>
+<div class="code" data-lang="sh" data-title="Store Lifecycle"><div class="code-bar"><span>Store Lifecycle</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Build from JSONL, teach a new passage, verify hit, forget by doc id, and compact</span>
+nxdb store build corpus.jsonl ./kb-store
+nxdb store teach ./kb-store <span class="hljs-string">&quot;security/merkle&quot;</span> <span class="hljs-string">&quot;Every 64 KiB NXDBPRT1 chunk is verified against its SHA-256 Merkle branch.&quot;</span>
+nxdb compose ./kb-store <span class="hljs-string">&quot;What chunk size does NXDBPRT1 verify?&quot;</span> --budget 256 --render
+nxdb store <span class="hljs-built_in">history</span> ./kb-store
+nxdb store compact ./kb-store</code></pre></div>
+
+<h2 id="2-lossless-gguf-import-inspection-amp-export-nxdb-60-">2. Lossless GGUF Import, Inspection &amp; Export (<code>NXDB-60</code>)</h2>
+<div class="code" data-lang="sh" data-title="Model Container Lifecycle"><div class="code-bar"><span>Model Container Lifecycle</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Convert GGUF -&gt; key-addressed NXDB partitions -&gt; verify -&gt; export byte-identical GGUF</span>
+nxdb model import TwIL-8B-Q4_K_M-verbose.gguf ./twil-nxdb
+nxdb model show ./twil-nxdb
+nxdb model verify ./twil-nxdb
+nxdb model <span class="hljs-built_in">export</span> ./twil-nxdb ./TwIL-8B-restored.gguf</code></pre></div>
+
+<h2 id="3-runtime-http-knowledge-operations-v1nexusnxdbop-">3. Runtime HTTP Knowledge Operations (<code>/v1/nexus/nxdb/op</code>)</h2>
+<div class="code" data-lang="sh" data-title="Runtime HTTP Operations"><div class="code-bar"><span>Runtime HTTP Operations</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Store a research memory through nexus-runtime (guarded by child_safety + wear ledger)</span>
+curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/op \
+  -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NEXUS_TOKEN</span>&quot;</span> \
+  -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
+  -d <span class="hljs-string">&#x27;{&quot;op&quot;:&quot;research_remember&quot;,&quot;topic&quot;:&quot;rust/simd&quot;,&quot;text&quot;:&quot;AVX2 ternary dot-product kernels process 32 weights per vector instruction.&quot;}&#x27;</span> | jq .
+
+<span class="hljs-comment"># Lookup passages</span>
+curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/op \
+  -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NEXUS_TOKEN</span>&quot;</span> \
+  -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
+  -d <span class="hljs-string">&#x27;{&quot;op&quot;:&quot;research_lookup&quot;,&quot;query&quot;:&quot;AVX2 ternary dot-product&quot;,&quot;limit&quot;:5}&#x27;</span> | jq .</code></pre></div>
+
+<h2 id="4-embedding-nxdb-directly-in-rust">4. Embedding <code>nxdb</code> Directly in Rust</h2>
+<div class="code" data-lang="rust" data-title="Rust Crate Usage"><div class="code-bar"><span>Rust Crate Usage</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-keyword">use</span> nxdb::placement::{plan_moe_experts, ExpertProfile, TierCap};
+
+<span class="hljs-keyword">let</span> <span class="hljs-variable">experts</span> = <span class="hljs-built_in">vec!</span>[
+    ExpertProfile { layer: <span class="hljs-number">0</span>, expert_id: <span class="hljs-number">0</span>, bytes: <span class="hljs-number">16</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, hits: <span class="hljs-number">940</span> },
+    ExpertProfile { layer: <span class="hljs-number">0</span>, expert_id: <span class="hljs-number">1</span>, bytes: <span class="hljs-number">16</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, hits: <span class="hljs-number">60</span> },
+];
+<span class="hljs-keyword">let</span> <span class="hljs-variable">caps</span> = TierCap { ram_bytes: <span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, nvme_bytes: <span class="hljs-number">128</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span> };
+<span class="hljs-keyword">let</span> <span class="hljs-variable">plan</span> = <span class="hljs-title function_ invoke__">plan_moe_experts</span>(&amp;experts, &amp;caps);
+<span class="hljs-built_in">assert_eq!</span>(plan.ram_experts.<span class="hljs-title function_ invoke__">len</span>(), <span class="hljs-number">1</span>);</code></pre></div>
+</article>
+
+
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#interactive-loopback-browser-apps">Interactive Loopback Browser Apps</a></li><li class="toc-l2"><a href="#1-end-to-end-corpus-build-live-teach-forget-amp-compact">1. End-to-End Corpus Build, Live Teach, Forget &amp;amp; Compact</a></li><li class="toc-l2"><a href="#2-lossless-gguf-import-inspection-amp-export-nxdb-60-">2. Lossless GGUF Import, Inspection &amp;amp; Export ( NXDB-60 )</a></li><li class="toc-l2"><a href="#3-runtime-http-knowledge-operations-v1nexusnxdbop-">3. Runtime HTTP Knowledge Operations ( /v1/nexus/nxdb/op )</a></li><li class="toc-l2"><a href="#4-embedding-nxdb-directly-in-rust">4. Embedding nxdb Directly in Rust</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

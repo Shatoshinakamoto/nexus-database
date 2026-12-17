@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Native Model Schema (NXDB-60) &amp; MoE Placement · NEXUS Database</title>
+<meta name="description" content="Lossless GGUF and safetensors conversion into key-addressed NXDB partitions, MoE expert frequency tiering (NXDB-11), and TwIL-8B verification.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Native Model Schema (NXDB-60) &amp; MoE Placement">
+<meta property="og:description" content="Lossless GGUF and safetensors conversion into key-addressed NXDB partitions, MoE expert frequency tiering (NXDB-11), and TwIL-8B verification.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
+<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
+<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
+<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html" aria-current="page">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
+<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Native Model Schema (NXDB-60) &amp; MoE Placement</span></p>
+<article class="content prose">
+
+<h1>Native Model Schema (<code>NXDB-60</code>) &amp; MoE Placement</h1>
+<h2 id="1-models-as-key-addressed-merkle-databases">1. Models as Key-Addressed Merkle Databases</h2>
+<p>Instead of opaque multi-gigabyte monolithic blobs, <code>nxdb model import</code> converts GGUF and safetensors weights into a catalog root plus aligned <code>NXDBPRT1</code> tensor partitions:</p>
+<ul>
+  <li>Preserves exact tensor dtype (<code>Q4_K_M</code>, <code>BF16</code>, <code>F16</code>, ternary <code>I2_S</code>), shape, and 64-byte SIMD/DMA alignment.</li>
+  <li>Allows runtimes and P2P peers to fetch individual layers or MoE experts by key with per-chunk SHA-256 verification.</li>
+  <li>Exports losslessly back to byte-identical GGUF/safetensors verified against the source SHA-256.</li>
+</ul>
+<h2 id="2-measured-twil-8b-conversion-on-windows-pc-nxdb-50-nxdb-60-">2. Measured TwIL-8B Conversion on Windows PC (<code>NXDB-50 / NXDB-60</code>)</h2>
+<table>
+  <thead><tr><th>Operation</th><th>Artifact</th><th>Partitions / Tensors</th><th>Measured Wall Time</th><th>Verification</th></tr></thead>
+  <tbody>
+    <tr><td><code>nxdb model import</code></td><td><code>TwIL-8B-Q4_K_M-verbose.gguf</code> (5,347,917,248 B)</td><td>43 partitions &middot; 363 tensors</td><td><strong>56.18 s</strong></td><td>Manifest + Merkle roots written</td></tr>
+    <tr><td><code>nxdb model verify</code></td><td><code>A:\nexus-tests\twil-nxdb-model</code></td><td>43 partitions &middot; 363 tensors</td><td><strong>5.66 s</strong> (945 MB/s)</td><td><code>matches_source: true</code> (0 drift)</td></tr>
+  </tbody>
+</table>
+<h2 id="3-moe-expert-tier-placement-nxdb-11-">3. MoE Expert Tier Placement (<code>NXDB-11</code>)</h2>
+<p><code>placement::plan_moe_experts</code> ranks Mixture-of-Experts slices by observed router activation frequency so hot shared/skewed experts pin in RAM, warm experts sit on low-latency NVMe, and cold tail experts stream safely within PCIe/NVMe strain caps.</p>
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/safety-guards.html"><span>Previous</span>Locked Child-Safety &amp; Switchable Safety Guards</a><a class="pager-next" href="../learn/embodied-faculties.html"><span>Next</span>Embodied AI Memory Faculties (NXDB-58.*)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-models-as-key-addressed-merkle-databases">1. Models as Key-Addressed Merkle Databases</a></li><li class="toc-l2"><a href="#2-measured-twil-8b-conversion-on-windows-pc-nxdb-50-nxdb-60-">2. Measured TwIL-8B Conversion on Windows PC ( NXDB-50 / NXDB-60 )</a></li><li class="toc-l2"><a href="#3-moe-expert-tier-placement-nxdb-11-">3. MoE Expert Tier Placement ( NXDB-11 )</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

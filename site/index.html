@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="wide">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS Database: Storage-Aware Knowledge, Model &amp; Embodied Memory Engine</title>
+<meta name="description" content="Storage-aware Rust knowledge, model-container, and embodied-memory database (nxdb) with Merkle partitions, physical-disk wear budgets, locked child-safety guards, and 56 interactive 3D Visual Labs.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Storage-Aware Knowledge, Model &amp; Embodied Memory Engine">
+<meta property="og:description" content="Storage-aware Rust knowledge, model-container, and embodied-memory database (nxdb) with Merkle partitions, physical-disk wear budgets, locked child-safety guards, and 56 interactive 3D Visual Labs.">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/theme.js"></script>
+</head>
+<body data-root="" data-section="" data-noside data-notoc>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html"><img src="assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="learn/index.html">Learn</a><a href="tutorials/index.html">Tutorials</a><a href="examples/index.html">Examples</a><a href="lab/index.html">Visual Lab</a><a href="api/index.html">API</a><a href="benchmarks/index.html">Benchmarks</a><a href="test-history/index.html">TestHistory</a><a href="reference/index.html">Reference</a><a href="roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+
+<main id="main" class="main">
+
+
+<article class="content prose">
+
+<div class="hero">
+  <h1>Route millions of facts and multi-gigabyte models at storage-physics speed</h1>
+  <p class="lead"><strong>NEXUS Database (<code>nxdb</code>)</strong> is a standalone Rust knowledge, model-container, and embodied-memory engine built from disk physics up: queries branch across Merkle-verified <code>NXDBPRT1</code> partitions in milliseconds, physical-disk wear budgets protect your NVMe TBW, and locked child-safety guards sit outside model weights.</p>
+  <div class="hero-actions">
+    <a href="tutorials/quickstart-store.html">Start tutorial</a>
+    <a href="examples/index.html">Run a browser example</a>
+    <a href="lab/index.html">Explore 56 3D Visual Labs</a>
+    <a href="api/index.html">CLI, MCP &amp; HTTP API</a>
+  </div>
+</div>
+
+<div class="stats">
+  <span class="stat"><b>278</b> Rust unit tests passing (0 failed)</span>
+  <span class="stat"><b>56</b> interactive 3D Visual Labs</span>
+  <span class="stat"><b>115</b> published repo documents</span>
+  <span class="stat"><b>213</b> archived benchmark data files</span>
+  <span class="stat"><b>105&times;</b> faster 241k DBpedia build vs catdb</span>
+  <span class="stat"><b>99.1%</b> known-item routed hit rate</span>
+</div>
+
+<aside class="callout plain"><p class="callout-title">What NEXUS Database is, in plain English</p><div class="callout-body"><p>Instead of loading a giant monolithic index into RAM or hammering spinning disks with random reads, <code>nxdb</code> splits knowledge corpora, model tensors (<code>NXDB-60</code>), and agent embodied memory (<code>NXDB-58.*</code>) into compact, SHA-256 Merkle-verified partition files. A bit-sliced word-pair sketch routes each question straight to the handful of partitions that matter, composes cited sentences within your exact token budget, and enforces per-physical-disk daily write-wear limits.</p></div></aside>
+
+<h2>Choose your path</h2>
+<div class="cards">
+  <a class="card" href="tutorials/quickstart-store.html"><span class="card-kicker">New here</span><span class="card-title">Build, teach, compose &amp; explain a store</span><span class="card-text">Create your first Merkle-verified store, teach live edits without full rebuilds, and compose token-budgeted citations.</span></a>
+  <a class="card" href="learn/index.html"><span class="card-kicker">Architecture</span><span class="card-title">Learn how NXDB works</span><span class="card-text">Deep guides on storage physics rooflines, bit-sliced NVMe sketches, calibrated escalation, wear ledgers, and safety guards.</span></a>
+  <a class="card" href="lab/index.html"><span class="card-kicker">Dual 3D Engine</span><span class="card-title">Visual Lab (56 3D scenes)</span><span class="card-text">Step through 8 distinct Three.js 3D archetypes — storage tiers, branch trees, tensor grids, hash-chain journals, and torus guard shields — in Claude &amp; Gemini modes.</span></a>
+  <a class="card" href="api/index.html"><span class="card-kicker">Integrator</span><span class="card-title">CLI, MCP &amp; HTTP API</span><span class="card-text">Complete reference for <code>nxdb</code> subcommands, <code>nxdb mcp</code> JSON-RPC tools, <code>nxdb serve</code> snapshots, and <code>/v1/nexus/nxdb/*</code> routes.</span></a>
+  <a class="card" href="examples/index.html"><span class="card-kicker">Runnable Code</span><span class="card-title">Examples &amp; Browser Apps</span><span class="card-text">Copy-paste workflows for TwIL-8B GGUF import, MCP stdio integration, and live loopback web consoles.</span></a>
+  <a class="card" href="benchmarks/index.html"><span class="card-kicker">Measured</span><span class="card-title">Benchmarks (213 JSON runs)</span><span class="card-text">241k DBpedia (20 s build, 94/100 chat eval), 1.4 ms commit journal writes, TwIL-8B 5.66 s SHA-256 verify, and RX 7900 XT GPU parity.</span></a>
+  <a class="card" href="reference/index.html"><span class="card-kicker">Full Specs</span><span class="card-title">Reference (115 docs)</span><span class="card-text">Every feature spec, binary file format, CLI benchmark doc, research report, and 12 design perspectives rendered directly from the repo.</span></a>
+  <a class="card" href="roadmap/index.html"><span class="card-kicker">Status</span><span class="card-title">Roadmap (148 tracked rows)</span><span class="card-text">Live status table parsed from <code>NXDB-ARCHITECTURE-PLAN.md</code> covering <code>NXDB-0..66</code>, <code>NXDB-58.*</code>, <code>TWL-1..10</code>, and <code>NXDB-PC-1..10</code>.</span></a>
+</div>
+
+<h2>What makes NEXUS Database different</h2>
+<table>
+  <thead><tr><th>Capability</th><th>What it does for you</th><th>Measured proof in this repository</th></tr></thead>
+  <tbody>
+    <tr><td><a href="learn/storage-physics.html">Storage-physics tier planner</a></td><td>Detects shared physical disks (<code>pdN</code>), benchmarks random p95 latency, and keeps random seeks off spinning HDDs</td><td>Windows PC check: NVMe <code>pd1</code> <code>997 &mu;s</code> p50 vs HDD <code>pd0</code> <code>13,815.9 &mu;s</code> p95 (<code>avoid_random: true</code>)</td></tr>
+    <tr><td><a href="learn/branch-router.html">Bit-sliced NVMe sketch router</a></td><td>Routes across thousands of partitions in milliseconds even when sketches spill out of RAM</td><td>241k DBpedia: <strong>99.1%</strong> known-item hit (vs 54.9% catdb), <strong>4.9 ms</strong> p50 NVMe bit-sliced lookup</td></tr>
+    <tr><td><a href="learn/focal-composer.html">Focal context composer</a></td><td>Selects high-signal sentences within exact token budgets with Merkle root citations + 1-shot calibrated escalation</td><td>Chat hook evaluation (<code>NXDB-39</code>): <strong>94/100</strong> accuracy vs 57/100 baseline</td></tr>
+    <tr><td><a href="learn/wear-budgets.html">Commit journal &amp; TBW wear ledger</a></td><td>Appends sub-2 ms durable journal edits and refuses unbudgeted disk amplification before SSD wear limits are exceeded</td><td><code>NXDB-38e..j</code>: <strong>1.4 ms</strong> p50 one-shot <code>teach</code> / <code>remember</code> commit</td></tr>
+    <tr><td><a href="learn/model-schema.html">Native model container (<code>NXDB-60</code>)</a></td><td>Losslessly imports GGUF / safetensors into aligned, key-addressed, SHA-256 Merkle-verified partitions</td><td><code>TwIL-8B-Q4_K_M</code> (5.35 GB &rarr; 43 partitions, 363 tensors): imported in <strong>56.18 s</strong>, verified bit-exact in <strong>5.66 s</strong></td></tr>
+    <tr><td><a href="learn/safety-guards.html">Locked child-safety &amp; switchable guards</a></td><td>Keeps safety policy transparent and inspectable outside model weights while permanently locking <code>child_safety</code></td><td><code>POST /v1/nexus/nxdb/guards</code> returns <code>403 guard_locked</code> on any attempt to disable child safety</td></tr>
+  </tbody>
+</table>
+
+<h2>Talk to NXDB from CLI, MCP, or HTTP</h2>
+<div data-tabs>
+<div class="code" data-lang="sh" data-title="CLI (nxdb)"><div class="code-bar"><span>CLI (nxdb)</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># 1. Detect physical disk class &amp; build a routed Merkle store</span>
+nxdb detect A:\nexus-tests
+nxdb store build corpus.jsonl ./my-store
+
+<span class="hljs-comment"># 2. Teach live knowledge &amp; compose a cited 512-token focal context</span>
+nxdb store teach ./my-store <span class="hljs-string">&quot;rust/tokio&quot;</span> <span class="hljs-string">&quot;Tokio schedules async tasks across a work-stealing thread pool.&quot;</span>
+nxdb compose ./my-store <span class="hljs-string">&quot;How does Tokio schedule tasks?&quot;</span> --budget 512 --render
+
+<span class="hljs-comment"># 3. Import &amp; bit-exact verify a 5.35 GB GGUF model in NXDB-60 format</span>
+nxdb model import TwIL-8B-Q4_K_M-verbose.gguf ./twil-nxdb
+nxdb model verify ./twil-nxdb</code></pre></div>
+<div class="code" data-lang="sh" data-title="MCP Server (stdio)"><div class="code-bar"><span>MCP Server (stdio)</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Launch JSON-RPC 2.0 MCP server over stdio (read-only by default; pass --allow-write for edits)</span>
+nxdb mcp --store ./my-store --body ./agent-body
+
+<span class="hljs-comment"># Example JSON-RPC request on stdin:</span>
+{<span class="hljs-string">&quot;jsonrpc&quot;</span>:<span class="hljs-string">&quot;2.0&quot;</span>,<span class="hljs-string">&quot;id&quot;</span>:1,<span class="hljs-string">&quot;method&quot;</span>:<span class="hljs-string">&quot;tools/call&quot;</span>,<span class="hljs-string">&quot;params&quot;</span>:{<span class="hljs-string">&quot;name&quot;</span>:<span class="hljs-string">&quot;nxdb_compose&quot;</span>,<span class="hljs-string">&quot;arguments&quot;</span>:{<span class="hljs-string">&quot;query&quot;</span>:<span class="hljs-string">&quot;Tokio scheduler&quot;</span>,<span class="hljs-string">&quot;budget&quot;</span>:512}}}</code></pre></div>
+<div class="code" data-lang="js" data-title="HTTP (Runtime &amp; Snapshot)"><div class="code-bar"><span>HTTP (Runtime &amp; Snapshot)</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment">// Query NXDB guards &amp; operations mounted on local nexus-runtime (port 11436)</span>
+<span class="hljs-keyword">const</span> guards = <span class="hljs-keyword">await</span> <span class="hljs-title function_">fetch</span>(<span class="hljs-string">&#x27;http://127.0.0.1:11436/v1/nexus/nxdb/guards&#x27;</span>, {
+  <span class="hljs-attr">headers</span>: { <span class="hljs-title class_">Authorization</span>: <span class="hljs-string">&#x27;Bearer &#x27;</span> + localToken },
+}).<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">r</span>) =&gt;</span> r.<span class="hljs-title function_">json</span>());
+
+<span class="hljs-comment">// Or query a read-only NXDB snapshot server (nxdb serve --listen 127.0.0.1:7440)</span>
+<span class="hljs-keyword">const</span> snap = <span class="hljs-keyword">await</span> <span class="hljs-title function_">fetch</span>(<span class="hljs-string">&#x27;http://127.0.0.1:7440/v1/snapshot/query&#x27;</span>, {
+  <span class="hljs-attr">method</span>: <span class="hljs-string">&#x27;POST&#x27;</span>,
+  <span class="hljs-attr">headers</span>: { <span class="hljs-string">&#x27;Content-Type&#x27;</span>: <span class="hljs-string">&#x27;application/json&#x27;</span> },
+  <span class="hljs-attr">body</span>: <span class="hljs-title class_">JSON</span>.<span class="hljs-title function_">stringify</span>({ <span class="hljs-attr">query</span>: <span class="hljs-string">&#x27;Tokio work-stealing runtime&#x27;</span>, <span class="hljs-attr">budget</span>: <span class="hljs-number">512</span> }),
+}).<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">r</span>) =&gt;</span> r.<span class="hljs-title function_">json</span>());</code></pre></div>
+</div>
+
+<aside class="callout honest"><p class="callout-title">About the numbers on this site</p><div class="callout-body"><p>Built from commit <code>3afc87e</code> (2026-12-17). Every benchmark figure on this site comes from repeatable measurements stored in <a href="reference/index.html"><code>docs/research/</code></a> (213 JSON runs) and live Windows PC hardware checks (Ryzen 9 5900X, 96 GB RAM, Radeon RX 7900 XT Vulkan, NVMe <code>pd1</code> + HDD <code>pd0</code>). As documented in <a href="learn/storage-physics.html">Storage Physics</a>, splitting files never violates memory-bandwidth physics — <code>nxdb bound</code> prints the exact mathematical speed ceiling for every machine and model.</p></div></aside>
+
+<h2>The NEXUS Ecosystem</h2>
+<p>NEXUS Database provides the high-integrity knowledge, model-partition, and embodied-memory substrate across the NEXUS ecosystem:</p>
+<div class="cards">
+  <a class="card" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/"><span class="card-kicker">Core Runtime</span><span class="card-title">NEXUS Engine</span><span class="card-text">Native Rust AI runtime, OpenAI/Ollama proxy, mid-prompt injection, grounded sweeps, ternary SIMD kernels, and <code>/v1/nexus/nxdb/*</code> routes.</span></a>
+  <a class="card" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/"><span class="card-kicker">Peer Network</span><span class="card-title">NEXUS P2P Network</span><span class="card-text">Federated Go gateways, multi-language compute nodes, NAT hole punching, universal sandboxes, and C++20 distributed sharding.</span></a>
+  <a class="card" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/"><span class="card-kicker">Agentic IDE</span><span class="card-title">NEXUS P2P IDE</span><span class="card-text">Rust + Tauri + Monaco code editor with diff-before-write review, zero-egress sandboxes, MCP-NX tools, and NXDB store attachment.</span></a>
+  <a class="card" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private"><span class="card-kicker">Private Core</span><span class="card-title">NEXUS P2P Private</span><span class="card-text">Private infrastructure, release signing workflows, and internal research modules backing the NEXUS ecosystem.</span></a>
+</div>
+
+<table>
+  <thead><tr><th>Repository</th><th>Live Docs (Vercel)</th><th>GitHub Source</th><th>Licence</th></tr></thead>
+  <tbody>
+    <tr><td><strong>NEXUS Engine</strong></td><td><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">nexus-engine-docs-sigma.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">Shatoshinakamoto/nexus-engine</a></td><td>MIT OR Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS Database</strong></td><td><a href="index.html">nexus-database-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">Shatoshinakamoto/nexus-database</a></td><td>MIT OR Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS P2P Network</strong></td><td><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">p2p-ai-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">Shatoshinakamoto/nexus-p2p-network</a></td><td>Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS P2P IDE</strong></td><td><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">nexus-p2p-ide-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">Shatoshinakamoto/nexus-p2p-ide</a></td><td>Apache-2.0</td></tr>
+    <tr><td><strong>NEXUS P2P Private</strong></td><td>Private repository</td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">Shatoshinakamoto/nexus-p2p-private</a></td><td>Private</td></tr>
+  </tbody>
+</table>
+
+</article>
+
+
+</main>
+
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="learn/index.html">Architecture guides</a><a href="tutorials/index.html">Tutorials</a><a href="examples/index.html">Example apps</a><a href="lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="api/index.html">CLI, MCP &amp; HTTP API</a><a href="reference/index.html">Repository docs (115)</a><a href="reference/files/nxdb-partition-format.html">Partition format</a><a href="reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="benchmarks/index.html">Benchmarks</a><a href="test-history/index.html">TestHistory archive</a><a href="roadmap/index.html">Roadmap &amp; status</a><a href="learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="assets/site.js"></script>
+</body>
+</html>

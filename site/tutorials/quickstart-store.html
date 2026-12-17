@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build, Teach, Compose &amp; Explain Your First Store · NEXUS Database</title>
+<meta name="description" content="Create an NXDB store from JSONL, teach a live edit into the commit journal, compose token-budgeted citations, and inspect routing decisions.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Build, Teach, Compose &amp; Explain Your First Store">
+<meta property="og:description" content="Create an NXDB store from JSONL, teach a live edit into the commit journal, compose token-budgeted citations, and inspect routing decisions.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="tutorials" data-notoc>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html" aria-current="true">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tutorials <span class="count">8</span></summary><ul><li><a href="../tutorials/index.html">Hands-On Tutorials</a></li><li><a href="../tutorials/quickstart-store.html" aria-current="page">Build, Teach, Compose &amp; Explain Your First Store</a></li><li><a href="../tutorials/import-twil-8b.html">Import &amp; Verify a GGUF Model (TwIL-8B)</a></li><li><a href="../tutorials/storage-tier-plan.html">Detect Physical Disks, Probe Latency &amp; Plan Tiers</a></li><li><a href="../tutorials/mcp-agent-memory.html">Connect NXDB as an MCP Server for AI Agents</a></li><li><a href="../tutorials/safety-guards-api.html">Configure Safety Guards &amp; Test Child-Safety Lock</a></li><li><a href="../tutorials/embodied-body-ledger.html">Record Embodied Trails, Waits &amp; Done-Gates</a></li><li><a href="../tutorials/snapshot-http-server.html">Serve Read-Only Merkle Snapshots Over HTTP</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Build, Teach, Compose &amp; Explain Your First Store</span></p>
+<article class="content prose">
+
+<h1>Build, Teach, Compose &amp; Explain Your First Store</h1>
+<p>Tick each step below as you run it on your machine. Progress is stored locally in your browser.</p>
+
+<section class="step" data-step="1">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Build the nxdb CLI in release mode</span></label>
+  </div>
+  <div class="step-body">
+    <p>Compile the workspace binary (keep temporary build artifacts on a non-OS scratch directory if desired):</p>
+<div class="code" data-lang="sh" data-title="Build nxdb"><div class="code-bar"><span>Build nxdb</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>cargo build --release -p nxdb
+./target/release/nxdb --<span class="hljs-built_in">help</span></code></pre></div>
+  </div>
+</section>
+
+<section class="step" data-step="2">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Create a sample JSONL corpus &amp; build partitions</span></label>
+  </div>
+  <div class="step-body">
+    <p>Each input line provides a category/topic key, title, and text body. <code>nxdb store build</code> chunks, hashes, and indexes word-pair Bloom sketches:</p>
+<div class="code" data-lang="sh" data-title="Build Store"><div class="code-bar"><span>Build Store</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb store build docs/fixtures/sample-corpus.jsonl ./demo-store
+nxdb store stats ./demo-store</code></pre></div>
+  </div>
+</section>
+
+<section class="step" data-step="3">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Teach a live fact without rebuilding partitions</span></label>
+  </div>
+  <div class="step-body">
+    <p><code>store teach</code> appends to the durable commit journal in ~1.4 ms and updates lazy edit tables immediately:</p>
+<div class="code" data-lang="sh" data-title="Live Teach"><div class="code-bar"><span>Live Teach</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb store teach ./demo-store <span class="hljs-string">&quot;systems/tokio&quot;</span> <span class="hljs-string">&quot;Tokio uses a multi-threaded work-stealing scheduler for async Rust tasks.&quot;</span></code></pre></div>
+  </div>
+</section>
+
+<section class="step" data-step="4">
+  <div class="step-head">
+    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 4: Compose a cited 512-token context &amp; inspect routing</span></label>
+  </div>
+  <div class="step-body">
+    <p>Run focal composition under a strict token budget and inspect why specific partitions were chosen:</p>
+<div class="code" data-lang="sh" data-title="Compose &amp; Explain"><div class="code-bar"><span>Compose &amp; Explain</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb compose ./demo-store <span class="hljs-string">&quot;How does Tokio schedule async Rust tasks?&quot;</span> --budget 512 --render
+nxdb explain ./demo-store <span class="hljs-string">&quot;How does Tokio schedule async Rust tasks?&quot;</span></code></pre></div>
+  </div>
+</section>
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/index.html"><span>Previous</span>Hands-On Tutorials</a><a class="pager-next" href="../tutorials/import-twil-8b.html"><span>Next</span>Import &amp; Verify a GGUF Model (TwIL-8B)</a></nav>
+</main>
+
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

@@ -15,7 +15,6 @@
 
 use crate::partition::{hex, PartitionReader};
 use crate::store::Store;
-use ring::constant_time::verify_slices_are_equal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -88,10 +87,22 @@ fn valid_part_name(name: &str) -> bool {
         && name != ".."
 }
 
+fn ct_eq_token(expected: &str, provided: &str) -> bool {
+    // SECURITY: hash both inputs to fixed 32-byte digests so comparison time is independent
+    // of length or prefix match (CWE-208 / NIST IA-5).
+    let a = Sha256::digest(expected.as_bytes());
+    let b = Sha256::digest(provided.as_bytes());
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= std::hint::black_box(a[i] ^ b[i]);
+    }
+    std::hint::black_box(diff) == 0
+}
+
 fn check_auth<'a>(cfg: &'a ServeConfig, auth_hdr: Option<&str>) -> Option<&'a TokenPolicy> {
     let raw = auth_hdr?.strip_prefix("Bearer ")?.trim();
     for tp in &cfg.tokens {
-        if verify_slices_are_equal(tp.token.as_bytes(), raw.as_bytes()).is_ok() {
+        if ct_eq_token(&tp.token, raw) {
             return Some(tp);
         }
     }

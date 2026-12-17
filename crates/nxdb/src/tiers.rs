@@ -431,4 +431,128 @@ mod tests {
 
         let _ = fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn nxdb22_23_24_sparse_ffn_memory_lookup_and_learned_cdf() {
+        // NXDB-22: activation-sparse FFN row selector
+        let acts = [0.01f32, 0.85, 0.02, 0.92, 0.005, 0.44];
+        let sel = SparseFfnSelector::select(&acts, 0.25, 4);
+        assert_eq!(sel.active_rows, vec![3, 1, 5]);
+        assert!(sel.bytes_fraction < 0.6);
+
+        // NXDB-23: memory-layer lookup partition
+        let mut mem = MemoryLookupPartition::new();
+        mem.put(42, b"memory-row-42".to_vec());
+        assert_eq!(mem.get(42).unwrap(), b"memory-row-42");
+        assert!(mem.get(99).is_none());
+
+        // NXDB-24: learned piecewise-linear CDF index
+        let keys: Vec<u64> = (0..1000).map(|i| i * 17 + 3).collect();
+        let idx = LearnedCdfIndex::build(&keys);
+        for (pos, &k) in keys.iter().enumerate() {
+            let (lo, hi) = idx.search_window(k);
+            assert!(lo <= pos && pos < hi, "key {k} at {pos} outside [{lo}, {hi})");
+        }
+        assert_eq!(idx.exact_pos(keys[555]), Some(555));
+        assert_eq!(idx.exact_pos(999_999), None);
+    }
+}
+
+/// NXDB-22: Activation-sparse FFN row-bundle selector for dense models.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SparseFfnSelection {
+    pub active_rows: Vec<usize>,
+    pub bytes_fraction: f64,
+}
+
+pub struct SparseFfnSelector;
+
+impl SparseFfnSelector {
+    /// Selects up to `max_rows` FFN rows whose `|activation| >= threshold`, ordered by magnitude.
+    pub fn select(activations: &[f32], threshold: f32, max_rows: usize) -> SparseFfnSelection {
+        if activations.is_empty() || max_rows == 0 {
+            return SparseFfnSelection { active_rows: Vec::new(), bytes_fraction: 0.0 };
+        }
+        let mut hits: Vec<(usize, f32)> = activations
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| {
+                let a = v.abs();
+                (a >= threshold).then_some((i, a))
+            })
+            .collect();
+        hits.sort_by(|a, b| b.1.total_cmp(&a.1));
+        hits.truncate(max_rows);
+        let active_rows: Vec<usize> = hits.into_iter().map(|(i, _)| i).collect();
+        let bytes_fraction = active_rows.len() as f64 / activations.len() as f64;
+        SparseFfnSelection { active_rows, bytes_fraction }
+    }
+}
+
+/// NXDB-23: Memory-layer partition storing looked-up weights by key instead of matrix multiply.
+#[derive(Debug, Default)]
+pub struct MemoryLookupPartition {
+    rows: BTreeMap<u64, Vec<u8>>,
+}
+
+impl MemoryLookupPartition {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn put(&mut self, key: u64, value: Vec<u8>) {
+        self.rows.insert(key, value);
+    }
+    pub fn get(&self, key: u64) -> Option<&[u8]> {
+        self.rows.get(&key).map(Vec::as_slice)
+    }
+}
+
+/// NXDB-24: Linear-model learned CDF index over sorted `u64` keys with bounded error window.
+#[derive(Debug, Clone)]
+pub struct LearnedCdfIndex {
+    keys: Vec<u64>,
+    slope: f64,
+    intercept: f64,
+    max_err: usize,
+}
+
+impl LearnedCdfIndex {
+    /// Builds a learned index over sorted `keys`, measuring exact worst-case prediction error.
+    pub fn build(sorted_keys: &[u64]) -> Self {
+        let keys = sorted_keys.to_vec();
+        if keys.len() <= 1 {
+            return Self { keys, slope: 0.0, intercept: 0.0, max_err: 1 };
+        }
+        let k0 = keys[0] as f64;
+        let kn = keys[keys.len() - 1] as f64;
+        let span = (kn - k0).max(1.0);
+        let slope = (keys.len() - 1) as f64 / span;
+        let intercept = -k0 * slope;
+        let mut max_err = 0usize;
+        for (i, &k) in keys.iter().enumerate() {
+            let pred = ((k as f64 * slope + intercept).round() as isize)
+                .clamp(0, (keys.len() - 1) as isize) as usize;
+            max_err = max_err.max(pred.abs_diff(i));
+        }
+        Self { keys, slope, intercept, max_err }
+    }
+
+    /// Returns `[lo, hi)` bounds guaranteed to contain `key` if present.
+    pub fn search_window(&self, key: u64) -> (usize, usize) {
+        if self.keys.is_empty() {
+            return (0, 0);
+        }
+        let n = self.keys.len();
+        let pred = ((key as f64 * self.slope + self.intercept).round() as isize)
+            .clamp(0, (n - 1) as isize) as usize;
+        let lo = pred.saturating_sub(self.max_err);
+        let hi = (pred + self.max_err + 1).min(n);
+        (lo, hi)
+    }
+
+    /// Binary-searches only inside the learned error window.
+    pub fn exact_pos(&self, key: u64) -> Option<usize> {
+        let (lo, hi) = self.search_window(key);
+        self.keys[lo..hi].binary_search(&key).ok().map(|off| lo + off)
+    }
 }

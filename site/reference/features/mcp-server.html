@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4) · NEXUS Database</title>
+<meta name="description" content="MCP server ( nxdb mcp , NXDB-19; body tools NXDB-58.4) 1. Overview nxdb mcp lets any MCP client (Claude Code, the NEXUS CLI, P2P-AI-IDE, NEXUS Desktop, or any other agent that spea…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)">
+<meta property="og:description" content="MCP server ( nxdb mcp , NXDB-19; body tools NXDB-58.4) 1. Overview nxdb mcp lets any MCP client (Claude Code, the NEXUS CLI, P2P-AI-IDE, NEXUS Desktop, or any other agent that spea…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html" aria-current="page">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Feature Specifications</span><span class="sep">/</span><span>MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</span></p>
+<article class="content prose">
+<h1 id="mcp-server-nxdb-mcp-nxdb-19-body-tools-nxdb-584">MCP server (<code>nxdb mcp</code>, NXDB-19; body tools NXDB-58.4)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p><code>nxdb mcp</code> lets any MCP client (Claude Code, the NEXUS CLI, P2P-AI-IDE, NEXUS Desktop, or any other agent that
+speaks the <a href="https://modelcontextprotocol.io" rel="noopener noreferrer">Model Context Protocol</a>) use NXDB as a tool. An agent can search a routed
+store, describe and verify partition files and their signatures, list the safety guards, and compute the physics
+bound for a model on a machine. Every store tool is <strong>read-only</strong>: nothing an agent sends can write, delete or run
+anything. Since NXDB-58.4 the server also offers the <strong>embodied body tools</strong> (screen atlas, task ledger, code graph)
+when the operator names a body folder or a code root; their write tools exist only with <code>--allow-write</code>
+(see <a href="#body-tools-nxdb-584">Body tools</a>).</p>
+<p>It is layer 6 of the <a href="../roadmap/NXDB-ARCHITECTURE-PLAN.html">architecture plan</a> (row NXDB-19). Write tools
+(<code>teach</code>, <code>forget</code>, guard toggles) are not part of this server; they need an owner-only path and come with NXDB-9b.</p>
+<h2 id="2-how-it-works">2. How it works</h2>
+<div class="code" data-lang="mermaid"><div class="code-bar"><span>mermaid</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>flowchart LR
+  C[MCP client / model] -- "JSON-RPC 2.0, one line per message (stdin)" --&gt; S[nxdb mcp]
+  S -- "replies (stdout)" --&gt; C
+  S -- "audit lines (stderr)" --&gt; L[operator log]
+  S --&gt; ST[(stores named by --store)]
+  S --&gt; P[(partition folder --partitions)]
+  S --&gt; K[trusted keys --trust / --trust-file]
+  S --&gt; G[guard registry, child-safety locked]</code></pre></div><ul>
+<li><strong>Transport:</strong> stdio, one JSON-RPC 2.0 message per line, lines up to 4 MiB. Requests get one reply each, in order;
+notifications (no <code>id</code>) get none. Methods: <code>initialize</code>, <code>ping</code>, <code>tools/list</code>, <code>tools/call</code>; anything else gets
+<code>-32601</code>. A line that is not a JSON object gets <code>-32700</code>; a request without <code>&quot;jsonrpc&quot;: &quot;2.0&quot;</code> or a line over
+4 MiB gets <code>-32600</code> (the rest of the long line is skipped in 64 KiB pieces).</li>
+<li><strong>Protocol version:</strong> the server answers <code>initialize</code> with <code>2025-06-18</code>, the version nexus-engine's MCP servers use.
+A client that asked for another handshake version decides whether to continue (the MCP rules); the official Python
+SDK 2.3.0 offers <code>2025-11-25</code> and accepts <code>2025-06-18</code>. The stateless <code>2026-07-28</code> protocol (<code>server/discover</code>) is
+not spoken: such a client gets <code>-32601</code> and falls back to the handshake.</li>
+<li><strong>Start-up:</strong> every store named by <code>--store</code> is opened before the first message is read (all router state is
+chunk-verified, see <a href="../files/nxdb-store-layout.html">store layout</a>); about 0.5 s for the 1,313-partition DBpedia
+store.</li>
+<li><strong>Results:</strong> a tool result carries the JSON both as <code>structuredContent</code> (always a JSON object; lists are wrapped as
+<code>{&quot;stores&quot;: [...]}</code> / <code>{&quot;guards&quot;: [...]}</code>) and as one text item, with <code>isError: false</code>. A refusal is a tool result
+with <code>isError: true</code> and the text <code>{&quot;error&quot;: &quot;&lt;code&gt;&quot;}</code>.</li>
+</ul>
+<h3 id="tools">Tools</h3>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Arguments (all others refused)</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nxdb_store_list</code></td>
+<td>none</td>
+<td><code>{stores: [{name, partitions, topics, sketch_mb, sketches_in_ram, drive_class}]}</code></td>
+</tr>
+<tr>
+<td><code>nxdb_store_query</code></td>
+<td><code>store</code> (one of the configured names), <code>query</code> (&lt;= 4,096 bytes), <code>k</code> 1..100 (20), <code>max_sketch</code> 1..1,000 (64), <code>limit</code> 1..50 (10), <code>read_topics</code> (false)</td>
+<td>Same report as <code>nxdb store query</code>: path (<code>sketch</code>, <code>topics</code>, <code>sketch+topics</code>, or <code>span</code> with <code>span_words</code> since NXDB-38c, when a plain question's rarest run of words is found as written), read order, partitions and bytes read, route / read / modelled ms, matches with 200-character snippets</td>
+</tr>
+<tr>
+<td><code>nxdb_partition_ls</code></td>
+<td><code>file</code> (relative to <code>--partitions</code>, <code>.nxdbp</code>)</td>
+<td>Format, root, chunk size, attributes, segment count, first 1,000 segments (name, kind, length)</td>
+</tr>
+<tr>
+<td><code>nxdb_partition_verify</code></td>
+<td><code>file</code>, optional <code>signature_file</code> (<code>.sig</code>)</td>
+<td><code>{ok, root, segments, bytes, signature}</code> after reading every chunk; with <code>signature_file</code>, the verified signer (public key, label, time)</td>
+</tr>
+<tr>
+<td><code>nxdb_guards_list</code></td>
+<td>none</td>
+<td><code>{guards: [{id, lock, on}]}</code> (built-in guards, plus <code>--guards</code> file)</td>
+</tr>
+<tr>
+<td><code>nxdb_research_lookup</code></td>
+<td><code>store</code> (a configured name), <code>url</code> (&lt;= 2,048 bytes)</td>
+<td>NXDB-38, read-only (no hit counted): <code>fresh</code> (title, topic, learned text, document ids, times, hits), <code>stale</code> or <code>missing</code> for a link (<a href="research-cache.html">feature</a>); <code>bad_url</code> for a refused link, <code>research_unavailable</code> for a damaged cache or page</td>
+</tr>
+<tr>
+<td><code>nxdb_bound</code></td>
+<td><code>model</code> (<code>deepseek-v3</code>, <code>twil-8b</code>), <code>machine</code> (<code>low-end-laptop</code>, <code>desktop-5900x</code>, <code>gpu-24gb</code>), <code>bytes_per_param</code> 0.05..8, <code>hit</code> 0..1, <code>tokens_per_pass</code></td>
+<td>The <a href="../research/nxdb-physics-bounds.html">physics bound</a></td>
+</tr>
+</tbody>
+</table>
+<p>Every store tool is announced with <code>readOnlyHint: true</code>, <code>destructiveHint: false</code>, <code>idempotentHint: true</code>,
+<code>openWorldHint: false</code>.</p>
+<h3 id="body-tools-nxdb-584">Body tools (NXDB-58.4)</h3>
+<p>35 tools since NXDB-58.34 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, <code>done_check</code> in
+58.32, <code>explain_task</code> in 58.34). With <code>--body BODY-DIR</code> (a folder from <code>nxdb body init</code>) and / or <code>--code-root DIR</code>, the server adds the tools of
+nexus-embodb's MCP server (EMB-4) under the <strong>same names, descriptions, arguments and answer shapes</strong>, so an agent
+that knows embodb's tools uses them unchanged (<a href="embodied-body.html">embodied body</a>, <a href="code-graph.html">code graph</a>). Code
+lives in <code>crates/nxdb/src/mcp_body.rs</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Needs</th>
+<th>Write</th>
+<th>Arguments (all others refused)</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>atlas_plan</code></td>
+<td>body</td>
+<td></td>
+<td><code>from</code> (32 hex), <code>goal</code> (32 hex) or <code>goal_label</code> (&lt;= 128) with <code>app</code>, <code>min_reliability</code> 0..1 (0.2)</td>
+<td><code>{goal, route: {steps[{from, action{kind, target}, to, reliability}], probability} or null}</code></td>
+</tr>
+<tr>
+<td><code>atlas_affordances</code></td>
+<td>body</td>
+<td></td>
+<td><code>state</code></td>
+<td><code>{actions: [step]}</code>, most reliable first</td>
+</tr>
+<tr>
+<td><code>atlas_stats</code></td>
+<td>body</td>
+<td></td>
+<td>none</td>
+<td><code>{apps, states, edges, labelled}</code></td>
+</tr>
+<tr>
+<td><code>task_next</code></td>
+<td>body</td>
+<td></td>
+<td><code>limit</code> 1..50 (5)</td>
+<td><code>{ready: [task]}</code>; a writing server first returns expired leases to pending (journaled), a read-only one cannot</td>
+</tr>
+<tr>
+<td><code>task_status</code></td>
+<td>body</td>
+<td></td>
+<td>none</td>
+<td><code>{checklist, progress{pending, running, done, failed, blocked}}</code></td>
+</tr>
+<tr>
+<td><code>code_outline</code></td>
+<td>code root</td>
+<td></td>
+<td><code>path</code> (&lt;= 1,024)</td>
+<td><code>{symbols: [{name, kind, parent, lines, handle}]}</code> (compact: no bytes, path or hash)</td>
+</tr>
+<tr>
+<td><code>code_find</code></td>
+<td>code root</td>
+<td></td>
+<td><code>name</code> (&lt;= 256), <code>limit</code> 1..100 (20)</td>
+<td><code>{symbols: [symbol]}</code></td>
+</tr>
+<tr>
+<td><code>code_read</code></td>
+<td>code root</td>
+<td></td>
+<td><code>handle</code> (&lt;= 2,048)</td>
+<td><code>{symbol, file_content}</code> (file content is data)</td>
+</tr>
+<tr>
+<td><code>code_callers</code></td>
+<td>code root</td>
+<td></td>
+<td><code>name</code>, <code>limit</code> 1..500 (100)</td>
+<td><code>{callers: [{path, line, in, kind, handle, text}]}</code></td>
+</tr>
+<tr>
+<td><code>code_refs</code></td>
+<td>code root</td>
+<td></td>
+<td><code>name</code>, <code>limit</code> 1..500 (100)</td>
+<td><code>{refs: [{path, line}]}</code></td>
+</tr>
+<tr>
+<td><code>atlas_observe</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>app</code> (1..64 of <code>A-Z a-z 0-9 . _ : -</code>), <code>tree</code> (accessibility tree)</td>
+<td><code>{id, app, source, label, seen, new}</code>; screen text hashed, never stored</td>
+</tr>
+<tr>
+<td><code>atlas_record</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>from</code>, <code>action{kind (enum), target (&lt;= 256)}</code>, <code>to</code>, <code>ok</code></td>
+<td><code>{recorded: true}</code></td>
+</tr>
+<tr>
+<td><code>atlas_label</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>state</code>, <code>label</code> (&lt;= 128)</td>
+<td><code>{labelled: true}</code></td>
+</tr>
+<tr>
+<td><code>task_add</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>title</code> (&lt;= 512), <code>parent</code>, <code>check</code> (&lt;= 2,048), <code>needs</code> (&lt;= 50 ids), <code>max_attempts</code> 1..20 (3), <code>done_type</code> (<code>^[A-Za-z0-9._:-]{1,64}$</code>, a registered type; NXDB-58.32, NXDB only)</td>
+<td><code>{id}</code></td>
+</tr>
+<tr>
+<td><code>task_start</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>id</code>, <code>lease_seconds</code> 1..86,400 (1,800)</td>
+<td><code>{task, token, until_ms}</code> (only the token's hash is stored)</td>
+</tr>
+<tr>
+<td><code>task_finish</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>id</code>, <code>token</code> (32 hex), <code>ok</code>, <code>result</code> (&lt;= 8,192); NXDB-58.32 (NXDB only): <code>proof</code> (object) with <code>ok: true</code> and no <code>result</code>, <code>task_type</code> (only with <code>proof</code>, required for an untyped task)</td>
+<td><code>{task, next}</code>; with <code>proof</code>: <code>{task, check, next}</code>, <code>check</code> = the done report. A task with a done type answers <code>proof_required</code> without a proof</td>
+</tr>
+<tr>
+<td><code>code_replace</code></td>
+<td>code root + body</td>
+<td>yes, destructive</td>
+<td><code>handle</code>, <code>sha256</code> (64 hex), <code>text</code> (&lt;= 1 MiB)</td>
+<td><code>{edit, path, symbol}</code>; journaled in the body</td>
+</tr>
+<tr>
+<td><code>code_undo</code></td>
+<td>code root + body</td>
+<td>yes, destructive</td>
+<td><code>edit</code></td>
+<td><code>{restored: path}</code>; journaled</td>
+</tr>
+<tr>
+<td><code>skill_list</code></td>
+<td>body</td>
+<td></td>
+<td><code>app</code></td>
+<td><code>{skills: [{name, app, steps (count), params, reliability, ok, fail}]}</code> (NXDB-58.5)</td>
+</tr>
+<tr>
+<td><code>skill_suggest</code></td>
+<td>body</td>
+<td></td>
+<td><code>app</code>, <code>min_successes</code> 1..1,000 (3)</td>
+<td><code>{candidates: [{from_label, to_label, steps}]}</code>; nothing stored</td>
+</tr>
+<tr>
+<td><code>skill_compile</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>name</code> (1..64 of <code>A-Z a-z 0-9 . _ -</code>), <code>from</code>, <code>goal</code> (32 hex), <code>min_successes</code> 1..1,000 (3)</td>
+<td><code>{name, steps (count), params}</code>; journaled</td>
+</tr>
+<tr>
+<td><code>skill_begin</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>name</code> (&lt;= 64), <code>current</code> (32 hex), <code>args</code> (object of strings, each &lt;= 4,096)</td>
+<td><code>{run, index, of, action{kind, target}, text, expect}</code>; the run and its typed text stay in memory</td>
+</tr>
+<tr>
+<td><code>skill_observe</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>run</code> (32 hex), <code>observed</code> (32 hex)</td>
+<td><code>{status: next, ...step}</code>, <code>{status: done, run, skill}</code> or <code>{status: diverged, run, expected, observed, replan}</code>; the end of a run is journaled as a count</td>
+</tr>
+<tr>
+<td><code>skill_abort</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>run</code> (32 hex)</td>
+<td><code>{aborted: true}</code>; counted as a failure</td>
+</tr>
+<tr>
+<td><code>competence_assess</code></td>
+<td>body</td>
+<td></td>
+<td><code>domain</code> (&lt;= 128)</td>
+<td><code>{domain, successes, total, rate, lower, advice}</code> (NXDB-58.10); advice <code>act</code>, <code>act_with_checks</code> or <code>ask_person</code></td>
+</tr>
+<tr>
+<td><code>competence_report</code></td>
+<td>body</td>
+<td></td>
+<td>none</td>
+<td><code>{domains: [assessment]}</code>, weakest first</td>
+</tr>
+<tr>
+<td><code>competence_record</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>domain</code> (&lt;= 128), <code>ok</code></td>
+<td><code>{recorded: true}</code>; journaled</td>
+</tr>
+<tr>
+<td><code>trail_recall</code></td>
+<td>body</td>
+<td></td>
+<td><code>item</code> (reference, &lt;= 1 KiB), <code>kind</code> (a reference kind), <code>limit</code> 1..100 (10)</td>
+<td><code>{associates: [{item, strength}], trails: [{name, title}]}</code> (NXDB-58.11, <a href="body-trails.html">trails</a>)</td>
+</tr>
+<tr>
+<td><code>trail_get</code></td>
+<td>body</td>
+<td></td>
+<td><code>name</code> (1..64 of <code>A-Z a-z 0-9 . _ -</code>)</td>
+<td><code>{title, steps: [{item, note}]}</code> (<code>note</code> null when absent); <code>unknown_trail</code></td>
+</tr>
+<tr>
+<td><code>trail_touch</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>session</code> (name), <code>item</code> (reference)</td>
+<td><code>{touched: true}</code>; journaled</td>
+</tr>
+<tr>
+<td><code>trail_save</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>name</code>, <code>title</code> (1..256), <code>steps</code> 1..200 of <code>{item, note?}</code></td>
+<td><code>{saved: true}</code>; journaled; <code>bad_trail</code>, <code>too_many_trails</code>, <code>record_too_large</code></td>
+</tr>
+<tr>
+<td><code>wait_recommend</code></td>
+<td>body</td>
+<td></td>
+<td><code>app</code> (<code>^[A-Za-z0-9._:-]{1,64}$</code>), <code>edge_key</code> (&lt;= 256)</td>
+<td><code>{app, edge_key, wait_ms, p50_ms, p95_ms, sample_count}</code>: p95 + 15 ms, 40..10,000; 250 with no samples (NXDB-58.30, <a href="body-waits.html">waits</a>)</td>
+</tr>
+<tr>
+<td><code>wait_observe</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>app</code>, <code>edge_key</code>, <code>settle_ms</code> 1..10,000</td>
+<td><code>{recorded: true}</code>; journaled; <code>bad_edge</code>, <code>too_many_waits</code></td>
+</tr>
+<tr>
+<td><code>done_check</code></td>
+<td>body</td>
+<td></td>
+<td><code>task_type</code> (&lt;= 64), <code>proof</code> (object)</td>
+<td><code>{task_type, passed, satisfied: [label], missing: [label]}</code> (NXDB-58.32, <a href="body-done.html">done criteria</a>); nothing written; <code>unknown_task_type</code>, <code>bad_task_type</code></td>
+</tr>
+</tbody>
+</table>
+<p>| <code>explain_task</code> | body | | <code>task_id</code>, <code>app</code>, <code>session</code> (&lt;= 64), <code>pref_scope</code> (&lt;= 64), <code>at</code> (NXDB: <code>YYYY-MM-DDTHH:MM:SSZ</code> or ms, &lt;= 32) | embodb's <code>{task, parent_title, children, competence_advice, matching_skills, relevant_preferences, affordances, saga_steps, receipts, summary}</code> plus <code>{events, events_truncated, done, at, not_on_body}</code> (NXDB-58.34, <a href="body-explain.html">explain</a>); <code>unknown_task</code>, <code>history_trimmed</code> |</p>
+<p>No tool registers or changes done criteria: what &quot;done&quot; means for a task type is the operator's
+(<code>nxdb body done register</code>), so a model cannot loosen the rules of its own tasks.</p>
+<p>Read tools carry <code>readOnlyHint: true</code>; atlas and task writes <code>readOnlyHint: false, destructiveHint: false</code>;
+<code>code_replace</code> and <code>code_undo</code> <code>destructiveHint: true</code> (they overwrite source files; embodb marks them
+non-destructive because they can be undone, NXDB is stricter so clients that confirm destructive tools ask the
+person). Body tool errors: <code>unknown_tool</code> (a write tool without <code>--allow-write</code>, or no body / code root configured),
+<code>not_configured</code> (the tool's faculty was not named, e.g. <code>code_replace</code> without <code>--body</code>), <code>bad_arguments</code>, and the
+faculty codes <code>unknown_state</code>, <code>unknown_label</code>, <code>bad_tree</code>, <code>bad_action</code>, <code>tree_too_deep</code>, <code>tree_too_big</code>,
+<code>label_taken</code>, <code>cross_app</code>, <code>bad_label</code>, <code>bad_app</code>, <code>unknown_task</code>, <code>bad_text</code>, <code>bad_lease</code>, <code>bad_attempts</code>,
+<code>too_many_tasks</code>, <code>self_dependency</code>, <code>ancestor_dependency</code>, <code>cycle</code>, <code>parent_not_open</code>, <code>not_running</code>, <code>not_ready</code>,
+<code>unknown_symbol</code>, <code>index_damaged</code> (NXDB-58.3b: a block of the stored code index does not match its hash; rebuild
+with <code>nxdb code index</code>), <code>unknown_file</code>, <code>unknown_edit</code>, <code>already_undone</code>, <code>changed_since</code>, <code>file_too_big</code>,
+<code>bad_path</code>, <code>bad_name</code> (also <code>code_refs</code> / <code>code_callers</code> since NXDB-58.3b), <code>undo_expired</code>, <code>undo_damaged</code>, the skill
+codes (NXDB-58.5) <code>skill_exists</code>, <code>no_route</code>, <code>not_proven</code>,
+<code>too_long</code>, <code>already_there</code>, <code>too_many_skills</code>, <code>bad_min</code>, <code>unknown_skill</code>, <code>wrong_start</code>, <code>missing_argument</code>,
+<code>bad_argument</code>, <code>too_many_runs</code>, <code>unknown_run</code>, <code>bad_export</code>, <code>digest_mismatch</code>, the competence codes (NXDB-58.10)
+<code>bad_domain</code>, <code>bad_weight</code>, <code>too_many_domains</code>, <code>too_many_outcomes</code>, the trails codes (NXDB-58.11) <code>bad_ref</code>,
+<code>bad_trail</code>, <code>too_many_trails</code>, <code>unknown_trail</code>, the waits codes (NXDB-58.30) <code>bad_edge</code>, <code>bad_settle_ms</code>,
+<code>too_many_waits</code>, the done codes (NXDB-58.32) <code>bad_task_type</code>, <code>bad_criteria</code>, <code>too_many_criteria</code>,
+<code>unknown_task_type</code>, <code>criteria_unmet</code>, <code>proof_required</code>, <code>task_type_mismatch</code>, <code>bad_proof</code>, <code>history_trimmed</code>
+(NXDB-58.34: <code>explain_task</code> <code>at</code> before the last trim), <code>body_damaged</code> (NXDB-58.5b: the checkpoint chunks or
+journal-tail records of the faculty a tool needed do not check; other tools still answer), and <code>read_only</code>, <code>body_poisoned</code>,
+<code>record_too_large</code>, <code>journal_full</code>, <code>io</code>; any other faculty error is answered <code>refused</code>.</p>
+<p>Skill runs live in the writing server's memory only (as in embodb): the text an agent types reaches the run through
+<code>args</code> and comes back in the step that types it, and is never written to the journal, a checkpoint or a log
+(CWE-359). The tool texts tell the model to replay a skill one step at a time in its executor rather than paste whole
+skills into a prompt.</p>
+<p>Without <code>--allow-write</code> the body is opened <strong>read-only</strong> (no writer lock, no journal write) and reopened whenever its
+checkpoint or journal changes on disk, so a read-only server sees what another writer (the CLI, the runtime) did.
+With <code>--allow-write</code> the server holds the body's writer lock until it exits; a second writer is refused meanwhile.
+The code root is indexed at start (as embodb does), into memory or into <code>--code-index FILE</code>.</p>
+<p>Error codes: <code>bad_arguments</code> (schema check failed: unknown or missing key, wrong type, out of range, too long, not in
+the enum), <code>unknown_tool</code>, <code>unknown_store</code>, <code>bad_file_name</code>, <code>outside_folder</code> (a symlink leads out of the folder), <code>not_found</code>,
+<code>no_partition_folder</code>, <code>bad_partition</code>,
+<code>integrity_failed</code>, <code>no_trusted_keys</code>, <code>root_mismatch</code>, the <a href="../files/nxdb-partition-signature.html">signature codes</a>,
+<code>unknown_model</code>, <code>unknown_machine</code>, <code>store_damaged</code> (NXDB-38i: <code>nxdb_store_query</code> met a router word-table chunk
+or block, or since NXDB-38j an edit word-table block, that failed its hash or checks, read lazily after open; the store answers no query until it is reopened
+from good files), <code>internal</code>.</p>
+<h2 id="3-how-it-is-secure">3. How it is secure</h2>
+<p><strong>Threat model.</strong> The client is driven by a model, and the model's context can hold prompt-injection text (from a
+web page, a document, or the snippets this server returns). So every argument is untrusted. Assets: files on the
+operator's machine, the stores' contents beyond what a query returns, the operator's keys, and the server's
+availability. The operator who starts the process is trusted.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>How</th>
+<th>Standard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Least agency</td>
+<td>No tool writes, deletes or executes; the tool list is fixed at build time</td>
+<td>OWASP LLM06 (excessive agency), NIST AC-6</td>
+</tr>
+<tr>
+<td>Deny by default for resources</td>
+<td>Stores, the partition folder and trusted keys come only from command-line flags; a model can only name them</td>
+<td>NIST AC-3, CISA Secure by Design</td>
+</tr>
+<tr>
+<td>Path containment</td>
+<td><code>file</code> / <code>signature_file</code>: at most 8 <code>/</code>-separated parts, each 1..128 of <code>[A-Za-z0-9._-]</code>, not <code>.</code> or <code>..</code>, allowed extension required; then canonicalised (symlinks resolved) and refused unless still inside the canonical folder and a regular file</td>
+<td>CWE-22, CWE-59</td>
+</tr>
+<tr>
+<td>Schema validation server-side</td>
+<td>Every argument is checked against the tool's own schema; unknown keys refused</td>
+<td>CWE-20, OWASP ASVS V5.1</td>
+</tr>
+<tr>
+<td>Bounded work and output</td>
+<td>4 MiB lines, 4,096-byte queries, k &lt;= 100, at most 50 matches of 200 characters, 1,000 segments listed, 64 stores</td>
+<td>CWE-400, NIST SC-5</td>
+</tr>
+<tr>
+<td>No internals in errors</td>
+<td>Fixed codes only; no paths, file contents or stack traces</td>
+<td>CWE-209</td>
+</tr>
+<tr>
+<td>Signatures deny by default</td>
+<td><code>signature_file</code> with no trusted keys is refused (<code>no_trusted_keys</code>); the signed root must equal the recomputed root</td>
+<td>CWE-347, NIST SI-7</td>
+</tr>
+<tr>
+<td>Integrity of data served</td>
+<td>Store router state and partition chunks are read only through the chunk-verified reader</td>
+<td>NIST SI-7</td>
+</tr>
+<tr>
+<td>Audit trail</td>
+<td>Each refused call writes one JSON line to stderr: <code>ts_ms</code>, <code>event: nxdb_mcp_tool_refused</code>, the tool (our own name or <code>unknown</code>) and the code; never arguments, paths or query text</td>
+<td>NIST AU-2, AU-3; CWE-117, CWE-532</td>
+</tr>
+<tr>
+<td>Guards stay locked</td>
+<td><code>nxdb_guards_list</code> only reads; the locked <code>child-safety</code> guard (D10) cannot be changed through MCP</td>
+<td>Plan D10</td>
+</tr>
+<tr>
+<td>Protocol hygiene</td>
+<td>stdout carries only protocol messages; notifications get no reply; unknown methods <code>-32601</code></td>
+<td>MCP 2025-06-18</td>
+</tr>
+</tbody>
+</table>
+<p>Snippets returned by <code>nxdb_store_query</code> are stored data, and the tool description says so; clients should still treat
+them as untrusted text.</p>
+<h2 id="4-how-to-use-it">4. How to use it</h2>
+<ol>
+<li>
+<p>Build a store (see <a href="router.html">router</a>) and, if you want signature checks, get the publisher's public key.</p>
+</li>
+<li>
+<p>Start the server from your MCP client's configuration. Example for a client that reads an <code>mcpServers</code> JSON map
+(paths are placeholders):</p>
+<div class="code" data-lang="json"><div class="code-bar"><span>json</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;mcpServers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;nxdb&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;command&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;/opt/nxdb/bin/nxdb&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;args&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;mcp&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;--store&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;dbpedia=/data/stores/dbpedia&quot;</span><span class="hljs-punctuation">,</span>
+               <span class="hljs-string">&quot;--partitions&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;/data/stores/dbpedia&quot;</span><span class="hljs-punctuation">,</span>
+               <span class="hljs-string">&quot;--trust-file&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;/etc/nxdb/trusted-keys.txt&quot;</span><span class="hljs-punctuation">]</span>
+    <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div></li>
+<li>
+<p>Ask the agent, for example: &quot;Use nxdb_store_query on dbpedia for 'is a football club based in'&quot;.</p>
+</li>
+</ol>
+<p>By hand, one request per line:</p>
+<div class="code" data-lang="sh"><div class="code-bar"><span>sh</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;%s\n&#x27;</span> \
+  <span class="hljs-string">&#x27;{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;initialize&quot;,&quot;params&quot;:{&quot;protocolVersion&quot;:&quot;2025-06-18&quot;,&quot;capabilities&quot;:{},&quot;clientInfo&quot;:{&quot;name&quot;:&quot;sh&quot;,&quot;version&quot;:&quot;0&quot;}}}&#x27;</span> \
+  <span class="hljs-string">&#x27;{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;method&quot;:&quot;notifications/initialized&quot;}&#x27;</span> \
+  <span class="hljs-string">&#x27;{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:2,&quot;method&quot;:&quot;tools/call&quot;,&quot;params&quot;:{&quot;name&quot;:&quot;nxdb_store_query&quot;,&quot;arguments&quot;:{&quot;store&quot;:&quot;dbpedia&quot;,&quot;query&quot;:&quot;is a football club based in&quot;,&quot;limit&quot;:3}}}&#x27;</span> \
+  | nxdb mcp --store dbpedia=/data/stores/dbpedia</code></pre></div><p>For long agent sessions, add <code>--cache-mb 512</code> (or another size): repeated <code>nxdb_store_query</code> calls then reuse
+verified, parsed partitions from RAM (<a href="partition-cache.html">partition cache</a>). It uses up to that much RAM per store.</p>
+<p>All flags are on the <a href="../commands/nxdb.html">command page</a>.</p>
+<h2 id="5-dependencies">5. Dependencies</h2>
+<p>No new dependency. The server uses <code>serde_json</code> =1.0.157 (already pinned) and the crate's own modules. The
+independent conformance check uses the official MCP Python SDK in a throwaway virtualenv (test-only, never shipped);
+see <a href="../commands/mcp-conformance-client.html">mcp-conformance-client</a>. OSV check 2026-12-12: <code>mcp</code> 2.3.0, <code>anyio</code>
+4.16.0, <code>httpx</code> 0.29.0, <code>pydantic</code> 2.14.4, <code>pydantic-core</code> 2.50.5: no known advisories.</p>
+<h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
+<ul>
+<li>stdio only. There is no HTTP transport, so there is no network exposure, and no remote clients either.</li>
+<li>Store tools are read-only. <code>teach</code>, <code>forget</code> and guard toggles need an owner-only path (NXDB-9b) and are not
+offered. Body write tools exist only with <code>--allow-write</code>; give the narrowest code root that covers the task.</li>
+<li>A read-only body server does not return expired leases to pending (it cannot write): a step whose lease expired
+shows again after a writer's <code>task_next</code> or <code>nxdb body task recover</code>.</li>
+<li>A writing body server holds the body's lock for its whole life: stop it before using <code>nxdb body ...</code> write
+commands or <code>nxdb db commit</code> on that body.</li>
+<li>Guard evaluation is not a tool yet: locked guards fail closed without classifier scores, which an MCP caller cannot
+be trusted to supply. NXDB-9c adds the classifier, after which <code>nxdb_guards_eval</code> can run on the server side.</li>
+<li>Stores are opened at start; a store rebuilt on disk needs a server restart.</li>
+<li>Matches are snippets of stored documents. If a store holds injected instructions, the client model sees them as
+text; keep untrusted corpora in their own store and tell the client what each store holds.</li>
+<li>One request at a time (the stdio model). A slow <code>nxdb_partition_verify</code> on a multi-GB partition (8.9 s for the
+TwIL-8B partition) delays the next reply.</li>
+</ul>
+<h2 id="7-troubleshooting">7. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Client says the server closed at start</td>
+<td>A <code>--store</code> folder failed to open (missing, not an <code>nxdb-store-v1</code> folder, or a chunk failed its hash). Run <code>nxdb store query &lt;dir&gt; test</code> to see the error</td>
+</tr>
+<tr>
+<td><code>bad_arguments</code></td>
+<td>An argument is missing, unknown, out of range or too long; compare with <code>tools/list</code></td>
+</tr>
+<tr>
+<td><code>bad_file_name</code> / <code>outside_folder</code></td>
+<td>Absolute path, <code>..</code>, a disallowed character or a wrong extension; <code>outside_folder</code> when a symlink leads out of the folder</td>
+</tr>
+<tr>
+<td><code>no_partition_folder</code></td>
+<td>Start the server with <code>--partitions DIR</code></td>
+</tr>
+<tr>
+<td><code>no_trusted_keys</code></td>
+<td>Start with <code>--trust HEX</code> or <code>--trust-file F</code> to check signatures</td>
+</tr>
+<tr>
+<td><code>-32601</code> on <code>server/discover</code></td>
+<td>The client tried the <code>2026-07-28</code> protocol; it should fall back to <code>initialize</code></td>
+</tr>
+<tr>
+<td>Nothing on stdout, lines on stderr</td>
+<td>stderr carries only the audit lines; replies always go to stdout</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8-test-evidence">8. Test evidence</h2>
+<ul>
+<li>Unit tests (<code>crates/nxdb/src/mcp.rs</code>): <code>protocol_conformance</code> (initialize, notifications get no reply, ping,
+unknown method, bad jsonrpc, oversized and malformed lines) and <code>tools_work_and_refuse_bad_input</code> (every tool,
+structuredContent always an object, unknown keys, ranges, enum, traversal, absolute paths, a symlink that leads out
+of the folder, <code>no_trusted_keys</code>, signature check).</li>
+<li>Process test (<code>crates/nxdb/tests/mcp_stdio.rs</code>): spawns <code>nxdb mcp</code>, sends seven messages over real pipes, checks six
+in-order replies, the traversal refusal, the <code>-32601</code>, and exactly one audit line holding only fixed strings.
+Since NXDB-38 both tests expect seven tools; <code>tools_work_and_refuse_bad_input</code> also checks <code>nxdb_research_lookup</code>
+(a normalised <code>missing</code> answer, no file written, <code>bad_url</code> for a <code>file:</code> link and for a link with credentials).</li>
+<li>Independent client, 2026-12-12: the official MCP Python SDK 2.3.0 drove <code>nxdb mcp</code> on the 1,313-partition DBpedia
+store: <strong>11/11 checks passed</strong> (initialize, tools/list with six read-only tools, the count before NXDB-38, store list, a store query through
+the sketch path reading 17 partitions in 29 ms with 3 matches, five refusals, chunk verify, alive after refusals).
+Raw report: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb19/conformance-official-sdk.json" rel="noopener noreferrer">data/nxdb19/conformance-official-sdk.json</a>.
+The first run of this check failed: <code>nxdb_store_list</code> returned a JSON array as <code>structuredContent</code>, which the SDK
+rightly rejects (the spec requires an object). Fixed before the first commit; a unit test now checks that every
+result is an object.</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/mcp-server.md"><code>docs/features/mcp-server.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/explain-and-history.html"><span>Previous</span>Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a><a class="pager-next" href="../../reference/features/model-schema.html"><span>Next</span>Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-overview">1. Overview</a></li><li class="toc-l2"><a href="#2-how-it-works">2. How it works</a></li><li class="toc-l3"><a href="#tools">Tools</a></li><li class="toc-l3"><a href="#body-tools-nxdb-584">Body tools (NXDB-58.4)</a></li><li class="toc-l2"><a href="#3-how-it-is-secure">3. How it is secure</a></li><li class="toc-l2"><a href="#4-how-to-use-it">4. How to use it</a></li><li class="toc-l2"><a href="#5-dependencies">5. Dependencies</a></li><li class="toc-l2"><a href="#6-limitations-and-known-risks">6. Limitations and known risks</a></li><li class="toc-l2"><a href="#7-troubleshooting">7. Troubleshooting</a></li><li class="toc-l2"><a href="#8-test-evidence">8. Test evidence</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

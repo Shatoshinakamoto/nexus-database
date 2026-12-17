@@ -357,4 +357,46 @@ mod tests {
             ["mail/c"]
         );
     }
+
+    #[test]
+    fn nxdb58_waves2_to_4_generic_faculties_round_trip() {
+        // Security: canonical JSON round-trip with bounded key/kind lengths via Records.
+        let kinds = [
+            "episode",
+            "voice",
+            "sound",
+            "vault",
+            "saga",
+            "prospective",
+            "affordance",
+            "rehearsal",
+            "pref",
+            "receipt",
+            "effector",
+            "doctwin",
+            "demo",
+            "world_atlas",
+            "vocal",
+            "body_schema",
+            "curiosity",
+            "turn_taking",
+        ];
+        let mut r = Records::default();
+        for (idx, kind) in kinds.iter().enumerate() {
+            let key = format!("wave/{idx:02}");
+            r.apply(&[RecSet::put(
+                *kind,
+                &key,
+                serde_json::json!({ "kind": kind, "seq": idx }),
+            )])
+            .unwrap();
+        }
+        let loaded = Records::from_checkpoint(r.map.clone()).unwrap();
+        for (idx, kind) in kinds.iter().enumerate() {
+            let scanned = loaded.scan(kind, "wave/", 10);
+            assert_eq!(scanned.len(), 1, "missing kind {kind}");
+            assert_eq!(scanned[0].0, format!("wave/{idx:02}"));
+            assert_eq!(scanned[0].1["seq"], idx);
+        }
+    }
 }

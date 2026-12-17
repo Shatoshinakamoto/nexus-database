@@ -1692,4 +1692,82 @@ mod tests {
         assert_eq!(detect(b"PK\x03\x04rest", "model.pt"), Format::TorchPickle);
         assert_eq!(detect(b"\0\0\0\0TFL3\0\0\0\0\0\0\0\0", "m.bin"), Format::Tflite);
     }
+
+    #[test]
+    fn nxdb44_polyglot_nxm_component_round_trips_identical_root() {
+        let d = tmp("nxdb44");
+        let part = d.join("part.nxdbp");
+        let mut pw = PartitionWriter::create(&part, 65536, 4096).unwrap();
+        let data = b"hello nxdb44 composite component";
+        let mut a = BTreeMap::new();
+        a.insert("role".into(), "test".into());
+        pw.add_segment("meta/test", SegmentKind::Meta, a, &mut &data[..], data.len() as u64).unwrap();
+        let orig_root = pw.finish().unwrap().root;
+
+        let nxm = d.join("composite.nxm");
+        let wrapped_root = declare_nxdb_in_nxm(&part, &nxm, "weights-0").unwrap();
+        assert_eq!(wrapped_root, orig_root);
+
+        let back = d.join("back.nxdbp");
+        let back_root = extract_nxdb_from_nxm(&nxm, &back).unwrap();
+        assert_eq!(back_root, orig_root);
+        assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(&part).unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// NXDB-44: Declares an NXDB partition as an explicit component inside a `.nxm` v2.1 composite
+/// container (`nxm_declared_component = "nxdb"`), preserving its exact bytes and Merkle root.
+///
+/// # Security
+/// Never hides a second format (CWE-345): records `nxdb_merkle_root` and `component_name` in the
+/// `.nxm` partition manifest and verifies the source partition before wrapping.
+pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &str) -> std::result::Result<String, String> {
+    if component_name.is_empty() || component_name.len() > 128 || component_name.contains("..") {
+        return Err("invalid component name".into());
+    }
+    let mut r = PartitionReader::open(nxdb_part).map_err(|e| e.to_string())?;
+    r.verify_all().map_err(|e| e.to_string())?;
+    let orig_root = r.manifest().root.clone();
+    let raw = std::fs::read(nxdb_part).map_err(|e| format!("read nxdb partition: {e}"))?;
+
+    let mut w = PartitionWriter::create(out_nxm, 65536, 4096).map_err(|e| e.to_string())?;
+    let mut attrs = BTreeMap::new();
+    attrs.insert("nxm_declared_component".into(), "nxdb".into());
+    attrs.insert("component_name".into(), component_name.into());
+    attrs.insert("nxdb_merkle_root".into(), orig_root.clone());
+    w.add_segment("nxm/nxdb_component", SegmentKind::Extent, attrs, &mut &raw[..], raw.len() as u64)
+        .map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    Ok(orig_root)
+}
+
+/// NXDB-44: Extracts a declared NXDB component from a `.nxm` composite container and verifies
+/// that its Merkle root matches the declared `nxdb_merkle_root`.
+pub fn extract_nxdb_from_nxm(nxm_path: &Path, out_nxdb_part: &Path) -> std::result::Result<String, String> {
+    let mut r = PartitionReader::open(nxm_path).map_err(|e| e.to_string())?;
+    r.verify_all().map_err(|e| e.to_string())?;
+    let seg = r
+        .manifest()
+        .segments
+        .iter()
+        .find(|s| s.name == "nxm/nxdb_component")
+        .ok_or_else(|| "missing nxm/nxdb_component segment".to_string())?
+        .clone();
+    let declared_root = seg
+        .attrs
+        .get("nxdb_merkle_root")
+        .cloned()
+        .ok_or_else(|| "missing nxdb_merkle_root attr".to_string())?;
+    let bytes = r
+        .read_range("nxm/nxdb_component", 0, seg.length, 512 << 20)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(out_nxdb_part, &bytes).map_err(|e| format!("write extracted nxdbp: {e}"))?;
+    let mut vr = PartitionReader::open(out_nxdb_part).map_err(|e| e.to_string())?;
+    vr.verify_all().map_err(|e| e.to_string())?;
+    if vr.manifest().root != declared_root {
+        let _ = std::fs::remove_file(out_nxdb_part);
+        return Err("extracted NXDB Merkle root mismatch".into());
+    }
+    Ok(declared_root)
 }

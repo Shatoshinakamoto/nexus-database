@@ -43,6 +43,99 @@ const MAX_POSTINGS_PER_WORD: u64 = 1 << 20;
 /// Most threads `load` checks blocks on.
 const MAX_CHECK_THREADS: usize = 4;
 
+/// NXDB-31: Count-Min sketch for partition/catalog frequency estimation.
+/// Always over-estimates (never under-estimates) true counts using 4 independent
+/// FNV-1a-seeded rows over a bounded `u32` counter matrix (CWE-400).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountMinSketch {
+    width: usize,
+    rows: [Vec<u32>; 4],
+}
+
+impl CountMinSketch {
+    const MAGIC: &'static [u8; 8] = b"NXDBCMS1";
+    const MAX_WIDTH: usize = 1 << 20;
+
+    /// Creates a new 4-row Count-Min sketch with `width` counters per row (clamped to `[1, MAX_WIDTH]`).
+    pub fn new(width: usize) -> Self {
+        let width = width.clamp(1, Self::MAX_WIDTH);
+        Self {
+            width,
+            rows: [vec![0; width], vec![0; width], vec![0; width], vec![0; width]],
+        }
+    }
+
+    fn hash_row(row: usize, key: &[u8]) -> u64 {
+        const SEEDS: [u64; 4] = [
+            0xcbf2_9ce4_8422_2325,
+            0x9e37_79b9_7f4a_7c15,
+            0xbf58_476d_1ce4_e5b9,
+            0x94d0_49bb_1331_11eb,
+        ];
+        let mut h = SEEDS[row];
+        for &b in key {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x1000_0000_01b3);
+        }
+        h ^ (h >> 33)
+    }
+
+    /// Adds `count` to `key` across all 4 rows (saturating on overflow).
+    pub fn observe(&mut self, key: &[u8], count: u32) {
+        for r in 0..4 {
+            let idx = (Self::hash_row(r, key) as usize) % self.width;
+            self.rows[r][idx] = self.rows[r][idx].saturating_add(count);
+        }
+    }
+
+    /// Returns the Count-Min frequency estimate (minimum across the 4 rows).
+    pub fn estimate(&self, key: &[u8]) -> u32 {
+        (0..4)
+            .map(|r| self.rows[r][(Self::hash_row(r, key) as usize) % self.width])
+            .min()
+            .unwrap_or(0)
+    }
+
+    /// Serializes the sketch with `NXDBCMS1` magic + width + row counters.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + 16 * self.width);
+        out.extend_from_slice(Self::MAGIC);
+        out.extend_from_slice(&(self.width as u32).to_le_bytes());
+        for r in 0..4 {
+            for &c in &self.rows[r] {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Decodes a serialized Count-Min sketch, validating magic, width cap, and exact byte length (CWE-20, CWE-400).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 12 || &bytes[..8] != Self::MAGIC {
+            return Err("invalid CountMinSketch magic".into());
+        }
+        let width = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        if width == 0 || width > Self::MAX_WIDTH {
+            return Err("CountMinSketch width out of range".into());
+        }
+        let expected = 12usize
+            .checked_add(width.checked_mul(16).ok_or("CountMinSketch size overflow")?)
+            .ok_or("CountMinSketch size overflow")?;
+        if bytes.len() != expected {
+            return Err("CountMinSketch truncated or trailing bytes".into());
+        }
+        let mut rows = [vec![0; width], vec![0; width], vec![0; width], vec![0; width]];
+        let mut off = 12;
+        for r in 0..4 {
+            for c in &mut rows[r] {
+                *c = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+                off += 4;
+            }
+        }
+        Ok(Self { width, rows })
+    }
+}
+
 /// Appends `v` as LEB128.
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
@@ -991,5 +1084,21 @@ mod tests {
         assert!(hl.error().unwrap().contains("leaf out of range"), "{:?}", hl.error());
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
         let _ = std::fs::remove_dir_all(hp.parent().unwrap());
+    }
+
+    #[test]
+    fn count_min_sketch_never_underestimates_and_round_trips() {
+        let mut cms = CountMinSketch::new(256);
+        cms.observe(b"alpha", 7);
+        cms.observe(b"beta", 3);
+        cms.observe(b"alpha", 5);
+        assert!(cms.estimate(b"alpha") >= 12);
+        assert!(cms.estimate(b"beta") >= 3);
+        assert_eq!(cms.estimate(b"unseen-key-xyz") <= 15, true);
+        let raw = cms.to_bytes();
+        let dec = CountMinSketch::from_bytes(&raw).unwrap();
+        assert_eq!(dec, cms);
+        assert!(CountMinSketch::from_bytes(b"bad").is_err());
+        assert!(CountMinSketch::from_bytes(&raw[..raw.len() - 1]).is_err());
     }
 }

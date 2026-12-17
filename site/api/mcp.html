@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Stdio Server Tools · NEXUS Database</title>
+<meta name="description" content="JSON-RPC 2.0 Model Context Protocol tools exposed by nxdb mcp for knowledge stores and embodied AI faculties.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="MCP Stdio Server Tools">
+<meta property="og:description" content="JSON-RPC 2.0 Model Context Protocol tools exposed by nxdb mcp for knowledge stores and embodied AI faculties.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="api">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html" aria-current="true">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API Surfaces <span class="count">5</span></summary><ul><li><a href="../api/index.html">API &amp; Developer Reference</a></li><li><a href="../api/cli.html">nxdb CLI Reference</a></li><li><a href="../api/mcp.html" aria-current="page">MCP Stdio Server Tools</a></li><li><a href="../api/http.html">HTTP Endpoints (Runtime &amp; Snapshot Server)</a></li><li><a href="../api/rust-crate.html">nxdb Rust Crate Modules</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>MCP Stdio Server Tools</span></p>
+<article class="content prose">
+
+<h1>MCP Stdio Server Reference (<code>nxdb mcp</code>)</h1>
+<p>Specification: <a href="../reference/features/mcp-server.html"><code>docs/features/mcp-server.md</code></a>. All inputs enforce strict payload size caps (CWE-400) and canonical store confinement (CWE-22).</p>
+<h2 id="knowledge-store-tools">Knowledge Store Tools</h2>
+<table>
+  <thead><tr><th>Tool Name</th><th>Mode</th><th>Arguments &amp; Return Shape</th></tr></thead>
+  <tbody>
+    <tr><td><code>nxdb_compose</code></td><td>Read-only</td><td><code>{ query: string, budget?: number }</code> &rarr; focal sentences + Merkle citations + token count.</td></tr>
+    <tr><td><code>nxdb_query</code></td><td>Read-only</td><td><code>{ query: string, limit?: number }</code> &rarr; top routed documents and scores.</td></tr>
+    <tr><td><code>nxdb_explain</code></td><td>Read-only</td><td><code>{ query: string }</code> &rarr; router sketch hits, temperature confidence, and opened partitions.</td></tr>
+    <tr><td><code>nxdb_stats</code></td><td>Read-only</td><td><code>{}</code> &rarr; partition count, journal length, cache hit ratio, and wear ledger status.</td></tr>
+    <tr><td><code>nxdb_teach</code></td><td>Requires <code>--allow-write</code></td><td><code>{ topic: string, text: string }</code> &rarr; guard-checked journal commit receipt.</td></tr>
+    <tr><td><code>nxdb_forget</code></td><td>Requires <code>--allow-write</code></td><td><code>{ doc_id: string }</code> &rarr; tombstone commit receipt.</td></tr>
+  </tbody>
+</table>
+<h2 id="embodied-faculty-tools---body-ltdirgt-nxdb-58-">Embodied Faculty Tools (<code>--body &lt;dir&gt;</code>, <code>NXDB-58.*</code>)</h2>
+<table>
+  <thead><tr><th>Tool Name</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><code>body_record_trail</code> / <code>body_query_trails</code></td><td>Append and retrieve UI/CLI action-observation trails with folded summaries.</td></tr>
+    <tr><td><code>body_estimate_wait</code></td><td>Compute small-sample order-statistic p90 settle wait in milliseconds for an app/action target.</td></tr>
+    <tr><td><code>body_competence</code></td><td>Read Wilson lower-bound competence scores per skill/domain to decide whether to escalate.</td></tr>
+    <tr><td><code>body_code_graph</code></td><td>Query caller/callee symbol edges and file spans in the indexed workspace graph.</td></tr>
+    <tr><td><code>body_check_done</code></td><td>Verify test receipts and file hashes before allowing a task to transition to done.</td></tr>
+  </tbody>
+</table>
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/cli.html"><span>Previous</span>nxdb CLI Reference</a><a class="pager-next" href="../api/http.html"><span>Next</span>HTTP Endpoints (Runtime &amp; Snapshot Server)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#knowledge-store-tools">Knowledge Store Tools</a></li><li class="toc-l2"><a href="#embodied-faculty-tools---body-ltdirgt-nxdb-58-">Embodied Faculty Tools ( --body &amp;lt;dir&amp;gt; , NXDB-58.* )</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

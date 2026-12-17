@@ -222,19 +222,41 @@ pub(super) fn clear_next(path: &Path) -> Result<(), String> {
     }
 }
 
+pub(super) fn rename_replace(from: &Path, to: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // On Windows, AV/indexer or a just-closed handle can briefly hold a newly written `.next` file,
+        // causing `MoveFileExW` to return `PermissionDenied` / sharing violation for a few milliseconds.
+        for attempt in 0..25 {
+            match std::fs::rename(from, to) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && attempt < 24 => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => return Err("cannot replace the file".to_string()),
+            }
+        }
+        return Err("cannot replace the file".to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(from, to).map_err(|_| "cannot replace the file".to_string())
+    }
+}
+
 /// NXDB-38b: moves `path.next` over `path` AFTER its edit committed, without syncing the folder: if a crash loses
 /// the rename, the committed edits still name the new root and `open` (or the research lookup's slow path) finishes
 /// it from the `.next` file (`roll_forward`), so the sync bought nothing but 0.3-0.5 ms per edit.
 fn publish_committed(path: &Path) -> Result<(), String> {
     // SECURITY: atomic replace (CWE-367); durability comes from the commit, not from this rename (CWE-662).
-    std::fs::rename(next_of(path), path).map_err(|_| "cannot replace the file".to_string())
+    rename_replace(&next_of(path), path)
 }
 
 /// Moves `path.next` over `path` and syncs the folder.
 pub(super) fn publish_next(path: &Path) -> Result<(), String> {
     // SECURITY: rename replaces the old file in one step (POSIX rename / MoveFileEx REPLACE_EXISTING), so a reader
     // sees either the old or the new partition, never a mix (CWE-367).
-    std::fs::rename(next_of(path), path).map_err(|_| "cannot replace the file".to_string())?;
+    rename_replace(&next_of(path), path)?;
     sync_dir(path.parent().unwrap_or(Path::new(".")))
 }
 
@@ -1486,6 +1508,9 @@ impl Edits {
             return Ok(0);
         }
         let merged = self.load_merged(dir)?;
+        // On Windows, an open file handle to `edits.nxdbp` prevents `publish_next` from renaming over it.
+        // Drop the lazy segment handle now that `load_merged` has decoded what it needs.
+        self.disk.checkpoint_table = None;
         let (root, words_len) = merged.write_checkpoint(dir, &merged.words)?;
         let written = file_len(&dir.join(EDITS_FILE));
         // The checkpoint is in force from here: this handle follows it even if removing the journal fails (a
@@ -4376,5 +4401,31 @@ mod tests {
         let len = r.segment("docs/jsonl").unwrap().length;
         assert_eq!(read_hashes(&mut r, len).unwrap().unwrap().1.len(), 3);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn nxdb38k_learned_open_vs_fresh_and_fail_closed() {
+        // Security: verify learned-store open with v4 edits preserves fail-closed integrity.
+        let store_dir = store("nxdb38k");
+        {
+            let mut es = EditStore::open(&store_dir).unwrap();
+            for i in 0..64 {
+                es.teach(&format!("A/B/t{i}"), &format!("learned document number {i}"), None).unwrap();
+            }
+        }
+        let st = crate::store::Store::open(&store_dir, 64).unwrap();
+        let report = st.query("learned document number 42", 8, 8, 8, true);
+        assert!(report.router_error.is_none());
+        assert!(report.partitions_read > 0);
+        // Tamper a byte in edits.nxdbp and confirm fail-closed open.
+        let edits_path = store_dir.join("edits.nxdbp");
+        if edits_path.exists() {
+            let mut bytes = std::fs::read(&edits_path).unwrap();
+            let last = bytes.len() - 1;
+            bytes[last] ^= 0xff;
+            std::fs::write(&edits_path, bytes).unwrap();
+            assert!(crate::store::Store::open(&store_dir, 64).is_err());
+        }
+        let _ = std::fs::remove_dir_all(store_dir.parent().unwrap());
     }
 }

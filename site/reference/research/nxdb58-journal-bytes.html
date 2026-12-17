@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NXDB-58.0b: smaller journal records (2026-12-13) · NEXUS Database</title>
+<meta name="description" content="NXDB-58.0b: smaller journal records (2026-12-13) Row NXDB-58.0b (plan section 2.16) takes on the last place nexus-embodb beat the body: bytes on disk. A body keeps every change as …">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="NXDB-58.0b: smaller journal records (2026-12-13)">
+<meta property="og:description" content="NXDB-58.0b: smaller journal records (2026-12-13) Row NXDB-58.0b (plan section 2.16) takes on the last place nexus-embodb beat the body: bytes on disk. A body keeps every change as …">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html" aria-current="page">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Research &amp; Benchmark Studies</span><span class="sep">/</span><span>NXDB-58.0b: smaller journal records (2026-12-13)</span></p>
+<article class="content prose">
+<h1 id="nxdb-580b-smaller-journal-records-2026-12-13">NXDB-58.0b: smaller journal records (2026-12-13)</h1>
+<p>Row NXDB-58.0b (plan section 2.16) takes on the last place nexus-embodb beat the body: bytes on disk. A body keeps
+every change as one hash-chained journal line, and a line carried two SHA-256 hashes as 64 hex characters each (its
+own and the previous line's): 130 of the 222 bytes of a learned-wait record. Done when &quot;journal bytes per record down
+by at least a quarter on bench M with chain, verify, history and the kill test unchanged&quot;. Code:
+<code>crates/nxdb/src/body.rs</code> (<code>parse_line</code>, <code>write_records</code>, <code>hash_b64</code>, <code>hash_from_b64</code>, <code>hex_array</code>, <code>Line</code>,
+<code>FORMAT</code> / <code>FORMAT_V9</code>, <code>AUTO_FOLD_MIN_BYTES</code>, <code>AUTO_FOLD_CHECKPOINT_SHARE</code>, <code>TAIL_MARK_BYTES</code>, <code>TAIL_MARK_SHARE</code>).
+Data (numbers only): <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb58/journal-bytes-58.0b.json" rel="noopener noreferrer">data/nxdb58/journal-bytes-58.0b.json</a>.</p>
+<h2 id="what-changed">What changed</h2>
+<ol>
+<li><strong>Journal line v2</strong>: <code>&lt;seq&gt; &lt;t&gt; &lt;h&gt; &lt;op json&gt;</code>. The previous hash is not written again: it is the hash of the
+line before, which every reader already holds while it checks the chain. The record's own hash is written once,
+as 43 characters of unpadded base64url (RFC 4648 section 5) instead of 64 hex.</li>
+<li><strong>Same chain.</strong> The hash still covers <code>&lt;seq&gt; &lt;t&gt; &lt;prev hex&gt; &lt;op json&gt;</code> under the same domain tag, so a v2 line is
+chained exactly as a v1 line: a changed, missing, reordered or inserted record still breaks the chain. The two
+spellings hash the same text, so v1 and v2 lines chain into each other. A v9 body's journal goes on in v2 when a
+new writer opens it, and old journals read as before. A reader tells the two apart by the third field: 43
+characters means v2, anything else is read as v1 (64 hex). A hash has exactly one v2 spelling: another length,
+another alphabet, padding or set spare bits are refused.</li>
+<li><strong>Format <code>nxdb-embodied-v10</code></strong>: the v9 segments, written by writers of lines v2. An older reader refuses a v10
+checkpoint by name. It reports a v2 line in a v9 body's journal (written before that body's next fold) as damage,
+so readers must be upgraded before writers. Hashes in <code>status</code>, <code>history</code>, checkpoint attributes and the tail
+index stay 64 hex.</li>
+<li><strong>The limits that count records were rescaled to the smaller lines.</strong> A first version kept the byte limits
+unchanged. Bench L showed why that was wrong: the same 16 KiB tail now held 1.6 times the trail touches, and the
+tail index (written every 2 KiB, or every 32nd of its own size) left up to 35 records unindexed. The worst live
+reopen beside a trails writer rose to 68-116 us over two runs (main 45-84 over three), behind embodb's
+(67-69 us) on seeds 59 and 60 in both runs. A keyed
+reader's cost is per record, so the tight fold rule is now 10 KiB or a 48th of the checkpoint (was 16 KiB or a
+32nd). The tail index is now written every 1.25 KiB or every 48th of its size (was 2 KiB or a 32nd). Both hold
+the same number of v2 records as the old limits held v1 records. The whole-read and skills rules (64 KiB / 32 KiB)
+and the 1 MiB cap of an indexed tail stay in bytes: those reads decode a whole faculty or skip the tail through
+the index.</li>
+</ol>
+<h2 id="results">Results</h2>
+<p>Same session, seeds 59 / 60 / 61, base = main <code>fbe889c</code> (lines v1), new = this change. Every run gave the same
+answers on both sides (<code>same</code>, <code>recommend_same</code>, 1k plans). The 1k atlas workload was re-run with the final binary
+(table look-up in the base64 decode); M / N / K / L ran with the binary just before that change, which affects only
+decoding.</p>
+<p><strong>Bytes</strong></p>
+<table>
+<thead>
+<tr>
+<th>Workload</th>
+<th>main</th>
+<th>new</th>
+<th>embodb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M learned waits, bytes per journal record</td>
+<td>222</td>
+<td><strong>136 (-39 %)</strong></td>
+<td>-</td>
+</tr>
+<tr>
+<td>M body folder (20,000 records)</td>
+<td>4.60 MB</td>
+<td><strong>2.88 MB</strong></td>
+<td>1.55 MB (no history)</td>
+</tr>
+<tr>
+<td>K competence folder (20,000 outcomes + 1,000-screen atlas)</td>
+<td>7.00 MB</td>
+<td><strong>4.86 MB</strong></td>
+<td>1.18 MB</td>
+</tr>
+<tr>
+<td>N done criteria folder (3,000 tasks)</td>
+<td>3.68-3.71 MB</td>
+<td><strong>2.91-2.94 MB</strong></td>
+<td>1.89 MB</td>
+</tr>
+<tr>
+<td>L trails folder (3,000 touches)</td>
+<td>1.46-1.50 MB</td>
+<td><strong>1.15-1.19 MB</strong></td>
+<td>1.50 MB</td>
+</tr>
+<tr>
+<td>1k atlas + ledger, bytes per journal record</td>
+<td>269</td>
+<td><strong>183 (-32 %)</strong></td>
+<td>-</td>
+</tr>
+<tr>
+<td>1k folder / journal</td>
+<td>2.79 / 2.03 MB</td>
+<td><strong>2.14 / 1.38 MB</strong></td>
+<td>1.12 MB</td>
+</tr>
+</tbody>
+</table>
+<p>The trails body is now smaller than embodb's trails file. The others are still larger, because the journal keeps
+every change. embodb keeps only the current state (M: 61,200 samples of history versus the last 64 per edge).</p>
+<p><strong>Writes, microseconds (nxdb)</strong>: no loss.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>main p50 / p90 / p99</th>
+<th>new p50 / p90 / p99</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M observe</td>
+<td>95-101 / 236-248 / 543-602</td>
+<td>99-102 / 248-262 / 523-560</td>
+</tr>
+<tr>
+<td>K record</td>
+<td>98 / 222-239 / 552-618</td>
+<td>96-100 / 236-257 / 533-590</td>
+</tr>
+<tr>
+<td>N checked finish</td>
+<td>105-115 / 211-233 / 539-1,097</td>
+<td>121-130 / 203-226 / 516-863 (first run 113-116 / 199-211 / 426-1,138)</td>
+</tr>
+<tr>
+<td>L touch</td>
+<td>145-155 / 333-351 / 2,464-3,030</td>
+<td>142-153 / 320-351 / 2,149-3,059</td>
+</tr>
+<tr>
+<td>1k record</td>
+<td>92-96 / - / 504-771</td>
+<td>93-95 / - / 409-528</td>
+</tr>
+</tbody>
+</table>
+<p>Means are level: M 139-144 vs 137-142, K 135-144 vs 137-142, N 148-165 vs 148-167, L 216-237 vs 224-240.
+embodb's p99 in the same runs: M 1.2-1.4 ms, K 1.8-2.2, N 2.0-2.5, L 24-27.</p>
+<p><strong>Reopens, microseconds (median of 7)</strong></p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>main</th>
+<th>new</th>
+<th>embodb</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M live / worst live / as left</td>
+<td>36-53 / 38-55 (297 records) / 27-31</td>
+<td>38-48 / 41-46 (488) / 29-31</td>
+<td>71-101</td>
+</tr>
+<tr>
+<td>K live / worst live / as left</td>
+<td>46-47 (227) / 53-69 (454) / 35-48</td>
+<td>50-60 (437-441) / 61-72 (717) / 37-49</td>
+<td>120-148</td>
+</tr>
+<tr>
+<td>N live / worst live / as left</td>
+<td>31-41 / 34-51 (243) / 28-30</td>
+<td>32-35 / 32-42 (321-324) / 27-28</td>
+<td>49-60</td>
+</tr>
+<tr>
+<td>L live / worst live</td>
+<td>44-54 / 45-73 (97-103)</td>
+<td>41-56 / 55-84 (104-111)</td>
+<td>57-103</td>
+</tr>
+<tr>
+<td>1k open + first plan, tail / folded</td>
+<td>3.93-4.20 / 3.64-3.76 ms (146 records)</td>
+<td>3.96-4.24 / 3.79-4.02 ms (160)</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>L worst live over two runs each: main 45-73 us, new 55-84 us. Against embodb's open in the same run, new was under or
+level on 5 of 6 runs, as main was. K and M live tails are longer in records under the same byte rule. K's live reopen
+is about 8 us slower (still under half of embodb's), and M's is level.</p>
+<p><strong>Verify</strong> (1k body, 7,560 records): 23.7-25.2 ms vs 24.5-26.0 on main.</p>
+<h2 id="tests">Tests</h2>
+<ul>
+<li><code>body::tests::a_line_v2_hash_has_one_spelling</code> (new): 500 random digests round-trip, use only the alphabet and
+equal their hex. Every other value of the two spare bits is refused, as are padding, a short hash, <code>+</code>, <code>/</code>, space
+and <code>=</code>.</li>
+<li><code>body::tests::journal_lines_v2_chain_as_v1_and_both_read</code> (new): a writer writes v2 lines. A v1 line appended
+between them chains. <code>verify</code>, open and <code>history</code> give the same head, and reported heads are hex. Each way of
+breaking the last v2 line is caught at open and by <code>verify</code>: another hash character, another operation, another
+time, a spare bit, padding, upper case, another sequence, or no operation.</li>
+<li>Every existing chain, kill, history, trim, tail-index and fold-rule test passes unchanged in substance. The fold
+tests use the constants. One tail-index test round grew from 15 to 25 records so that it still passes the index
+interval. 304 / 304 nxdb tests; clippy <code>-D warnings</code> clean.</li>
+</ul>
+<h2 id="limits-and-what-was-not-done">Limits and what was not done</h2>
+<ul>
+<li>The operation JSON is unchanged (<code>&quot;k&quot;:&quot;wait_observe&quot;</code> and full field names). Shorter tags would save about 20 more
+bytes a record, but every faculty's parser and the tag test would change. Not needed for the target.</li>
+<li>A body folder is still 1.5-4x embodb's files on M / K / N, because the journal is history. <code>trim</code> drops history
+before a point; a compact history (delta of <code>t</code>, binary records) would be a new row if bytes matter more than
+readable lines.</li>
+<li>Readers of v9 must be upgraded before writers of v10 touch the same body (no deployed readers yet: the runtime
+still uses embodb until NXDB-58.13).</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/nxdb58-journal-bytes.md"><code>docs/research/nxdb58-journal-bytes.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/research/nxdb58-folds.html"><span>Previous</span>NXDB-58.5d: folds that cost what changed (2026-12-13)</a><a class="pager-next" href="../../reference/research/nxdb58-keyed-blocks.html"><span>Next</span>NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-changed">What changed</a></li><li class="toc-l2"><a href="#results">Results</a></li><li class="toc-l2"><a href="#tests">Tests</a></li><li class="toc-l2"><a href="#limits-and-what-was-not-done">Limits and what was not done</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

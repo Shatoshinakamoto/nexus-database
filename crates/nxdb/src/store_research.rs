@@ -394,16 +394,19 @@ fn append_hit(dir: &Path, key: &str, epoch: u64) -> Result<u64, String> {
         rec.push(byte);
     }
     rec.extend_from_slice(&epoch.to_le_bytes());
+    use std::io::Seek;
     let mut f = OpenOptions::new()
         .create(true)
-        .append(true)
+        .write(true)
         .open(dir.join(HITS_FILE))
         .map_err(err)?;
     let len = f.metadata().map_err(err)?.len();
     // A crash can leave a torn record: cut it so every record stays aligned.
-    if len % HIT_RECORD as u64 != 0 {
-        f.set_len(len - len % HIT_RECORD as u64).map_err(err)?;
+    let aligned_len = len - len % HIT_RECORD as u64;
+    if len != aligned_len {
+        f.set_len(aligned_len).map_err(err)?;
     }
+    f.seek(std::io::SeekFrom::Start(aligned_len)).map_err(err)?;
     f.write_all(&rec).and_then(|_| f.sync_data()).map_err(err)?;
     f.metadata().map(|m| m.len()).map_err(err)
 }

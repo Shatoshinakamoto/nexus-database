@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NXDB-40 · Routing Explain &amp; History Time-Travel · NEXUS Database</title>
+<meta name="description" content="Splits topic score gaps per word and folds edits-log.jsonl up to any timestamp.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="NXDB-40 · Routing Explain &amp; History Time-Travel">
+<meta property="og:description" content="Splits topic score gaps per word and folds edits-log.jsonl up to any timestamp.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="lab" data-notoc>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html" aria-current="true">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../lab/index.html">All Visual Labs (56)</a>
+<details class="side-group"><summary>Storage Physics, Tiers &amp; Wear <span class="count">7</span></summary><ul><li><a href="../lab/nxdb-physics-bounds.html">NXDB-1 · Physics Bounds &amp; Roofline</a></li><li><a href="../lab/nxdb-detect-windisk.html">NXDB-2 · Windows Physical Disk Detection</a></li><li><a href="../lab/nxdb-bounded-probe.html">NXDB-2 · Bounded O_DIRECT / Seek Probe</a></li><li><a href="../lab/nxdb-tier-planner.html">NXDB-3 · Strain-Guarded Tier Planner</a></li><li><a href="../lab/nxdb-batched-reads.html">NXDB-4 · Batched Async Positional Reads</a></li><li><a href="../lab/nxdb-write-probe.html">NXDB-26 · Bounded Write &amp; Fsync Probe</a></li><li><a href="../lab/nxdb-fast-open-v2.html">NXDB-36 · Word-Major Router v2 Fast Open</a></li></ul></details>
+<details class="side-group"><summary>Branch Routing, Sketches &amp; Escalation <span class="count">6</span></summary><ul><li><a href="../lab/nxdb-branch-router.html">NXDB-5 · Hybrid Word-Pair Branch Router</a></li><li><a href="../lab/nxdb-partition-sketches.html">NXDB-5b · Partition Meta-Segment Sketches</a></li><li><a href="../lab/nxdb-sliced-sketches.html">NXDB-5c · Bit-Sliced NVMe Sketch Spill</a></li><li><a href="../lab/nxdb-escalation-policy.html">NXDB-7 · Calibrated Escalation Policy</a></li><li><a href="../lab/nxdb-count-min-sketch.html">NXDB-31 · Bloom + Count-Min Sketch (NXDBCMS1)</a></li><li><a href="../lab/nxdb-tool-router.html">NXDB-43 · Routed Tool Cards &amp; TTL Result Cache</a></li></ul></details>
+<details class="side-group"><summary>Partitions, Merkle Integrity &amp; Commit Journal <span class="count">4</span></summary><ul><li><a href="../lab/nxdb-ed25519-sign.html">NXDB-10b · Ed25519 Partition Root Signatures</a></li><li><a href="../lab/nxdb-teach-forget.html">NXDB-35 · Bit-Exact Teach, Forget &amp; Compaction</a></li><li><a href="../lab/nxdb-commit-journal.html">NXDB-38e/g · Append-Only Commit &amp; Research Journals</a></li><li><a href="../lab/nxdb-lazy-edit-tables.html">NXDB-38h/i/j/k · Lazy Router &amp; Edit Word Tables</a></li></ul></details>
+<details class="side-group"><summary>Focal Composer, Retrieval &amp; Benchmarks <span class="count">2</span></summary><ul><li><a href="../lab/nxdb-focal-composer.html">NXDB-6 · Focal Context Composer &amp; Provenance</a></li><li><a href="../lab/nxdb-chat-hook-desktop.html">NXDB-39/39b · Runtime Chat Hook &amp; Desktop Card</a></li></ul></details>
+<details class="side-group"><summary>Locked Child-Safety &amp; Trainable Guards <span class="count">6</span></summary><ul><li><a href="../lab/nxdb-guard-registry.html">NXDB-9 · Locked Child-Safety Guard Registry</a></li><li><a href="../lab/nxdb-runtime-guards.html">NXDB-9b · Runtime /v1/nexus/nxdb/guards</a></li><li><a href="../lab/nxdb-qwen3guard.html">NXDB-9c · Qwen3Guard-0.6B Native Detector</a></li><li><a href="../lab/nxdb-safeguard-map.html">NXDB-9d · Refusal &amp; Over-Refusal Safeguard Map</a></li><li><a href="../lab/nxdb-card-safeguards.html">NXDB-9f · Model Card &amp; Dataset Refusal Scan</a></li><li><a href="../lab/nxdb-expiring-guards.html">NXDB-9g · Expiring Guard Switches (TTL)</a></li></ul></details>
+<details class="side-group"><summary>Model Schema (NXDB-60), TwIL-8B, MCP &amp; HTTP <span class="count">2</span></summary><ul><li><a href="../lab/nxdb-polyglot-nxm.html">NXDB-44 · Polyglot .nxm v2.1 Component Interop</a></li><li><a href="../lab/nxdb-twil-8b-eval.html">TWL-1..10 · TwIL-8B GGUF, NXDB &amp; PC CPU/GPU</a></li></ul></details>
+<details class="side-group"><summary>Embodied AI Faculties (NXDB-58.*) <span class="count">29</span></summary><ul><li><a href="../lab/nxdb-focal-vs-large.html">NXDB-8 · Focal + Escalation Accuracy Gain</a></li><li><a href="../lab/nxdb-steering-toggles.html">NXDB-9e · Audited Per-Request Steering Toggles</a></li><li><a href="../lab/nxdb-content-safety.html">NXDB-9h · Dedicated Child-Safety Classifiers</a></li><li><a href="../lab/nxdb-partition-v1.html">NXDB-10 · Partition v1 Segment &amp; Merkle Layout</a></li><li><a href="../lab/nxdb-moe-hit-placement.html">NXDB-11 · MoE Hit-Rate Expert Placement</a></li><li><a href="../lab/nxdb-ssm-snapshots.html">NXDB-12/28 · SSM &amp; Hybrid State Snapshots</a></li><li><a href="../lab/nxdb-ternary-extents.html">NXDB-13 · Packed 2-Bit Ternary Tensor Extents</a></li><li><a href="../lab/nxdb-onnx-spatial-audio.html">NXDB-14..17 · ONNX, Graph, Audio &amp; JEPA Executors</a></li><li><a href="../lab/nxdb-shared-lru-cache.html">NXDB-18 · TinyLFU Shared Partition Cache</a></li><li><a href="../lab/nxdb-mcp-stdio.html">NXDB-19 · Read/Write MCP Stdio Server</a></li><li><a href="../lab/nxdb-catdb-bridge.html">NXDB-20 · nexus-catdb / .dbrt NXDB Bridge</a></li><li><a href="../lab/nxdb-mathlib-corpus.html">NXDB-21 · Categorized Lean / Mathlib Corpus</a></li><li><a href="../lab/nxdb-sparse-ffn.html">NXDB-22 · Activation-Sparse FFN Row Bundles</a></li><li><a href="../lab/nxdb-memory-layers.html">NXDB-23 · NVMe Memory-Layer Partitions</a></li><li><a href="../lab/nxdb-learned-cdf.html">NXDB-24 · Piecewise-Linear Learned CDF Index</a></li><li><a href="../lab/nxdb-wear-budget.html">NXDB-25 · TBW Write-Wear Budget &amp; Ledger</a></li><li><a href="../lab/nxdb-decision-primitives.html">NXDB-27 · Single-Prefill Decision Primitives</a></li><li><a href="../lab/nxdb-consolidation-loop.html">NXDB-30 · Episodic Consolidation Loop</a></li><li><a href="../lab/nxdb-prefix-disk-cache.html">NXDB-32 · Persistent Prefix KV Disk Cache</a></li><li><a href="../lab/nxdb-versioned-docs.html">NXDB-33 · Versioned Library Doc Partitions</a></li><li><a href="../lab/nxdb-vs-catdb-bench.html">NXDB-34 · 241k DBpedia Head-to-Head vs CatDB</a></li><li><a href="../lab/nxdb-dedup-deep-topics.html">NXDB-37 · SHA-256 Same-Topic Dedup &amp; Depth-6</a></li><li><a href="../lab/nxdb-research-import.html">NXDB-38 · Research Cache &amp; PDF/Docx Import</a></li><li><a href="../lab/nxdb-span-and-trim.html">NXDB-38c/d · Run Span Search &amp; Sentence Trim</a></li><li><a href="../lab/nxdb-explain-timetravel.html" aria-current="page">NXDB-40 · Routing Explain &amp; History Time-Travel</a></li><li><a href="../lab/nxdb-bundle-sweep.html">NXDB-45/46 · Heterogeneous Bundle &amp; Sweep Receipts</a></li><li><a href="../lab/nxdb-merge-grow-train.html">NXDB-47/48/49 · Linked Grow, Self-Train &amp; Build</a></li><li><a href="../lab/nxdb-notebook-lessons-tiers.html">NXDB-54/55/56 · Notebook, Lessons &amp; Seal Chains</a></li><li><a href="../lab/nxdb-serve-snapshot.html">NXDB-57 · Read-Only Snapshot Server &amp; Byte-Range Client</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../lab/index.html">Visual Lab</a><span class="sep">/</span><span>NXDB-40 · Routing Explain &amp; History Time-Travel</span></p>
+<article class="content prose">
+
+<h1>NXDB-40 · Routing Explain &amp; History Time-Travel</h1>
+<p class="lead">Splits topic score gaps per word and folds edits-log.jsonl up to any timestamp.</p>
+<div class="lab-embed" data-lab-scene="nxdb-explain-timetravel"></div>
+<aside class="callout plain"><p class="callout-title">What this 3D simulation shows</p><div class="callout-body"><p>Splits topic score gaps per word and folds edits-log.jsonl up to any timestamp. Use the <strong>Visualizer</strong> toggle in the top bar of the stage to switch between <strong>Claude (Structural 3D)</strong> and <strong>Gemini (3D Math Simulation)</strong>, or switch the mode selector to trigger stress, skew, or tamper conditions.</p></div></aside>
+<h2 id="core-invariant-amp-formula">Core Invariant &amp; Formula</h2>
+<div class="code" data-lang="text" data-title="Mathematical Invariant"><div class="code-bar"><span>Mathematical Invariant</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>gap(t1, t2) = prior_gap + sum_w push(w)</code></pre></div>
+
+</article>
+
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../lab/nxdb-chat-hook-desktop.html"><span>Previous</span>NXDB-39/39b · Runtime Chat Hook &amp; Desktop Card</a><a class="pager-next" href="../lab/nxdb-tool-router.html"><span>Next</span>NXDB-43 · Routed Tool Cards &amp; TTL Result Cache</a></nav>
+</main>
+
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+<script type="module" src="../assets/lab/boot.js"></script>
+</body>
+</html>

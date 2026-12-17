@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NXDB-5: branching router benchmark (1,313 partitions) · NEXUS Database</title>
+<meta name="description" content="NXDB-5: branching router benchmark (1,313 partitions) Plan row NXDB-5 asked: on a store of 1,000+ partitions, does a branching (&amp;quot;lightning&amp;quot;) router with a storage-aware r…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="NXDB-5: branching router benchmark (1,313 partitions)">
+<meta property="og:description" content="NXDB-5: branching router benchmark (1,313 partitions) Plan row NXDB-5 asked: on a store of 1,000+ partitions, does a branching (&amp;quot;lightning&amp;quot;) router with a storage-aware r…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html" aria-current="page">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Research &amp; Benchmark Studies</span><span class="sep">/</span><span>NXDB-5: branching router benchmark (1,313 partitions)</span></p>
+<article class="content prose">
+<h1 id="nxdb-5-branching-router-benchmark-1313-partitions">NXDB-5: branching router benchmark (1,313 partitions)</h1>
+<p>Plan row NXDB-5 asked: on a store of 1,000+ partitions, does a branching (&quot;lightning&quot;) router with a storage-aware
+read order beat the current catdb rule (DBA-1: confidence gate + top-2 topics, read everything when unsure) at equal
+recall, on both NVMe and HDD? Answer measured 2026-12-12:</p>
+<ul>
+<li><strong>Yes, but not because of the branching.</strong> The winner is a <strong>hybrid</strong>: a small per-partition sketch of word pairs
+answers exact lookups by reading 1.8 of 1,313 partitions (100 % recall; the gate reads 797 for 97.8 %), and
+questions in new words fall back to reading a <strong>ranked top-20 of topics</strong> (95.7 % recall reading 188 partitions;
+the gate reads 447 for 95.05 %). That is about <strong>440x less reading</strong> for exact lookups and <strong>2.4x less</strong> for
+topic questions, on NVMe and HDD alike.</li>
+<li><strong>The tree beam (the &quot;lightning&quot; stepped leader) is a negative result.</strong> At equal partitions read it is no better
+than a flat top-k over all 219 topics for exact lookups, and worse for topic questions (89 % vs 88 % recall at 75
+vs 28 partitions). Its only win is router CPU time (0.06 to 0.5 ms instead of 0.2 to 1.6 ms), which is tiny next
+to the reads. It stays in the code as an option, not the default.</li>
+<li><strong>Storage-aware order is a real gain.</strong> On a store with 30 % of partitions on NVMe and 70 % on HDD, reading by
+probability / read cost finds the right partition 21 to 31 % sooner than reading by probability alone, whenever the
+router hands over many partitions. With the sketch (about 2 partitions) the gain is 7 %.</li>
+<li><strong>Why the gate loses:</strong> naive Bayes is over-confident, so a gate tuned for 95 % precision needs the top topic at
+probability 0.984 (exact lookups) or 0.999999 (topic questions). Most queries miss that bar and read the whole
+store. A ranked top-k has no such cliff.</li>
+</ul>
+<h2 id="store-and-queries">Store and queries</h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td>Hugging Face dataset <code>DeveloperOats/DBPedia_Classes</code>, revision <code>4d0aa96069f24063697e4df63b95be78d3f7fb7d</code> (card licence CC0-1.0; the texts are DBpedia / Wikipedia abstracts, CC BY-SA). Data not committed; SHA-256 of every input and output in <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/dataset-meta.json" rel="noopener noreferrer">data/nxdb5/dataset-meta.json</a></td>
+</tr>
+<tr>
+<td>Store</td>
+<td>train split, 240,942 documents, 3-level topic tree (9 / 70 / 219 topics), each level-3 topic cut into shards of at most 200 documents (order by SHA-256 of the row id, seed 0): <strong>1,313 partitions, 151.8 MB of text</strong></td>
+</tr>
+<tr>
+<td>Known-item queries</td>
+<td>10 consecutive words of a stored document; target = its partition. 1,000 calibration + 2,000 evaluation</td>
+</tr>
+<tr>
+<td>Short known-item</td>
+<td>the same 2,000, cut to their first 4 words (3 word pairs)</td>
+</tr>
+<tr>
+<td>Topical queries</td>
+<td>whole held-out abstracts (val split: 1,000 calibration; test split: 2,000 evaluation; median 70 words); target = its level-3 topic, which means <strong>every</strong> partition of that topic</td>
+</tr>
+<tr>
+<td>Recall</td>
+<td>share of queries whose target partitions were all selected</td>
+</tr>
+<tr>
+<td>Read time</td>
+<td>modelled: one positioning plus a sequential read per partition, figures from <code>DeviceClass::typical()</code> (NVMe 80 us + 5,000 MB/s; HDD 8 ms + 150 MB/s). Mixed = 30 % NVMe / 70 % HDD by a fixed hash of the partition number. No page cache</td>
+</tr>
+<tr>
+<td>Machine</td>
+<td>cloud container, 4 vCPU Xeon 2.1 GHz, 15 GB RAM; Rust 1.97.0 release build; index build 14.6 s single-threaded</td>
+</tr>
+</tbody>
+</table>
+<h2 id="routers">Routers</h2>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>What it reads</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all</td>
+<td>every partition</td>
+</tr>
+<tr>
+<td>gate top-2 (DBA-1)</td>
+<td>top-2 topics when the top topic's probability is at least the gate, else everything (ordered by belief). Gate calibrated on the calibration set for 95 % precision: 0.984 (known), 0.999999 (topical)</td>
+</tr>
+<tr>
+<td>flat top-k</td>
+<td>the k most probable of the 219 level-3 topics (multinomial naive Bayes, alpha 0.5)</td>
+</tr>
+<tr>
+<td>beam r</td>
+<td>the topic tree: at each level keep every branch whose path probability is at least r x the leader's</td>
+</tr>
+<tr>
+<td>sketch</td>
+<td>every partition whose Bloom filter holds all word pairs of the query (no false negatives)</td>
+</tr>
+<tr>
+<td>beam+sketch r</td>
+<td>the sketch test only inside the beam's partitions (falls back to all sketches when none pass)</td>
+</tr>
+<tr>
+<td><strong>hybrid</strong></td>
+<td>the sketch over all partitions; if 1 to 64 partitions pass, read those; otherwise flat top-20</td>
+</tr>
+</tbody>
+</table>
+<h2 id="results-sketch-4-bits-per-word-pair-the-new-default">Results (sketch 4 bits per word pair, the new default)</h2>
+<p>Raw output: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/route-bench-4bits.json" rel="noopener noreferrer">data/nxdb5/route-bench-4bits.json</a> (also
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/route-bench-10bits.json" rel="noopener noreferrer">10 bits</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/route-bench-2bits.json" rel="noopener noreferrer">2 bits</a>).</p>
+<h3 id="known-item-exact-lookups-2000-queries">Known-item (exact lookups), 2,000 queries</h3>
+<table>
+<thead>
+<tr>
+<th>Router</th>
+<th>Recall</th>
+<th>Partitions read</th>
+<th>MB read</th>
+<th>NVMe ms</th>
+<th>HDD ms</th>
+<th>Mixed ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all</td>
+<td>100 %</td>
+<td>1,313</td>
+<td>151.8</td>
+<td>135.4</td>
+<td>11,516</td>
+<td>8,109</td>
+</tr>
+<tr>
+<td><strong>gate top-2 (DBA-1)</strong></td>
+<td><strong>97.80 %</strong></td>
+<td><strong>796.6</strong></td>
+<td><strong>92.2</strong></td>
+<td><strong>82.2</strong></td>
+<td><strong>6,987</strong></td>
+<td><strong>4,921</strong></td>
+</tr>
+<tr>
+<td>flat top-3</td>
+<td>78.50 %</td>
+<td>28.4</td>
+<td>3.89</td>
+<td>3.05</td>
+<td>253</td>
+<td>182</td>
+</tr>
+<tr>
+<td>flat top-20</td>
+<td>92.30 %</td>
+<td>187.5</td>
+<td>25.8</td>
+<td>20.2</td>
+<td>1,671</td>
+<td>1,204</td>
+</tr>
+<tr>
+<td>beam 0.001</td>
+<td>88.95 %</td>
+<td>87.9</td>
+<td>12.0</td>
+<td>9.4</td>
+<td>783</td>
+<td>562</td>
+</tr>
+<tr>
+<td>beam 1e-6</td>
+<td>97.85 %</td>
+<td>341.2</td>
+<td>44.6</td>
+<td>36.2</td>
+<td>3,027</td>
+<td>2,162</td>
+</tr>
+<tr>
+<td>sketch</td>
+<td>100 %</td>
+<td>1.81</td>
+<td>0.22</td>
+<td>0.19</td>
+<td>15.9</td>
+<td>11.3</td>
+</tr>
+<tr>
+<td>beam+sketch 0.01</td>
+<td>98.85 %</td>
+<td>1.70</td>
+<td>0.20</td>
+<td>0.18</td>
+<td>15.0</td>
+<td>10.6</td>
+</tr>
+<tr>
+<td><strong>hybrid</strong></td>
+<td><strong>100 %</strong></td>
+<td><strong>1.81</strong></td>
+<td><strong>0.22</strong></td>
+<td><strong>0.19</strong></td>
+<td><strong>15.9</strong></td>
+<td><strong>11.3</strong></td>
+</tr>
+</tbody>
+</table>
+<p>At the gate's recall the beam (1e-6) reads 2.3x less than the gate, so the beam alone passes the plan's test here;
+the sketch and the hybrid read about 440x less at higher recall.</p>
+<h3 id="topical-questions-in-new-words-2000-held-out-abstracts">Topical (questions in new words), 2,000 held-out abstracts</h3>
+<table>
+<thead>
+<tr>
+<th>Router</th>
+<th>Recall</th>
+<th>Partitions read</th>
+<th>MB read</th>
+<th>NVMe ms</th>
+<th>HDD ms</th>
+<th>Mixed ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all</td>
+<td>100 %</td>
+<td>1,313</td>
+<td>151.8</td>
+<td>135.4</td>
+<td>11,516</td>
+<td>8,109</td>
+</tr>
+<tr>
+<td><strong>gate top-2 (DBA-1)</strong></td>
+<td><strong>95.05 %</strong></td>
+<td><strong>447.3</strong></td>
+<td><strong>52.0</strong></td>
+<td><strong>46.2</strong></td>
+<td><strong>3,925</strong></td>
+<td><strong>2,765</strong></td>
+</tr>
+<tr>
+<td>flat top-1</td>
+<td>76.00 %</td>
+<td>9.3</td>
+<td>1.21</td>
+<td>0.98</td>
+<td>82</td>
+<td>59</td>
+</tr>
+<tr>
+<td>flat top-3</td>
+<td>88.25 %</td>
+<td>28.3</td>
+<td>3.91</td>
+<td>3.05</td>
+<td>253</td>
+<td>183</td>
+</tr>
+<tr>
+<td>flat top-10</td>
+<td>93.65 %</td>
+<td>95.0</td>
+<td>13.1</td>
+<td>10.2</td>
+<td>847</td>
+<td>614</td>
+</tr>
+<tr>
+<td>flat top-20</td>
+<td>95.90 %</td>
+<td>188.3</td>
+<td>26.2</td>
+<td>20.3</td>
+<td>1,682</td>
+<td>1,218</td>
+</tr>
+<tr>
+<td>beam 0.001</td>
+<td>79.85 %</td>
+<td>14.3</td>
+<td>1.87</td>
+<td>1.52</td>
+<td>127</td>
+<td>92</td>
+</tr>
+<tr>
+<td>beam 1e-12</td>
+<td>89.00 %</td>
+<td>75.3</td>
+<td>9.81</td>
+<td>7.99</td>
+<td>668</td>
+<td>481</td>
+</tr>
+<tr>
+<td><strong>hybrid</strong></td>
+<td><strong>95.70 %</strong></td>
+<td><strong>187.9</strong></td>
+<td><strong>26.2</strong></td>
+<td><strong>20.3</strong></td>
+<td><strong>1,678</strong></td>
+<td><strong>1,215</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The beam never reaches the gate's 95 % here (89 % at ratio 1e-12), so the beam alone <strong>fails</strong> the plan's test on
+topical queries; flat top-20 and the hybrid pass it with 2.4x less reading. Exact-phrase sketches do not help new
+wording (an unseen abstract shares almost no complete set of word pairs with any partition), which is why the hybrid
+falls back to topics.</p>
+<h3 id="short-known-item-4-words">Short known-item (4 words)</h3>
+<table>
+<thead>
+<tr>
+<th>Router</th>
+<th>Recall</th>
+<th>Partitions read</th>
+<th>MB read</th>
+<th>HDD ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>flat top-3</td>
+<td>60.55 %</td>
+<td>28.6</td>
+<td>3.87</td>
+<td>254</td>
+</tr>
+<tr>
+<td>beam 0.001</td>
+<td>94.15 %</td>
+<td>426.5</td>
+<td>54.3</td>
+<td>3,774</td>
+</tr>
+<tr>
+<td>sketch</td>
+<td>100 %</td>
+<td>33.4</td>
+<td>4.21</td>
+<td>295</td>
+</tr>
+<tr>
+<td>beam+sketch 0.01</td>
+<td>90.40 %</td>
+<td>20.0</td>
+<td>2.67</td>
+<td>178</td>
+</tr>
+<tr>
+<td>hybrid</td>
+<td>97.40 %</td>
+<td>27.7</td>
+<td>3.76</td>
+<td>247</td>
+</tr>
+</tbody>
+</table>
+<p>Three word pairs are common enough that ~33 partitions pass; when more than 64 pass, the hybrid uses topics and
+loses 2.6 points of recall. A larger cap trades reads for recall.</p>
+<h3 id="sketch-size">Sketch size</h3>
+<table>
+<thead>
+<tr>
+<th>Bits per word pair</th>
+<th>Sketch RAM</th>
+<th>Share of store</th>
+<th>Known: partitions</th>
+<th>Short: partitions</th>
+<th>Hybrid short recall</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2</td>
+<td>9.0 MB</td>
+<td>5.9 %</td>
+<td>2.40</td>
+<td>73.3</td>
+<td>92.65 %</td>
+</tr>
+<tr>
+<td><strong>4 (default)</strong></td>
+<td><strong>18.1 MB</strong></td>
+<td><strong>11.9 %</strong></td>
+<td><strong>1.81</strong></td>
+<td><strong>33.4</strong></td>
+<td><strong>97.40 %</strong></td>
+</tr>
+<tr>
+<td>10</td>
+<td>44.7 MB</td>
+<td>29.5 %</td>
+<td>1.78</td>
+<td>30.3</td>
+<td>97.90 %</td>
+</tr>
+</tbody>
+</table>
+<p>4 bits keeps nearly all of the 10-bit result for 2.5x less RAM, so it is the default (<code>DEFAULT_SKETCH_BITS</code>).</p>
+<h3 id="reading-order-on-mixed-tiers">Reading order on mixed tiers</h3>
+<p>Mean time until the target is read (queries whose target was selected), reading by probability vs by probability /
+read cost:</p>
+<table>
+<thead>
+<tr>
+<th>Set, router</th>
+<th>By probability</th>
+<th>By probability / cost</th>
+<th>Gain</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>known, all</td>
+<td>4,005 ms</td>
+<td>3,026 ms</td>
+<td>24 %</td>
+</tr>
+<tr>
+<td>known, gate top-2</td>
+<td>326 ms</td>
+<td>258 ms</td>
+<td>21 %</td>
+</tr>
+<tr>
+<td>known, flat top-20</td>
+<td>112.7 ms</td>
+<td>86.0 ms</td>
+<td>24 %</td>
+</tr>
+<tr>
+<td>known, beam 1e-6</td>
+<td>262 ms</td>
+<td>205 ms</td>
+<td>22 %</td>
+</tr>
+<tr>
+<td>known, sketch / hybrid</td>
+<td>8.6 ms</td>
+<td>8.0 ms</td>
+<td>7 %</td>
+</tr>
+<tr>
+<td>topical, all</td>
+<td>6,980 ms</td>
+<td>4,837 ms</td>
+<td>31 %</td>
+</tr>
+<tr>
+<td>topical, flat top-k</td>
+<td>same</td>
+<td>same</td>
+<td>0 % (the whole topic must be read, so the order inside it does not matter)</td>
+</tr>
+</tbody>
+</table>
+<p>A unit test checks the expectation argument (reading the cheaper of two equally likely partitions first is never
+slower on average).</p>
+<h3 id="router-cpu-time-mean-per-query">Router CPU time (mean per query)</h3>
+<p>flat 0.2 ms (10 words) to 1.6 ms (70-word abstracts); beam 0.06 to 0.5 ms; sketch over 1,313 partitions 0.18 ms;
+hybrid 0.44 ms (known) and 2.0 ms (topical). All small next to one HDD positioning (8 ms).</p>
+<h2 id="decision">Decision</h2>
+<ul>
+<li>Default router for NXDB: <strong>hybrid</strong> (sketch first, cap 64, then flat top-20), reading in <strong>probability / cost</strong>
+order. Gate top-2 stays only as the catdb compatibility rule.</li>
+<li>The tree beam stays available (<code>RouterCfg::Beam</code>) for stores where a flat scan over all topics is too slow (tens of
+thousands of topics); this benchmark does not justify it at 219 topics.</li>
+<li><strong>NXDB-5b (done, section below):</strong> sketches stored inside each partition and the hybrid in a real read path; over
+the RAM cap the store drops sketches and routes by topics (spilling sketches to NVMe is not built: NXDB-5c).
+<strong>NXDB-PC-6</strong> replay the read orders on the
+owner's real NVMe and HDD with <code>nxdb probe</code> figures instead of the typical figures; NXDB-27b tested temperature scaling
+(2026-12-12): it calibrates the posterior but an adaptive top-p router still loses 3-7 recall points to flat
+top-k at equal reads (<a href="nxdb27b-router-temperature.html">results</a>), so flat top-20 stays.</li>
+</ul>
+<h2 id="live-store-on-partition-files-nxdb-5b-2026-12-12">Live store on partition files (NXDB-5b, 2026-12-12)</h2>
+<p>The router state now lives <strong>inside</strong> NXDB partition files: <code>nxdb store build</code> wrote the same corpus as 1,313
+partition files (one per shard: a <code>docs/jsonl</code> segment and a <code>router/sketch</code> segment) plus <code>router.nxdbp</code> (topic
+counts), 227 MB in 15.5 s. <code>Store::open</code> reads every sketch and the topic counts back through the partition reader
+(each 64 KiB chunk SHA-256-checked) in <strong>0.44 to 0.72 s</strong>.</p>
+<p><strong>Parity.</strong> <code>nxdb route-bench --store</code> routes with the index loaded from those files. All 40 router rows (known,
+short, topical) give the <strong>same recall and the same partitions read</strong> as the index built from the corpus, and the
+calibrated gates are identical (<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/route-bench-4bits-from-store.json" rel="noopener noreferrer">raw</a>). Only the bytes per partition
+differ slightly (the JSONL document segment is 4 % larger than the plain text).</p>
+<p><strong>Real reads.</strong> <code>nxdb store batch</code> runs known-item queries through the live path: hybrid routing, verified reads of
+the chosen partitions in probability / cost order, and an exact word-sequence match inside each document. Cloud
+container disk (ext4 on a virtual disk that <code>nxdb detect</code> classes as <code>network</code>), page cache dropped before the cold
+run:</p>
+<table>
+<thead>
+<tr>
+<th>Run</th>
+<th>Queries</th>
+<th>Target document found</th>
+<th>Path</th>
+<th>Partitions read</th>
+<th>KB read</th>
+<th>p50 ms</th>
+<th>p95 ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>exact, 10 words, cold cache</td>
+<td>2,000</td>
+<td>99.8 %</td>
+<td>sketch 2,000</td>
+<td>1.78</td>
+<td>222</td>
+<td>2.8</td>
+<td>12.3</td>
+</tr>
+<tr>
+<td>exact, 10 words, warm</td>
+<td>2,000</td>
+<td>99.8 %</td>
+<td>sketch 2,000</td>
+<td>1.78</td>
+<td>222</td>
+<td>2.7</td>
+<td>11.7</td>
+</tr>
+<tr>
+<td>short, 4 words, warm</td>
+<td>2,000</td>
+<td>86.95 %</td>
+<td>sketch 1,801 / topics 199</td>
+<td>7.8</td>
+<td>1,027</td>
+<td>5.0</td>
+<td>68.0</td>
+</tr>
+<tr>
+<td>exact, sketches dropped (RAM cap 0), topics read</td>
+<td>200</td>
+<td>94.5 %</td>
+<td>topics 200</td>
+<td>185.7</td>
+<td>26,363</td>
+<td>391.2</td>
+<td>445.9</td>
+</tr>
+</tbody>
+</table>
+<p>Store open took 0.44 to 0.69 s in these runs. A first run of the same batches before the <code>sketch+topics</code> fallback
+was added gave the same found rates and reads (p50 2.4 to 2.5 ms exact, 336 ms with sketches dropped); timings on
+this shared cloud disk vary by about 15 % between runs.</p>
+<p>Raw: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/live-known-cold.json" rel="noopener noreferrer">cold</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/live-known-warm.json" rel="noopener noreferrer">warm</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/live-known-short.json" rel="noopener noreferrer">short</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/data/nxdb5/live-known-cap0-topics.json" rel="noopener noreferrer">cap 0</a>.</p>
+<ul>
+<li>The 4 exact misses are not routing misses: each phrase is boilerplate found in more documents than the 64 matches
+a batch query collects (for example &quot;artistic gymnast, representing his nation at international competitions. He
+competed&quot; is in 221 documents), so the target was not among the first 64 listed.</li>
+<li>Short queries: 199 of 2,000 took the topic path (more than 64 partitions passed the sketch, or none did), and the
+batch does not read topic-path partitions by default (that is the composer's job, NXDB-6); 62 more are the same
+64-match limit. The router's own recall on these queries is 97.4 % (table above).</li>
+<li>Sketches are worth <strong>about 140x</strong> in real time here: p50 2.7 ms vs 391 ms per exact lookup when the RAM cap drops
+them and the router has to read the top-20 topics.</li>
+<li>When every word pair of a query is in some partition but no document holds the phrase (for example &quot;rivers of
+colorado&quot;), the store reads those partitions, finds nothing, and falls back to the topic router (<code>sketch+topics</code>).</li>
+</ul>
+<h2 id="limitations">Limitations</h2>
+<ul>
+<li>Read times are modelled from typical device figures, one positioning per partition, no page cache, no batching
+(NXDB-4). Ratios between routers are robust to the figures; absolute milliseconds are not.</li>
+<li>One corpus (encyclopaedia abstracts, English) and a word-level naive Bayes router. An embedding router (the
+plan's &quot;eyes&quot; of Layer 3) and non-text partitions (vectors, weights) were not tested.</li>
+<li>Known-item queries are verbatim spans, the best case for sketches. Paraphrases go to the topic router, whose
+recall (76 % top-1, 96 % top-20) is the honest limit for new wording on this data.</li>
+<li>Sketch RAM grows with distinct word pairs: about 12 % of the text size at 4 bits. At 1 TB of text that is ~120 GB,
+so large stores need NXDB-5b's spill-to-NVMe or a shared word-pair index.</li>
+<li>Single run per setting. Recall and partition counts are deterministic (fixed seeds); router CPU times vary by about
+10 % between runs.</li>
+</ul>
+<h2 id="reproduce">Reproduce</h2>
+<div class="code" data-lang="sh"><div class="code-bar"><span>sh</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># 1. download the three CSV files of the pinned revision into a new, empty folder</span>
+REV=4d0aa96069f24063697e4df63b95be78d3f7fb7d
+<span class="hljs-built_in">mkdir</span> -p ~/rb-data/raw &amp;&amp; <span class="hljs-built_in">cd</span> ~/rb-data/raw
+<span class="hljs-keyword">for</span> f <span class="hljs-keyword">in</span> DBPEDIA_train.csv DBPEDIA_val.csv DBPEDIA_test.csv; <span class="hljs-keyword">do</span>
+  curl -fL -o <span class="hljs-string">&quot;<span class="hljs-variable">$f</span>&quot;</span> <span class="hljs-string">&quot;https://huggingface.co/datasets/DeveloperOats/DBPedia_Classes/resolve/<span class="hljs-variable">$REV</span>/<span class="hljs-variable">$f</span>&quot;</span>
+<span class="hljs-keyword">done</span>
+<span class="hljs-built_in">sha256sum</span> *.csv   <span class="hljs-comment"># compare with docs/research/data/nxdb5/dataset-meta.json &quot;inputs&quot;</span>
+<span class="hljs-comment"># 2. build the store and queries (outputs must match &quot;outputs&quot; in the same file)</span>
+<span class="hljs-built_in">cd</span> &lt;nexus-database checkout&gt;
+python3 -I scripts/bench/prepare_dbpedia.py --raw ~/rb-data/raw --out ~/rb-data/s200
+<span class="hljs-comment"># 3. run the benchmark (about 1 minute)</span>
+cargo build --release
+target/release/nxdb route-bench --<span class="hljs-built_in">dir</span> ~/rb-data/s200 --sketch-bits 4 &gt; route-bench-4bits.json</code></pre></div><p>Re-running step 2 on 2026-12-12 gave byte-identical outputs (same <code>meta.json</code>).</p>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/research/nxdb5-router-bench.md"><code>docs/research/nxdb5-router-bench.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/research/nxdb39-chat-hook.html"><span>Previous</span>NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a><a class="pager-next" href="../../reference/research/nxdb58-body-wave1.html"><span>Next</span>NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#store-and-queries">Store and queries</a></li><li class="toc-l2"><a href="#routers">Routers</a></li><li class="toc-l2"><a href="#results-sketch-4-bits-per-word-pair-the-new-default">Results (sketch 4 bits per word pair, the new default)</a></li><li class="toc-l3"><a href="#known-item-exact-lookups-2000-queries">Known-item (exact lookups), 2,000 queries</a></li><li class="toc-l3"><a href="#topical-questions-in-new-words-2000-held-out-abstracts">Topical (questions in new words), 2,000 held-out abstracts</a></li><li class="toc-l3"><a href="#short-known-item-4-words">Short known-item (4 words)</a></li><li class="toc-l3"><a href="#sketch-size">Sketch size</a></li><li class="toc-l3"><a href="#reading-order-on-mixed-tiers">Reading order on mixed tiers</a></li><li class="toc-l3"><a href="#router-cpu-time-mean-per-query">Router CPU time (mean per query)</a></li><li class="toc-l2"><a href="#decision">Decision</a></li><li class="toc-l2"><a href="#live-store-on-partition-files-nxdb-5b-2026-12-12">Live store on partition files (NXDB-5b, 2026-12-12)</a></li><li class="toc-l2"><a href="#limitations">Limitations</a></li><li class="toc-l2"><a href="#reproduce">Reproduce</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

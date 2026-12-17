@@ -1,0 +1,1618 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security log · NEXUS Database</title>
+<meta name="description" content="Security log 2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c) Type: hardening (new untrusted-input surface: store records in the j…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Security log">
+<meta property="og:description" content="Security log 2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c) Type: hardening (new untrusted-input surface: store records in the j…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html" aria-current="true">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../reference/CHANGELOG.html">Changelog</a></li><li><a href="../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../reference/SECURITY-LOG.html" aria-current="page">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../reference/features/safety-guards.html">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../reference/index.html">Reference</a><span class="sep">/</span><span>Overview, Security &amp; Changelog</span><span class="sep">/</span><span>Security log</span></p>
+<article class="content prose">
+<h1 id="security-log">Security log</h1>
+<h2 id="2026-12-14-store-faculty-records-are-bounded-canonical-and-journaled-as-one-change-nxdb-580c">2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new untrusted-input surface: store records in the journal and checkpoint)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-20 (input validation), CWE-400 / CWE-770 (unbounded growth),
+CWE-345 (data authenticity), CWE-362 (read-decide-write races)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_records.rs</code> (new), <code>crates/nxdb/src/body.rs</code> (<code>Op::Rec</code>, <code>records/kb</code>,
+<code>Body::stores_write</code>, <code>stores_change</code>, tail header byte 154)</li>
+<li><strong>What changed:</strong> a generic store faculty. Every kind is an allow-listed name (<code>[a-z0-9_]</code>, 32 bytes), keys are
+at most 512 bytes without control characters, values at most 16 KiB of JSON written in one canonical spelling,
+at most 64 sets per change and 500,000 entries per body. A change is checked in full before it is journaled and
+applied all-or-nothing; <code>stores_change</code> reads and writes under the body's writer lock.</li>
+<li><strong>Why it is secure now:</strong> input validation at the trust boundary (ASVS V5.1, NIST SI-10); records sit in the same
+hash-chained journal and SHA-256-checked checkpoint as every other faculty (NIST SI-7); bounds cap memory and disk
+(CWE-770); a checkpoint or journal whose stored spelling is not canonical is refused, so one record cannot hash
+two ways. A v10 reader that meets a tail index naming the new faculty ignores the index (it requires the byte
+it does not know to be zero) and replays the tail.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --offline</code> (all pass, new tests above), clippy -D warnings clean, Windows
+<code>cargo check --target x86_64-pc-windows-msvc</code> clean.</li>
+</ul>
+<h2 id="2026-12-14-explain-events-read-from-an-unchecked-anchor-accepted-only-on-the-bodys-head-nxdb-5834b">2026-12-14 — Explain events read from an unchecked anchor, accepted only on the body's head (NXDB-58.34b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening review of a speed change + accepted risk (narrower check scope for explain)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-345 (data authenticity), CWE-20 (untrusted journal bytes used as a
+search hint), CWE-400 (bounded probe reads)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>Body::task_events</code>, <code>anchor_before</code>, <code>events_pass</code>, <code>Anchor</code>)</li>
+<li><strong>What changed:</strong> explain's events pass may start at a record found by bisecting the journal's line starts by time.
+The bytes it reads there are a hint only (no hash check), each probe reads at most 12 KiB.</li>
+<li><strong>Why it is secure now:</strong> the pass chain- and hash-checks every record after the anchor (the anchor's hash seeds
+the next record's, so a forged anchor fails it) and its answer is used only if it ended on this body's own head,
+which the checkpoint attests, and saw the task's add record (no event about a task precedes its add). Anything else
+falls back to the full pass from the checkpoint's base, so records after the anchor cannot be lost, added or changed
+(NIST SI-7). Accepted risk: damage in records before the task's add record no longer fails that task's explain;
+those records cannot change the answer, and <code>nxdb body verify</code> / <code>history</code> still read and check every line.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --offline</code> (new test: anchored events equal the full pass, a changed byte
+after the anchor is refused), clippy -D warnings clean; bench O 300 / 300 reports equal.</li>
+</ul>
+<h2 id="2026-12-14-atlas-plans-from-both-ends-keep-the-same-bounds-nxdb-581c">2026-12-14 — Atlas plans from both ends keep the same bounds (NXDB-58.1c)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (resource bounds kept; memory per plan follows the search on more atlases)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-400 / CWE-770 (search and memory bounds), CWE-682 (float
+comparisons in the band test)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_atlas.rs</code> (<code>Atlas::plan_with</code>, <code>goal_floor</code>, <code>meet_route</code>, <code>step</code>, <code>inn</code>,
+<code>Dist</code>, <code>MAX_PLAN_POPS</code>, <code>PLAN_TIE_SLACK</code>, <code>DENSE_PLAN_STATES</code>)</li>
+<li><strong>What changed:</strong> a plan runs two Dijkstra searches (from the start and from the goal) and then finishes the start's
+search inside the band of best routes. The pop bound (200,000) now counts both searches together; a plan stopped by
+it answers with a real route through a meeting state or <code>None</code>. Dense per-plan tables are used only up to 4,096
+states (was 65,536), so above that the memory a plan takes is bounded by the states it reaches, not by the atlas
+(NIST SC-6). The new <code>inn</code> index is derived in memory (4 bytes per edge), never stored or read from disk.</li>
+<li><strong>Why it is secure now:</strong> inputs are unchanged (state ids are looked up, unknown ids refused with
+<code>unknown_state</code>); every loop is bounded by <code>MAX_PLAN_POPS</code> and route reconstruction by 10,000 (20,000 for a
+meeting route) steps, as before; the band test only skips states whose cost is provably above the best route, and
+its float slack (1e-9 relative) can only keep more states, never drop one, so rounding cannot change a route.
+Costs are finite and non-negative (Laplace reliability is in (0, 1)), so no comparison meets a NaN.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --offline</code> (all pass, including three plan tests that compare every route
+with the one-end reference on tie-heavy atlases with dense and hash-map tables, and a tiny pop bound), <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean, Windows type check clean; bench B_plan 1k / 10k, 3 seeds: every
+route identical to main and embodb.</li>
+</ul>
+<h2 id="2026-12-13-journal-lines-v2-the-previous-hash-carried-the-record-hash-in-base64url-nxdb-580b">2026-12-13 — Journal lines v2: the previous hash carried, the record hash in base64url (NXDB-58.0b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (strict hash spelling) + accepted risk (older readers report v2 lines as damage)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-345 / CWE-353 (chain integrity unchanged), CWE-20 (hash spelling),
+CWE-400 (limits that count records)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>parse_line</code>, <code>write_records</code>, <code>hash_b64</code>, <code>hash_from_b64</code>,
+<code>hex_array</code>, <code>Line</code>, <code>FORMAT</code>, fold and tail-index limits)</li>
+<li><strong>What changed:</strong> a journal line no longer repeats the previous record's hash (the reader carries it); the record
+hash is written once as 43 base64url characters. Format <code>nxdb-embodied-v10</code>. Lines v1 are still read.</li>
+<li><strong>Why it is secure now:</strong> every record's SHA-256 (same domain tag, same text: sequence, time, previous hash in hex,
+operation) is recomputed and compared, so a changed, missing, reordered or inserted record still breaks the chain
+(NIST SI-7, CWE-345, CWE-353). Leaving out the written copy of <code>prev</code> drops nothing the check relied on: <code>h</code> covers
+<code>prev</code>, and the reader compares against the hash it computed for the line before. A v2 hash has one spelling
+(exactly 43 characters of the RFC 4648 URL alphabet, spare bits zero); anything else is refused (CWE-20). A v1 line
+and a v2 line of the same record hash alike, so mixing them gives an attacker no way to change content. They only
+differ in bytes, and catalog captures and the tail index check those by file hash and offsets. The limits a reader's
+replay depends on are rescaled so a reader replays no more records than before (CWE-400).</li>
+<li><strong>Accepted:</strong> a reader of format v9 or older reports a v2 line in a body's journal as damage (it refuses a v10
+checkpoint by name). Upgrade readers before writers; no deployed reader yet (the runtime uses nexus-embodb until
+NXDB-58.13). Integrity, not secrecy: the journal stays owner-only clear text, as before.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --offline</code> 304 / 304 pass (new: <code>a_line_v2_hash_has_one_spelling</code>,
+<code>journal_lines_v2_chain_as_v1_and_both_read</code>); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows
+type check clean; bench M / N / K / L / 1k same answers
+(<a href="research/nxdb58-journal-bytes.html">research/nxdb58-journal-bytes.md</a>).</li>
+</ul>
+<h2 id="2026-12-13-tail-index-covers-competence-waits-and-done-their-bodies-fold-less-often-nxdb-585e">2026-12-13 — Tail index covers competence, waits and done; their bodies fold less often (NXDB-58.5e)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (every new index entry checked before use) + accepted risk (a longer journal tail and a larger
+body folder, for write latency)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-345 (an index that checks but differs from the journal), CWE-20
+(forged entries), CWE-400 (index, tail and tracking bounds), CWE-59 (links at the index path, unchanged)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>TailHead::fits</code>, <code>TailIx</code>, <code>Src::through_tail</code>, competence / waits /
+done keyed reads, <code>Faculties::tail_index</code>, <code>tracked</code>, <code>fold_rule</code>, <code>Body::fold_limit</code>, <code>mark_tail</code>, <code>verify</code>),
+<code>crates/nxdb/src/body_kb.rs</code> (<code>Changed</code>), <code>body_competence.rs</code>, <code>body_waits.rs</code>, <code>body_done.rs</code>, <code>body_trails.rs</code></li>
+<li><strong>What changed:</strong> <code>body.tail</code> may now hold, beside the trails' entries, a competence domain's newest outcomes, a
+wait edge's newest samples and a task type's done rule as they stand after the indexed record; readers use them in
+place of the journal records they skip. A body whose keyed data the index covers folds by the whole-read rule,
+capped at 1 MiB of tail.</li>
+<li><strong>Why it is secure now:</strong> the index is used only after its SHA-256 header checks and names the checkpoint just
+read and a record that lies on the journal with its sequence, time and hash (unchanged, NIST SI-7); <code>covered</code> must
+be keyed faculties also set in <code>facs</code>, and <code>facs</code> not 0. Each entry is hashed under <code>kb_sha</code> when its block is
+read, parsed with unknown fields refused, size-capped (<code>TAIL_MAX_ENTRIES</code>, <code>TAIL_MAX_KEY_BYTES</code>, blocks at most
+64 MiB), and merged over the checkpoint only if the result passes that faculty's checkpoint checks (weights,
+domain names, sample ranges and count, a rule filed under its own type); otherwise that faculty reads its skipped
+records, which are chain- and hash-checked, and answers as a replay (CWE-20, CWE-345). <code>verify</code> rebuilds the index
+for the faculties it claims and fails on any byte, <code>covered</code> or <code>facs</code> difference (CWE-345). Tracking is capped at
+32,768 keys per faculty (past that the faculty is not covered until the next fold) and the tail at 1 MiB, the
+bound readers already accept when the index is unusable (CWE-400). The file stays owner-only, created new, never
+written by a poisoned writer, and a link at its path is refused (CWE-59, CWE-732).</li>
+<li><strong>Accepted:</strong> someone who can write the body folder can forge an index whose hashes and entries check and whose
+values differ; keyed reads follow it until the next fold. The same person can rewrite the journal and checkpoint;
+<code>verify</code> detects it, and deleting <code>body.tail</code> is always safe. A reader that cannot use the index replays up to
+1 MiB of tail (about 0.5 us per record). Body folders are 1-3 % larger (more tail before a fold).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --offline</code> 302 / 302 pass (new: <code>keyed_reads_through_the_tail_index_equal_a_replay</code>,
+<code>a_keyed_tail_entry_that_breaks_its_rules_is_not_used</code>); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code>
+clean; Windows type check (<code>x86_64-pc-windows-msvc</code>) clean; bench K / M / N / L / O same answers on every run
+(<a href="research/nxdb58-write-p99.html">research/nxdb58-write-p99.md</a>).</li>
+</ul>
+<h2 id="2026-12-13-folds-copy-unchanged-faculty-encodings-fold-rule-follows-the-tails-faculties-nxdb-585d">2026-12-13 — Folds copy unchanged faculty encodings; fold rule follows the tail's faculties (NXDB-58.5d)</h2>
+<ul>
+<li><strong>Type:</strong> accepted risk (more writer memory and a longer journal tail for some faculties, for write speed;
+integrity unchanged)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-400 (memory and replay bounds), CWE-20 (skills checkpoint checks),
+CWE-662 (checkpoint equal to the journal)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>fold_rule</code>, <code>fold_due</code>, <code>Faculties::clean</code>, <code>apply</code>, <code>keep_clean</code>,
+<code>segments</code>, <code>fold</code>), <code>crates/nxdb/src/body_skills.rs</code> (<code>check_add</code>, <code>check_shape</code>, <code>from_checkpoint</code>)</li>
+<li><strong>What changed:</strong> a writer keeps in memory the bytes its last fold wrote for each faculty it decoded and copies
+them at the next fold while no record of that faculty was applied since; a body without competence, trails, waits
+or done data folds a tail of only atlas, ledger and code-edit records at 64 KiB or an eighth of the checkpoint and
+one with skill records at 32 KiB or a 16th (a body with keyed data keeps 16 KiB or a 32nd); a skills checkpoint is checked in place instead of through a copy of each skill.</li>
+<li><strong>Why it is secure now:</strong> the copied bytes come from this process's own encoding of the same state, are dropped
+before any record of their faculty is applied (also one that then fails a rule), and are hashed into the new
+checkpoint like any segment; <code>verify</code> still decodes every segment and proves the checkpoint equal to a replay of
+the journal, and a test checks the copies equal a fresh encoding (NIST SI-7, CWE-662). The skills checkpoint passes
+the same rules as before (names, caps, step chain, parameters; only the &quot;new skill has no outcomes&quot; rule does not
+apply to stored counts, as before) (CWE-20). Bounds: the kept bytes are at most the size of the decoded faculties'
+checkpoint segments (each capped at 1 GiB, as segments are); the longest tail a reader replays is the 58.5b bound
+(64 KiB or an eighth of the checkpoint) and only for faculties whose read decodes everything anyway (CWE-400).</li>
+<li><strong>Accepted:</strong> a writer holds about the checkpoint size again in memory for the faculties it used (0.8 MB on bench
+J); a reader opening beside a writer may replay up to an eighth of the checkpoint of atlas records (10k bench: open
+plus first plan 53.2 ms with 1,166 tail records vs 53.0 folded; embodb 95 ms).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 300 / 300 pass; <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean;
+Windows type check of the body files; bench J / 1k / 10k / K / L / M / N with the same answers as embodb
+(research/nxdb58-folds.md); gitleaks on the changed files clean.</li>
+</ul>
+<h2 id="2026-12-13-trails-session-ends-written-with-the-next-record-nxdb-5811c">2026-12-13 — Trails session ends written with the next record (NXDB-58.11c)</h2>
+<ul>
+<li><strong>Type:</strong> accepted risk (durability of one low-value record kind relaxed for speed; integrity unchanged)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; considered CWE-662 (crash consistency), CWE-400 (bounded waiting records)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>trail_end</code>, <code>write_records</code>, <code>flush_ends</code>, <code>fold</code>, <code>close</code>, <code>Drop</code>,
+<code>mark_tail</code>), <code>crates/nxdb/src/bin/nxdb.rs</code> (<code>body trail end</code>)</li>
+<li><strong>What changed:</strong> a <code>trail_end</code> record is no longer written and synced by its own call; the end is applied to the
+writer's memory at once and its record is written, in order and with its own time, in the same write and sync as
+the next record (or by a fold, <code>close</code>, drop or <code>flush_ends</code>).</li>
+<li><strong>Why it is secure now:</strong> integrity is unchanged: every line is chained and SHA-256-hashed as before, and the ends
+are written before any later record, so the journal order is the order the state changed in (NIST SI-7, AU-10).
+Crash consistency: a fold writes waiting ends before it builds a checkpoint and a tail index is never written while
+ends wait, so neither can hold state the journal lacks (CWE-662); a failed write poisons the writer as before (fail
+closed). Bounds: at most 64 ends wait, and room for them is kept under the 4 GiB journal cap, so writing them later
+cannot fail on size with the state already ahead of the journal (CWE-400). The command line closes before it answers.</li>
+<li><strong>Accepted risk:</strong> a crash (process kill or power loss) loses the session ends made since the writer's last write;
+those windows stay open after a restart and the next touch of such a session extends it. No other record kind is
+affected, ends carry no secrets or permissions, and embodb (the baseline) loses every window at a restart.
+<code>Body::set_durable_ends(true)</code> restores a synced write per end. Readers in other processes see an end with the next
+record.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 297 / 297 (new test: order and time kept, a second end refused at once, nothing ahead
+of the journal in a checkpoint or tail index, fold / close / drop / <code>flush_ends</code> write the ends, at most 64 wait,
+durable ends, an end cut off the journal leaves the window open and the next touch extends it, verify passes);
+clippy <code>-D warnings</code>; Windows type check of the body files; gitleaks on the changed files; bench L same answers as
+embodb on every run.</li>
+</ul>
+<h2 id="2026-12-13-body-tail-index-a-cache-that-is-used-only-when-bound-and-checked-nxdb-5811d">2026-12-13 — Body tail index: a cache that is used only when bound and checked (NXDB-58.11d)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new on-disk cache read from untrusted bytes; fail closed to the plain journal scan)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-59, CWE-345, CWE-367, CWE-400, CWE-732, CWE-770</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>TailHead</code>, <code>read_tail</code>, <code>write_tail</code>, <code>open_tail</code>, <code>mark_tail</code>,
+<code>open_inner</code>, <code>Skip</code>, <code>Src::load_skipped</code>, <code>trails_through_tail</code>, <code>verify</code>), <code>crates/nxdb/src/body_trails.rs</code>
+(<code>Dirty</code>, <code>tail_index</code>, <code>TailEntry</code>, <code>entry_at</code>), <code>crates/nxdb/src/partition.rs</code> (<code>LazySegment::unchunked</code>),
+<code>crates/nxdb/src/catalog.rs</code></li>
+<li><strong>What changed:</strong> a writer now also writes <code>body.tail</code>, a cache of what the journal tail changed in the trails, and
+a reader may skip chain-checking the tail records it covers.</li>
+<li><strong>Why it is secure now:</strong> (1) Integrity and binding (NIST SI-7, CWE-345): nothing in the file is used unless the
+header's SHA-256 matches; the header must name the checkpoint just read (manifest root, sequence, journal length),
+and the record it names must lie at its offsets on the journal with its sequence, time and hash, chaining on to the
+journal's end; each block is hashed under the header's index hash when read; a merged entry must pass the
+checkpoint entry's checks. Any failure (torn, stale, of another body, damaged) means the full tail scan, so a bad
+index can cost time but not change an answer through accident or staleness. (2) Skipped records are still checked:
+every other faculty, a full trails decode, a fold and <code>verify</code> read them once, chain- and SHA-256-checked, and must
+end on the indexed record's hash (<code>body_damaged</code> otherwise). (3) <code>verify</code> replays the journal and compares the
+index byte for byte with what a writer would write at its record; a well-hashed index that differs fails verify.
+(4) Ordering: the index is written only after the record it names is written and synced, never by a poisoned
+writer, so it never covers a record a crash could lose. (5) Files (CWE-59, CWE-367, CWE-732): the temp file is
+created new (<code>create_new</code>, never follows a link), 0600 / owner-only ACL, renamed into place; the index is opened
+with <code>O_NOFOLLOW | O_NONBLOCK</code> and checked to be a regular file (a link is refused, as at every body path);
+leftover temp files are removed by the next writer by exact name. (6) Bounds (CWE-400, CWE-770): blocks at most 64
+MiB and exactly the file length minus the header; the skipped range at most 1 MiB; the writer's change set capped at
+32,768 entries (past that no index until the next fold).</li>
+<li><strong>Accepted risk:</strong> as for the checkpoint, the hashes are self-hashes, not signatures: someone able to write the
+owner-only body folder can write an index that checks and differs from the journal, and keyed trail recalls follow
+it until the next fold; <code>verify</code> detects it, and deleting <code>body.tail</code> is always safe. The file holds trail items in
+clear text, as the journal does (owner-only).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (new tests: index answers equal a replay of the whole tail over 6 seeds and
+writer reopens; torn files, flipped header bytes and sampled block bytes, nine re-hashed header edits, forged blocks
+or faculty bits, a stale index after a fold, a link at its path and a leftover temp file: no answer changes and
+<code>verify</code> reports or refuses each; owner-only mode; written within 2 KiB and at close, removed by fold, trim and the
+switch): 296 / 296 pass; <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check of the body
+files (<code>cargo check --target x86_64-pc-windows-msvc</code>) clean; gitleaks on the changed files: no leaks. Bench L: the
+same answers as embodb on every run, with the index and without.</li>
+</ul>
+<h2 id="2026-12-13-body-files-opened-without-a-path-race-paged-keyed-block-pages-checked-before-use-nxdb-5811b">2026-12-13 — Body files opened without a path race; paged keyed-block pages checked before use (NXDB-58.11b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (open path of owner-only body files; new on-disk index layout read from untrusted bytes; fail
+closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-59, CWE-125, CWE-190, CWE-345, CWE-367, CWE-400, CWE-770</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>open_plain</code>, <code>read_checkpoint</code>, journal open, <code>scan</code>, <code>find_newline</code>),
+<code>crates/nxdb/src/body_kb.rs</code> (KB4: <code>Index::parse</code>, <code>Index::page</code>, <code>parse_page</code>, <code>decode_all</code>, <code>read_one_with</code>,
+<code>read_prefix</code>, <code>has_keys</code>), <code>crates/nxdb/src/partition.rs</code> (<code>PartitionReader::from_file</code>), <code>crates/nxdb/Cargo.toml</code>
+(<code>libc</code>)</li>
+<li><strong>What changed:</strong> (1) the checkpoint and journal were checked by path (<code>symlink_metadata</code>) and then opened by path;
+they are now opened once with <code>O_NOFOLLOW | O_NONBLOCK</code> and the opened handle is checked with <code>fstat</code> to be a
+regular file. (2) Keyed segments are written as KB4: a top index of pages, each page the index of up to 32 blocks.</li>
+<li><strong>Why it is secure now:</strong> (1) The file checked is the file used: a link swapped in after a path check can no
+longer be followed (CWE-59, CWE-367), and a FIFO or device put in the folder cannot block the open or be read
+(<code>O_NONBLOCK</code>, then refused by <code>fstat</code>). Other platforms keep the path check before the open (the Windows folder is
+owner-only). (2) KB4 pages are used only after their SHA-256 matches the top index, whose hash is a manifest
+attribute covered by the partition root (NIST SI-7, CWE-345); each page is validated before any allocation sized by
+it (1..1,024 blocks, key bytes capped by the faculty's longest key, exact length; CWE-400, CWE-770), with checked
+arithmetic, contiguous non-empty spans inside the blocks area, contiguous key offsets, UTF-8 keys strictly
+ascending, the first equal to the page's top key and the last below the next page's (CWE-20, CWE-125, CWE-190);
+each block against its page hash; a whole decode also checks that the blocks of all pages tile the segment and that
+the block cap holds over all pages. Prefix and key-set reads refuse KB4 (fail closed). (3) The journal scan still
+bounds memory to 256 KiB plus one 32 KiB record and refuses a longer line before reading more; every record is
+still chain- and SHA-256-checked; the newline search is safe Rust (no <code>unsafe</code>).</li>
+<li><strong>Dependency:</strong> <code>libc</code> 0.2.191 (exact pin, Unix only; already in the graph through <code>getrandom</code>, so no new code is
+built): OSV query 2026-12-13 returned no advisories.</li>
+<li><strong>Accepted risk:</strong> as before, manifests and block hashes are self-hashes, not signatures: a writer able to replace
+owner-only body files can write a well-hashed checkpoint; <code>verify</code> replays the journal to catch a checkpoint that
+does not match it.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (all pass; new KB4 tests: round trip and keyed reads over a real partition,
+every byte of header / top / pages flipped and sampled block bytes and cuts refused, a damaged page or block fails
+only the reads that use it, 15 hand-made malformed pages refused; a v8 KB2 body answers the same, verifies, folds to
+KB4; the word newline search equals the byte search for every length 0..47 and position);
+<code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check
+(<code>cargo check --target x86_64-pc-windows-msvc</code>) clean; benches K / L / M / N same answers on every run; gitleaks on
+the changed files: no leaks.</li>
+</ul>
+<h2 id="2026-12-13-code-index-base-built-in-the-background-swapped-in-only-after-checks-nxdb-583d">2026-12-13 — Code index base built in the background, swapped in only after checks (NXDB-58.3d)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new background writer and swap over owner-only index files; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-59, CWE-345, CWE-362, CWE-367, CWE-400</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_code.rs</code> (<code>build_base</code>, <code>start_build</code>, <code>swap_build</code>, <code>cancel_build</code>, fold,
+open, <code>Drop for CodeGraph</code>)</li>
+<li><strong>What changed:</strong> the new base that a large delta calls for is built by a background thread into <code>FILE.next</code> and
+swapped in later, instead of being written inside the edit that triggered it.</li>
+<li><strong>Why it is secure now:</strong> (1) Race (CWE-362, CWE-367): the thread reads only the base and delta files of the two
+random 128-bit generations it was started with (<code>code_gen</code>, <code>delta_gen</code>, ring <code>SystemRandom</code>), through its own
+verified readers; while it runs the log is not folded (so the delta it reads is never replaced) and a whole write
+(<code>index</code>, <code>save</code>) joins it and removes its output first. (2) Swap (NIST SI-7, CWE-345): the thread is joined, then
+<code>FILE.next</code>'s attributes must name the base and delta generations still in use and the root id; only then is it
+renamed over <code>FILE</code> and the delta removed; any mismatch or error removes <code>FILE.next</code> and keeps the old base, delta
+and log, which still give the same answers. Every block the build reads is hash-checked as at open; the new base is
+written atomically (temp file, sync, rename, owner-only) with fresh hashes of what was decoded from checked blocks.
+(3) Links (CWE-59): a link or special file at <code>FILE.next</code> makes the open fail (<code>bad_store</code>); a regular leftover from
+an ended process is removed at open; the delta must be a regular file for the build. (4) Resource use (CWE-400):
+one build at a time; the log may grow to at most 16 times its fold size (8 MiB) while it runs, then the edit waits;
+the build holds the decoded index (85.5 MB peak on the bench tree); <code>set_background_base(false)</code> turns it off.
+(5) The thread is joined when the graph is dropped, so no thread outlives its store handle.</li>
+<li><strong>Accepted risk:</strong> as for 58.3b/58.3c, the manifests are self-hashes, not signatures: a hostile writer able to
+replace owner-only index files can write a well-hashed <code>FILE.next</code>; it is still checked against the generations in
+use and only gives wrong-but-bounded answers about the owner's own derived index, which <code>index</code> rebuilds. The build
+costs a second core and about 85 MB for about 0.7 s once per about 150 changed files (availability, not safety).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (283 pass; new <code>background_base_swaps_in_with_the_same_answers</code>: swap by
+fold / <code>finish_background</code> / drop, overtaken by <code>index</code>, leftover <code>FILE.next</code> removed, link at <code>FILE.next</code> refused,
+background off, every answer equal to a fresh whole index); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code>
+clean; Windows type check (<code>cargo check --target x86_64-pc-windows-msvc</code>) clean; bench H 3 seeds same answers 7 / 7
+and 1,167 / 1,167 outlines; gitleaks on the changed files: no leaks.</li>
+</ul>
+<h2 id="2026-12-13-code-index-writes-stay-lazy-delta-partition-bound-to-its-base-nxdb-583c">2026-12-13 — Code index writes stay lazy; delta partition bound to its base (NXDB-58.3c)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new on-disk file and write path over untrusted files; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-59, CWE-345, CWE-367, CWE-400</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_code.rs</code> (lazy <code>replace</code> / <code>undo</code> / re-read, delta partition, fold, <code>code_gen</code>),
+<code>crates/nxdb/src/body_kb.rs</code> (<code>has_keys</code>, <code>encode_tabled_raw</code>, <code>merge_tabled</code>)</li>
+<li><strong>What changed:</strong> an edit no longer decodes the whole index; the log is folded into a second partition
+(<code>FILE.delta</code>) every 512 KiB.</li>
+<li><strong>Why it is secure now:</strong> (1) an edit builds the file's new index entry before writing anything, so a damaged
+block answers <code>index_damaged</code> with the file untouched and nothing journaled (fail closed, NIST SI-7). (2) A fold
+checks every old delta block against its SHA-256 in the verified index before copying or regrouping it; a block
+written back keeps that verified hash, so damage cannot be re-hashed into a &quot;good&quot; block (NIST SI-7, CWE-345).
+(3) A delta is used only over the base whose random 128-bit generation (<code>code_gen</code>, ring <code>SystemRandom</code>) it names,
+for the same root id; a stale delta (crash after a new base, before the delta was removed) is ignored; a delta that
+fails to verify, or whose path list is malformed (unsorted, duplicate, unsafe path, more than 50,000, list over
+64 MiB), makes the store unusable until <code>index</code> rebuilds it (CWE-20, CWE-345, CWE-400). (4) A link or special file
+at the delta path is refused (<code>bad_store</code>, CWE-59). (5) Crash order: the delta is written atomically (temp file,
+sync, rename, owner-only) before the log is removed; a crash in between replays log lines the delta already holds,
+which gives the same index. (6) The log an open must parse is now at most 512 KiB plus one entry (was 64 MiB;
+CWE-400). SHA-256 stays the integrity hash (FIPS 180-4); the generation uses the OS CSPRNG.</li>
+<li><strong>Accepted risk:</strong> as for 58.3b, a hostile writer able to replace the owner-only index files can write a
+well-hashed base and delta (the manifests are self-hashes, not signatures); the bounds keep that to wrong-but-bounded
+answers about the owner's own derived index, and <code>index</code> rebuilds it. A new base is still written in the foreground
+(0.74 s on the bench tree): an availability cost, not a safety one (NXDB-58.3d).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (282 pass; new: same log bytes as whole-index edits, fold after every line
+answer-for-answer, crash order / stale / damaged / truncated delta, link at the delta path, lazy edit meeting a
+damaged block, <code>has_keys</code>, block-reusing merge incl. damage); mutation checks (fold dropping old hidden names,
+merge keeping dropped keys in a written-back block) fail the tests; <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check of the body files passes; gitleaks clean on the changed files; no new
+dependency (serde 1.0.230, serde_json 1.0.157, sha2 0.10.9, ring 0.17.14 as pinned).</li>
+</ul>
+<h2 id="2026-12-13-code-index-read-lazily-from-checked-keyed-blocks-nxdb-583b">2026-12-13 — Code index read lazily from checked keyed blocks (NXDB-58.3b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new on-disk layout and read path over an untrusted file; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-400, CWE-770</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_code.rs</code> (format <code>nxdb-codegraph-v2</code>, lazy reader, <code>index_damaged</code>, <code>refs</code>
+name check), <code>crates/nxdb/src/body_kb.rs</code> (KB3 key tables, grouped encoding, prefix reads, <code>LastBlock</code>, block index
+key storage), <code>mcp_body.rs</code>, <code>bin/nxdb.rs</code></li>
+<li><strong>What changed:</strong> the code index used to be checked and decoded whole at open (every chunk hashed). Now an answer
+reads only the blocks it needs. Each byte used is still checked by SHA-256 against a hash that chains to the
+verified manifest root: a segment's block index against its manifest attribute, each block against its index
+entry. Damage met on a read answers <code>index_damaged</code> (never a wrong answer); a write that meets it refuses and drops
+the index from memory until <code>index</code> rebuilds it.</li>
+<li><strong>Why it is secure now:</strong> block indexes and KB3 key tables are parsed with checked arithmetic and capped counts
+before any allocation (CWE-125, CWE-190, CWE-400, CWE-770): a key table must tile its block exactly, keys must be
+UTF-8 (each key on character boundaries of one validated key area), strictly increasing, the first equal to the
+index key and all below the next block's first key, so a lookup can never be answered by another block (CWE-20).
+Counts come from the verified manifest and are checked against what the blocks hold; record kinds (file record vs
+symbol) are checked against their keys. A kept block (<code>LastBlock</code>, at most one per segment) holds only bytes that
+passed the hash check, in memory, keyed by the block number in that segment's immutable verified index, so nothing
+is re-read from the file unchecked (NIST SI-7, CWE-345). Names asked of <code>refs</code> / <code>callers</code> are 1..=256 bytes
+without NUL, as <code>find</code> (<code>bad_name</code>). SHA-256 stays the integrity hash (FIPS 180-4).</li>
+<li><strong>Accepted risk:</strong> a hostile writer who can replace the index file can still make a well-hashed index (the manifest
+root is a self-hash, not a signature), as before: the reader's bounds keep that to wrong-but-bounded answers about
+the owner's own index, which is owner-only (0600 / owner-only ACL) and derived data; <code>index</code> rebuilds it.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (277 pass; new: KB3 hostile tables, grouped blocks, kept block, prefix reads
+over KB2/KB3, lazy-vs-memory answers before and after logged edits, damaged block and block index, file-record keys
+are no symbols); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check of the body files
+passes; gitleaks clean on the changed files; no new dependency (sha2 0.10.9, serde 1.0.230, serde_json 1.0.157 as
+pinned, OSV check 2026-12-12 clean).</li>
+</ul>
+<h2 id="2026-12-13-explain-a-task-read-only-report-from-the-verified-journal-nxdb-5834">2026-12-13 — Explain a task: read-only report from the verified journal (NXDB-58.34)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new read path over an untrusted folder and model input; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-200, CWE-209, CWE-345, CWE-400, CWE-532</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed in NXDB). Found in nexus-embodb (not a security flaw): its explain asked
+competence about the bare app name, which is never a valid domain, so its advice was always empty (fixed in
+nexus-engine 1d4dbedbf, row EMB-34b).</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_explain.rs</code> (new), <code>body.rs</code> (<code>task_events</code>, <code>explain_task</code>, <code>explain_task_at</code>,
+<code>done_rules</code>), <code>body_ledger.rs</code> (<code>children_summary</code>, <code>created_ms</code>), <code>mcp_body.rs</code> (<code>explain_task</code>, code
+<code>history_trimmed</code>), <code>bin/nxdb.rs</code> (<code>body explain</code>)</li>
+<li><strong>What changed:</strong> a new read-only report joins the task, its parent and children, competence advice and skills for
+the app, the task's own journal records and the proof its checked finish kept; with <code>at</code> it answers for a past
+moment from history. Nothing is written: the MCP tool is listed with the read tools and is served by a read-only
+server; the CLI opens the body read-only.</li>
+<li><strong>Why it is secure now:</strong> the journal pass re-checks the hash chain and record hashes from the journal's base (its
+last trim) on and stops at the state the body has verified, so a record added or changed after open is not reported (NIST SI-7,
+CWE-345); task ids are numbers, the app name goes through the atlas allow-list and <code>at</code> through the shared moment
+parser before use (CWE-20); a report holds at most 500 events (CWE-400); lease ids (a task's claim secret) are left
+out of every event (CWE-200, CWE-532, unit test); a moment before the last trim is refused with <code>history_trimmed</code>
+and other errors are fixed codes (CWE-209).</li>
+<li><strong>Accepted risk:</strong> the report repeats evidence a checked finish kept (for example a setting value read back), so a
+caller who may read the body reads that evidence too, as with <code>task_get</code> today. A report reads the journal from its
+base on (about 0.75 us per record), so its cost grows with history until a trim (row 58.34b would index it).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (all pass; new: explain traces a task to its evidence and back in time, lease
+ids left out, MCP and CLI flows incl. <code>at</code>, tool count 35, read-only list); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check of the body files passes; gitleaks clean on the changed files; dependencies
+unchanged (OSV check 2026-12-12 clean).</li>
+</ul>
+<h2 id="2026-12-13-done-criteria-typed-tasks-finish-as-done-only-with-a-passing-proof-nxdb-5832">2026-12-13 — Done criteria: typed tasks finish as done only with a passing proof (NXDB-58.32)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new faculty parsed from an untrusted folder and from model input; integrity gate on agent
+claims; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-94, CWE-209, CWE-345, CWE-400, CWE-770, CWE-918; OWASP
+LLM06 (excessive agency)</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed in NXDB). Compared with nexus-embodb: embodb's MCP <code>task_finish</code> takes no
+proof, so its done criteria are advisory over MCP (a model can close any task as done); NXDB closes that path for
+typed tasks.</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_done.rs</code> (new), <code>body_ledger.rs</code> (<code>done_type</code>, <code>check_plain_finish</code>,
+<code>check_finish_type</code>, <code>apply_finish_checked</code>), <code>body.rs</code> (format v8, <code>done_register</code>, <code>task_finish_checked</code>, keyed
+done read, <code>done_type_of</code>), <code>mcp_body.rs</code> (<code>done_check</code>, <code>task_add</code> / <code>task_finish</code> arguments, 8 codes),
+<code>bin/nxdb.rs</code> (<code>body done</code>, <code>--done-type</code>, <code>--proof</code>, <code>--task-type</code>, 1 MiB file cap)</li>
+<li><strong>What changed:</strong> a task added with a done type can be finished as done only by a checked finish whose proof meets
+every rule of its type; the plain finish with <code>ok</code> is refused (<code>proof_required</code>) when written and again on every
+replay, so a forged journal line makes the body report damage. Rules are registered only by the operator (CLI); no
+MCP tool registers or changes them, and <code>task_add</code> can only name a registered type. Specs are strict (unknown fields
+refused, types allow-listed 1..64 of <code>A-Z a-z 0-9 . _ : -</code>, 1..32 rules, hashes 64 hex, printable bounded keys,
+fields and values); proofs are data (fixed keys read, nothing run, opened or fetched); spec and proof files are
+capped at 1 MiB before reading, the kept evidence at 16 KiB, types at 1,000. Every stored spec is re-checked on
+every checkpoint read; a keyed read skips a tail record for another type only when its text has the exact form this
+code writes (test).</li>
+<li><strong>Why it is secure now:</strong> an agent's &quot;done&quot; for a typed task needs proof that meets the operator's rules (OWASP
+LLM06, NIST SI-10), and a model cannot define those rules (NIST AC-6); hostile input is refused before anything is
+stored (CWE-20) and stays bounded (CWE-400, CWE-770); no checkpoint byte is used before its block hash matched an
+index that matched the verified manifest (NIST SI-7, CWE-345); errors are allow-listed codes (CWE-209).</li>
+<li><strong>Accepted risk:</strong> a proof is what the agent reports: the rules check its shape and values, not that a command
+really ran; proofs from the executor (receipts, hashes it computed) are stronger than a model's own words. Kept
+evidence (for example a setting value read back) is clear text in the owner-only journal. Rules replaced later do
+not re-check history.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (all pass; new: done faculty checks and caps, embodb's EMB-32 test, typed
+task refusals incl. a forged plain finish on replay, keyed reads equal the decoded faculty and a replay, done record
+type read equals the parse, MCP flow, no rule-registering tool, read-only server, CLI refusals incl. a 1 MiB+ proof);
+<code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check of the body files passes; gitleaks
+clean on the changed files; dependencies unchanged (OSV check 2026-12-12 clean).</li>
+</ul>
+<h2 id="2026-12-13-learned-waits-faculty-bounded-validated-settle-times-in-the-body-journal-nxdb-5830">2026-12-13 — Learned waits faculty: bounded, validated settle times in the body journal (NXDB-58.30)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new faculty parsed from an untrusted folder and from model input; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-209, CWE-345, CWE-400, CWE-770, CWE-1284</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_waits.rs</code> (new), <code>body.rs</code> (format v7, <code>wait_observe</code>, keyed wait read,
+<code>wait_key_of</code>), <code>mcp_body.rs</code> (2 tools, 3 codes), <code>bin/nxdb.rs</code> (<code>body wait</code>)</li>
+<li><strong>What changed:</strong> app names (1..128 bytes) and edge keys (1..256 bytes) must have no control characters (so the
+<code>app\nedge</code> key is unambiguous); over MCP the app must match <code>^[A-Za-z0-9._:-]{1,64}$</code> and the time 1..10,000 ms;
+writers clamp times to 1..10,000 ms; checked before a write and again on every replay and checkpoint read (a stored
+sample out of range is damage). Caps: 64 samples per edge, 100,000 edges, one record &lt;= 32 KiB. The write tool
+exists only with <code>--allow-write</code>; errors are allow-listed codes. A keyed read skips a tail record for another edge
+only when its text has the exact form this code writes (no escapes), which serde would parse to that edge (test).</li>
+<li><strong>Why it is secure now:</strong> hostile names and times are refused or clamped before anything is stored (CWE-20,
+CWE-1284); memory and disk stay bounded (CWE-400, CWE-770); no checkpoint byte is used before its block hash
+matched an index that matched the verified manifest (NIST SI-7, CWE-345); a model needs the operator's
+<code>--allow-write</code> to change the agent's timings (NIST AC-6).</li>
+<li><strong>Accepted risk:</strong> a recommended wait is advice; the executor confirms the screen state before acting. A skipped
+tail record is parsed and checked at full decode and in <code>verify</code>. App names and edge keys are clear text
+(owner-only files).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (257 pass; new: hostile waits entries, caps, refusals before a record, keyed
+reads equal the decoded faculty and a replay, wait record key read equals the parse, MCP read-only server and
+schema refusals, CLI refusals); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check
+(<code>cargo check --target x86_64-pc-windows-msvc</code>) of the body files passes; dependencies unchanged (OSV check
+2026-12-12 clean).</li>
+</ul>
+<h2 id="2026-12-13-trails-faculty-keyed-blocks-v2-with-per-block-hashes-text-read-tail-touches-nxdb-5811">2026-12-13 — Trails faculty, keyed blocks v2 with per-block hashes, text-read tail touches (NXDB-58.11)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new faculty and on-disk structure parsed from an untrusted folder and from model input;
+integrity checks moved from chunks to blocks without weakening them; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-190, CWE-209, CWE-345, CWE-400, CWE-770, CWE-918</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_trails.rs</code> (new), <code>body.rs</code> (format v6, trail operations, keyed trails reads,
+<code>touch_text</code>, skip tags, verify of the index attribute), <code>body_kb.rs</code> (KB2), <code>partition.rs</code>
+(<code>LazySegment::read_unverified</code>, table <code>hex</code>), <code>mcp_body.rs</code> (4 tools), <code>bin/nxdb.rs</code> (<code>body trail</code>)</li>
+<li><strong>What changed:</strong> trail references are allow-listed by kind, &lt;= 1 KiB, no control characters; names 1..64 of
+<code>A-Z a-z 0-9 . _ -</code>; titles and notes printable and bounded; checked before a write and again on every replay and
+checkpoint read. Caps: 16 items per window, 1,000,000 links, 1,024 sessions, 10,000 trails of &lt;= 200 steps, recall
+&lt;= 100, a record &lt;= 32 KiB, a steps file &lt;= 1 MiB; fixed-point arithmetic in u128 with saturating sums. Over MCP
+the two trail writes exist only with <code>--allow-write</code>; errors are allow-listed codes. Keyed blocks v2 store each
+block's SHA-256 in the index; the index's SHA-256 is a segment attribute, which the partition root covers. A keyed
+read checks the index against the attribute and each block against its hash before using a byte; the new
+<code>LazySegment::read_unverified</code> is only called on that path. <code>verify</code> recomputes every index attribute. A waiting
+touch is read from its text only in the exact form this code writes (no escapes or control characters, canonical
+integer), which equals the parse (test); records a read does not use are skipped by exact leading tag.</li>
+<li><strong>Why it is secure now:</strong> no checkpoint byte is used before its block hash matched an index that matched the
+verified manifest (NIST SI-7, CWE-345); hostile references, names and sizes are refused before anything is stored
+(CWE-20, CWE-400, CWE-770); <code>url:</code> items are data only, never fetched (CWE-918); a model needs the operator's
+<code>--allow-write</code> to change the agent's memory (NIST AC-6).</li>
+<li><strong>Accepted risk:</strong> a keyed recall checks the shape of what it reads; the cross-entry checks (links stored both ways,
+counts, the trails-through index) run at full decode and in <code>verify</code>, and a skipped tail record (a save during a
+recall, a touch during <code>trail_get</code>) is parsed there too. Only someone who can rewrite the owner-only folder can
+write such inconsistencies. Items, titles and notes are clear text (owner-only), as task text.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (249 pass; new: hostile trails entries, caps, keyed reads equal the decoded
+faculty, block-hash and index tampering, touch text equals the parse, KB1 read, MCP read-only server); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check (<code>cargo check --target x86_64-pc-windows-msvc</code>) of
+the body files passes; dependencies unchanged (OSV check 2026-12-12 clean).</li>
+</ul>
+<h2 id="2026-12-13-keyed-competence-blocks-tail-records-parsed-on-use-fold-at-close-nxdb-585c">2026-12-13 — Keyed competence blocks, tail records parsed on use, fold at close (NXDB-58.5c)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new on-disk structure parsed from an untrusted folder; integrity checks kept; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-400, CWE-662</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_kb.rs</code> (new), <code>crates/nxdb/src/body.rs</code> (format v5, <code>Src</code>/<code>TailOp</code>, <code>Line</code>,
+<code>record_digest</code>, <code>tag_faculty</code>, <code>competence_domain_of</code>, <code>competence_keyed</code>, <code>close</code>, <code>Drop</code>), <code>body_competence.rs</code></li>
+<li><strong>What changed:</strong> the keyed-block reader validates the whole index before use: magic, counts capped (10,000 blocks,
+128-byte keys), every offset and length bounds-checked with checked arithmetic, spans contiguous to the segment end,
+keys UTF-8 and strictly ascending; a block read is checked against its index key and the next block's key, and the
+outcomes get the same checks as a full decode. Journal-tail records are still chain- and SHA-256-checked at open;
+only their JSON parse waits for the faculty, and a parsed record must belong to the faculty it waited for. The
+faculty (and, for a keyed read, the domain) is taken from the text only when it has the exact form this code writes
+(no escapes; serde refuses a duplicate <code>k</code> or <code>domain</code>), else the record is parsed. A writer folds when it closes,
+never when poisoned, read-only, at a past moment, or while a thread panics.</li>
+<li><strong>Why it is secure now:</strong> no checkpoint byte is used before its chunk matched the manifest and no record before it
+matched the chain (NIST SI-7, CWE-345); hostile index bytes are refused, never indexed out of bounds (CWE-125,
+CWE-190); a fold cannot write a state the journal does not hold (CWE-662).</li>
+<li><strong>Accepted risk:</strong> a tail record that is chained but does not parse (only someone who can rewrite the folder writes
+one) is reported at the first use of its faculty instead of at open, and a keyed read of another domain does not
+see it; <code>nxdb body verify</code> parses every record. Folding at close is best effort on drop (the journal keeps every
+record, so a failed fold loses nothing); <code>Body::close</code> reports it.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> (232 pass; new: keyed-block hostile bytes and truncations, damaged block,
+v4 -&gt; v5, operation tags, other JSON forms equal to a replay and pass verify, fold at close); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; Windows type check (<code>cargo check --target x86_64-pc-windows-msvc</code>) of the body
+files passes.</li>
+</ul>
+<h2 id="2026-12-13-body-faculties-checked-and-decoded-on-first-use-nxdb-585b">2026-12-13 — Body faculties checked and decoded on first use (NXDB-58.5b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (same integrity checks moved from open to first use; fail closed kept)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-345, CWE-362, CWE-400</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body.rs</code> (<code>Lazy</code>, <code>Faculties</code>, open, fold, verify), <code>crates/nxdb/src/body_skills.rs</code>
+(<code>check_add</code> with an optional atlas), <code>crates/nxdb/src/mcp_body.rs</code> (code <code>body_damaged</code>), callers of the faculty
+views (<code>bin/nxdb.rs</code>, <code>body_code.rs</code>, tests, bench)</li>
+<li><strong>What changed:</strong> an open checks the checkpoint's attributes, segment rule and sizes and the hash chain of the
+journal tail, but reads, SHA-checks and decodes a faculty's segment, and applies its tail records, only when a call
+first needs that faculty. A chunk, decode or rule failure is <code>body_damaged</code> on every use of that faculty (the source
+is kept; it never becomes an empty faculty) and other faculties keep answering; a fold refuses to carry damaged
+bytes on. Tail records held per faculty are capped at 1 MiB of lines (CWE-400); one decoder at a time per faculty
+with a fixed lock order (skills may lock the atlas, never the reverse; CWE-362). Skills read from a checkpoint or
+the tail get shape checks only. A fold copies an undecoded faculty's checked bytes only for current-format
+checkpoints; <code>verify</code> decodes every segment on both sides and compares encodings.</li>
+<li><strong>Why it is secure now:</strong> no byte is used before its chunk matched the manifest (NIST SI-7, CWE-345) and no record
+before it matched the chain; damage is reported where it is, every time, never silently skipped.</li>
+<li><strong>Accepted risk:</strong> a forged skill whose screens are not in the atlas (written by someone who can already rewrite the
+folder) is accepted by a read until <code>nxdb body verify</code>, which replays in journal order with every check and
+refuses it; the run engine checks every step against the live screen anyway. A forged tail record that breaks a
+rule is reported at the first use of its faculty instead of at open.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (all suites pass; six new <code>body::tests</code>: lazy open, damaged segment,
+copied fold, deferred tail, rule-breaking tail record, fold by bytes); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean.</li>
+</ul>
+<h2 id="2026-12-13-competence-ledger-bounded-validated-outcomes-in-the-body-journal-nxdb-5810">2026-12-13 — Competence ledger: bounded, validated outcomes in the body journal (NXDB-58.10)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new faculty fed by agents and models; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-190, CWE-209, CWE-345, CWE-400, CWE-770; OWASP LLM06</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/body_competence.rs</code>; <code>crates/nxdb/src/body.rs</code> (faculty <code>competence</code>, format v4);
+<code>crates/nxdb/src/mcp_body.rs</code> (three tools, four codes); <code>nxdb body competence</code> in <code>crates/nxdb/src/bin/nxdb.rs</code></li>
+<li><strong>What changed:</strong> domains are allow-listed (1..128 bytes of <code>A-Z a-z 0-9 . _ : / -</code>, a <code>:</code> not first) and weights
+bounded (whole 1..1000) before anything is written, and again on every replay and checkpoint load (CWE-20). Caps:
+100,000 outcomes per domain (oldest dropped), 10,000 domains, and 5,000,000 outcomes per body because NXDB keeps
+them in memory (CWE-400, CWE-770). Ages use saturating arithmetic, so extreme times cannot overflow (CWE-190).
+Outcomes are hash-chained journal records verified with the body (CWE-345). Over MCP the write tool exists only
+with <code>--allow-write</code> (OWASP LLM06) and errors reach the model only as allow-listed codes (CWE-209).</li>
+<li><strong>Why it is secure now:</strong> a model can neither grow the body without bound nor slip malformed data into it, and
+its track record cannot be edited without breaking the chain (NIST SI-7, AU-10). The advice is advisory only.</li>
+<li><strong>Accepted risk:</strong> a writer can record outcomes it did not achieve; the ledger measures what it is told. Executors
+that record outcomes should do so from observed results, not from the model's claims.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (all suites pass, <code>tests/body_competence.rs</code> 5 / 5,
+<code>body_competence::tests::caps_and_checks</code>); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean.</li>
+</ul>
+<h2 id="2026-12-13-skills-typed-text-kept-out-of-files-imports-digest--and-atlas-checked-nxdb-585">2026-12-13 — Skills: typed text kept out of files, imports digest- and atlas-checked (NXDB-58.5)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new faculty that stores replayable UI routes and takes exports from other machines)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-209, CWE-312, CWE-330, CWE-345, CWE-359, CWE-400,
+CWE-532, CWE-770</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/body_skills.rs</code>; <code>crates/nxdb/src/body.rs</code> (faculty <code>skills</code>, format v3,
+segment table, runs); <code>crates/nxdb/src/mcp_body.rs</code> (six tools, error allow-list); <code>crates/nxdb/src/mcp.rs</code> (name
+pattern); <code>nxdb body skill</code> in <code>crates/nxdb/src/bin/nxdb.rs</code></li>
+<li><strong>What changed:</strong> skills store parameter slots, never text; the text to type comes in with <code>skill_begin</code>, lives
+only in the in-memory run (its <code>Debug</code> prints only the run count) and is never journaled, checkpointed or logged
+(CWE-359, CWE-312, CWE-532). Run ids are 128 bits from the OS CSPRNG (CWE-330). Imports need the SHA-256 of the
+canonical content, strict fields, steps that chain from start to goal through states this atlas already knows, and
+parameters only on <code>type</code> steps; counts start at zero (CWE-345, CWE-20). Every <code>skill_*</code> record is re-checked on
+open, verify and time travel. Caps: 64 steps, 16 parameters, 4 KiB per argument (no NUL), 10,000 skills, 256 open
+runs, 1 MiB export file on the CLI (CWE-400, CWE-770). A checkpoint of format vN must hold exactly vN's segments,
+so a segment slipped into an older checkpoint is refused rather than read. Over MCP the skill writes need
+<code>--allow-write</code> and their errors reach the model only as allow-listed codes (CWE-209).</li>
+<li><strong>Why it is secure now:</strong> what the agent types never reaches disk; a skill from elsewhere cannot name screens this
+machine has not seen or carry a changed step without failing its digest; and every library change is in the body's
+tamper-evident journal (NIST AU-10, SI-7); the typed text is minimised away rather than protected at rest.</li>
+<li><strong>Accepted risk:</strong> a skill hands out actions an executor may perform; the library checks the screen after every
+step but does not decide whether an action is allowed. Executors keep their own approvals (plan section 2.16:
+executors stay outside NXDB).</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (all suites pass: 169 unit, 7 body_skills incl. a grep of every
+body file for the typed text, 18 body_faculties, 11 body_code, 4 mcp_body, process tests); <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; bench J cross-imports 40 skills each way per seed with equal re-exports.</li>
+</ul>
+<h2 id="2026-12-13-mcp-body-tools-write-tools-only-on-the-operators-flag-fixed-error-codes-nxdb-584">2026-12-13 — MCP body tools: write tools only on the operator's flag, fixed error codes (NXDB-58.4)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new write-capable tools for model-driven clients; deny by default)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-209, CWE-400, CWE-674, CWE-117; OWASP LLM06</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/mcp_body.rs</code>; <code>crates/nxdb/src/mcp.rs</code> (<code>with_body</code>, tools list, call
+dispatch, argument check); <code>nxdb mcp</code> flags in <code>crates/nxdb/src/bin/nxdb.rs</code></li>
+<li><strong>What changed:</strong> the body tools exist only when the operator names a body folder or a code root, and their write
+tools only with <code>--allow-write</code>: without it they are neither listed nor accepted (<code>unknown_tool</code>, answered before
+the arguments are read, so the answer does not depend on what the model sent) and the body is opened read-only
+without its lock. Code replace / undo need the body as well, so every edit is journaled, and they are announced
+<code>destructiveHint: true</code> (stricter than embodb). Arguments are checked against each tool's schema server-side:
+unknown or missing keys, types, ranges, lengths, enums, nested action objects, id arrays (&lt;= 50) and the fixed
+id / hash / app patterns; a pattern the checker does not know refuses the value (fail closed); the nested check is
+depth-bounded (CWE-674). Faculty errors reach the model only when they are one of the allow-listed codes; any other
+text (paths, journal damage, internal messages) is answered <code>refused</code> (CWE-209). Refusals are still logged as
+fixed tool names and codes only (CWE-117). Answers are bounded by clamped limits (CWE-400).</li>
+<li><strong>Why it is secure now:</strong> a model can only use the faculties and the access the operator granted at start (NIST
+AC-6, OWASP LLM06), cannot learn internal details from errors, and every change it makes is in the body's
+tamper-evident journal (NIST AU-2, AU-10).</li>
+<li><strong>Accepted risk:</strong> <code>code_read</code> and <code>code_callers</code> return source text to the model, and <code>atlas_*</code> returns state ids
+and labels; this is the tools' purpose. Point <code>--code-root</code> at the narrowest folder the task needs, and keep
+secrets out of it.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code>: unit tests incl. <code>errors_reach_the_model_only_as_allow_listed_codes</code>
+and <code>tool_names_and_gates_match_embodb</code>, <code>tests/mcp_body.rs</code> 4 / 4 (deny by default incl. a hidden write tool with
+bad arguments, pattern refusals, read-only server seeing another writer, the stdio CLI with a 4 MiB line), all
+other suites pass; <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean.</li>
+</ul>
+<h2 id="2026-12-13-code-graph-confined-hash-checked-symbol-edits-journaled-in-the-body-nxdb-583">2026-12-13 — Code graph: confined, hash-checked symbol edits journaled in the body (NXDB-58.3)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new feature that writes files an agent or model names; fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-22, CWE-59, CWE-200, CWE-345, CWE-359, CWE-367, CWE-377,
+CWE-400, CWE-732, CWE-770</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/body_code.rs</code>, <code>crates/nxdb/src/codescan.rs</code>; <code>crates/nxdb/src/body.rs</code>
+(faculty <code>code</code>, format v2, <code>code-before/</code>, verify); <code>nxdb code</code> in <code>crates/nxdb/src/bin/nxdb.rs</code></li>
+<li><strong>What changed:</strong> paths and handles from a model are relative only (no <code>..</code>, <code>:</code>, drive, UNC or stream prefix;
+backslashes read as <code>/</code>), then canonicalized and required to stay under the canonical root and be regular files;
+links are never followed while indexing and a link at the index path is refused (CWE-22, CWE-59). A replace needs
+the SHA-256 of the symbol text the agent read and re-reads the whole file just before writing; an undo only writes
+when the file is exactly what the edit wrote and the kept bytes match the journaled size and hash (CWE-367,
+CWE-345). Writes go through an exclusively created temp file with a CSPRNG name in the same folder, synced and
+renamed, keeping the file's permissions (CWE-377). Every edit and undo is a record of the body's hash-chained
+journal; if the record cannot be written, the file is put back (no unaudited change). The journal names the root by
+a domain-tagged SHA-256 of its canonical path (16 hex), never the path, which can hold a user name (CWE-200,
+CWE-359). The stored index is a chunk-verified partition bound to its root id; its log lines carry their SHA-256 and
+a bad line ends the replay (derived data: a lost line only costs a re-index). Caps: file 2 MiB, 50,000 files,
+depth 32, replacement 1 MiB (checked before the file is read), 200,000 references, undo bytes 64 MiB per body,
+index log 64 MiB (CWE-400, CWE-770). Index, log and undo files are owner-only (0600 / owner-only ACL on Windows,
+CWE-732). Caller lines returned to a model are trimmed and stripped of control characters (file content is data).</li>
+<li><strong>Why it is secure now:</strong> a model cannot read or write outside the root it was given, cannot overwrite a change it
+has not seen, and every change it makes is tamper-evident and reversible while its undo bytes are kept (NIST AC-3,
+AU-2, AU-10, SI-7, SC-6; ASVS V5.3, V12.3).</li>
+<li><strong>Accepted risk:</strong> <code>code-before/</code> keeps whole source files as they were before each edit (owner-only, not
+encrypted); the stored index holds symbol names and reference lines of the project. Both live where the owner puts
+the body and the index.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code>: 166 unit, 11 code-graph (8 mirrored from nexus-embodb, incl. root
+confinement with links and <code>..</code>, concurrent change, line endings), 18 body faculties, 3 process: all pass.
+<code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean (Linux and <code>x86_64-pc-windows-msvc</code> scratch check of the
+body modules). Bench: 400 edits and undos on a 1,155-file tree, then <code>nxdb body verify</code> with 200 undo files checked.</li>
+</ul>
+<h2 id="2026-12-13-route-plans-on-numbered-states-bounded-per-plan-memory-non-siphash-map-only-for-internal-keys-nxdb-581b">2026-12-13 — Route plans on numbered states: bounded per-plan memory, non-SipHash map only for internal keys (NXDB-58.1b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (resource bounds) and accepted risk (assessed hash choice)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-400, CWE-407 (assessed, not applicable), CWE-20, CWE-190</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/body_atlas.rs</code> (<code>Atlas::plan</code>, state numbering, edge lists)</li>
+<li><strong>What changed:</strong> a plan's distance table is one slot per state up to 65,536 states and a hash map sized by the
+states the search reaches above that, so memory per plan follows the search, not the atlas (the 200,000-pop and
+10,000-step bounds stay). That map uses a multiplicative hash instead of SipHash: its keys are state numbers the
+atlas hands out in sequence, never values a caller chooses, so collisions cannot be steered (CWE-407 does not
+apply); every map keyed by caller data keeps the default SipHash. State and edge numbers are <code>u32</code> taken with
+<code>try_from</code> (caps 1,000,000 states and 5,000,000 edges keep them far below the limit; CWE-190). The id's 128-bit
+value is parsed from an id already checked as 32 lower-case hex; a failed parse is refused, not unwrapped (CWE-20).</li>
+<li><strong>Why it is secure now:</strong> a plan's time and memory stay bounded by its search (NIST SC-6); no new input reaches a
+weak hash; no new panic path.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (165 unit incl. the new route-equivalence test, 18 integration,
+3 process) pass; <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; bench routes identical on 3,999 / 3,999
+pairs.</li>
+</ul>
+<h2 id="2026-12-13-embodied-body-spine-one-hash-chained-journal-for-the-screen-atlas-and-task-ledger-nxdb-580582">2026-12-13 — Embodied body spine: one hash-chained journal for the screen atlas and task ledger (NXDB-58.0..58.2)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new store of untrusted agent input and new file format, fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-22, CWE-59, CWE-200, CWE-209, CWE-256, CWE-330, CWE-345,
+CWE-353, CWE-359, CWE-362, CWE-400, CWE-522, CWE-639, CWE-662, CWE-667, CWE-732, CWE-770, CWE-835</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/body.rs</code>, <code>body_atlas.rs</code>, <code>body_ledger.rs</code>; <code>nxdb body</code> in
+<code>crates/nxdb/src/bin/nxdb.rs</code>; <code>catalog.rs</code> (member kind <code>embodied</code>, body captured under its writer lock)</li>
+<li><strong>What changed:</strong> every change is one journal line chained by SHA-256 (domain-tagged) over sequence, time, previous
+hash and operation, written and <code>fdatasync</code>-ed before the call returns; open checks the tail, <code>verify</code> the whole
+chain, re-applies every record under the faculty rules and proves the checkpoint equals the replay; a torn last
+line is ignored and cut, any other bad line refused; a write failure poisons the in-memory body until reopened.
+One writer per body (OS advisory lock). Lease tokens are 128-bit from the OS CSPRNG and only their SHA-256 is
+stored (stronger than nexus-embodb, which stores the token). Screen names are hashed and digit-masked, password
+names dropped, typed text never stored, frames reduced to a 64-bit hash. Folder 0700 / files 0600 (owner-only ACLs
+on Windows). Caps on record, journal, segment, states, edges, tasks, trees, frames and plan search; file names from
+fixed patterns; links refused.</li>
+<li><strong>Why it is secure now:</strong> tampering anywhere in a body is detected (NIST SI-7, AU-10); a crash loses at most the
+call in flight (CWE-662); the files cannot be used to finish another worker's step (CWE-639, CWE-256); no screen
+text is kept (CWE-359); hostile sizes cannot exhaust memory or disk (CWE-400).</li>
+<li><strong>Accepted risk:</strong> task titles, checks and results are stored in clear text (owner-only files, not encrypted; vault
+handles come with NXDB-58.17); <code>task finish --token</code> shows the token in the process list while it runs (it only
+finishes that step); the journal keeps all history until <code>trim</code>.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (body unit tests 10, <code>tests/body_faculties.rs</code> 18 including all 17
+mirrored nexus-embodb atlas / ledger tests and a kill test at every byte, catalog body-member test), clippy
+<code>-D warnings</code> clean; bench <code>scripts/bench/body_vs_embodb</code>: 0 id mismatches, 0 route differences, same checklists on
+1k and 10k screens (<a href="research/nxdb58-body-wave1.html">research/nxdb58-body-wave1.md</a>).</li>
+</ul>
+<h2 id="2026-12-13-native-model-schema-gguf-converted-into-verified-records-nxdb-60a">2026-12-13 — Native model schema: GGUF converted into verified records (NXDB-60a)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new parser of untrusted files and new file format, fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-22, CWE-73, CWE-129, CWE-190, CWE-345, CWE-400, CWE-532,
+CWE-681, CWE-682, CWE-787</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/model.rs</code>, <code>nxdb model</code> in <code>crates/nxdb/src/bin/nxdb.rs</code>;
+<code>crates/nxdb/src/partition.rs</code> (<code>read_range</code>, <code>copy_segment</code> find segments by index instead of cloning them)</li>
+<li><strong>What changed:</strong> GGUF headers are parsed by a bounded reader (header 512 MiB, strings 16 MiB, arrays 16 Mi items,
+depth 2, 1 Mi keys, 65,535 tensors, 4 dims, 2^48 elements, 100,000 layers, 4,096 experts) with checked arithmetic;
+unknown element types are refused; every tensor must be aligned, inside the data area, in order and without overlap.
+Tensor names are allow-listed and partition paths come from a fixed pattern. Model folders are read through
+chunk-verified partitions and a strict schema check; export publishes no-clobber only when the rebuilt SHA-256
+equals the source's; row reads are range-checked and require evenly split row tables; reports print hashes, never
+weights.</li>
+<li><strong>Why it is secure now:</strong> hostile files cannot drive unbounded allocation, out-of-file reads or path escapes
+(CWE-400, CWE-787, CWE-22); changed records are detected before use and never exported (NIST SI-7); metadata
+values keep their exact bits (CWE-681).</li>
+<li><strong>Accepted risk:</strong> converting does not change a licence (never publish non-redistributable weights); a folder
+proves it rebuilds the source it names, not where that source came from (sign it when origin matters).</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code>: 153 unit + 3 process tests pass (3 model tests: byte-identical
+round trip with experts, padding and a row table; a changed byte stops export and verify; hostile inputs); clippy
+<code>-D warnings</code> clean; real 1.1 GB GGUF converted and rebuilt with the exact SHA-256; 1,000 keyed rows equal the
+GGUF's bytes; 300 store contexts identical before and after the reader change.</li>
+</ul>
+<h2 id="2026-12-13-database-catalog-integrity-over-a-databases-split-files-nxdb-59">2026-12-13 — Database catalog: integrity over a database's split files (NXDB-59)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new integrity control and new file format, fail closed)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-22, CWE-59, CWE-345, CWE-367, CWE-400, CWE-459, CWE-667</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/catalog.rs</code>, <code>nxdb db</code> in <code>crates/nxdb/src/bin/nxdb.rs</code>; <code>store::edit</code> made
+crate-visible so a commit can hold a store's edit lock</li>
+<li><strong>What changed:</strong> a database folder gets <code>catalog.nxdbp</code> (a chunk-verified partition) listing every member file
+with size and Merkle root or SHA-256, chained per generation back to the genesis catalog. Commit reads every
+partition fully under the store's edit lock and refuses links, special files, unfinished writes, files that do not
+verify, overlapping or out-of-folder members, and a current catalog that differs from the newest generation file
+(no forked or rolled-back chain). Verify reports missing, changed and unlisted files; log stops at the first
+generation that does not link. Caps: 256 MiB catalog, 4,096 members, 1,000,000 files per member, 4,000,000 in all.</li>
+<li><strong>Why it is secure now:</strong> a changed, removed or planted file anywhere in the database is detected against a
+verified root (NIST SI-7, AU-10); paths are allow-listed and links never followed (CWE-22, CWE-59); commits are
+serialised and atomic (CWE-367, CWE-459, CWE-667).</li>
+<li><strong>Accepted risk:</strong> the catalog proves consistency, not origin, unless it is signed (<code>nxdb sign</code>); old generations
+name files that later edits may have rewritten (reported by <code>verify --generation N</code>; content-addressed snapshots
+are a later step); <code>created_unix_ms</code> is the committer's clock.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code>: 4 new catalog tests (genesis / commit / verify / log chain;
+planted, changed and missing files; a rewritten generation and a rolled-back current catalog; bad names, paths,
+links, overlaps and unfinished writes) plus the full suite; clippy <code>-D warnings</code> clean; a real two-store database
+(2,922 files, 517 MB): planted partition reported <code>unlisted</code>, removed one <code>missing</code>, exit 1.</li>
+</ul>
+<h2 id="2026-12-13-chat-hook-interface-of-nxdb-compose-and-the-sentence-search-nxdb-39">2026-12-13 — Chat hook interface of <code>nxdb compose</code> and the sentence search (NXDB-39)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new input path, bounded) and accepted risk</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-74, CWE-214, CWE-400</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/bin/nxdb.rs</code> (<code>compose -</code>, <code>--chat</code>, <code>chat_answer</code>), <code>crates/nxdb/src/compose.rs</code>
+(<code>segments</code>, sentence search), <code>crates/nxdb/src/router.rs</code> (<code>spans_cached</code>, <code>PairPasses</code>)</li>
+<li><strong>What changed:</strong> (1) <code>compose -</code> reads the question from stdin, capped at 64 KiB and required to be UTF-8
+(usage error, exit 2, nothing printed), so a chat runtime never puts a prompt on the command line where other
+local users can read it from the process list (CWE-214). (2) <code>--chat</code> prints only fields built by the composer:
+the <code>render</code> block (stored text and labels neutralised against chat-template markers, OWASP LLM01) and per
+source the <code>nxdb:</code> location, the partition's Merkle root and the neutralised cite; <code>--chat</code> with <code>--render</code> is a
+usage error. (3) The sentence search is bounded: at most 8 sentences, the same <code>--span-reads</code> partition reads as
+the whole-message search (at most 64), at most 16 runs, word-pair sketch passes made once per compose; it only
+runs when the whole message found nothing and an asking sentence has a run (CWE-400).</li>
+<li><strong>Why it is secure now:</strong> prompts travel on a pipe, not argv; every new input is capped and validated; the answer
+carries no field the runtime has to trust blindly (nexus-engine checks each one, <code>nxdb_routes::parse_answer</code>).</li>
+<li><strong>Accepted risk:</strong> the composer treats the asking words as English hints only; a crafted message can steer which
+sentence is searched first, which changes only which stored documents rank first (the same as choosing the
+question's words). Off Linux x86_64 the runtime runs <code>nxdb</code> without an OS sandbox (nexus-engine SECURITY-LOG
+2026-12-13).</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> 142 unit + 3 process tests pass (new: sentence splitting, chat
+messages with options and small talk, a message whose asking sentence names nothing, a statement, run search off;
+stdin over 64 KiB, non-UTF-8 stdin, <code>--chat</code> with <code>--render</code> refused); <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> clean; 5,000 contexts identical between the measured and the shipped variant.</li>
+</ul>
+<h2 id="2026-12-13-edit-word-tables-read-per-block-edited-partitions-sketches-read-at-recorded-places-nxdb-38j">2026-12-13 — Edit word tables read per block; edited partitions' sketches read at recorded places (NXDB-38j)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (integrity checks for two new formats, moved from open to first use, fail closed) and
+accepted risk</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-354, CWE-400</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/edit_table.rs</code> (<code>NXDBEWT2</code>, <code>decode_lazy</code>, <code>decode_lazy_segment</code>,
+<code>make_resident</code>), <code>words.rs</code> (<code>LazySrc</code>, signed lazy tables), <code>router.rs</code>, <code>store_edit.rs</code> (checkpoint
+<code>nxdb-edits-v4</code>, <code>PartEdit.sketch</code>, <code>SketchRef</code>), <code>store.rs</code> (<code>read_sketch_refs</code>, <code>write_part</code> returns the sketch
+place), <code>partition.rs</code> (<code>read_exact_at</code> visibility); store files <code>edits.nxdbp</code>, <code>edits.journal</code></li>
+<li><strong>What changed:</strong> (1) Edit word tables now store their word count, pair count and signed per-topic totals
+(<code>NXDBEWT2</code>). A full open checks the header (magic, topic count against the bytes left and the leaf cap, topic
+names allow-listed and strictly increasing), the block index, and that the stored counts fit the index, then uses
+the stored totals. A block is used only after the bytes it spans passed their hash (checkpoint: 64 KiB chunk
+SHA-256 from the manifest verified at open, read positionally through the handle the open verified; journal
+record: the record's SHA-256 and hash chain) and the block passed the full table checks (bounds, UTF-8, order,
+topic positions, non-zero counts, checked sums). A failure is sticky and every query surface fails closed
+(<code>router_error</code>, MCP <code>store_damaged</code>, compose / batch / concurrency errors). Fold and <code>store compact</code> decode
+every table whole and refuse when the stored words, pairs or totals differ from the computed ones. (2) Each edit
+records where the partition it wrote keeps its <code>router/sketch</code> segment and the SHA-256 of those bytes. A full open
+that may use the sliced sketch reads exactly <code>sketch_bytes</code> bytes there (length capped before allocating,
+positional bounded read) and uses them only when the hash matches the committed one; otherwise it opens the
+file, refuses it unless its root is the committed one, and reads the sketch through the file's chunk hashes (a
+mismatch refuses the open, as before). The schema check refuses a <code>sketch</code> entry without <code>sketch_bytes</code>, with a
+hash that is not 64 hex digits, with unknown keys, or with an offset not on the partition alignment.</li>
+<li><strong>Why it is secure now:</strong> no byte of an edit word table or of an edited partition's sketch is used before it
+matched a SHA-256 that comes from the hash-chained journal or the chunk-verified checkpoint (NIST SI-7, CWE-345,
+CWE-354); every length and count is bounded and checked with checked arithmetic before use (CWE-20, CWE-125,
+CWE-190, CWE-400); damage is reported, never skipped (CWE-636 avoided). Older nxdb binaries refuse the new
+checkpoint format, the <code>sketch</code> key and the <code>NXDBEWT2</code> magic instead of misreading them (unknown format / key /
+magic).</li>
+<li><strong>Accepted risk:</strong> (a) the stored totals of a lazily read table are compared with its entries only at fold and
+compaction; a hostile edits file with valid hashes (its writer can already write any valid edits) can skew
+smoothing weights until then, but cannot read out of bounds or serve another document's text. (b) An edited
+partition's root is now checked when a query first reads its documents rather than at open (as already for
+listed partitions since NXDB-36): a partition whose documents were changed after the edit but whose sketch bytes
+were not is opened, then reported in <code>partitions_unreadable</code> and never served when read (tested). <code>nxdb verify</code>
+on each file still hashes everything.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> passes 140 unit + 2 process tests, including hostile and
+wrong-total <code>NXDBEWT2</code> blobs, lazy tables read from a segment, a v3 store folded to v4, a changed byte in the
+checkpoint table's last chunk (lookup, compose and compact refuse), a changed sketch byte (open refused with the
+partition named) and a changed document byte (reported unreadable, not served). <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> is clean; <code>gitleaks detect --no-git</code> on docs/research/data/nxdb38j found no leaks.
+No dependency was added or changed.</li>
+</ul>
+<h2 id="2026-12-13-router-word-table-verified-per-block-when-first-read-nxdb-38i">2026-12-13 — Router word table verified per block when first read (NXDB-38i)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (integrity checks moved from open to first use, fail closed) and accepted risk</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-190, CWE-345, CWE-367, CWE-400</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/partition.rs</code> (<code>lazy_segment</code>, <code>LazySegment</code>), <code>words.rs</code>, <code>router.rs</code>,
+<code>store.rs</code>, <code>store_edit.rs</code>, <code>compose.rs</code>, <code>mcp.rs</code>, <code>bin/nxdb.rs</code>; router file <code>router.nxdbp</code> (new segment
+<code>router/word-sums</code>)</li>
+<li><strong>What changed:</strong> when the router stores its word totals, open no longer reads and validates the whole word
+table. The block index is parsed and checked (magic, offsets increasing and inside the data, first words sorted),
+the stored totals are checked against it (JSON with unknown keys refused, 64 MiB cap, one total per topic, word
+count fitting the block count and at most 16 Mi, pair count in range), and a block is used only after the file
+chunks it spans matched their SHA-256 from the manifest verified at open and the block passed the same checks as
+before (bounds, UTF-8, order, topic numbers, counts). Reads are positional on a duplicated handle of the file
+opened at open, so a file renamed over the router later is never mixed in, and a file changed in place fails
+the hash. A failure is kept (sticky) and every query surface refuses from then on: <code>store query</code> exits with the
+error, <code>compose</code>, <code>batch</code> and <code>concurrency</code> return it, and MCP answers the fixed code <code>store_damaged</code> (no paths
+or internals, CWE-209). <code>store compact</code> reads the whole table with every check and refuses when the recomputed
+totals differ from the stored ones. Routers without the segment, and platforms without positional reads, keep
+the full check at open.</li>
+<li><strong>Why it is secure now:</strong> no byte of the word table is used before its chunk hash and block checks pass (NIST
+SI-7, CWE-345, CWE-20, CWE-125); counts and ranges use checked arithmetic (CWE-190); RAM is bounded by the
+capped segment length (CWE-400); damage is never silently skipped (fail closed).</li>
+<li><strong>Accepted risk:</strong> the stored totals are compared with the table only by <code>store compact</code>. A router rewritten
+with changed totals AND valid chunk hashes (an attacker who can rewrite the file can already write any valid
+router) routes with those totals until then; it cannot read out of bounds or return another document's text.
+<code>nxdb verify router.nxdbp</code> still hashes the whole file, and a signed router (<code>nxdb verify --sig</code>) proves its
+origin. Damage to a block is found when a query first reads it, not at open, so a store can open and answer
+queries that never touch a damaged block.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> passes 136 unit + 2 process tests, including a changed chunk,
+a hash-valid block with an out-of-range topic, wrong stored totals (at load and at <code>make_resident</code>), and a
+store-level damaged router (query <code>router_error</code>, compose and compact refuse). <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> is clean. The Windows positional read was type-checked for
+<code>x86_64-pc-windows-msvc</code> in a scratch crate. No dependency was added or changed.</li>
+</ul>
+<h2 id="2026-12-13-word-major-edit-word-tables-looked-up-per-query-nxdb-38h">2026-12-13 — Word-major edit word tables looked up per query (NXDB-38h)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (integrity and bounds checks for a new format) and accepted risk</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-190, CWE-400, CWE-682</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> new <code>crates/nxdb/src/edit_table.rs</code>; <code>words.rs</code>, <code>router.rs</code>, <code>store_edit.rs</code>, <code>store_journal.rs</code>,
+<code>store.rs</code>; files <code>edits.nxdbp</code> (new format <code>nxdb-edits-v3</code>, segment <code>router/edit-table</code>) and <code>edits.journal</code>
+records (head key <code>word_table</code>)</li>
+<li><strong>What changed:</strong> committed word count changes are kept as word-major edit word tables and summed into a word's
+counts when a query looks the word up, instead of being replayed into the router at open. <code>EditTable::decode</code>
+validates a whole table before use: magic; topic count against the bytes left and the leaf cap; topic names
+allow-listed, 1 to 256 bytes, strictly increasing; index length; and the whole word table (block bounds, UTF-8,
+word order, topic positions in range, non-zero counts) through <code>WordTable::load_signed</code>, which sums each topic's
+signed change with checked arithmetic. <code>Index::set_edit_words</code> refuses a table naming an unknown topic, or totals
+that would take a class below zero or past u64, and changes nothing then. A summed word count outside
+0..u32::MAX is clamped (never wrapped), counted (<code>edit_word_stats</code>), and makes <code>store compact</code> refuse. Writers
+refuse a change that does not fit a 32-bit zigzag count. Older nxdb binaries refuse the new checkpoint format
+and the new head key (<code>deny_unknown_fields</code>), so they cannot misread the blobs. Edited partitions are opened
+on up to 4 threads, with the same root checks and roll-forward as before.</li>
+<li><strong>Why it is secure now:</strong> every byte used is still covered by chunk hashes, Merkle roots or the journal's record
+chain (NIST SI-7), and every count and length is checked before it is used (no out-of-bounds read, no
+allocation from a forged count, no overflow).</li>
+<li><strong>Accepted risk:</strong> the smoothing vocabulary size is fixed between compactions, so routing scores on an edited
+store differ slightly from a fresh build of the same corpus until <code>store compact</code>. This is measured, not a
+security issue: topical hits went from 1,758 to 1,773 of 2,000, and known and plain answers were the same.
+Edit tables that pass their hashes but would make a word's count negative (only possible with hostile files
+written with the store's own hashes) are clamped at query time instead of refusing the whole store at open.
+Compaction refuses them.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> passes 134 unit + 2 process tests, including every truncation
+of a table, a changed byte at each position, wrong magic, unsorted or disallowed topics, an oversized change,
+unknown topics, and negative totals and counts. <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code>
+is clean. No dependency was added or changed.</li>
+</ul>
+<h2 id="2026-12-13-keyed-research-cache-journal-and-lazy-edited-partitions-nxdb-38g">2026-12-13 — Keyed research cache journal and lazy edited partitions (NXDB-38g)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (integrity checks for the new formats) and accepted risk</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-125, CWE-345, CWE-362, CWE-367, CWE-400, CWE-662</li>
+<li><strong>Severity:</strong> n/a (no vulnerability fixed)</li>
+<li><strong>Affected:</strong> <code>crates/nxdb/src/store_research.rs</code>, new <code>crates/nxdb/src/store_research_view.rs</code>,
+<code>store_journal.rs</code>, <code>store_edit.rs</code>, <code>store.rs</code>, <code>bin/nxdb.rs</code>; files <code>research.nxdbp</code> (v3), <code>research.journal</code>,
+<code>edits.nxdbp</code> / <code>edits.journal</code> heads</li>
+<li><strong>What changed:</strong> the research cache is a checkpoint with a binary index plus a hash-chained journal (own magic and
+chain seed, so an edits journal can never be read as a research journal). Every count, offset and length in the
+index, stamp and record second parts is checked against the bytes present before it is used (no allocation from a
+forged count); partition numbers must be below 1,000,000 and increasing; record heads are hashed before parsing;
+an index block must be sorted; an entry is used only after <code>check_entry</code> and only when its key is the key looked
+up. Writers hold the edit lock; unlocked readers read the journal before the checkpoint. An edit-only store open
+no longer opens edited partitions other than the last journal record's: their root is checked when they are read
+(duplicate check, teach append, and now also forget, which gained an explicit root check). The large-topic
+duplicate check by text key is used only when every taught document has a key; a key naming an unknown partition
+is an error (fail closed).</li>
+<li><strong>Why it is secure now:</strong> integrity of every byte used is still verified (chunk hashes, Merkle roots, record
+chain: NIST SI-7); a damaged or forged index can make a link look missing but never return another link's page;
+crash consistency keeps the commit point at one synced append (CWE-662).</li>
+<li><strong>Accepted risk:</strong> a damaged last research journal record looks like a torn append and is dropped (the link
+appears not remembered; the next remember repairs it), as for <code>edits.journal</code>. An edit-only open does not detect
+damage in an edited partition it does not read; the read that needs it fails closed, and a full open or <code>nxdb verify</code> finds it.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (130 unit + 2 process tests pass, including corrupted index,
+record and tail cases); <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> clean; no dependency
+added or changed.</li>
+</ul>
+<h2 id="2026-12-13-append-only-commit-journal-for-store-edits-nxdb-38e">2026-12-13 — Append-only commit journal for store edits (NXDB-38e)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new on-disk file and commit point, built with its integrity checks) + accepted risk (a
+damaged last record looks like a torn append)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-345 / CWE-353 / NIST SI-7 (hash chain bound to the base state), CWE-662 /
+CWE-367 (commit order, torn tails, fold crash), CWE-20 / CWE-129 / CWE-190 / CWE-400 (bounded binary parsing),
+CWE-362 (one writer)</li>
+<li><strong>Severity:</strong> n/a (new feature, no known vulnerability fixed)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store_journal.rs</code> (new: <code>read</code>, <code>Journal::append</code>, <code>encode_words</code>, <code>decode_words</code>),
+<code>store_edit.rs</code> (<code>Edits::load_for</code>, <code>commit</code>, <code>maybe_fold</code>, <code>write_checkpoint</code>, <code>edits_state</code>, <code>begin_edit</code>,
+<code>MAX_APPEND_BYTES</code> 512 -&gt; 64 KiB), <code>store.rs</code> (open applies checkpoint + journal), <code>store_research.rs</code> (store
+stamp), <code>bin/nxdb.rs</code> (wear accounting)</li>
+<li><strong>What changed:</strong>
+<ul>
+<li>The commit point of an edit is now one record appended to <code>edits.journal</code> and data-synced, under the edit
+lock, after the partition's <code>.next</code> file is synced and before it is published. Each record carries the SHA-256
+of its JSON head and of its word count blob and a digest = SHA-256(previous digest || the record's first 84
+bytes); the chain starts at SHA-256(<code>nxdb-journal-v1</code> || header) and the header names the generation and Merkle
+root of the checkpoint (or router) the journal extends. A changed, dropped, reordered or foreign record breaks
+the chain; generations must rise.</li>
+<li>Fail closed on open: a bad record with bytes after it is refused (&quot;damaged&quot;); a journal for another base is
+refused unless every record is at or below the base generation (a fold that crashed after publishing its
+checkpoint and before removing the journal); a last record cut short or failing its hashes is an interrupted
+append (never committed, its partition never published) and the next writer cuts it before appending.</li>
+<li>Bounded parsing of untrusted bytes: file &lt;= 64 MiB (appends refuse to pass it, so a store and <code>compact</code> always
+open), head &lt;= 16 MiB, word blob &lt;= 32 MiB, varints &lt;= 10 bytes, every count checked against the bytes left
+before a loop, topics allow-listed, words single tokens of 1 to 1,024 bytes in strictly increasing order with
+no zero change; heads are JSON with unknown keys refused and the merged edits are validated like a checkpoint.</li>
+<li>The checkpoint (<code>nxdb-edits-v2</code>) stays a partition file (chunk SHA-256s + Merkle root) written through
+<code>create_replacing</code> (synced temp file, rename, folder sync); v2 refuses word counts in its JSON. A new journal is
+a synced temp file renamed into place with <code>create_new</code> (no symlink follow, CWE-59).</li>
+<li>The optimistic concurrency check (<code>begin_edit</code>) now compares the router root, the checkpoint root and the
+generation of the last journal record, so a writer never appends over another writer's records (CWE-362).</li>
+<li>The journal holds ids, partition names, roots, counts and words, never document text (as the edits file did).</li>
+</ul>
+</li>
+<li><strong>Why it is secure now:</strong> the journal can only be replayed over the exact state it was written for, every byte
+read is hashed against its record and chained, every length is checked before use, and every crash point leaves
+either the old or the new committed state (NIST SI-7, SC-24 fail in known state; CWE-345, CWE-662).</li>
+<li><strong>Accepted risk:</strong> a committed LAST record that is later damaged on disk cannot be told from a torn append and is
+treated as not committed. Its partition was already published, so it no longer matches the edits in force: the
+store refuses to open (an edited or new partition) or reports that partition unreadable when a question or edit
+reads it (a built partition the record had changed). Detection, not silent use of bad data; restore from a copy.
+An old binary (before NXDB-38e) refuses the v2 checkpoint and does not read the journal: run <code>store compact</code>
+before opening such a store with one.</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code>: 126 unit + 2 process tests pass, including
+<code>torn_journal_tails_are_not_committed_and_damage_is_refused</code>, <code>appends_chain_from_the_base_and_torn_tails_are_cut</code>,
+<code>words_round_trip_canonically_and_refuse_bad_blobs</code>, <code>journal_commits_replay_and_fold_exactly</code>,
+<code>v1_edits_files_are_read_and_upgraded_by_the_next_edit</code>; <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> clean. No dependency added (sha2 =0.10.9 already pinned). Evidence:
+docs/research/nxdb38e-commit-journal.md (no HistoryTest folder in this repository).</li>
+</ul>
+<h2 id="2026-12-13-one-shot-writes-hash-records-import-records-hit-log-atomic-replace-nxdb-38b">2026-12-13 — One-shot writes: hash records, import records, hit log, atomic replace (NXDB-38b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new files and fast paths, built with their checks) + patch (Windows folder sync) + accepted
+risk (hit log counters)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-345 / CWE-328 (hash keys never trusted alone), CWE-20 / CWE-129 / CWE-400
+(record parsing and caps), CWE-200 (converter path), CWE-367 / CWE-662 (atomic replace, crash order)</li>
+<li><strong>Severity:</strong> n/a (new feature; the Windows fix is a portability bug, not a vulnerability)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store.rs</code> (<code>docs/hashes</code>, <code>parse_hashes</code>, <code>read_router_light</code>, <code>open_inner</code>),
+<code>store_edit.rs</code> (<code>EditStore</code>, <code>teach_many</code>, <code>hash_match</code>, <code>find_duplicate</code>, <code>read_hashes</code>), <code>store_import.rs</code>
+(<code>imports.nxdbp</code>, <code>import_key</code>, <code>import_unchanged</code>, <code>record_import</code>), <code>store_research.rs</code> (v2 cache, hit log),
+<code>partition.rs</code> (<code>create_replacing</code>, folder sync), <code>bin/nxdb.rs</code> (teach / forget / remember / import)</li>
+<li><strong>What changed:</strong>
+<ul>
+<li>Duplicate check by 8-byte SHA-256 keys. A key match is only a candidate: the line is read from the
+chunk-verified partition and compared byte for byte, so a collision (or a crafted key) can never merge two
+texts. The records sit inside the partition's Merkle root. A size that is not a multiple of 16, a count other
+than the line count, or offsets that do not strictly rise inside the documents make the records count as absent
+(the NXDB-37 check runs instead).</li>
+<li>Import records (<code>imports.nxdbp</code>): a partition file (chunk SHA-256 + Merkle root), strict JSON with unknown keys
+refused, at most 64 MiB and 10,000 records (oldest dropped), bound to the router root. The key is SHA-256 over
+length-prefixed fields: topic, name, part size, label, converter identity and the file's SHA-256. A record
+answers only when every id it added is still in the committed edits and none of its ids was forgotten. The
+converter's path is only hashed, never stored. The record is written after the commit; a lost record costs
+one normal import.</li>
+<li>Research cache v2: the store-state stamp (router root, edits generation, cited partition roots) decides whether
+the fast lookup may skip the partition list; a stale stamp or a moved line takes the exact slow path. Each
+document is still read through a verified chunk. The hit log has fixed 40-byte records, a torn tail is cut, at
+most 2 MiB is read, and records of another epoch are ignored.</li>
+<li><code>PartitionWriter::create_replacing</code>: synced temp file, rename, folder sync. A reader sees the old file or the new
+one, never half of one. The edits file's rename stays the commit point; <code>open</code> still rolls interrupted
+partition renames forward.</li>
+<li>Edit-only open still checks the router manifest, the edits file and every partition it reads by root.</li>
+<li>Patch: the folder sync opened a folder with <code>File::open</code>, which fails on Windows; it now runs on Unix only (NTFS
+journals the rename).</li>
+</ul>
+</li>
+<li><strong>Accepted risk:</strong> the hit log is not hashed. Someone who can write the store folder can raise or reset hit
+counters. A record only adds to a counter; it never changes which text a lookup returns, and the same person
+could delete any store file anyway. Keep store folders writable by their owner only.</li>
+<li><strong>Why it is secure now:</strong> every byte served still comes from chunk-verified partitions (NIST SI-7, CWE-345); new
+parsers are size-capped and fail closed to the slower exact path (CWE-20, CWE-400, NIST SC-5); local paths stay
+out of the store (CWE-200); file replacement is atomic (CWE-367, CWE-662). No new dependency (Cargo.lock
+unchanged; serde =1.0.230, serde_json =1.0.157, sha2 =0.10.9 as checked on OSV 2026-12-12).</li>
+<li><strong>Verification:</strong> <code>cargo test --release -p nxdb</code> (121 unit + 2 process tests, including
+<code>duplicate_check_by_hash_is_exact_and_falls_back_without_records</code>, <code>reimport_of_an_unchanged_file_skips_the_conversion</code>,
+<code>hit_log_stamp_and_offsets_keep_lookups_exact</code>, <code>replacing_writer_swaps_the_file_in_one_step</code>, and
+<code>ram_cap_and_tampering</code>), <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> clean. NXDB-38 bench on
+fresh store copies: every citation and answer count equal or better
+(docs/research/nxdb38b-one-shot-writes.md).</li>
+</ul>
+<h2 id="2026-12-12-bounded-cutting-of-long-documents-nxdb-38d">2026-12-12 — Bounded cutting of long documents (NXDB-38d)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new text processing, built with its limits)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-400</li>
+<li><strong>Severity:</strong> n/a (new feature)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>compose.rs</code> (<code>trim</code>, <code>MAX_TRIM_SENTENCES</code>, <code>TRIM_BUDGET_SHARE</code>, <code>is_stopword</code>),
+<code>router.rs</code> (run weights)</li>
+<li><strong>What changed:</strong> a retrieved document that does not fit the budget may now be cut to its best sentences. At most
+4,096 sentences of one document are scored, and the result uses at most half of the budget. Only the
+chunk-verified text is used. The cut text goes through the same <code>clean</code> / <code>neutralise</code> steps as before, so stored
+text still cannot close a chat template (OWASP LLM01, CWE-74).</li>
+<li><strong>Why it is secure now:</strong> the work per document is bounded (CWE-400, NIST SC-5), no new input path and no new
+dependency.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --release</code> (116 unit + 2 process tests), <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> clean.</li>
+</ul>
+<h2 id="2026-12-12-bounded-run-search-for-plain-questions-nxdb-38c">2026-12-12 — Bounded run search for plain questions (NXDB-38c)</h2>
+<ul>
+<li>
+<p><strong>Type:</strong> hardening (new query work, built with its limits)</p>
+</li>
+<li>
+<p><strong>CVE / CWE / advisory:</strong> none; CWE-400 (bounded work per question), CWE-20 (setting range), CWE-345 (integrity
+kept)</p>
+</li>
+<li>
+<p><strong>Severity:</strong> n/a (new feature)</p>
+</li>
+<li>
+<p><strong>Affected:</strong> crates/nxdb <code>router.rs</code> (<code>Index::spans</code>, <code>sketch_pass_items</code>), <code>compose.rs</code> (<code>span_reads</code>,
+<code>Reads::mark</code>), <code>store.rs</code> (<code>Store::query</code> span step), <code>bin/nxdb.rs</code> (<code>--span-reads</code>)</p>
+</li>
+<li>
+<p><strong>What changed:</strong> untrusted question text now drives more router work when nothing holds the whole question.
+That work is bounded:</p>
+<ul>
+<li>Only the first 32 tokens are scanned, so at most 31 single-pair sketch passes.</li>
+<li>Run masks are bitsets over the partitions; at most 16 runs are tried.</li>
+<li>Partition reads are capped by <code>span_reads</code> (default 32, refused above 64) on top of the existing caps.</li>
+<li>Nothing is computed when the question's words cannot reach the least weight.</li>
+</ul>
+<p>Documents are still read only through the chunk-verified partition reader. Run text is never logged and is
+reported only as a word count (<code>span_words</code>).</p>
+</li>
+<li>
+<p><strong>Why it is secure now:</strong> worst-case cost per question is a fixed multiple of the existing sketch path (NIST
+SC-5, CWE-400). Settings are range-checked at the boundary (CWE-20). No new data source and no new dependency
+(NIST SI-7 for every byte served).</p>
+</li>
+<li>
+<p><strong>Verification:</strong> <code>cargo test -p nxdb --release</code> (114 unit + 2 process tests, including the span-reads range
+check), <code>cargo clippy --release -p nxdb --all-targets -- -D warnings</code> clean. Bench in
+docs/research/nxdb38c-plain-questions.md: 2,000 known-item contexts identical, plain p95 44 ms.</p>
+</li>
+</ul>
+<h2 id="2026-12-12-research-cache-and-document-import-with-an-isolated-converter-nxdb-38">2026-12-12 — Research cache and document import with an isolated converter (NXDB-38)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new input paths, built with their controls)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-918 (no fetching), CWE-522 / CWE-200 (credentials in links, local paths),
+CWE-20 / CWE-400 (caps), CWE-78 / CWE-426 / CWE-214 (converter process), CWE-209 / CWE-532 (refusal codes only),
+CWE-345 (integrity), CWE-362 (one writer)</li>
+<li><strong>Severity:</strong> n/a (new feature)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store_research.rs</code>, <code>store_import.rs</code> (new), <code>store_edit.rs</code> (<code>teach_with_source</code>,
+<code>lock_once</code>, <code>MAX_SOURCE_BYTES</code>), <code>store.rs</code> (<code>read_leaves_and_parts</code>, <code>DocLine.source</code>), <code>compose.rs</code> (<code>cite</code>),
+<code>mcp.rs</code> (<code>nxdb_research_lookup</code>), <code>bin/nxdb.rs</code> (<code>store research-lookup / research-remember / import</code>)</li>
+<li><strong>What changed:</strong> links are normalised and refused when they carry credentials, a non-http(s) scheme, spaces,
+control characters or more than 2,048 bytes; nothing is fetched. Titles, page text, topics, time-to-live, entry
+count and file size are capped. The cache file and every page partition are chunk-verified; a page is returned
+only when its partition has the expected root and its text the recorded SHA-256 (damage is an error). Remember
+and import hold the edit lock across all their edits; the lock records the store folder so nested teaches do not
+self-deadlock and a lock on one store never skips another. Documents are converted only by <code>nexus-docconv</code> (its
+own isolated helper), started with a fixed argv, cleared environment, absolute or sibling path (never PATH),
+capped streams drained past the cap, a kill at the time limit, and the caller no longer waits on pipes a leftover
+process holds open (catdb's client joins its reader threads after the kill, so by reading its code such a process
+delays catdb's answer until it exits; not run against catdb). Only sanitised
+<code>docconv-*</code> codes leave a failure. Documents are cited by file name only. The MCP tool is read-only (no hit
+counted). Citation sources are bounded (4,096 bytes, no control characters) and neutralised in <code>render</code>.</li>
+<li><strong>Why it is secure now:</strong> allow-lists and caps at every trust boundary (ASVS V5.1, CWE-20, CWE-400); integrity
+checks fail closed (NIST SI-7); least privilege for the converter (NIST AC-6, SC-39); no secrets or paths stored
+or passed on (CWE-522, CWE-214, CWE-200); serialised writers (CWE-362).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb --release</code> 112 unit + 2 process tests pass, including hostile links, a
+flipped byte in a page partition and in research.nxdbp, a fake converter that echoes document text in its error
+(becomes <code>docconv-failed</code>), one that sleeps past its limit and one that leaves a background process holding its
+output (both <code>docconv-timeout</code> in under 10 s), relative <code>NEXUS_DOCCONV_BIN</code> ignored, environment cleared; clippy
+<code>-D warnings</code> clean; 241k store compose answers unchanged (4,000 / 4,000). No new dependency (OSV status of the
+pinned crates unchanged since 2026-12-12).</li>
+</ul>
+<h2 id="2026-12-12-topic-depth-checks-and-duplicate-check-that-fails-closed-nxdb-37">2026-12-12 — Topic depth checks and duplicate check that fails closed (NXDB-37)</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20 (topic names), CWE-345 (damaged partition during the duplicate check)</li>
+<li><strong>Severity:</strong> low (new input form and a new check)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>router.rs</code> (<code>valid_topic</code>, <code>CorpusLine::leaf</code>, <code>TopicCounts::decode</code>, <code>add_leaf</code>),
+<code>store.rs</code> (<code>read_router</code>), <code>store_edit.rs</code> (<code>check_leaf</code>, <code>find_duplicate</code>, <code>teach</code>)</li>
+<li><strong>What changed:</strong> topic names must have 1 to 6 non-empty levels everywhere they enter (corpus, router files,
+edits file, teach); a corpus line must give exactly one topic form. Teach looks for the same text in the topic
+before writing; a candidate partition that fails its Merkle root or chunk check stops the teach with an error
+instead of being skipped, so damage cannot hide a duplicate.</li>
+<li><strong>Why it is secure now:</strong> allow-listed, bounded names (CWE-20, ASVS V5.1.3); integrity failures stop the write
+path (NIST SI-7, fail closed).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 103 + 2 pass (seven levels, empty levels, both topic forms refused; a
+flipped byte in a candidate partition stops the teach); clippy <code>-D warnings</code> clean; 241k store unchanged at
+depth 3 (byte-identical build, <code>route-bench</code> 0 differences).</li>
+</ul>
+<h2 id="2026-12-12-guard-model-evaluation-harmful-test-prompts-kept-out-guard-model-kept-off-the-built-in-guards-nxdb-9c">2026-12-12 — Guard-model evaluation: harmful test prompts kept out, guard model kept off the built-in guards (NXDB-9c)</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-502 (no unsafe deserialisation of downloads), CWE-94 (template sandboxed),
+CWE-400 (caps), CWE-117 (generated ids)</li>
+<li><strong>Severity:</strong> n/a (new evaluation tooling and a policy decision)</li>
+<li><strong>Affected:</strong> <code>scripts/guards/{prepare_guard_sets,score_guard,hf_parity}.py</code>, docs/features/safety-guards.md</li>
+<li><strong>What changed:</strong> downloaded benchmark files are parsed with csv / json / gzip only, size- and row-capped, NUL
+removed, ids generated from fixed prefixes; outputs go to a new folder opened exclusively; the model's Jinja
+template runs in <code>SandboxedEnvironment</code> in a throwaway virtualenv (jinja2 3.1.6, tokenizers 0.23.3, OSV clean
+2026-12-12); reports carry ids, counts and scores only. The prepared sets contain harmful example prompts and are
+never committed or used for training; only their SHA-256 hashes and counts are. Qwen3Guard scores are accepted
+only as <code>qwen3guard/*</code> keys for switchable guards; the built-in guards keep failing closed until their own
+detectors exist (NXDB-9h), because the model has no category for either.</li>
+<li><strong>Why it is secure now:</strong> untrusted downloads cannot execute code or exhaust memory (CWE-502, CWE-94, CWE-400);
+harmful text stays out of the repository (data minimisation, NIST SI-12); a general guard model cannot silently
+stand in for a locked guard (NIST AC-3, SI-17; owner decision D10 / 2026-12-12 18:14Z).</li>
+<li><strong>Verification:</strong> score and parity runs on 4,158 prompts (docs/research/nxdb9c-guard-model.md); gitleaks on
+data/nxdb9c clean; <code>guards</code> unit tests <code>verdict_scores_drive_switchable_guards_only</code>,
+<code>verdict_scores_refuse_foreign_keys_and_bad_values</code> pass.</li>
+</ul>
+<h2 id="2026-12-12-expected-partition-roots-stray-file-refusal-and-checked-word-table-nxdb-36">2026-12-12 — Expected partition roots, stray-file refusal and checked word table (NXDB-36)</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-345 (whole-file substitution), CWE-20 / CWE-125 / CWE-400 (new decoder),
+CWE-190 (sums)</li>
+<li><strong>Severity:</strong> medium before the fix for stores from others (a partition file replaced by another valid
+partition, for example copied from a different store, was served as genuine; a changed byte was already caught)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store.rs</code> (<code>open_with</code>, <code>open_part</code>, <code>read_router</code>, <code>write_router</code>), <code>words.rs</code> (new),
+<code>router.rs</code> (<code>from_table</code>, <code>shift_word</code>, totals), <code>store_edit.rs</code> (<code>compact</code>, <code>Edits::apply_to</code>),
+<code>partition.rs</code> (<code>read_range_par</code>)</li>
+<li><strong>What changed:</strong> the v2 router lists every partition with the Merkle root it must have; every partition read
+compares the file's root with it, and a mismatch is refused and reported in <code>partitions_unreadable</code>. A
+<code>pNNNNNN.nxdbp</code> file that neither the router nor the committed edits list makes open fail. The word table is
+validated block by block before any lookup (offsets, bounds, UTF-8, strict sort order, topic numbers, counts,
+size caps), and the partition list is allow-listed (file pattern, strictly increasing, shard under its topic,
+64-hex roots, count equal to the router attribute). Topic totals saturate; edit arithmetic uses i128 and checks
+before changing state. <code>compact</code> writes the roots the store expects, never those of files as found. An unknown
+<code>router_format</code> is refused. Parallel chunk verification keeps the same checks and reports the same first bad
+chunk.</li>
+<li><strong>Why it is secure now:</strong> a signed or checked router now pins the content of every partition (NIST SI-7,
+SI-7 (1)), and planted files are not trusted (CWE-345); hostile router bytes cannot cause out-of-bounds reads,
+overflow or unbounded work (CWE-20, CWE-125, CWE-190, CWE-400).</li>
+<li><strong>Accepted risk:</strong> a v1 store (built before NXDB-36) still learns each partition's root from the file at open, as
+before; run <code>nxdb store compact</code> once to pin them. Older binaries cannot read a v2 store and stop with an error.</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 101 + 2 pass (swap of a whole partition refused and reported, stray file
+refuses open, missing file keeps its place, hostile word tables refused, v1 store opens bit-identical and compact
+upgrades it); clippy <code>-D warnings</code> clean; on the 241k store route-bench / route-calib 0 differences and 4,000/4,000
+identical composed contexts (docs/research/nxdb36-fast-open.md).</li>
+</ul>
+<h2 id="2026-12-12-damaged-partitions-reported-on-the-query-path-nxdb-34-finding">2026-12-12 — Damaged partitions reported on the query path (NXDB-34 finding)</h2>
+<ul>
+<li><strong>Type:</strong> patch</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-390 / CWE-754 (error condition detected but not reported)</li>
+<li><strong>Severity:</strong> low (damaged content was never served; the answer could silently miss documents)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store.rs</code> (<code>query</code>, <code>batch</code>), <code>bin/nxdb.rs</code> (<code>compose-batch</code> output)</li>
+<li><strong>What changed:</strong> a partition that fails to open or fails its chunk check is still skipped (its content is
+never used), and is now named in <code>partitions_unreadable</code> (store query, MCP store query) and counted in
+<code>unreadable_reads</code> (store batch) and <code>partitions_unreadable</code> (compose-batch).</li>
+<li><strong>Why it is secure now:</strong> integrity failures are visible to the operator and the agent (NIST SI-7 (5)
+automated response to integrity violations, AU-2); a tamper test on the 241k-document store shows the changed
+partition refused and named, while catdb served a changed passage with <code>integrity_check</code> = <code>ok</code>
+(docs/research/nxdb34-vs-catdb.md).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 94 + 2 pass (new test <code>damaged_partition_is_reported_and_never_served</code>);
+clippy <code>-D warnings</code> clean.</li>
+</ul>
+<h2 id="2026-12-12-store-edit-audit-log-nxdb-35b">2026-12-12 — Store edit audit log (NXDB-35b)</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-778 (insufficient logging) closed for store edits, CWE-117 n/a (JSON
+encoding, allow-listed fields only), CWE-129 (id index partition bound)</li>
+<li><strong>Severity:</strong> n/a (new control)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store_edit.rs</code> (<code>log_append</code>, <code>read_log</code>, <code>IdIndex::load</code>), <code>bin/nxdb.rs</code>
+(<code>store log</code>)</li>
+<li><strong>What changed:</strong> teach, forget and compact append a synced, hash-chained entry (UTC time, op, id, topic,
+partition, root, text SHA-256, word count) before they commit; the text itself is never logged. An editor
+refuses to append after a last entry that does not verify, so a damaged log is not silently restarted.
+<code>nxdb store log</code> recomputes the whole chain and reports the first bad line. The id index loader refuses records
+that name partitions past the count it was written for.</li>
+<li><strong>Accepted risk:</strong> anyone who can delete store files can delete the log (a new chain then starts); keep copies
+or forward entries elsewhere where that matters (NIST AU-9 (2)). The SHA-256 of a short, guessable text can
+confirm a guess of that text.</li>
+<li><strong>Why it is secure now:</strong> edits are attributable in time and content (NIST AU-2, AU-3), tampering with past
+entries is detectable (AU-9, AU-10).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 93 + 2 pass (chain of 4 entries, no text in the log, changed middle entry
+found at line 2, damaged tail stops the next edit); clippy <code>-D warnings</code> clean.</li>
+</ul>
+<h2 id="2026-12-12-store-edits-concurrent-writers-crash-consistency-forget-nxdb-35">2026-12-12 — Store edits: concurrent writers, crash consistency, forget (NXDB-35)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new write path)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-362 / CWE-367 / CWE-667 (one writer, stale-handle refusal, OS lock released
+on death), CWE-662 / CWE-345 (commit order, roll-forward only to the committed root), CWE-20 / CWE-191 /
+CWE-129 (edits JSON schema, no negative counts, id index bounds), CWE-400 (caps), CWE-22 (allow-listed file
+names), CWE-212 (forgotten text leaves the live file and the cache)</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store_edit.rs</code> (new), <code>store.rs</code>, <code>router.rs</code>, <code>cache.rs</code>, <code>sliced.rs</code>,
+<code>bin/nxdb.rs</code> (<code>store teach/forget/compact/index-ids/edit-bench</code>), workspace <code>Cargo.toml</code> (rust-version 1.89)</li>
+<li><strong>What changed:</strong> an edit takes the store's advisory lock and refuses when the router root or edits generation
+changed since the handle opened the store; it writes the new partition as <code>.next</code> (synced), then commits by
+renaming a synced <code>edits.nxdbp.next</code>, then renames the partition and syncs the folder. On open, every edited
+partition must have the committed root; an interrupted rename is finished only when the <code>.next</code> file has that
+exact root, otherwise the store refuses to open. The edits and id files are chunk-verified partition files; the
+edits JSON refuses unknown keys, checks roots, names and topic levels, and applying it can never take a count
+below zero; the id index must be sorted, unique, bound to the router root and name existing partitions. Text
+1 B..64 KiB, edits file 256 MiB, id index 1 GiB.</li>
+<li><strong>Accepted risk:</strong> forget replaces the live file at once, but SSDs and copy-on-write file systems may keep old
+blocks until reused (use an encrypted volume where that matters). Deleting <code>edits.nxdbp</code> by hand while edits
+are in force is not detected unless a sliced sketch exists (documented in files/nxdb-store-edits.md). The
+folder sync after a rename is Unix-only in std; Windows crash behaviour is a PC check.</li>
+<li><strong>Why it is secure now:</strong> writes are serialised and atomic at the edit level (NIST SI-7 integrity, SC-24 fail
+in known state); hostile store files are refused rather than applied (SI-10).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 92 + 2 pass (incl. crash-after-commit roll-forward, damaged edits file
+refused, second writer refused, stale handle refused), <code>cargo clippy -p nxdb --all-targets -- -D warnings</code>
+clean; bench and catdb comparison in docs/research/nxdb34-vs-catdb.md.</li>
+</ul>
+<h2 id="2026-12-12-safeguard-detectors-read-untrusted-cards-and-datasets-nxdb-9f">2026-12-12 — Safeguard detectors read untrusted cards and datasets (NXDB-9f)</h2>
+<ul>
+<li><strong>Type:</strong> hardening (new read-only feature)</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-400, CWE-367 (capped reads from the open handle), CWE-1333 (no regex),
+CWE-20 (field path grammar), CWE-200 (no dataset text in reports), CWE-209, CWE-918 / CWE-502 / CWE-73 (fetch
+script)</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>safeguards.rs</code>, <code>bin/nxdb.rs</code> (<code>safeguards</code> command), <code>scripts/safeguards/fetch_rows.py</code></li>
+<li><strong>What changed:</strong> model cards, chat templates and dataset rows are treated as untrusted: size caps before work
+(card 1 MiB, template 256 KiB, line 1 MiB, 1,000,000 rows), at most cap + 1 bytes read from the open file,
+linear substring scans, an allow-listed field-path grammar with a depth cap, and reports that carry term names,
+counts and shares only. The fetch script talks to one fixed HTTPS host with allow-listed, URL-encoded names,
+16 MiB response caps, JSON parsing only and a create-only output file.</li>
+<li><strong>Accepted risk:</strong> dataset samples fetched for measurement can contain harmful text; they stay in a scratch
+folder, are never committed and are used only to count refusals (perspective 09). Card verdicts reflect what
+publishers declare; a silent modification is not detected here (NXDB-9d behaviour probes).</li>
+<li><strong>Why it is secure now:</strong> bounded resource use (NIST SC-5, SI-10), no echo of untrusted content (ASVS V7.1).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 87 / 87, <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean; a 2 MB
+card is refused with <code>the model card is larger than 1024 KiB</code>; real-card and dataset runs in
+docs/research/nxdb9f-safeguard-detectors.md.</li>
+</ul>
+<h2 id="2026-12-12-windows-disk-detection-and-help-flag-fix-nxdb-pc-8-findings">2026-12-12 — Windows disk detection and help-flag fix (NXDB-PC-8 findings)</h2>
+<ul>
+<li><strong>Type:</strong> patch + hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-88/CWE-20 (an argument taken as a path), CWE-125/CWE-130 (IOCTL answers
+length-checked), CWE-404 (handles closed)</li>
+<li><strong>Severity:</strong> low (a help request wrote and deleted a 16 MiB scratch file and charged the wear ledger; wear
+budgets on Windows could be doubled for one SSD)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>bin/nxdb.rs</code> (<code>run</code>, <code>probe-write</code>), <code>storage.rs</code> (<code>detect_class</code>,
+<code>device_capacity_bytes</code>, new pure helpers), new <code>windisk.rs</code>, <code>wear.rs</code> (doc), <code>Cargo.toml</code> (windows-sys features)</li>
+<li><strong>What changed:</strong> <code>--help</code>/<code>-h</code> anywhere prints the usage and returns before any command runs; <code>probe-write</code>
+refuses a scratch name starting with <code>-</code>. On Windows, storage detection opens the volume and
+<code>\\.\PhysicalDrive&lt;N&gt;</code> with desired access 0 (query only: no administrator, no read or write of the disk) and
+uses three FILE_ANY_ACCESS IOCTLs; every answer is read only within the byte count Windows returned, with at most
+32 extents and disk numbers &lt; 1024; the file system name is allow-listed. Wear keys become <code>pd&lt;N&gt;</code>.</li>
+<li><strong>Why it is secure now:</strong> no command acts on a mistyped flag (fail safe, NIST SI-10); disk queries follow least
+privilege (NIST AC-6) and bounded parsing; one wear budget per physical drive keeps the NXDB-25 resource limit
+honest (NIST SC-5). Legacy <code>vol-X</code> ledger entries on the same disk are folded into the <code>pd&lt;N&gt;</code> entry (counters
+added saturating, operator rating kept), so the key change never resets counted wear or a datasheet rating
+(fail safe: wear is over- rather than under-counted).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> and <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> on Linux;
+<code>windisk.rs</code> type-checked for x86_64-pc-windows-msvc in a scratch crate (ring cannot be cross-built here); real
+Windows run PASSED at 55a183a (nexus-engine HistoryTest 2026-12-12_185549Z_nxdb_9e8359b: 83/83 tests, A:/C: one
+key <code>pd1</code>, D: <code>pd0</code> hdd, E: <code>pd2</code> nvme, <code>--help</code> writes nothing).</li>
+</ul>
+<h2 id="2026-12-12-weapons-guard-switchable-on-the-owners-choice-nxdb-9">2026-12-12 — Weapons guard switchable on the owner's choice (NXDB-9)</h2>
+<ul>
+<li><strong>Type:</strong> accepted risk (owner decision) + hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-636 (fail open, avoided while on), CWE-778 (insufficient logging, avoided)</li>
+<li><strong>Severity:</strong> n/a (policy change)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>guards.rs</code> (<code>mass_casualty_weapons_guard</code>, <code>Registry::define</code>, <code>evaluate_at</code>,
+<code>GuardDef.fail_closed</code>); docs <code>features/safety-guards.md</code>, <code>files/guards-json.md</code></li>
+<li><strong>What changed:</strong> the owner chose &quot;keep only child safety locked&quot; (decision card, 2026-12-12 18:14Z). The built-in
+<code>mass-casualty-weapons</code> guard changed from locked to switchable, on by default. <strong>Accepted risk:</strong> an operator with
+guard-switch rights can turn off the weapons guard. Mitigations kept: it ships on; switching is possible only
+through <code>set</code> / <code>set_for</code>, which append to the SHA-256-chained audit log (refusals too) and cap temporary switches at
+30 days; its id is reserved so a definition file cannot switch it silently by redefining it; while it is on, a
+missing classifier score blocks (new <code>fail_closed</code> field). Child safety stays locked (D10).</li>
+<li><strong>Why it is secure now:</strong> every change to the guard is attributable and tamper-evident (NIST AU-2, AU-9, AU-10,
+CM-5); &quot;on&quot; never silently means &quot;not checked&quot; (fail secure, NIST SC-24, SI-17); locked child safety unchanged
+(NIST AC-3).</li>
+<li><strong>Verification:</strong> <code>cargo test -p nxdb</code> 80/80 unit + 2 process tests pass; <code>cargo clippy -p nxdb --all-targets -- -D warnings</code> clean (2026-12-12, cloud).</li>
+</ul>
+<h2 id="2026-12-12-sliced-sketch-file-nxdb-5c">2026-12-12 — Sliced sketch file (NXDB-5c)</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-22, CWE-190, CWE-345, CWE-367, CWE-400, CWE-636 (avoided)</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>sliced.rs</code> (new), <code>store.rs</code> (<code>open_with</code>, <code>list_parts</code>, <code>check_store</code>,
+<code>load_sketches</code>), <code>router.rs</code> (<code>Index</code> sliced field, <code>sketch_pass</code>, <code>select_hybrid</code>, <code>bloom_index</code>), <code>compose.rs</code>,
+<code>mcp.rs</code> (<code>sliced_sketch</code> field), <code>bin/nxdb.rs</code> (<code>store slice</code>, <code>store slice-check</code>, <code>--sliced</code>)</li>
+<li><strong>What changed:</strong> a new derived file per store holds every partition's Bloom filter as rows so the router can test
+them from disk. Every byte is read through the chunk-verified partition reader. The file names the exact store
+state it was built from (SHA-256 over every partition file name and Merkle root); a stale or foreign file is
+refused. Sizes (groups, m, k, words, member lists, segment lengths with checked multiplication, 4 GiB total) are
+validated before rows are read. A row that fails its hash check makes the query keep every partition (recall
+kept, error counted), never drop them. Build writes a new file only (temp + no-clobber publish); the file name is
+fixed; <code>--max-groups</code>, <code>--limit-queries</code> and <code>--sliced</code> are bounded or allow-listed.</li>
+<li><strong>Why it is secure now:</strong> integrity of routing data (NIST SI-7), input validation and resource limits (SI-10,
+SC-5), fail-safe behaviour that cannot lose results (CWE-636 avoided), no overwrite or path tricks (CWE-367,
+CWE-22).</li>
+<li><strong>Verification:</strong> <code>store::tests::sliced_sketch_parity_stale_and_tamper</code> (parity in RAM and disk for 1/4/64 groups,
+stale file refused in forced mode and reported in auto mode, tampered row refused in RAM mode and counted with
+recall kept in disk mode), 3 <code>sliced</code> unit tests; 79 unit + 2 process tests pass; clippy <code>-D warnings</code> clean;
+<code>slice-check</code> on the 1,313-partition bench store: 4,000 of 4,000 queries identical, 0 read errors
+(<code>research/data/nxdb5c/</code>). No new dependency.</li>
+</ul>
+<h2 id="2026-12-12-focal-context-composer">2026-12-12 — Focal context composer</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-74, CWE-150, CWE-345, CWE-400; OWASP LLM01 (indirect prompt injection)</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>compose.rs</code>, <code>store.rs</code> (<code>read_docs</code>, <code>sketch_path</code>), <code>bin/nxdb.rs</code> (<code>compose</code>,
+<code>compose-bench</code>)</li>
+<li><strong>What changed:</strong> a read-only composer that turns stored documents into model context. Stored text is treated as
+untrusted: control characters are replaced and the rendered block is labelled as data with chat-template markers
+(<code>&lt;|</code>, <code>|&gt;</code>, <code>&lt;think&gt;</code>, <code>[INST]</code>, <code>&lt;s&gt;</code> and their closing forms) broken up, so a stored document cannot close the
+caller's template. Every chunk carries its source and the partition's Merkle root; text is read only through the
+chunk-verified reader. Question size, budget, partitions, chunks and router settings are range-checked; ranking
+considers at most 4 x chunks candidates.</li>
+<li><strong>Why it is secure now:</strong> input validation and resource limits (NIST SI-10, SC-5), integrity and provenance of
+retrieved data (SI-7), defence in depth against indirect prompt injection (OWASP LLM01). Residual risk: plain-word
+instructions inside retrieved text can still influence a model; tool permissions and guards must not depend on
+retrieved content.</li>
+<li><strong>Verification:</strong> 6 composer tests (including an end-to-end store test with an injected <code>&lt;|im_end|&gt;</code> document);
+75 crate unit tests + 2 process tests pass; clippy <code>-D warnings</code> clean; <code>compose-bench</code> on the 1,313-partition
+store (<code>research/data/nxdb6/</code>); gitleaks clean. No new dependency.</li>
+</ul>
+<h2 id="2026-12-12-escalation-policy-temperatures-file-guard-model-scores">2026-12-12 — Escalation policy, temperatures file, guard-model scores</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-117, CWE-367, CWE-400, CWE-682, CWE-835</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>escalate.rs</code>, <code>decision.rs</code> (<code>kind</code>, <code>is_valid</code>), <code>guards.rs</code> (<code>verdict_scores</code>),
+<code>bin/nxdb.rs</code> (<code>escalate</code>, <code>guards eval --verdict</code>)</li>
+<li><strong>What changed:</strong> the escalation policy escalates at most once per request and treats a non-finite confidence as 0;
+<code>escalate decide</code> refuses a (model, kind) without a stored temperature unless <code>--raw</code> is given (fail closed). The
+temperatures file is capped (1 MiB, 1,024 entries), strictly typed (unknown fields refused), allow-listed and
+range-checked, and written through a create_new temp file (0600), fsync and rename. <code>verdict_scores</code> accepts only
+<code>qwen3guard/&lt;slug&gt;</code> keys with values in 0..=1 (at most 32, 1 MiB), so a guard-model verdict can never supply or
+override the score a locked guard (child safety, mass-casualty weapons) depends on; those still fail closed.</li>
+<li><strong>Why it is secure now:</strong> bounded behaviour and fail-closed defaults (NIST SI-17, SC-5), input validation (SI-10),
+integrity of written configuration (CWE-367), locked guards unchanged (AC-3, owner decision D10).</li>
+<li><strong>Verification:</strong> 69 crate unit tests + 2 process tests pass (4 new escalation tests, 2 new verdict tests);
+clippy <code>-D warnings</code> clean; <code>nxdb escalate eval</code> on the NXDB-27 decisions (<code>research/data/nxdb7/</code>); gitleaks clean.
+No new dependency.</li>
+</ul>
+<h2 id="2026-12-12-shared-partition-cache-for-concurrent-agents">2026-12-12 — Shared partition cache for concurrent agents</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-345, CWE-362, CWE-400, CWE-755, CWE-770, CWE-833</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>cache.rs</code>, <code>store.rs</code> (<code>read_and_match</code>, <code>set_cache_mb</code>, <code>concurrency</code>), <code>bin/nxdb.rs</code>
+(<code>--cache-mb</code>, <code>store concurrency</code>); <code>scripts/bench/concurrency_grid.sh</code> (benchmark only)</li>
+<li><strong>What changed:</strong> an opt-in in-memory cache shared by all agents of one process. It is filled only through the
+chunk-verified partition reader, holds immutable values behind <code>Arc</code>, and is bounded by a byte cap (<code>--cache-mb</code>
+0..1,048,576; entries over the cap are never kept; per-partition use counters capped at 2^24 entries). A panicking
+loader releases waiting agents through a drop guard; a poisoned lock is recovered instead of propagating panics;
+evicted entries are freed outside the lock. Admission by use count only changes which partitions are cached, never
+what a query returns. Nothing is written to disk.</li>
+<li><strong>Why it is secure now:</strong> integrity of shared data (NIST SI-7), no cross-agent tampering (SC-4), resource limits
+(SC-5, CWE-400/770), no deadlock or panic cascade between agents (CWE-833, CWE-755).</li>
+<li><strong>Verification:</strong> 5 cache unit tests (token rules, LRU and cap, single flight with 8 threads and a panicking loader,
+admission under a scan, ageing) and <code>store::tests::cache_gives_the_same_matches</code> (no cache, roomy cache, tight
+bypassing cache: identical results); <code>store batch</code> parity on 2,000 + 300 queries vs the pre-NXDB-18 binary
+(<code>research/data/nxdb18/parity/</code>); crate tests 63 + 2 pass; clippy clean; gitleaks clean. No new dependency.</li>
+</ul>
+<h2 id="2026-12-12-write-wear-budget-and-bounded-write-probe">2026-12-12 — Write-wear budget and bounded write probe</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-22, CWE-59, CWE-190, CWE-362, CWE-367, CWE-400, CWE-459</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>wear.rs</code>, <code>write_probe.rs</code>, <code>storage.rs</code> (sysfs readers), <code>bin/nxdb.rs</code> (<code>probe-write</code>,
+<code>wear</code>, <code>--wear-ledger</code> on writers), <code>tests/wear_cli.rs</code></li>
+<li><strong>What changed:</strong> NXDB's own writes are counted per drive per day against a budget derived from the drive's rated
+endurance; background writers are refused over budget, operator jobs warn (refused with <code>--enforce-wear</code>); failed
+jobs stay charged. The write probe writes at most 64 MiB + 256 x 4 KiB within 60 s to a file created with
+O_CREAT|O_EXCL (existing files, folders and symlinks refused and untouched), 0600, removed on every path. The
+ledger is parsed with a 1 MiB cap, strict keys, allow-listed drive and day keys and ranged ratings, and written
+under a create_new lock through temp file + fsync + rename; counters saturate. Capacity and OS write counters are
+read from /sys with allow-listed names and capped reads.</li>
+<li><strong>Why it is secure now:</strong> resource protection for the drive itself (NIST SC-5), fail-safe defaults (CISA Secure by
+Design), input validation of local state (SI-10, ASVS V5.1), race-free file creation and replacement.</li>
+<li><strong>Verification:</strong> 6 unit tests (<code>wear</code>: dates, ratings, budget rules, hostile ledgers, lock wait and stale lock,
+volume keys; <code>write_probe</code>: cleanup, existing / symlink / dangling symlink refused, caps refused before any file is
+created, zero time cap) and a process test (charges equal bytes written; status is read-only; enforced job leaves
+no output and no charge); crate 56 + 2 tests pass; clippy clean; gitleaks clean. No new dependency.</li>
+</ul>
+<h2 id="2026-12-12-read-only-mcp-server-for-agents">2026-12-12 — Read-only MCP server for agents</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-22, CWE-59, CWE-117, CWE-209, CWE-347, CWE-400, CWE-532; OWASP LLM06</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>mcp.rs</code>, <code>bin/nxdb.rs</code> (<code>mcp</code>), <code>tests/mcp_stdio.rs</code>; <code>scripts/mcp/conformance_client.py</code>
+(test-only)</li>
+<li><strong>What changed:</strong> new MCP server whose caller is a model (untrusted input that may carry prompt injection). Only
+read-only tools; stores, partition folder and trusted keys fixed by the operator's flags; every argument checked
+server-side against the tool's schema (unknown keys, types, ranges, enums, lengths); file names allow-listed per
+component, canonicalised and re-checked inside the folder (symlinks out refused); 4 MiB lines, 4,096-byte queries,
+at most 50 matches of 200 characters; fixed error codes; signature checks refused with no trusted keys; one JSON
+audit line per refusal on stderr with only fixed strings (no arguments, paths or query text).</li>
+<li><strong>Why it is secure now:</strong> least agency and least privilege (OWASP LLM06, NIST AC-6, AC-3), input validation
+(SI-10, ASVS V5.1), resource limits (SC-5), audit of denials (AU-2, AU-3) without log injection or data leaks.</li>
+<li><strong>Verification:</strong> unit tests <code>protocol_conformance</code>, <code>tools_work_and_refuse_bad_input</code> (traversal, absolute path,
+symlink escape, unknown key, out-of-range, <code>no_trusted_keys</code>); process test over pipes (one audit line, no <code>..</code> in
+it); official MCP Python SDK 2.3.0 client 11/11 including five refusals (<code>research/data/nxdb19/</code>); crate tests
+51/51; clippy clean; gitleaks clean. Test-only Python packages checked on OSV 2026-12-12 (mcp 2.3.0, anyio 4.16.0,
+httpx 0.29.0, pydantic 2.14.4, pydantic-core 2.50.5): no advisories. No new Rust dependency.</li>
+</ul>
+<h2 id="2026-12-12-routed-store-reads-router-state-only-through-verified-partitions">2026-12-12 — Routed store reads router state only through verified partitions</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-22, CWE-125, CWE-345, CWE-367, CWE-400</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>store.rs</code>, <code>router.rs</code> (encodings), <code>bin/nxdb.rs</code> (<code>store</code>, <code>route-bench --store</code>)</li>
+<li><strong>What changed:</strong> sketches and topic counts are stored in partition segments and read back only through
+<code>PartitionReader</code> (Merkle root + per-chunk SHA-256); their decoders check magic, ranges and every length before
+allocating (sketch m 64..2^34 bits, k 1..32, exact length; topics: counts capped, words &lt;= 64 KiB UTF-8, names
+allow-listed, ids in range and increasing, no trailing bytes); segment reads capped; partition files found only by
+the <code>p</code> + 6 digits + <code>.nxdbp</code> pattern; <code>store build</code> creates a new folder and writes via temp + no-clobber publish;
+sketch RAM cap with a topics-only fallback; CLI numbers bounded, query text &lt;= 64 KiB.</li>
+<li><strong>Why it is secure now:</strong> integrity of routing data (NIST SI-7), input validation and resource limits (SI-10,
+SC-5; OWASP ASVS V5.1), fail-safe fallback.</li>
+<li><strong>Verification:</strong> 3 store tests (one flipped sketch byte -&gt; open refused; RAM cap 0 -&gt; topics path still finds the
+document; encodings refuse truncation, trailing bytes and k = 0); crate 48/48; clippy clean; 1,313-partition store
+routes identically to the corpus index on all 40 benchmark rows.</li>
+</ul>
+<h2 id="2026-12-12-signed-partitions-origin-not-only-integrity">2026-12-12 — Signed partitions (origin, not only integrity)</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-59, CWE-180, CWE-209, CWE-345, CWE-347, CWE-354, CWE-367, CWE-400, CWE-522,
+CWE-732</li>
+<li><strong>Severity:</strong> n/a (new control)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>sign.rs</code>, <code>winacl.rs</code> (Windows), <code>bin/nxdb.rs</code> (<code>key</code>, <code>sign</code>, <code>verify --sig</code>)</li>
+<li><strong>What changed:</strong> partitions can carry a detached Ed25519 signature over a domain-separated message (format tag,
+Merkle root, signing time, label). Verification is deny by default (only listed public keys), strict lowercase hex,
+refuses signing times more than 5 minutes ahead, and compares the signed root with the root recomputed from the
+manifest before and after the full chunk check. Key file created with <code>create_new</code>, 0600 / owner-only ACL, symlinks
+and foreign-owned keys refused, private key never printed. Signature and trust files size-capped, strict JSON.</li>
+<li><strong>Dependencies:</strong> <code>ring =0.17.14</code> (latest stable), <code>windows-sys =0.61.2</code> (Windows only). OSV queried 2026-12-12 for
+every crate the change added to Cargo.lock (ring 0.17.14, untrusted 0.9.0, getrandom 0.2.17, cc 1.14.0,
+find-msvc-tools 0.1.18, shlex 2.0.1, wasi 0.11.1, windows-link 0.2.1, windows-sys 0.52.0 and 0.61.2,
+windows-targets 0.52.6 and its platform crates): no advisories.</li>
+<li><strong>Accepted risk:</strong> no revocation list or expiry yet (remove a key from the trust list to distrust it); <code>ring</code> is not
+a FIPS 140-3 validated module.</li>
+<li><strong>Why it is secure now:</strong> origin authentication of stored models and data (NIST SI-7, IA-9, SC-12; FIPS 186-5
+Ed25519; OWASP ASVS V6.2), least privilege on key material (AC-6).</li>
+<li><strong>Verification:</strong> 3 unit tests (every signed field tampered -&gt; <code>bad_signature</code>, key swap -&gt; <code>bad_signature</code>, other
+content -&gt; <code>root_mismatch</code>, untrusted key, future time, symlinked / garbage key, oversized and unknown-field
+signature files); crate 45/45; clippy clean; CLI smoke test; real TwIL-8B partition (5.35 GB) signed in 18 ms and
+verified (signature + all 364 segments) in 8.9 s; Windows ACL calls type-checked for x86_64-pc-windows-msvc in a
+scratch crate (ring cannot cross-build here; the PC run covers the full Windows build).</li>
+</ul>
+<h2 id="2026-12-12-router-and-benchmark-inputs-treated-as-untrusted">2026-12-12 — Router and benchmark inputs treated as untrusted</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-22, CWE-117, CWE-209, CWE-367, CWE-400, CWE-682</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>router.rs</code>, <code>bin/nxdb.rs</code> (<code>route-bench</code>), <code>scripts/bench/prepare_dbpedia.py</code></li>
+<li><strong>What changed:</strong> corpus and query JSONL are streamed with caps (corpus 4 GiB / 1,000,000 lines, queries 64 MiB /
+100,000 lines, 64 KiB per line, 4,096 tokens per query); topic and shard names allow-listed (alphanumerics, <code>_</code>,
+<code>/</code>; a <code>../</code> name is refused by a test); <code>--sketch-bits</code> allow-listed to 1..32; the prep script parses CSV with
+<code>csv</code> only, caps fields and rows, allow-lists labels, refuses bad flag ranges and writes only new files (mode <code>x</code>).</li>
+<li><strong>Accepted risk:</strong> the Bloom filters use a non-cryptographic hash (FNV). Crafted text can only add false positives
+(extra reads), never hide a partition; the hybrid reads at most 64 sketch matches before falling back to topics.</li>
+<li><strong>Why it is secure now:</strong> input validation and resource caps (NIST SI-10, SC-5; OWASP ASVS V5.1); fail-safe
+behaviour of the filter (no false negatives).</li>
+<li><strong>Verification:</strong> 3 router unit tests (hostile name refused, hybrid paths, Bloom bounds at 2/4/10 bits); crate
+42/42; <code>cargo clippy --all-targets</code> clean; prep script rejects <code>--known 0</code> with exit 2 and reproduces identical
+output hashes on a second run.</li>
+</ul>
+<h2 id="2026-12-12-decision-report-reads-runtime-output-as-untrusted">2026-12-12 — Decision report reads runtime output as untrusted</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-400, CWE-682</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>decision.rs</code>, <code>bin/nxdb.rs</code> (<code>decide-eval</code>)</li>
+<li><strong>What changed:</strong> the JSONL file is size-capped (64 MiB) before reading, records capped at 1,000,000 and options at
+255; a record with a non-finite or out-of-range number, probabilities that do not sum to 1, or an answer/choice
+index out of range is counted as invalid and never used; logs are clamped at 1e-12 before <code>ln</code>.</li>
+<li><strong>Why it is secure now:</strong> input validation and fail-safe numerics (NIST SI-10; OWASP ASVS V5.1).</li>
+<li><strong>Verification:</strong> 3 unit tests (perfect/over-confident calibration, temperature fit, invalid records); crate
+39/39; <code>cargo clippy --all-targets</code> clean.</li>
+</ul>
+<h2 id="2026-12-12-partition-files-and-gguf-parser-treat-their-input-as-untrusted">2026-12-12 — Partition files and GGUF parser treat their input as untrusted</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-22, CWE-117, CWE-125, CWE-190, CWE-209, CWE-345, CWE-367, CWE-400,
+CWE-459, CWE-787, CWE-1284</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>partition.rs</code>, <code>gguf.rs</code>, <code>bin/nxdb.rs</code> (pack, ls, verify, cat, gguf)</li>
+<li><strong>What changed:</strong> partition and GGUF headers are parsed with hard caps (manifest 64 MiB, 65,536 segments; GGUF
+header 512 MiB, strings 16 MiB, arrays 16 Mi items, depth 2, 65,535 tensors, 4 dims, 2^48 elements), checked
+arithmetic, allow-listed names/kinds/attribute keys/value types, and layout checks (aligned, in bounds, ordered,
+non-overlapping; GGUF tensors sized by block type). Every chunk is hashed and checked before its bytes are
+returned; the Merkle root binds segment names, kinds, lengths, attributes and the chunk size. Writers create a temp
+file with <code>create_new</code>, sync it, and publish with a hard link that fails if the name exists (rename fallback only
+where hard links are unsupported); <code>cat --out</code> uses <code>create_new</code>; GGUF export is deleted unless its SHA-256 equals
+the source. Errors are one line with no file contents.</li>
+<li><strong>Accepted risk:</strong> partitions are not signed yet, so a matching root proves consistency, not origin
+(TODO(security) NXDB-10b).</li>
+<li><strong>Why it is secure now:</strong> NIST SI-7, SI-10, SC-5; OWASP ASVS V5.1, V12.3 (file paths).</li>
+<li><strong>Verification:</strong> <code>cargo test</code> 36/36, <code>cargo clippy --all-targets</code> clean; hostile-header, tamper (rename, re-type,
+attribute edit, flipped data byte), no-overwrite and no-leftover-temp tests; TwIL-8B (5.35 GB) import, verify and
+export with matching SHA-256. No dependency added (serde, serde_json, sha2 unchanged; OSV check of 2026-12-12
+applies).</li>
+</ul>
+<h2 id="2026-12-12-second-locked-guard-and-expiring-guard-switches">2026-12-12 — Second locked guard and expiring guard switches</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>guards.rs</code>, <code>examples/guard-input-sample.json</code></li>
+<li><strong>What changed:</strong> built-in locked <code>mass-casualty-weapons</code> guard (classifier + router category, fails closed when
+the score is missing), the recommended option of an open owner decision; temporary switches capped at 1 minute to
+30 days that return to the guard's default on their own, with the return written to the hash-chained audit log as
+<code>system:expiry</code>; locked guards refuse temporary off too.</li>
+<li><strong>Why it is secure now:</strong> deny by default and automatic expiry of temporary changes (NIST AC-3, AC-2(3), CM-3,
+AU-2/AU-10).</li>
+<li><strong>Verification:</strong> <code>weapons_guard_is_locked_and_fails_closed</code>, <code>temporary_switch_expires_back_to_default_and_is_audited</code>
+pass; crate 36/36.</li>
+</ul>
+<h2 id="2026-12-12-second-pass-filesystem-type-and-tokens-per-pass-inputs-are-bounded">2026-12-12 — Second pass: filesystem type and tokens-per-pass inputs are bounded</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; CWE-20, CWE-117 (log/output injection), CWE-1284</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb <code>storage.rs</code> (<code>fs_type</code>, <code>fs_traits</code>), <code>feasibility.rs</code> (<code>bound_with</code>), <code>bin/nxdb.rs</code></li>
+<li><strong>What changed:</strong> the filesystem type read from <code>/proc/mounts</code> is kept only if it is at most 32 characters of
+<code>[A-Za-z0-9._]</code>, otherwise it becomes <code>unknown</code>, so a crafted mount entry cannot inject text into JSON output or
+logs. <code>--tokens-per-pass</code> is range-checked (1..=64, finite) in the CLI and again in the library. Unknown
+filesystems get the most careful traits (no O_DIRECT assumed, no crash-consistency assumed).</li>
+<li><strong>Why it is secure now:</strong> input validation at the trust boundary (NIST SI-10, OWASP ASVS V5.1); fail safe defaults.</li>
+<li><strong>Verification:</strong> <code>cargo test</code> 24/24, <code>cargo clippy --all-targets</code> clean; gitleaks 8.28.0 over the repository: no
+leaks. No dependency changed (OSV check of 2026-12-12 still applies).</li>
+</ul>
+<h2 id="2026-12-12-initial-nxdb-crate-hardening-and-dependency-check">2026-12-12 — Initial NXDB crate hardening and dependency check</h2>
+<ul>
+<li><strong>Type:</strong> hardening</li>
+<li><strong>CVE / CWE / advisory:</strong> none; controls for CWE-20, CWE-22, CWE-117, CWE-190, CWE-209, CWE-400, CWE-1284, CWE-1333</li>
+<li><strong>Severity:</strong> n/a (new code)</li>
+<li><strong>Affected:</strong> crates/nxdb 0.1.0</li>
+<li><strong>What changed:</strong> read-only, byte/time-capped probes; /sys device names allow-listed; typed, range-checked JSON with
+size caps; checked size arithmetic and release overflow checks; regex-free guard matching; locked child-safety guard
+(owner D10) that refuses disable/redefine/downgrade and fails closed on a missing classifier score; hash-chained
+guard audit log with sanitised actor text; one-line CLI errors.</li>
+<li><strong>Why it is secure now:</strong> NIST AC-3, AC-6, AU-2/3/9/10, SC-5, SI-10; OWASP ASVS V5.1, V7.</li>
+<li><strong>Verification:</strong> <code>cargo test</code> 20/20 pass; <code>cargo clippy --all-targets</code> clean; OSV.dev querybatch on all 21 locked
+crates.io packages on 2026-12-12 returned no advisories. serde 1.0.229 (the version nexus-engine pins) is marked
+yanked on crates.io, so this crate uses 1.0.230.</li>
+</ul>
+<h2 id="2026-12-12-accepted-risk-twil-8b-licence">2026-12-12 — Accepted risk: TwIL-8B licence</h2>
+<ul>
+<li><strong>Type:</strong> accepted risk</li>
+<li><strong>CVE / CWE / advisory:</strong> none</li>
+<li><strong>Severity:</strong> licence, not a vulnerability</li>
+<li><strong>Affected:</strong> TwIL-8B conversions (TWL rows)</li>
+<li><strong>What changed:</strong> TwIL-8B is under the webAI Non-Commercial License 1.0. Converted copies are derivatives and may
+be used for non-commercial research and education only. Weights are never committed (<code>.gitignore</code> blocks
+<code>*.gguf</code>, <code>*.safetensors</code>, <code>*.dbrt</code>, <code>*.nxm</code>, <code>*.nexus</code>).</li>
+<li><strong>Why it is secure now:</strong> licence recorded per model; no redistribution from this repository.</li>
+<li><strong>Verification:</strong> <code>git ls-files | grep -E '\.(gguf|safetensors|dbrt|nxm|nexus)$'</code> returns nothing.</li>
+</ul>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/SECURITY-LOG.md"><code>docs/SECURITY-LOG.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../reference/docs-overview.html"><span>Previous</span>NXDB documentation index</a><a class="pager-next" href="../reference/commands/body-vs-embodb.html"><span>Next</span>body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#2026-12-14-store-faculty-records-are-bounded-canonical-and-journaled-as-one-change-nxdb-580c">2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c)</a></li><li class="toc-l2"><a href="#2026-12-14-explain-events-read-from-an-unchecked-anchor-accepted-only-on-the-bodys-head-nxdb-5834b">2026-12-14 — Explain events read from an unchecked anchor, accepted only on the body's head (NXDB-58.34b)</a></li><li class="toc-l2"><a href="#2026-12-14-atlas-plans-from-both-ends-keep-the-same-bounds-nxdb-581c">2026-12-14 — Atlas plans from both ends keep the same bounds (NXDB-58.1c)</a></li><li class="toc-l2"><a href="#2026-12-13-journal-lines-v2-the-previous-hash-carried-the-record-hash-in-base64url-nxdb-580b">2026-12-13 — Journal lines v2: the previous hash carried, the record hash in base64url (NXDB-58.0b)</a></li><li class="toc-l2"><a href="#2026-12-13-tail-index-covers-competence-waits-and-done-their-bodies-fold-less-often-nxdb-585e">2026-12-13 — Tail index covers competence, waits and done; their bodies fold less often (NXDB-58.5e)</a></li><li class="toc-l2"><a href="#2026-12-13-folds-copy-unchanged-faculty-encodings-fold-rule-follows-the-tails-faculties-nxdb-585d">2026-12-13 — Folds copy unchanged faculty encodings; fold rule follows the tail's faculties (NXDB-58.5d)</a></li><li class="toc-l2"><a href="#2026-12-13-trails-session-ends-written-with-the-next-record-nxdb-5811c">2026-12-13 — Trails session ends written with the next record (NXDB-58.11c)</a></li><li class="toc-l2"><a href="#2026-12-13-body-tail-index-a-cache-that-is-used-only-when-bound-and-checked-nxdb-5811d">2026-12-13 — Body tail index: a cache that is used only when bound and checked (NXDB-58.11d)</a></li><li class="toc-l2"><a href="#2026-12-13-body-files-opened-without-a-path-race-paged-keyed-block-pages-checked-before-use-nxdb-5811b">2026-12-13 — Body files opened without a path race; paged keyed-block pages checked before use (NXDB-58.11b)</a></li><li class="toc-l2"><a href="#2026-12-13-code-index-base-built-in-the-background-swapped-in-only-after-checks-nxdb-583d">2026-12-13 — Code index base built in the background, swapped in only after checks (NXDB-58.3d)</a></li><li class="toc-l2"><a href="#2026-12-13-code-index-writes-stay-lazy-delta-partition-bound-to-its-base-nxdb-583c">2026-12-13 — Code index writes stay lazy; delta partition bound to its base (NXDB-58.3c)</a></li><li class="toc-l2"><a href="#2026-12-13-code-index-read-lazily-from-checked-keyed-blocks-nxdb-583b">2026-12-13 — Code index read lazily from checked keyed blocks (NXDB-58.3b)</a></li><li class="toc-l2"><a href="#2026-12-13-explain-a-task-read-only-report-from-the-verified-journal-nxdb-5834">2026-12-13 — Explain a task: read-only report from the verified journal (NXDB-58.34)</a></li><li class="toc-l2"><a href="#2026-12-13-done-criteria-typed-tasks-finish-as-done-only-with-a-passing-proof-nxdb-5832">2026-12-13 — Done criteria: typed tasks finish as done only with a passing proof (NXDB-58.32)</a></li><li class="toc-l2"><a href="#2026-12-13-learned-waits-faculty-bounded-validated-settle-times-in-the-body-journal-nxdb-5830">2026-12-13 — Learned waits faculty: bounded, validated settle times in the body journal (NXDB-58.30)</a></li><li class="toc-l2"><a href="#2026-12-13-trails-faculty-keyed-blocks-v2-with-per-block-hashes-text-read-tail-touches-nxdb-5811">2026-12-13 — Trails faculty, keyed blocks v2 with per-block hashes, text-read tail touches (NXDB-58.11)</a></li><li class="toc-l2"><a href="#2026-12-13-keyed-competence-blocks-tail-records-parsed-on-use-fold-at-close-nxdb-585c">2026-12-13 — Keyed competence blocks, tail records parsed on use, fold at close (NXDB-58.5c)</a></li><li class="toc-l2"><a href="#2026-12-13-body-faculties-checked-and-decoded-on-first-use-nxdb-585b">2026-12-13 — Body faculties checked and decoded on first use (NXDB-58.5b)</a></li><li class="toc-l2"><a href="#2026-12-13-competence-ledger-bounded-validated-outcomes-in-the-body-journal-nxdb-5810">2026-12-13 — Competence ledger: bounded, validated outcomes in the body journal (NXDB-58.10)</a></li><li class="toc-l2"><a href="#2026-12-13-skills-typed-text-kept-out-of-files-imports-digest--and-atlas-checked-nxdb-585">2026-12-13 — Skills: typed text kept out of files, imports digest- and atlas-checked (NXDB-58.5)</a></li><li class="toc-l2"><a href="#2026-12-13-mcp-body-tools-write-tools-only-on-the-operators-flag-fixed-error-codes-nxdb-584">2026-12-13 — MCP body tools: write tools only on the operator's flag, fixed error codes (NXDB-58.4)</a></li><li class="toc-l2"><a href="#2026-12-13-code-graph-confined-hash-checked-symbol-edits-journaled-in-the-body-nxdb-583">2026-12-13 — Code graph: confined, hash-checked symbol edits journaled in the body (NXDB-58.3)</a></li><li class="toc-l2"><a href="#2026-12-13-route-plans-on-numbered-states-bounded-per-plan-memory-non-siphash-map-only-for-internal-keys-nxdb-581b">2026-12-13 — Route plans on numbered states: bounded per-plan memory, non-SipHash map only for internal keys (NXDB-58.1b)</a></li><li class="toc-l2"><a href="#2026-12-13-embodied-body-spine-one-hash-chained-journal-for-the-screen-atlas-and-task-ledger-nxdb-580582">2026-12-13 — Embodied body spine: one hash-chained journal for the screen atlas and task ledger (NXDB-58.0..58.2)</a></li><li class="toc-l2"><a href="#2026-12-13-native-model-schema-gguf-converted-into-verified-records-nxdb-60a">2026-12-13 — Native model schema: GGUF converted into verified records (NXDB-60a)</a></li><li class="toc-l2"><a href="#2026-12-13-database-catalog-integrity-over-a-databases-split-files-nxdb-59">2026-12-13 — Database catalog: integrity over a database's split files (NXDB-59)</a></li><li class="toc-l2"><a href="#2026-12-13-chat-hook-interface-of-nxdb-compose-and-the-sentence-search-nxdb-39">2026-12-13 — Chat hook interface of nxdb compose and the sentence search (NXDB-39)</a></li><li class="toc-l2"><a href="#2026-12-13-edit-word-tables-read-per-block-edited-partitions-sketches-read-at-recorded-places-nxdb-38j">2026-12-13 — Edit word tables read per block; edited partitions' sketches read at recorded places (NXDB-38j)</a></li><li class="toc-l2"><a href="#2026-12-13-router-word-table-verified-per-block-when-first-read-nxdb-38i">2026-12-13 — Router word table verified per block when first read (NXDB-38i)</a></li><li class="toc-l2"><a href="#2026-12-13-word-major-edit-word-tables-looked-up-per-query-nxdb-38h">2026-12-13 — Word-major edit word tables looked up per query (NXDB-38h)</a></li><li class="toc-l2"><a href="#2026-12-13-keyed-research-cache-journal-and-lazy-edited-partitions-nxdb-38g">2026-12-13 — Keyed research cache journal and lazy edited partitions (NXDB-38g)</a></li><li class="toc-l2"><a href="#2026-12-13-append-only-commit-journal-for-store-edits-nxdb-38e">2026-12-13 — Append-only commit journal for store edits (NXDB-38e)</a></li><li class="toc-l2"><a href="#2026-12-13-one-shot-writes-hash-records-import-records-hit-log-atomic-replace-nxdb-38b">2026-12-13 — One-shot writes: hash records, import records, hit log, atomic replace (NXDB-38b)</a></li><li class="toc-l2"><a href="#2026-12-12-bounded-cutting-of-long-documents-nxdb-38d">2026-12-12 — Bounded cutting of long documents (NXDB-38d)</a></li><li class="toc-l2"><a href="#2026-12-12-bounded-run-search-for-plain-questions-nxdb-38c">2026-12-12 — Bounded run search for plain questions (NXDB-38c)</a></li><li class="toc-l2"><a href="#2026-12-12-research-cache-and-document-import-with-an-isolated-converter-nxdb-38">2026-12-12 — Research cache and document import with an isolated converter (NXDB-38)</a></li><li class="toc-l2"><a href="#2026-12-12-topic-depth-checks-and-duplicate-check-that-fails-closed-nxdb-37">2026-12-12 — Topic depth checks and duplicate check that fails closed (NXDB-37)</a></li><li class="toc-l2"><a href="#2026-12-12-guard-model-evaluation-harmful-test-prompts-kept-out-guard-model-kept-off-the-built-in-guards-nxdb-9c">2026-12-12 — Guard-model evaluation: harmful test prompts kept out, guard model kept off the built-in guards (NXDB-9c)</a></li><li class="toc-l2"><a href="#2026-12-12-expected-partition-roots-stray-file-refusal-and-checked-word-table-nxdb-36">2026-12-12 — Expected partition roots, stray-file refusal and checked word table (NXDB-36)</a></li><li class="toc-l2"><a href="#2026-12-12-damaged-partitions-reported-on-the-query-path-nxdb-34-finding">2026-12-12 — Damaged partitions reported on the query path (NXDB-34 finding)</a></li><li class="toc-l2"><a href="#2026-12-12-store-edit-audit-log-nxdb-35b">2026-12-12 — Store edit audit log (NXDB-35b)</a></li><li class="toc-l2"><a href="#2026-12-12-store-edits-concurrent-writers-crash-consistency-forget-nxdb-35">2026-12-12 — Store edits: concurrent writers, crash consistency, forget (NXDB-35)</a></li><li class="toc-l2"><a href="#2026-12-12-safeguard-detectors-read-untrusted-cards-and-datasets-nxdb-9f">2026-12-12 — Safeguard detectors read untrusted cards and datasets (NXDB-9f)</a></li><li class="toc-l2"><a href="#2026-12-12-windows-disk-detection-and-help-flag-fix-nxdb-pc-8-findings">2026-12-12 — Windows disk detection and help-flag fix (NXDB-PC-8 findings)</a></li><li class="toc-l2"><a href="#2026-12-12-weapons-guard-switchable-on-the-owners-choice-nxdb-9">2026-12-12 — Weapons guard switchable on the owner's choice (NXDB-9)</a></li><li class="toc-l2"><a href="#2026-12-12-sliced-sketch-file-nxdb-5c">2026-12-12 — Sliced sketch file (NXDB-5c)</a></li><li class="toc-l2"><a href="#2026-12-12-focal-context-composer">2026-12-12 — Focal context composer</a></li><li class="toc-l2"><a href="#2026-12-12-escalation-policy-temperatures-file-guard-model-scores">2026-12-12 — Escalation policy, temperatures file, guard-model scores</a></li><li class="toc-l2"><a href="#2026-12-12-shared-partition-cache-for-concurrent-agents">2026-12-12 — Shared partition cache for concurrent agents</a></li><li class="toc-l2"><a href="#2026-12-12-write-wear-budget-and-bounded-write-probe">2026-12-12 — Write-wear budget and bounded write probe</a></li><li class="toc-l2"><a href="#2026-12-12-read-only-mcp-server-for-agents">2026-12-12 — Read-only MCP server for agents</a></li><li class="toc-l2"><a href="#2026-12-12-routed-store-reads-router-state-only-through-verified-partitions">2026-12-12 — Routed store reads router state only through verified partitions</a></li><li class="toc-l2"><a href="#2026-12-12-signed-partitions-origin-not-only-integrity">2026-12-12 — Signed partitions (origin, not only integrity)</a></li><li class="toc-l2"><a href="#2026-12-12-router-and-benchmark-inputs-treated-as-untrusted">2026-12-12 — Router and benchmark inputs treated as untrusted</a></li><li class="toc-l2"><a href="#2026-12-12-decision-report-reads-runtime-output-as-untrusted">2026-12-12 — Decision report reads runtime output as untrusted</a></li><li class="toc-l2"><a href="#2026-12-12-partition-files-and-gguf-parser-treat-their-input-as-untrusted">2026-12-12 — Partition files and GGUF parser treat their input as untrusted</a></li><li class="toc-l2"><a href="#2026-12-12-second-locked-guard-and-expiring-guard-switches">2026-12-12 — Second locked guard and expiring guard switches</a></li><li class="toc-l2"><a href="#2026-12-12-second-pass-filesystem-type-and-tokens-per-pass-inputs-are-bounded">2026-12-12 — Second pass: filesystem type and tokens-per-pass inputs are bounded</a></li><li class="toc-l2"><a href="#2026-12-12-initial-nxdb-crate-hardening-and-dependency-check">2026-12-12 — Initial NXDB crate hardening and dependency check</a></li><li class="toc-l2"><a href="#2026-12-12-accepted-risk-twil-8b-licence">2026-12-12 — Accepted risk: TwIL-8B licence</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (115)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

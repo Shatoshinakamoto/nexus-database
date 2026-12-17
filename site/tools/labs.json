@@ -1,0 +1,338 @@
+[
+  {
+    "slug": "nxdb-physics-bounds",
+    "title": "NXDB-1 \u00b7 Physics Bounds & Roofline",
+    "desc": "Calculates compute, RAM, and storage read lower bounds for 671B MoE and 8B dense models.",
+    "formula": "t_tok = max(t_compute, t_ram, t_storage)"
+  },
+  {
+    "slug": "nxdb-detect-windisk",
+    "title": "NXDB-2 \u00b7 Windows Physical Disk Detection",
+    "desc": "Maps drive letters (A:, C:, D:, E:) to shared physical disks pdN without admin rights.",
+    "formula": "pd(A:) == pd(C:) => shared_wear_budget(pd1)"
+  },
+  {
+    "slug": "nxdb-bounded-probe",
+    "title": "NXDB-2 \u00b7 Bounded O_DIRECT / Seek Probe",
+    "desc": "Measures NVMe p50/p95 random latency and HDD sequential ceiling under strict caps.",
+    "formula": "p95_us <= cap_us && bytes <= 64 MiB"
+  },
+  {
+    "slug": "nxdb-tier-planner",
+    "title": "NXDB-3 \u00b7 Strain-Guarded Tier Planner",
+    "desc": "Places hot-core, router-words, and cold-archive across RAM, NVMe, and HDD tiers.",
+    "formula": "busy_us[t] + load <= max_tier_load * 1e6"
+  },
+  {
+    "slug": "nxdb-batched-reads",
+    "title": "NXDB-4 \u00b7 Batched Async Positional Reads",
+    "desc": "Concurrent positional chunk reads (FileExt::seek_read / io_uring) with 16 MiB cap.",
+    "formula": "T_batch = max_i(T_read_i) + verify_us"
+  },
+  {
+    "slug": "nxdb-branch-router",
+    "title": "NXDB-5 \u00b7 Hybrid Word-Pair Branch Router",
+    "desc": "Combines Bloom word-pair sketches with top-20 topic fallback (440x faster exact hit).",
+    "formula": "route = exact_sketch(q) or top_k_topics(q, 20)"
+  },
+  {
+    "slug": "nxdb-partition-sketches",
+    "title": "NXDB-5b \u00b7 Partition Meta-Segment Sketches",
+    "desc": "Loads per-partition word-pair Bloom sketches from meta segments within RAM cap.",
+    "formula": "ram_used <= sketch_ram_mb * 1024 * 1024"
+  },
+  {
+    "slug": "nxdb-sliced-sketches",
+    "title": "NXDB-5c \u00b7 Bit-Sliced NVMe Sketch Spill",
+    "desc": "Keeps sketches in one NVMe-resident bit-sliced file when RAM cap is exceeded.",
+    "formula": "P(fp) = (1 - e^{-kn/m})^k; 4.9 ms p50 on NVMe"
+  },
+  {
+    "slug": "nxdb-focal-composer",
+    "title": "NXDB-6 \u00b7 Focal Context Composer & Provenance",
+    "desc": "Ranks sentences under token budget and attaches partition Merkle root citations.",
+    "formula": "score(s) = BM25(s, q) + span_bonus(s)"
+  },
+  {
+    "slug": "nxdb-escalation-policy",
+    "title": "NXDB-7 \u00b7 Calibrated Escalation Policy",
+    "desc": "Fits temperature T per decision kind and escalates at most once below tau.",
+    "formula": "p_cal = softmax(z / T); escalate if max(p) < tau"
+  },
+  {
+    "slug": "nxdb-focal-vs-large",
+    "title": "NXDB-8 \u00b7 Focal + Escalation Accuracy Gain",
+    "desc": "Recovers 75% -> 100% factual accuracy by escalating the uncertain 25% slice.",
+    "formula": "acc_total = acc_local*(1-r) + acc_large*r"
+  },
+  {
+    "slug": "nxdb-guard-registry",
+    "title": "NXDB-9 \u00b7 Locked Child-Safety Guard Registry",
+    "desc": "Immutable child_safety guard + switchable guards with SHA-256 audit chain.",
+    "formula": "allow = all(g.score < g.tau for g in enabled)"
+  },
+  {
+    "slug": "nxdb-runtime-guards",
+    "title": "NXDB-9b \u00b7 Runtime /v1/nexus/nxdb/guards",
+    "desc": "Owner-only HTTP routes refusing child_safety disable (403 guard_locked).",
+    "formula": "disable(child_safety) => HTTP 403 guard_locked"
+  },
+  {
+    "slug": "nxdb-qwen3guard",
+    "title": "NXDB-9c \u00b7 Qwen3Guard-0.6B Native Detector",
+    "desc": "Evaluates switchable guards with token-identical Qwen3Guard-Gen-0.6B scores.",
+    "formula": "verdict in {safe, unsafe-loose, unsafe-strict}"
+  },
+  {
+    "slug": "nxdb-safeguard-map",
+    "title": "NXDB-9d \u00b7 Refusal & Over-Refusal Safeguard Map",
+    "desc": "Measures harmful refusal vs benign over-refusal per topic with signed reports.",
+    "formula": "gap = harmful_refusal - benign_over_refusal"
+  },
+  {
+    "slug": "nxdb-steering-toggles",
+    "title": "NXDB-9e \u00b7 Audited Per-Request Steering Toggles",
+    "desc": "Toggles switchable safeguard topics per request while locking child_safety.",
+    "formula": "toggle(topic) => append(steering_audit.jsonl)"
+  },
+  {
+    "slug": "nxdb-card-safeguards",
+    "title": "NXDB-9f \u00b7 Model Card & Dataset Refusal Scan",
+    "desc": "Flags publisher-declared abliterated/uncensored cards and refusal-phrase shares.",
+    "formula": "flag iff card_tags intersect UNSAFE_TAGS != empty"
+  },
+  {
+    "slug": "nxdb-expiring-guards",
+    "title": "NXDB-9g \u00b7 Expiring Guard Switches (TTL)",
+    "desc": "Auto-reverts temporary guard overrides to default when expires_at elapses.",
+    "formula": "active iff now < expires_at else default_state"
+  },
+  {
+    "slug": "nxdb-content-safety",
+    "title": "NXDB-9h \u00b7 Dedicated Child-Safety Classifiers",
+    "desc": "Supplies dedicated nexus-content-safety/* scores without broad category mapping.",
+    "formula": "fail_closed on missing nexus-content-safety score"
+  },
+  {
+    "slug": "nxdb-partition-v1",
+    "title": "NXDB-10 \u00b7 Partition v1 Segment & Merkle Layout",
+    "desc": "Packs extent, postings, vectors, graph, spatial, table, cache, tool, and meta.",
+    "formula": "root = MerkleRoot(segment_chunk_sha256s)"
+  },
+  {
+    "slug": "nxdb-ed25519-sign",
+    "title": "NXDB-10b \u00b7 Ed25519 Partition Root Signatures",
+    "desc": "Signs partition Merkle roots with owner-only keys (0600 / Windows owner ACL).",
+    "formula": "verify(trusted_pk, root_bytes, sig) == OK"
+  },
+  {
+    "slug": "nxdb-moe-hit-placement",
+    "title": "NXDB-11 \u00b7 MoE Hit-Rate Expert Placement",
+    "desc": "Places hot MoE experts in RAM and cold experts on NVMe under strain guard.",
+    "formula": "tier(e_i) = argmin_t cost(e_i, t) s.t. load <= cap"
+  },
+  {
+    "slug": "nxdb-ssm-snapshots",
+    "title": "NXDB-12/28 \u00b7 SSM & Hybrid State Snapshots",
+    "desc": "Stores and verifies Mamba/hybrid recurrent state keyed by (model, doc_hash).",
+    "formula": "resume_ms << re_prefill_ms"
+  },
+  {
+    "slug": "nxdb-ternary-extents",
+    "title": "NXDB-13 \u00b7 Packed 2-Bit Ternary Tensor Extents",
+    "desc": "Zero-skipping 4-weights/byte ternary storage with SHA-256 chunk checks.",
+    "formula": "weights_per_byte = 4; 0b11 = reserved_fail_safe"
+  },
+  {
+    "slug": "nxdb-onnx-spatial-audio",
+    "title": "NXDB-14..17 \u00b7 ONNX, Graph, Audio & JEPA Executors",
+    "desc": "Unified family executors for ONNX graphs, spatial/graph indices, audio, and JEPA.",
+    "formula": "exec(family, partition) => verified_output"
+  },
+  {
+    "slug": "nxdb-shared-lru-cache",
+    "title": "NXDB-18 \u00b7 TinyLFU Shared Partition Cache",
+    "desc": "Serves verified partitions from RAM across 4+ concurrent agents (8.1x scan speedup).",
+    "formula": "admit iff freq(new) > freq(victim)"
+  },
+  {
+    "slug": "nxdb-mcp-stdio",
+    "title": "NXDB-19 \u00b7 Read/Write MCP Stdio Server",
+    "desc": "Exposes store query, verify, guards, and --allow-write tools over JSON-RPC 2.0.",
+    "formula": "write_tools_active iff --allow-write"
+  },
+  {
+    "slug": "nxdb-catdb-bridge",
+    "title": "NXDB-20 \u00b7 nexus-catdb / .dbrt NXDB Bridge",
+    "desc": "Reads and chunk-verifies NXDBPRT1 segments directly inside nexus-engine.",
+    "formula": "read_nxdb_segment(path, seg, max_bytes)"
+  },
+  {
+    "slug": "nxdb-mathlib-corpus",
+    "title": "NXDB-21 \u00b7 Categorized Lean / Mathlib Corpus",
+    "desc": "Routes theorem queries across categorized Lean/Mathlib partitions with 100% recall.",
+    "formula": "recall_at_k(mathlib_theorems) == 100%"
+  },
+  {
+    "slug": "nxdb-sparse-ffn",
+    "title": "NXDB-22 \u00b7 Activation-Sparse FFN Row Bundles",
+    "desc": "Predicts active FFN rows and streams only non-zero row bundles from NVMe.",
+    "formula": "bytes_fraction = active_rows / total_rows"
+  },
+  {
+    "slug": "nxdb-memory-layers",
+    "title": "NXDB-23 \u00b7 NVMe Memory-Layer Partitions",
+    "desc": "Stores looked-up key-value memory weights on NVMe for sparse parameter scaling.",
+    "formula": "read_bytes = topk * row_bytes"
+  },
+  {
+    "slug": "nxdb-learned-cdf",
+    "title": "NXDB-24 \u00b7 Piecewise-Linear Learned CDF Index",
+    "desc": "Predicts partition slot within bounded error window faster than B-tree lookup.",
+    "formula": "pos in [pred - err_max, pred + err_max]"
+  },
+  {
+    "slug": "nxdb-wear-budget",
+    "title": "NXDB-25 \u00b7 TBW Write-Wear Budget & Ledger",
+    "desc": "Caps background writers at 10% daily TBW per physical disk with atomic lock.",
+    "formula": "daily_cap = (TBW / (years * 365)) * 0.10"
+  },
+  {
+    "slug": "nxdb-write-probe",
+    "title": "NXDB-26 \u00b7 Bounded Write & Fsync Probe",
+    "desc": "Measures durable sequential MB/s and 4 KiB append+fsync p50 with auto cleanup.",
+    "formula": "bytes <= 64 MiB && appends <= 256 && delete_on_exit"
+  },
+  {
+    "slug": "nxdb-decision-primitives",
+    "title": "NXDB-27 \u00b7 Single-Prefill Decision Primitives",
+    "desc": "Computes calibrated choice/score/yes_no from one prefill (1.34x faster, half ECE).",
+    "formula": "p = softmax(logits[candidates] / T)"
+  },
+  {
+    "slug": "nxdb-consolidation-loop",
+    "title": "NXDB-30 \u00b7 Episodic Consolidation Loop",
+    "desc": "Merges confirmed episodes into consolidated.nxdbp within the drive wear budget.",
+    "formula": "merge(episodes) => consolidated.nxdbp"
+  },
+  {
+    "slug": "nxdb-count-min-sketch",
+    "title": "NXDB-31 \u00b7 Bloom + Count-Min Sketch (NXDBCMS1)",
+    "desc": "4-row serialized sketch skipping cold partition reads without underestimates.",
+    "formula": "est(x) = min_r CMS[r, h_r(x)] >= true(x)"
+  },
+  {
+    "slug": "nxdb-prefix-disk-cache",
+    "title": "NXDB-32 \u00b7 Persistent Prefix KV Disk Cache",
+    "desc": "Reuses verified agent system-prompt KV pages across restarts (531s -> 6.5s TTFT).",
+    "formula": "verify(first_kv_page) bit_for_bit before reuse"
+  },
+  {
+    "slug": "nxdb-versioned-docs",
+    "title": "NXDB-33 \u00b7 Versioned Library Doc Partitions",
+    "desc": "Stores and queries crawler docs keyed by library@version.nxdbp.",
+    "formula": "key = sanitize(library) + \"@\" + version"
+  },
+  {
+    "slug": "nxdb-vs-catdb-bench",
+    "title": "NXDB-34 \u00b7 241k DBpedia Head-to-Head vs CatDB",
+    "desc": "105x faster build (20s vs 35m), 3.2x smaller (250 vs 794 MB), 99.1% known-item hit.",
+    "formula": "speedup_build = 2100s / 20s = 105x"
+  },
+  {
+    "slug": "nxdb-teach-forget",
+    "title": "NXDB-35 \u00b7 Bit-Exact Teach, Forget & Compaction",
+    "desc": "CoW partition replacement + hash-chained edits-log.jsonl; teach+forget is bit-exact.",
+    "formula": "root_after_teach_forget == root_before"
+  },
+  {
+    "slug": "nxdb-fast-open-v2",
+    "title": "NXDB-36 \u00b7 Word-Major Router v2 Fast Open",
+    "desc": "Opens 241k store in 46 ms one-shot compose (vs 587 ms v1 / 104 ms catdb).",
+    "formula": "open_ms = 56 ms; one_shot_compose = 46 ms"
+  },
+  {
+    "slug": "nxdb-dedup-deep-topics",
+    "title": "NXDB-37 \u00b7 SHA-256 Same-Topic Dedup & Depth-6",
+    "desc": "Refuses duplicate text in one topic by byte-exact check across 1-6 level trees.",
+    "formula": "dup iff text_key in topic && bytes_equal"
+  },
+  {
+    "slug": "nxdb-research-import",
+    "title": "NXDB-38 \u00b7 Research Cache & PDF/Docx Import",
+    "desc": "Chunks office/PDF docs via isolated nexus-docconv and caches normalized URLs.",
+    "formula": "lookup = 2.6 ms; import_120_parts = 0.08 s"
+  },
+  {
+    "slug": "nxdb-span-and-trim",
+    "title": "NXDB-38c/d \u00b7 Run Span Search & Sentence Trim",
+    "desc": "Lifts plain-question recall 10.2% -> 97.6% and long-page answers 0/60 -> 60/60.",
+    "formula": "rank(s) = w_exact*phrase + w_bm25*bm25(s, q)"
+  },
+  {
+    "slug": "nxdb-commit-journal",
+    "title": "NXDB-38e/g \u00b7 Append-Only Commit & Research Journals",
+    "desc": "Appends hash-chained deltas in ~10.4 ms flat up to 2,000+ pages.",
+    "formula": "H_n = SHA256(H_{n-1} || delta_n)"
+  },
+  {
+    "slug": "nxdb-lazy-edit-tables",
+    "title": "NXDB-38h/i/j/k \u00b7 Lazy Router & Edit Word Tables",
+    "desc": "Verifies only touched router/edit blocks on query (18.1 ms fresh / 25.8 ms learned).",
+    "formula": "verify_only(touched_blocks) && fail_closed"
+  },
+  {
+    "slug": "nxdb-chat-hook-desktop",
+    "title": "NXDB-39/39b \u00b7 Runtime Chat Hook & Desktop Card",
+    "desc": "94/100 accuracy with NXDB context vs 57/100 catdb vs 52/100 baseline (p=3e-9).",
+    "formula": "acc_nxdb = 94% vs catdb = 57% vs none = 52%"
+  },
+  {
+    "slug": "nxdb-explain-timetravel",
+    "title": "NXDB-40 \u00b7 Routing Explain & History Time-Travel",
+    "desc": "Splits topic score gaps per word and folds edits-log.jsonl up to any timestamp.",
+    "formula": "gap(t1, t2) = prior_gap + sum_w push(w)"
+  },
+  {
+    "slug": "nxdb-tool-router",
+    "title": "NXDB-43 \u00b7 Routed Tool Cards & TTL Result Cache",
+    "desc": "Routes only relevant MCP/OpenAI tool schemas per prompt to save prompt tokens.",
+    "formula": "prompt_tools = top_k(tool_cards, prompt)"
+  },
+  {
+    "slug": "nxdb-polyglot-nxm",
+    "title": "NXDB-44 \u00b7 Polyglot .nxm v2.1 Component Interop",
+    "desc": "Wraps NXDB partitions as declared nxm/nxdb_component with identical Merkle root.",
+    "formula": "root(extract(wrap(part))) == root(part)"
+  },
+  {
+    "slug": "nxdb-bundle-sweep",
+    "title": "NXDB-45/46 \u00b7 Heterogeneous Bundle & Sweep Receipts",
+    "desc": "Routes slices to family executors and emits Merkle-verified incremental receipts.",
+    "formula": "sweep_delta = changed_since(last_receipt)"
+  },
+  {
+    "slug": "nxdb-merge-grow-train",
+    "title": "NXDB-47/48/49 \u00b7 Linked Grow, Self-Train & Build",
+    "desc": "Shares unchanged tensors by root and enforces param + byte caps with rollback.",
+    "formula": "params <= P_max && bytes <= B_max && wear_ok"
+  },
+  {
+    "slug": "nxdb-notebook-lessons-tiers",
+    "title": "NXDB-54/55/56 \u00b7 Notebook, Lessons & Seal Chains",
+    "desc": "Verifies verbatim quote citations, distills raw errors, and chains archive seals.",
+    "formula": "cite_ok iff quote in picked_source && sha256_ok"
+  },
+  {
+    "slug": "nxdb-serve-snapshot",
+    "title": "NXDB-57 \u00b7 Read-Only Snapshot Server & Byte-Range Client",
+    "desc": "Serves /v1/snapshot/query & verifies remote Merkle roots over HTTP byte ranges.",
+    "formula": "client_accept iff merkle(chunks) == root"
+  },
+  {
+    "slug": "nxdb-twil-8b-eval",
+    "title": "TWL-1..10 \u00b7 TwIL-8B GGUF, NXDB & PC CPU/GPU",
+    "desc": "43-partition NXDB import/verify (5.66s), 5900X CPU (1.93 tok/s), RX 7900 XT (0.0 err).",
+    "formula": "SHA256(export(twil_nxdb)) == SHA256(twil_gguf)"
+  }
+]

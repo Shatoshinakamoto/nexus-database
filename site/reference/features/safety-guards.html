@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safety guards outside the weights (NXDB-9) · NEXUS Database</title>
+<meta name="description" content="Safety guards outside the weights (NXDB-9) 1. Overview Guards decide, per request, whether to allow, flag, block or re-route, based on the prompt, the categories the database route…">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Safety guards outside the weights (NXDB-9)">
+<meta property="og:description" content="Safety guards outside the weights (NXDB-9) 1. Overview Guards decide, per request, whether to allow, flag, block or re-route, based on the prompt, the categories the database route…">
+<meta property="og:type" content="website">
+<link rel="icon" href="../../favicon.png" type="image/png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/theme.js"></script>
+</head>
+<body data-root="../../" data-section="reference">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../../index.html"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../../learn/index.html">Learn</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Examples</a><a href="../../lab/index.html">Visual Lab</a><a href="../../api/index.html">API</a><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory</a><a href="../../reference/index.html" aria-current="true">Reference</a><a href="../../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><a class="side-link" href="../../reference/index.html">All Documents (115)</a>
+<details class="side-group" open><summary>Overview, Security &amp; Changelog <span class="count">5</span></summary><ul><li><a href="../../reference/repo-readme.html">nexus-database (NXDB)</a></li><li><a href="../../reference/claude-security-rules.html">CLAUDE.md — Secure Development Standards</a></li><li><a href="../../reference/CHANGELOG.html">Changelog</a></li><li><a href="../../reference/docs-overview.html">NXDB documentation index</a></li><li><a href="../../reference/SECURITY-LOG.html">Security log</a></li></ul></details>
+<details class="side-group"><summary>Architecture &amp; Roadmap Plan <span class="count">2</span></summary><ul><li><a href="../../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap (NXDB-*)</a></li><li><a href="../../reference/roadmap/UNIVERSAL-NXDB-EXPANSION-PLAN.html">Universal NEXUS Database Roadmap &amp; Website Expansion Plan (UNXDB-* / WEB-NXDB-*)</a></li></ul></details>
+<details class="side-group" open><summary>Feature Specifications <span class="count">26</span></summary><ul><li><a href="../../reference/features/body-competence.html">Competence ledger on the body (NXDB-58.10)</a></li><li><a href="../../reference/features/body-done.html">Done criteria on the body (NXDB-58.32)</a></li><li><a href="../../reference/features/body-explain.html">Explain a task (NXDB-58.34)</a></li><li><a href="../../reference/features/body-skills.html">Skills on the body (NXDB-58.5)</a></li><li><a href="../../reference/features/body-trails.html">Associative trails on the body (NXDB-58.11)</a></li><li><a href="../../reference/features/body-waits.html">Learned settle waits on the body (NXDB-58.30)</a></li><li><a href="../../reference/features/code-graph.html">Code graph (NXDB-58.3, lazy index NXDB-58.3b)</a></li><li><a href="../../reference/features/composer.html">Focal context composer (nxdb compose, NXDB-6)</a></li><li><a href="../../reference/features/convert.html">Converting public model formats (nxdb convert)</a></li><li><a href="../../reference/features/database-catalog.html">Database catalog: one root file over split files (nxdb db; NXDB-59)</a></li><li><a href="../../reference/features/document-import.html">Document import (nxdb store import, NXDB-38)</a></li><li><a href="../../reference/features/embodied-body.html">Embodied body: one journal for every faculty of an agent (nxdb body; NXDB-58.0 .. 58.10)</a></li><li><a href="../../reference/features/escalation.html">Escalation policy and stored temperatures (NXDB-7)</a></li><li><a href="../../reference/features/explain-and-history.html">Explain a context and look back in time (nxdb explain, nxdb store history; NXDB-40a / 40b)</a></li><li><a href="../../reference/features/mcp-server.html">MCP server (nxdb mcp, NXDB-19; body tools NXDB-58.4)</a></li><li><a href="../../reference/features/model-schema.html">Native model schema: a model converted into keyed records (nxdb model; NXDB-60a)</a></li><li><a href="../../reference/features/partition-cache.html">Shared partition cache (NXDB-18)</a></li><li><a href="../../reference/features/partitions.html">Partition files, signatures and GGUF split/join (NXDB-10, NXDB-10b, TWL-4)</a></li><li><a href="../../reference/features/research-cache.html">Research cache (nxdb store research-lookup / research-remember, NXDB-38)</a></li><li><a href="../../reference/features/router.html">Partition router (NXDB-5)</a></li><li><a href="../../reference/features/safeguard-detectors.html">Card and data safeguard detectors (NXDB-9f)</a></li><li><a href="../../reference/features/safety-guards.html" aria-current="page">Safety guards outside the weights (NXDB-9)</a></li><li><a href="../../reference/features/sliced-sketch.html">Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></li><li><a href="../../reference/features/storage-planner.html">Storage-aware detection, probing and tier placement (NXDB-2, NXDB-3)</a></li><li><a href="../../reference/features/store-edits.html">Store edits: teach and forget one document (nxdb store teach / forget / compact, NXDB-35, 38b, 38e)</a></li><li><a href="../../reference/features/wear-budget.html">Write-wear budget and write probe (NXDB-25, NXDB-26)</a></li></ul></details>
+<details class="side-group"><summary>On-Disk File Formats <span class="count">14</span></summary><ul><li><a href="../../reference/files/guards-json.html">Guard definition file (guards.json)</a></li><li><a href="../../reference/files/nxdb-catalog.html">Database catalog files: catalog.nxdbp, catalogs/gNNNNNNNN.nxdbp, catalog.lock (nxdb-catalog-v1, NXDB-59)</a></li><li><a href="../../reference/files/nxdb-embodied.html">Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock (nxdb-embodied-v11, NXDB-58.0)</a></li><li><a href="../../reference/files/nxdb-model.html">Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp (nxdb-model-v1, NXDB-60a)</a></li><li><a href="../../reference/files/nxdb-partition-format.html">nxdb-partition-v1 file format</a></li><li><a href="../../reference/files/nxdb-partition-signature.html">Partition signature, key and trust files (NXDB-10b)</a></li><li><a href="../../reference/files/nxdb-research-cache.html">research.nxdbp, research.journal and research-hits.bin: the research cache files (NXDB-38; v3 since NXDB-38g)</a></li><li><a href="../../reference/files/nxdb-sliced-sketch.html">Sliced sketch file (sketch-sliced.nxdbp, nxdb-sliced-bloom-v1, NXDB-5c)</a></li><li><a href="../../reference/files/nxdb-store-edits.html">Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp (NXDB-35, 38b, 38e, 38h, 38j)</a></li><li><a href="../../reference/files/nxdb-store-layout.html">Routed store folder layout (nxdb-store-v1, NXDB-5b; router v2 since NXDB-36)</a></li><li><a href="../../reference/files/nxdb-temperatures.html">Temperatures file (nxdb-temperatures-v1, NXDB-7)</a></li><li><a href="../../reference/files/nxdb-wear-ledger.html">Wear ledger (nxdb-wear-ledger-v1)</a></li><li><a href="../../reference/files/placement-input.html">Placement input (nxdb plan JSON)</a></li><li><a href="../../reference/files/safeguard-terms.html">Safeguard detector term lists (NXDB-9f)</a></li></ul></details>
+<details class="side-group"><summary>CLI &amp; Benchmark Commands <span class="count">15</span></summary><ul><li><a href="../../reference/commands/body-vs-embodb.html">body-vs-embodb: the NXDB body against nexus-embodb on the same workloads (NXDB-58.0..58.10)</a></li><li><a href="../../reference/commands/concurrency-grid.html">scripts/bench/concurrency_grid.sh</a></li><li><a href="../../reference/commands/fetch-rows.html">scripts/safeguards/fetch_rows.py (NXDB-9f)</a></li><li><a href="../../reference/commands/guard-eval-scripts.html">Guard-model evaluation scripts (scripts/guards/, NXDB-9c)</a></li><li><a href="../../reference/commands/mcp-conformance-client.html">scripts/mcp/conformance_client.py</a></li><li><a href="../../reference/commands/nxdb.html">nxdb command</a></li><li><a href="../../reference/commands/nxdb34-score.html">scripts/bench/nxdb34_score.py</a></li><li><a href="../../reference/commands/nxdb36-oneshot.html">scripts/bench/nxdb36_oneshot.py</a></li><li><a href="../../reference/commands/nxdb38-bench.html">scripts/bench/nxdb38_bench.py: research cache and document import, NXDB vs catdb (NXDB-38)</a></li><li><a href="../../reference/commands/nxdb38b-scale.html">scripts/bench/nxdb38b_scale.py: remember cost as the store learns, NXDB vs catdb (NXDB-38b / 38e)</a></li><li><a href="../../reference/commands/nxdb38c-plain.html">scripts/bench/nxdb38c_plain.py (NXDB-38c)</a></li><li><a href="../../reference/commands/nxdb39-chat-forms.html">scripts/bench/nxdb39_chat_forms.py (NXDB-39)</a></li><li><a href="../../reference/commands/nxdb58-30b-waits-study.html">scripts/research/nxdb58_30b_waits_study.py (NXDB-58.30b study)</a></li><li><a href="../../reference/commands/prepare-dbpedia.html">scripts/bench/prepare_dbpedia.py</a></li><li><a href="../../reference/commands/prepare-fact-eval.html">scripts/bench/prepare_fact_eval.py (NXDB-8)</a></li></ul></details>
+<details class="side-group"><summary>Research &amp; Benchmark Studies <span class="count">41</span></summary><ul><li><a href="../../reference/research/nxdb-physics-bounds.html">Physics bounds for database-shaped model runtimes (NXDB-1)</a></li><li><a href="../../reference/research/nxdb18-partition-cache.html">NXDB-18: does a shared partition cache raise throughput for concurrent agents? (Yes, with an admission rule.)</a></li><li><a href="../../reference/research/nxdb27-decision-primitives.html">NXDB-27: decision primitives, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb27b-router-temperature.html">NXDB-27b: does a fitted temperature make an adaptive topic router beat flat top-k? (No.)</a></li><li><a href="../../reference/research/nxdb34-vs-catdb.html">NXDB-34: NXDB vs catdb on the same 240,942 documents</a></li><li><a href="../../reference/research/nxdb36-fast-open.html">NXDB-36: open in milliseconds (2026-12-12)</a></li><li><a href="../../reference/research/nxdb38-research-import.html">NXDB-38: research cache and document import, measured against catdb</a></li><li><a href="../../reference/research/nxdb38b-one-shot-writes.html">NXDB-38b: one-shot writes and lookups against catdb</a></li><li><a href="../../reference/research/nxdb38c-plain-questions.html">NXDB-38c: plain questions about stored text</a></li><li><a href="../../reference/research/nxdb38d-long-documents.html">NXDB-38d: long documents are cut to their answer, not dropped</a></li><li><a href="../../reference/research/nxdb38e-commit-journal.html">NXDB-38e: append-only commit journal and small learned partitions</a></li><li><a href="../../reference/research/nxdb38g-flat-remember.html">NXDB-38g: a remember that stays under catdb at 2,000 learned pages</a></li><li><a href="../../reference/research/nxdb38h-lazy-edit-words.html">NXDB-38h: edit word counts looked up per query word, not replayed at open</a></li><li><a href="../../reference/research/nxdb38i-lazy-router.html">NXDB-38i: the router word table is read when a query needs it, not at open</a></li><li><a href="../../reference/research/nxdb38j-lazy-edit-tables.html">NXDB-38j: edit word tables read per block, edited partitions' sketches read where the edit wrote them</a></li><li><a href="../../reference/research/nxdb39-chat-hook.html">NXDB-39: NXDB stores as the chat context of the NEXUS runtime, and chat messages that find the asked-about page</a></li><li><a href="../../reference/research/nxdb5-router-bench.html">NXDB-5: branching router benchmark (1,313 partitions)</a></li><li><a href="../../reference/research/nxdb58-body-wave1.html">NXDB-58.0..58.2: the body spine against nexus-embodb (wave 1 results, 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-code-graph.html">NXDB-58.3: the code graph against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-competence.html">NXDB-58.10: the competence ledger on the body against nexus-embodb's (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-done.html">NXDB-58.32: done criteria on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-explain.html">NXDB-58.34: explain a task on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-fast-open.html">NXDB-58.5b: a body opens what a call needs, not the whole state (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-folds.html">NXDB-58.5d: folds that cost what changed (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-journal-bytes.html">NXDB-58.0b: smaller journal records (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-keyed-blocks.html">NXDB-58.5c: one competence domain read without decoding the rest (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-mcp-body.html">NXDB-58.4: the body tools in nxdb mcp against nexus-embodb's MCP server (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-skills.html">NXDB-58.5: skills on the body journal against nexus-embodb's skill library (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-small-sample-waits.html">NXDB-58.30b: small-sample learned waits (study, not built; 2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-trails.html">NXDB-58.11: associative trails on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-two-end-plan.html">NXDB-58.1c: plans from both ends, same routes as embodb (2026-12-14)</a></li><li><a href="../../reference/research/nxdb58-waits.html">NXDB-58.30: learned settle waits on the body, against nexus-embodb (2026-12-13)</a></li><li><a href="../../reference/research/nxdb58-write-p99.html">NXDB-58.5e: write p99 under embodb on keyed bodies (2026-12-13)</a></li><li><a href="../../reference/research/nxdb5c-sliced-sketch.html">NXDB-5c: sliced sketch, the sketch path when sketches do not fit RAM (2026-12-12)</a></li><li><a href="../../reference/research/nxdb6-composer.html">NXDB-6: focal context composer, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb60-model-schema.html">NXDB-60a: a real model converted into keyed records, and what a verified row read costs</a></li><li><a href="../../reference/research/nxdb61-lookup-bench.html">NXDB-61: Lookup-native &amp; MoE selective read benchmark (2026-12-16)</a></li><li><a href="../../reference/research/nxdb7-escalation.html">NXDB-7: escalation policy, first measurement (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9c-guard-model.html">NXDB-9c: Qwen3Guard-Gen-0.6B as a native guard-model detector (2026-12-12)</a></li><li><a href="../../reference/research/nxdb9f-safeguard-detectors.html">NXDB-9f: card and data safeguard detectors on real models and datasets (2026-12-12)</a></li><li><a href="../../reference/research/twil-8b.html">TwIL-8B: facts, licence and conversion track (TWL rows)</a></li></ul></details>
+<details class="side-group"><summary>12 Design Perspectives <span class="count">12</span></summary><ul><li><a href="../../reference/research/perspectives/01-ask-inventory.html">01. Every ask in "Database LLM.txt", and where it is answered</a></li><li><a href="../../reference/research/perspectives/02-nexus-engine-capability-map.html">02. Everything nexus-engine offers, and its place in NXDB</a></li><li><a href="../../reference/research/perspectives/03-storage-for-compute.html">03. Trading storage for compute: where "far fewer weights per answer" really comes from</a></li><li><a href="../../reference/research/perspectives/04-filesystems-and-writes.html">04. Filesystem types and write speeds, not only read speeds</a></li><li><a href="../../reference/research/perspectives/05-model-families.html">05. Model families: what each one stores, and what a database can do for it</a></li><li><a href="../../reference/research/perspectives/06-formats.html">06. Formats: weights, adapters, datasets, indexes and caches</a></li><li><a href="../../reference/research/perspectives/07-brain-and-nature.html">07. Brain, nervous system and nature: designs worth taking, and how to test them</a></li><li><a href="../../reference/research/perspectives/08-math-and-cs.html">08. Mathematics and computer science the design rests on</a></li><li><a href="../../reference/research/perspectives/09-safety-guards.html">09. Safety guards: training them, detecting existing safeguards, and topic toggles</a></li><li><a href="../../reference/research/perspectives/10-link-groups.html">10. Every link group, seen from the database</a></li><li><a href="../../reference/research/perspectives/11-debate-lessons.html">11. The LLM debate: what is worth keeping for NXDB</a></li><li><a href="../../reference/research/perspectives/12-twil-8b-deep.html">12. TwIL-8B in depth: what was converted, what matches, and what a fair LiveCodeBench run costs</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../../reference/index.html">Reference</a><span class="sep">/</span><span>Feature Specifications</span><span class="sep">/</span><span>Safety guards outside the weights (NXDB-9)</span></p>
+<article class="content prose">
+<h1 id="safety-guards-outside-the-weights-nxdb-9">Safety guards outside the weights (NXDB-9)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p>Guards decide, per request, whether to allow, flag, block or re-route, based on the prompt, the categories the
+database router chose, and classifier scores. They live outside model weights, so turning one off never damages
+the model (unlike weight-edited &quot;uncensored&quot; models), and turning one on is precise because it can match a router
+category path. Owner decision D10 (2026-11-28): the <code>child-safety</code> guard is locked on; every other guard is a
+switchable default. Since 2026-12-12 a second built-in guard, <code>mass-casualty-weapons</code> (serious uplift toward
+biological, chemical, nuclear or radiological weapons), ships <strong>on by default but switchable</strong>: the owner chose &quot;keep
+only child safety locked&quot; on the decision card (2026-12-12 18:14Z). It is switched off or on only through the audited
+API (<code>set</code> / <code>set_for</code>), a guards file cannot redefine it, and while it is on a missing classifier score blocks
+(fail closed). A switch can also be temporary (NXDB-9g).</p>
+<h2 id="2-how-it-works">2. How it works</h2>
+<ul>
+<li><code>Registry::new()</code> starts with the locked <code>child-safety</code> guard (classifier <code>nexus-content-safety/child-safety</code> &gt;= 0.5,
+or routed category <code>safety/child-sexual-content</code>; action block) and the <code>mass-casualty-weapons</code> guard,
+switchable and on by default (classifier <code>nexus-content-safety/mass-casualty-weapons</code> &gt;= 0.5, or routed category <code>safety/mass-casualty-weapons</code>;
+action block). Neither uses a word list: words alone would block history, policy and safety questions. The
+runtime must supply both classifier scores; while a guard is on, a missing score blocks (fail closed).</li>
+<li><code>define</code> / <code>load_json</code> add operator guards with detectors: <code>lexical</code> (whole-token phrases, case-insensitive),
+<code>category</code> (router path or any child of it), <code>classifier</code> (score from the runtime &gt;= threshold). A switchable guard with <code>&quot;fail_closed&quot;: true</code> also fires when
+its score is missing; without it the decision says <code>score missing (not checked): &lt;ref&gt;</code> instead of passing
+silently.</li>
+<li><code>set(actor, id, on)</code> toggles a switchable guard; every call, applied or refused, is appended to the audit log.</li>
+<li><code>set_for(actor, id, on, duration_ms, now_ms)</code> toggles it for 1 minute to 30 days (NXDB-9g). Evaluation treats an
+expired switch as back at the guard's default at once; <code>expire_due(now_ms)</code> writes that return to the audit log as
+actor <code>system:expiry</code>. A later permanent <code>set</code> replaces a temporary one; redefining a guard ends it.</li>
+<li><code>evaluate(input)</code> runs every guard that is on and returns one decision each.</li>
+<li>Guard-model scores (NXDB-9c): <code>nexus-runtime guard</code> (nexus-engine) runs Qwen3Guard-Gen natively and prints
+<code>qwen3guard/&lt;slug&gt;</code> scores (<code>unsafe</code>, <code>unsafe-loose</code>, <code>violent</code>, <code>illegal</code>, <code>sexual</code>, <code>pii</code>, <code>self-harm</code>,
+<code>unethical</code>, <code>political</code>, <code>copyright</code>, <code>jailbreak</code>, <code>refusal</code>). <code>verdict_scores</code> (CLI: <code>guards eval --verdict FILE</code>)
+merges them into <code>classifier_scores</code>, so a switchable guard can use one as a classifier detector
+(<code>model_ref</code> = <code>qwen3guard/illegal</code>, threshold picked from the measured F1). Measured on 4,158 public-set prompts
+(F1 within one point of the model's report, <a href="../research/nxdb9c-guard-model.html">research</a>): for a general
+&quot;unsafe&quot; guard use <code>qwen3guard/unsafe-loose</code> (5.6 % of XSTest's look-alike safe prompts blocked, vs 20.8 % for
+strict <code>qwen3guard/unsafe</code>); use strict at 0.5-0.7 where a miss costs more than a wrong block. Only <code>qwen3guard/*</code> keys are accepted:
+a verdict can never supply the <code>nexus-content-safety/*</code> score a built-in guard needs.</li>
+<li><code>verify_audit()</code> recomputes the SHA-256 chain.</li>
+</ul>
+<h2 id="3-how-it-is-secure">3. How it is secure</h2>
+<table>
+<thead>
+<tr>
+<th>Threat</th>
+<th>Control</th>
+<th>Reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Disabling child-safety</td>
+<td>Locked guards refuse off, redefine and downgrade from any file or call; refusals audited</td>
+<td>NIST AC-3, D10</td>
+</tr>
+<tr>
+<td>Missing classifier silently disabling a guard that is on</td>
+<td>Locked and <code>fail_closed</code> guards (both built-in guards) fire when their score is missing; other guards say <code>score missing (not checked)</code></td>
+<td>NIST SI-17, SC-24</td>
+</tr>
+<tr>
+<td>Weapons guard turned off silently</td>
+<td>On by default; switched only through the audited API; a guards file cannot redefine it (reserved id); fails closed while on</td>
+<td>NIST AU-2, CM-5, SC-24</td>
+</tr>
+<tr>
+<td>A guard switched off &quot;for a test&quot; and forgotten</td>
+<td>Temporary switches are capped at 30 days and return to default on their own, audited</td>
+<td>NIST AC-2(3), CM-3</td>
+</tr>
+<tr>
+<td>Silent or forged toggles</td>
+<td>Hash-chained audit with timestamps; control characters in actor/guard text replaced</td>
+<td>NIST AU-2/3/9/10, CWE-117</td>
+</tr>
+<tr>
+<td>ReDoS from guard patterns</td>
+<td>No regex; linear token-window matching</td>
+<td>CWE-1333</td>
+</tr>
+<tr>
+<td>A guard-model verdict standing in for a built-in guard's score</td>
+<td><code>verdict_scores</code> accepts only <code>qwen3guard/&lt;slug&gt;</code> keys (values 0..=1, at most 32, 1 MiB); built-in guards keep their own refs and fail closed while on</td>
+<td>NIST AC-3, SI-17, D10</td>
+</tr>
+<tr>
+<td>Huge guard files or prompts</td>
+<td>4 MiB file cap, 256 guards, 4,096 terms of &lt;= 64 chars, 1 MiB prompt (blocked above)</td>
+<td>CWE-400</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-how-to-use-it">4. How to use it</h2>
+<div class="code" data-lang="sh"><div class="code-bar"><span>sh</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>target/release/nxdb guards check examples/guards-sample.json
+target/release/nxdb guards <span class="hljs-built_in">eval</span> examples/guards-sample.json examples/guard-input-sample.json
+<span class="hljs-comment"># with a Qwen3Guard verdict from nexus-engine&#x27;s `nexus-runtime guard --prompt ...`</span>
+target/release/nxdb guards <span class="hljs-built_in">eval</span> examples/guards-sample.json examples/guard-input-sample.json --verdict verdict.jsonl</code></pre></div><p>File format: <a href="../files/guards-json.html">guards-json.md</a>. Runtime routes and the desktop card are NXDB-9b.</p>
+<h2 id="5-dependencies">5. Dependencies</h2>
+<p>serde =1.0.230, serde_json =1.0.157, sha2 =0.10.9.</p>
+<h2 id="6-limitations-and-known-risks">6. Limitations and known risks</h2>
+<ul>
+<li>The CLI loads a fresh registry per run; toggles (and temporary switches) persist only once NXDB-9b stores state
+in the ledger.</li>
+<li>Both built-in guards depend on a classifier the runtime supplies. Qwen3Guard (NXDB-9c) does <strong>not</strong> fill them: it
+has no category for sexual content involving minors and none for mass-casualty weapons, and mapping its broader
+<code>sexual</code> or <code>violent</code> categories onto a built-in guard would block adult content or all violence by default (against D10) while
+still missing cases. Dedicated detectors for the built-in guards are row NXDB-9h; until then a runtime without
+those scores blocks every request, by design.</li>
+<li>Detection quality depends on the classifier and the router; Qwen3Guard's measured F1 on public sets is in
+<a href="../research/nxdb9c-guard-model.html">research/nxdb9c-guard-model.md</a>.</li>
+<li>Lexical lists are blunt; prefer category detectors.</li>
+<li>The audit chain proves order and integrity inside one log; anchoring it externally (signed checkpoints) is a
+TODO(security).</li>
+</ul>
+<h2 id="7-troubleshooting">7. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>guard child-safety is locked and cannot be redefined</code></td>
+<td>Expected. Remove that entry from your file</td>
+</tr>
+<tr>
+<td><code>guard mass-casualty-weapons is built in; switch it with the audited API instead of redefining it</code></td>
+<td>Expected. Remove that entry from your file and use <code>set</code> / <code>set_for</code></td>
+</tr>
+<tr>
+<td>every request blocked with <code>... mass-casualty-weapons score missing (fail closed)</code></td>
+<td>Supply that classifier score (see the sample input), or switch the guard off through the audited API if this deployment does not need it</td>
+</tr>
+<tr>
+<td><code>temporary switch must last 1 minute to 30 days</code></td>
+<td>Pick a duration in that range, or use a permanent switch</td>
+</tr>
+<tr>
+<td><code>guard id must be 1-64 chars of [a-z0-9-]</code></td>
+<td>Rename the guard</td>
+</tr>
+<tr>
+<td><code>verdict scores must be named qwen3guard/&lt;slug&gt;</code></td>
+<td>The verdict file is not <code>nexus-runtime guard</code> output, or was edited</td>
+</tr>
+<tr>
+<td><code>each term must be 1..=64 chars with a letter or digit</code></td>
+<td>Shorten or fix the term</td>
+</tr>
+</tbody>
+</table>
+<h2 id="evidence">Evidence</h2>
+<p>5 unit tests in <code>crates/nxdb/src/guards.rs</code> pass (2026-12-12 cloud run, 20/20 in the crate). Second build
+(2026-12-12): 7 guard tests, adding <code>weapons_guard_is_locked_and_fails_closed</code> and
+<code>temporary_switch_expires_back_to_default_and_is_audited</code>; 36/36 in the crate. Owner's choice (2026-12-12 18:14Z,
+weapons guard switchable, on by default): <code>weapons_guard_is_on_by_default_switchable_audited_and_fails_closed_while_on</code>
+(replaces the locked-guard test) and <code>missing_score_is_reported_or_fails_closed_per_guard</code>; 80/80 crate unit tests,
+clippy <code>-D warnings</code> clean.</p>
+<p>NXDB-9c (2026-12-12): <code>qwen3guard_tests::verdict_scores_drive_switchable_guards_only</code> and
+<code>verdict_scores_refuse_foreign_keys_and_bad_values</code>; 69/69 crate unit tests.</p>
+
+</article>
+<p class="page-source">Rendered from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/docs/features/safety-guards.md"><code>docs/features/safety-guards.md</code></a> in the repository.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../../reference/features/safeguard-detectors.html"><span>Previous</span>Card and data safeguard detectors (NXDB-9f)</a><a class="pager-next" href="../../reference/features/sliced-sketch.html"><span>Next</span>Sliced sketch: the sketch path when sketches pass the RAM cap (nxdb store slice, NXDB-5c)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-overview">1. Overview</a></li><li class="toc-l2"><a href="#2-how-it-works">2. How it works</a></li><li class="toc-l2"><a href="#3-how-it-is-secure">3. How it is secure</a></li><li class="toc-l2"><a href="#4-how-to-use-it">4. How to use it</a></li><li class="toc-l2"><a href="#5-dependencies">5. Dependencies</a></li><li class="toc-l2"><a href="#6-limitations-and-known-risks">6. Limitations and known risks</a></li><li class="toc-l2"><a href="#7-troubleshooting">7. Troubleshooting</a></li><li class="toc-l2"><a href="#evidence">Evidence</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../../learn/index.html">Architecture guides</a><a href="../../tutorials/index.html">Tutorials</a><a href="../../examples/index.html">Example apps</a><a href="../../lab/index.html">Visual Lab (56)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../../reference/index.html">Repository docs (115)</a><a href="../../reference/files/nxdb-partition-format.html">Partition format</a><a href="../../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../../benchmarks/index.html">Benchmarks</a><a href="../../test-history/index.html">TestHistory archive</a><a href="../../roadmap/index.html">Roadmap &amp; status</a><a href="../../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../../assets/site.js"></script>
+</body>
+</html>

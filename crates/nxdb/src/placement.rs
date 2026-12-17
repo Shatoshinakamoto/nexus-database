@@ -304,6 +304,52 @@ pub fn plan(input: &PlacementInput) -> Result<PlacementPlan, PlanError> {
     Ok(out)
 }
 
+/// Measured hit rate for one MoE expert extent (`NXDB-11`).
+#[derive(Debug, Clone)]
+pub struct MoeExpertHit {
+    pub expert_id: String,
+    pub bytes: u64,
+    /// Measured activation/hit rate in `[0.0, 1.0]`.
+    pub hit_rate: f64,
+}
+
+/// Places MoE experts across tiers using measured expert hit rates (`NXDB-11`).
+///
+/// Security: validates finite non-negative hit rates and delegates to `plan`
+/// so size-overflow checks (CWE-190) and strain guards (NIST SC-5) apply uniformly.
+pub fn plan_moe_experts(
+    tiers: Vec<Tier>,
+    experts: &[MoeExpertHit],
+    queries_per_sec: f64,
+    max_tier_load: f64,
+) -> Result<PlacementPlan, PlanError> {
+    let partitions = experts
+        .iter()
+        .map(|e| {
+            if !e.hit_rate.is_finite() || e.hit_rate < 0.0 || e.hit_rate > 1.0 {
+                return Err(PlanError(format!(
+                    "expert {} hit_rate must be in [0, 1]",
+                    e.expert_id
+                )));
+            }
+            Ok(Partition {
+                id: e.expert_id.clone(),
+                bytes: e.bytes,
+                heat: e.hit_rate,
+                bytes_per_touch: e.bytes.min(4 * 1024 * 1024),
+                reads_per_touch: 1,
+                pattern: AccessPattern::Sequential,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    plan(&PlacementInput {
+        tiers,
+        partitions,
+        queries_per_sec,
+        max_tier_load,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +481,38 @@ mod tests {
         let p = plan(&input).unwrap();
         assert_eq!(p.assignments.len(), 1);
         assert_eq!(p.unplaced.len(), 1);
+    }
+
+    #[test]
+    fn nxdb11_moe_expert_placement_from_hit_rates() {
+        let tiers = vec![
+            tier("ram", DeviceClass::Ram, 200),
+            tier("nvme", DeviceClass::Nvme, 1000),
+        ];
+        let experts = vec![
+            MoeExpertHit { expert_id: "e-cold".into(), bytes: 100, hit_rate: 0.05 },
+            MoeExpertHit { expert_id: "e-hot-a".into(), bytes: 100, hit_rate: 0.90 },
+            MoeExpertHit { expert_id: "e-hot-b".into(), bytes: 100, hit_rate: 0.75 },
+        ];
+        let p = plan_moe_experts(tiers, &experts, 10.0, 0.5).unwrap();
+        assert!(p.unplaced.is_empty());
+        let tier_of = |id: &str| {
+            p.assignments
+                .iter()
+                .find(|a| a.partition == id)
+                .unwrap()
+                .tier
+                .clone()
+        };
+        assert_eq!(tier_of("e-hot-a"), "ram");
+        assert_eq!(tier_of("e-hot-b"), "ram");
+        assert_eq!(tier_of("e-cold"), "nvme");
+        assert!(plan_moe_experts(
+            vec![tier("ram", DeviceClass::Ram, 100)],
+            &[MoeExpertHit { expert_id: "bad".into(), bytes: 10, hit_rate: 1.5 }],
+            1.0,
+            0.5
+        )
+        .is_err());
     }
 }
