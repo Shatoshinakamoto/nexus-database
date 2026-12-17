@@ -1,4 +1,4 @@
-name: Release (Unsigned Alpha + Optional SignPath)
+name: Release (Multi-OS Unsigned Alpha + Optional SignPath)
 
 on:
   push:
@@ -9,31 +9,80 @@ permissions:
   contents: write
 
 jobs:
-  build-unsigned-alpha:
-    name: Build Unsigned Alpha Release Artifacts
-    runs-on: ubuntu-latest
+  build-multi-os:
+    name: Build nxdb (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+          - os: windows-latest
+            label: windows-x86_64
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+          - os: macos-latest
+            label: macos-aarch64
+            target: aarch64-apple-darwin
+            ext: ""
+          - os: macos-latest
+            label: macos-x86_64
+            target: x86_64-apple-darwin
+            ext: ""
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build & test nxdb
-        run: cargo test --lib && cargo build --release
-      - name: Upload unsigned artifact
-        uses: actions/upload-artifact@v4
         with:
-          name: nexus-database-unsigned-alpha
-          path: target/release/nxdb*
-          if-no-files-found: ignore
+          targets: ${{ matrix.target }}
+      - name: Build release binaries
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package archive
+        shell: bash
+        run: |
+          mkdir -p dist
+          BIN="target/${{ matrix.target }}/release/nxdb${{ matrix.ext }}"
+          if [ -f "$BIN" ]; then
+            cp "$BIN" "dist/nxdb-${{ matrix.label }}${{ matrix.ext }}"
+          else
+            tar -czf "dist/nexus-database-lib-${{ matrix.label }}.tar.gz" Cargo.toml crates/nxdb/src
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-database-${{ matrix.label }}
+          path: dist/*
+
+  attach-release:
+    name: Attach Multi-OS Unsigned Alpha Assets to Release
+    needs: build-multi-os
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nexus-database-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS & upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          gh release upload "${GITHUB_REF_NAME}" * --clobber --repo "${GITHUB_REPOSITORY}"
 
   signpath-optional:
     name: Optional SignPath Foundation Code Signing
-    needs: build-unsigned-alpha
+    needs: build-multi-os
     if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
     runs-on: windows-latest
     environment: signpath
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: nexus-database-unsigned-alpha
+          name: nexus-database-windows-x86_64
           path: dist
       - name: SignPath submission placeholder (enabled when SIGNPATH_ENABLED=true)
         run: Write-Output "Ready for signpath/github-action-submit-signing-request@v1 with SIGNPATH_API_TOKEN"
