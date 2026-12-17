@@ -64,6 +64,8 @@ pub mod body_waits;
 /// UNXDB-1 & UNXDB-8: Git-for-Knowledge catalog branching/diff/merge and offline Merkle citation proofs.
 pub mod branch_proof;
 pub mod cache;
+/// NXDB-20: catdb / .dbrt read-only bridge over NXDB stores.
+pub mod catdb_bridge;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;
 /// NXDB-58.3: source scanners of the code graph (copy of nexus-engine `nexus-codescan`).

@@ -352,7 +352,7 @@ chat questions, teach / forget, research cache, imports, one-shot compose, chat 
 | Category adapters (DBA-9), research-cache learning as signed `.nxu` deltas (DBA-10) | none | NXDB-48 |
 | Embodied stores: screen atlas, task ledger, code graph, MCP (DBA-16, EMB) | `graph` / `spatial` segment kinds planned (NXDB-15) | NXDB-58 |
 | Sweep modes and three-level retrieval budget fed by the router | none | NXDB-46 |
-| catdb / `.dbrt` reading NXDB stores (bridge) | not started | NXDB-20 |
+| catdb / `.dbrt` reading NXDB stores (bridge) | done (`crates/nxdb/src/catdb_bridge.rs`) | NXDB-20 |
 
 ### 2.12 True conversion and database-driven execution (owner 2026-12-13 08:54Z)
 
