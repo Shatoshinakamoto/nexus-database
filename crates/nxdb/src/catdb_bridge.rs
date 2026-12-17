@@ -1,17 +1,31 @@
-//! NXDB-20: `catdb` / `.dbrt` bridge reading NXDB stores.
+//! NXDB-20: `catdb` / `.dbrt` bridge reading NXDB stores on disk.
 //!
-//! Translates NXDB store entries and topic partitions into `catdb`-compatible
-//! category shards (`.dbrt` manifest + focal snippets) so legacy `catdb` / `.dbrt`
+//! Translates NXDB store directories (`parts/pXXXXXX.nxdbp` chunk-verified partitions)
+//! into `catdb`-compatible category shards (`.dbrt` manifest + focal snippets) and
+//! persists/verifies `.dbrt` bridge manifests on disk so legacy `catdb` / `.dbrt`
 //! readers can mount and query NXDB stores directly without duplicating data.
 //!
-//! Security:
+//! Security Controls:
 //! - CWE-20 (Input Validation): category names are allow-listed (`[a-z0-9._/-]`),
 //!   rejecting control chars and path traversal sequences (`..`).
-//! - CWE-400 (Resource Bounds): snippet export enforces strict max-entry and byte caps.
+//! - CWE-22 (Path Traversal): partition filenames in `parts/` are strictly matched
+//!   against `p` + 6 ASCII digits + `.nxdbp`; paths with `..` are rejected.
+//! - NIST SI-7 / CWE-345 (Data Authenticity): every partition is read through
+//!   `PartitionReader` (Merkle root + per-chunk SHA-256 verified), and persisted
+//!   `.dbrt` JSON manifests verify `manifest_sha256` on load.
+//! - CWE-400 (Resource Bounds): snippet export enforces strict max-entry (`100,000`)
+//!   and byte caps (`64 MiB`).
 
+use crate::partition::PartitionReader;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Component, Path};
+
+pub const MAX_BRIDGE_DOCS: usize = 100_000;
+pub const MAX_BRIDGE_JSON_BYTES: u64 = 64 << 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CatDbBridgeEntry {
@@ -43,27 +57,72 @@ pub fn validate_catdb_category(cat: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn sanitize_leaf_to_category(raw_leaf: &str) -> String {
+    let mut out = String::with_capacity(raw_leaf.len().min(96));
+    for ch in raw_leaf.trim().trim_matches('/').chars() {
+        if out.len() >= 96 {
+            break;
+        }
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || matches!(lower, '.' | '_' | '-' | '/') {
+            out.push(lower);
+        } else if lower.is_whitespace() {
+            out.push('_');
+        }
+    }
+    while out.contains("..") {
+        out = out.replace("..", "_");
+    }
+    if out.is_empty() || validate_catdb_category(&out).is_err() {
+        "general".into()
+    } else {
+        out
+    }
+}
+
+fn compute_manifest_digest(
+    source_nxdb_id: &str,
+    categories: &BTreeMap<String, Vec<CatDbBridgeEntry>>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"catdb-dbrt-bridge-v1:");
+    hasher.update(source_nxdb_id.as_bytes());
+    for (cat, entries) in categories {
+        hasher.update(cat.as_bytes());
+        for e in entries {
+            hasher.update(e.doc_key.as_bytes());
+            hasher.update(e.category.as_bytes());
+            hasher.update(e.nxdb_partition_sha256.as_bytes());
+        }
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{:02x}", b);
+    }
+    hex
+}
+
 /// Build a `.dbrt`/`catdb` read-only bridge view over NXDB records.
 pub fn build_catdb_bridge(
     source_nxdb_id: &str,
     records: &[(String, String, String, String)], // (doc_key, category, snippet, partition_sha)
     max_snippet_bytes: usize,
 ) -> Result<DbrtBridgeManifest, String> {
+    if records.len() > MAX_BRIDGE_DOCS {
+        return Err("catdb bridge exceeded 100,000 record cap (CWE-400)".into());
+    }
     let cap = max_snippet_bytes.clamp(64, 65_536);
     let mut categories: BTreeMap<String, Vec<CatDbBridgeEntry>> = BTreeMap::new();
-    let mut hasher = Sha256::new();
-    hasher.update(source_nxdb_id.as_bytes());
 
     for (doc_key, category, snippet, part_sha) in records {
         validate_catdb_category(category)?;
-        let bounded = if snippet.len() > cap {
+        let bounded: String = if snippet.len() > cap {
             snippet.chars().take(cap).collect()
         } else {
             snippet.clone()
         };
-        hasher.update(doc_key.as_bytes());
-        hasher.update(category.as_bytes());
-        hasher.update(part_sha.as_bytes());
         categories
             .entry(category.clone())
             .or_default()
@@ -75,19 +134,158 @@ pub fn build_catdb_bridge(
             });
     }
 
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut hex, "{:02x}", b);
-    }
-
+    let hex = compute_manifest_digest(source_nxdb_id, &categories);
     Ok(DbrtBridgeManifest {
         schema: "catdb-dbrt-bridge-v1".into(),
         source_nxdb_id: source_nxdb_id.into(),
         categories,
         manifest_sha256: hex,
     })
+}
+
+fn is_allowlisted_part_filename(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() == 13
+        && bytes[0] == b'p'
+        && bytes[1..7].iter().all(|b| b.is_ascii_digit())
+        && &bytes[7..] == b".nxdbp"
+}
+
+/// Read a real on-disk NXDB store directory (`<store_dir>/parts/pXXXXXX.nxdbp`),
+/// Merkle-verify every partition chunk via `PartitionReader`, and export a `DbrtBridgeManifest`.
+pub fn bridge_nxdb_store_dir(
+    store_dir: &Path,
+    max_snippet_bytes: usize,
+) -> Result<DbrtBridgeManifest, String> {
+    if store_dir.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("refused store_dir containing '..' traversal (CWE-22)".into());
+    }
+    let parts_dir = store_dir.join("parts");
+    if !parts_dir.is_dir() {
+        return Err("store_dir has no parts/ folder".into());
+    }
+
+    let mut part_files: Vec<String> = Vec::new();
+    let rd = std::fs::read_dir(&parts_dir).map_err(|_| "cannot read parts/ folder".to_string())?;
+    for entry in rd {
+        let entry = entry.map_err(|_| "error reading parts/ entry".to_string())?;
+        if let Some(name) = entry.file_name().to_str() {
+            if is_allowlisted_part_filename(name) {
+                part_files.push(name.to_string());
+            }
+        }
+    }
+    part_files.sort();
+
+    let mut records: Vec<(String, String, String, String)> = Vec::new();
+    for fname in &part_files {
+        let ppath = parts_dir.join(fname);
+        let mut reader = PartitionReader::open(&ppath)
+            .map_err(|e| format!("partition {fname} failed verification: {e}"))?;
+        let root_hex = reader.manifest().root.clone();
+        let category = reader
+            .manifest()
+            .attrs
+            .get("leaf")
+            .map(|s| sanitize_leaf_to_category(s))
+            .unwrap_or_else(|| "general".into());
+
+        if reader.segment("docs/jsonl").is_some() {
+            let mut raw = Vec::new();
+            reader
+                .copy_segment("docs/jsonl", &mut raw)
+                .map_err(|e| format!("partition {fname} docs/jsonl integrity error: {e}"))?;
+            let text = std::str::from_utf8(&raw)
+                .map_err(|_| format!("partition {fname} docs/jsonl is not UTF-8"))?;
+            for (line_idx, line) in text.lines().enumerate() {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                if records.len() >= MAX_BRIDGE_DOCS {
+                    return Err("catdb bridge exceeded 100,000 document cap (CWE-400)".into());
+                }
+                let val: serde_json::Value = serde_json::from_str(line)
+                    .map_err(|_| format!("partition {fname} has malformed JSONL row"))?;
+                let doc_key = match val.get("id") {
+                    Some(serde_json::Value::Number(n)) => format!("doc-{n}"),
+                    Some(serde_json::Value::String(s)) => s.clone(),
+                    _ => format!("{fname}-row-{line_idx}"),
+                };
+                let snippet = val
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                records.push((doc_key, category.clone(), snippet, root_hex.clone()));
+            }
+        }
+    }
+
+    let source_id = store_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("nxdb-store");
+    build_catdb_bridge(source_id, &records, max_snippet_bytes)
+}
+
+impl DbrtBridgeManifest {
+    /// Atomically write the `.dbrt` JSON bridge manifest to disk (temp + fsync + rename, CWE-367).
+    pub fn save_atomic(&self, out_path: &Path) -> Result<(), String> {
+        if out_path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err("refused output path containing '..' (CWE-22)".into());
+        }
+        let parent = out_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|_| "cannot create output directory".to_string())?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = parent.join(format!(".dbrt_bridge.tmp.{}.{nanos}", std::process::id()));
+        let payload = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|_| "cannot create temp manifest file".to_string())?;
+        if f.write_all(&payload).is_err() || f.sync_all().is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("failed writing dbrt bridge manifest".into());
+        }
+        drop(f);
+        if std::fs::rename(&tmp, out_path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("failed renaming dbrt bridge manifest".into());
+        }
+        Ok(())
+    }
+
+    /// Load and verify a `.dbrt` JSON bridge manifest from disk (verifying `manifest_sha256`, CWE-345).
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        if path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err("refused manifest path containing '..' (CWE-22)".into());
+        }
+        let meta = std::fs::metadata(path).map_err(|_| "cannot read manifest path".to_string())?;
+        if meta.len() > MAX_BRIDGE_JSON_BYTES {
+            return Err("manifest exceeds 64 MiB cap (CWE-400)".into());
+        }
+        let raw = std::fs::read_to_string(path).map_err(|_| "cannot read manifest file".to_string())?;
+        let parsed: Self = serde_json::from_str(&raw).map_err(|_| "invalid dbrt bridge JSON".to_string())?;
+        if parsed.schema != "catdb-dbrt-bridge-v1" {
+            return Err("unsupported dbrt bridge schema".into());
+        }
+        for cat in parsed.categories.keys() {
+            validate_catdb_category(cat)?;
+        }
+        let expected = compute_manifest_digest(&parsed.source_nxdb_id, &parsed.categories);
+        if expected != parsed.manifest_sha256 {
+            return Err("dbrt bridge manifest SHA-256 integrity check failed (CWE-345)".into());
+        }
+        Ok(parsed)
+    }
 }
 
 /// Query the bridged `.dbrt` view by category prefix + keyword.
@@ -113,6 +311,7 @@ pub fn query_catdb_bridge<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::partition::{PartitionWriter, SegmentKind};
 
     #[test]
     fn nxdb20_catdb_dbrt_bridge_reads_and_queries_nxdb_records() {
@@ -141,5 +340,40 @@ mod tests {
         // Hostile category must be refused
         let bad = vec![("doc-x".into(), "../escape".into(), "x".into(), "c".repeat(64))];
         assert!(build_catdb_bridge("nxdb-main-01", &bad, 1024).is_err());
+    }
+
+    #[test]
+    fn nxdb20_bridges_real_on_disk_nxdb_partition_store_and_persists_verified_manifest() {
+        let base = std::env::temp_dir().join(format!("nxdb_catdb_store_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let parts = base.join("parts");
+        std::fs::create_dir_all(&parts).unwrap();
+
+        let p0 = parts.join("p000000.nxdbp");
+        let mut pw = PartitionWriter::create(&p0, 64 * 1024, 4096).unwrap();
+        pw.set_attr("leaf", "systems/nvme_engram");
+        let jsonl = b"{\"id\":101,\"text\":\"4 KiB page-aligned NVMe Engram hash lookup\"}\n\
+                      {\"id\":102,\"text\":\"NorthPole on-chip SRAM bandwidth scheduler\"}\n";
+        pw.add_segment(
+            "docs/jsonl",
+            SegmentKind::Table,
+            BTreeMap::new(),
+            &mut &jsonl[..],
+            jsonl.len() as u64,
+        )
+        .unwrap();
+        pw.finish().unwrap();
+
+        let bridged = bridge_nxdb_store_dir(&base, 2048).unwrap();
+        let out_manifest = base.join("bridged.dbrt.json");
+        bridged.save_atomic(&out_manifest).unwrap();
+
+        let reloaded = DbrtBridgeManifest::load_from_path(&out_manifest).unwrap();
+        let hits = query_catdb_bridge(&reloaded, "systems/", "northpole");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].doc_key, "doc-102");
+        assert_eq!(hits[0].nxdb_partition_sha256.len(), 64);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

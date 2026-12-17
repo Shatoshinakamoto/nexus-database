@@ -34,8 +34,9 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    catalog, compose, decision, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook,
-    placement, replica, router, safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
+    adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, compose, decision, engram_nvme_table,
+    escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement, replica, router,
+    safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -154,6 +155,16 @@ const USAGE: &str = "usage:
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
   nxdb safeguards card <README.md> [--template FILE] [--repo ORG/NAME]
   nxdb safeguards data <rows.jsonl> --field PATH [--after MARKER] [--category-field PATH] [--limit N]
+  nxdb engram put <store.nxengm> <key-hex-or-u64> <text-or-@file>
+  nxdb engram get <store.nxengm> <key-hex-or-u64>
+  nxdb engram inspect <store.nxengm>
+  nxdb catdb-bridge export <store-dir> <out-manifest.json> [--max-snippet 64..65536]
+  nxdb catdb-bridge query <manifest.json> [--prefix CAT] [--keyword KW]
+  nxdb bandwidth-plan <required-gb> [--devices devices.json]
+  nxdb topic-guard define <guards.json> <topic-id> <kw1,kw2,...> [--disabled]
+  nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable)
+  nxdb topic-guard eval <guards.json> <query>
+  nxdb topic-guard list <guards.json>
   pack, gguf import/export, store build, store slice and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
@@ -2437,6 +2448,140 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 print(&serde_json::json!({"verified_seals": count})).map_err(rt)
             }
             _ => Err(usage("tiers needs verify-seals")),
+        },
+        Some("engram") => match args.get(1).map(String::as_str) {
+            Some("put") => {
+                let path = Path::new(args.get(2).ok_or_else(|| usage("engram put needs <store.nxengm> <key> <value>"))?);
+                let key_raw = args.get(3).ok_or_else(|| usage("engram put needs <key>"))?;
+                let val_arg = args.get(4).ok_or_else(|| usage("engram put needs <value-or-@file>"))?;
+                let key = engram_nvme_table::parse_engram_key(key_raw).map_err(|e| usage(&e))?;
+                let payload = if let Some(fp) = val_arg.strip_prefix('@') {
+                    let meta = std::fs::metadata(fp).map_err(|_| rt("cannot read engram payload file".into()))?;
+                    if meta.len() > engram_nvme_table::MAX_PAYLOAD_BYTES as u64 {
+                        return Err(usage("engram payload file exceeds 16 MiB cap"));
+                    }
+                    std::fs::read(fp).map_err(|_| rt("cannot read engram payload file".into()))?
+                } else {
+                    val_arg.as_bytes().to_vec()
+                };
+                let mut store = if path.exists() {
+                    engram_nvme_table::ColdNvmeEngramStore::load_from_path(path).map_err(rt)?
+                } else {
+                    engram_nvme_table::ColdNvmeEngramStore::new()
+                };
+                store.put_checked(key, payload).map_err(rt)?;
+                let report = store.save_to_path(path).map_err(rt)?;
+                print(&report).map_err(rt)
+            }
+            Some("get") => {
+                let path = Path::new(args.get(2).ok_or_else(|| usage("engram get needs <store.nxengm> <key>"))?);
+                let key_raw = args.get(3).ok_or_else(|| usage("engram get needs <key>"))?;
+                let key = engram_nvme_table::parse_engram_key(key_raw).map_err(|e| usage(&e))?;
+                let hit = engram_nvme_table::ColdNvmeEngramStore::lookup_on_disk(path, key).map_err(rt)?;
+                match hit {
+                    Some(bytes) => {
+                        let utf8 = std::str::from_utf8(&bytes).ok().map(str::to_string);
+                        print(&serde_json::json!({
+                            "found": true,
+                            "key_hash": key,
+                            "bytes_len": bytes.len(),
+                            "utf8": utf8,
+                        }))
+                        .map_err(rt)
+                    }
+                    None => print(&serde_json::json!({
+                        "found": false,
+                        "key_hash": key,
+                    }))
+                    .map_err(rt),
+                }
+            }
+            Some("inspect") => {
+                let path = Path::new(args.get(2).ok_or_else(|| usage("engram inspect needs <store.nxengm>"))?);
+                let info = engram_nvme_table::ColdNvmeEngramStore::inspect_path(path).map_err(rt)?;
+                print(&info).map_err(rt)
+            }
+            _ => Err(usage("engram needs put, get or inspect")),
+        },
+        Some("catdb-bridge") => match args.get(1).map(String::as_str) {
+            Some("export") => {
+                let store_dir = Path::new(args.get(2).ok_or_else(|| usage("catdb-bridge export needs <store-dir> <out.json>"))?);
+                let out_path = Path::new(args.get(3).ok_or_else(|| usage("catdb-bridge export needs <out.json>"))?);
+                let max_snip = num::<usize>(args, "--max-snippet")
+                    .map_err(|e| usage(&e))?
+                    .unwrap_or(4096);
+                let manifest = catdb_bridge::bridge_nxdb_store_dir(store_dir, max_snip).map_err(rt)?;
+                manifest.save_atomic(out_path).map_err(rt)?;
+                print(&serde_json::json!({
+                    "schema": manifest.schema,
+                    "source_nxdb_id": manifest.source_nxdb_id,
+                    "categories": manifest.categories.len(),
+                    "manifest_sha256": manifest.manifest_sha256,
+                }))
+                .map_err(rt)
+            }
+            Some("query") => {
+                let manifest_path = Path::new(args.get(2).ok_or_else(|| usage("catdb-bridge query needs <manifest.json>"))?);
+                let prefix = flag(args, "--prefix").unwrap_or("");
+                let keyword = flag(args, "--keyword").unwrap_or("");
+                let manifest = catdb_bridge::DbrtBridgeManifest::load_from_path(manifest_path).map_err(rt)?;
+                let hits = catdb_bridge::query_catdb_bridge(&manifest, prefix, keyword);
+                print(&hits).map_err(rt)
+            }
+            _ => Err(usage("catdb-bridge needs export or query")),
+        },
+        Some("bandwidth-plan") => {
+            let req_raw = args.get(1).ok_or_else(|| usage("bandwidth-plan needs <required-gb>"))?;
+            let required_gb: f64 = req_raw
+                .parse()
+                .map_err(|_| usage("bandwidth-plan <required-gb> must be a number"))?;
+            let devices = match flag(args, "--devices") {
+                Some(dev_file) => bandwidth_aware_planner::load_devices_json(Path::new(dev_file)).map_err(rt)?,
+                None => bandwidth_aware_planner::default_host_tier_profile(),
+            };
+            let report = bandwidth_aware_planner::plan_bandwidth_tiers(&devices, required_gb).map_err(rt)?;
+            print(&report).map_err(rt)
+        }
+        Some("topic-guard") => match args.get(1).map(String::as_str) {
+            Some("define") => {
+                let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard define needs <guards.json> <topic-id> <kw1,kw2>"))?);
+                let topic_id = args.get(3).ok_or_else(|| usage("topic-guard define needs <topic-id>"))?;
+                let kw_csv = args.get(4).ok_or_else(|| usage("topic-guard define needs <kw1,kw2>"))?;
+                let enabled = !args.iter().any(|a| a == "--disabled");
+                let keywords: Vec<String> = kw_csv.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                let mut reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, true).map_err(rt)?;
+                reg.define_guard(topic_id, enabled, keywords).map_err(rt)?;
+                reg.save_atomic(gpath).map_err(rt)?;
+                print(&serde_json::json!({"topic_id": topic_id, "enabled": enabled, "total_guards": reg.list_guards().len()})).map_err(rt)
+            }
+            Some("toggle") => {
+                let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard toggle needs <guards.json> <topic-id> (--enable|--disable)"))?);
+                let topic_id = args.get(3).ok_or_else(|| usage("topic-guard toggle needs <topic-id>"))?;
+                let enable = if args.iter().any(|a| a == "--enable") {
+                    true
+                } else if args.iter().any(|a| a == "--disable") {
+                    false
+                } else {
+                    return Err(usage("topic-guard toggle needs --enable or --disable"));
+                };
+                let mut reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, false).map_err(rt)?;
+                reg.set_topic_enabled(topic_id, enable).map_err(rt)?;
+                reg.save_atomic(gpath).map_err(rt)?;
+                print(&serde_json::json!({"topic_id": topic_id, "enabled": enable})).map_err(rt)
+            }
+            Some("eval") => {
+                let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard eval needs <guards.json> <query>"))?);
+                let query = args.get(3).ok_or_else(|| usage("topic-guard eval needs <query>"))?;
+                let reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, false).map_err(rt)?;
+                let hit = reg.evaluate_query(query);
+                print(&serde_json::json!({"blocked": hit.is_some(), "matched_topic": hit})).map_err(rt)
+            }
+            Some("list") => {
+                let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard list needs <guards.json>"))?);
+                let reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, true).map_err(rt)?;
+                print(&reg.list_guards()).map_err(rt)
+            }
+            _ => Err(usage("topic-guard needs define, toggle, eval or list")),
         },
         _ => Err(usage("unknown command")),
     }

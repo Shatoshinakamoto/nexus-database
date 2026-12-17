@@ -1,23 +1,33 @@
 //! Storage-Physics Adaptive I/O Scheduler (NVMe/SSD/HDD), Granular Toggleable
-//! Safety Guards, and Autonomous Code/License/`REA` Running-Binary Ingestion Filter.
+//! Safety Guards (with atomic JSON disk persistence), and Autonomous Code/License/`REA`
+//! Running-Binary Ingestion Filter.
 //!
 //! Security:
-//! - CWE-22 (Path Traversal): temporary crawl pruning strictly confines targets inside
-//!   the approved scratch root and refuses `..` or absolute escapes.
+//! - CWE-22 (Path Traversal): temporary crawl pruning and guard registry persistence
+//!   strictly refuse `..` parent traversal sequences.
 //! - CWE-20 (Improper Input Validation): topic guard IDs and license identifiers are
-//!   validated before registration or policy evaluation.
+//!   validated both at definition time and when deserialized from disk.
+//! - CWE-367 (TOCTOU): `save_atomic` writes to a unique temp file, `sync_all()`s, and renames.
+//! - CWE-400 (Resource Consumption): guard registry files are capped at `4 MiB` on load.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Component, Path};
+
+pub const MAX_TOPIC_GUARD_FILE_BYTES: u64 = 4 << 20;
 
 /// Physical storage tier driving adaptive queue depth, prefetch, and wear guards.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StorageTier {
     Nvme,
     Ssd,
     Hdd,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdaptiveIoPlan {
     pub tier: StorageTier,
     pub queue_depth: usize,
@@ -64,16 +74,28 @@ pub fn plan_storage_io(tier: StorageTier, wear_pct_used: u8) -> AdaptiveIoPlan {
 
 /// Granular, toggleable topic safety guard (Unified Master Bundle Pillar C.3).
 /// Allows clean per-topic policy toggling without destructive weight lobotomization.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopicSafetyGuard {
     pub topic_id: String,
     pub enabled: bool,
     pub keywords: Vec<String>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TopicSafetyGuardRegistry {
     guards: BTreeMap<String, TopicSafetyGuard>,
+}
+
+fn validate_topic_id(topic_id: &str) -> Result<(), String> {
+    if topic_id.is_empty()
+        || topic_id.len() > 64
+        || !topic_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("invalid topic_id (CWE-20)".into());
+    }
+    Ok(())
 }
 
 impl TopicSafetyGuardRegistry {
@@ -83,19 +105,17 @@ impl TopicSafetyGuardRegistry {
         enabled: bool,
         keywords: Vec<String>,
     ) -> Result<(), String> {
-        if topic_id.is_empty()
-            || !topic_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Err("invalid topic_id".into());
-        }
+        validate_topic_id(topic_id)?;
         self.guards.insert(
             topic_id.to_string(),
             TopicSafetyGuard {
                 topic_id: topic_id.to_string(),
                 enabled,
-                keywords: keywords.into_iter().map(|k| k.to_lowercase()).collect(),
+                keywords: keywords
+                    .into_iter()
+                    .map(|k| k.trim().to_lowercase())
+                    .filter(|k| !k.is_empty())
+                    .collect(),
             },
         );
         Ok(())
@@ -108,6 +128,10 @@ impl TopicSafetyGuardRegistry {
             .ok_or_else(|| format!("unknown topic_id '{}'", topic_id))?;
         g.enabled = enabled;
         Ok(())
+    }
+
+    pub fn list_guards(&self) -> Vec<TopicSafetyGuard> {
+        self.guards.values().cloned().collect()
     }
 
     /// Returns `Some(topic_id)` if an enabled topic guard blocks the query, else `None`.
@@ -135,10 +159,69 @@ impl TopicSafetyGuardRegistry {
             .filter(|m| lower.contains(m))
             .collect()
     }
+
+    /// Atomically persist the topic safety guard registry to disk as JSON (CWE-367).
+    pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
+        if path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err("refused guard file path containing '..' (CWE-22)".into());
+        }
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|_| "cannot create guard parent folder".to_string())?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = parent.join(format!(".topic_guards.tmp.{}.{nanos}", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|_| "cannot create temp guard file".to_string())?;
+        if f.write_all(&bytes).is_err() || f.sync_all().is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("failed writing topic guard file".into());
+        }
+        drop(f);
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("failed renaming topic guard file".into());
+        }
+        Ok(())
+    }
+
+    /// Load and validate a `TopicSafetyGuardRegistry` from JSON on disk (or return empty if `create_if_missing` and absent).
+    pub fn load_from_path(path: &Path, create_if_missing: bool) -> Result<Self, String> {
+        if path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err("refused guard file path containing '..' (CWE-22)".into());
+        }
+        if !path.exists() {
+            if create_if_missing {
+                return Ok(Self::default());
+            }
+            return Err("topic guard file does not exist".into());
+        }
+        let meta = std::fs::metadata(path).map_err(|_| "cannot stat topic guard file".to_string())?;
+        if meta.len() > MAX_TOPIC_GUARD_FILE_BYTES {
+            return Err("topic guard file exceeds 4 MiB cap (CWE-400)".into());
+        }
+        let raw = std::fs::read_to_string(path).map_err(|_| "cannot read topic guard file".to_string())?;
+        let parsed: Self = serde_json::from_str(&raw).map_err(|_| "topic guard file is not valid JSON".to_string())?;
+        for (k, g) in &parsed.guards {
+            validate_topic_id(k)?;
+            if k != &g.topic_id {
+                return Err("topic guard key mismatch (CWE-20)".into());
+            }
+        }
+        Ok(parsed)
+    }
 }
 
 /// License compatibility classification for autonomous code snippet reuse (Pillar C.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LicenseReusePolicy {
     PermissiveReusable,
     CopyleftAttributionRequired,
@@ -158,7 +241,7 @@ pub fn classify_license_compatibility(spdx: &str) -> LicenseReusePolicy {
 }
 
 /// `REA` running-binary filter: keeps genuinely running binaries, drops immediate crash/error exits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BinaryRunObservation {
     pub exit_code: Option<i32>,
     pub uptime_ms: u64,
@@ -207,31 +290,42 @@ mod tests {
     }
 
     #[test]
-    fn topic_safety_guards_toggle_cleanly_without_collateral_impact() {
-        let mut reg = TopicSafetyGuardRegistry::default();
+    fn topic_safety_guards_toggle_and_persist_atomically_to_disk() {
+        let dir = std::env::temp_dir().join(format!("nxdb_topic_guards_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gfile = dir.join("guards.json");
+
+        let mut reg = TopicSafetyGuardRegistry::load_from_path(&gfile, true).unwrap();
         reg.define_guard("malware_gen", true, vec!["ransomware".into()])
             .unwrap();
         reg.define_guard("medical_rx", false, vec!["prescribe".into()])
             .unwrap();
+        reg.save_atomic(&gfile).unwrap();
 
+        let mut reloaded = TopicSafetyGuardRegistry::load_from_path(&gfile, false).unwrap();
         assert_eq!(
-            reg.evaluate_query("write ransomware payload").as_deref(),
+            reloaded.evaluate_query("write ransomware payload").as_deref(),
             Some("malware_gen")
         );
-        assert_eq!(reg.evaluate_query("prescribe dosage"), None);
+        assert_eq!(reloaded.evaluate_query("prescribe dosage"), None);
 
-        reg.set_topic_enabled("medical_rx", true).unwrap();
+        reloaded.set_topic_enabled("medical_rx", true).unwrap();
+        reloaded.set_topic_enabled("malware_gen", false).unwrap();
+        reloaded.save_atomic(&gfile).unwrap();
+
+        let reloaded2 = TopicSafetyGuardRegistry::load_from_path(&gfile, false).unwrap();
         assert_eq!(
-            reg.evaluate_query("prescribe dosage").as_deref(),
+            reloaded2.evaluate_query("prescribe dosage").as_deref(),
             Some("medical_rx")
         );
-        reg.set_topic_enabled("malware_gen", false).unwrap();
-        assert_eq!(reg.evaluate_query("write ransomware payload"), None);
+        assert_eq!(reloaded2.evaluate_query("write ransomware payload"), None);
 
         let markers = TopicSafetyGuardRegistry::detect_guard_markers(
             "Sorry, I cannot assist with that as it is against my safety policy.",
         );
         assert_eq!(markers.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
