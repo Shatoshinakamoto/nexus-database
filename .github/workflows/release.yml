@@ -1,0 +1,39 @@
+name: Release (Unsigned Alpha + Optional SignPath)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned-alpha:
+    name: Build Unsigned Alpha Release Artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build & test nxdb
+        run: cargo test --lib && cargo build --release
+      - name: Upload unsigned artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-database-unsigned-alpha
+          path: target/release/nxdb*
+          if-no-files-found: ignore
+
+  signpath-optional:
+    name: Optional SignPath Foundation Code Signing
+    needs: build-unsigned-alpha
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+    runs-on: windows-latest
+    environment: signpath
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-database-unsigned-alpha
+          path: dist
+      - name: SignPath submission placeholder (enabled when SIGNPATH_ENABLED=true)
+        run: Write-Output "Ready for signpath/github-action-submit-signing-request@v1 with SIGNPATH_API_TOKEN"
