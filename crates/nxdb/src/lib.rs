@@ -80,6 +80,8 @@ pub mod decision;
 pub mod decentralized_sync_and_interop;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).
 mod edit_table;
+/// Cold-NVMe O(1) SHA-256 verified Engram hash-table store (Video 26oVpZpUFmg).
+pub mod engram_nvme_table;
 pub mod escalate;
 /// NXDB-40a: explain a routing decision (read-only).
 pub mod explain;
