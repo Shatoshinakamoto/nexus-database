@@ -98,6 +98,8 @@ pub mod model;
 pub mod notebook;
 pub mod partition;
 pub mod placement;
+/// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.
+pub mod polyglot_replication_and_dream_store;
 pub mod replica;
 pub mod router;
 pub mod safeguards;
