@@ -25,6 +25,9 @@
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
+//            - safetensors: hardened safetensors reader + byte-identical partition converter (NXDB-41/42)
+//            - imagegen:    adapters, latent / frame caches, diffusers folders (NXDB-41)
+//            - vision:      content-addressed images, encoder-output cache, image-embedding lookup (NXDB-42)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
 //           except the page-aligned probe buffer in storage.rs, the Win32
@@ -119,6 +122,12 @@ pub mod safeguards;
 pub mod self_train;
 pub mod serve;
 pub mod sharing;
+/// NXDB-41/42: hardened safetensors reader and byte-identical converter into partitions.
+pub mod safetensors;
+/// NXDB-41: adapters picked by prompt, latent and frame caches, diffusers folder import.
+pub mod imagegen;
+/// NXDB-42: images as content-addressed partitions, encoder-output cache, image-embedding lookup.
+pub mod vision;
 pub mod sign;
 pub mod sliced;
 pub mod storage;
