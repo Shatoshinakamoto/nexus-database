@@ -7,6 +7,7 @@
 | [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
 | [research/nxdb55-lessons-vs-catdb.md](research/nxdb55-lessons-vs-catdb.md) | NXDB-55: experience memory vs catdb's lessons on 300 error shapes: 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes |
 | [research/nxdb56-tiers.md](research/nxdb56-tiers.md) | NXDB-56: use-based tiers on a skewed load: 62 % of bytes off the hot tier, same answers, archive attach checks every byte |
+| [research/nxdb53-sitelearn-sink.md](research/nxdb53-sitelearn-sink.md) | NXDB-53: site learning into NXDB stores vs catdb: page phrase found 521 vs 190 of 541, half the bytes, faster writes |
 | [research/nxdb54-notebook-roles.md](research/nxdb54-notebook-roles.md) | NXDB-54: notebook and roles vs catdb: same citations 123/123, same role division 234/234 (search), import 7x faster |
 | [features/notebook-and-roles.md](features/notebook-and-roles.md) | Notebook answers with system citations; specialist roles import and pick (catdb NTI-107/12 parity) |
 | [commands/nxdb-notebook.md](commands/nxdb-notebook.md) | `nxdb notebook` prompt, check and passage |
