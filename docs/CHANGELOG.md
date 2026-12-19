@@ -12,6 +12,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - MCP store name `voice` with embodb's `vox_check` (41 store tools); its error codes on the allow-list.
 - `crates/nxdb/tests/body_voice.rs` (embodb's 8 voice tests); stores bench section `voice`; research/nxdb58-voice.md
   and research/data/nxdb58/voice.json; feature page body-voice.md; plan row 58.7 built.
+## 2026-12-19 — serve.rs: stream the `/meta` partition hash
+
+### Changed
+- `serve::part_meta` now computes a partition's `file_sha256` by streaming the file through a fixed 64 KiB buffer
+  instead of `fs::read` (whole file into memory) on every `GET /v1/partitions/<name>/meta`. Reported length and
+  digest are unchanged; peak memory is one buffer regardless of partition size, so an authenticated reader can no
+  longer amplify a small request into a partition-sized allocation (CWE-400; length via saturating add, CWE-190).
+  New test `serve::tests::part_meta_streamed_hash_equals_whole_file`.
+
 ## 2026-12-19 — NXDB-10c: Ed25519 signing-key revocation
 
 ### Added
