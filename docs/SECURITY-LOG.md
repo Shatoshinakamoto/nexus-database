@@ -16,6 +16,19 @@
   folder and links refused); bench `stores --only doctwin` seeds 59-61, all answers and files equal to nexus-embodb
   (research/nxdb58-stores-wave3e.md).
 
+## 2026-12-19 — Store writes for agents are off by default and budgeted (NXDB-52)
+- **Type:** hardening (new write paths: MCP tools and a helper for the runtime)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-74, CWE-117, CWE-209, CWE-214, CWE-400, CWE-915, OWASP LLM06
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/op.rs`, `store_list.rs`, `mcp.rs`, `bin/nxdb.rs`
+- **What changed:** store write tools exist only with `--allow-store-write` (separate from the body's switch) and
+  stop after `--max-writes`; `nxdb store op` reads its request from stdin only (never argv), refuses unknown keys
+  and write ops without `--write`, caps the request, and answers fixed codes; passage previews replace control
+  characters.
+- **Why it is secure now:** deny by default and least privilege for agent writes (NIST AC-6, OWASP LLM06), bounded
+  input (CWE-400), no internals in errors (CWE-209).
+- **Verification:** `cargo test -p nxdb` (514 pass), `cargo clippy -p nxdb --all-targets -- -D warnings` clean.
+
 ## 2026-12-19 — Demo capture, world atlas and curiosity on the body (NXDB-58.26/27/31)
 - **Type:** hardening (new modules: consent-gated capture, sandbox-gated exploration, device attributes)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-190, CWE-312, CWE-359, CWE-400, CWE-703, CWE-770
@@ -51,6 +64,22 @@
   refusals; the approval gate); bench `stores` seeds 59-61: every step, undo report and final file tree equal to
   nexus-embodb (research/nxdb58-stores-wave3c.md).
 
+## 2026-12-19 — Notebook citations come from the system; roster files stay data (NXDB-54)
+- **Type:** hardening (new trust boundaries: model answer text, third-party roster files)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-59, CWE-117, CWE-209, CWE-400, CWE-502, OWASP LLM01,
+  LLM09
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/notebook.rs`, `notebook_quick.rs`, `roles.rs`, `router.rs`, `store.rs`, `bin/nxdb.rs`
+- **What changed:** notebook citations are attached only by the system's attribution of each answer sentence to a
+  shown passage; `check` re-derives the shown passages from the chunk-verified store and `--expect` refuses a changed
+  set; answers are capped and control characters removed. Roster files are read without a YAML library, without
+  following links, with depth / count / byte caps, and `tools` in a role is reported, never granted; suspicious
+  persona phrases are flagged. A corpus `source` is 1..4096 bytes with no control characters.
+- **Why it is secure now:** fail-closed integrity checks (NIST SI-7), least privilege for imported personas (NIST
+  AC-6), input allow-lists and caps (ASVS V5).
+- **Verification:** `cargo test -p nxdb` (all), `cargo clippy -p nxdb --all-targets -- -D warnings`; bench: 0 of
+  123 made-up sentences cited by either tool (research/nxdb54-notebook-roles.md).
+
 ## 2026-12-19 — Shared snapshots check every remote byte and deny untrusted publishers (NXDB-57)
 - **Type:** hardening (new trust boundary: bytes and manifests from a remote server or another machine's disk)
 - **CVE / CWE / advisory:** none; considered CWE-345, CWE-347, CWE-354, CWE-918, CWE-319, CWE-22, CWE-59, CWE-256,
@@ -67,6 +96,7 @@
   public-gateway rules 2026-12-07 (identity, per-IP caps, toggleable rate limiting), CWE-918 (no SSRF), CWE-214.
 - **Verification:** `cargo test -p nxdb` (snapshot_share 4 incl. a changed remote byte refused, caps and identity;
   5 unit tests); `nxdb snapshot bench` 300/300 identical in every mode (research/nxdb57-sharing.md).
+
 ## 2026-12-19 — Encrypted fact vault and evidence stores on the body (NXDB-58.17/20/21/22)
 - **Type:** hardening (new modules: secrets at rest, human approval gates, privacy deletes)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-59, CWE-200, CWE-311, CWE-312, CWE-338, CWE-353, CWE-359,
@@ -102,6 +132,7 @@
 - **Verification:** `cargo test -p nxdb` (lessons 14 tests incl. changed byte, torn line, secrets; tiers 6 tests incl.
   tampered warm copy, flipped archive bit, wear refusal); `cargo clippy -p nxdb --all-targets -- -D warnings`;
   benches research/nxdb55-lessons-vs-catdb.md, research/nxdb56-tiers.md.
+
 ## 2026-12-19 — Keyed reads, untrusted model/image inputs, tool cache, receipts, polyglot reader, growth under caps (NXDB-41..49, 61)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, 22, 59, 190, 345, 347, 400, 434, 502, 636, 770

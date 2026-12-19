@@ -62,7 +62,8 @@ fn mcp_over_stdio() {
         vec![1, 2, 3, 4, 5, 6]
     );
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    // NXDB-52: 9 read tools; no store write tool without --allow-store-write.
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 9);
     assert_eq!(replies[2]["result"]["structuredContent"]["matches"][0]["id"], 2);
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(replies[3]["result"]["content"][0]["text"]
@@ -79,5 +80,114 @@ fn mcp_over_stdio() {
     assert_eq!(lines[0]["tool"], "nxdb_partition_verify");
     assert_eq!(lines[0]["code"], "bad_file_name");
     assert!(!audit.contains(".."));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Builds a two-document store in a fresh folder (shared by the NXDB-52 tests below).
+fn small_store(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("nxdb-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let a = json!({"id": 1, "l1": "A", "l2": "B", "l3": "c", "shard": "A/B/c/s000", "text": "red apple fruit"});
+    let b = json!({"id": 2, "l1": "A", "l2": "B", "l3": "d", "shard": "A/B/d/s000", "text": "river valley stream"});
+    std::fs::write(d.join("corpus.jsonl"), format!("{a}\n{b}\n")).unwrap();
+    nxdb::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+    d
+}
+
+/// NXDB-52: store write tools over a real process: opt-in flag, budget, audit lines without text.
+#[test]
+fn mcp_store_writes_over_stdio() {
+    let d = small_store("mcp-writes");
+    let run = |extra: &[&str], msgs: &[Value]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+            .args(["mcp", "--store"])
+            .arg(format!("demo={}", d.join("store").display()))
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input: String = msgs.iter().map(|m| m.to_string() + "\n").collect();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let replies: Vec<Value> = String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        (out.status.success(), replies, String::from_utf8(out.stderr).unwrap())
+    };
+    let teach = |id: i64, text: &str| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+               "params": {"name": "nxdb_teach", "arguments": {"store": "demo", "topic": "A/C", "text": text}}})
+    };
+    // Without the flag: refused, nothing written.
+    let (ok, r, _) = run(&[], &[teach(1, "secret comet words")]);
+    assert!(ok);
+    assert!(r[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("unknown_tool"));
+    assert!(!d.join("store").join("edits.journal").exists() && !d.join("store").join("edits.nxdbp").exists());
+    // --max-writes without the flag is a usage error.
+    let (ok, _, _) = run(&["--max-writes", "3"], &[]);
+    assert!(!ok);
+    // With the flag and a budget of one write.
+    let (ok, r, audit) = run(
+        &["--allow-store-write", "--max-writes", "1"],
+        &[teach(1, "secret comet words"), teach(2, "another secret text")],
+    );
+    assert!(ok);
+    assert_eq!(r[0]["result"]["isError"], false);
+    assert!(r[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("write_budget_spent"));
+    // Audit: one done line and one refused line, store name and ids only, never the taught text.
+    assert!(audit.contains("\"event\":\"nxdb_mcp_store_write\""));
+    assert!(audit.contains("\"refused\":\"write_budget_spent\""));
+    assert!(!audit.contains("secret"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// NXDB-52: `nxdb store op` over a real process: JSON on stdin, `nxdb-op-v1` on stdout, `--write` required.
+#[test]
+fn store_op_over_stdio() {
+    let d = small_store("store-op");
+    let op = |req: Value, write: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_nxdb"));
+        c.args(["store", "op"]).arg(d.join("store"));
+        if write {
+            c.arg("--write");
+        }
+        let mut child = c
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(req.to_string().as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["format"], "nxdb-op-v1");
+        assert_eq!(out.status.success(), v["ok"] == true);
+        v
+    };
+    assert_eq!(
+        op(json!({"op": "teach", "topic": "A/C", "text": "comet tail"}), false)["error"],
+        "read_only"
+    );
+    let t = op(json!({"op": "teach", "topic": "A/C", "text": "comet tail"}), true);
+    let id = t["result"]["id"].as_u64().unwrap();
+    assert_eq!(op(json!({"op": "stats"}), false)["result"]["documents"], 3);
+    assert_eq!(op(json!({"op": "forget", "id": id}), true)["ok"], true);
+    assert_eq!(op(json!({"op": "stats"}), false)["result"]["documents"], 2);
     std::fs::remove_dir_all(&d).unwrap();
 }

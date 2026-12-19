@@ -28,6 +28,8 @@
 //            - selftrain:   Self-train store side: training data, signed reversible adapter generations under caps (NXDB-48)
 //            - distil:      a teacher's checked answer stored as a page through the teach path, under caps (NXDB-49)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
+//            - notebook:    answers from picked sources with system-checked citations (NXDB-54)
+//            - roles:       specialist role roster import and role picks (NXDB-54)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
@@ -134,14 +136,19 @@ pub mod mcp_body;
 pub mod mcp_lessons;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
+/// NXDB-54: notebook: answers from picked sources only, citations attached by the system (catdb NTI-107).
 pub mod notebook;
 /// NXDB-44: declared polyglot `.nxm` v2.1 composite (NXDB folders as components) and read-only `.nexus` extent view.
 pub mod nxm_interop;
+/// NXDB-52: `nxdb store op`, one JSON store operation per process (the runtime's jailed helper interface).
+pub mod op;
 pub mod partition;
 pub mod placement;
 /// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.
 pub mod polyglot_replication_and_dream_store;
 pub mod replica;
+/// NXDB-54: specialist roles: import an agent roster, pick roles for a task (catdb NTI-12).
+pub mod roles;
 pub mod router;
 pub mod safeguards;
 pub mod self_train;

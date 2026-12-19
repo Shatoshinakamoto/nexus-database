@@ -17,7 +17,7 @@ file's bytes must be equal.
 
 ## Results
 
-All answers equal on all three seeds: 2,340-2,687 units indexed, 686-711 edits and 65-85 undos, the
+All answers equal on all three seeds: 2,340-2,687 units indexed, 686-711 edits and 65-85 undos,
 every refusal code equal, byte-identical files.
 
 | Operation | NXDB p50 (us) | embodb p50 | NXDB p99 | embodb p99 |

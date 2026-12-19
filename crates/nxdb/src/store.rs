@@ -61,8 +61,12 @@ pub(crate) mod edit;
 mod import;
 #[path = "store_journal.rs"]
 mod journal;
+// NXDB-52: read-only stats and document pages (runtime op route, MCP).
+#[path = "store_list.rs"]
+mod list;
 /// NXDB-38e: name of the edits journal file in a store folder.
 pub use journal::{JOURNAL_FILE, RESEARCH_JOURNAL_FILE};
+pub use list::{Passage, Passages, StoreStats, MAX_OFFSET as MAX_PASSAGES_OFFSET, MAX_PAGE as MAX_PASSAGES_PAGE};
 #[path = "store_research.rs"]
 mod research;
 // NXDB-56: hot / warm / archive tiers with use-based moves, sealed archives, detach and verified re-attach.
@@ -77,7 +81,7 @@ pub use import::{
 };
 pub use research::{
     normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES, MAX_TTL_DAYS,
-    RESEARCH_FILE,
+    MAX_URL_LEN, RESEARCH_FILE,
 };
 /// Largest document `teach` takes (NXDB-35).
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;
@@ -225,13 +229,25 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
     let mut shards: BTreeMap<String, ShardBuf> = BTreeMap::new();
     let mut docs = 0u64;
     let mut next_id = 0u64;
+    let mut bad_source = false;
     let counts = scan_corpus(corpus, |d, leaf, toks| {
         let e = shards
             .entry(d.shard.clone())
             .or_insert_with(|| (leaf.to_string(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
         let id = d.id.unwrap_or(next_id);
         next_id = id.saturating_add(1);
-        let line = serde_json::json!({"id": id, "text": d.text}).to_string();
+        // NXDB-54: a corpus line may carry its citation source (the same `source` field teach writes); without one
+        // the line is byte-for-byte what it was before.
+        let line = match &d.source {
+            None => serde_json::json!({"id": id, "text": d.text}).to_string(),
+            Some(src) => {
+                // SECURITY: same rule as teach's source: 1..=4096 bytes, no control characters (CWE-20, CWE-117).
+                if src.is_empty() || src.len() > edit::MAX_SOURCE_BYTES || src.chars().any(char::is_control) {
+                    bad_source = true;
+                }
+                serde_json::json!({"id": id, "text": d.text, "source": src}).to_string()
+            }
+        };
         // NXDB-38b: the text hash record of this line (duplicate check by hash).
         push_hash(&mut e.4, &d.text, e.1.len() as u64);
         e.1.extend_from_slice(line.as_bytes());
@@ -242,6 +258,9 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
         e.3.push(id);
         docs += 1;
     })?;
+    if bad_source {
+        return Err("a corpus line has a source that is empty, over 4096 bytes or holds control characters".into());
+    }
     if shards.len() > MAX_PARTITIONS {
         return Err("too many partitions".into());
     }

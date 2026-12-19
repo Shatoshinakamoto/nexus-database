@@ -19,6 +19,16 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `body_saga::SAGA_FILE_KINDS` lists `doctwin_doc` and `doctwin_edit` (7 kinds).
 - Plan row NXDB-58.25 built.
 
+## 2026-12-19 (NXDB-52 store writes for MCP and the runtime helper)
+
+### Added
+- `crates/nxdb/src/op.rs`: `nxdb store op <dir> [--write]`, one JSON store operation per process (`stats`,
+  `passages`, `research_lookup`; `teach`, `forget`, `research_remember`, `import` with `--write`), answer format
+  `nxdb-op-v1`, fixed error codes: the helper interface of nexus-engine's jailed `/v1/nexus/nxdb/op` route.
+- `crates/nxdb/src/store_list.rs` (`store::list`): `Store::stats`, `Store::passages` (catdb `stats` / `passages`).
+- MCP: `nxdb_store_stats`, `nxdb_passages`, and the write tools `nxdb_teach`, `nxdb_forget`,
+  `nxdb_research_remember`, `nxdb_import` behind `--allow-store-write` with a `--max-writes` session budget.
+
 ## 2026-12-19 (NXDB-58.26 / 27 / 31: demo capture, world atlas, curiosity)
 
 ### Added
@@ -54,6 +64,24 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Changed
 - Plan row NXDB-58.18 fully built (saga + file journal).
 
+## 2026-12-19 (NXDB-54 notebook and roles with catdb parity)
+
+### Added
+- `crates/nxdb/src/notebook.rs` (catdb NTI-107/114 port): `prepare_ask` / `prepare_overview`, `prompt`, `finish`,
+  `attribute`, `passage`, `overview_speech_text`; `nxdb notebook prompt|check|passage`. The older `NotebookStore`
+  stays as `notebook::quick` (re-exported; nexus-engine's route uses it).
+- `crates/nxdb/src/roles.rs` (catdb NTI-12 port): roster import (agency-agents layout, flags, SHA-256 per file),
+  roles store build / teach, `pick_with` in `search` and `tree` modes, `nxdb roles import|pick|eval`.
+- Corpus lines may carry a `source` (citation name), checked like teach's source.
+- Benches `scripts/bench/nxdb54_roles_vs_catdb.py`, `nxdb54_notebook_vs_catdb.py`: roles search mode same division
+  as catdb on 234/234 tasks; notebook same shown passages, refusals and citations on 123/123 questions
+  (research/nxdb54-notebook-roles.md).
+
+### Changed
+- Roles `tree` mode: catdb's tree walk (naive Bayes per level, beam 3) instead of the flat posterior: held-out
+  81 -> 88 correct (catdb 89), NTI-12 set 20 -> 27 (catdb 27).
+- Notebook: 6 shown passages of 1,000 characters and heading words x3 in BM25 (catdb NTI-114; was 4 x 1,500).
+
 ## 2026-12-19 (NXDB-46 runtime hook, NXDB-44 engine check)
 
 ### Added
@@ -61,6 +89,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Verified
 - nexus-engine's own `open_composite` / `verify_composite` (all blobs) accept a `.nxm` written by `nxdb nxm pack`, the identity root matches, and nexus-detect sniffs it as `nxm-v2`, `polyglot=false` (engine test `nxdb_written_nxm.rs`, `NXDB_NXM_FIXTURE`). PC-NXDB-44-1 first half is therefore done in the cloud; loading a model from it (logits) still needs NXDB-50.
+
 ## 2026-12-19 (NXDB-57 snapshot sharing)
 
 ### Added
@@ -99,6 +128,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Changed
 - The earlier `LessonStore` moved to `nxdb::lessons::quick` (same API and files, re-exported as
   `nxdb::lessons::LessonStore`), so the runtime's lessons route keeps working.
+
 ## 2026-12-19 (NXDB-41..49 and 61: model families, tools, sweeps, interop, build and train)
 
 ### Added
