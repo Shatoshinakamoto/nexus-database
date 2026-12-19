@@ -35,7 +35,8 @@
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
     adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, compose, decision, engram_nvme_table,
-    escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement, replica, router,
+    escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement, replica, roles,
+    router,
     safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
@@ -150,6 +151,14 @@ const USAGE: &str = "usage:
   --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk |
                  one-shot (as auto, but sliced rows are read per query, not loaded: default of compose, store query,
                  teach, forget, research-remember and import)
+  nxdb notebook prompt <store-dir> (<question> | - | --overview) [--doc NAME ...] [--topic TOPIC ...] [--model NAME]
+  nxdb notebook check <store-dir> (<question> | --overview) --answer-file FILE|- [--doc NAME ...] [--topic TOPIC ...]
+                      [--expect SHOWN-DIGEST] [--model NAME]
+  nxdb notebook passage <store-dir> <id>
+  nxdb roles import <roster-dir> <store-dir (new: built from the roster; existing: taught)> [--upstream LABEL]
+                    [--out NEW-roster.json]
+  nxdb roles pick <store-dir> <task | -> [--mode search|tree] [--k 1..50]
+  nxdb roles eval <store-dir> <tasks.jsonl> [--mode search|tree] [--k 1..50]
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
@@ -2116,6 +2125,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 _ => Err(usage("unknown code subcommand")),
             }
         }
+        // The earlier single-folder notebook's role pick (notebook::quick), kept for its callers.
+        Some("notebook") if args.get(1).map(String::as_str) == Some("pick-role") => {
+            let dir = args.get(2).map(Path::new).ok_or_else(|| usage("notebook pick-role needs <dir> <query>"))?;
+            let q = args.get(3).ok_or_else(|| usage("notebook pick-role needs <dir> <query>"))?;
+            let st = notebook::NotebookStore::open(dir).map_err(rt)?;
+            print(&st.pick_role(q).map_err(rt)?).map_err(rt)
+        }
+        Some("notebook") => run_notebook(args).map_err(|(c, m)| if c == 2 { usage(&m) } else { (c, m) }),
+        Some("roles") => run_roles(args).map_err(|(c, m)| if c == 2 { usage(&m) } else { (c, m) }),
         Some("store") => {
             // Bounded numeric flags (CWE-20, CWE-400).
             let bounded = |name: &str, default: u64, lo: u64, hi: u64| -> Result<u64, (u8, String)> {
@@ -2527,15 +2545,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                  compact, fold, delete, merge-families, import-history or query",
             )),
         },
-        Some("notebook") => match args.get(1).map(String::as_str) {
-            Some("pick-role") => {
-                let dir = args.get(2).map(Path::new).ok_or_else(|| usage("notebook pick-role needs <dir> <query>"))?;
-                let q = args.get(3).ok_or_else(|| usage("notebook pick-role needs <dir> <query>"))?;
-                let st = notebook::NotebookStore::open(dir).map_err(rt)?;
-                print(&st.pick_role(q).map_err(rt)?).map_err(rt)
-            }
-            _ => Err(usage("notebook needs pick-role")),
-        },
         Some("tiers") => match args.get(1).map(String::as_str) {
             Some("verify-seals") => {
                 let dir = args.get(2).map(Path::new).ok_or_else(|| usage("tiers verify-seals needs <dir>"))?;
@@ -2680,6 +2689,227 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             _ => Err(usage("topic-guard needs define, toggle, eval or list")),
         },
         _ => Err(usage("unknown command")),
+    }
+}
+
+/// NXDB-54: the picks of a notebook call (`--doc NAME`, `--topic TOPIC`, each may repeat).
+fn notebook_sources(args: &[String]) -> notebook::Sources {
+    notebook::Sources {
+        documents: flags_all(args, "--doc").into_iter().map(str::to_string).collect(),
+        topics: flags_all(args, "--topic").into_iter().map(str::to_string).collect(),
+    }
+}
+
+/// NXDB-54 `nxdb notebook prompt|check|passage` (read-only; no network: the caller's model answers between
+/// `prompt` and `check`).
+///
+/// Security: the answer file is untrusted model text, read with a 64 KiB cap (CWE-400) and attributed by
+/// `notebook::finish` (citations from the system only, OWASP LLM09). `check` re-derives the shown passages from the
+/// store (a caller cannot hand in its own passages) and, with `--expect`, refuses when they differ from what the
+/// prompt showed (`sources_changed`). Errors are fixed codes (CWE-209).
+fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
+    let rt = |m: String| (1u8, m);
+    let sub = args.get(1).map(String::as_str);
+    let dir = args.get(2).ok_or((2u8, "notebook needs a store folder".to_string()))?;
+    if sub == Some("passage") {
+        let id = args
+            .get(3)
+            .and_then(|v| v.parse::<u64>().ok())
+            .ok_or((2u8, "notebook passage needs a document id".to_string()))?;
+        let st = notebook::open_store(Path::new(dir)).map_err(rt)?;
+        let p = notebook::passage(&st, id).map_err(rt)?;
+        return print(&serde_json::json!({"id": p.id, "topic": p.topic, "source": p.source,
+            "partition_root": p.partition_root, "text": p.text}))
+        .map_err(rt);
+    }
+    if !matches!(sub, Some("prompt" | "check")) {
+        return Err((2, "notebook needs prompt, check or passage".into()));
+    }
+    let overview = args.iter().any(|a| a == "--overview");
+    let model = flag(args, "--model").unwrap_or("");
+    let answer_src = flag(args, "--answer-file");
+    let question = if overview {
+        None
+    } else {
+        let q = args
+            .get(3)
+            .filter(|q| !q.starts_with("--"))
+            .ok_or((2u8, "notebook needs a question (or - for stdin, or --overview)".to_string()))?;
+        if q == "-" && answer_src == Some("-") {
+            return Err((2, "the question and the answer cannot both come from stdin".into()));
+        }
+        Some(if q == "-" {
+            read_text_capped("-", notebook::MAX_QUESTION * 4).map_err(rt)?
+        } else {
+            q.clone()
+        })
+    };
+    let st = notebook::open_store(Path::new(dir)).map_err(rt)?;
+    let sources = notebook_sources(args);
+    let prepared = match &question {
+        Some(q) => notebook::prepare_ask(&st, &sources, q, model),
+        None => notebook::prepare_overview(&st, &sources, model),
+    }
+    .map_err(rt)?;
+    if sub == Some("prompt") {
+        let text = notebook::prompt(&prepared.question, &prepared.shown);
+        return print(&serde_json::json!({
+            "format": "nxdb-notebook-prompt-v1",
+            "question": prepared.question,
+            // Nothing shown: answer "Not in the sources." without asking a model.
+            "refused": prepared.shown.is_empty(),
+            "shown": prepared.shown,
+            "shown_digest": prepared.shown_digest,
+            "prompt": text,
+        }))
+        .map_err(rt);
+    }
+    let src = answer_src.ok_or((2u8, "notebook check needs --answer-file FILE (or -)".to_string()))?;
+    if let Some(want) = flag(args, "--expect") {
+        if want != prepared.shown_digest {
+            return Err(rt("sources_changed".into()));
+        }
+    }
+    let raw = read_text_capped(src, 64 * 1024).map_err(rt)?;
+    let a = notebook::finish(prepared, &raw);
+    let mut v = serde_json::to_value(&a).map_err(|_| rt("encode".into()))?;
+    v["markdown"] = a.to_markdown().into();
+    print(&v).map_err(rt)
+}
+
+/// Writes `bytes` to a NEW file (never overwrites; owner-only on Unix).
+///
+/// Security: create_new refuses an existing file or link (CWE-59, CWE-367); mode 0600 (CWE-732).
+fn write_new_private(path: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path).map_err(|_| format!("cannot create {path} (it must not exist)"))?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|_| format!("cannot write {path}"))
+}
+
+/// Parses `--mode` (allow-list) and `--k` (1..=50) of `roles pick|eval`.
+fn roles_mode(args: &[String]) -> Result<roles::PickMode, (u8, String)> {
+    let k = match num::<usize>(args, "--k").map_err(|e| (2u8, e))? {
+        None => 5,
+        Some(k) if (1..=roles::MAX_K).contains(&k) => k,
+        Some(_) => return Err((2, "--k must be in 1..=50".into())),
+    };
+    match flag(args, "--mode").unwrap_or("search") {
+        "search" => Ok(roles::PickMode::Search { k }),
+        "tree" => Ok(roles::PickMode::Tree),
+        _ => Err((2, "--mode must be search or tree".into())),
+    }
+}
+
+/// NXDB-54 `nxdb roles import|pick|eval`.
+///
+/// Security: roster files are untrusted text, read with caps and never executed (roles.rs); requested tools are
+/// reported, never granted (OWASP LLM06). `import` writes only a NEW store folder (built) or edits through the
+/// store's teach protocol; `--out` is a new owner-only file. The eval file is capped at 64 MiB (CWE-400).
+fn run_roles(args: &[String]) -> Result<(), (u8, String)> {
+    let rt = |m: String| (1u8, m);
+    match args.get(1).map(String::as_str) {
+        Some("import") => {
+            let from = args.get(2).ok_or((2u8, "roles import needs a roster folder".to_string()))?;
+            let dir = args.get(3).ok_or((2u8, "roles import needs a store folder".to_string()))?;
+            let upstream = flag(args, "--upstream").unwrap_or("");
+            let roster = roles::import_dir(Path::new(from), upstream).map_err(rt)?;
+            let d = Path::new(dir);
+            let (taught, how) = if d.exists() {
+                let mut es = store::EditStore::open_with(d, sliced::SlicedUse::OneShot).map_err(rt)?;
+                (roles::teach_roster(&mut es, &roster).map_err(rt)?, "taught")
+            } else {
+                (roles::build_roster_store(&roster, d).map_err(rt)?, "built")
+            };
+            if let Some(out) = flag(args, "--out") {
+                let bytes = serde_json::to_vec_pretty(&roster).map_err(|_| rt("encode".into()))?;
+                write_new_private(out, &bytes).map_err(rt)?;
+            }
+            let flagged: Vec<_> = roster
+                .profiles
+                .iter()
+                .filter(|p| !p.flags.is_empty())
+                .map(|p| serde_json::json!({"slug": p.slug, "flags": p.flags}))
+                .collect();
+            print(&serde_json::json!({
+                "kind": roster.kind,
+                "upstream": roster.upstream,
+                "store": how,
+                "files_seen": roster.files_seen,
+                "imported": roster.profiles.len(),
+                "errors": roster.errors,
+                "divisions": roster.divisions.iter().map(|(k, d)| (k.clone(), d.count))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+                "taught": taught.taught,
+                "unchanged": taught.unchanged,
+                "teach_skipped": taught.skipped,
+                "ms": taught.ms,
+                "flagged": flagged,
+                "tools_requested_by": roster.profiles.iter().filter(|p| !p.tools_requested.is_empty()).count(),
+            }))
+            .map_err(rt)
+        }
+        Some("pick") => {
+            let dir = args.get(2).ok_or((2u8, "roles pick needs a store folder".to_string()))?;
+            let task = args.get(3).ok_or((2u8, "roles pick needs a task (or -)".to_string()))?;
+            let task = if task == "-" {
+                read_text_capped("-", roles::MAX_TASK_BYTES).map_err(rt)?
+            } else {
+                task.clone()
+            };
+            let mode = roles_mode(args)?;
+            let st = roles::open_store(Path::new(dir)).map_err(rt)?;
+            let (picks, division) = roles::pick_with(&st, &task, mode).map_err(rt)?;
+            print(&serde_json::json!({"division": division, "picks": picks})).map_err(rt)
+        }
+        Some("eval") => {
+            let dir = args.get(2).ok_or((2u8, "roles eval needs a store folder".to_string()))?;
+            let file = args.get(3).ok_or((2u8, "roles eval needs a tasks file".to_string()))?;
+            let mode = roles_mode(args)?;
+            let text = read_json_file(file).map_err(rt)?;
+            let st = roles::open_store(Path::new(dir)).map_err(rt)?;
+            #[derive(serde::Deserialize)]
+            struct Row {
+                task: String,
+                division: String,
+            }
+            let (mut n, mut correct, mut in_list) = (0usize, 0usize, 0usize);
+            let mut per: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+            let mut misses = Vec::new();
+            for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+                let r: Row = serde_json::from_str(line).map_err(|_| rt(format!("line {} is not valid", i + 1)))?;
+                let (picks, got) = roles::pick_with(&st, &r.task, mode).map_err(rt)?;
+                n += 1;
+                in_list += usize::from(picks.iter().any(|p| p.division == r.division));
+                let e = per.entry(r.division.clone()).or_default();
+                e.0 += 1;
+                if got == r.division {
+                    correct += 1;
+                    e.1 += 1;
+                } else {
+                    misses.push(serde_json::json!({"line": i + 1, "expected": r.division, "got": got}));
+                }
+            }
+            let rate = |x: usize| if n == 0 { 0.0 } else { x as f64 / n as f64 };
+            print(&serde_json::json!({
+                "n": n,
+                "correct": correct,
+                "accuracy": rate(correct),
+                "in_suggestions": in_list,
+                "in_suggestions_rate": rate(in_list),
+                "per_division": per.into_iter().map(|(k, (t, c))| (k, serde_json::json!({"n": t, "correct": c})))
+                    .collect::<serde_json::Map<_, _>>(),
+                "misses": misses,
+            }))
+            .map_err(rt)
+        }
+        _ => Err((2, "roles needs import, pick or eval".into())),
     }
 }
 

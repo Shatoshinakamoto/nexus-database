@@ -1,0 +1,303 @@
+{
+  "import": {
+    "nxdb": {
+      "s": 0.361,
+      "imported": 283,
+      "bytes": 12530822
+    },
+    "catdb": {
+      "s": 2.53,
+      "imported": 283,
+      "bytes": 17920000
+    }
+  },
+  "sets": {
+    "heldout_tasks.jsonl:search": {
+      "n": 184,
+      "nxdb": {
+        "accuracy": 0.6684782608695652,
+        "correct": 123,
+        "in_suggestions": 161
+      },
+      "catdb": {
+        "accuracy": 0.6684782608695652,
+        "correct": 123,
+        "in_suggestions": 161
+      },
+      "same_division": 184,
+      "same_slug_list": 183,
+      "pick_ms_p50": {
+        "nxdb": 4.82,
+        "catdb": 5.89
+      },
+      "first_diffs": [
+        {
+          "line": 8,
+          "nxdb": [
+            "academic-geographer",
+            "academic-psychologist",
+            "legal-document-review",
+            "gis-geoai-ml-engineer",
+            "real-estate-buyer-seller"
+          ],
+          "catdb": [
+            "academic-geographer",
+            "academic-psychologist",
+            "legal-document-review",
+            "real-estate-buyer-seller",
+            "gis-geoai-ml-engineer"
+          ]
+        }
+      ]
+    },
+    "heldout_tasks.jsonl:tree": {
+      "n": 184,
+      "nxdb": {
+        "accuracy": 0.4782608695652174,
+        "correct": 88,
+        "in_suggestions": 105
+      },
+      "catdb": {
+        "accuracy": 0.483695652173913,
+        "correct": 89,
+        "in_suggestions": 106
+      },
+      "same_division": 181,
+      "same_slug_list": 172,
+      "pick_ms_p50": {
+        "nxdb": 5.38,
+        "catdb": 6.8
+      },
+      "first_diffs": [
+        {
+          "line": 13,
+          "nxdb": [
+            "design-brand-guardian",
+            "marketing-bilibili-content-strategist",
+            "marketing-app-store-optimizer"
+          ],
+          "catdb": [
+            "design-brand-guardian",
+            "marketing-app-store-optimizer",
+            "marketing-bilibili-content-strategist"
+          ]
+        },
+        {
+          "line": 44,
+          "nxdb": [
+            "business-strategist",
+            "operations-manager",
+            "customer-success-manager"
+          ],
+          "catdb": [
+            "business-strategist",
+            "marketing-wechat-official-account",
+            "operations-manager"
+          ]
+        },
+        {
+          "line": 57,
+          "nxdb": [
+            "gis-spatial-data-engineer",
+            "gis-analyst",
+            "marketing-china-market-localization-strategist"
+          ],
+          "catdb": [
+            "gis-spatial-data-engineer",
+            "gis-analyst",
+            "gis-qa-engineer"
+          ]
+        },
+        {
+          "line": 58,
+          "nxdb": [
+            "marketing-pr-communications-manager",
+            "specialized-codebase-archaeologist",
+            "marketing-email-strategist"
+          ],
+          "catdb": [
+            "marketing-pr-communications-manager",
+            "marketing-email-strategist",
+            "marketing-ai-citation-strategist"
+          ]
+        },
+        {
+          "line": 62,
+          "nxdb": [
+            "gis-web-gis-developer",
+            "specialized-fedramp-rmf-compliance",
+            "gis-cartography-designer"
+          ],
+          "catdb": [
+            "gis-web-gis-developer",
+            "gis-cartography-designer",
+            "specialized-fedramp-rmf-compliance"
+          ]
+        },
+        {
+          "line": 67,
+          "nxdb": [
+            "healthcare-clinical-evidence-agent",
+            "healthcare-customer-service",
+            "healthcare-innovation-strategist"
+          ],
+          "catdb": [
+            "healthcare-clinical-evidence-agent",
+            "healthcare-innovation-strategist",
+            "healthcare-customer-service"
+          ]
+        },
+        {
+          "line": 102,
+          "nxdb": [
+            "hospitality-guest-services",
+            "sales-outreach",
+            "customer-success-manager"
+          ],
+          "catdb": [
+            "hospitality-guest-services",
+            "product-manager",
+            "sales-outreach"
+          ]
+        },
+        {
+          "line": 106,
+          "nxdb": [
+            "healthcare-aging-parent-care-companion",
+            "product-manager",
+            "business-strategist"
+          ],
+          "catdb": [
+            "product-manager",
+            "healthcare-aging-parent-care-companion",
+            "business-strategist"
+          ]
+        },
+        {
+          "line": 122,
+          "nxdb": [
+            "legal-billing-time-tracking",
+            "finance-investment-researcher",
+            "product-manager"
+          ],
+          "catdb": [
+            "finance-investment-researcher",
+            "legal-billing-time-tracking",
+            "product-manager"
+          ]
+        },
+        {
+          "line": 140,
+          "nxdb": [
+            "study-abroad-advisor",
+            "security-penetration-tester",
+            "government-digital-presales-consultant"
+          ],
+          "catdb": [
+            "security-penetration-tester",
+            "study-abroad-advisor",
+            "government-digital-presales-consultant"
+          ]
+        }
+      ]
+    },
+    "nti12_role_tasks.jsonl:search": {
+      "n": 50,
+      "nxdb": {
+        "accuracy": 0.64,
+        "correct": 32,
+        "in_suggestions": 44
+      },
+      "catdb": {
+        "accuracy": 0.64,
+        "correct": 32,
+        "in_suggestions": 44
+      },
+      "same_division": 50,
+      "same_slug_list": 49,
+      "pick_ms_p50": {
+        "nxdb": 4.12,
+        "catdb": 5.51
+      },
+      "first_diffs": [
+        {
+          "line": 21,
+          "nxdb": [
+            "design-brand-guardian",
+            "marketing-xiaohongshu-specialist",
+            "marketing-carousel-growth-engine",
+            "engineering-i18n-engineer",
+            "specialized-korean-business-navigator"
+          ],
+          "catdb": [
+            "design-brand-guardian",
+            "marketing-xiaohongshu-specialist",
+            "marketing-carousel-growth-engine",
+            "specialized-korean-business-navigator",
+            "engineering-i18n-engineer"
+          ]
+        }
+      ]
+    },
+    "nti12_role_tasks.jsonl:tree": {
+      "n": 50,
+      "nxdb": {
+        "accuracy": 0.54,
+        "correct": 27,
+        "in_suggestions": 31
+      },
+      "catdb": {
+        "accuracy": 0.54,
+        "correct": 27,
+        "in_suggestions": 31
+      },
+      "same_division": 48,
+      "same_slug_list": 47,
+      "pick_ms_p50": {
+        "nxdb": 5.12,
+        "catdb": 6.47
+      },
+      "first_diffs": [
+        {
+          "line": 15,
+          "nxdb": [
+            "engineering-electrical-engineer",
+            "engineering-multi-agent-systems-architect",
+            "design-ux-architect"
+          ],
+          "catdb": [
+            "design-ux-architect",
+            "engineering-electrical-engineer",
+            "engineering-multi-agent-systems-architect"
+          ]
+        },
+        {
+          "line": 32,
+          "nxdb": [
+            "project-management-jira-workflow-steward",
+            "product-sprint-prioritizer",
+            "ma-integration-manager"
+          ],
+          "catdb": [
+            "project-management-jira-workflow-steward",
+            "product-sprint-prioritizer",
+            "product-manager"
+          ]
+        },
+        {
+          "line": 47,
+          "nxdb": [
+            "specialized-codebase-archaeologist",
+            "design-ux-researcher",
+            "grant-writer"
+          ],
+          "catdb": [
+            "design-ux-researcher",
+            "specialized-codebase-archaeologist",
+            "grant-writer"
+          ]
+        }
+      ]
+    }
+  }
+}

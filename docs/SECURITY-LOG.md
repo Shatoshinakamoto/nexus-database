@@ -34,6 +34,21 @@
 - **Verification:** `cargo test --offline --lib` (4 new tests incl. `../`, absolute, `C:`, link and body-folder
   refusals; the approval gate); bench `stores` seeds 59-61: every step, undo report and final file tree equal to
   nexus-embodb (research/nxdb58-stores-wave3c.md).
+## 2026-12-19 — Notebook citations come from the system; roster files stay data (NXDB-54)
+- **Type:** hardening (new trust boundaries: model answer text, third-party roster files)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-59, CWE-117, CWE-209, CWE-400, CWE-502, OWASP LLM01,
+  LLM09
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/notebook.rs`, `notebook_quick.rs`, `roles.rs`, `router.rs`, `store.rs`, `bin/nxdb.rs`
+- **What changed:** notebook citations are attached only by the system's attribution of each answer sentence to a
+  shown passage; `check` re-derives the shown passages from the chunk-verified store and `--expect` refuses a changed
+  set; answers are capped and control characters removed. Roster files are read without a YAML library, without
+  following links, with depth / count / byte caps, and `tools` in a role is reported, never granted; suspicious
+  persona phrases are flagged. A corpus `source` is 1..4096 bytes with no control characters.
+- **Why it is secure now:** fail-closed integrity checks (NIST SI-7), least privilege for imported personas (NIST
+  AC-6), input allow-lists and caps (ASVS V5).
+- **Verification:** `cargo test -p nxdb` (all), `cargo clippy -p nxdb --all-targets -- -D warnings`; bench: 0 of
+  123 made-up sentences cited by either tool (research/nxdb54-notebook-roles.md).
 
 ## 2026-12-19 — Shared snapshots check every remote byte and deny untrusted publishers (NXDB-57)
 - **Type:** hardening (new trust boundary: bytes and manifests from a remote server or another machine's disk)

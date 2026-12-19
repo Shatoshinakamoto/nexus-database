@@ -480,6 +480,10 @@ pub struct CorpusLine {
     pub topic: Option<String>,
     pub shard: String,
     pub text: String,
+    /// NXDB-54: optional citation source kept with the document (as `teach --source` keeps it), e.g.
+    /// `roster:<path>` for a role built from a roster. Checked by `store::build` (length, no control characters).
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 impl CorpusLine {
@@ -918,6 +922,17 @@ impl Index {
         (!p.is_empty()).then_some(p)
     }
 
+    /// NXDB-54: `word`'s complete current postings `(leaf, count)` (empty when it has none), for scoring that needs
+    /// per-topic counts (role picks). Callers must check [`Index::word_table_error`] after their lookups.
+    pub(crate) fn word_postings(&self, word: &str) -> Vec<(u32, u32)> {
+        self.current(word)
+    }
+
+    /// NXDB-54: word occurrences per leaf topic (the flat model's class totals), indexed like `leaves`.
+    pub(crate) fn leaf_words(&self) -> &[u64] {
+        &self.leaf_total
+    }
+
     /// NXDB-38h: `word`'s complete current postings (empty when it has none): the overlay's when this process
     /// changed the word, else the router table's plus the word's changes in the edit tables, summed per leaf.
     fn current(&self, word: &str) -> Vec<(u32, u32)> {
@@ -973,6 +988,11 @@ impl Index {
             clamped: std::sync::atomic::AtomicU64::new(0),
         });
         Ok(())
+    }
+
+    /// NXDB-54: the vocabulary size the topic models smooth with (the router table's word count).
+    pub(crate) fn vocab_size(&self) -> usize {
+        self.vocab_size
     }
 
     /// Test hook: sets the smoothing vocabulary size (to compare an edited index with its compacted router).

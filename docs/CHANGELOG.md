@@ -37,6 +37,23 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Changed
 - Plan row NXDB-58.18 fully built (saga + file journal).
+## 2026-12-19 (NXDB-54 notebook and roles with catdb parity)
+
+### Added
+- `crates/nxdb/src/notebook.rs` (catdb NTI-107/114 port): `prepare_ask` / `prepare_overview`, `prompt`, `finish`,
+  `attribute`, `passage`, `overview_speech_text`; `nxdb notebook prompt|check|passage`. The older `NotebookStore`
+  stays as `notebook::quick` (re-exported; nexus-engine's route uses it).
+- `crates/nxdb/src/roles.rs` (catdb NTI-12 port): roster import (agency-agents layout, flags, SHA-256 per file),
+  roles store build / teach, `pick_with` in `search` and `tree` modes, `nxdb roles import|pick|eval`.
+- Corpus lines may carry a `source` (citation name), checked like teach's source.
+- Benches `scripts/bench/nxdb54_roles_vs_catdb.py`, `nxdb54_notebook_vs_catdb.py`: roles search mode same division
+  as catdb on 234/234 tasks; notebook same shown passages, refusals and citations on 123/123 questions
+  (research/nxdb54-notebook-roles.md).
+
+### Changed
+- Roles `tree` mode: catdb's tree walk (naive Bayes per level, beam 3) instead of the flat posterior: held-out
+  81 -> 88 correct (catdb 89), NTI-12 set 20 -> 27 (catdb 27).
+- Notebook: 6 shown passages of 1,000 characters and heading words x3 in BM25 (catdb NTI-114; was 4 x 1,500).
 
 ## 2026-12-19 (NXDB-46 runtime hook, NXDB-44 engine check)
 

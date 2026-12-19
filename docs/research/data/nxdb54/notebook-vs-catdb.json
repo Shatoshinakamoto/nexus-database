@@ -1,0 +1,27 @@
+{
+  "questions": 123,
+  "passages": 114,
+  "topics": 12,
+  "same_shown": 123,
+  "same_refused": 123,
+  "same_citations": 123,
+  "nxdb": {
+    "supported_cited": 122,
+    "made_up_cited": 0,
+    "refused": 1
+  },
+  "catdb": {
+    "supported_cited": 122,
+    "made_up_cited": 0,
+    "refused": 1
+  },
+  "diffs": [],
+  "ask_ms_p50": {
+    "nxdb_prompt_plus_check": 5.28,
+    "catdb_ask_with_mock_http": 4.84
+  },
+  "store_bytes": {
+    "nxdb": 449776,
+    "catdb": 442368
+  }
+}
