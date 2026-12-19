@@ -17,6 +17,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Changed
 - Plan row NXDB-58.18 fully built (saga + file journal).
+
 ## 2026-12-19 (NXDB-46 runtime hook, NXDB-44 engine check)
 
 ### Added
