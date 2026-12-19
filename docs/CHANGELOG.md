@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 — serve.rs: stream the `/meta` partition hash
+
+### Changed
+- `serve::part_meta` now computes a partition's `file_sha256` by streaming the file through a fixed 64 KiB buffer
+  instead of `fs::read` (whole file into memory) on every `GET /v1/partitions/<name>/meta`. Reported length and
+  digest are unchanged; peak memory is one buffer regardless of partition size, so an authenticated reader can no
+  longer amplify a small request into a partition-sized allocation (CWE-400; length via saturating add, CWE-190).
+  New test `serve::tests::part_meta_streamed_hash_equals_whole_file`.
+
 ## 2026-12-19 — NXDB-10c: Ed25519 signing-key revocation
 
 ### Added

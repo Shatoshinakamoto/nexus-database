@@ -495,12 +495,28 @@ fn query_store_hits(sh: &Shared, query: &str, limit: usize) -> Vec<String> {
 
 fn part_meta(name: &str, path: &Path) -> Result<PartitionMeta, String> {
     let r = PartitionReader::open(path).map_err(|e| e.to_string())?;
-    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    // SECURITY: stream the file hash in a fixed 64 KiB buffer instead of reading the whole partition into memory
+    // (`fs::read`) on every `/meta` request. An authenticated reader could otherwise force an allocation the size of
+    // the partition on each call, amplifying a small request into large memory use (CWE-400). Peak memory here is one
+    // 64 KiB buffer regardless of partition size; the length and digest are identical to hashing the whole file.
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        // SECURITY: saturating add cannot wrap into a small count on a pathological file (CWE-190).
+        total = total.saturating_add(n as u64);
+    }
     Ok(PartitionMeta {
         name: name.to_string(),
         root_sha256: r.manifest().root.clone(),
-        bytes: raw.len() as u64,
-        file_sha256: hex(&Sha256::digest(&raw)),
+        bytes: total,
+        file_sha256: hex(hasher.finalize().as_slice()),
     })
 }
 
@@ -1099,5 +1115,21 @@ mod tests {
         assert!(url_decode("%Z1").is_none());
         assert!(url_decode("%4").is_none());
         assert!(url_decode("%ff").is_none());
+    }
+
+    #[test]
+    fn part_meta_streamed_hash_equals_whole_file() {
+        // SECURITY (CWE-400): part_meta hashes the partition in a bounded buffer rather than reading it all into
+        // memory. This asserts the streamed length and digest are identical to hashing the whole file at once, so the
+        // memory bound did not change the reported metadata (which the client verifies a download against).
+        let d = tmp("meta");
+        sample_partition(&d);
+        let p = d.join("sample.nxdbp");
+        let m = part_meta("sample", &p).unwrap();
+        let raw = fs::read(&p).unwrap();
+        assert_eq!(m.bytes, raw.len() as u64);
+        assert_eq!(m.file_sha256, hex(&Sha256::digest(&raw)));
+        assert_eq!(m.name, "sample");
+        let _ = fs::remove_dir_all(&d);
     }
 }

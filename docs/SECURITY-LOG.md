@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-19 — serve.rs streams the /meta partition hash to bound memory
+- **Type:** patch (hardening)
+- **CVE / CWE / advisory:** none; CWE-400 (uncontrolled resource consumption), CWE-190 (integer overflow); NIST SC-5
+- **Severity:** no CVSS assigned (authenticated-reader amplification; bounded by existing 64-conn cap and 5 s timeouts)
+- **Affected:** `crates/nxdb/src/serve.rs` (`part_meta`, serving `GET /v1/partitions/<name>/meta`)
+- **What changed:** `part_meta` computed `file_sha256` with `fs::read`, loading the whole partition into memory on
+  every `/meta` request, so an authenticated reader could amplify a tiny request into a partition-sized allocation
+  per call. It now hashes the file in a fixed 64 KiB buffer (`Sha256::new`/`update`/`finalize`) and counts bytes with
+  a saturating add. The reported length and digest are byte-identical to hashing the whole file — the client still
+  verifies its download against them — so behaviour is unchanged for every caller.
+- **Why it is secure now:** peak memory for `/meta` is one 64 KiB buffer regardless of partition size (NIST SC-5
+  resource-exhaustion protection, CWE-400); the byte count cannot wrap (CWE-190). Request concurrency and duration
+  remain bounded by the existing connection cap and I/O timeouts.
+- **Verification:** new test `serve::tests::part_meta_streamed_hash_equals_whole_file` (streamed bytes+sha equal
+  `fs::read` + `Sha256::digest`); the verified-fetch, TLS end-to-end and hostile-request tests pass unchanged; full
+  `cargo test --lib` 442/0. No new dependency.
+
 ## 2026-12-19 — Ed25519 signing-key revocation (NXDB-10c)
 - **Type:** hardening (key management)
 - **CVE / CWE / advisory:** none; CWE-345 (insufficient verification of authenticity), CWE-347 (improper verification
