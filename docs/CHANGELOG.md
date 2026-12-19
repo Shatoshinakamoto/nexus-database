@@ -15,6 +15,10 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   manifest does not fit). Trimmed turn store 112 KB -> 18 KB (embodb 20 KB), bschema 168 -> 75 KB, vocal 136 -> 42
   KB, voice 118 -> 24 KB; every answer still equal to embodb, reads level. Readers older than this change refuse
   compact checkpoints: upgrade readers first.
+## 2026-12-19 — NXDB-50 audit note
+### Changed
+- Plan row NXDB-50 re-closed with audit notes: all 12 DBRT-NX-1 families bit-identical from NXDB folders and MoE
+  experts read per token (nexus-engine e048257fb; Granite 1B MoE: 328 of 1,283 MB expert bytes for one token).
 
 ## 2026-12-19 (NXDB-58.33b bounded journal history)
 
