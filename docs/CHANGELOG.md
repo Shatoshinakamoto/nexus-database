@@ -1,3 +1,9 @@
+## 2026-12-19 - NXDB-58.13: nexus-engine embodied routes on an NXDB body
+
+### Changed
+- Plan row NXDB-58.13 BUILT: nexus-engine `embodb.json` `backend: "nxdb"` serves `/v1/nexus/embodb/*` from one NXDB
+  body via `nxdb mcp --body` (nexus-engine main fc2cb2e5e, run 2026-12-19_191529Z_embodb-nxdb58-13_f455b1e).
+
 # Changelog
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
