@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.9 blackboard retest)
+
+### Added
+- research/nxdb58-blackboard-retest.md and data/nxdb58/blackboard-retest-58.9.json: the blackboard of specialists
+  retested on LiveCodeBench set80 under the accuracy rule: 27/80 vs 34/80 for compute-matched best-of-4 sampling;
+  row NXDB-58.9 closed as not built (evidence nexus-engine HistoryTest 2026-12-19_173702Z_nxdb58-9-board_fa16ac9).
+
 ## 2026-12-19 (NXDB-58.33c compact small checkpoints)
 
 ### Added

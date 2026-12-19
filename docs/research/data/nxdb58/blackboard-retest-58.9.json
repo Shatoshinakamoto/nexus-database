@@ -1,0 +1,78 @@
+{
+ "problems": 80,
+ "solved": {
+  "greedy": 11,
+  "best4 (greedy + 3 T=0.8, archived)": 34,
+  "best3 (greedy + 2 T=0.8)": 31,
+  "best2 (greedy + 1 T=0.8)": 17,
+  "board3 (greedy + edge/algo/tester)": 27,
+  "board2 (greedy + edge/algo)": 18,
+  "greedy + tester": 24,
+  "greedy + tester + 2 T=0.8": 33
+ },
+ "pairs": {
+  "board3 (greedy + edge/algo/tester) vs best4 (greedy + 3 T=0.8, archived)": {
+   "diff_pts": -8.75,
+   "ci95": [
+    -18.75,
+    0.0
+   ],
+   "only_first": 4,
+   "only_second": 11,
+   "mcnemar_p": 0.1185
+  },
+  "board2 (greedy + edge/algo) vs best3 (greedy + 2 T=0.8)": {
+   "diff_pts": -16.25,
+   "ci95": [
+    -26.25,
+    -7.5
+   ],
+   "only_first": 2,
+   "only_second": 15,
+   "mcnemar_p": 0.0023
+  },
+  "greedy + tester vs best2 (greedy + 1 T=0.8)": {
+   "diff_pts": 8.75,
+   "ci95": [
+    0.0,
+    18.75
+   ],
+   "only_first": 11,
+   "only_second": 4,
+   "mcnemar_p": 0.1185
+  },
+  "greedy + tester + 2 T=0.8 vs best4 (greedy + 3 T=0.8, archived)": {
+   "diff_pts": -1.25,
+   "ci95": [
+    -6.25,
+    3.75
+   ],
+   "only_first": 2,
+   "only_second": 3,
+   "mcnemar_p": 1
+  }
+ },
+ "usage": {
+  "board3": {
+   "completion_tokens": 63886,
+   "model_calls": 272
+  },
+  "best4": {
+   "completion_tokens": 28432,
+   "model_calls": 272
+  },
+  "greedy+tester": {
+   "completion_tokens": 49539,
+   "model_calls": 144
+  },
+  "best2": {
+   "completion_tokens": 14446,
+   "model_calls": 144
+  }
+ },
+ "specialists_alone_on_64_greedy_fails": {
+  "edge": 4,
+  "algo": 3,
+  "tester": 13
+ }
+}
