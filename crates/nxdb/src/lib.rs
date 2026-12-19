@@ -25,6 +25,7 @@
 //            - nxm_interop: NXDB folders as declared `.nxm` v2.1 components, `.nexus` read-only extent view (NXDB-44)
 //            - growth_caps: the two growth caps (parameters, storage) and the free-disk floor (NXDB-47/48)
 //            - lineage:     Merge / Grow kept by reference: lineage records, shared partitions, caps (NXDB-47)
+//            - selftrain:   Self-train store side: training data, signed reversible adapter generations under caps (NXDB-48)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -138,6 +139,7 @@ pub mod safetensors;
 pub mod imagegen;
 /// NXDB-42: images as content-addressed partitions, encoder-output cache, image-embedding lookup.
 pub mod vision;
+pub mod selftrain;
 pub mod sign;
 pub mod sliced;
 pub mod storage;
