@@ -107,6 +107,7 @@ pub mod gguf;
 pub mod growth_caps;
 pub mod guards;
 pub mod knowledge;
+/// NXDB-55: experience memory (lessons from tool and test failures; catdb LRN parity).
 pub mod lessons;
 /// Pillar C Unified Bundle: neural/lightning-path branching router and repo/REA ingestion classifier.
 pub mod lightning_route;
@@ -120,6 +121,8 @@ pub mod lineage;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;
+/// NXDB-55: the experience memory's MCP tools (catdb lesson tool names).
+pub mod mcp_lessons;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
 pub mod notebook;

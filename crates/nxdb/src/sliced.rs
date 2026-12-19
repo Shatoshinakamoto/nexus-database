@@ -284,6 +284,8 @@ pub fn build(store_dir: &Path, max_groups: usize) -> Result<SliceReport, String>
     if store::edits_in_force(store_dir)? {
         return Err("the store has edits in force: run `nxdb store compact` first".into());
     }
+    // NXDB-56: the slice reads every partition from parts/.
+    store::tiers::refuse_if_tiered(store_dir)?;
     let names = store::list_parts(store_dir)?;
     if names.is_empty() {
         return Err("store has no partitions".into());

@@ -2,6 +2,27 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-55 experience memory with catdb parity; NXDB-56 store tiers)
+
+### Added
+- `crates/nxdb/src/lessons.rs` (+ `lessons_text.rs`, `mcp_lessons.rs`): `Lessons`, the experience memory of a store
+  with catdb LRN parity: error shapes, lifecycle open / learned / verified / regressed / unresolved, fix candidates,
+  families, similar-shape hints, HistoryTest import, consolidated summaries taught to `lessons/<tool>`, raw samples
+  deleted once learned; `lessons.nxdbp` checkpoint + hash-chained `lessons.journal` (folded at 256 KiB).
+  `nxdb lessons record-failure|record-fix|verify|lookup|similar|fixes|list|stats|digest|compact|fold|delete|
+  merge-families|import-history`; `nxdb mcp --lessons STORE [--allow-write]` (catdb's lesson tool names).
+  Bench vs catdb (300 shapes): 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes
+  (research/nxdb55-lessons-vs-catdb.md). 14 ported tests in `tests/lessons.rs`.
+- `crates/nxdb/src/store_tiers.rs` (`nxdb::store::tiers`): use-based hot / warm / archive tiers for a store's
+  partitions, moves charged to the wear budget, sealed `.nxar` archives chained by seal, detach and verified
+  re-attach, readers find moved partitions; `nxdb store tiers init|policy|status|plan|apply|move|detach|attach|
+  verify`; `nxdb store query` counts uses when the store has tiers. Bench: 62 % of bytes off the hot tier, 40/40
+  answers identical, flipped bit refused (research/nxdb56-tiers.md).
+- `scripts/bench/nxdb55_lessons_vs_catdb.py`, `scripts/bench/nxdb56_tiers.py`.
+
+### Changed
+- The earlier `LessonStore` moved to `nxdb::lessons::quick` (same API and files, re-exported as
+  `nxdb::lessons::LessonStore`), so the runtime's lessons route keeps working.
 ## 2026-12-19 (NXDB-41..49 and 61: model families, tools, sweeps, interop, build and train)
 
 ### Added

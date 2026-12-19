@@ -32,6 +32,7 @@
 use crate::feasibility;
 use crate::guards::Registry;
 use crate::mcp_body::{self, BodyTools};
+use crate::mcp_lessons::{self, LessonTools};
 use crate::partition::PartitionReader;
 use crate::sign;
 use crate::store::Store;
@@ -71,6 +72,8 @@ pub struct Server {
     /// NXDB-58.4 body tools (None = not configured). A mutex because tool calls arrive through `&self`; calls are
     /// served one at a time.
     body: Option<Mutex<BodyTools>>,
+    /// NXDB-55 experience memory tools (None = no `--lessons` store).
+    lessons: Option<Mutex<LessonTools>>,
 }
 
 /// Store names: 1..32 of lower-case letters, digits, `_` and `-`.
@@ -105,12 +108,19 @@ impl Server {
             trusted,
             guards,
             body: None,
+            lessons: None,
         })
     }
 
     /// Adds the embodied body's tools (NXDB-58.4). An empty set (no body, no code root) adds nothing.
     pub fn with_body(mut self, tools: BodyTools) -> Server {
         self.body = (!tools.is_empty()).then(|| Mutex::new(tools));
+        self
+    }
+
+    /// Adds the experience memory's tools (NXDB-55, catdb's lesson tool names).
+    pub fn with_lessons(mut self, tools: LessonTools) -> Server {
+        self.lessons = Some(Mutex::new(tools));
         self
     }
 
@@ -209,6 +219,13 @@ impl Server {
                 );
             }
         }
+        // NXDB-55: lesson tools; write tools only with --allow-write.
+        if let Some(l) = self.lessons.as_ref().and_then(|m| m.lock().ok()) {
+            for d in mcp_lessons::defs().into_iter().filter(|d| l.offers(d)) {
+                v.push(json!({"name": d.name, "description": d.description, "inputSchema": d.input,
+                              "annotations": mcp_lessons::annotations(&d)}));
+            }
+        }
         Value::Array(v)
     }
 
@@ -262,6 +279,7 @@ impl Server {
             .into_iter()
             .map(|d| d.name)
             .chain(mcp_body::defs().into_iter().map(|d| d.name))
+            .chain(mcp_lessons::defs().into_iter().map(|d| d.name))
             .find(|d| *d == name)
             .unwrap_or("unknown")
     }
@@ -281,6 +299,21 @@ impl Server {
             b.gate(&bdef)?;
             validate(&bdef.input, args)?;
             return b.call(&bdef, args);
+        }
+        // NXDB-55: lesson tools. Without --lessons none exists; a write tool without --allow-write is refused
+        // before its arguments are read (deny by default).
+        if let Some(ldef) = mcp_lessons::defs().into_iter().find(|d| d.name == name) {
+            let mut l = self
+                .lessons
+                .as_ref()
+                .ok_or(McpError("unknown_tool"))?
+                .lock()
+                .map_err(|_| McpError("refused"))?;
+            if !l.offers(&ldef) {
+                return Err(McpError("unknown_tool"));
+            }
+            validate(&ldef.input, args)?;
+            return l.call(&ldef, args);
         }
         let def = self
             .defs()
@@ -452,6 +485,10 @@ fn pattern_ok(pattern: &str, s: &str) -> bool {
         "^[0-9a-f]{64}$" => hex(64),
         "^[A-Za-z0-9._:-]{1,64}$" => {
             (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
+        }
+        // NXDB-55: lesson tool labels (catdb's allow-list, `/` included).
+        "^[A-Za-z0-9_.:/-]{1,64}$" => {
+            (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b))
         }
         "^[A-Za-z0-9._-]{1,64}$" => {
             (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))

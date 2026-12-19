@@ -87,7 +87,7 @@ fn main() {
     let mut raw_us = Vec::with_capacity(n_reads);
 
     for i in 0..n_reads {
-        let r = ((i as u64 * 7919 + 13) % rows) as u64;
+        let r = (i as u64 * 7919 + 13) % rows;
         let t0 = Instant::now();
         let got = rt.read(r).unwrap();
         nxdb_us.push(t0.elapsed().as_micros());

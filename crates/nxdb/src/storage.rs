@@ -661,6 +661,64 @@ pub fn profile_from_probe(mut base: DeviceProfile, r: &ProbeResult) -> DevicePro
     base
 }
 
+/// NXDB-4: One bounded read request in a batched async/parallel I/O pass.
+pub struct BatchReadReq<'a> {
+    pub path: &'a Path,
+    pub offset: u64,
+    pub len: usize,
+}
+
+const MAX_BATCH_ITEM_BYTES: u64 = 16 << 20;
+const MAX_BATCH_ITEMS: usize = 4096;
+
+/// NXDB-4: Executes up to `MAX_BATCH_ITEMS` positional reads concurrently across files/drives,
+/// enforcing `MAX_BATCH_ITEM_BYTES` per read (CWE-400) and returning exact byte slices.
+pub fn read_batch(reqs: &[BatchReadReq<'_>]) -> Vec<Result<Vec<u8>, String>> {
+    if reqs.len() > MAX_BATCH_ITEMS {
+        return vec![Err("batch too large".into()); reqs.len()];
+    }
+    std::thread::scope(|s| {
+        let handles: Vec<_> = reqs
+            .iter()
+            .map(|req| {
+                s.spawn(move || {
+                    if (req.len as u64) > MAX_BATCH_ITEM_BYTES {
+                        return Err("read length exceeds 16 MiB cap".into());
+                    }
+                    #[allow(unused_mut)]
+                    let mut f = File::open(req.path).map_err(|e| format!("open {}: {e}", req.path.display()))?;
+                    let mut buf = vec![0u8; req.len];
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::FileExt;
+                        let mut got = 0usize;
+                        while got < req.len {
+                            let n = f
+                                .seek_read(&mut buf[got..], req.offset + got as u64)
+                                .map_err(|e| format!("seek_read: {e}"))?;
+                            if n == 0 {
+                                return Err("unexpected EOF".into());
+                            }
+                            got += n;
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        use std::io::{Read, Seek, SeekFrom};
+                        f.seek(SeekFrom::Start(req.offset)).map_err(|e| format!("seek: {e}"))?;
+                        f.read_exact(&mut buf).map_err(|e| format!("read_exact: {e}"))?;
+                    }
+                    Ok(buf)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err("batch reader thread panicked".into())))
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,62 +845,4 @@ mod tests {
         assert!(res[3].is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
-}
-
-/// NXDB-4: One bounded read request in a batched async/parallel I/O pass.
-pub struct BatchReadReq<'a> {
-    pub path: &'a Path,
-    pub offset: u64,
-    pub len: usize,
-}
-
-const MAX_BATCH_ITEM_BYTES: u64 = 16 << 20;
-const MAX_BATCH_ITEMS: usize = 4096;
-
-/// NXDB-4: Executes up to `MAX_BATCH_ITEMS` positional reads concurrently across files/drives,
-/// enforcing `MAX_BATCH_ITEM_BYTES` per read (CWE-400) and returning exact byte slices.
-pub fn read_batch(reqs: &[BatchReadReq<'_>]) -> Vec<Result<Vec<u8>, String>> {
-    if reqs.len() > MAX_BATCH_ITEMS {
-        return vec![Err("batch too large".into()); reqs.len()];
-    }
-    std::thread::scope(|s| {
-        let handles: Vec<_> = reqs
-            .iter()
-            .map(|req| {
-                s.spawn(move || {
-                    if (req.len as u64) > MAX_BATCH_ITEM_BYTES {
-                        return Err("read length exceeds 16 MiB cap".into());
-                    }
-                    #[allow(unused_mut)]
-                    let mut f = File::open(req.path).map_err(|e| format!("open {}: {e}", req.path.display()))?;
-                    let mut buf = vec![0u8; req.len];
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::fs::FileExt;
-                        let mut got = 0usize;
-                        while got < req.len {
-                            let n = f
-                                .seek_read(&mut buf[got..], req.offset + got as u64)
-                                .map_err(|e| format!("seek_read: {e}"))?;
-                            if n == 0 {
-                                return Err("unexpected EOF".into());
-                            }
-                            got += n;
-                        }
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        use std::io::{Read, Seek, SeekFrom};
-                        f.seek(SeekFrom::Start(req.offset)).map_err(|e| format!("seek: {e}"))?;
-                        f.read_exact(&mut buf).map_err(|e| format!("read_exact: {e}"))?;
-                    }
-                    Ok(buf)
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().unwrap_or_else(|_| Err("batch reader thread panicked".into())))
-            .collect()
-    })
 }

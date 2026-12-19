@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-19 — Experience memory and store tiers check every byte they read back (NXDB-55, NXDB-56)
+- **Type:** hardening (new untrusted-input surfaces: error text from tools and agents; archive files from offline media)
+- **CVE / CWE / advisory:** none; considered CWE-532, CWE-200, CWE-20, CWE-22, CWE-59, CWE-345, CWE-362, CWE-367,
+  CWE-400, CWE-459, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/lessons.rs`, `lessons_text.rs`, `mcp_lessons.rs`, `store_tiers.rs`, `store.rs`,
+  `bin/nxdb.rs`
+- **What changed:** lesson text is scrubbed of secrets and capped before storage; labels allow-listed; lesson files
+  are a chunk-checked checkpoint plus a hash-chained journal, owner-only, written under the store's edit lock; MCP
+  lesson write tools exist only with `--allow-write`. Tier moves copy, fsync, verify chunks and root, charge the wear
+  budget, then switch the state atomically and remove the source last; archive attach checks seal, chain, store tag
+  and every entry over the bytes copied in; names allow-listed, links refused.
+- **Why it is secure now:** NIST SI-7 integrity before use, NIST SC-5 resource budget, OWASP LLM01 / LLM06 (fixes are
+  data, writes opt-in), CWE-532 (no secrets at rest), CWE-367 (check what will be read).
+- **Verification:** `cargo test -p nxdb` (lessons 14 tests incl. changed byte, torn line, secrets; tiers 6 tests incl.
+  tampered warm copy, flipped archive bit, wear refusal); `cargo clippy -p nxdb --all-targets -- -D warnings`;
+  benches research/nxdb55-lessons-vs-catdb.md, research/nxdb56-tiers.md.
 ## 2026-12-19 — Keyed reads, untrusted model/image inputs, tool cache, receipts, polyglot reader, growth under caps (NXDB-41..49, 61)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, 22, 59, 190, 345, 347, 400, 434, 502, 636, 770

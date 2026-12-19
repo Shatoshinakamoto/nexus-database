@@ -186,9 +186,9 @@ pub struct RowRead {
     pub micros: f64,
 }
 
-/// A metadata value for people to read (`nxdb model show --metadata`): floats decoded from their bits, arrays as
-/// their element type and length, strings over 200 characters cut (marked with their full length). The stored value
-/// is unchanged; this is display only.
+// A metadata value for people to read (`nxdb model show --metadata`): floats decoded from their bits, arrays as
+// their element type and length, strings over 200 characters cut (marked with their full length). The stored value
+// is unchanged; this is display only. (Note left without its item; kept as a plain comment.)
 
 /// Tokenizer vocabulary records extracted from `Model.metadata` (NXDB-60).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
