@@ -1,4 +1,4 @@
-# NXDB-58.9: blackboard retest (accuracy rule)
+# NXDB-58.9 / 58.12: blackboard and cliché retests (accuracy rule)
 
 Date 2026-12-19. Row NXDB-58.9 (EMB-9 blackboard). The first study (nexus-engine
 docs/research/emb9-emb12-studies.md, 24 single-function tasks) found 24/24 vs 23/24 at the ceiling. The owner's rule
@@ -35,3 +35,22 @@ On the 64 problems greedy fails, the specialists alone solve: edge 4, algo 3, te
 different candidates for the public tests to choose from. The one useful role (tester) does not add to best-of-4
 either. Best-of-N with public-test selection (`nexus-develop work --candidates N`, ACC-1) stays the accuracy mode.
 Limits: one small model; model seconds are not compared (the board ran on a different runtime build).
+
+## NXDB-58.12: cliché library, fitting tasks only
+
+The row asks for a retest only on tasks a cliché fits, as a switchable mode. The edit study
+(nexus-engine scripts/research/emb12_study.py, 24 tasks, 16 cliché-shaped) was run again with the same 1.5B model
+(HistoryTest `2026-12-19_180009Z_nxdb58-12-cliche_bd9b634`, numbers
+[data/nxdb58/cliche-retest-58.12.json](data/nxdb58/cliche-retest-58.12.json)); it reproduced the first study exactly.
+
+| Fitting tasks (16) | Solved |
+|---|---:|
+| free rewrite | 14 |
+| cliché | 15 |
+| best of 3 samples | 15 |
+| cliché, then free when the test fails (2 calls) | 16 |
+| free, then one T=0.8 sample (2 calls) | 15 |
+
+On the 8 other tasks clichés solve 0 (free 8), and the model never answered "none" (0 of 24), so the mode cannot
+tell by itself when a task fits. **Not built**: +1 task of 16 at the ceiling is noise, and test-checked best-of-N
+(shipped) already reaches 15-16 of 16. Revisit only with a harder fitting task set or a gate that knows the task kind.

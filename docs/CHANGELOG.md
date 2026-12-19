@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.12 cliché retest)
+
+### Added
+- NXDB-58.12 section in research/nxdb58-blackboard-retest.md and data/nxdb58/cliche-retest-58.12.json: clichés on
+  fitting tasks only, gated cliché-then-free 16/16 vs free + one sample 15/16; row closed as not built (evidence
+  nexus-engine HistoryTest 2026-12-19_180009Z_nxdb58-12-cliche_bd9b634).
+
 ## 2026-12-19 (NXDB-58.9 blackboard retest)
 
 ### Added

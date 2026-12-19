@@ -36,7 +36,7 @@
 | [research/nxdb58-stores-wave3a.md](research/nxdb58-stores-wave3a.md) | Saga, prospective, receipts, effector stores vs nexus-embodb: equal answers, timings, disk |
 | [research/nxdb58-history-keep.md](research/nxdb58-history-keep.md) | Bounded journal history (trim --keep, set_history_keep): folders -45..-85 %, writes level; fixed checkpoint cost left |
 | [research/nxdb58-compact-checkpoints.md](research/nxdb58-compact-checkpoints.md) | Compact small checkpoints (64-byte segment alignment): trimmed turn 112 -> 18 KB (embodb 20 KB), bschema 168 -> 75 KB; reads level |
-| [research/nxdb58-blackboard-retest.md](research/nxdb58-blackboard-retest.md) | NXDB-58.9 blackboard retest on LiveCodeBench: board 27/80 vs best-of-4 sampling 34/80, not built |
+| [research/nxdb58-blackboard-retest.md](research/nxdb58-blackboard-retest.md) | NXDB-58.9 blackboard retest on LiveCodeBench (board 27/80 vs best-of-4 34/80) and NXDB-58.12 cliché retest on fitting tasks (16 vs 15 of 16): neither built |
 | [research/nxdb58-voice.md](research/nxdb58-voice.md) | Voice bank and singing score vs nexus-embodb: equal answers and guide tones, add 4x faster |
 | [research/nxdb58-episodes.md](research/nxdb58-episodes.md) | Visual episodes and sound events vs nexus-embodb: equal answers, see 5x and recall 4x faster, disk gap |
 | [research/nxdb58-wave2a.md](research/nxdb58-wave2a.md) | Vocal gestures, body schema, turn-taking vs nexus-embodb: equal answers, 5-6x faster writes, disk gap |

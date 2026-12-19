@@ -1,0 +1,17 @@
+{
+ "model": "qwen2.5-coder-1.5b-instruct-q4_k_m",
+ "tasks": 24,
+ "fitting": 16,
+ "fitting_solved": {
+  "free": 14,
+  "cliche": 15,
+  "best3": 15,
+  "gated_cliche_then_free": 16,
+  "free_plus_one_sample": 15
+ },
+ "other_solved": {
+  "free": 8,
+  "cliche": 0
+ },
+ "cliche_none_answers": 0
+}
