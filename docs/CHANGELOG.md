@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 — NXDB-50 audit note
+### Changed
+- Plan row NXDB-50 re-closed with audit notes: all 12 DBRT-NX-1 families bit-identical from NXDB folders and MoE
+  experts read per token (nexus-engine e048257fb; Granite 1B MoE: 328 of 1,283 MB expert bytes for one token).
+
 ## 2026-12-19 (NXDB-58.33b bounded journal history)
 
 ### Added
