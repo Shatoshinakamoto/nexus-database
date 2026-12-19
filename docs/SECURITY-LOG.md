@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-19 — Bounded body history keeps the chain verifiable (NXDB-58.33b)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-400 (unbounded growth), CWE-662 (crash consistency), CWE-359 (retention)
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb/src/body.rs (`trim_keep`, `set_history_keep`, `cut_history`), bin/nxdb.rs (`body trim --keep`)
+- **What changed:** a writer can keep only the recent part of its journal. The cut replays the base to the first kept
+  record (under the faculty rules), writes that state as a new base, copies the kept records byte for byte into a
+  new journal and only then rewrites the checkpoint and removes the old files, so a crash at any step leaves a body
+  that opens. The kept records are not rewritten: every open and `nxdb body verify` re-check their hash chain from
+  the new base's head. Older moments answer `history_trimmed`. Off by default (full history is kept).
+- **Why it is secure now:** integrity of what is kept (NIST SI-7), bounded storage (NIST SC-5, CWE-400), and a way
+  to stop keeping old personal records the person no longer wants (data minimisation, CWE-359).
+- **Verification:** `cargo test -p nxdb --offline --test body_history_keep` 2/2 (state equal, verify passes, recent
+  moment readable, writes and reopen after a cut, policy bound); stores bench seeds 59-61 answers equal with
+  `--history-keep 65536`.
+
 ## 2026-12-19 — Voice identities need the speaker's signed consent on every use (NXDB-58.7)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-345, CWE-359, CWE-400, CWE-190

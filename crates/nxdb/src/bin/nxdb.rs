@@ -81,7 +81,7 @@ const USAGE: &str = "usage:
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--allow-store-write [--max-writes 1..100000]]
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
-           [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity]
+           [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice]
            [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
   nxdb db init <new-db-dir> --name NAME
   nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
@@ -89,7 +89,7 @@ const USAGE: &str = "usage:
   nxdb db log <db-dir> [--last N]
   nxdb db show <db-dir> [--generation N] [--files]
   nxdb body init <new-body-dir>
-  nxdb body status|verify|fold|trim <body-dir>
+  nxdb body status|verify|fold|trim <body-dir> [--keep BYTES]
   nxdb body observe <body-dir> --app APP (--tree TREE.json | --frame GRAY.raw --width W --height H)
   nxdb body record <body-dir> --from ID --kind KIND [--target T] --to ID (--ok | --fail)
   nxdb body label <body-dir> <state-id> <label>
@@ -1680,7 +1680,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some("fold") | Some("trim") => {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     if sub.as_deref() == Some("trim") {
-                        b.trim().map_err(rt)?;
+                        // NXDB-58.33b: `--keep BYTES` keeps about that much recent history (0 or absent = none).
+                        let keep = bounded("--keep", 0, 0, 1 << 40)?;
+                        b.trim_keep(keep).map_err(rt)?;
                     } else {
                         b.fold().map_err(rt)?;
                     }

@@ -1,7 +1,7 @@
-//! NXDB-58.17-31 (+ wave 2: 58.28 / 29 / 33) bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
+//! NXDB-58.17-31 (+ wave 2: 58.6 / 7 / 8 / 28 / 29 / 33) bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
 //! (SQLite), same seeded workload, same answers asserted, timings printed as JSON. Not shipped; scratch folders only.
 //!
-//! Usage: `stores --dir <new folder> --seed <n> [--n <ops>] [--only receipts,effector,saga,...]`. `--dir` must not exist (both stores are created
+//! Usage: `stores --dir <new folder> --seed <n> [--n <ops>] [--only receipts,effector,saga,...] [--history-keep BYTES]`. `--dir` must not exist (both stores are created
 //! under it). Security: no network, no secrets (the Ed25519 key is derived from the seed, test only), all paths
 //! under `--dir`.
 use std::path::Path;
@@ -53,6 +53,16 @@ fn us(t: Instant) -> f64 {
 /// Bytes of the file `d`, or of every file under the folder `d` (recursive); SQLite side files counted too.
 /// Folder bytes of a body after `Body::trim` (history dropped, state kept): the size a person who keeps only the
 /// current state would pay. Runs after the measured part, so it changes no timing.
+/// NXDB-58.33b: `--history-keep BYTES` (0 = all) for the bodies of the wave 2 sections.
+static HISTORY_KEEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new body with the run's history setting.
+fn mk_body(d: &Path) -> Body {
+    let mut b = Body::create(d).unwrap();
+    b.set_history_keep(HISTORY_KEEP.load(std::sync::atomic::Ordering::Relaxed));
+    b
+}
+
 fn trimmed_bytes(d: &Path) -> u64 {
     let mut b = Body::open_rw(d).unwrap();
     b.trim().unwrap();
@@ -100,6 +110,8 @@ fn main() {
     let only = arg(&args, "--only");
     let want = |k: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == k));
     let n: usize = arg(&args, "--n").map_or(2000, |s| s.parse().expect("--n number"));
+    let keep: u64 = arg(&args, "--history-keep").map_or(0, |s| s.parse().expect("--history-keep bytes"));
+    HISTORY_KEEP.store(keep, std::sync::atomic::Ordering::Relaxed);
     std::fs::create_dir_all(&dir).unwrap();
     let mut seed_bytes = [0u8; 32];
     seed_bytes[..8].copy_from_slice(&seed.to_le_bytes());
@@ -107,6 +119,7 @@ fn main() {
     let mut out = serde_json::Map::new();
     out.insert("seed".into(), json!(seed));
     out.insert("n".into(), json!(n));
+    out.insert("history_keep".into(), json!(keep));
 
     // ------------------------------------------------------------------ receipts (EMB-23 / NXDB-58.23)
     if want("receipts") {
@@ -944,7 +957,7 @@ fn main() {
     // (EMB-33 / 28 / 29 -> NXDB-58.33 / 28 / 29). Every answer and refusal compared; f64 numbers compared as values.
     let es = |e: emb::store::EmbError| e.0.to_string();
     if want("turn") {
-        let mut b = Body::create(&dir.join("tt-body")).unwrap();
+        let mut b = mk_body(&dir.join("tt-body"));
         let e = emb::turn_taking::TurnTakingMemory::open(dir.join("tt.sqlite")).unwrap();
         let mut r = Rng(seed ^ 33);
         let (mut wn, mut we, mut cn, mut ce) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -985,7 +998,7 @@ fn main() {
             "bytes_nxdb": tree_bytes(&dir.join("tt-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("tt-body")), "bytes_embodb": tree_bytes(&dir.join("tt.sqlite"))}));
     }
     if want("vocal") {
-        let mut b = Body::create(&dir.join("vg-body")).unwrap();
+        let mut b = mk_body(&dir.join("vg-body"));
         let e = emb::vocal_gestures::VocalGestureBank::open(dir.join("vg.sqlite")).unwrap();
         let mut r = Rng(seed ^ 28);
         let (mut un, mut ue, mut rn, mut re) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1036,7 +1049,7 @@ fn main() {
             "bytes_nxdb": tree_bytes(&dir.join("vg-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("vg-body")), "bytes_embodb": tree_bytes(&dir.join("vg.sqlite"))}));
     }
     if want("bschema") {
-        let mut b = Body::create(&dir.join("bs-body")).unwrap();
+        let mut b = mk_body(&dir.join("bs-body"));
         let e = emb::body_schema::BodySchema::open(dir.join("bs.sqlite")).unwrap();
         let mut r = Rng(seed ^ 29);
         let (mut mn, mut me, mut an, mut ae) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -1083,7 +1096,7 @@ fn main() {
     // ------------------------------------------------------------------ wave 2: visual episodes and sound events
     // (EMB-6 / EMB-8 -> NXDB-58.6 / 58.8). Keyframe times differ by clock, so `at_ms` is left out of the compare.
     if want("episodes") {
-        let mut b = Body::create(&dir.join("ep-body")).unwrap();
+        let mut b = mk_body(&dir.join("ep-body"));
         let e = emb::episodes::Episodes::open(dir.join("ep.sqlite")).unwrap();
         let mut r = Rng(seed ^ 6);
         let noat = |v: Value| -> Value {
@@ -1198,7 +1211,7 @@ fn main() {
     // ------------------------------------------------------------------ wave 2: voice bank and singing score
     // (EMB-7 -> NXDB-58.7). Consents signed with seeded keys; every answer and refusal compared, f64 by value.
     if want("voice") {
-        let mut b = Body::create(&dir.join("vx-body")).unwrap();
+        let mut b = mk_body(&dir.join("vx-body"));
         let e = emb::voice::VoiceBank::open(dir.join("vx.sqlite")).unwrap();
         let mut r = Rng(seed ^ 7);
         let hx = |v: &[u8]| v.iter().map(|x| format!("{x:02x}")).collect::<String>();

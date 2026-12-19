@@ -2864,6 +2864,9 @@ pub struct Body {
     pending_ends: Vec<(Op, u64)>,
     /// NXDB-58.11c: session ends are synced like every other record (runtime setting, never journaled; default off).
     durable_ends: bool,
+    /// NXDB-58.33b: journal history bytes a writer keeps (0 = all; runtime setting, never journaled). A fold that
+    /// leaves more than twice this cuts the history down to about this much ([`Body::trim_keep`]).
+    history_keep: u64,
 }
 
 /// Open skill runs. Debug prints the count only, never the typed text a run holds (CWE-532).
@@ -3089,6 +3092,7 @@ impl Body {
             tail_on: true,
             pending_ends: Vec::new(),
             durable_ends: false,
+            history_keep: 0,
             tail_facs: facs,
             keyed_data,
             tail_ix_bytes: 0,
@@ -4664,7 +4668,18 @@ impl Body {
         self.folded();
         self.keyed_data = keyed_bits(keyed_lens(&segs));
         self.fac.0.keep_clean(segs);
+        // NXDB-58.33b: bounded history, cut only when it reached twice the setting (the copy is amortised).
+        if self.history_keep > 0 && self.journal_len > self.history_keep.saturating_mul(2) {
+            self.cut_history(self.history_keep)?;
+        }
         Ok(())
+    }
+
+    /// NXDB-58.33b: sets how many bytes of journal history a writer keeps (0 = all, the default). From then on a
+    /// fold that leaves more than twice this much history moves the base forward so about this much stays; older
+    /// moments then answer `history_trimmed`. A runtime setting: never journaled.
+    pub fn set_history_keep(&mut self, bytes: u64) {
+        self.history_keep = bytes;
     }
 
     /// NXDB-58.11d: after a new checkpoint: no record after it, no change since it, no tail index for it (the old
@@ -4713,6 +4728,107 @@ impl Body {
         }
         self.ckpt = c;
         self.journal_len = 0;
+        self.checkpoint_bytes = std::fs::metadata(self.dir.join(CHECKPOINT_FILE)).map_or(0, |m| m.len());
+        self.folded();
+        let _ = std::fs::remove_file(old_j);
+        if let Some(b) = old_b {
+            let _ = std::fs::remove_file(b);
+        }
+        sync_dir(&self.dir)
+    }
+
+    /// NXDB-58.33b: drops the oldest journal history and keeps about the last `keep_bytes` of it (whole records): folds,
+    /// replays the base up to the first kept record, writes that state as the new base, copies the kept records into
+    /// a new journal (unchanged bytes: the chain continues from the new base's head), points the checkpoint at both,
+    /// then removes the old journal and base. `keep_bytes == 0` is [`Body::trim`]. A crash at any step leaves a body
+    /// that opens (the checkpoint names only files that exist; leftovers are removed later).
+    ///
+    /// # Errors
+    /// As [`Body::fold`]; a journal that does not replay (damage) stops the cut before anything changes.
+    pub fn trim_keep(&mut self, keep_bytes: u64) -> Result<(), String> {
+        if keep_bytes == 0 {
+            return self.trim();
+        }
+        self.fold()?;
+        self.cut_history(keep_bytes)
+    }
+
+    /// The cut of [`Body::trim_keep`] on a folded writer.
+    fn cut_history(&mut self, keep_bytes: u64) -> Result<(), String> {
+        if self.writer.is_none() || self.seq != self.ckpt.seq || self.journal_len <= keep_bytes {
+            return Ok(());
+        }
+        let cut_min = self.journal_len - keep_bytes;
+        let (c, mut fac, _) = base_state(&self.dir)?;
+        if c.seq != self.ckpt.seq || c.journal_len != self.journal_len {
+            return Err("the body checkpoint changed under the writer".into());
+        }
+        let jf = open_journal(&self.dir, &c)?;
+        // (end offset, seq, head, t) of the last record folded into the new base.
+        let mut last = (0u64, c.base_seq, c.base_head.clone(), c.base_t);
+        scan(
+            &jf,
+            0,
+            Some(self.journal_len),
+            c.base_seq,
+            &c.base_head,
+            c.base_t,
+            |r, end| {
+                // The record starting at `last.0` is the first one kept once it starts at or after the cut.
+                if last.0 >= cut_min {
+                    return Ok(false);
+                }
+                fac.apply(&parse_op(r.op, r.seq)?, r.t)?;
+                last = (end, r.seq, r.h().to_string(), r.t);
+                Ok(true)
+            },
+        )?;
+        let (off, bseq, bhead, bt) = last;
+        if bseq == c.base_seq {
+            return Ok(());
+        }
+        if off >= self.journal_len {
+            return self.trim();
+        }
+        // SECURITY: the kept records are copied byte for byte and re-read by every open from the new base's head
+        // (hash chain, NIST SI-7); nothing in them is rewritten.
+        let mut kept = vec![0u8; usize::try_from(self.journal_len - off).map_err(|_| "journal too large".to_string())?];
+        crate::partition::read_exact_at(&jf, &mut kept, off).map_err(|_| "cannot read the body journal".to_string())?;
+        drop(jf);
+        let old_j = self.dir.join(self.ckpt.journal_name());
+        let old_b = (self.ckpt.base_seq > 0).then(|| self.dir.join(base_name(self.ckpt.base_seq)));
+        let b = Ckpt {
+            seq: bseq,
+            head: bhead.clone(),
+            t: bt,
+            journal_len: 0,
+            base_seq: bseq,
+            base_head: bhead.clone(),
+            base_t: bt,
+            root: String::new(),
+        };
+        write_checkpoint(&self.dir.join(base_name(bseq)), &b, &fac.segments(true)?)?;
+        let mut jf = new_journal(&self.dir, bseq)?;
+        jf.write_all(&kept)
+            .and_then(|()| jf.sync_data())
+            .map_err(|_| "cannot write the body journal".to_string())?;
+        sync_dir(&self.dir)?;
+        let mut nc = Ckpt {
+            journal_len: kept.len() as u64,
+            base_seq: bseq,
+            base_head: bhead,
+            base_t: bt,
+            ..self.ckpt.clone()
+        };
+        let segs = self.fac.0.segments(true)?;
+        nc.root = write_checkpoint(&self.dir.join(CHECKPOINT_FILE), &nc, &segs)?;
+        sync_dir(&self.dir)?;
+        if let Some(w) = self.writer.as_mut() {
+            w.journal = jf;
+        }
+        self.ckpt = nc;
+        self.journal_len = kept.len() as u64;
+        self.last_start = self.last_start.saturating_sub(off);
         self.checkpoint_bytes = std::fs::metadata(self.dir.join(CHECKPOINT_FILE)).map_or(0, |m| m.len());
         self.folded();
         let _ = std::fs::remove_file(old_j);
@@ -4790,6 +4906,7 @@ impl Body {
             tail_on: false,
             pending_ends: Vec::new(),
             durable_ends: false,
+            history_keep: 0,
             tail_mark_len: end.end,
             tail_facs: 0,
             keyed_data: KEYED_FACULTIES,

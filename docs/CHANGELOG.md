@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.33b bounded journal history)
+
+### Added
+- `Body::trim_keep(bytes)` and `nxdb body trim <dir> --keep BYTES`: keep about the last BYTES of history (new base
+  at the first kept record, kept records copied unchanged); `Body::set_history_keep(bytes)` cuts history at folds
+  that leave more than twice the setting (off by default).
+- `crates/nxdb/tests/body_history_keep.rs` (2 tests); stores bench `--history-keep BYTES`;
+  research/nxdb58-history-keep.md and data/nxdb58/history-keep-58.33b.json: keep 64 KiB shrinks turn -85 %, bschema
+  -61 %, episodes -45 %, writes level. Plan row 58.33b built (goal of 2x embodb not met), new row 58.33c.
+
+### Changed
+- `nxdb mcp` usage lists every `--stores` name (vocal, body_schema, turn_taking, voice were missing).
+
 ## 2026-12-19 (NXDB-58.7 voice bank and singing score)
 
 ### Added

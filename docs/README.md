@@ -34,6 +34,7 @@
 | [research/nxdb58-mcp-body.md](research/nxdb58-mcp-body.md) | NXDB-58.4: the body tools in `nxdb mcp` against nexus-embodb's MCP server: same 18 tools and answers, every tool 2.0-14.9x faster per call, start 8.8 vs 174 ms |
 | [research/nxdb58-explain.md](research/nxdb58-explain.md) | NXDB-58.34: explain a task on the body against nexus-embodb: 300 / 300 reports equal, competence advice 300 vs 0 until embodb's bare-app-name bug was fixed (then equal 300 / 300), explain 7.6 vs 19.3 ms, reopen to the first explain about 2x faster, plus journal events, closing proof and past moments embodb cannot give |
 | [research/nxdb58-stores-wave3a.md](research/nxdb58-stores-wave3a.md) | Saga, prospective, receipts, effector stores vs nexus-embodb: equal answers, timings, disk |
+| [research/nxdb58-history-keep.md](research/nxdb58-history-keep.md) | Bounded journal history (trim --keep, set_history_keep): folders -45..-85 %, writes level; fixed checkpoint cost left |
 | [research/nxdb58-voice.md](research/nxdb58-voice.md) | Voice bank and singing score vs nexus-embodb: equal answers and guide tones, add 4x faster |
 | [research/nxdb58-episodes.md](research/nxdb58-episodes.md) | Visual episodes and sound events vs nexus-embodb: equal answers, see 5x and recall 4x faster, disk gap |
 | [research/nxdb58-wave2a.md](research/nxdb58-wave2a.md) | Vocal gestures, body schema, turn-taking vs nexus-embodb: equal answers, 5-6x faster writes, disk gap |

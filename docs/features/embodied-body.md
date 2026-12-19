@@ -128,6 +128,11 @@ flowchart LR
 * **Trim** starts a new journal at the current state (written as `base-<seq>.nxdbp`) and drops the history before
   it; the checkpoint names only files that exist at every step, and leftovers of a crash are removed by the next
   writer.
+* **Bounded history** (NXDB-58.33b): `trim --keep BYTES` / `Body::trim_keep` keeps about the last BYTES of history
+  (whole records): it replays the base up to the first kept record, writes that state as the new base and copies the
+  kept records unchanged into a new journal, so the hash chain continues from the new base's head. A writer can set
+  `Body::set_history_keep(BYTES)`: each fold that leaves more than twice that much history cuts it back (off by
+  default; older moments then answer `history_trimmed`).
 * **Catalog**: `nxdb db commit --add NAME=PATH` on a body folder captures it as kind `embodied` under the body's writer
   lock, after a full `verify`; a journal that ends in an unfinished write is refused.
 
@@ -185,6 +190,7 @@ nxdb body history ~/agent-body --at 2026-12-13T09:00:00Z
 nxdb body log ~/agent-body --from 2026-12-13T08:00:00Z --limit 50
 nxdb body fold ~/agent-body      # checkpoint now (also automatic every 20,000 records)
 nxdb body trim ~/agent-body      # new journal from now on; history before it is dropped
+nxdb body trim ~/agent-body --keep 65536   # keep about the last 64 KiB of history (NXDB-58.33b)
 
 nxdb db commit ~/db --add agent=bodies/agent             # a body as a catalog member (kind embodied)
 ```
@@ -208,7 +214,7 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
   Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b, 58.1c, 58.34b built; 58.30b studied, not built) are done; packs, perception, voice, vault and sagas in waves
   2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
   (`embodied_backend = embodb | nxdb`) is built.
-* **The journal keeps all history** until `trim`, so a body folder is larger than nexus-embodb's files (which keep
+* **The journal keeps all history** until `trim` (or, since NXDB-58.33b, about the last `--keep` bytes of it), so a body folder is larger than nexus-embodb's files (which keep
   no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below). Since NXDB-58.0b
   a record takes about a third fewer bytes (136 instead of 222 for a learned wait): M 2.88 MB vs embodb 1.55, K
   4.86 vs 1.18, N 2.93 vs 1.89; the trails body (1.15-1.19 MB) is now smaller than embodb's trails file (1.50)
