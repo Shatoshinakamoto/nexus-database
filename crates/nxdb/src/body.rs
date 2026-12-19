@@ -4584,6 +4584,18 @@ impl Body {
         Ok(out)
     }
 
+    /// NXDB-58.18: the body folder, for a store module that keeps large bytes as files in its own subfolder
+    /// (`saga-files/`, content-addressed and checked on read). Never a path a model chose.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// NXDB-58.18: true when this body was opened for writing and is not poisoned, so a store module can refuse a
+    /// change before it writes side files (no file without its journal record).
+    pub fn writable(&self) -> bool {
+        self.writer.is_some() && !self.poisoned
+    }
+
     /// Records that the screen of `app` settled `settle_ms` after an action on edge `edge_key` (EMB-30
     /// `wait_observe`). The time is clamped to 1..=10,000 ms as embodb clamps it; the last 64 per edge are kept.
     ///

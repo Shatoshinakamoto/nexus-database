@@ -1,0 +1,291 @@
+//! NXDB-58.18/19/23/24 bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
+//! (SQLite), same seeded workload, same answers asserted, timings printed as JSON. Not shipped; scratch folders only.
+//!
+//! Usage: `stores --dir <new folder> --seed <n> [--n <ops>]`. `--dir` must not exist (both stores are created
+//! under it). Security: no network, no secrets (the Ed25519 key is derived from the seed, test only), all paths
+//! under `--dir`.
+use std::path::Path;
+use std::time::Instant;
+
+use nexus_embodb as emb;
+use nxdb::body::Body;
+use nxdb::{body_effector as nef, body_prospective as npm, body_receipts as nrc, body_saga as nsg};
+use ring::signature::Ed25519KeyPair;
+use serde_json::{json, Value};
+
+/// Small deterministic generator (splitmix64), so both stores see the same inputs.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// p50 / p99 / mean of microsecond samples.
+fn pct(mut v: Vec<f64>) -> Value {
+    if v.is_empty() {
+        return json!(null);
+    }
+    v.sort_by(f64::total_cmp);
+    let at = |q: f64| v[((v.len() as f64 - 1.0) * q).round() as usize];
+    json!({"n": v.len(), "p50_us": at(0.5), "p99_us": at(0.99), "mean_us": v.iter().sum::<f64>() / v.len() as f64})
+}
+
+fn us(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1e6
+}
+
+/// Bytes of the file `d`, or of every file under the folder `d` (recursive); SQLite side files counted too.
+fn tree_bytes(d: &Path) -> u64 {
+    if d.is_file() {
+        let side = |ext: &str| std::fs::metadata(format!("{}{ext}", d.display())).map_or(0, |m| m.len());
+        return d.metadata().map_or(0, |m| m.len()) + side("-wal") + side("-shm");
+    }
+    let mut n = 0;
+    if let Ok(rd) = std::fs::read_dir(d) {
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                n += tree_bytes(&e.path());
+            } else {
+                n += m.len();
+            }
+        }
+    }
+    n
+}
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn same<A: serde::Serialize, B: serde::Serialize>(what: &str, a: &A, b: &B) {
+    let (x, y) = (serde_json::to_value(a).unwrap(), serde_json::to_value(b).unwrap());
+    if x != y {
+        let cut = |v: &Value| v.to_string().chars().take(600).collect::<String>();
+        panic!("{what}: NXDB and embodb answers differ\nnxdb   {}\nembodb {}", cut(&x), cut(&y));
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let dir = std::path::PathBuf::from(arg(&args, "--dir").expect("--dir <new folder>"));
+    assert!(!dir.exists(), "--dir must not exist");
+    let seed: u64 = arg(&args, "--seed").map_or(59, |s| s.parse().expect("--seed number"));
+    let n: usize = arg(&args, "--n").map_or(2000, |s| s.parse().expect("--n number"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut seed_bytes = [0u8; 32];
+    seed_bytes[..8].copy_from_slice(&seed.to_le_bytes());
+    let key = Ed25519KeyPair::from_seed_unchecked(&seed_bytes).unwrap();
+    let mut out = serde_json::Map::new();
+    out.insert("seed".into(), json!(seed));
+    out.insert("n".into(), json!(n));
+
+    // ------------------------------------------------------------------ receipts (EMB-23 / NXDB-58.23)
+    {
+        let mut b = Body::create(&dir.join("rc-body")).unwrap();
+        let e = emb::receipts::ReceiptLog::open(dir.join("rc.sqlite")).unwrap();
+        let mut r = Rng(seed);
+        let (mut tn, mut te) = (Vec::new(), Vec::new());
+        let effs = ["cli", "api", "mcp", "a11y", "pixels"];
+        for i in 0..n {
+            let day = format!("2026-12-{:02}", 1 + r.below(5));
+            let task = (r.below(3) > 0).then(|| r.below(50) as i64);
+            let eff = effs[r.below(5) as usize];
+            let target = format!("file-{}.txt", r.below(1000));
+            let t = Instant::now();
+            let er = e.record(&key, &day, task, eff, "convert", &target, "ok", None).unwrap();
+            te.push(us(t));
+            let a = nrc::Action { day: &day, task_id: task, effector: eff, action: "convert", target: &target,
+                outcome: "ok", artifact_sha256: None };
+            let t = Instant::now();
+            let nr = nrc::record_at(&mut b, &key, &a, er.at_ms).unwrap();
+            tn.push(us(t));
+            // Same key, inputs and time: byte-equal receipt, hash and signature.
+            same(&format!("receipt {i}"), &nr, &er);
+        }
+        let t = Instant::now();
+        let vn = nrc::verify_all(&b).unwrap();
+        let vn_us = us(t);
+        let t = Instant::now();
+        let ve = e.verify_all().unwrap();
+        let ve_us = us(t);
+        assert_eq!(vn, ve);
+        let (mut dn, mut de) = (Vec::new(), Vec::new());
+        for d in 1..=5 {
+            let day = format!("2026-12-{d:02}");
+            let t = Instant::now();
+            let x = e.build_daily_digest(&key, &day).unwrap();
+            de.push(us(t));
+            let t = Instant::now();
+            let y = nrc::build_daily_digest_at(&mut b, &key, &day, x.created_ms).unwrap();
+            dn.push(us(t));
+            same("digest", &y, &x);
+            same("day list", &nrc::list_day(&b, &day).unwrap(), &e.list_day(&day).unwrap());
+        }
+        drop(b);
+        out.insert("receipts".into(), json!({
+            "record_nxdb": pct(tn), "record_embodb": pct(te),
+            "verify_all_nxdb_us": vn_us, "verify_all_embodb_us": ve_us,
+            "digest_nxdb": pct(dn), "digest_embodb": pct(de),
+            "bytes_nxdb": tree_bytes(&dir.join("rc-body")), "bytes_embodb": tree_bytes(&dir.join("rc.sqlite")),
+            "equal_receipts": n}));
+    }
+
+    // ------------------------------------------------------------------ effector ladder (EMB-24 / NXDB-58.24)
+    {
+        let mut b = Body::create(&dir.join("ef-body")).unwrap();
+        let e = emb::effector::EffectorLadder::open(dir.join("ef.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 1);
+        let (mut tn, mut te, mut qn, mut qe) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for i in 0..n {
+            let fam = format!("fam-{}", r.below(40));
+            let ti = r.below(5) as usize;
+            let ok = r.below(10) < 7 - ti as u64;
+            let (tok, ms) = (r.below(5000) as u32, r.below(3000) as u32);
+            let t = Instant::now();
+            e.record(&fam, emb::effector::EffectorTier::ALL[ti], ok, tok, ms).unwrap();
+            te.push(us(t));
+            let t = Instant::now();
+            nef::record(&mut b, &fam, nef::EffectorTier::ALL[ti], ok, tok, ms).unwrap();
+            tn.push(us(t));
+            if i % 10 == 0 {
+                let th = r.below(100) as f64 / 100.0;
+                let t = Instant::now();
+                let x = e.recommend(&fam, th).unwrap();
+                qe.push(us(t));
+                let t = Instant::now();
+                let y = nef::recommend(&b, &fam, th).unwrap();
+                qn.push(us(t));
+                same("ladder plan", &y, &x);
+            }
+        }
+        drop(b);
+        out.insert("effector".into(), json!({
+            "record_nxdb": pct(tn), "record_embodb": pct(te), "recommend_nxdb": pct(qn), "recommend_embodb": pct(qe),
+            "bytes_nxdb": tree_bytes(&dir.join("ef-body")), "bytes_embodb": tree_bytes(&dir.join("ef.sqlite"))}));
+    }
+
+    // ------------------------------------------------------------------ saga (EMB-18 / NXDB-58.18)
+    {
+        let mut b = Body::create(&dir.join("sg-body")).unwrap();
+        let e = emb::saga::SagaJournal::open(dir.join("sg.sqlite")).unwrap();
+        let s = nsg::SagaJournal::new();
+        let mut r = Rng(seed ^ 2);
+        let (mut tn, mut te, mut qn, mut qe) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut plans = 0;
+        for i in 0..n {
+            let sess = format!("s{}", r.below(20));
+            let k = r.below(10);
+            let target = format!("doc-{}.md", r.below(500));
+            let payload = format!("{{\"to\":\"old-{}.md\",\"pad\":\"{}\"}}", r.below(500), "x".repeat(r.below(900) as usize));
+            let (er, nr) = match k {
+                0 => (emb::saga::Reversibility::Irreversible, nsg::Reversibility::Irreversible),
+                1..=3 => (emb::saga::Reversibility::Undoable, nsg::Reversibility::Undoable),
+                _ => (emb::saga::Reversibility::Compensable, nsg::Reversibility::Compensable),
+            };
+            let ec = emb::saga::CompensatingAction { kind: "move".into(), target: target.clone(), payload_json: payload.clone() };
+            let nc = nsg::CompensatingAction { kind: "move".into(), target: target.clone(), payload_json: payload };
+            let comp = k >= 4;
+            let t = Instant::now();
+            let x = e.record(&sess, "rename", &target, er, comp.then_some(&ec), true).unwrap();
+            te.push(us(t));
+            let t = Instant::now();
+            let y = s.record(&mut b, &sess, "rename", &target, nr, comp.then_some(&nc), true).unwrap();
+            tn.push(us(t));
+            assert_eq!(x, y, "step {i} seq");
+            if i % 25 == 24 {
+                let lim = 1 + r.below(8) as usize;
+                let t = Instant::now();
+                let x = e.rollback_last(&sess, lim).unwrap();
+                qe.push(us(t));
+                let t = Instant::now();
+                let y = s.rollback_last(&mut b, &sess, lim).unwrap();
+                qn.push(us(t));
+                same("rollback plan", &y, &x);
+                plans += 1;
+            }
+        }
+        // Times differ by construction (each store stamps its own clock), so lists compare without the times.
+        let strip = |v: Value| -> Value {
+            let mut v = v;
+            if let Some(a) = v.as_array_mut() {
+                for x in a {
+                    if let Some(o) = x.as_object_mut() {
+                        o.remove("created_ms");
+                        o.remove("reverted_ms");
+                    }
+                }
+            }
+            v
+        };
+        let xl = strip(serde_json::to_value(e.list(None, 500).unwrap()).unwrap());
+        let yl = strip(serde_json::to_value(s.list(&b, None, 500).unwrap()).unwrap());
+        let (xa, ya) = (xl.as_array().unwrap(), yl.as_array().unwrap());
+        assert_eq!(xa.len(), ya.len(), "saga list length");
+        if let Some(i) = (0..xa.len()).find(|&i| xa[i] != ya[i]) {
+            panic!("saga list differs at {i}: seq {} vs {}", xa[i]["seq"], ya[i]["seq"]);
+        }
+        drop(b);
+        out.insert("saga".into(), json!({
+            "record_nxdb": pct(tn), "record_embodb": pct(te), "rollback_nxdb": pct(qn), "rollback_embodb": pct(qe),
+            "equal_plans": plans,
+            "bytes_nxdb": tree_bytes(&dir.join("sg-body")), "bytes_embodb": tree_bytes(&dir.join("sg.sqlite"))}));
+    }
+
+    // ------------------------------------------------------------------ prospective (EMB-19 / NXDB-58.19)
+    {
+        let mut b = Body::create(&dir.join("pm-body")).unwrap();
+        let e = emb::prospective::ProspectiveMemory::open(dir.join("pm.sqlite")).unwrap();
+        let led = emb::ledger::Ledger::open(dir.join("pm-ledger.sqlite")).unwrap();
+        let pk = emb::pack::public_key_hex(&key);
+        let trusted = vec![pk];
+        let mut r = Rng(seed ^ 3);
+        let kinds = ["file", "sound", "task_done", "atlas_state"];
+        for i in 0..200 {
+            let ek = kinds[r.below(4) as usize];
+            let pat = match r.below(3) { 0 => "*".to_string(), 1 => format!("k{}*", r.below(5)), _ => format!("k{}", r.below(30)) };
+            let es = emb::prospective::TriggerSpec { name: format!("t{i}"), event_kind: ek.into(), match_pattern: pat.clone(),
+                task_title: format!("handle {i}"), task_check: None, task_max_tries: 3, min_interval_ms: 1000 + r.below(5000) as i64,
+                max_fires: (r.below(2) == 0).then(|| 1 + r.below(5) as i64), expires_ms: None };
+            let ns = npm::TriggerSpec { name: es.name.clone(), event_kind: es.event_kind.clone(), match_pattern: pat,
+                task_title: es.task_title.clone(), task_check: None, task_max_tries: 3, min_interval_ms: es.min_interval_ms,
+                max_fires: es.max_fires, expires_ms: None };
+            let x = emb::prospective::sign_trigger(&key, &es).unwrap();
+            let y = npm::sign_trigger(&key, &ns).unwrap();
+            same("signed trigger", &y, &x);
+            e.register(&x, &trusted, None).unwrap();
+            npm::register(&mut b, &y, &trusted, None).unwrap();
+        }
+        let (mut tn, mut te) = (Vec::new(), Vec::new());
+        let mut now = 1_800_000_000_000i64;
+        let mut fired = 0usize;
+        for _ in 0..n {
+            now += r.below(3000) as i64;
+            let ek = kinds[r.below(4) as usize];
+            let key_s = format!("k{}{}", r.below(30), r.below(10));
+            let t = Instant::now();
+            let x = e.evaluate_event(ek, &key_s, now, &trusted, None, &led).unwrap();
+            te.push(us(t));
+            let t = Instant::now();
+            let y = npm::evaluate_event(&mut b, ek, &key_s, now, &trusted, None).unwrap();
+            tn.push(us(t));
+            // Task ids come from each store's own ledger; both start at 1 and add in the same order.
+            same("event outcome", &y, &x);
+            fired += x.fired.len();
+        }
+        drop(b);
+        out.insert("prospective".into(), json!({
+            "evaluate_nxdb": pct(tn), "evaluate_embodb": pct(te), "fired": fired,
+            "bytes_nxdb": tree_bytes(&dir.join("pm-body")),
+            "bytes_embodb": tree_bytes(&dir.join("pm.sqlite")) + tree_bytes(&dir.join("pm-ledger.sqlite"))}));
+    }
+    println!("{}", Value::Object(out));
+}

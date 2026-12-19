@@ -118,8 +118,13 @@ pub fn check_key(key: &str) -> Result<(), String> {
 /// The canonical text of a value, checked against the size cap.
 ///
 /// # Errors
-/// `value_too_large`.
+/// `null_value` (a put of JSON `null` would replay from the journal as a delete, because the op's `v` field is an
+/// `Option`; store modules mark presence with `true` or a number instead), `value_too_large`.
 pub fn value_text(v: &serde_json::Value) -> Result<String, String> {
+    // SECURITY: one meaning per journal record (NIST SI-7): `{"v":null}` must not be read back as a delete.
+    if v.is_null() {
+        return Err("null_value".into());
+    }
     let t = serde_json::to_string(v).map_err(|_| "bad_value".to_string())?;
     if t.len() > MAX_VALUE_BYTES {
         return Err("value_too_large".into());
@@ -320,6 +325,11 @@ mod tests {
     #[test]
     fn sets_apply_check_and_scan() {
         let mut r = Records::default();
+        assert_eq!(
+            r.check(&[RecSet::put("pref", "k", serde_json::Value::Null)]),
+            Err("null_value".into()),
+            "a null put would replay as a delete"
+        );
         r.apply(&[
             RecSet::put("pref", "mail/a", serde_json::json!({"x": 1})),
             RecSet::put("pref", "mail/b", serde_json::json!(2)),
@@ -384,12 +394,8 @@ mod tests {
         let mut r = Records::default();
         for (idx, kind) in kinds.iter().enumerate() {
             let key = format!("wave/{idx:02}");
-            r.apply(&[RecSet::put(
-                *kind,
-                &key,
-                serde_json::json!({ "kind": kind, "seq": idx }),
-            )])
-            .unwrap();
+            r.apply(&[RecSet::put(kind, &key, serde_json::json!({ "kind": kind, "seq": idx }))])
+                .unwrap();
         }
         let loaded = Records::from_checkpoint(r.map.clone()).unwrap();
         for (idx, kind) in kinds.iter().enumerate() {

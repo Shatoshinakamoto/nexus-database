@@ -27,6 +27,30 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `formats::import_dir` / `export_dir` (dispatched by `import_any` / `export_any`): diffusers and Hugging Face model directories stored in one partition with per-tensor splitting for member safetensors/ONNX/PyTorch zip files and byte-identical directory rebuild (symlinks refused).
 - `nxdb convert detect|import|export|tensor` (see `docs/features/convert.md`).
 
+## 2026-12-19 (NXDB-58.18 / 19 / 23 / 24: saga, prospective memory, receipts, effector ladder on the body)
+
+### Added
+- `crates/nxdb/src/body_saga.rs` (NXDB-58.18 saga part): saga journal with reversibility classes, the person-only
+  gate for irreversible steps and reverse rollback (`rollback_last`, `rollback_since`); payloads over 512 B kept as
+  content-addressed, SHA-256-checked files in `<body>/saga-files/` (`keep`, `kept_bytes`, `files_gc`).
+- `crates/nxdb/src/body_prospective.rs` (NXDB-58.19): Ed25519-signed, rate-limited triggers that add pending ledger
+  tasks; signature re-checked at every firing.
+- `crates/nxdb/src/body_receipts.rs` (NXDB-58.23): signed, SHA-256-chained action receipts and signed RFC 6962 daily
+  digests, byte-equal to nexus-embodb's for the same key, inputs and time.
+- `crates/nxdb/src/body_effector.rs` (NXDB-58.24): effector ladder (cli, api, mcp, a11y, pixels) with embodb's
+  smoothed success rule; `families` lists recorded task families.
+- `crates/nxdb/src/body.rs`: `Body::dir`, `Body::writable` (for store modules with side files).
+- Bench `scripts/bench/body_vs_embodb/src/bin/stores.rs` (adds `ring`, `serde` pins to the bench crate only); docs
+  features/body-saga.md, body-prospective.md, body-receipts.md, body-effector.md, research/nxdb58-stores-wave3a.md.
+
+### Fixed
+- `crates/nxdb/src/body_records.rs`: a store put of JSON `null` replayed from the journal as a delete; such puts are
+  now refused (`null_value`).
+
+### Measured
+- Same answers as nexus-embodb on seeds 59-61 (6,000 byte-equal signed receipts, 600 ladder plans, 240 rollback
+  plans, 6,000 trigger outcomes); writes 3-5x faster at p50, folders 3-13x larger (journal history).
+
 ## 2026-12-14 (NXDB-58.0c: store faculty, format v11)
 
 ### Added

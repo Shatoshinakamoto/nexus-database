@@ -1,5 +1,26 @@
 # Security log
 
+## 2026-12-19 — Wave 3 store modules: signed receipts and triggers, person-only irreversible steps, checked saga files (NXDB-58.18/19/23/24)
+- **Type:** hardening (new modules on untrusted executor input) + patch (store faculty null-as-delete)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-59, CWE-345, CWE-347, CWE-367, CWE-400, CWE-532,
+  CWE-732, CWE-770, CWE-862
+- **Severity:** n/a (no exploitable vulnerability; the null-as-delete bug lost index entries after reopen, no data
+  exposure)
+- **Affected:** `crates/nxdb/src/body_saga.rs`, `body_prospective.rs`, `body_receipts.rs`, `body_effector.rs`,
+  `body_records.rs` (`value_text`), `body.rs` (`Body::dir`, `Body::writable`)
+- **What changed:** receipts are Ed25519-signed and SHA-256 chained with signed Merkle day digests; triggers are
+  verified against the operator's trusted keys on register and at every firing and can only add a pending ledger
+  task; irreversible saga steps are refused without the person's approval; large saga payloads are fixed-name
+  (64 hex) files in a fixed owner-only subfolder, written via `create_new` temp + sync + rename, read with
+  `O_NOFOLLOW` and checked by type, length and SHA-256; all inputs allow-listed and bounded; a store put of `null`
+  is refused so a journal record has one meaning.
+- **Why it is secure now:** integrity and non-repudiation (NIST AU-9, AU-10, SI-7), least privilege for triggers and
+  advice-only ladder (NIST AC-6, OWASP LLM06), human gate (NIST AC-3), input validation (ASVS V5.1, NIST SI-10),
+  path and link safety for side files (CWE-22, CWE-59, CWE-367), bounded storage (CWE-770).
+- **Verification:** `cargo test --offline --lib` 321 passed (incl. hostile-input, tamper, reopen tests);
+  `cargo clippy -p nxdb --all-targets -D warnings` clean for these files; bench `stores` seeds 59-61 all answers
+  equal to nexus-embodb (research/nxdb58-stores-wave3a.md).
+
 ## 2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c)
 - **Type:** hardening (new untrusted-input surface: store records in the journal and checkpoint)
 - **CVE / CWE / advisory:** none; considered CWE-20 (input validation), CWE-400 / CWE-770 (unbounded growth),
