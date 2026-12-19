@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-19 — Document twin edits files under a root with hash preconditions (NXDB-58.25)
+- **Type:** hardening (new module that reads and rewrites parts of user documents for an agent)
+- **CVE / CWE / advisory:** none; considered CWE-22, CWE-59, CWE-367, CWE-377, CWE-400, CWE-703, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_doctwin.rs` (new), `body_records.rs` (`get_text`), `body_saga.rs`
+- **What changed:** documents are confined to one root (relative paths, links refused, canonical check) and the
+  body folder is excluded even when under the root (embodb's journal is a separate file, so it had no such rule);
+  replaces need the unit's current SHA-256 and a re-read right before the atomic write; undo restores only when the
+  file still holds what the edit wrote; earlier bytes are kept and synced before the file changes; size, depth and
+  file-count caps.
+- **Why it is secure now:** root confinement (CWE-22/59), TOCTOU-safe preconditions (CWE-367), atomic CSPRNG-named
+  temp writes (CWE-377), bounded scanners and walks (CWE-400/770), fail-closed decoding (CWE-703).
+- **Verification:** `cargo test --offline --lib` (2 new tests: four formats, stale replace, undo after reopen, body
+  folder and links refused); bench `stores --only doctwin` seeds 59-61, all answers and files equal to nexus-embodb
+  (research/nxdb58-stores-wave3e.md).
+
 ## 2026-12-19 — Demo capture, world atlas and curiosity on the body (NXDB-58.26/27/31)
 - **Type:** hardening (new modules: consent-gated capture, sandbox-gated exploration, device attributes)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-190, CWE-312, CWE-359, CWE-400, CWE-703, CWE-770

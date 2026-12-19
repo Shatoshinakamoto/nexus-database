@@ -217,6 +217,11 @@ impl Records {
             .map(move |(k, v)| (&k[skip..], v.as_str()))
     }
 
+    /// The canonical JSON text of one entry, borrowed (a hot reader decodes it straight into its own type).
+    pub fn get_text(&self, kind: &str, key: &str) -> Option<&str> {
+        self.map.get(&map_key(kind, key)).map(String::as_str)
+    }
+
     /// Entries of every kind.
     pub fn len(&self) -> usize {
         self.map.len()

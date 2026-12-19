@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.25 document twin)
+
+### Added
+- `crates/nxdb/src/body_doctwin.rs` (EMB-25): `DocTwin::open`, `index`, `outline`, `read_handle`, `replace`, `undo`,
+  `stats`; embodb's scanners unchanged (CSV / TSV cells and rows, JSON keys, INI settings, Markdown sections and
+  slides); kinds `doctwin_doc` (one record per document, unit list inline up to 12 KiB else kept bytes),
+  `doctwin_edit`, `doctwin_meta`. The body folder is never a document.
+- `Records::get_text`: borrowed JSON text of one entry for hot readers.
+- `stores` bench doctwin section; research/nxdb58-stores-wave3e.md + data/nxdb58/stores-wave3e.json: all answers
+  and files equal on seeds 59-61; outline p50 15-16 vs 71-72 us, read 19-22 vs 33-35, replace 734-831 vs
+  1,860-2,073.
+- Feature page features/body-doctwin.md.
+
+### Changed
+- `body_saga::SAGA_FILE_KINDS` lists `doctwin_doc` and `doctwin_edit` (7 kinds).
+- Plan row NXDB-58.25 built.
+
 ## 2026-12-19 (NXDB-58.26 / 27 / 31: demo capture, world atlas, curiosity)
 
 ### Added
@@ -18,8 +35,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - Feature pages features/body-curiosity.md, body-world.md, body-demo.md.
 
 ### Changed
-- `body_saga::SAGA_FILE_KINDS` also lists `world_state`, `demo_trace` and `doctwin_page` (kept bytes there survive
-  `files_gc`).
+- `body_saga::SAGA_FILE_KINDS` also lists `world_state` and `demo_trace` (kept bytes there survive `files_gc`).
 - Plan rows NXDB-58.26, 58.27, 58.31 built.
 
 ## 2026-12-19 (NXDB-58.18 file-acting saga journal)

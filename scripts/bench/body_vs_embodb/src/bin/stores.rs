@@ -11,6 +11,7 @@ use nexus_embodb as emb;
 use nxdb::body::Body;
 use nxdb::{body_effector as nef, body_prospective as npm, body_receipts as nrc, body_saga as nsg};
 use nxdb::body_saga_fs as nfs;
+use nxdb::body_doctwin as ndt;
 use nxdb::{body_curiosity as ncu, body_demo as ndm, body_world as nwd};
 use nxdb::{body_affordance as naf, body_preferences as npf, body_rehearsal as nrh, body_vault as nvt};
 use ring::signature::Ed25519KeyPair;
@@ -803,6 +804,128 @@ fn main() {
             "bytes_nxdb": tree_bytes(&dir.join("dm-body")),
             "bytes_embodb": tree_bytes(&dir.join("dm.sqlite")) + tree_bytes(&dir.join("dm-atlas.sqlite"))
                 + tree_bytes(&dir.join("dm-skills.sqlite")) + tree_bytes(&dir.join("dm-vault.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ document twin (EMB-25 / NXDB-58.25)
+    if want("doctwin") {
+        let (er, nr) = (dir.join("dt-root-e"), dir.join("dt-root-n"));
+        let mut r = Rng(seed ^ 23);
+        let word = |r: &mut Rng| -> String { ["alpha", "beta", "gamma", "delta", "x, y", "q\"t"][r.below(6) as usize].to_string() };
+        let mut files: Vec<(String, String)> = Vec::new();
+        for i in 0..30 {
+            // CSV with quoted cells (commas, doubled quotes), CRLF in some files.
+            let nl = if i % 5 == 0 { "\r\n" } else { "\n" };
+            let mut t = String::new();
+            for _ in 0..(3 + r.below(20)) {
+                let cells: Vec<String> = (0..(1 + r.below(8))).map(|_| {
+                    let w = word(&mut r);
+                    if w.contains(',') || w.contains('"') { format!("\"{}\"", w.replace('"', "\"\"")) } else { w }
+                }).collect();
+                t += &cells.join(",");
+                t += nl;
+            }
+            files.push((format!("sheets/s{i}.csv"), t));
+            let kv: Vec<String> = (0..(1 + r.below(12))).map(|k| match r.below(4) {
+                0 => format!("  \"k{}\": {{\"in\": [1, {{\"d\": \"{}\"}}]}}", r.below(8), k),
+                1 => format!("  \"k{}\": \"s{},}}\"", r.below(8), k),
+                _ => format!("  \"k{}\": {}", r.below(8), r.below(1000)),
+            }).collect();
+            files.push((format!("cfg/c{i}.json"), format!("{{\n{}\n}}\n", kv.join(",\n"))));
+            let mut ini = String::new();
+            for sct in 0..(1 + r.below(3)) {
+                if sct > 0 { ini += &format!("[sec{}]\n", r.below(3)); }
+                for _ in 0..(1 + r.below(5)) { ini += &format!("key{} = v{}\n; note\n", r.below(4), r.below(99)); }
+            }
+            files.push((format!("cfg/i{i}.ini"), ini));
+            let mut md = String::new();
+            for _ in 0..(1 + r.below(6)) {
+                md += &format!("{} Title {}\ntext {}\n", "#".repeat(1 + r.below(3) as usize), r.below(4), r.below(100));
+                if r.below(3) == 0 { md += "```\n# not a heading\n---\n```\n"; }
+                if r.below(3) == 0 { md += "---\n"; }
+            }
+            files.push((format!("notes/n{i}.md"), md));
+        }
+        for root in [&er, &nr] {
+            for (p, t) in &files {
+                let f = root.join(p);
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(&f, t).unwrap();
+            }
+        }
+        let mut b = Body::create(&dir.join("dt-body")).unwrap();
+        let e = emb::doctwin::DocTwin::open(dir.join("dt.sqlite"), &er).unwrap();
+        let tw = ndt::DocTwin::open(&b, &nr).unwrap();
+        let t = Instant::now();
+        let xs = e.index().unwrap();
+        let ix_e = us(t);
+        let t = Instant::now();
+        let ys = tw.index(&mut b).unwrap();
+        let ix_n = us(t);
+        same("doctwin index", &ys, &xs);
+        let (mut on, mut oe, mut rn, mut re, mut pn, mut pe) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut edits, mut undos) = (Vec::new(), 0usize);
+        let er_s = |x: Result<Value, emb::store::EmbError>| x.map_err(|er| er.0.to_string());
+        for i in 0..n {
+            let (path, _) = &files[r.below(files.len() as u64) as usize];
+            let t = Instant::now();
+            let x = er_s(e.outline(path).map(|v| serde_json::to_value(v).unwrap()));
+            oe.push(us(t));
+            let t = Instant::now();
+            let y = tw.outline(&mut b, path).map(|v| serde_json::to_value(v).unwrap());
+            on.push(us(t));
+            assert_eq!(y, x, "doctwin outline {i} {path}");
+            let units = x.unwrap();
+            let units = units.as_array().unwrap();
+            if units.is_empty() { continue; }
+            let h = units[r.below(units.len() as u64) as usize]["handle"].as_str().unwrap().to_string();
+            let t = Instant::now();
+            let x = er_s(e.read_handle(&h).map(|v| serde_json::to_value(v).unwrap()));
+            re.push(us(t));
+            let t = Instant::now();
+            let y = tw.read_handle(&mut b, &h).map(|v| serde_json::to_value(v).unwrap());
+            rn.push(us(t));
+            assert_eq!(y, x, "doctwin read {i} {h}");
+            let sha = x.as_ref().map(|v| v["unit"]["sha256"].as_str().unwrap().to_string()).unwrap_or_default();
+            match r.below(10) {
+                0 => {
+                    // The person edits the file outside the twin: both must re-index alike.
+                    let extra = format!("{}\n", word(&mut r));
+                    for root in [&er, &nr] {
+                        let mut c = std::fs::read(root.join(path)).unwrap();
+                        c.extend_from_slice(extra.as_bytes());
+                        std::fs::write(root.join(path), c).unwrap();
+                    }
+                }
+                1 => assert_eq!(tw.replace(&mut b, &h, "00", "z").map(|_| ()), er_s(e.replace(&h, "00", "z").map(|_| Value::Null)).map(|_| ()), "stale replace"),
+                2 | 3 if !edits.is_empty() => {
+                    let id = edits[r.below(edits.len() as u64) as usize];
+                    let x = er_s(e.undo(id).map(Value::from));
+                    let y = tw.undo(&mut b, id).map(Value::from);
+                    assert_eq!(y, x, "doctwin undo {i} {id}");
+                    undos += usize::from(x.is_ok());
+                }
+                _ => {
+                    let txt = word(&mut r);
+                    let t = Instant::now();
+                    let x = er_s(e.replace(&h, &sha, &txt).map(|v| serde_json::to_value(v).unwrap()));
+                    pe.push(us(t));
+                    let t = Instant::now();
+                    let y = tw.replace(&mut b, &h, &sha, &txt).map(|v| serde_json::to_value(v).unwrap());
+                    pn.push(us(t));
+                    assert_eq!(y, x, "doctwin replace {i} {h}");
+                    if let Ok(v) = x { edits.push(v["edit_id"].as_i64().unwrap()); }
+                }
+            }
+        }
+        same("doctwin stats", &tw.stats(&b).unwrap(), &e.stats().unwrap());
+        for (p, _) in &files {
+            assert_eq!(std::fs::read(nr.join(p)).unwrap(), std::fs::read(er.join(p)).unwrap(), "doctwin file {p}");
+        }
+        drop(b);
+        out.insert("doctwin".into(), json!({
+            "index_nxdb_us": ix_n, "index_embodb_us": ix_e, "outline_nxdb": pct(on), "outline_embodb": pct(oe),
+            "read_nxdb": pct(rn), "read_embodb": pct(re), "replace_nxdb": pct(pn), "replace_embodb": pct(pe),
+            "docs": files.len(), "units": xs.units, "edits": edits.len(), "undos": undos,
+            "bytes_nxdb": tree_bytes(&dir.join("dt-body")), "bytes_embodb": tree_bytes(&dir.join("dt.sqlite"))}));
     }
     println!("{}", Value::Object(out));
 }

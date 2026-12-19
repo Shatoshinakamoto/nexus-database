@@ -59,15 +59,16 @@ pub const KIND_META: &str = "saga_meta";
 /// Record kinds whose values may name saga files: this module's steps and the file-journal steps of
 /// `body_saga_fs` (kind `saga_fs_step`), the rehearsal runs of `body_rehearsal` (kind `reh_run`, whose large
 /// diffs are kept files too), large device attributes of `body_world` (`world_state`), demo steps of `body_demo`
-/// (`demo_trace`) and document twin pages (`doctwin_page`), so `files_gc` never removes a file any of them still
-/// names.
-pub const SAGA_FILE_KINDS: [&str; 6] = [
+/// (`demo_trace`) and the document twin's unit lists and edit copies (`doctwin_doc`, `doctwin_edit`), so
+/// `files_gc` never removes a file any of them still names.
+pub const SAGA_FILE_KINDS: [&str; 7] = [
     KIND_STEP,
     "saga_fs_step",
     "reh_run",
     "world_state",
     "demo_trace",
-    "doctwin_page",
+    "doctwin_doc",
+    "doctwin_edit",
 ];
 /// Subfolder of the body folder that keeps saga bytes too large for a record value.
 pub const FILES_DIR: &str = "saga-files";

@@ -29,6 +29,7 @@
 | [research/nxdb58-mcp-body.md](research/nxdb58-mcp-body.md) | NXDB-58.4: the body tools in `nxdb mcp` against nexus-embodb's MCP server: same 18 tools and answers, every tool 2.0-14.9x faster per call, start 8.8 vs 174 ms |
 | [research/nxdb58-explain.md](research/nxdb58-explain.md) | NXDB-58.34: explain a task on the body against nexus-embodb: 300 / 300 reports equal, competence advice 300 vs 0 until embodb's bare-app-name bug was fixed (then equal 300 / 300), explain 7.6 vs 19.3 ms, reopen to the first explain about 2x faster, plus journal events, closing proof and past moments embodb cannot give |
 | [research/nxdb58-stores-wave3a.md](research/nxdb58-stores-wave3a.md) | Saga, prospective, receipts, effector stores vs nexus-embodb: equal answers, timings, disk |
+| [research/nxdb58-stores-wave3e.md](research/nxdb58-stores-wave3e.md) | Document twin vs nexus-embodb: equal outlines, reads, edits, undos and files; timings, disk |
 | [research/nxdb58-stores-wave3d.md](research/nxdb58-stores-wave3d.md) | Demo capture, world atlas, curiosity vs nexus-embodb: equal answers, timings, disk |
 | [research/nxdb58-stores-wave3c.md](research/nxdb58-stores-wave3c.md) | File-acting saga journal vs nexus-embodb: equal steps, undos and final file trees, timings, disk |
 | [research/nxdb58-stores-wave3b.md](research/nxdb58-stores-wave3b.md) | Vault, affordance, rehearsal, preference stores vs nexus-embodb: equal answers, timings, disk |
@@ -95,6 +96,7 @@
 | [features/body-effector.md](features/body-effector.md) | Effector ladder (NXDB-58.24): cheapest rung that works, cli to pixels |
 | [features/body-vault.md](features/body-vault.md) | Fact vault (NXDB-58.17): AES-256-GCM fields, blind form filling with handles, policies, leak scan |
 | [features/body-affordance.md](features/body-affordance.md) | Affordance manual (NXDB-58.20): observed control effects and reversibility predictions |
+| [features/body-doctwin.md](features/body-doctwin.md) | Document twin (NXDB-58.25): CSV / JSON / INI / Markdown units as handles, hash-checked replace, exact undo |
 | [features/body-curiosity.md](features/body-curiosity.md) | Budgeted curiosity in a sandbox (NXDB-58.31): least-visited frontier, hard sandbox gate, step budget |
 | [features/body-world.md](features/body-world.md) | World atlas over devices (NXDB-58.27): device states, transitions, cheapest action routes |
 | [features/body-demo.md](features/body-demo.md) | Demonstration capture to skill (NXDB-58.26): consent, vault values scrubbed to handles, compile to a skill |
