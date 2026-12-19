@@ -3,6 +3,8 @@
 | Page | What it covers |
 |---|---|
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
+| [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient` (NXDB-64 / 64b) |
+| [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |

@@ -1,0 +1,107 @@
+{
+  "limit": 5,
+  "queries_file": "queries-known-eval.jsonl",
+  "rows": [
+    {
+      "answer_differences": 0,
+      "clients": 1,
+      "mode": "in_process",
+      "p50_ms": 1.86308,
+      "p95_ms": 7.050619,
+      "queries": 500,
+      "queries_per_s": 374.46125697267456
+    },
+    {
+      "answer_differences": 0,
+      "clients": 1,
+      "mode": "plain_http_loopback",
+      "p50_ms": 2.5057310000000004,
+      "p95_ms": 8.164825,
+      "queries": 500,
+      "queries_per_s": 287.8070302950239
+    },
+    {
+      "answer_differences": 0,
+      "clients": 1,
+      "mode": "tls13_loopback",
+      "p50_ms": 3.607691,
+      "p95_ms": 10.286416,
+      "queries": 500,
+      "queries_per_s": 205.57594633444523
+    },
+    {
+      "answer_differences": 0,
+      "clients": 4,
+      "mode": "in_process",
+      "p50_ms": 2.416587,
+      "p95_ms": 9.895388,
+      "queries": 500,
+      "queries_per_s": 793.4713608081129
+    },
+    {
+      "answer_differences": 0,
+      "clients": 4,
+      "mode": "plain_http_loopback",
+      "p50_ms": 2.80215,
+      "p95_ms": 9.774111,
+      "queries": 500,
+      "queries_per_s": 868.5629833201234
+    },
+    {
+      "answer_differences": 0,
+      "clients": 4,
+      "mode": "tls13_loopback",
+      "p50_ms": 3.680882,
+      "p95_ms": 11.654691999999999,
+      "queries": 500,
+      "queries_per_s": 745.9930367846198
+    },
+    {
+      "answer_differences": 0,
+      "clients": 16,
+      "mode": "in_process",
+      "p50_ms": 10.616954,
+      "p95_ms": 36.624711999999995,
+      "queries": 500,
+      "queries_per_s": 1119.606947381447
+    },
+    {
+      "answer_differences": 0,
+      "clients": 16,
+      "mode": "plain_http_loopback",
+      "p50_ms": 11.386562,
+      "p95_ms": 35.521191,
+      "queries": 500,
+      "queries_per_s": 979.5841075362042
+    },
+    {
+      "answer_differences": 0,
+      "clients": 16,
+      "mode": "tls13_loopback",
+      "p50_ms": 12.437577,
+      "p95_ms": 36.220897,
+      "queries": 500,
+      "queries_per_s": 870.4129587415536
+    },
+    {
+      "answer_differences": 0,
+      "clients": 1,
+      "mode": "open_store_per_request_in_process",
+      "p50_ms": 38.639673,
+      "p95_ms": 50.663471,
+      "queries": 100,
+      "queries_per_s": 24.758774970734226
+    }
+  ],
+  "store_dir_files": 4,
+  "transport": {
+    "plain_http_health": {
+      "p50_ms": 0.097819,
+      "p95_ms": 0.156842
+    },
+    "tls13_health": {
+      "p50_ms": 0.32963600000000004,
+      "p95_ms": 0.504707
+    }
+  }
+}

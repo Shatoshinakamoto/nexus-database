@@ -293,6 +293,12 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--code-root DIR` | path | none | a directory | NXDB-58.4: adds the code tools; the root is indexed at start |
 | | `--code-index FILE` | path | memory | a regular file, not a link; needs `--code-root` | Keeps the code index on disk (as `code --index`) |
 | | `--allow-write` | switch | off | | **Write tools**: `atlas_observe/record/label`, `task_add/start/finish`, and with `--body` + `--code-root` `code_replace/undo` (they overwrite source files under the root; every edit journaled, undoable). Holds the body's writer lock until exit. Leave off for agents that only need to read |
+| `serve <store-dir>` | folder | path | required | an `nxdb-store-v1` folder | NXDB-64 / 64b: NXDB's own JSON API for many clients over HTTPS (TLS 1.3 only), plain HTTP only on a loopback address ([feature](../features/network-server.md)). Token from `NXDB_SERVE_TOKEN` (role admin, 120 requests per minute). Runs until stopped; exit 1 on a refused bind, bad certificate or key, or plain HTTP off loopback |
+| | `--addr HOST:PORT` | socket address | 127.0.0.1:8787 | | Listen address. A non-loopback address needs `--tls-cert` and `--tls-key` |
+| | `--tls-cert FILE` | path | none | PEM certificate chain | Server certificate (with `--tls-key`; both or neither) |
+| | `--tls-key FILE` | path | none | PEM key: PKCS#8, PKCS#1 or SEC1 | Private key; keep it readable by the server's user only, never in git or a shared folder |
+| | `--max-conns N` | int | 64 | 1..4096 | Connections handled at once; more get `503` (plain) or are dropped (TLS) |
+| | `--token TOK` | string | none | non-empty | **Avoid**: visible to other local users in the process list (CWE-214); use `NXDB_SERVE_TOKEN` |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching

@@ -2432,18 +2432,33 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         Some("serve") => {
             let root = args.get(1).map(Path::new).ok_or_else(|| usage("serve needs <store_dir>"))?;
             let addr_str = flag(args, "--addr").unwrap_or("127.0.0.1:8787");
-            let tok = flag(args, "--token").map(str::to_string)
+            // SECURITY: prefer NXDB_SERVE_TOKEN; a --token value is visible to other local users in the process
+            // list (CWE-214), so it is kept only for quick local tests.
+            let tok = flag(args, "--token")
+                .map(str::to_string)
                 .or_else(|| std::env::var("NXDB_SERVE_TOKEN").ok())
                 .filter(|t| !t.is_empty())
-                .ok_or_else(|| usage("serve needs --token <tok> or NXDB_SERVE_TOKEN"))?;
-            let listener = std::net::TcpListener::bind(&addr_str).map_err(|e| rt(format!("bind {addr_str}: {e}")))?;
+                .ok_or_else(|| usage("serve needs NXDB_SERVE_TOKEN (or --token <tok>)"))?;
+            // NXDB-64b: TLS 1.3 when both PEM files are given; plain HTTP only on a loopback address.
+            let tls = match (flag(args, "--tls-cert"), flag(args, "--tls-key")) {
+                (Some(c), Some(k)) => Some(serve::tls_server_config(Path::new(c), Path::new(k)).map_err(rt)?),
+                (None, None) => None,
+                _ => return Err(usage("serve needs both --tls-cert and --tls-key, or neither")),
+            };
+            let max_conns = match num::<usize>(args, "--max-conns").map_err(|e| usage(&e))? {
+                None => serve::DEFAULT_MAX_CONNS,
+                Some(n) if (1..=serve::MAX_CONNS_CEILING).contains(&n) => n,
+                Some(_) => return Err(usage("--max-conns must be in 1..=4096")),
+            };
+            let listener = std::net::TcpListener::bind(addr_str).map_err(|e| rt(format!("bind {addr_str}: {e}")))?;
             let cfg = serve::ServeConfig {
                 root: root.to_path_buf(),
                 tokens: vec![serve::TokenPolicy { token: tok, role: serve::Role::Admin, max_rpm: 120 }],
+                tls,
+                max_conns,
             };
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            serve::run_server(listener, cfg, stop);
-            Ok(())
+            serve::run_server(listener, cfg, stop).map_err(rt)
         }
         Some("replica") => match args.get(1).map(String::as_str) {
             Some("catalog") => {

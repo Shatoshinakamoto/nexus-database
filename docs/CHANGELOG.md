@@ -19,6 +19,27 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Studied, not built
 - Per-row hashes below 64 KiB (NXDB-61), embedding-based adapter routing and an ANN index (NXDB-41/42), TIES / widen / moe merge and Bundle / Bake / Carve builders (NXDB-47/49).
 
+## 2026-12-19 (NXDB-64b: `nxdb serve` over HTTPS)
+
+### Added
+- `nxdb serve --tls-cert FILE --tls-key FILE`: TLS 1.3 only (rustls =0.23.46, ring provider), owner decision O-1.
+  `serve::tls_server_config`, `serve::tls_client_config`, `NxdbClient::with_tls`, `NxdbClient::query`.
+- `nxdb serve --max-conns N` (default 64, at most 4,096) and `serve::stop_server`.
+- `crates/nxdb/examples/serve_bench.rs` and [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md): TLS 1.3
+  adds about 0.4 ms per request on loopback; query p50 3.3-3.6 ms over TLS vs 117.6 ms for the server before.
+- [features/network-server.md](features/network-server.md); `serve` rows in [commands/nxdb.md](commands/nxdb.md);
+  PC check NXDB-PC-16.
+
+### Changed
+- `serve::run_server` returns `Result` and refuses plain HTTP on a non-loopback address.
+- The server opens the store once and shares it (reopened when `router.nxdbp` or `edits.nxdbp` changes) instead of
+  opening it for every query; accept is blocking (the old 10 ms poll added up to 10 ms per request).
+- Responses are written in one piece; client errors are fixed strings.
+
+### Fixed
+- Query strings are percent-decoded strictly: the old server decoded only `+`, so clients that encode spaces as `%20`
+  got answers for the wrong words (100 of 100 benchmark queries differed).
+
 ## 2026-12-16 (NXDB roadmap categories: tiers, lessons, notebook, sharing, replica, serve, families, vocab)
 
 ### Added

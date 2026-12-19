@@ -31,6 +31,26 @@
   `cargo clippy -p nxdb --all-targets -D warnings` clean for these files; bench `stores` seeds 59-61 all answers
   equal to nexus-embodb (research/nxdb58-stores-wave3a.md).
 
+## 2026-12-19 — NXDB server speaks TLS 1.3 and refuses clear text off loopback (NXDB-64b)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; addressed CWE-319 (clear-text transmission of bearer tokens), CWE-400 / CWE-770
+  (one thread per connection without a cap), CWE-444 (Transfer-Encoding now refused), CWE-209 (OS errors no longer
+  sent to clients), CWE-214 (`NXDB_SERVE_TOKEN` preferred over `--token`), CWE-20 (strict percent-decoding)
+- **Severity:** no CVSS (internal hardening before any public deployment); EPSS / KEV not applicable
+- **Affected:** `crates/nxdb/src/serve.rs`, `crates/nxdb/src/bin/nxdb.rs` (`serve`), `crates/nxdb/Cargo.toml`
+  (rustls =0.23.46 with `ring` + `std` only; dev-dependency rcgen =0.14.12)
+- **What changed:** `--tls-cert` / `--tls-key` turn on TLS 1.3 (TLS 1.2 is not compiled in); without them the server
+  binds only to 127.0.0.1 / ::1 (for a local client or a Cloudflare Tunnel connector); at most `--max-conns`
+  connections at once; read / write timeouts also bound the TLS handshake; one response write; client response cap;
+  rate-limit windows keyed by the token's SHA-256 instead of the token; every token compared without early exit.
+- **Why it is secure now:** tokens and data cross networks only inside TLS 1.3 with a verified certificate (NIST SC-8,
+  SC-13, SP 800-52r2; ASVS V9.1); resource use per client is bounded (NIST SC-5).
+- **Verification:** `cargo test --lib` 311 passed, 1 ignored (5 serve tests: TLS end to end, wrong name, untrusted
+  certificate, plain client to TLS port, plain HTTP off loopback refused, 11 hostile requests, strict decoding);
+  `curl --tls-max 1.2` refused with a protocol-version alert; OSV queried 2026-12-19 for rustls 0.23.46,
+  rustls-pki-types 1.16.0, rustls-webpki 0.103.17, rcgen 0.14.12, subtle 2.6.1, zeroize 1.9.2, once_cell 1.21.4: no advisories.
+  Benchmark: [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md).
+
 ## 2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c)
 - **Type:** hardening (new untrusted-input surface: store records in the journal and checkpoint)
 - **CVE / CWE / advisory:** none; considered CWE-20 (input validation), CWE-400 / CWE-770 (unbounded growth),

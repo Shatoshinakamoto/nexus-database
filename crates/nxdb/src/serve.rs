@@ -1,20 +1,34 @@
 // =============================================================================
 // File: crates/nxdb/src/serve.rs
-// Purpose: NXDB-57 / NXDB-64 / NXDB-66 — `nxdb serve` HTTP/1.1 JSON server,
-//          auth/role/rate-limit/audit log, verified remote byte-range partition
-//          fetch, OpenAI-compatible `/v1/chat/completions`, and Rust `NxdbClient`.
-// Inputs:  store root, bearer tokens + roles, TCP bind address, HTTP requests.
-// Outputs: JSON responses, verified byte ranges, JSONL audit log, `NxdbClient`.
-// Security:
-//   - CWE-20 / CWE-400: bounded HTTP headers (16 KiB) & body (256 KiB), capped
-//     byte-range reads (4 MiB), strict `[A-Za-z0-9._-]` partition names.
-//   - CWE-287: constant-time bearer token check (`ring::constant_time`).
-//   - NIST SI-7 / AU-10: `NxdbClient::fetch_verified_partition` verifies every
-//     chunk + Merkle root before accepting; every request is audit-logged.
+// Purpose: NXDB-57 / NXDB-64 / NXDB-66 - `nxdb serve`: NXDB's own JSON API over HTTPS (owner decision O-1),
+//          auth / role / rate-limit / audit log, verified remote byte-range partition fetch, an OpenAI-compatible
+//          `/v1/chat/completions` (context service: answers with the store's matching passages), and the Rust
+//          `NxdbClient`. NXDB-64b (2026-12-19) adds TLS 1.3, a connection cap, the loopback rule for plain HTTP and a
+//          shared opened store (the server used to open the store again for every query).
+// Inputs:  store root (operator), bearer tokens + roles (operator, secrets), TCP bind address (operator), TLS
+//          certificate + key PEM files (operator), HTTP requests (UNTRUSTED, network).
+// Outputs: JSON responses, raw partition byte ranges (verified by the client), JSONL audit log, `NxdbClient`.
+// Trust boundary: everything a client sends. Requests are parsed with hard caps; only allow-listed routes, methods
+//          and partition names are served; every response is built before it is written, in one place.
+// Security controls:
+//   - TLS 1.3 only (rustls with the ring provider; TLS 1.2 is not compiled in): NIST SC-8, SC-13, SP 800-52r2,
+//     CWE-319. Plain HTTP is refused unless the listener is bound to a loopback address (for a local client or a
+//     Cloudflare Tunnel connector on the same machine), so tokens never cross a network in clear text.
+//   - CWE-20 / CWE-400: header 16 KiB, body 256 KiB, byte-range reads 4 MiB, partition names `[A-Za-z0-9._-]`,
+//     5 s read / write timeouts (TLS handshake included), at most `max_conns` connections at once (default 64).
+//   - CWE-287 / CWE-208: bearer tokens compared through fixed-length SHA-256 digests without early exit.
+//   - NIST AC-3 / AC-6: deny by default; `/health` is the only route without a token.
+//   - NIST AU-2 / AU-3: every authenticated or refused request is appended to `audit.jsonl` (JSON-encoded, so a
+//     client-chosen path cannot forge log lines, CWE-117).
+//   - NIST SI-7: `NxdbClient::fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256.
+//   - CWE-209: errors sent to clients are short fixed strings; no internal paths or stack traces.
+// Dependencies: rustls =0.23.46 (ring provider, TLS 1.3 only), serde / serde_json, sha2; partition.rs, store.rs.
 // =============================================================================
 
 use crate::partition::{hex, PartitionReader};
 use crate::store::Store;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -22,13 +36,20 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_REMOTE_RANGE: u64 = 4 << 20;
+/// Default cap on connections handled at once (each has its own thread).
+pub const DEFAULT_MAX_CONNS: usize = 64;
+/// Hard ceiling for `max_conns` (operator flag), so a typo cannot ask for unbounded threads (CWE-400).
+pub const MAX_CONNS_CEILING: usize = 4096;
+const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// ALPN protocol both sides offer: the API is HTTP/1.1 inside TLS 1.3.
+const ALPN_HTTP11: &[u8] = b"http/1.1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,10 +65,14 @@ pub struct TokenPolicy {
     pub max_rpm: usize,
 }
 
-#[derive(Debug, Clone)]
+/// Server settings. `tls` None = plain HTTP, accepted by `run_server` only on a loopback listener.
+/// `max_conns` 0 = `DEFAULT_MAX_CONNS`.
+#[derive(Debug, Clone, Default)]
 pub struct ServeConfig {
     pub root: PathBuf,
     pub tokens: Vec<TokenPolicy>,
+    pub tls: Option<Arc<rustls::ServerConfig>>,
+    pub max_conns: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,9 +92,47 @@ pub struct PartitionMeta {
     pub file_sha256: String,
 }
 
+/// (length, modified time in ns) of `router.nxdbp` and `edits.nxdbp`: when either changes, the store is reopened.
+type StoreStamp = [(u64, u128); 2];
+
 #[derive(Default)]
 struct ServerState {
     rate_windows: BTreeMap<String, VecDeque<u64>>,
+}
+
+/// The store opened once and shared by every connection (NXDB-64b). Reopened when the router or edits file changes
+/// (teach / forget / compact), so answers always match a fresh local open.
+#[derive(Default)]
+struct StoreCache {
+    stamp: Option<StoreStamp>,
+    store: Option<Arc<Store>>,
+}
+
+struct Shared {
+    cfg: ServeConfig,
+    state: Mutex<ServerState>,
+    stores: Mutex<StoreCache>,
+    active: AtomicUsize,
+}
+
+/// One response, built in full before anything is written.
+struct Resp {
+    status: u16,
+    ctype: &'static str,
+    body: Vec<u8>,
+}
+
+impl Resp {
+    fn json(status: u16, v: &serde_json::Value) -> Resp {
+        Resp {
+            status,
+            ctype: "application/json",
+            body: serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec()),
+        }
+    }
+    fn err(status: u16, msg: &str) -> Resp {
+        Resp::json(status, &serde_json::json!({ "error": msg }))
+    }
 }
 
 fn now_ms() -> u64 {
@@ -80,6 +143,7 @@ fn now_ms() -> u64 {
 }
 
 fn valid_part_name(name: &str) -> bool {
+    // SECURITY: allow-list keeps names inside the store folder (CWE-22): no '/', '\\', or dot-only names.
     !name.is_empty()
         && name.len() <= 128
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -101,16 +165,20 @@ fn ct_eq_token(expected: &str, provided: &str) -> bool {
 
 fn check_auth<'a>(cfg: &'a ServeConfig, auth_hdr: Option<&str>) -> Option<&'a TokenPolicy> {
     let raw = auth_hdr?.strip_prefix("Bearer ")?.trim();
+    // SECURITY: check every token (no early exit) so timing does not reveal which entry matched.
+    let mut found = None;
     for tp in &cfg.tokens {
-        if ct_eq_token(&tp.token, raw) {
-            return Some(tp);
+        if ct_eq_token(&tp.token, raw) && found.is_none() {
+            found = Some(tp);
         }
     }
-    None
+    found
 }
 
 fn check_rate(st: &mut ServerState, token: &str, max_rpm: usize, now: u64) -> bool {
-    let q = st.rate_windows.entry(token.to_string()).or_default();
+    // SECURITY: the window is keyed by the token's digest, so the raw token is not kept in another map (CWE-316).
+    let key = hex(&Sha256::digest(token.as_bytes()));
+    let q = st.rate_windows.entry(key).or_default();
     let cutoff = now.saturating_sub(60_000);
     while q.front().is_some_and(|&t| t < cutoff) {
         q.pop_front();
@@ -123,60 +191,98 @@ fn check_rate(st: &mut ServerState, token: &str, max_rpm: usize, now: u64) -> bo
 }
 
 fn append_audit(root: &Path, entry: &AuditEntry) {
+    // SECURITY: serde_json escapes control characters, so a hostile path cannot start a new log line (CWE-117).
     if let Ok(line) = serde_json::to_string(entry) {
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(root.join("audit.jsonl")) {
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join("audit.jsonl"))
+        {
             let _ = writeln!(f, "{line}");
         }
     }
 }
 
-fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
-    let reason = match status {
+fn write_resp(out: &mut dyn Write, r: &Resp) {
+    let reason = match r.status {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
         413 => "Payload Too Large",
         429 => "Too Many Requests",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     let hdr = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        r.status,
+        r.ctype,
+        r.body.len()
     );
-    let _ = stream.write_all(hdr.as_bytes());
-    let _ = stream.write_all(body);
-    let _ = stream.flush();
-}
-
-fn write_json(stream: &mut TcpStream, status: u16, v: &serde_json::Value) {
-    let b = serde_json::to_vec(v).unwrap_or_else(|_| b"{}".to_vec());
-    write_http(stream, status, "application/json", &b);
+    // One write: under TLS each write becomes its own record (and TCP segment), so header + body go together.
+    let mut buf = Vec::with_capacity(hdr.len() + r.body.len());
+    buf.extend_from_slice(hdr.as_bytes());
+    buf.extend_from_slice(&r.body);
+    let _ = out.write_all(&buf);
+    let _ = out.flush();
 }
 
 fn parse_query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     query.split('&').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
-        if k == key { Some(v) } else { None }
+        if k == key {
+            Some(v)
+        } else {
+            None
+        }
     })
 }
 
-fn handle_conn(mut stream: TcpStream, cfg: &ServeConfig, st: &Mutex<ServerState>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+/// Decodes `%XX` and `+` in a query value; invalid escapes or non-UTF-8 give None (CWE-20).
+fn url_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let h = b.get(i + 1..i + 3)?;
+                out.push(u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()?);
+                i += 2;
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).ok()
+}
 
-    let mut rd = BufReader::new(stream.try_clone().unwrap_or_else(|_| panic!("clone stream")));
+/// A parsed request: method, path, query string, Authorization header value and body.
+struct Req {
+    method: String,
+    path: String,
+    query: String,
+    auth: Option<String>,
+    body: Vec<u8>,
+}
+
+/// Reads one request with hard caps. Err carries the response to send (malformed or too large).
+fn read_request<R: BufRead>(rd: &mut R) -> Result<Option<Req>, Resp> {
     let mut head_lines = Vec::new();
     let mut total_hdr = 0usize;
     loop {
         let mut line = String::new();
-        match rd.read_line(&mut line) {
-            Ok(0) => return,
+        // SECURITY: read at most the remaining header budget + 1 byte, so one endless line cannot grow memory.
+        let budget = (MAX_HEADER_BYTES - total_hdr + 1) as u64;
+        match rd.by_ref().take(budget).read_line(&mut line) {
+            Ok(0) if head_lines.is_empty() => return Ok(None),
+            Ok(0) => return Err(Resp::err(400, "truncated header")),
             Ok(n) => {
                 total_hdr += n;
                 if total_hdr > MAX_HEADER_BYTES {
-                    write_json(&mut stream, 413, &serde_json::json!({"error": "header too large"}));
-                    return;
+                    return Err(Resp::err(413, "header too large"));
                 }
                 let trimmed = line.trim_end_matches(['\r', '\n']);
                 if trimmed.is_empty() {
@@ -184,157 +290,203 @@ fn handle_conn(mut stream: TcpStream, cfg: &ServeConfig, st: &Mutex<ServerState>
                 }
                 head_lines.push(trimmed.to_string());
             }
-            Err(_) => return,
+            Err(_) => return Ok(None),
         }
-    }
-    if head_lines.is_empty() {
-        write_json(&mut stream, 400, &serde_json::json!({"error": "empty request"}));
-        return;
     }
     let parts: Vec<&str> = head_lines[0].split_whitespace().collect();
-    if parts.len() < 2 {
-        write_json(&mut stream, 400, &serde_json::json!({"error": "malformed request line"}));
-        return;
+    if parts.len() != 3 || !parts[2].starts_with("HTTP/1.") {
+        return Err(Resp::err(400, "malformed request line"));
     }
-    let (method, full_target) = (parts[0], parts[1]);
-    let (path, query) = full_target.split_once('?').unwrap_or((full_target, ""));
-
-    let mut auth_hdr: Option<&str> = None;
-    let mut content_len: usize = 0;
+    let (method, target) = (parts[0].to_string(), parts[1]);
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut auth = None;
+    let mut content_len = 0usize;
     for h in &head_lines[1..] {
-        if let Some((k, v)) = h.split_once(':') {
-            if k.eq_ignore_ascii_case("authorization") {
-                auth_hdr = Some(v.trim());
-            } else if k.eq_ignore_ascii_case("content-length") {
-                content_len = match v.trim().parse::<usize>() {
-                    Ok(n) if n <= MAX_BODY_BYTES => n,
-                    _ => {
-                        write_json(&mut stream, 413, &serde_json::json!({"error": "body too large"}));
-                        return;
-                    }
-                };
-            }
+        let Some((k, v)) = h.split_once(':') else {
+            return Err(Resp::err(400, "malformed header"));
+        };
+        if k.eq_ignore_ascii_case("authorization") {
+            auth = Some(v.trim().to_string());
+        } else if k.eq_ignore_ascii_case("content-length") {
+            content_len = match v.trim().parse::<usize>() {
+                Ok(n) if n <= MAX_BODY_BYTES => n,
+                _ => return Err(Resp::err(413, "body too large")),
+            };
+        } else if k.eq_ignore_ascii_case("transfer-encoding") {
+            // SECURITY: chunked bodies are not supported; refusing avoids request-smuggling ambiguity (CWE-444).
+            return Err(Resp::err(400, "transfer-encoding not supported"));
         }
     }
-
     let mut body = vec![0u8; content_len];
     if content_len > 0 && rd.read_exact(&mut body).is_err() {
-        write_json(&mut stream, 400, &serde_json::json!({"error": "truncated body"}));
-        return;
+        return Err(Resp::err(400, "truncated body"));
     }
-
-    if method == "GET" && path == "/health" {
-        write_json(&mut stream, 200, &serde_json::json!({"ok": true, "format": "nxdb-serve-v1"}));
-        return;
-    }
-
-    let ts = now_ms();
-    let Some(policy) = check_auth(cfg, auth_hdr) else {
-        append_audit(&cfg.root, &AuditEntry { ts_ms: ts, role: "none".into(), method: method.into(), path: path.into(), status: 401 });
-        write_json(&mut stream, 401, &serde_json::json!({"error": "unauthorized"}));
-        return;
-    };
-    let role_str = match policy.role { Role::Reader => "reader", Role::Admin => "admin" };
-    {
-        let mut guard = st.lock().unwrap();
-        if !check_rate(&mut guard, &policy.token, policy.max_rpm, ts) {
-            append_audit(&cfg.root, &AuditEntry { ts_ms: ts, role: role_str.into(), method: method.into(), path: path.into(), status: 429 });
-            write_json(&mut stream, 429, &serde_json::json!({"error": "rate limit exceeded"}));
-            return;
-        }
-    }
-
-    let status: u16;
-    if method == "GET" && path == "/v1/snapshot/query" {
-        let q = parse_query_param(query, "q").unwrap_or("").replace('+', " ");
-        let limit = parse_query_param(query, "limit").and_then(|s| s.parse().ok()).unwrap_or(5usize).clamp(1, 20);
-        let hits = query_store_hits(&cfg.root, &q, limit);
-        status = 200;
-        write_json(&mut stream, 200, &serde_json::json!({"query": q, "hits": hits}));
-    } else if method == "POST" && path == "/v1/chat/completions" {
-        let req: serde_json::Value = match serde_json::from_slice(&body) {
-            Ok(v) => v,
-            Err(_) => {
-                write_json(&mut stream, 400, &serde_json::json!({"error": "invalid json"}));
-                return;
-            }
-        };
-        let prompt = req["messages"]
-            .as_array()
-            .and_then(|a| a.last())
-            .and_then(|m| m["content"].as_str())
-            .unwrap_or("");
-        let hits = query_store_hits(&cfg.root, prompt, 3);
-        let reply = if hits.is_empty() {
-            "No matching NXDB context found.".to_string()
-        } else {
-            hits.join("\n")
-        };
-        status = 200;
-        write_json(
-            &mut stream,
-            200,
-            &serde_json::json!({
-                "id": format!("nxdb-{ts}"),
-                "object": "chat.completion",
-                "choices": [{ "index": 0, "message": { "role": "assistant", "content": reply }, "finish_reason": "stop" }]
-            }),
-        );
-    } else if method == "GET" && path.starts_with("/v1/partitions/") {
-        let rest = &path["/v1/partitions/".len()..];
-        if let Some(name) = rest.strip_suffix("/meta") {
-            if !valid_part_name(name) {
-                status = 400;
-                write_json(&mut stream, 400, &serde_json::json!({"error": "invalid partition name"}));
-            } else {
-                let p = cfg.root.join(format!("{name}.nxdbp"));
-                match part_meta(name, &p) {
-                    Ok(m) => {
-                        status = 200;
-                        write_json(&mut stream, 200, &serde_json::to_value(m).unwrap());
-                    }
-                    Err(_) => {
-                        status = 404;
-                        write_json(&mut stream, 404, &serde_json::json!({"error": "partition not found"}));
-                    }
-                }
-            }
-        } else if let Some(name) = rest.strip_suffix("/range") {
-            if !valid_part_name(name) {
-                status = 400;
-                write_json(&mut stream, 400, &serde_json::json!({"error": "invalid partition name"}));
-            } else {
-                let off = parse_query_param(query, "offset").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                let len = parse_query_param(query, "len").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                let p = cfg.root.join(format!("{name}.nxdbp"));
-                match read_raw_range(&p, off, len) {
-                    Ok(bytes) => {
-                        status = 200;
-                        write_http(&mut stream, 200, "application/octet-stream", &bytes);
-                    }
-                    Err(e) => {
-                        status = 400;
-                        write_json(&mut stream, 400, &serde_json::json!({"error": e}));
-                    }
-                }
-            }
-        } else {
-            status = 404;
-            write_json(&mut stream, 404, &serde_json::json!({"error": "not found"}));
-        }
-    } else {
-        status = 404;
-        write_json(&mut stream, 404, &serde_json::json!({"error": "not found"}));
-    }
-
-    append_audit(&cfg.root, &AuditEntry { ts_ms: ts, role: role_str.into(), method: method.into(), path: path.into(), status });
+    Ok(Some(Req {
+        method,
+        path: path.to_string(),
+        query: query.to_string(),
+        auth,
+        body,
+    }))
 }
 
-fn query_store_hits(root: &Path, query: &str, limit: usize) -> Vec<String> {
+/// Handles one connection: one request, one response, then close.
+fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
+    let req = match read_request(rd) {
+        Ok(Some(r)) => r,
+        Ok(None) => return,
+        Err(resp) => {
+            write_resp(rd.get_mut(), &resp);
+            return;
+        }
+    };
+    let (resp, role) = route(&req, sh);
+    write_resp(rd.get_mut(), &resp);
+    if let Some(role) = role {
+        let entry = AuditEntry {
+            ts_ms: now_ms(),
+            role,
+            method: req.method,
+            path: req.path,
+            status: resp.status,
+        };
+        append_audit(&sh.cfg.root, &entry);
+    }
+}
+
+/// Routes an authenticated request. Returns the response and the role to audit (None = not audited: `/health`).
+fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
+    if req.method == "GET" && req.path == "/health" {
+        return (
+            Resp::json(200, &serde_json::json!({"ok": true, "format": "nxdb-serve-v1"})),
+            None,
+        );
+    }
+    let cfg = &sh.cfg;
+    let ts = now_ms();
+    let Some(policy) = check_auth(cfg, req.auth.as_deref()) else {
+        return (Resp::err(401, "unauthorized"), Some("none".into()));
+    };
+    let role = match policy.role {
+        Role::Reader => "reader",
+        Role::Admin => "admin",
+    };
+    {
+        let mut guard = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !check_rate(&mut guard, &policy.token, policy.max_rpm, ts) {
+            return (Resp::err(429, "rate limit exceeded"), Some(role.into()));
+        }
+    }
+    let resp = if req.method == "GET" && req.path == "/v1/snapshot/query" {
+        let Some(q) = url_decode(parse_query_param(&req.query, "q").unwrap_or("")) else {
+            return (Resp::err(400, "invalid query encoding"), Some(role.into()));
+        };
+        let limit = parse_query_param(&req.query, "limit")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(5usize)
+            .clamp(1, 20);
+        let hits = query_store_hits(sh, &q, limit);
+        Resp::json(200, &serde_json::json!({"query": q, "hits": hits}))
+    } else if req.method == "POST" && req.path == "/v1/chat/completions" {
+        match serde_json::from_slice::<serde_json::Value>(&req.body) {
+            Err(_) => Resp::err(400, "invalid json"),
+            Ok(v) => {
+                let prompt = v["messages"]
+                    .as_array()
+                    .and_then(|a| a.last())
+                    .and_then(|m| m["content"].as_str())
+                    .unwrap_or("");
+                let hits = query_store_hits(sh, prompt, 3);
+                let reply = if hits.is_empty() {
+                    "No matching NXDB context found.".to_string()
+                } else {
+                    hits.join("\n")
+                };
+                Resp::json(
+                    200,
+                    &serde_json::json!({
+                        "id": format!("nxdb-{ts}"),
+                        "object": "chat.completion",
+                        "choices": [{ "index": 0, "message": { "role": "assistant", "content": reply }, "finish_reason": "stop" }]
+                    }),
+                )
+            }
+        }
+    } else if req.method == "GET" && req.path.starts_with("/v1/partitions/") {
+        partition_route(&req.path["/v1/partitions/".len()..], &req.query, &cfg.root)
+    } else {
+        Resp::err(404, "not found")
+    };
+    (resp, Some(role.into()))
+}
+
+fn partition_route(rest: &str, query: &str, root: &Path) -> Resp {
+    if let Some(name) = rest.strip_suffix("/meta") {
+        if !valid_part_name(name) {
+            return Resp::err(400, "invalid partition name");
+        }
+        match part_meta(name, &root.join(format!("{name}.nxdbp"))) {
+            Ok(m) => Resp::json(200, &serde_json::to_value(m).unwrap_or_default()),
+            Err(_) => Resp::err(404, "partition not found"),
+        }
+    } else if let Some(name) = rest.strip_suffix("/range") {
+        if !valid_part_name(name) {
+            return Resp::err(400, "invalid partition name");
+        }
+        let off = parse_query_param(query, "offset")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let len = parse_query_param(query, "len")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        match read_raw_range(&root.join(format!("{name}.nxdbp")), off, len) {
+            Ok(bytes) => Resp {
+                status: 200,
+                ctype: "application/octet-stream",
+                body: bytes,
+            },
+            // SECURITY: fixed message; the OS error (which may name paths) stays on the server (CWE-209).
+            Err(_) => Resp::err(400, "range not readable"),
+        }
+    } else {
+        Resp::err(404, "not found")
+    }
+}
+
+fn store_stamp(root: &Path) -> Option<StoreStamp> {
+    let st = |name: &str| -> (u64, u128) {
+        fs::metadata(root.join(name))
+            .map(|m| {
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                (m.len(), t)
+            })
+            .unwrap_or((0, 0))
+    };
+    let r = st("router.nxdbp");
+    (r.0 > 0).then(|| [r, st(crate::store::EDITS_FILE)])
+}
+
+/// The shared store, opened on first use and reopened when its router or edits file changed.
+fn shared_store(sh: &Shared) -> Option<Arc<Store>> {
+    let stamp = store_stamp(&sh.cfg.root)?;
+    let mut c = sh.stores.lock().unwrap_or_else(|e| e.into_inner());
+    if c.stamp != Some(stamp) || c.store.is_none() {
+        // Opened under the lock so concurrent first requests open it once, not once each.
+        c.store = Store::open(&sh.cfg.root, 64).ok().map(Arc::new);
+        c.stamp = Some(stamp);
+    }
+    c.store.clone()
+}
+
+fn query_store_hits(sh: &Shared, query: &str, limit: usize) -> Vec<String> {
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let Ok(store) = Store::open(root, 64) else {
+    let Some(store) = shared_store(sh) else {
         return Vec::new();
     };
     let rep = store.query(query, 16, 4, limit, true);
@@ -368,42 +520,202 @@ fn read_raw_range(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>, String>
     Ok(buf)
 }
 
-/// Runs the blocking HTTP/1.1 `nxdb serve` loop on `listener` until `stop` is set.
-pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>) {
-    let _ = listener.set_nonblocking(true);
-    let cfg = Arc::new(cfg);
-    let st = Arc::new(Mutex::new(ServerState::default()));
-    while !stop.load(Ordering::Relaxed) {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let _ = stream.set_nonblocking(false);
-                let cfg_c = Arc::clone(&cfg);
-                let st_c = Arc::clone(&st);
-                std::thread::spawn(move || handle_conn(stream, &cfg_c, &st_c));
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(_) => break,
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// Builds the server's TLS 1.3 configuration from a PEM certificate chain and a PEM private key (PKCS#8, PKCS#1 or
+/// SEC1). Errors name the file that failed, never its contents.
+///
+/// Security: TLS 1.3 only (NIST SP 800-52r2, SC-8); the key file should be readable by the server's user alone
+/// (operator's job; the key never leaves this process). ALPN offers `http/1.1`.
+pub fn tls_server_config(cert_pem: &Path, key_pem: &Path) -> Result<Arc<rustls::ServerConfig>, String> {
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_pem)
+        .and_then(|it| it.collect::<Result<Vec<_>, _>>())
+        .map_err(|_| format!("cannot read certificates from {}", cert_pem.display()))?;
+    if certs.is_empty() {
+        return Err(format!("no certificate in {}", cert_pem.display()));
+    }
+    let key = PrivateKeyDer::from_pem_file(key_pem)
+        .map_err(|_| format!("cannot read private key from {}", key_pem.display()))?;
+    let mut cfg = rustls::ServerConfig::builder_with_provider(ring_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| format!("tls: {e}"))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| format!("tls certificate or key rejected: {e}"))?;
+    cfg.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+    Ok(Arc::new(cfg))
+}
+
+/// Builds a client TLS 1.3 configuration that trusts only the CA (or self-signed server) certificates in `ca_pem`.
+///
+/// Security: certificates are always verified against these roots and the server name (no "insecure" mode exists,
+/// CWE-295); pin the server's own certificate for a self-signed server.
+pub fn tls_client_config(ca_pem: &Path) -> Result<Arc<rustls::ClientConfig>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    for c in CertificateDer::pem_file_iter(ca_pem).map_err(|_| format!("cannot read {}", ca_pem.display()))? {
+        let c = c.map_err(|_| format!("bad certificate in {}", ca_pem.display()))?;
+        roots.add(c).map_err(|e| format!("certificate rejected: {e}"))?;
+    }
+    if roots.is_empty() {
+        return Err(format!("no certificate in {}", ca_pem.display()));
+    }
+    let mut cfg = rustls::ClientConfig::builder_with_provider(ring_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| format!("tls: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![ALPN_HTTP11.to_vec()];
+    Ok(Arc::new(cfg))
+}
+
+/// Refuses plain HTTP on a non-loopback address (bearer tokens would cross the network in clear text, CWE-319).
+pub fn check_listener(addr: &SocketAddr, tls: bool) -> Result<(), String> {
+    if !tls && !addr.ip().is_loopback() {
+        return Err(format!(
+            "refusing plain HTTP on {addr}: give --tls-cert and --tls-key, or bind to 127.0.0.1 / ::1 (for example \
+             behind a Cloudflare Tunnel connector on the same machine)"
+        ));
+    }
+    Ok(())
+}
+
+/// Decrements the active-connection count when a connection thread ends, however it ends.
+struct ConnGuard(Arc<Shared>);
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn handle_tcp(stream: TcpStream, sh: &Shared) {
+    let _ = stream.set_nonblocking(false);
+    // SECURITY: timeouts bound slow clients, including a stalled TLS handshake (CWE-400, slowloris).
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_nodelay(true);
+    match &sh.cfg.tls {
+        Some(tls) => {
+            let Ok(conn) = rustls::ServerConnection::new(Arc::clone(tls)) else {
+                return;
+            };
+            let mut rd = BufReader::new(rustls::StreamOwned::new(conn, stream));
+            serve_one(&mut rd, sh);
+            // Close cleanly (close_notify) so the client can tell a complete response from a cut one.
+            let mut s = rd.into_inner();
+            s.conn.send_close_notify();
+            let _ = s.flush();
+        }
+        None => {
+            let mut rd = BufReader::new(stream);
+            serve_one(&mut rd, sh);
         }
     }
 }
 
-/// NXDB-66 / NXDB-57: HTTP client for `nxdb serve` with verified remote partition downloads.
+/// Runs the blocking `nxdb serve` loop on `listener` until `stop` is set.
+///
+/// Errors: plain HTTP on a non-loopback listener (see `check_listener`), or a listener that cannot be polled.
+/// Security: deny by default (tokens), TLS 1.3 when `cfg.tls` is set, at most `max_conns` connections at once (a
+/// connection over the cap is closed at once: plain HTTP gets a 503, TLS is dropped before the handshake).
+pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>) -> Result<(), String> {
+    let addr = listener.local_addr().map_err(|e| format!("listener: {e}"))?;
+    check_listener(&addr, cfg.tls.is_some())?;
+    // Blocking accept: a non-blocking poll with a sleep added up to the sleep time to every request (measured 2.1 ms
+    // per loopback round trip with a 2 ms sleep; the build before NXDB-64b slept 10 ms). `stop_server` wakes it.
+    listener.set_nonblocking(false).map_err(|e| format!("listener: {e}"))?;
+    let cap = match cfg.max_conns {
+        0 => DEFAULT_MAX_CONNS,
+        n => n.min(MAX_CONNS_CEILING),
+    };
+    let sh = Arc::new(Shared {
+        cfg,
+        state: Mutex::new(ServerState::default()),
+        stores: Mutex::new(StoreCache::default()),
+        active: AtomicUsize::new(0),
+    });
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if sh.active.fetch_add(1, Ordering::AcqRel) >= cap {
+                    sh.active.fetch_sub(1, Ordering::AcqRel);
+                    if sh.cfg.tls.is_none() {
+                        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+                        write_resp(&mut stream, &Resp::err(503, "server busy"));
+                    }
+                    continue;
+                }
+                let guard = ConnGuard(Arc::clone(&sh));
+                std::thread::spawn(move || {
+                    let g = guard;
+                    handle_tcp(stream, &g.0);
+                });
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            // Transient per-connection failures (reset before accept, out of descriptors) must not end the server.
+            Err(ref e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset
+                ) => {}
+            Err(e) if e.raw_os_error().is_some_and(|c| c == 23 || c == 24) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("accept: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Stops a server started by `run_server` on `addr`: sets `stop`, then connects once so the blocking accept returns.
+pub fn stop_server(addr: SocketAddr, stop: &AtomicBool) {
+    stop.store(true, Ordering::Relaxed);
+    let _ = TcpStream::connect_timeout(&addr, Duration::from_secs(1));
+}
+
+/// NXDB-66 / NXDB-57: client for `nxdb serve`, plain HTTP (loopback) or TLS 1.3, with verified partition downloads.
 pub struct NxdbClient {
     addr: SocketAddr,
     token: String,
+    tls: Option<(Arc<rustls::ClientConfig>, ServerName<'static>)>,
 }
 
 impl NxdbClient {
+    /// Plain HTTP client (the server accepts it only on loopback).
     pub fn new(addr: SocketAddr, token: impl Into<String>) -> Self {
-        Self { addr, token: token.into() }
+        Self {
+            addr,
+            token: token.into(),
+            tls: None,
+        }
     }
 
-    fn request(&self, method: &str, target: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
-        let mut s = TcpStream::connect_timeout(&self.addr, Duration::from_secs(5))
-            .map_err(|e| format!("connect: {e}"))?;
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    /// TLS 1.3 client: `server_name` must match the server certificate (DNS name or IP address).
+    pub fn with_tls(
+        addr: SocketAddr,
+        server_name: &str,
+        token: impl Into<String>,
+        cfg: Arc<rustls::ClientConfig>,
+    ) -> Result<Self, String> {
+        let name = ServerName::try_from(server_name.to_string()).map_err(|_| "invalid server name".to_string())?;
+        Ok(Self {
+            addr,
+            token: token.into(),
+            tls: Some((cfg, name)),
+        })
+    }
+
+    fn exchange<S: Read + Write>(
+        &self,
+        s: &mut S,
+        method: &str,
+        target: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
         let blen = body.map_or(0, |b| b.len());
         let hdr = format!(
             "{method} {target} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {blen}\r\nConnection: close\r\n\r\n",
@@ -415,8 +727,34 @@ impl NxdbClient {
         }
         s.flush().map_err(|e| e.to_string())?;
         let mut raw = Vec::new();
-        s.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-        let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("malformed HTTP response")?;
+        // SECURITY: cap the response at the largest legitimate one (a 4 MiB range + headers), CWE-400.
+        s.take(MAX_REMOTE_RANGE + 64 * 1024)
+            .read_to_end(&mut raw)
+            .map_err(|e| e.to_string())?;
+        Ok(raw)
+    }
+
+    fn request(&self, method: &str, target: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
+        let tcp = TcpStream::connect_timeout(&self.addr, IO_TIMEOUT).map_err(|e| format!("connect: {e}"))?;
+        let _ = tcp.set_read_timeout(Some(IO_TIMEOUT));
+        let _ = tcp.set_write_timeout(Some(IO_TIMEOUT));
+        let _ = tcp.set_nodelay(true);
+        let raw = match &self.tls {
+            None => {
+                let mut s = tcp;
+                self.exchange(&mut s, method, target, body)?
+            }
+            Some((cfg, name)) => {
+                let conn =
+                    rustls::ClientConnection::new(Arc::clone(cfg), name.clone()).map_err(|e| format!("tls: {e}"))?;
+                let mut s = rustls::StreamOwned::new(conn, tcp);
+                self.exchange(&mut s, method, target, body)?
+            }
+        };
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or("malformed HTTP response")?;
         let head = std::str::from_utf8(&raw[..split]).map_err(|_| "non-UTF8 response headers")?;
         let status: u16 = head
             .lines()
@@ -431,6 +769,25 @@ impl NxdbClient {
         let (st, body) = self.request("GET", "/health", None)?;
         if st != 200 {
             return Err(format!("health status {st}"));
+        }
+        serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+
+    /// `GET /v1/snapshot/query`: the store's matching snippets for `q` (1..=20 of them).
+    pub fn query(&self, q: &str, limit: usize) -> Result<serde_json::Value, String> {
+        let enc: String = q
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        let (st, body) = self.request("GET", &format!("/v1/snapshot/query?q={enc}&limit={limit}"), None)?;
+        if st != 200 {
+            return Err(format!("query status {st}"));
         }
         serde_json::from_slice(&body).map_err(|e| e.to_string())
     }
@@ -467,7 +824,11 @@ impl NxdbClient {
         let chunk = 512 * 1024u64;
         while off < meta.bytes {
             let len = (meta.bytes - off).min(chunk);
-            let (rst, bytes) = self.request("GET", &format!("/v1/partitions/{name}/range?offset={off}&len={len}"), None)?;
+            let (rst, bytes) = self.request(
+                "GET",
+                &format!("/v1/partitions/{name}/range?offset={off}&len={len}"),
+                None,
+            )?;
             if rst != 200 || bytes.len() as u64 != len {
                 let _ = fs::remove_file(&tmp);
                 return Err(format!("range fetch failed at {off}: status {rst}"));
@@ -516,24 +877,56 @@ mod tests {
         d
     }
 
-    #[test]
-    fn server_auth_rate_limit_chat_and_verified_remote_fetch() {
-        let d = tmp("e2e");
+    fn sample_partition(d: &Path) -> String {
         let p = d.join("sample.nxdbp");
         let mut w = PartitionWriter::create(&p, 1 << 20, 65_536u64.min(MAX_MANIFEST_BYTES)).unwrap();
         let mut cur = Cursor::new(b"remote-partition-payload");
-        w.add_segment("seg", SegmentKind::Extent, BTreeMap::new(), &mut cur, 24).unwrap();
-        let m = w.finish().unwrap();
+        w.add_segment("seg", SegmentKind::Extent, BTreeMap::new(), &mut cur, 24)
+            .unwrap();
+        w.finish().unwrap().root
+    }
 
+    fn start(cfg: ServeConfig) -> (SocketAddr, Arc<AtomicBool>, std::thread::JoinHandle<Result<(), String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
-        let stop_srv = Arc::clone(&stop);
+        let s = Arc::clone(&stop);
+        (addr, stop, std::thread::spawn(move || run_server(listener, cfg, s)))
+    }
+
+    /// Writes a self-signed certificate for `localhost` / 127.0.0.1 and its key; returns (cert, key) paths.
+    fn self_signed(d: &Path) -> (PathBuf, PathBuf) {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        let (c, k) = (d.join("cert.pem"), d.join("key.pem"));
+        fs::write(&c, ck.cert.pem()).unwrap();
+        fs::write(&k, ck.signing_key.serialize_pem()).unwrap();
+        (c, k)
+    }
+
+    fn raw_exchange(addr: SocketAddr, req: &[u8]) -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let _ = s.write_all(req);
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn server_auth_rate_limit_chat_and_verified_remote_fetch() {
+        let d = tmp("e2e");
+        let root = sample_partition(&d);
+        let p = d.join("sample.nxdbp");
         let cfg = ServeConfig {
             root: d.clone(),
-            tokens: vec![TokenPolicy { token: "secret-tok".into(), role: Role::Reader, max_rpm: 20 }],
+            tokens: vec![TokenPolicy {
+                token: "secret-tok".into(),
+                role: Role::Reader,
+                max_rpm: 20,
+            }],
+            ..Default::default()
         };
-        let handle = std::thread::spawn(move || run_server(listener, cfg, stop_srv));
+        let (addr, stop, handle) = start(cfg);
 
         // 1. Bad token -> 401
         let bad_client = NxdbClient::new(addr, "wrong");
@@ -546,19 +939,165 @@ mod tests {
         assert_eq!(chat["object"], "chat.completion");
 
         let out_p = d.join("fetched.nxdbp");
-        cli.fetch_verified_partition("sample", &m.root, &out_p).unwrap();
+        cli.fetch_verified_partition("sample", &root, &out_p).unwrap();
         assert_eq!(fs::read(&p).unwrap(), fs::read(&out_p).unwrap());
 
         // 3. Wrong expected root -> refused!
-        assert!(cli.fetch_verified_partition("sample", &"0".repeat(64), &d.join("bad.nxdbp")).is_err());
+        assert!(cli
+            .fetch_verified_partition("sample", &"0".repeat(64), &d.join("bad.nxdbp"))
+            .is_err());
 
         // 4. Audit log recorded requests
         let audit = fs::read_to_string(d.join("audit.jsonl")).unwrap();
         assert!(audit.contains("401"));
         assert!(audit.contains("200"));
 
-        stop.store(true, Ordering::Relaxed);
-        let _ = handle.join();
+        // 5. Rate limit: 20 per minute for this token, 5 already used above.
+        let mut limited = false;
+        for _ in 0..20 {
+            if cli.query("x", 1).is_err() {
+                limited = true;
+                break;
+            }
+        }
+        assert!(limited, "rate limit never hit");
+
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn tls13_end_to_end_and_plain_client_refused() {
+        let d = tmp("tls");
+        let root = sample_partition(&d);
+        let (cert, key) = self_signed(&d);
+        let cfg = ServeConfig {
+            root: d.clone(),
+            tokens: vec![TokenPolicy {
+                token: "tok".into(),
+                role: Role::Reader,
+                max_rpm: 100,
+            }],
+            tls: Some(tls_server_config(&cert, &key).unwrap()),
+            max_conns: 8,
+        };
+        let (addr, stop, handle) = start(cfg);
+        let ccfg = tls_client_config(&cert).unwrap();
+        let cli = NxdbClient::with_tls(addr, "localhost", "tok", Arc::clone(&ccfg)).unwrap();
+        assert_eq!(cli.health().unwrap()["ok"], true);
+        let out = d.join("tls-fetched.nxdbp");
+        cli.fetch_verified_partition("sample", &root, &out).unwrap();
+        assert_eq!(fs::read(d.join("sample.nxdbp")).unwrap(), fs::read(&out).unwrap());
+
+        // A wrong server name fails certificate verification (CWE-295).
+        let wrong = NxdbClient::with_tls(addr, "example.com", "tok", Arc::clone(&ccfg)).unwrap();
+        assert!(wrong.health().is_err());
+        // A client trusting a different certificate is refused.
+        let other = tmp("tls-other");
+        let (other_cert, _) = self_signed(&other);
+        let stranger = NxdbClient::with_tls(addr, "localhost", "tok", tls_client_config(&other_cert).unwrap()).unwrap();
+        assert!(stranger.health().is_err());
+        // Plain HTTP to a TLS listener gets no HTTP answer.
+        assert!(NxdbClient::new(addr, "tok").health().is_err());
+
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn plain_http_refused_off_loopback_and_bad_tls_files_refused() {
+        let any: SocketAddr = "0.0.0.0:8787".parse().unwrap();
+        assert!(check_listener(&any, false).is_err());
+        assert!(check_listener(&any, true).is_ok());
+        assert!(check_listener(&"127.0.0.1:1".parse().unwrap(), false).is_ok());
+        assert!(check_listener(&"[::1]:1".parse().unwrap(), false).is_ok());
+        let d = tmp("badtls");
+        let junk = d.join("junk.pem");
+        fs::write(&junk, b"not a pem").unwrap();
+        assert!(tls_server_config(&junk, &junk).is_err());
+        assert!(tls_client_config(&junk).is_err());
+        assert!(tls_server_config(&d.join("missing.pem"), &junk).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hostile_requests_get_fixed_errors() {
+        let d = tmp("hostile");
+        sample_partition(&d);
+        let cfg = ServeConfig {
+            root: d.clone(),
+            tokens: vec![TokenPolicy {
+                token: "tok".into(),
+                role: Role::Admin,
+                max_rpm: 1000,
+            }],
+            ..Default::default()
+        };
+        let (addr, stop, handle) = start(cfg);
+        let auth = "Authorization: Bearer tok\r\n";
+        let cases: Vec<(Vec<u8>, &str)> = vec![
+            (
+                format!("GET {} HTTP/1.1\r\n\r\n", "a".repeat(20_000)).into_bytes(),
+                " 413 ",
+            ),
+            (b"GARBAGE\r\n\r\n".to_vec(), " 400 "),
+            (
+                format!("POST /v1/chat/completions HTTP/1.1\r\n{auth}Content-Length: 999999999\r\n\r\n").into_bytes(),
+                " 413 ",
+            ),
+            (
+                format!("POST /v1/chat/completions HTTP/1.1\r\n{auth}Transfer-Encoding: chunked\r\n\r\n").into_bytes(),
+                " 400 ",
+            ),
+            (
+                format!("POST /v1/chat/completions HTTP/1.1\r\n{auth}Content-Length: 3\r\n\r\n{{{{x").into_bytes(),
+                " 400 ",
+            ),
+            (
+                format!("GET /v1/partitions/..%2Fx/meta HTTP/1.1\r\n{auth}\r\n").into_bytes(),
+                " 400 ",
+            ),
+            (
+                format!("GET /v1/partitions/../meta HTTP/1.1\r\n{auth}\r\n").into_bytes(),
+                " 400 ",
+            ),
+            (
+                format!("GET /v1/partitions/sample/range?offset=0&len=99999999 HTTP/1.1\r\n{auth}\r\n").into_bytes(),
+                " 400 ",
+            ),
+            (
+                format!("GET /v1/snapshot/query?q=%ZZ HTTP/1.1\r\n{auth}\r\n").into_bytes(),
+                " 400 ",
+            ),
+            (format!("GET /etc/passwd HTTP/1.1\r\n{auth}\r\n").into_bytes(), " 404 "),
+            (
+                b"GET /v1/partitions/sample/meta HTTP/1.1\r\nAuthorization: Basic dG9r\r\n\r\n".to_vec(),
+                " 401 ",
+            ),
+        ];
+        for (req, want) in cases {
+            let got = raw_exchange(addr, &req);
+            assert!(
+                got.contains(want),
+                "want {want} for {:?}, got {got:?}",
+                String::from_utf8_lossy(&req[..req.len().min(60)])
+            );
+            assert!(!got.contains(d.to_str().unwrap()), "server path leaked");
+        }
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn url_decode_strict() {
+        assert_eq!(url_decode("a+b%20c").as_deref(), Some("a b c"));
+        assert_eq!(url_decode("%e2%82%ac").as_deref(), Some("\u{20ac}"));
+        assert!(url_decode("%Z1").is_none());
+        assert!(url_decode("%4").is_none());
+        assert!(url_decode("%ff").is_none());
     }
 }
