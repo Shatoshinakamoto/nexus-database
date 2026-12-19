@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-19 — Perception memory keeps hashes and band masks only (NXDB-58.6 / 58.8)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-359, CWE-20, CWE-400, CWE-770
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb/src/body_episodes.rs
+- **What changed:** new body store for visual keyframes and sound events. Frames become 64-bit hashes and clips
+  32-bit band masks before anything is written; notes are capped at 512 bytes. Streams, atlas links, labels and
+  sample rates are allow-listed; clips are capped at 30 s, keyframes at 100,000 per stream (oldest dropped in the
+  same journal record), sounds at 10,000, recall answers at 100. Stored hashes and masks are parsed exactly (length,
+  lower-case hex) and anything else is `damaged_episode`. A forgotten sound remains in journal history until
+  `Body::trim` (documented on the feature page).
+- **Why it is secure now:** data minimisation for sensor data (CWE-359), input validation (ASVS V5), resource limits
+  (NIST SC-5), integrity of the history (NIST SI-7, SHA-256 chained journal).
+- **Verification:** `cargo test -p nxdb --offline --lib body_episodes` 2/2; clippy `-D warnings` clean; stores bench
+  seeds 59-61 every answer equal to nexus-embodb. No new dependency.
+
 ## 2026-12-19 — Wave 2 stores: bounded inputs, no audio kept, GPU flag recorded only (NXDB-58.28 / 58.29 / 58.33)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, CWE-190, CWE-359, CWE-400, CWE-770, CWE-209

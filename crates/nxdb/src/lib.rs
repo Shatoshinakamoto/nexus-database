@@ -82,6 +82,7 @@ pub mod body_vocal;
 pub mod body_curiosity;
 pub mod body_demo;
 pub mod body_doctwin;
+pub mod body_episodes;
 pub mod body_world;
 pub mod body_receipts;
 pub mod body_effector;

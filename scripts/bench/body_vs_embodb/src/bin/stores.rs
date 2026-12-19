@@ -14,6 +14,7 @@ use nxdb::body_saga_fs as nfs;
 use nxdb::body_doctwin as ndt;
 use nxdb::{body_curiosity as ncu, body_demo as ndm, body_world as nwd};
 use nxdb::{body_schema as nbs, body_turn_taking as ntt, body_vocal as nvg};
+use nxdb::body_episodes as nep;
 use nxdb::{body_affordance as naf, body_preferences as npf, body_rehearsal as nrh, body_vault as nvt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -1076,6 +1077,121 @@ fn main() {
         out.insert("bschema".into(), json!({
             "metric_nxdb": pct(mn), "metric_embodb": pct(me), "adapt_nxdb": pct(an), "adapt_embodb": pct(ae),
             "bytes_nxdb": tree_bytes(&dir.join("bs-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("bs-body")), "bytes_embodb": tree_bytes(&dir.join("bs.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ wave 2: visual episodes and sound events
+    // (EMB-6 / EMB-8 -> NXDB-58.6 / 58.8). Keyframe times differ by clock, so `at_ms` is left out of the compare.
+    if want("episodes") {
+        let mut b = Body::create(&dir.join("ep-body")).unwrap();
+        let e = emb::episodes::Episodes::open(dir.join("ep.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 6);
+        let noat = |v: Value| -> Value {
+            match v {
+                Value::Array(a) => Value::Array(a.into_iter().map(|mut k| { k.as_object_mut().unwrap().remove("at_ms"); k }).collect()),
+                o => o,
+            }
+        };
+        // 60 scenes of 64x48; a frame is a scene plus a few changed pixels, the scene changing every ~3 frames.
+        let scenes: Vec<Vec<u8>> = (0..60).map(|_| (0..64 * 48).map(|_| r.below(256) as u8).collect()).collect();
+        let mut scene = 0usize;
+        let mut make = |r: &mut Rng| -> Vec<u8> {
+            if r.below(3) == 0 { scene = r.below(60) as usize; }
+            let mut f = scenes[scene].clone();
+            for _ in 0..r.below(40) { let i = r.below(f.len() as u64) as usize; f[i] = r.below(256) as u8; }
+            f
+        };
+        let (mut sn, mut se, mut rn, mut re_) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut kept = 0usize;
+        for i in 0..n * 5 {
+            let f = make(&mut r);
+            let stream = if r.below(300) == 0 { "bad/stream".to_string() } else { format!("cam{}", r.below(4)) };
+            let state = (r.below(3) == 0).then(|| format!("{:032x}", r.next() as u128 * 7));
+            let state = if r.below(400) == 0 { Some("zz".to_string()) } else { state };
+            let task = (r.below(2) == 0).then(|| r.below(1000) as i64);
+            let note = (r.below(4) == 0).then(|| format!("saw {}", r.below(99)));
+            let t = Instant::now();
+            let x = e.see(&stream, &f, 64, 48, state.as_deref(), task, note.as_deref()).map(|v| serde_json::to_value(v).unwrap()).map_err(es);
+            se.push(us(t));
+            let t = Instant::now();
+            let links = nep::Links { atlas_state: state.as_deref(), task, note: note.as_deref() };
+            let y = nep::see(&mut b, &stream, nep::Frame { gray: &f, width: 64, height: 48 }, links, 10).map(|v| serde_json::to_value(v).unwrap());
+            sn.push(us(t));
+            assert_eq!(y, x, "episodes see {i}");
+            kept += usize::from(y.as_ref().is_ok_and(|v| v["kept"] == json!(true)));
+        }
+        for i in 0..n / 2 {
+            let f = make(&mut r);
+            let (radius, limit) = (r.below(17) as u32, 1 + r.below(20) as usize);
+            let t = Instant::now();
+            let x = e.recall(&f, 64, 48, radius, limit).map(|v| noat(serde_json::to_value(v).unwrap())).map_err(es);
+            re_.push(us(t));
+            let t = Instant::now();
+            let y = nep::recall(&b, nep::Frame { gray: &f, width: 64, height: 48 }, radius, limit).map(|v| noat(serde_json::to_value(v).unwrap()));
+            rn.push(us(t));
+            assert_eq!(y, x, "episodes recall {i}");
+        }
+        for k in 0..4 {
+            let s = format!("cam{k}");
+            assert_eq!(nep::count(&b, &s).unwrap(), e.count(&s).unwrap(), "episodes count {s}");
+        }
+        // Sounds: 40 labels of 2-3 tones (1 s at 16 kHz); clips of 0.5 s cut from a label's tones with noise.
+        let tones = |fs: &[u64], secs: f64, off: usize, noise: u64, r: &mut Rng| -> Vec<i16> {
+            let n = (secs * 16_000.0) as usize;
+            (0..n).map(|i| {
+                let t = (i + off) as f64 / 16_000.0;
+                let v: f64 = fs.iter().map(|f| (2.0 * std::f64::consts::PI * *f as f64 * t).sin()).sum::<f64>() * 6000.0;
+                (v + (r.below(2 * noise + 1) as f64 - noise as f64)) as i16
+            }).collect()
+        };
+        let mut labels: Vec<Vec<u64>> = Vec::new();
+        let (mut ln, mut le, mut hn, mut he) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for i in 0..40 {
+            let fs: Vec<u64> = (0..2 + r.below(2)).map(|_| 200 + r.below(4800)).collect();
+            let rate = if r.below(50) == 0 { 4_000 } else { 16_000 };
+            let label = if r.below(50) == 0 { String::new() } else { format!("sound {i}") };
+            let pcm = tones(&fs, 1.0, 0, 200, &mut r);
+            let t = Instant::now();
+            let x = e.learn_sound(&label, &pcm, rate).map_err(es);
+            le.push(us(t));
+            let t = Instant::now();
+            let y = nep::learn_sound(&mut b, &label, &pcm, rate);
+            ln.push(us(t));
+            assert_eq!(y, x, "episodes learn {i}");
+            labels.push(fs);
+        }
+        for i in 0..n / 4 {
+            if i % 100 == 50 {
+                let l = format!("sound {}", r.below(40));
+                assert_eq!(nep::forget_sound(&mut b, &l), e.forget_sound(&l).map_err(es), "episodes forget {i}");
+            }
+            if i % 100 == 75 {
+                let k = r.below(40) as usize;
+                let pcm = tones(&labels[k], 1.0, 0, 100, &mut r);
+                let l = format!("sound {k}");
+                assert_eq!(nep::learn_sound(&mut b, &l, &pcm, 16_000), e.learn_sound(&l, &pcm, 16_000).map_err(es), "episodes relearn {i}");
+            }
+            let k = r.below(40) as usize;
+            let pcm = tones(&labels[k], 0.5, r.below(6000) as usize, 1500, &mut r);
+            let min = 0.3 + r.below(60) as f64 / 100.0;
+            let t = Instant::now();
+            let x = e.hear(&pcm, 16_000, min).map(|v| serde_json::to_value(v).unwrap()).map_err(es);
+            he.push(us(t));
+            let t = Instant::now();
+            let y = nep::hear(&b, &pcm, 16_000, min).map(|v| serde_json::to_value(v).unwrap());
+            hn.push(us(t));
+            assert_eq!(y, x, "episodes hear {i}");
+        }
+        drop(b);
+        let rb = Body::open(&dir.join("ep-body")).unwrap();
+        for k in 0..4 {
+            let s = format!("cam{k}");
+            assert_eq!(nep::count(&rb, &s).unwrap(), e.count(&s).unwrap(), "episodes count after reopen {s}");
+        }
+        drop(rb);
+        out.insert("episodes".into(), json!({
+            "frames": n * 5, "kept": kept,
+            "see_nxdb": pct(sn), "see_embodb": pct(se), "recall_nxdb": pct(rn), "recall_embodb": pct(re_),
+            "learn_nxdb": pct(ln), "learn_embodb": pct(le), "hear_nxdb": pct(hn), "hear_embodb": pct(he),
+            "bytes_nxdb": tree_bytes(&dir.join("ep-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("ep-body")), "bytes_embodb": tree_bytes(&dir.join("ep.sqlite"))}));
     }
     println!("{}", Value::Object(out));
 }

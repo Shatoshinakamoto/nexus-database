@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.6 / 58.8 visual episodes and sound events)
+
+### Added
+- `crates/nxdb/src/body_episodes.rs` (EMB-6 / EMB-8): `see` (keyframes kept on surprise, with atlas state, task and
+  note links), `recall`, `count`, `list_stream`; `fingerprint`, `learn_sound`, `hear`, `forget_sound`, `sounds`.
+  Kinds `ep_kf`, `ep_st`, `ep_snd`, `ep_meta`; no pixels or audio stored.
+- Stores bench section `episodes`; research/nxdb58-episodes.md and research/data/nxdb58/episodes.json: every answer
+  equal on seeds 59-61, see 5x and recall 4x faster, hear level, folder larger (row 58.33b).
+- Feature page body-episodes.md; plan rows 58.6 and 58.8 built.
+
 ## 2026-12-19 (NXDB-58.28 / 58.29 / 58.33 vocal gestures, body schema, turn-taking)
 
 ### Added
