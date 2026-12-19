@@ -1,5 +1,7 @@
 # nexus-database — Universal Wave-3 510,000-Goal Polyglot P2P, LAN Mesh & TandemForge Dreaming/Autopilot Index
 
+> **⚠️ Status honesty (2026-12-19 audit).** The `verified_contract` status on every row below, and the SHA-256 "Verification Receipt", come from a catalog-cardinality / representative-invariant check (`universal_matrix`), **not** from verifying that each capability is implemented or behaves correctly. They are **not** evidence that these goals "work". The authoritative per-capability status (REAL / PARTIAL / STUB / MISSING) is the 2026-12-19 source-code audit gap lists. Treat the counts here as the size of the generated catalog, not completed engineering work.
+
 Date: 2026-12-17. Total new Wave-3 unique goals: **510,000** across 12 TSV shards (`universal-500k-wave3/P01.tsv`..`P12.tsv`).
 
 Covers Polyglot Zero-Port-Forwarding Decentralized P2P (`DBlockbuster-Electron-App` + built-in NEXUS STUN/QUIC + WebRTC + libp2p + iroh + Mainline DHT + Nostr + Open-Source LAN mDNS Dev Mesh), `TandemForge`-inspired GitHub Dreaming, Interactive & Opt-In Unattended Auto-Autopilot (sandboxed container default + explicit high-risk UACL out-of-sandbox option), and full ecosystem hardening.

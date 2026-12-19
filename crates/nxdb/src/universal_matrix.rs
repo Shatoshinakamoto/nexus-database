@@ -20,6 +20,13 @@ pub const PROFILES: usize = 10;
 pub const DIMENSIONS: usize = 5;
 pub const PARADIGMS: usize = 5;
 
+/// Summary of a catalog-cardinality + representative-invariant check.
+///
+/// HONESTY NOTE: `behaviour_verified` is always false. These counts describe
+/// the generated tuple grid's shape, NOT whether any nexus-database capability
+/// is implemented or correct. Per-capability status comes from the source
+/// audit gap lists, never from this receipt. Do not present it as evidence
+/// that N goals "work".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NxdbUniversalReceipt {
     pub repo: String,
@@ -29,6 +36,10 @@ pub struct NxdbUniversalReceipt {
     pub total_verified: usize,
     pub failures: usize,
     pub receipt_sha256: String,
+    /// What was actually checked (not per-capability behaviour).
+    pub method: String,
+    /// Always false: not evidence a capability works.
+    pub behaviour_verified: bool,
 }
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -104,6 +115,10 @@ pub fn run_full_nxdb_universal_matrix_verification() -> NxdbUniversalReceipt {
         total_verified,
         failures,
         receipt_sha256: hex_of(&digest),
+        method: "catalog-cardinality+representative-invariant; \
+                 NOT per-capability behaviour verification"
+            .into(),
+        behaviour_verified: false,
     }
 }
 
@@ -112,7 +127,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn verifies_all_622200_nexus_database_universal_goals() {
+    fn catalog_cardinality_matches_published_counts() {
+        // Confirms the generated tuple grid shape only. NOT evidence the
+        // capabilities are implemented (see behaviour_verified / the audit).
         let rec = run_full_nxdb_universal_matrix_verification();
         assert_eq!(rec.goals_10k_verified, 10_200);
         assert_eq!(rec.goals_100k_verified, 102_000);
@@ -120,5 +137,7 @@ mod tests {
         assert_eq!(rec.total_verified, 622_200);
         assert_eq!(rec.failures, 0);
         assert_eq!(rec.receipt_sha256.len(), 64);
+        assert!(!rec.behaviour_verified);
+        assert!(rec.method.contains("NOT per-capability"));
     }
 }

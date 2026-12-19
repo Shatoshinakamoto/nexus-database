@@ -1,5 +1,7 @@
 # nexus-database — Universal 510,000-Goal Expansion Index (`UNXDB-500K-000001`..`UNXDB-500K-510000`)
 
+> **⚠️ Status honesty (2026-12-19 audit).** The `verified_contract` status on every row below, and the SHA-256 "Verification Receipt", come from a catalog-cardinality / representative-invariant check (`universal_matrix`), **not** from verifying that each capability is implemented or behaves correctly. They are **not** evidence that these goals "work". The authoritative per-capability status (REAL / PARTIAL / STUB / MISSING) is the 2026-12-19 source-code audit gap lists. Treat the counts here as the size of the generated catalog, not completed engineering work.
+
 Date: 2026-12-17. Total unique expansion goals: **510,000** sharded across 12 compact TSV domain files (`universal-500k/D01.tsv`..`D12.tsv`).
 
 Scope & Surfaces: Includes Core Rust Engine, CLI, MCP Server, Snapshot HTTP Server, and Vercel Website (`nexus-database-docs`). No standalone desktop GUI (skipped per owner rule).
