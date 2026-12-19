@@ -57,11 +57,18 @@ pub fn load_devices_json(path: &Path) -> Result<Vec<TierDevice>, String> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("refused devices JSON path containing '..' (CWE-22)".into());
     }
-    let meta = std::fs::metadata(path).map_err(|_| "cannot read devices JSON path".to_string())?;
-    if meta.len() > (1 << 20) {
+    // SECURITY (CWE-367 TOCTOU / CWE-400): cap on the read, not on a prior metadata().len().
+    use std::io::Read;
+    const DEVICES_JSON_CAP: u64 = 1 << 20;
+    let mut raw = String::new();
+    std::fs::File::open(path)
+        .map_err(|_| "cannot read devices JSON file".to_string())?
+        .take(DEVICES_JSON_CAP + 1)
+        .read_to_string(&mut raw)
+        .map_err(|_| "cannot read devices JSON file".to_string())?;
+    if raw.len() as u64 > DEVICES_JSON_CAP {
         return Err("devices JSON exceeds 1 MiB cap (CWE-400)".into());
     }
-    let raw = std::fs::read_to_string(path).map_err(|_| "cannot read devices JSON file".to_string())?;
     let devs: Vec<TierDevice> = serde_json::from_str(&raw).map_err(|_| "invalid devices JSON array".to_string())?;
     if devs.is_empty() || devs.len() > 1024 {
         return Err("devices JSON must contain 1..=1024 entries (CWE-20)".into());
@@ -122,6 +129,22 @@ pub fn plan_bandwidth_tiers(devices: &[TierDevice], required_gb: f64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_devices_json_rejects_a_file_over_the_cap() {
+        // SECURITY (CWE-367/400): the cap is enforced on the read, so an oversized file is refused
+        // even though the function no longer trusts a prior metadata() stat.
+        let dir = std::env::temp_dir().join(format!("nxdb_bw_cap_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("devices.json");
+        // Just over the 1 MiB cap: a valid JSON array opener followed by filler.
+        let mut big = String::from("[\n");
+        big.push_str(&" ".repeat((1 << 20) + 16));
+        std::fs::write(&path, big.as_bytes()).unwrap();
+        let err = load_devices_json(&path).unwrap_err();
+        assert!(err.contains("1 MiB cap"), "oversized devices JSON must be refused, got: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn picks_smaller_higher_bandwidth_tier_over_larger_slower_tier() {
