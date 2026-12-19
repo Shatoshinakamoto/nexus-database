@@ -1,5 +1,14 @@
 # Security log
 
+## 2026-12-19 — Citation Merkle proofs: leaf/node domain separation + no odd-node duplication (CVE-2012-2459 class)
+- **Type:** patch (cryptographic correctness / integrity)
+- **CVE / CWE / advisory:** CWE-345 (insufficient verification of authenticity), CWE-328 (weak hash use), CVE-2012-2459 class (Merkle tree ambiguity); NIST SI-7
+- **Severity:** no CVSS assigned (first-party integrity feature; the proofs are produced/consumed offline). No live CVE lookup (algorithm-logic flaw, not a dependency CVE).
+- **Affected:** `crates/nxdb/src/branch_proof.rs` (`CitationProofBundle::build`, `verify_offline`)
+- **What changed:** the offline citation Merkle tree now domain-separates leaves from internal nodes (RFC 6962 §2.1: `H(0x00 ‖ data)` for a leaf, `H(0x01 ‖ left ‖ right)` for a node). Previously a leaf and an internal node were hashed identically, so a 32-byte leaf digest could be presented as an internal node (second-preimage / tree-ambiguity forgery). An odd final node is now carried UP unchanged instead of being hashed with itself, removing the CVE-2012-2459 duplicate-node ambiguity. `build` and `verify_offline` were changed together so they stay consistent.
+- **Why it is secure now:** distinct 0x00/0x01 prefixes make a leaf hash and a node hash occupy disjoint domains, and carry-up gives each leaf set exactly one root — so a forged tree can no longer share a victim root.
+- **Verification:** `cargo test --lib branch_proof` — 5/5 (new: proofs verify for sizes 1..=6 at every index incl. carry-up levels; a tampered sibling is rejected; the root equals the 0x00/0x01-domained construction and differs from the old undomained scheme). Full `cargo test --lib` 435/0.
+
 ## 2026-12-19 — Store tools for agents: off by default, human gates kept (NXDB-58.4b)
 - **Type:** hardening (new MCP tools that read and change agent stores and files under operator roots)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-200, CWE-209, CWE-214, CWE-532, CWE-862; OWASP LLM06

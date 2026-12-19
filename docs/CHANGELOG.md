@@ -2,6 +2,10 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 — Citation Merkle proof domain separation
+### Fixed
+- `crates/nxdb/src/branch_proof.rs`: domain-separate Merkle leaves (`0x00`) from internal nodes (`0x01`) and carry an odd final node up unchanged instead of self-duplicating it, closing a CVE-2012-2459-class tree-ambiguity / second-preimage forgery (CWE-345/328). `build` + `verify_offline` updated together. New tests: all sizes 1..=6 × every index, sibling-tamper rejection, domain-separation assertion. Full `cargo test --lib` 435/0. See [SECURITY-LOG](SECURITY-LOG.md).
+
 ## 2026-12-19 (NXDB-58.19b trigger fire counters in their own entry)
 
 ### Changed
