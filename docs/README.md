@@ -29,6 +29,7 @@
 | [research/nxdb58-mcp-body.md](research/nxdb58-mcp-body.md) | NXDB-58.4: the body tools in `nxdb mcp` against nexus-embodb's MCP server: same 18 tools and answers, every tool 2.0-14.9x faster per call, start 8.8 vs 174 ms |
 | [research/nxdb58-explain.md](research/nxdb58-explain.md) | NXDB-58.34: explain a task on the body against nexus-embodb: 300 / 300 reports equal, competence advice 300 vs 0 until embodb's bare-app-name bug was fixed (then equal 300 / 300), explain 7.6 vs 19.3 ms, reopen to the first explain about 2x faster, plus journal events, closing proof and past moments embodb cannot give |
 | [research/nxdb58-stores-wave3a.md](research/nxdb58-stores-wave3a.md) | Saga, prospective, receipts, effector stores vs nexus-embodb: equal answers, timings, disk |
+| [research/nxdb58-stores-wave3d.md](research/nxdb58-stores-wave3d.md) | Demo capture, world atlas, curiosity vs nexus-embodb: equal answers, timings, disk |
 | [research/nxdb58-stores-wave3c.md](research/nxdb58-stores-wave3c.md) | File-acting saga journal vs nexus-embodb: equal steps, undos and final file trees, timings, disk |
 | [research/nxdb58-stores-wave3b.md](research/nxdb58-stores-wave3b.md) | Vault, affordance, rehearsal, preference stores vs nexus-embodb: equal answers, timings, disk |
 | [research/nxdb58-done.md](research/nxdb58-done.md) | NXDB-58.32: done criteria on the body against nexus-embodb: 5,000 / 5,000 check reports equal, 1,000 / 1,000 unproven "done" claims refused (embodb closes them as done), `done_check` 3.5-3.9 vs 24 us, checked finish 109-113 vs 1,192-1,233 us, reopen to the first check 35-40 vs 53-56 us after a fold (keyed blocks; the first JSON layout lost) |
@@ -94,6 +95,9 @@
 | [features/body-effector.md](features/body-effector.md) | Effector ladder (NXDB-58.24): cheapest rung that works, cli to pixels |
 | [features/body-vault.md](features/body-vault.md) | Fact vault (NXDB-58.17): AES-256-GCM fields, blind form filling with handles, policies, leak scan |
 | [features/body-affordance.md](features/body-affordance.md) | Affordance manual (NXDB-58.20): observed control effects and reversibility predictions |
+| [features/body-curiosity.md](features/body-curiosity.md) | Budgeted curiosity in a sandbox (NXDB-58.31): least-visited frontier, hard sandbox gate, step budget |
+| [features/body-world.md](features/body-world.md) | World atlas over devices (NXDB-58.27): device states, transitions, cheapest action routes |
+| [features/body-demo.md](features/body-demo.md) | Demonstration capture to skill (NXDB-58.26): consent, vault values scrubbed to handles, compile to a skill |
 | [features/body-saga-fs.md](features/body-saga-fs.md) | File-acting saga journal (NXDB-58.18): performs file / settings actions, exact undo, stops at the person's change, approval-gated irreversible steps |
 | [features/body-rehearsal.md](features/body-rehearsal.md) | Overlay rehearsal (NXDB-58.21): dry run, exact diff, digest-bound approval, single commit |
 | [features/body-preferences.md](features/body-preferences.md) | Preference ledger (NXDB-58.22): corrections with evidence and decay, exact forgetting |

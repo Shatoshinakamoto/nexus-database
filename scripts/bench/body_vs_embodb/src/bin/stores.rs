@@ -1,7 +1,7 @@
 //! NXDB-58.17-24 (+ 58.18 saga_fs) bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
 //! (SQLite), same seeded workload, same answers asserted, timings printed as JSON. Not shipped; scratch folders only.
 //!
-//! Usage: `stores --dir <new folder> --seed <n> [--n <ops>]`. `--dir` must not exist (both stores are created
+//! Usage: `stores --dir <new folder> --seed <n> [--n <ops>] [--only receipts,effector,saga,...]`. `--dir` must not exist (both stores are created
 //! under it). Security: no network, no secrets (the Ed25519 key is derived from the seed, test only), all paths
 //! under `--dir`.
 use std::path::Path;
@@ -11,6 +11,7 @@ use nexus_embodb as emb;
 use nxdb::body::Body;
 use nxdb::{body_effector as nef, body_prospective as npm, body_receipts as nrc, body_saga as nsg};
 use nxdb::body_saga_fs as nfs;
+use nxdb::{body_curiosity as ncu, body_demo as ndm, body_world as nwd};
 use nxdb::{body_affordance as naf, body_preferences as npf, body_rehearsal as nrh, body_vault as nvt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -81,6 +82,9 @@ fn main() {
     let dir = std::path::PathBuf::from(arg(&args, "--dir").expect("--dir <new folder>"));
     assert!(!dir.exists(), "--dir must not exist");
     let seed: u64 = arg(&args, "--seed").map_or(59, |s| s.parse().expect("--seed number"));
+    // `--only a,b`: run only those sections (default: all).
+    let only = arg(&args, "--only");
+    let want = |k: &str| only.as_deref().is_none_or(|o| o.split(',').any(|x| x == k));
     let n: usize = arg(&args, "--n").map_or(2000, |s| s.parse().expect("--n number"));
     std::fs::create_dir_all(&dir).unwrap();
     let mut seed_bytes = [0u8; 32];
@@ -91,7 +95,7 @@ fn main() {
     out.insert("n".into(), json!(n));
 
     // ------------------------------------------------------------------ receipts (EMB-23 / NXDB-58.23)
-    {
+    if want("receipts") {
         let mut b = Body::create(&dir.join("rc-body")).unwrap();
         let e = emb::receipts::ReceiptLog::open(dir.join("rc.sqlite")).unwrap();
         let mut r = Rng(seed);
@@ -142,7 +146,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ effector ladder (EMB-24 / NXDB-58.24)
-    {
+    if want("effector") {
         let mut b = Body::create(&dir.join("ef-body")).unwrap();
         let e = emb::effector::EffectorLadder::open(dir.join("ef.sqlite")).unwrap();
         let mut r = Rng(seed ^ 1);
@@ -176,7 +180,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ saga (EMB-18 / NXDB-58.18)
-    {
+    if want("saga") {
         let mut b = Body::create(&dir.join("sg-body")).unwrap();
         let e = emb::saga::SagaJournal::open(dir.join("sg.sqlite")).unwrap();
         let s = nsg::SagaJournal::new();
@@ -243,7 +247,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ prospective (EMB-19 / NXDB-58.19)
-    {
+    if want("prospective") {
         let mut b = Body::create(&dir.join("pm-body")).unwrap();
         let e = emb::prospective::ProspectiveMemory::open(dir.join("pm.sqlite")).unwrap();
         let led = emb::ledger::Ledger::open(dir.join("pm-ledger.sqlite")).unwrap();
@@ -291,7 +295,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ preferences (EMB-22 / NXDB-58.22)
-    {
+    if want("preferences") {
         let mut b = Body::create(&dir.join("pf-body")).unwrap();
         let e = emb::preferences::Preferences::open(dir.join("pf.sqlite")).unwrap();
         let mut r = Rng(seed ^ 4);
@@ -337,7 +341,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ affordances (EMB-20 / NXDB-58.20)
-    {
+    if want("affordances") {
         let mut b = Body::create(&dir.join("af-body")).unwrap();
         let e = emb::affordance::AffordanceManual::open(dir.join("af.sqlite")).unwrap();
         let mut r = Rng(seed ^ 5);
@@ -373,7 +377,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ rehearsal (EMB-21 / NXDB-58.21)
-    {
+    if want("rehearsal") {
         let mut b = Body::create(&dir.join("rh-body")).unwrap();
         let e = emb::rehearsal::RehearsalStore::open(dir.join("rh.sqlite")).unwrap();
         let mut r = Rng(seed ^ 6);
@@ -422,7 +426,7 @@ fn main() {
     }
 
     // ------------------------------------------------------------------ vault (EMB-17 / NXDB-58.17)
-    {
+    if want("vault") {
         let vkey = [seed as u8 ^ 0x5a; 32];
         let mut b = Body::create(&dir.join("vt-body")).unwrap();
         let e = emb::vault::Vault::open(dir.join("vt.sqlite"), &vkey).unwrap();
@@ -463,7 +467,7 @@ fn main() {
             "bytes_nxdb": tree_bytes(&dir.join("vt-body")), "bytes_embodb": tree_bytes(&dir.join("vt.sqlite"))}));
     }
     // ------------------------------------------------------------------ file saga (EMB-18b / NXDB-58.18)
-    {
+    if want("saga_fs") {
         let (er, nr) = (dir.join("fs-root-e"), dir.join("fs-root-n"));
         std::fs::create_dir_all(&er).unwrap();
         std::fs::create_dir_all(&nr).unwrap();
@@ -589,6 +593,216 @@ fn main() {
             "act_nxdb": pct(tn), "act_embodb": pct(te), "undo_nxdb": pct(un), "undo_embodb": pct(ue),
             "ok_actions": oks, "undos": undos, "undos_stopped_by_conflict": conflicts, "files_equal": te2.len(),
             "bytes_nxdb": tree_bytes(&dir.join("fs-body")), "bytes_embodb": tree_bytes(&dir.join("fs.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ curiosity (EMB-31 / NXDB-58.31)
+    if want("curiosity") {
+        let mut b = Body::create(&dir.join("cu-body")).unwrap();
+        let e = emb::curiosity::CuriosityExplorer::open(dir.join("cu.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 13);
+        assert_eq!(ncu::start_session(&mut b, "sb", false, 10).unwrap_err(), e.start_session("sb", false, 10).unwrap_err().0);
+        // A hidden 30x30 grid world with a few shortcuts; the explorer only sees edges of states it reached.
+        let side = 30u64;
+        let edges = |st: u64, r: &mut Rng| -> Vec<(String, String)> {
+            let (x, y) = (st % side, st / side);
+            let mut v = Vec::new();
+            if x + 1 < side { v.push(("east".to_string(), format!("s{}", st + 1))); }
+            if x > 0 { v.push(("west".to_string(), format!("s{}", st - 1))); }
+            if y + 1 < side { v.push(("south".to_string(), format!("s{}", st + side))); }
+            if y > 0 { v.push(("north".to_string(), format!("s{}", st - side))); }
+            if r.below(10) == 0 { v.push(("jump".to_string(), format!("s{}", r.below(side * side)))); }
+            v
+        };
+        let (mut tn, mut te, mut qn, mut qe) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut steps = 0usize;
+        for sess in 0..3 {
+            let sid = format!("sandbox-{sess}");
+            ncu::start_session(&mut b, &sid, true, 1500).unwrap();
+            e.start_session(&sid, true, 1500).unwrap();
+            let mut cur = 0u64;
+            loop {
+                let out = edges(cur, &mut r);
+                let outr: Vec<(&str, &str)> = out.iter().map(|(a, t)| (a.as_str(), t.as_str())).collect();
+                let st = format!("s{cur}");
+                let t = Instant::now();
+                let x = e.record_observation(&sid, &st, &outr).map_err(|er| er.0.to_string());
+                te.push(us(t));
+                let t = Instant::now();
+                let y = ncu::record_observation(&mut b, &sid, &st, &outr);
+                tn.push(us(t));
+                assert_eq!(serde_json::to_value(&y).unwrap(), serde_json::to_value(&x).unwrap(), "curiosity observe");
+                if x.is_err() {
+                    break;
+                }
+                steps += 1;
+                let t = Instant::now();
+                let x = e.next_step(&sid, &st).unwrap();
+                qe.push(us(t));
+                let t = Instant::now();
+                let y = ncu::next_step(&b, &sid, &st).unwrap();
+                qn.push(us(t));
+                same("curiosity next", &y, &x);
+                match x {
+                    Some(nf) => cur = nf.to_state[1..].parse().unwrap(),
+                    None => break,
+                }
+            }
+            same("curiosity stats", &ncu::stats(&b, &sid).unwrap(), &e.stats(&sid).unwrap());
+        }
+        let covered = ncu::stats(&b, "sandbox-0").unwrap().states_visited;
+        drop(b);
+        out.insert("curiosity".into(), json!({
+            "observe_nxdb": pct(tn), "observe_embodb": pct(te), "next_nxdb": pct(qn), "next_embodb": pct(qe),
+            "steps": steps, "states_covered_first_session": covered, "grid_states": side * side,
+            "bytes_nxdb": tree_bytes(&dir.join("cu-body")), "bytes_embodb": tree_bytes(&dir.join("cu.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ world atlas (EMB-27 / NXDB-58.27)
+    if want("world") {
+        let mut b = Body::create(&dir.join("wd-body")).unwrap();
+        let e = emb::world_atlas::WorldAtlas::open(dir.join("wd.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 17);
+        let doms = [
+            (emb::world_atlas::DeviceDomain::HomeAssistant, nwd::DeviceDomain::HomeAssistant),
+            (emb::world_atlas::DeviceDomain::RobotPose, nwd::DeviceDomain::RobotPose),
+            (emb::world_atlas::DeviceDomain::PhoneScreen, nwd::DeviceDomain::PhoneScreen),
+            (emb::world_atlas::DeviceDomain::SerialDevice, nwd::DeviceDomain::SerialDevice),
+        ];
+        let (mut wn, mut we) = (Vec::new(), Vec::new());
+        for d in 0..6 {
+            let dev = format!("device.{d}");
+            let (ed, nd) = doms[d % 4];
+            for s in 0..60 {
+                // Attributes 10 B .. 12 KiB, so some are kept files on the NXDB side.
+                let pad = if r.below(10) == 0 { 9000 + r.below(3000) } else { r.below(200) } as usize;
+                let props = json!({"s": s, "pad": "x".repeat(pad)}).to_string();
+                e.upsert_state(&dev, &format!("st{s}"), ed, &props).unwrap();
+                nwd::upsert_state(&mut b, &dev, &format!("st{s}"), nd, &props).unwrap();
+            }
+        }
+        for _ in 0..n {
+            let dev = format!("device.{}", r.below(6));
+            let (f, t) = (format!("st{}", r.below(60)), format!("st{}", r.below(60)));
+            // Few distinct costs and actions, so equal-cost routes (ties) are common.
+            let act = format!("act{}", r.below(4));
+            let (cost, rev) = (1 + r.below(5) as u32 * 100, r.below(4) != 0);
+            let t0 = Instant::now();
+            e.record_transition(&dev, &f, &t, &act, cost, rev).unwrap();
+            we.push(us(t0));
+            let t0 = Instant::now();
+            nwd::record_transition(&mut b, &dev, &f, &t, &act, cost, rev).unwrap();
+            wn.push(us(t0));
+        }
+        let (mut rn, mut re) = (Vec::new(), Vec::new());
+        let mut found = 0;
+        for _ in 0..n / 2 {
+            let dev = format!("device.{}", r.below(6));
+            let (f, t) = (format!("st{}", r.below(60)), format!("st{}", r.below(60)));
+            let t0 = Instant::now();
+            let x = e.find_route(&dev, &f, &t).unwrap();
+            re.push(us(t0));
+            let t0 = Instant::now();
+            let y = nwd::find_route(&b, &dev, &f, &t).unwrap();
+            rn.push(us(t0));
+            same("world route", &y, &x);
+            found += usize::from(x.is_some());
+        }
+        let strip = |v: Value| -> Value {
+            Value::Array(v.as_array().unwrap().iter().map(|n| { let mut n = n.clone(); n.as_object_mut().unwrap().remove("updated_ms"); n }).collect())
+        };
+        assert_eq!(strip(serde_json::to_value(nwd::list_states(&b, None).unwrap()).unwrap()),
+                   strip(serde_json::to_value(e.list_states(None).unwrap()).unwrap()), "world list");
+        drop(b);
+        out.insert("world".into(), json!({
+            "transition_nxdb": pct(wn), "transition_embodb": pct(we), "route_nxdb": pct(rn), "route_embodb": pct(re),
+            "routes_found": found, "routes_asked": n / 2,
+            "bytes_nxdb": tree_bytes(&dir.join("wd-body")), "bytes_embodb": tree_bytes(&dir.join("wd.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ demo capture (EMB-26 / NXDB-58.26)
+    if want("demo") {
+        let vkey = [seed as u8 ^ 0x33; 32];
+        let mut b = Body::create(&dir.join("dm-body")).unwrap();
+        let ea = emb::atlas::Atlas::open(dir.join("dm-atlas.sqlite")).unwrap();
+        let es = emb::skills::SkillLibrary::open(dir.join("dm-skills.sqlite")).unwrap();
+        let ev = emb::vault::Vault::open(dir.join("dm-vault.sqlite"), &vkey).unwrap();
+        let ed = emb::demo_capture::DemoCapture::open(dir.join("dm.sqlite")).unwrap();
+        let nv = nvt::Vault::new(&vkey).unwrap();
+        let mut r = Rng(seed ^ 19);
+        let secrets: Vec<String> = (0..6).map(|i| format!("secret-value-{i}-{}", r.below(1_000_000))).collect();
+        for (i, sv) in secrets.iter().enumerate() {
+            let pol = |allow: Vec<String>| (allow, false, 10u32);
+            let (al, af, mx) = pol(vec!["app:shop".into()]);
+            ev.put(&format!("f.s{i}"), sv, &emb::vault::Policy { allow: al.clone(), ask_first: af, max_per_day: mx }).unwrap();
+            nv.put(&mut b, &format!("f.s{i}"), sv, &nvt::Policy { allow: al, ask_first: af, max_per_day: mx }).unwrap();
+        }
+        // 40 screens: screen i has i % 7 + 1 buttons named after i, so every tree is a different state.
+        let screen = |i: usize| json!({"role": "window", "name": format!("Shop {i}"),
+            "children": (0..=(i % 7)).map(|k| json!({"role": "button", "name": format!("b{i}x{k}")})).collect::<Vec<_>>()});
+        let mut ids = Vec::new();
+        for i in 0..40 {
+            let x = ea.observe_tree("shop", &serde_json::from_value(screen(i)).unwrap()).unwrap();
+            let y = b.observe_tree("shop", &serde_json::from_value(screen(i)).unwrap()).unwrap();
+            assert_eq!(x.id, y.id);
+            ids.push(x.id);
+        }
+        let (mut tn, mut te, mut cn, mut ce) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut recorded, mut compiled) = (0usize, 0usize);
+        let demos = n / 10;
+        for d in 0..demos {
+            let len = 1 + r.below(6) as usize;
+            let mut cur = r.below(40) as usize;
+            let mut steps_e = Vec::new();
+            let mut steps_n = Vec::new();
+            for _ in 0..len {
+                let mut nxt = r.below(40) as usize;
+                if nxt == cur { nxt = (nxt + 1) % 40; }
+                let typed = match r.below(6) {
+                    0 => None,
+                    1 => Some(format!("pay {}", secrets[r.below(6) as usize])),
+                    2 => Some(format!("{} and {}", secrets[0], secrets[1])),
+                    3 => Some(format!("{{vault:f.s{}}}", r.below(6))),
+                    _ => Some(format!("plain text {}", r.below(100))),
+                };
+                let (kind, target) = ("click".to_string(), format!("button:b{cur}x0"));
+                steps_e.push(emb::demo_capture::DemoStepInput { from_state: ids[cur].clone(),
+                    action: emb::atlas::Action { kind: kind.clone(), target: target.clone() }, to_state: ids[nxt].clone(), typed_input: typed.clone() });
+                steps_n.push(ndm::DemoStepInput { from_state: ids[cur].clone(),
+                    action: nxdb::body_atlas::Action { kind, target }, to_state: ids[nxt].clone(), typed_input: typed });
+                cur = nxt;
+            }
+            let id = format!("demo{d}");
+            let use_vault = r.below(4) != 0;
+            let t = Instant::now();
+            let x = ed.record_demo(&id, "shop", true, &steps_e, use_vault.then_some(&ev)).map_err(|er| er.0.to_string());
+            te.push(us(t));
+            let t = Instant::now();
+            let y = ndm::record_demo(&mut b, &id, "shop", true, &steps_n, use_vault.then_some(&nv));
+            tn.push(us(t));
+            let norm = |v: Result<Value, String>| v;
+            let xv = norm(x.map(|(s, a)| json!([s, a.into_iter().collect::<std::collections::BTreeMap<_, _>>()])));
+            let yv = norm(y.map(|(s, a)| json!([s, a.into_iter().collect::<std::collections::BTreeMap<_, _>>()])));
+            assert_eq!(yv, xv, "demo record {d}");
+            if xv.is_ok() {
+                recorded += 1;
+                if d % 3 == 0 {
+                    let name = format!("skill{}", d % 60);
+                    let t = Instant::now();
+                    let x = ed.compile_to_skill(&id, &name, &ea, &es).map_err(|er| er.0.to_string());
+                    ce.push(us(t));
+                    let t = Instant::now();
+                    let y = ndm::compile_to_skill(&mut b, &id, &name);
+                    cn.push(us(t));
+                    assert_eq!(serde_json::to_value(&y).unwrap(), serde_json::to_value(&x).unwrap(), "demo compile {d}");
+                    compiled += usize::from(x.is_ok());
+                }
+                same("demo get", &ndm::get(&b, &id).unwrap(), &ed.get(&id).unwrap());
+            }
+        }
+        drop(b);
+        out.insert("demo".into(), json!({
+            "record_nxdb": pct(tn), "record_embodb": pct(te), "compile_nxdb": pct(cn), "compile_embodb": pct(ce),
+            "demos": demos, "recorded": recorded, "compiled": compiled,
+            "bytes_nxdb": tree_bytes(&dir.join("dm-body")),
+            "bytes_embodb": tree_bytes(&dir.join("dm.sqlite")) + tree_bytes(&dir.join("dm-atlas.sqlite"))
+                + tree_bytes(&dir.join("dm-skills.sqlite")) + tree_bytes(&dir.join("dm-vault.sqlite"))}));
     }
     println!("{}", Value::Object(out));
 }

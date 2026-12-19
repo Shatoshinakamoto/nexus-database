@@ -2,6 +2,26 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.26 / 27 / 31: demo capture, world atlas, curiosity)
+
+### Added
+- `crates/nxdb/src/body_curiosity.rs` (EMB-31): `start_session`, `record_observation`, `next_step`, `stats`; kinds
+  `cur_sess`, `cur_visit`, `cur_edge`; one observation is one journal record (embodb could leave a partial one).
+- `crates/nxdb/src/body_world.rs` (EMB-27): `upsert_state`, `record_transition`, `find_route`, `list_states`,
+  `get_state`; kinds `world_state` (attributes over 8 KiB kept as saga files), `world_edge`.
+- `crates/nxdb/src/body_demo.rs` (EMB-26): `record_demo`, `compile_to_skill`, `get`; kind `demo_trace`; vault leak
+  scan, atlas transitions and skill compile on the same body.
+- `Records::scan_text`: borrowed (key, JSON text) scan for hot readers (world routes went from 363-373 to 178-187 us
+  p50, embodb 227-233).
+- `stores` bench: curiosity, world and demo sections and an `--only` switch; research/nxdb58-stores-wave3d.md +
+  data/nxdb58/stores-wave3d.json: all answers equal on seeds 59-61.
+- Feature pages features/body-curiosity.md, body-world.md, body-demo.md.
+
+### Changed
+- `body_saga::SAGA_FILE_KINDS` also lists `world_state`, `demo_trace` and `doctwin_page` (kept bytes there survive
+  `files_gc`).
+- Plan rows NXDB-58.26, 58.27, 58.31 built.
+
 ## 2026-12-19 (NXDB-58.18 file-acting saga journal)
 
 ### Added

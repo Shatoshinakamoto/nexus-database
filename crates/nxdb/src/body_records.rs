@@ -206,6 +206,17 @@ impl Records {
         Ok(())
     }
 
+    /// Entries of `kind` whose key starts with `prefix`, in key order, as (key, canonical JSON text) borrowed from
+    /// the faculty: a hot reader decodes the text straight into its own type (no `serde_json::Value` copy).
+    pub fn scan_text<'a>(&'a self, kind: &str, prefix: &str) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+        let from = map_key(kind, prefix);
+        let skip = kind.len() + 1;
+        self.map
+            .range(from.clone()..)
+            .take_while(move |(k, _)| k.starts_with(&from))
+            .map(move |(k, v)| (&k[skip..], v.as_str()))
+    }
+
     /// Entries of every kind.
     pub fn len(&self) -> usize {
         self.map.len()

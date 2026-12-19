@@ -1,0 +1,289 @@
+{
+ "rows": "NXDB-58.26 demo, 58.27 world, 58.31 curiosity",
+ "date": "2026-12-19",
+ "bench": "stores --only curiosity,world,demo --seed N (release)",
+ "seeds": {
+  "59": {
+   "curiosity": {
+    "bytes_embodb": 909312,
+    "bytes_nxdb": 5309843,
+    "grid_states": 900,
+    "next_embodb": {
+     "mean_us": 76.81433244444449,
+     "n": 4500,
+     "p50_us": 69.223,
+     "p99_us": 162.62300000000002
+    },
+    "next_nxdb": {
+     "mean_us": 19.60588022222217,
+     "n": 4500,
+     "p50_us": 17.703999999999997,
+     "p99_us": 52.24
+    },
+    "observe_embodb": {
+     "mean_us": 2862.069347111119,
+     "n": 4500,
+     "p50_us": 2889.623,
+     "p99_us": 7578.29
+    },
+    "observe_nxdb": {
+     "mean_us": 241.2996873333335,
+     "n": 4500,
+     "p50_us": 167.303,
+     "p99_us": 1137.882
+    },
+    "states_covered_first_session": 858,
+    "steps": 4500
+   },
+   "world": {
+    "bytes_embodb": 716800,
+    "bytes_nxdb": 1802806,
+    "route_embodb": {
+     "mean_us": 255.96622900000006,
+     "n": 1000,
+     "p50_us": 231.707,
+     "p99_us": 471.673
+    },
+    "route_nxdb": {
+     "mean_us": 199.36031200000002,
+     "n": 1000,
+     "p50_us": 183.229,
+     "p99_us": 346.924
+    },
+    "routes_asked": 1000,
+    "routes_found": 995,
+    "transition_embodb": {
+     "mean_us": 566.7437780000001,
+     "n": 2000,
+     "p50_us": 509.213,
+     "p99_us": 1720.1409999999998
+    },
+    "transition_nxdb": {
+     "mean_us": 121.49718549999983,
+     "n": 2000,
+     "p50_us": 94.256,
+     "p99_us": 404.126
+    }
+   },
+   "demo": {
+    "bytes_embodb": 196608,
+    "bytes_nxdb": 223855,
+    "compile_embodb": {
+     "mean_us": 2418.7354782608695,
+     "n": 23,
+     "p50_us": 2239.018,
+     "p99_us": 5383.382
+    },
+    "compile_nxdb": {
+     "mean_us": 457.61821739130437,
+     "n": 23,
+     "p50_us": 403.824,
+     "p99_us": 866.996
+    },
+    "compiled": 15,
+    "demos": 200,
+    "record_embodb": {
+     "mean_us": 267.53156999999993,
+     "n": 200,
+     "p50_us": 39.6,
+     "p99_us": 1100.305
+    },
+    "record_nxdb": {
+     "mean_us": 134.23913999999996,
+     "n": 200,
+     "p50_us": 32.589999999999996,
+     "p99_us": 707.273
+    },
+    "recorded": 80
+   }
+  },
+  "60": {
+   "curiosity": {
+    "bytes_embodb": 913408,
+    "bytes_nxdb": 5224121,
+    "grid_states": 900,
+    "next_embodb": {
+     "mean_us": 81.06457333333336,
+     "n": 4500,
+     "p50_us": 76.607,
+     "p99_us": 157.914
+    },
+    "next_nxdb": {
+     "mean_us": 20.555987111111072,
+     "n": 4500,
+     "p50_us": 19.108999999999998,
+     "p99_us": 49.138000000000005
+    },
+    "observe_embodb": {
+     "mean_us": 2941.0340282222223,
+     "n": 4500,
+     "p50_us": 2947.678,
+     "p99_us": 7889.966
+    },
+    "observe_nxdb": {
+     "mean_us": 281.5654666666669,
+     "n": 4500,
+     "p50_us": 176.984,
+     "p99_us": 1104.881
+    },
+    "states_covered_first_session": 809,
+    "steps": 4500
+   },
+   "world": {
+    "bytes_embodb": 745472,
+    "bytes_nxdb": 1835229,
+    "route_embodb": {
+     "mean_us": 248.59487300000023,
+     "n": 1000,
+     "p50_us": 233.1,
+     "p99_us": 402.149
+    },
+    "route_nxdb": {
+     "mean_us": 198.73855900000024,
+     "n": 1000,
+     "p50_us": 187.25099999999998,
+     "p99_us": 349.17
+    },
+    "routes_asked": 1000,
+    "routes_found": 991,
+    "transition_embodb": {
+     "mean_us": 626.4493149999992,
+     "n": 2000,
+     "p50_us": 568.13,
+     "p99_us": 1752.101
+    },
+    "transition_nxdb": {
+     "mean_us": 143.8828899999999,
+     "n": 2000,
+     "p50_us": 105.123,
+     "p99_us": 614.422
+    }
+   },
+   "demo": {
+    "bytes_embodb": 208896,
+    "bytes_nxdb": 253938,
+    "compile_embodb": {
+     "mean_us": 2987.057068965518,
+     "n": 29,
+     "p50_us": 2616.234,
+     "p99_us": 7691.963
+    },
+    "compile_nxdb": {
+     "mean_us": 490.51806896551716,
+     "n": 29,
+     "p50_us": 449.671,
+     "p99_us": 1741.3990000000001
+    },
+    "compiled": 17,
+    "demos": 200,
+    "record_embodb": {
+     "mean_us": 334.79853499999996,
+     "n": 200,
+     "p50_us": 50.969,
+     "p99_us": 1413.034
+    },
+    "record_nxdb": {
+     "mean_us": 180.32017,
+     "n": 200,
+     "p50_us": 37.631,
+     "p99_us": 1065.669
+    },
+    "recorded": 89
+   }
+  },
+  "61": {
+   "curiosity": {
+    "bytes_embodb": 913408,
+    "bytes_nxdb": 5305197,
+    "grid_states": 900,
+    "next_embodb": {
+     "mean_us": 79.88864488888855,
+     "n": 4500,
+     "p50_us": 73.62700000000001,
+     "p99_us": 157.793
+    },
+    "next_nxdb": {
+     "mean_us": 20.439670444444435,
+     "n": 4500,
+     "p50_us": 18.468999999999998,
+     "p99_us": 51.11600000000001
+    },
+    "observe_embodb": {
+     "mean_us": 2809.086467555553,
+     "n": 4500,
+     "p50_us": 2774.992,
+     "p99_us": 7839.37
+    },
+    "observe_nxdb": {
+     "mean_us": 237.50124244444405,
+     "n": 4500,
+     "p50_us": 167.667,
+     "p99_us": 1166.511
+    },
+    "states_covered_first_session": 873,
+    "steps": 4500
+   },
+   "world": {
+    "bytes_embodb": 634880,
+    "bytes_nxdb": 1726622,
+    "route_embodb": {
+     "mean_us": 239.59372500000018,
+     "n": 1000,
+     "p50_us": 227.077,
+     "p99_us": 406.147
+    },
+    "route_nxdb": {
+     "mean_us": 187.644941,
+     "n": 1000,
+     "p50_us": 178.232,
+     "p99_us": 319.846
+    },
+    "routes_asked": 1000,
+    "routes_found": 995,
+    "transition_embodb": {
+     "mean_us": 637.2300219999993,
+     "n": 2000,
+     "p50_us": 578.784,
+     "p99_us": 1815.608
+    },
+    "transition_nxdb": {
+     "mean_us": 141.9310690000001,
+     "n": 2000,
+     "p50_us": 103.297,
+     "p99_us": 484.147
+    }
+   },
+   "demo": {
+    "bytes_embodb": 196608,
+    "bytes_nxdb": 224985,
+    "compile_embodb": {
+     "mean_us": 3623.9120370370374,
+     "n": 27,
+     "p50_us": 3669.963,
+     "p99_us": 6216.272
+    },
+    "compile_nxdb": {
+     "mean_us": 569.3239629629629,
+     "n": 27,
+     "p50_us": 581.3520000000001,
+     "p99_us": 1090.6200000000001
+    },
+    "compiled": 14,
+    "demos": 200,
+    "record_embodb": {
+     "mean_us": 380.68746999999996,
+     "n": 200,
+     "p50_us": 50.534,
+     "p99_us": 2577.685
+    },
+    "record_nxdb": {
+     "mean_us": 197.96826,
+     "n": 200,
+     "p50_us": 32.042,
+     "p99_us": 1954.2240000000002
+    },
+    "recorded": 78
+   }
+  }
+ }
+}

@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-19 — Demo capture, world atlas and curiosity on the body (NXDB-58.26/27/31)
+- **Type:** hardening (new modules: consent-gated capture, sandbox-gated exploration, device attributes)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-190, CWE-312, CWE-359, CWE-400, CWE-703, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_demo.rs`, `body_world.rs`, `body_curiosity.rs` (new), `body_records.rs`
+  (`scan_text`), `body_saga.rs` (`SAGA_FILE_KINDS`)
+- **What changed:** demos need the person's consent and every typed text passes the vault leak scan (one vault value
+  becomes its handle, several refuse, the whole stored text is scanned again); exploration refuses to run outside a
+  sandbox or past its budget, and one observation is written all or nothing (embodb could leave a partial one);
+  device attributes are allow-listed domains with bounded, valid JSON, costs saturate.
+- **Why it is secure now:** consent and sandbox gates (NIST AC-3, OWASP LLM06); no secret at rest in demos
+  (CWE-312, CWE-359); bounded inputs (CWE-20, CWE-400, CWE-770); fail closed on damaged records (CWE-703).
+- **Verification:** `cargo test --offline --lib` (3 new tests, one reads every body file for the scrubbed vault
+  value); bench `stores --only curiosity,world,demo` seeds 59-61: all answers equal to nexus-embodb
+  (research/nxdb58-stores-wave3d.md).
+
 ## 2026-12-19 — File-acting saga journal on the body (NXDB-58.18, `saga_fs`)
 - **Type:** hardening (new module that writes, moves and deletes files for an agent)
 - **CVE / CWE / advisory:** none; considered CWE-22, CWE-59, CWE-362, CWE-367, CWE-377, CWE-400, CWE-703,

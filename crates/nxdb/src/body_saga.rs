@@ -57,9 +57,18 @@ pub const KIND_ROLLBACK: &str = "saga_rollback";
 /// Records kind of the counters (`seq`, `rollback`).
 pub const KIND_META: &str = "saga_meta";
 /// Record kinds whose values may name saga files: this module's steps and the file-journal steps of
-/// `body_saga_fs` (kind `saga_fs_step`) and the rehearsal runs of `body_rehearsal` (kind `reh_run`, whose large
-/// diffs are kept files too), so `files_gc` never removes a file any of them still names.
-pub const SAGA_FILE_KINDS: [&str; 3] = [KIND_STEP, "saga_fs_step", "reh_run"];
+/// `body_saga_fs` (kind `saga_fs_step`), the rehearsal runs of `body_rehearsal` (kind `reh_run`, whose large
+/// diffs are kept files too), large device attributes of `body_world` (`world_state`), demo steps of `body_demo`
+/// (`demo_trace`) and document twin pages (`doctwin_page`), so `files_gc` never removes a file any of them still
+/// names.
+pub const SAGA_FILE_KINDS: [&str; 6] = [
+    KIND_STEP,
+    "saga_fs_step",
+    "reh_run",
+    "world_state",
+    "demo_trace",
+    "doctwin_page",
+];
 /// Subfolder of the body folder that keeps saga bytes too large for a record value.
 pub const FILES_DIR: &str = "saga-files";
 /// Bytes kept inline (hex) in a record; larger ones go to `saga-files/`.
