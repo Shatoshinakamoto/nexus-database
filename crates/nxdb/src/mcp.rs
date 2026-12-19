@@ -34,6 +34,11 @@
 //     characters, at most 1,000 segments listed (CWE-400).
 //   - Fixed error codes, never file contents or paths outside what the client sent (CWE-209).
 //   - Signature checks are deny by default: with no trusted keys configured, `signature_file` is refused.
+//   - NXDB-58.15: `--pack-inbox DIR` (with `--allow-write`) turns on ONE non-tool method, `nxdb/pack_import`, for the
+//     runtime that spawned this server (swarm pack share, EMB-15). It is never listed as a tool, so a model driving
+//     `tools/call` cannot reach it (OWASP LLM06); the pack is named by a file name only (64 lower-hex + `.pack`, no
+//     path, CWE-22) inside the operator's canonical inbox; trusted keys are 64-hex, at most 1,000 (CWE-20, CWE-400);
+//     every import and refusal leaves one JSON audit line on stderr (NIST AU-2, fixed codes only, CWE-117).
 // Dependencies: serde_json (pinned); crate modules store, partition, sign, guards, feasibility, mcp_body. No new
 //          dependency.
 // =============================================================================
@@ -97,6 +102,8 @@ pub struct Server {
     store_write: bool,
     max_writes: u64,
     writes: std::sync::atomic::AtomicU64,
+    /// NXDB-58.15: canonical folder the runtime puts received swarm packs in (None: `nxdb/pack_import` is off).
+    pack_inbox: Option<PathBuf>,
 }
 
 /// Store names: 1..32 of lower-case letters, digits, `_` and `-`.
@@ -135,6 +142,83 @@ impl Server {
             store_write: false,
             max_writes: DEFAULT_MAX_WRITES,
             writes: std::sync::atomic::AtomicU64::new(0),
+            pack_inbox: None,
+        })
+    }
+
+    /// NXDB-58.15: turns on the `nxdb/pack_import` method for packs in `dir` (canonicalised here; it must exist).
+    ///
+    /// # Errors
+    /// `--pack-inbox needs --body and --allow-write` when this server has no writable body; `cannot open the pack
+    /// inbox` when `dir` cannot be resolved.
+    ///
+    /// Security: off unless the operator names the folder (deny by default, NIST CM-7); the method is not a tool.
+    pub fn with_pack_inbox(mut self, dir: &Path) -> Result<Server, String> {
+        let writable = self.body.as_ref().and_then(|b| b.lock().ok()).is_some_and(|b| b.can_write());
+        if !writable {
+            return Err("--pack-inbox needs --body and --allow-write".into());
+        }
+        self.pack_inbox = Some(dir.canonicalize().map_err(|_| "cannot open the pack inbox".to_string())?);
+        Ok(self)
+    }
+
+    /// The `nxdb/pack_import` method: `{"file": "<64 hex>.pack", "trusted": [hex64...], "require_pq": bool?}` ->
+    /// `{"report": ImportReport}` or `{"error": code}`. The caller drops this node's own packs before (the runtime's
+    /// `own_pack` check); only the listed keys are trusted here.
+    ///
+    /// Security: see the file header (NXDB-58.15). Arguments are checked before any file is opened.
+    fn pack_import(&self, params: Option<&Value>) -> Result<Value, (i64, &'static str)> {
+        let inbox = self.pack_inbox.as_ref().ok_or((-32601, "method not found"))?;
+        let hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let p = params.and_then(Value::as_object).ok_or((-32602, "invalid params"))?;
+        // SECURITY: a bare file name of a fixed shape, never a path (CWE-22).
+        let file = p
+            .get("file")
+            .and_then(Value::as_str)
+            .filter(|f| f.strip_suffix(".pack").is_some_and(|h| hex64(h) && h.bytes().all(|b| !b.is_ascii_uppercase())))
+            .ok_or((-32602, "invalid params"))?;
+        let trusted: Vec<String> = match p.get("trusted") {
+            Some(Value::Array(a)) if a.len() <= 1000 => a
+                .iter()
+                .map(|v| v.as_str().filter(|k| hex64(k)).map(str::to_ascii_lowercase))
+                .collect::<Option<Vec<_>>>()
+                .ok_or((-32602, "invalid params"))?,
+            None => Vec::new(),
+            _ => return Err((-32602, "invalid params")),
+        };
+        // SECURITY: unknown parameters are refused, not ignored (CWE-20).
+        if p.keys().any(|k| !matches!(k.as_str(), "file" | "trusted" | "require_pq")) {
+            return Err((-32602, "invalid params"));
+        }
+        let require_pq = match p.get("require_pq") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            _ => return Err((-32602, "invalid params")),
+        };
+        let mut b = self.body.as_ref().and_then(|b| b.lock().ok()).ok_or((-32603, "internal error"))?;
+        let policy = crate::body_pack::Policy { require_pq };
+        Ok(match b.pack_import(&inbox.join(file), &trusted, policy) {
+            Ok(rep) => {
+                // NIST AU-2: an import from another node is security-relevant; counts and publisher only.
+                let line = json!({"ts_ms": sign::now_ms(), "event": "nxdb_pack_imported", "publisher": rep.publisher,
+                                  "post_quantum": rep.post_quantum});
+                eprintln!("{line}");
+                json!({"report": rep})
+            }
+            Err(code) => {
+                // SECURITY: only a fixed-shape code leaves this process (CWE-117, CWE-209).
+                let code = if !code.is_empty()
+                    && code.len() <= 48
+                    && code.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+                {
+                    code
+                } else {
+                    "refused".to_string()
+                };
+                let line = json!({"ts_ms": sign::now_ms(), "event": "nxdb_pack_import_refused", "code": code});
+                eprintln!("{line}");
+                json!({"error": code})
+            }
         })
     }
 
@@ -378,6 +462,7 @@ impl Server {
                     }
                 })
             }
+            "nxdb/pack_import" => self.pack_import(msg.get("params")),
             _ => Err((-32601, "method not found")),
         };
         Some(match result {

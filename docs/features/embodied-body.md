@@ -48,6 +48,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.14, packs** (`body_pack.rs`, EMB-14): signed packs of the atlas and skills in nexus-embodb's own format
   (Ed25519 or hybrid Ed25519 + ML-DSA-65); import writes peer data (`atlas_peer` records, peer skills, counts capped
   at 3). Own page: [body-pack.md](body-pack.md).
+* **NXDB-58.15, swarm share**: nexus-engine's EMB-15 swarm share works on the body (`backend: "nxdb"`): export by a
+  jailed `nxdb body pack export --out -`, import through the writer's non-tool `nxdb/pack_import` method
+  (`nxdb mcp --pack-inbox`). See [body-pack.md](body-pack.md#swarm-sharing-from-an-nxdb-body-nxdb-5815).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).

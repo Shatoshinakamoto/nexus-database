@@ -1,5 +1,24 @@
 # Security log
 
+## 2026-12-19 — Swarm pack import into an NXDB body only through a non-tool writer method (NXDB-58.15)
+- **Type:** hardening (new input path with its controls)
+- **CVE / CWE / advisory:** none; CWE-22, CWE-20, CWE-88, CWE-345, CWE-347, CWE-117, CWE-400; OWASP LLM06
+- **Severity:** none (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/{mcp.rs,mcp_body.rs,bin/nxdb.rs}`; nexus-engine `crates/nexus-runtime/src/{embodb_share.rs,embodb_nxdb.rs}`
+- **What changed:** the runtime's swarm share can import peers' packs into an NXDB body. Because the runtime's
+  `nxdb mcp --allow-write` helper holds the body's writer lock, the import goes through it, via a JSON-RPC method
+  that exists only with `--pack-inbox DIR` and is never a tool (not listed, not reachable by `tools/call`), so a
+  model driving the MCP session cannot import packs. The method takes only a bare `<64 lower hex>.pack` name inside
+  the canonical inbox (no paths), at most 1,000 trusted keys of 64 hex, a boolean `require_pq`; unknown parameters
+  are refused. The pack is verified in full again by `body_pack::import` (both signatures, trusted publisher, every
+  digest, Merkle root, every row, peer counts capped at 3). Each import or refusal writes one JSON audit line with
+  the publisher key or a fixed code. Export for sharing runs `nxdb body pack export --out -` in the runtime's
+  read-only jail; app names that start with `-` are never passed as arguments.
+- **Why it is secure now:** deny by default and least privilege (NIST AC-3, AC-6, CM-7), integrity checks before
+  use (NIST SI-7, SI-10), audit of imports (NIST AU-2), no path from the wire (CWE-22).
+- **Verification:** `cargo test -p nxdb --test body_pack` (7 pass, incl. the method's refusals); nexus-engine
+  `tests/embodb_swarm_lab_nxdb.rs` over the real swarm transport (pass; HistoryTest run in nexus-engine).
+
 ## 2026-12-19 — Signed embodied packs: hybrid signatures, deny-by-default trust, capped peer evidence (NXDB-58.14)
 - **Type:** hardening (new feature with its controls)
 - **CVE / CWE / advisory:** none; CWE-345, CWE-347, CWE-757, CWE-636, CWE-400, CWE-359, CWE-732, CWE-59, CWE-367,

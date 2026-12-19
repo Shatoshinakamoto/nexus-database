@@ -1,4 +1,4 @@
-# Signed embodied packs (NXDB-58.14)
+# Signed embodied packs (NXDB-58.14, swarm share NXDB-58.15)
 
 ## 1. Overview
 
@@ -80,6 +80,40 @@ v2 segments are counted, not stored, as in embodb: the gateway commons serves th
 * An edge this body already knows keeps its local counts.
 * The first local outcome of a peer edge replaces its counts. From then on the edge is this body's own and can be
   exported.
+
+### Swarm sharing from an NXDB body (NXDB-58.15)
+
+With nexus-engine's `embodb.json` `backend: "nxdb"`, the runtime's EMB-15 swarm share (`embodb_share.rs`) works on
+the NXDB body with embodb's rules (only listed apps, deny-by-default trust, peer counts capped at 3, never re-shared):
+
+```mermaid
+sequenceDiagram
+    participant A as Runtime A (nxdb backend)
+    participant XA as nxdb (read-only jail)
+    participant S as NEXUS swarm (share.skills)
+    participant B as Runtime B (nxdb backend)
+    participant HB as B's nxdb mcp writer (store-writer jail)
+    A->>XA: body pack export <body> --key-dir <embodb dir> --app ... --out -
+    XA-->>A: signed hybrid pack (stdout, capped 64 MiB)
+    A->>S: publish (egress secret check first)
+    S-->>B: pack bytes (untrusted)
+    B->>B: verify signatures, trusted key, digests, v2 content (nexus-embodb checks)
+    B->>HB: write <inbox>/<sha256>.pack, then nxdb/pack_import {file, trusted}
+    HB-->>B: import report (verified again, peer rows)
+    B->>B: delete the inbox file
+```
+
+* **Export** is a one-shot `nxdb body pack export ... --out -` (the pack on stdout) in the read-only jail. The keys
+  are the embodb backend's files in the embodb folder (created first by the runtime), so a node keeps one publisher
+  identity whichever backend it uses. App names starting with `-` are never passed (CWE-88).
+* **Import** must go through the process that holds the body's writer lock: the runtime's `nxdb mcp --allow-write`
+  helper, started with `--pack-inbox <embodb dir>/nxdb-inbox`. That turns on one JSON-RPC method,
+  `nxdb/pack_import`, which is **not a tool**: it is never listed, `tools/call` cannot reach it, so a model cannot
+  import packs (OWASP LLM06). It takes a bare file name (`<64 lower hex>.pack`) inside the inbox, the person's
+  trusted keys and the `require_pq` switch; unknown parameters are refused. The jail adds the inbox as a read root
+  only. Each import and refusal leaves one JSON audit line on stderr.
+* **Mixed swarms** work both ways: an NXDB node's pack imports into an embodb node and the other way round
+  (nexus-engine `tests/embodb_swarm_lab_nxdb.rs`).
 
 ## 3. How it is secure
 

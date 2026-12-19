@@ -443,3 +443,104 @@ fn large_atlas_is_written_in_several_records() {
     let v = Body::verify(&db).unwrap();
     assert!(v.records > 2, "split into several records: {}", v.records);
 }
+
+/// NXDB-58.15: the runtime's swarm share hands a received pack to the writer server through `nxdb/pack_import`.
+/// The method exists only with `--pack-inbox` on a writable body, is never a tool (a model's `tools/call` cannot
+/// reach it), takes a bare `<64 hex>.pack` name inside the inbox (no paths), and keeps every import rule.
+#[test]
+fn pack_import_method_is_runtime_only_and_keeps_the_rules() {
+    use nxdb::guards::Registry;
+    use nxdb::mcp::Server;
+    use nxdb::mcp_body::BodyTools;
+    use serde_json::{json, Value};
+
+    let t = tmp("inbox");
+    let (da, db, inbox) = (t.0.join("a"), t.0.join("b"), t.0.join("inbox"));
+    std::fs::create_dir_all(&inbox).unwrap();
+    let mut a = Body::create(&da).unwrap();
+    let ids = learn(&mut a, 4);
+    a.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let (k, pq) = keys(&t.0.join("keys"), &da);
+    let pk = body_pack::public_key_hex(&k);
+    let p = body_pack::export(&a, &apps(), ExportOptions::default(), &k, Some(&pq)).unwrap();
+    drop(a);
+    let name = format!("{}.pack", "ab".repeat(32));
+    body_pack::write_file(&inbox.join(&name), &p).unwrap();
+    Body::create(&db).unwrap();
+
+    // A read-only server cannot get the method.
+    let ro = Server::new(Default::default(), None, Vec::new(), Registry::new())
+        .unwrap()
+        .with_body(BodyTools::open(Some(&db), None, None, false).unwrap());
+    assert!(ro.with_pack_inbox(&inbox).is_err());
+
+    let srv = |inbox_on: bool| {
+        let s = Server::new(Default::default(), None, Vec::new(), Registry::new())
+            .unwrap()
+            .with_body(BodyTools::open(Some(&db), None, None, true).unwrap());
+        if inbox_on {
+            s.with_pack_inbox(&inbox).unwrap()
+        } else {
+            s
+        }
+    };
+    let call = |s: &Server, params: Value| -> Value {
+        s.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "nxdb/pack_import", "params": params}))
+            .unwrap()
+    };
+    // Without --pack-inbox the method does not exist.
+    {
+        let s = srv(false);
+        let r = call(&s, json!({"file": name, "trusted": [pk]}));
+        assert_eq!(r["error"]["code"], -32601);
+    }
+    let s = srv(true);
+    // Never listed, never callable as a tool.
+    let list = s
+        .handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+        .unwrap();
+    assert!(!list.to_string().contains("pack_import"));
+    let as_tool = s
+        .handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "nxdb/pack_import", "arguments": {"file": name}}}))
+        .unwrap();
+    assert_eq!(as_tool["result"]["isError"], true);
+    // SECURITY: names only, of one shape (CWE-22); keys of one shape (CWE-20).
+    for bad in [
+        json!({"file": "../a/journal"}),
+        json!({"file": format!("{}.pack", "AB".repeat(32))}),
+        json!({"file": format!("x/{name}")}),
+        json!({"file": name, "trusted": ["nothex"]}),
+        json!({"file": name, "own_key": pk}),
+        json!({"file": name, "require_pq": "yes"}),
+        json!("not an object"),
+    ] {
+        assert_eq!(call(&s, bad.clone())["error"]["code"], -32602, "{bad}");
+    }
+    // Deny by default: no trusted key, nothing written.
+    assert_eq!(
+        call(&s, json!({"file": name}))["result"]["error"],
+        "untrusted_publisher"
+    );
+    // Missing file: a fixed code.
+    let missing = format!("{}.pack", "cd".repeat(32));
+    assert_eq!(
+        call(&s, json!({"file": missing, "trusted": [pk]}))["result"]["error"],
+        "io"
+    );
+    // Trusted: imported as peer data.
+    let r = call(
+        &s,
+        json!({"file": name, "trusted": [pk.to_ascii_uppercase()], "require_pq": true}),
+    );
+    let rep = &r["result"]["report"];
+    assert_eq!(rep["publisher"], pk);
+    assert_eq!(rep["post_quantum"], true);
+    assert_eq!(rep["atlas"]["states_added"], 5);
+    assert_eq!(rep["skills_added"].as_array().unwrap().len(), 1);
+    drop(s);
+    let b = Body::open(&db).unwrap();
+    assert_eq!(b.atlas().unwrap().stats().states, 5);
+    drop(b);
+    Body::verify(&db).unwrap();
+}

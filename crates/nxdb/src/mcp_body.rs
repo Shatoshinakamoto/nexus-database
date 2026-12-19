@@ -745,6 +745,40 @@ impl BodyTools {
         Ok(self)
     }
 
+    /// NXDB-58.15: verifies and imports a signed embodied pack (swarm share, EMB-15) into this server's body. Not a
+    /// tool: only the runtime that spawned this server reaches it, through the `nxdb/pack_import` method that
+    /// `nxdb mcp --pack-inbox DIR` turns on (mcp.rs), because this process holds the body's writer lock.
+    ///
+    /// `pack` is a file the caller placed in the inbox (read with a size cap, links refused); `trusted` are the
+    /// publisher keys the person listed (only those are trusted).
+    ///
+    /// # Errors
+    /// `unknown_tool` without `--allow-write` (no writer, nothing may change), `not_configured` without a body, and
+    /// every code of [`body_pack::import`] (`untrusted_publisher`, `bad_pack`, `pq_required`, ...).
+    ///
+    /// Security: the pack is untrusted bytes; [`body_pack::import`] checks both signatures, the publisher against
+    /// `trusted` (deny by default), every segment digest and the Merkle root, then each row, with peer counts capped
+    /// (NIST AC-3, SI-7; CWE-345, CWE-347, CWE-20).
+    pub fn pack_import(
+        &mut self,
+        pack: &Path,
+        trusted: &[String],
+        policy: crate::body_pack::Policy,
+    ) -> Result<crate::body_pack::ImportReport, String> {
+        // SECURITY: a read-only server never writes (NIST AC-6).
+        if !self.allow_write {
+            return Err("unknown_tool".into());
+        }
+        let body = self.body.as_mut().ok_or_else(|| "not_configured".to_string())?;
+        let p = crate::body_pack::read_file(pack)?;
+        crate::body_pack::import(body, &p, trusted, None, None, policy)
+    }
+
+    /// True when this server holds a body with its writer lock (`--allow-write`).
+    pub fn can_write(&self) -> bool {
+        self.allow_write && self.body.is_some()
+    }
+
     /// True when the operator configured nothing (no body, no code root).
     pub fn is_empty(&self) -> bool {
         self.body.is_none() && self.code.is_none()

@@ -83,6 +83,7 @@ const USAGE: &str = "usage:
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
            [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice]
            [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
+           [--pack-inbox DIR]   (needs --body and --allow-write: method nxdb/pack_import for the runtime's swarm share)
   nxdb db init <new-db-dir> --name NAME
   nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
   nxdb db verify <db-dir> [--generation N] [--full]
@@ -1547,6 +1548,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             } else if flag(args, "--max-writes").is_some() {
                 return Err(usage("--max-writes needs --allow-store-write"));
             }
+            // NXDB-58.15: the runtime's swarm pack share hands received packs to this writer through one non-tool
+            // method (`nxdb/pack_import`), off unless the operator names the inbox folder (NIST CM-7).
+            if let Some(inbox) = flag(args, "--pack-inbox") {
+                srv = srv.with_pack_inbox(Path::new(inbox)).map_err(|e| usage(&e))?;
+            }
             mcp::serve(&srv, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| rt(e.to_string()))
         }
         Some("db") => {
@@ -2282,6 +2288,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             };
                             let b = Body::open(d).map_err(rt)?;
                             let p = body_pack::export(&b, &apps, opt, &k, pq.as_ref()).map_err(rt)?;
+                            // NXDB-58.15: `--out -` writes the pack to stdout (the runtime's swarm share reads it
+                            // from a jailed child that may not create files).
+                            if out == "-" {
+                                println!("{}", serde_json::to_string(&p).map_err(|_| rt("io".into()))?);
+                                return Ok(());
+                            }
                             body_pack::write_file(Path::new(out), &p).map_err(rt)?;
                             let segs: Vec<&String> = p.segments.keys().collect();
                             print(&serde_json::json!({"written": out, "publisher": p.public_key,

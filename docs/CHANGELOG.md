@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.15 swarm share on NXDB packs)
+
+### Added
+- `nxdb mcp --pack-inbox DIR` (needs `--body` and `--allow-write`): one non-tool JSON-RPC method `nxdb/pack_import`
+  (`{file: "<64 hex>.pack", trusted: [...], require_pq?}`) so the runtime's swarm share hands received packs to the
+  process that holds the body's writer lock; `Server::with_pack_inbox`, `BodyTools::pack_import` / `can_write`.
+- `nxdb body pack export --out -` prints the pack on stdout (for a jailed child that may not create files).
+- Test `pack_import_method_is_runtime_only_and_keeps_the_rules` in `tests/body_pack.rs` (7 tests).
+
+### Changed
+- Plan row NXDB-58.15 BUILT: nexus-engine `embodb_share.rs` shares and imports packs with `backend: "nxdb"`; two-node
+  swarm lab `tests/embodb_swarm_lab_nxdb.rs` (nxdb to nxdb, nxdb to embodb, embodb to nxdb).
+
 ## 2026-12-19 (NXDB-58.14 signed embodied packs)
 
 ### Added
