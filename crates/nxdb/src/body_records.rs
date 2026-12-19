@@ -34,8 +34,9 @@ pub const MAX_KEY_BYTES: usize = 512;
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
 /// Most entries one body keeps (all kinds together).
 pub const MAX_ENTRIES: usize = 500_000;
-/// Most sets one change (one journal record) carries.
-pub const MAX_SETS: usize = 64;
+/// Most sets one change (one journal record) carries. 128 so a vault fill of 64 distinct handles (one rate record
+/// each plus the use log) is still one record; a record line stays bounded (128 x 16 KiB worst case).
+pub const MAX_SETS: usize = 128;
 /// Longest checkpoint key: `<kind>\n<key>`.
 pub(crate) const MAX_MAP_KEY_BYTES: usize = MAX_KIND_BYTES + 1 + MAX_KEY_BYTES;
 
