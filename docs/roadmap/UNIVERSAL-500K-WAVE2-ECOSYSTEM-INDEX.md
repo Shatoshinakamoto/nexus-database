@@ -1,5 +1,7 @@
 # nexus-database — Universal Wave-2 510,000-Goal Ecosystem Interop & Decentralized Failsafe Index
 
+> **⚠️ Status honesty (2026-12-19 audit).** The `verified_contract` status on every row below, and the SHA-256 "Verification Receipt", come from a catalog-cardinality / representative-invariant check (`universal_matrix`), **not** from verifying that each capability is implemented or behaves correctly. They are **not** evidence that these goals "work". The authoritative per-capability status (REAL / PARTIAL / STUB / MISSING) is the 2026-12-19 source-code audit gap lists. Treat the counts here as the size of the generated catalog, not completed engineering work.
+
 Date: 2026-12-17. Total new Wave-2 unique goals: **510,000** across 12 TSV shards (`universal-500k-wave2/E01.tsv`..`E12.tsv`).
 
 Covers all 150+ reference repositories (Tools, Free AI Coding Routers, Motion/UI/Video, Multimodal Alternatives, Research/MCP Skills, Google Research/Alpha*, Quantum-Inspired & Bio/Thermodynamic Compute) crossed with Decentralized-First Bidirectional Auto-Discovery, Mutual Opt-In, and Fine-Grained UACL Controls.

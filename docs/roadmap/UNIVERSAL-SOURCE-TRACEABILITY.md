@@ -1,5 +1,7 @@
 # nexus-database — Universal Roadmap Source-Code Traceability
 
+> **⚠️ Status honesty (2026-12-19 audit).** The `verified_contract` status on every row below, and the SHA-256 "Verification Receipt", come from a catalog-cardinality / representative-invariant check (`universal_matrix`), **not** from verifying that each capability is implemented or behaves correctly. They are **not** evidence that these goals "work". The authoritative per-capability status (REAL / PARTIAL / STUB / MISSING) is the 2026-12-19 source-code audit gap lists. Treat the counts here as the size of the generated catalog, not completed engineering work.
+
 Date: 2026-12-17. Maps every Universal Domain (`D01..D12`) directly to real compiled source files and verified unit/integration test commands on disk.
 
 **Verification Command:** `cargo test -j 6 --lib`
