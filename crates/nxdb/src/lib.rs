@@ -133,6 +133,10 @@ pub mod sliced;
 pub mod storage;
 pub mod store;
 pub mod tiers;
+/// NXDB-46: partitions as sweep slices: router order, hash-chained signed full-audit receipt, incremental sweep.
+pub mod sweep_slices;
+/// NXDB-43: tool cards as `tool` segments, per-request tool routing with a recall mode, tool-result cache.
+pub mod tools;
 pub mod wear;
 #[cfg(windows)]
 mod winacl;
