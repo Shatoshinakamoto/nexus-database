@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-19 — Wave 2 stores: bounded inputs, no audio kept, GPU flag recorded only (NXDB-58.28 / 58.29 / 58.33)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, CWE-190, CWE-359, CWE-400, CWE-770, CWE-209
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb/src/body_vocal.rs, body_schema.rs, body_turn_taking.rs, mcp_body.rs
+- **What changed:** three new body stores. Every label is allow-listed and length-bounded; every number is checked
+  finite and in range (`bad_param`, `bad_metric`) or clamped (pauses 20..4,000 ms, waits 10..120,000 ms, click
+  radius 2..64 px); entry counts capped (10,000 gestures, 1,000 profiles, 100,000 metrics); stored values decoded
+  fail closed (`damaged_*`). Turn-taking keeps numbers and the caller's label only, never audio or text. The body
+  schema only records whether a GPU is safe beside the display; nothing touches a GPU (owner rule 2026-12-01).
+  The MCP tools are off unless the operator names the store; `turn_record` is the only write tool and clamps its
+  pause; `body_adapt` clamps coordinates to 0..65,535.
+- **Why it is secure now:** input validation (OWASP ASVS V5), resource limits (NIST SC-5), least functionality
+  (NIST CM-7), data minimisation (NIST PT-2 spirit), fixed error codes (CWE-209); history is SHA-256 chained (SI-7).
+- **Verification:** `cargo test -p nxdb --offline --lib` 435 pass; `cargo test --test mcp_body_stores` 3/3;
+  `cargo clippy -p nxdb --lib --tests --bin nxdb -D warnings` clean; stores bench seeds 59-61 every answer and
+  refusal equal to nexus-embodb. No new dependency.
+
 ## 2026-12-19 — Store tools for agents: off by default, human gates kept (NXDB-58.4b)
 - **Type:** hardening (new MCP tools that read and change agent stores and files under operator roots)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-200, CWE-209, CWE-214, CWE-532, CWE-862; OWASP LLM06

@@ -91,7 +91,7 @@ struct Stored {
 }
 
 /// Serde adapter: an `f64` as its exact bit pattern (`u64`), so a stored weight reads back bit for bit.
-mod f64_bits {
+pub(crate) mod f64_bits {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {

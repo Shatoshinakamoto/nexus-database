@@ -2,6 +2,25 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.28 / 58.29 / 58.33 vocal gestures, body schema, turn-taking)
+
+### Added
+- `crates/nxdb/src/body_vocal.rs` (EMB-28): parametric vocal gesture programs (kind `vocal`, f64 stored as bits,
+  embodb's five defaults built in), `upsert`, `get`, `list`, `render` (same samples as embodb).
+- `crates/nxdb/src/body_schema.rs` (EMB-29): hardware profiles (kind `bschema`) and per (profile, app) click error
+  and latency (kind `bschema_m`), `adapt_point`, `adapt_wait_ms`.
+- `crates/nxdb/src/body_turn_taking.rs` (EMB-33): per-speaker pause ceilings (kind `turn`), `record_pause`,
+  `cadence`, `suggest_wait_ms`, `classify_pause`.
+- MCP store names `vocal`, `body_schema`, `turn_taking` with embodb's tools `vocal_list`, `body_profile`,
+  `body_adapt`, `turn_classify`, write `turn_record` (40 store tools now); their error codes on the allow-list.
+- Stores bench sections `turn`, `vocal`, `bschema` (+ trimmed folder bytes); research/nxdb58-wave2a.md and
+  research/data/nxdb58/wave2a.json: every answer equal on seeds 59-61, writes 5-6x faster, folders larger.
+- Feature pages body-vocal.md, body-schema.md, body-turn-taking.md; plan rows 58.28 / 58.29 / 58.33 built, new
+  row 58.33b (per-kind history retention).
+
+### Changed
+- `body_preferences::f64_bits` is `pub(crate)` (shared by `body_vocal` and `body_schema`).
+
 ## 2026-12-19 (NXDB-58.19b trigger fire counters in their own entry)
 
 ### Changed

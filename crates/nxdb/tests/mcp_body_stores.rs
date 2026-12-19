@@ -109,7 +109,7 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
     let n = names(&one);
     assert!(n.contains(&"effector_record".to_string()) && !n.contains(&"pref_get".to_string()));
     drop(one);
-    // Everything, read-only: the 35 store tools minus the 16 write tools are listed; a write tool does not exist.
+    // Everything, read-only: the 40 store tools minus the 17 write tools are listed; a write tool does not exist.
     let ro = server(&body, false, &all(&t));
     let n = names(&ro);
     for w in [
@@ -125,7 +125,7 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
     assert!(n.contains(&"vault_check".to_string()) && n.contains(&"world_route".to_string()));
     drop(ro);
     let rw = server(&body, true, &all(&t));
-    assert_eq!(names(&rw).len(), plain_n + 35);
+    assert_eq!(names(&rw).len(), plain_n + 40);
     drop(rw);
     // An unknown store name and stores without a body are operator errors.
     let bad = StoreOptions {

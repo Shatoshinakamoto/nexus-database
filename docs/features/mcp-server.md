@@ -78,7 +78,7 @@ may change files only inside the store folder (nexus-engine `isolation::pre_exec
 
 ### Body tools (NXDB-58.4)
 
-35 tools since NXDB-58.34, plus 35 store tools since NXDB-58.4b below (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+35 tools since NXDB-58.34, plus 40 store tools since NXDB-58.4b below (35; 5 more with wave 2 rows 58.28 / 58.29 / 58.33) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
 58.32, `explain_task` in 58.34). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
@@ -160,7 +160,7 @@ The code root is indexed at start (as embodb does), into memory or into `--code-
 
 ### Store tools (NXDB-58.4b, 2026-12-19)
 
-35 more tools of nexus-embodb's MCP server (its wave 3 stores) under the **same names, descriptions, arguments and
+35 more tools of nexus-embodb's MCP server (its wave 3 stores; 5 more since wave 2 rows 58.28 / 58.29 / 58.33) under the **same names, descriptions, arguments and
 answer shapes**, served from the body's journal instead of one SQLite file per store. Each store is **off unless the
 operator names it** at start; all need `--body`:
 
@@ -175,7 +175,10 @@ operator names it** at start; all need `--body`:
 | `--stores effector` | effector ladder ([feature](body-effector.md)) | `effector_recommend`; write `effector_record` |
 | `--stores world` | world device atlas ([feature](body-world.md)) | `world_states`, `world_route` |
 | `--stores curiosity` | sandboxed curiosity ([feature](body-curiosity.md)) | `curiosity_stats`, `curiosity_next` |
-| `--stores all` | all nine above | |
+| `--stores vocal` | vocal gestures ([feature](body-vocal.md)) | `vocal_list` |
+| `--stores body_schema` | hardware profiles ([feature](body-schema.md)) | `body_profile`, `body_adapt` |
+| `--stores turn_taking` | turn-taking memory ([feature](body-turn-taking.md)) | `turn_classify`; write `turn_record` |
+| `--stores all` | all twelve above | |
 | `--vault-key-dir DIR` | fact vault ([feature](body-vault.md)); key file `nxdb-vault.key`, created owner-only, refused inside the body | `vault_list`, `vault_check` (names, policies, handle states; **never values**) |
 | `--journal-root DIR` | file journal ([feature](body-saga-fs.md)), confined to DIR | `journal_status`; write (destructive) `journal_begin`, `_write`, `_mkdir`, `_move`, `_delete`, `_set`, `_external`, `_undo`, `_compensated` |
 | `--doctwin-root DIR` | document twin ([feature](body-doctwin.md)), confined to DIR, indexed at start by a writer | `doctwin_outline`, `doctwin_read`; write (destructive) `doctwin_replace`, `doctwin_undo` |

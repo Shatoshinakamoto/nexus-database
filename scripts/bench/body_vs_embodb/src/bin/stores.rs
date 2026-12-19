@@ -1,4 +1,4 @@
-//! NXDB-58.17-24 (+ 58.18 saga_fs) bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
+//! NXDB-58.17-31 (+ wave 2: 58.28 / 29 / 33) bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
 //! (SQLite), same seeded workload, same answers asserted, timings printed as JSON. Not shipped; scratch folders only.
 //!
 //! Usage: `stores --dir <new folder> --seed <n> [--n <ops>] [--only receipts,effector,saga,...]`. `--dir` must not exist (both stores are created
@@ -13,6 +13,7 @@ use nxdb::{body_effector as nef, body_prospective as npm, body_receipts as nrc, 
 use nxdb::body_saga_fs as nfs;
 use nxdb::body_doctwin as ndt;
 use nxdb::{body_curiosity as ncu, body_demo as ndm, body_world as nwd};
+use nxdb::{body_schema as nbs, body_turn_taking as ntt, body_vocal as nvg};
 use nxdb::{body_affordance as naf, body_preferences as npf, body_rehearsal as nrh, body_vault as nvt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -47,6 +48,15 @@ fn us(t: Instant) -> f64 {
 }
 
 /// Bytes of the file `d`, or of every file under the folder `d` (recursive); SQLite side files counted too.
+/// Folder bytes of a body after `Body::trim` (history dropped, state kept): the size a person who keeps only the
+/// current state would pay. Runs after the measured part, so it changes no timing.
+fn trimmed_bytes(d: &Path) -> u64 {
+    let mut b = Body::open_rw(d).unwrap();
+    b.trim().unwrap();
+    drop(b);
+    tree_bytes(d)
+}
+
 fn tree_bytes(d: &Path) -> u64 {
     if d.is_file() {
         let side = |ext: &str| std::fs::metadata(format!("{}{ext}", d.display())).map_or(0, |m| m.len());
@@ -926,6 +936,146 @@ fn main() {
             "read_nxdb": pct(rn), "read_embodb": pct(re), "replace_nxdb": pct(pn), "replace_embodb": pct(pe),
             "docs": files.len(), "units": xs.units, "edits": edits.len(), "undos": undos,
             "bytes_nxdb": tree_bytes(&dir.join("dt-body")), "bytes_embodb": tree_bytes(&dir.join("dt.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ wave 2: turn-taking, vocal gestures, body schema
+    // (EMB-33 / 28 / 29 -> NXDB-58.33 / 28 / 29). Every answer and refusal compared; f64 numbers compared as values.
+    let es = |e: emb::store::EmbError| e.0.to_string();
+    if want("turn") {
+        let mut b = Body::create(&dir.join("tt-body")).unwrap();
+        let e = emb::turn_taking::TurnTakingMemory::open(dir.join("tt.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 33);
+        let (mut wn, mut we, mut cn, mut ce) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut held = 0usize;
+        for i in 0..n * 5 {
+            // Speakers with a crisp or a thoughtful style; a bad label now and then.
+            let sp = if r.below(200) == 0 { String::new() } else { format!("speaker-{}", r.below(50)) };
+            let thoughtful = r.below(50) < 25;
+            let mid = r.below(2) == 0;
+            let pause = if mid { if thoughtful { 300 + r.below(300) } else { 80 + r.below(150) } } else { 200 + r.below(900) } as u32;
+            let pause = if r.below(500) == 0 { u32::MAX } else { pause };
+            let t = Instant::now();
+            let x = e.record_pause(&sp, pause, mid).map(|v| serde_json::to_value(v).unwrap()).map_err(es);
+            we.push(us(t));
+            let t = Instant::now();
+            let y = ntt::record_pause(&mut b, &sp, pause, mid).map(|v| serde_json::to_value(v).unwrap());
+            wn.push(us(t));
+            assert_eq!(y, x, "turn record {i}");
+            let q = r.below(1200) as u32;
+            let t = Instant::now();
+            let x = e.classify_pause(&sp, q).map(|v| serde_json::to_value(v).unwrap()).map_err(es);
+            ce.push(us(t));
+            let t = Instant::now();
+            let y = ntt::classify_pause(&b, &sp, q).map(|v| serde_json::to_value(v).unwrap());
+            cn.push(us(t));
+            assert_eq!(y, x, "turn classify {i}");
+            held += usize::from(x.as_ref().is_ok_and(|v| v["action"] == "hold_floor"));
+        }
+        drop(b);
+        let rb = Body::open(&dir.join("tt-body")).unwrap();
+        for k in 0..50 {
+            let sp = format!("speaker-{k}");
+            same("turn cadence after reopen", &ntt::cadence(&rb, &sp).unwrap(), &e.cadence(&sp).unwrap());
+        }
+        out.insert("turn".into(), json!({
+            "record_nxdb": pct(wn), "record_embodb": pct(we), "classify_nxdb": pct(cn), "classify_embodb": pct(ce),
+            "held": held, "ops": n * 5,
+            "bytes_nxdb": tree_bytes(&dir.join("tt-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("tt-body")), "bytes_embodb": tree_bytes(&dir.join("tt.sqlite"))}));
+    }
+    if want("vocal") {
+        let mut b = Body::create(&dir.join("vg-body")).unwrap();
+        let e = emb::vocal_gestures::VocalGestureBank::open(dir.join("vg.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 28);
+        let (mut un, mut ue, mut rn, mut re) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let base = ["laugh", "hum", "sigh", "whistle", "click"];
+        let mut samples = 0usize;
+        for i in 0..n / 4 {
+            let name = if r.below(3) == 0 { base[r.below(5) as usize].to_string() } else { format!("g{}", r.below(60)) };
+            let f = |r: &mut Rng, lo: f64, span: f64| lo + (r.below(1_000_000) as f64 / 1_000_000.0) * span;
+            let p = emb::vocal_gestures::GestureProgram {
+                name: name.clone(),
+                duration_ms: 10 + r.below(6000) as u32,
+                sample_rate: 6_000 + r.below(50_000) as u32,
+                f0_start_hz: f(&mut r, 20.0, 9_000.0),
+                f0_end_hz: f(&mut r, 20.0, 9_000.0),
+                am_hz: f(&mut r, -5.0, 50.0),
+                noise_mix: f(&mut r, -0.2, 1.4),
+                gain: if r.below(100) == 0 { f64::NAN } else { f(&mut r, 0.0, 1.2) },
+                notes: if r.below(100) == 0 { String::new() } else { format!("note {}", r.below(9)) },
+            };
+            let np: nvg::GestureProgram = serde_json::from_value(serde_json::to_value(&p).unwrap_or(json!(null)))
+                .unwrap_or_else(|_| nvg::GestureProgram { name: p.name.clone(), duration_ms: p.duration_ms,
+                    sample_rate: p.sample_rate, f0_start_hz: p.f0_start_hz, f0_end_hz: p.f0_end_hz, am_hz: p.am_hz,
+                    noise_mix: p.noise_mix, gain: p.gain, notes: p.notes.clone() });
+            let t = Instant::now();
+            let x = e.upsert(&p).map_err(es);
+            ue.push(us(t));
+            let t = Instant::now();
+            let y = nvg::upsert(&mut b, &np);
+            un.push(us(t));
+            assert_eq!(y, x, "vocal upsert {i}");
+            if i % 5 == 0 {
+                let t = Instant::now();
+                let x = e.render(&name).map(|v| serde_json::to_value(v).unwrap()).map_err(es);
+                re.push(us(t));
+                let t = Instant::now();
+                let y = nvg::render(&b, &name).map(|v| serde_json::to_value(v).unwrap());
+                rn.push(us(t));
+                assert_eq!(y, x, "vocal render {i} {name}");
+                samples += x.as_ref().map_or(0, |v| v["samples"].as_array().unwrap().len());
+            }
+        }
+        same("vocal list", &nvg::list(&b).unwrap(), &e.list().unwrap());
+        drop(b);
+        same("vocal list after reopen", &nvg::list(&Body::open(&dir.join("vg-body")).unwrap()).unwrap(), &e.list().unwrap());
+        out.insert("vocal".into(), json!({
+            "upsert_nxdb": pct(un), "upsert_embodb": pct(ue), "render_nxdb": pct(rn), "render_embodb": pct(re),
+            "rendered_samples": samples,
+            "bytes_nxdb": tree_bytes(&dir.join("vg-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("vg-body")), "bytes_embodb": tree_bytes(&dir.join("vg.sqlite"))}));
+    }
+    if want("bschema") {
+        let mut b = Body::create(&dir.join("bs-body")).unwrap();
+        let e = emb::body_schema::BodySchema::open(dir.join("bs.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 29);
+        let (mut mn, mut me, mut an, mut ae) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let sizes = [(3840u32, 2160u32), (2560, 1440), (1920, 1080), (1366, 768), (100, 100)];
+        for k in 0..12 {
+            let (w, h) = sizes[r.below(5) as usize];
+            let dpi = [1.0, 1.25, 1.5, 2.0, 9.0][r.below(5) as usize];
+            let v = json!({"name": format!("m{k}"), "displays": [
+                {"id": format!("m{k}-a"), "width": w, "height": h, "dpi_scale": dpi, "primary": r.below(2) == 0},
+                {"id": format!("m{k}-b"), "width": 1920, "height": 1080, "dpi_scale": 1.0, "primary": false}],
+                "has_keyboard": true, "has_mouse": true, "has_touch": false, "has_mic": true, "has_camera": false,
+                "has_speakers": true, "gpu_name": "Example GPU", "gpu_display_safe": false});
+            let x = e.upsert_profile(&serde_json::from_value(v.clone()).unwrap()).map_err(es);
+            let y = nbs::upsert_profile(&mut b, &serde_json::from_value(v).unwrap());
+            assert_eq!(y, x, "bschema profile {k}");
+        }
+        for i in 0..n * 2 {
+            let (p, a) = (format!("m{}", r.below(13)), format!("app{}", r.below(20)));
+            let err = r.below(600_000) as f64 / 1000.0;
+            let lat = r.below(5000) as u32;
+            let t = Instant::now();
+            let x = e.record_metric(&p, &a, err, lat).map_err(es);
+            me.push(us(t));
+            let t = Instant::now();
+            let y = nbs::record_metric(&mut b, &p, &a, err, lat);
+            mn.push(us(t));
+            assert_eq!(y, x, "bschema metric {i}");
+            let (q, xx, yy) = (format!("m{}", r.below(13)), r.below(5000) as u32, r.below(3000) as u32);
+            let t = Instant::now();
+            let x = e.adapt_point(&p, &q, &a, xx, yy).map(|v| serde_json::to_value(v).unwrap()).map_err(es);
+            ae.push(us(t));
+            let t = Instant::now();
+            let y = nbs::adapt_point(&b, &p, &q, &a, xx, yy).map(|v| serde_json::to_value(v).unwrap());
+            an.push(us(t));
+            assert_eq!(y, x, "bschema adapt {i}");
+            let base = r.below(400) as u32;
+            assert_eq!(nbs::adapt_wait_ms(&b, &p, &a, base), e.adapt_wait_ms(&p, &a, base).map_err(es), "bschema wait {i}");
+        }
+        drop(b);
+        out.insert("bschema".into(), json!({
+            "metric_nxdb": pct(mn), "metric_embodb": pct(me), "adapt_nxdb": pct(an), "adapt_embodb": pct(ae),
+            "bytes_nxdb": tree_bytes(&dir.join("bs-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("bs-body")), "bytes_embodb": tree_bytes(&dir.join("bs.sqlite"))}));
     }
     println!("{}", Value::Object(out));
 }

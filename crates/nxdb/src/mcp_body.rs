@@ -52,13 +52,13 @@ use crate::body_vault::Vault;
 use crate::mcp::McpError;
 use crate::{
     body_affordance, body_curiosity, body_effector, body_preferences, body_prospective, body_receipts, body_rehearsal,
-    body_vault, body_world,
+    body_schema, body_turn_taking, body_vault, body_vocal, body_world,
 };
 
 /// Store faculties the operator turns on by name (`nxdb mcp --stores a,b` or `all`); each needs only the body.
 /// The vault, the file journal and the document twin need more from the operator (a key folder, a root) and are
 /// turned on by their own flags.
-pub const STORE_FACULTIES: [&str; 9] = [
+pub const STORE_FACULTIES: [&str; 12] = [
     "saga",
     "prospective",
     "affordance",
@@ -68,6 +68,9 @@ pub const STORE_FACULTIES: [&str; 9] = [
     "effector",
     "world",
     "curiosity",
+    "vocal",
+    "body_schema",
+    "turn_taking",
 ];
 
 /// Error codes a faculty may pass to the model unchanged. Anything else (internal texts, paths, journal damage)
@@ -225,6 +228,18 @@ const PASSED_CODES: &[&str] = &[
     "bad_sandbox",
     "budget_exhausted",
     "sandbox_required",
+    // NXDB-58.28 / 58.29 / 58.33 (wave 2; `bad_name`, `bad_app`, `not_found` above)
+    "bad_notes",
+    "bad_param",
+    "too_many_gestures",
+    "damaged_vocal",
+    "bad_profile",
+    "bad_metric",
+    "unknown_profile",
+    "too_many_profiles",
+    "too_many_metrics",
+    "bad_speaker",
+    "damaged_turn",
     // body
     "read_only",
     "body_poisoned",
@@ -526,6 +541,26 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "Select least-visited frontier transition from current_state inside a sandbox session.",
           schema(json!({"sandbox_id": {"type": "string", "maxLength": 128}, "current_state": {"type": "string", "maxLength": 128}}),
                  &["sandbox_id", "current_state"])),
+        // NXDB-58.28 / 58.29 / 58.33 (wave 2), embodb's texts.
+        d("vocal_list", false, "vocal",
+          "List compact parametric vocal gesture programs (laugh, hum, sigh, whistle, click).",
+          schema(json!({}), &[])),
+        d("body_profile", false, "body_schema",
+          "Read stored machine screen, input, sensor and display-GPU profile by name.",
+          schema(json!({"name": {"type": "string", "maxLength": 64}}), &["name"])),
+        d("body_adapt", false, "body_schema",
+          "Adapt coordinates and wait budget from one machine profile to another.",
+          schema(json!({"from_profile": {"type": "string", "maxLength": 64}, "to_profile": {"type": "string", "maxLength": 64},
+                        "app": app, "x": {"type": "integer", "minimum": 0}, "y": {"type": "integer", "minimum": 0}}),
+                 &["from_profile", "to_profile", "app", "x", "y"])),
+        d("turn_classify", false, "turn_taking",
+          "Classify an ongoing voice silence against the speaker's learned mid-utterance hesitation ceiling.",
+          schema(json!({"speaker_id": {"type": "string", "maxLength": 128}, "pause_ms": {"type": "integer", "minimum": 0}}),
+                 &["speaker_id", "pause_ms"])),
+        d("turn_record", true, "turn_taking",
+          "Record an observed speaker pause (mid_utterance vs yield) to adapt VAD endpoint wait.",
+          schema(json!({"speaker_id": {"type": "string", "maxLength": 128}, "pause_ms": {"type": "integer", "minimum": 20, "maximum": 4000},
+                        "mid_utterance": {"type": "boolean"}}), &["speaker_id", "pause_ms", "mid_utterance"])),
     ]
 }
 
@@ -1324,6 +1359,42 @@ impl BodyTools {
                     .map_err(fail)?}),
                 )
             }
+            "vocal_list" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"gestures": body_vocal::list(body).map_err(fail)?}))
+            }
+            "body_profile" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"profile": body_schema::get_profile(body, req_s("name")?).map_err(fail)?}))
+            }
+            "body_adapt" => {
+                // Clamped as embodb does (CWE-20); the profiles' displays bound the answer.
+                let (x, y) = (req_u("x")?.min(65_535) as u32, req_u("y")?.min(65_535) as u32);
+                let body = body.ok_or(McpError("not_configured"))?;
+                let p =
+                    body_schema::adapt_point(body, req_s("from_profile")?, req_s("to_profile")?, req_s("app")?, x, y)
+                        .map_err(fail)?;
+                Ok(json!(p))
+            }
+            "turn_classify" => {
+                let ms = req_u("pause_ms")?.min(60_000) as u32;
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(
+                    body_turn_taking::classify_pause(body, req_s("speaker_id")?, ms).map_err(fail)?
+                ))
+            }
+            "turn_record" => {
+                let ms = req_u("pause_ms")?.clamp(20, 4_000) as u32;
+                let mid = b("mid_utterance").ok_or(bad)?;
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(body_turn_taking::record_pause(
+                    body,
+                    req_s("speaker_id")?,
+                    ms,
+                    mid
+                )
+                .map_err(fail)?))
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -1426,7 +1497,12 @@ mod tests {
                 "world_states",
                 "world_route",
                 "curiosity_stats",
-                "curiosity_next"
+                "curiosity_next",
+                "vocal_list",
+                "body_profile",
+                "body_adapt",
+                "turn_classify",
+                "turn_record"
             ]
         );
         for d in defs() {
