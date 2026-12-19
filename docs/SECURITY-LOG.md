@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-19 — Voice identities need the speaker's signed consent on every use (NXDB-58.7)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-345, CWE-359, CWE-400, CWE-190
+- **Severity:** n/a (new code)
+- **Affected:** crates/nxdb/src/body_voice.rs, mcp_body.rs (`vox_check`)
+- **What changed:** voice bank on the body. A voice is added only with a consent record signed by the speaker's
+  Ed25519 key (ring =0.17.14); every authorize, measure and fit re-verifies the signature over the canonical terms,
+  the requested use and the expiry, so an edited stored record cannot widen consent (tested); a renewal under
+  another key is refused. Only pitch statistics are stored, never audio (tested by scanning the body folder).
+  Scores are size- and range-checked before any work. `revoke` deletes the voice in one journal record; the old
+  record stays in history until `Body::trim` (documented). `vox_check` is off unless the operator names `voice`.
+- **Why it is secure now:** authorization bound to a signature the user cannot forge (NIST AC-3, SI-7, FIPS 186-5
+  EdDSA), data minimisation (CWE-359), resource limits (NIST SC-5).
+- **Verification:** `cargo test -p nxdb --offline --test body_voice` 8/8, `--test mcp_body_stores` 3/3, lib tests
+  pass, clippy `-D warnings` clean; stores bench seeds 59-61 equal to nexus-embodb. No new dependency.
+
 ## 2026-12-19 — Perception memory keeps hashes and band masks only (NXDB-58.6 / 58.8)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-359, CWE-20, CWE-400, CWE-770

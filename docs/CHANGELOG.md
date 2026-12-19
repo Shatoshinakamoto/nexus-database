@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.7 voice bank and singing score)
+
+### Added
+- `crates/nxdb/src/body_voice.rs` (EMB-7): `.nxvox` scores (`Score::parse`, `timeline`, `f0_contour`,
+  `render_guide`, `wav_bytes`), YIN `estimate_f0` / `measure_range`, and the voice bank on the body (kind `voice`):
+  `add_voice`, `authorize`, `measure`, `get`, `list`, `revoke`, `fit`, `fit_range`. Signed consent re-verified on
+  every use.
+- MCP store name `voice` with embodb's `vox_check` (41 store tools); its error codes on the allow-list.
+- `crates/nxdb/tests/body_voice.rs` (embodb's 8 voice tests); stores bench section `voice`; research/nxdb58-voice.md
+  and research/data/nxdb58/voice.json; feature page body-voice.md; plan row 58.7 built.
+
 ## 2026-12-19 (NXDB-58.6 / 58.8 visual episodes and sound events)
 
 ### Added

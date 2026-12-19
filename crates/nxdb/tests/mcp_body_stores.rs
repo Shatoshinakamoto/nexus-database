@@ -109,7 +109,7 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
     let n = names(&one);
     assert!(n.contains(&"effector_record".to_string()) && !n.contains(&"pref_get".to_string()));
     drop(one);
-    // Everything, read-only: the 40 store tools minus the 17 write tools are listed; a write tool does not exist.
+    // Everything, read-only: the 41 store tools minus the 17 write tools are listed; a write tool does not exist.
     let ro = server(&body, false, &all(&t));
     let n = names(&ro);
     for w in [
@@ -123,9 +123,25 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
         assert_eq!(call(&ro, w, json!({})), json!({"error": "unknown_tool"}), "{w}");
     }
     assert!(n.contains(&"vault_check".to_string()) && n.contains(&"world_route".to_string()));
+    // NXDB-58.7 vox_check: a score checked against the human range; an unknown voice and a bad score refused.
+    let score = json!({"kind": "nexus-vox-score-v1", "tempo_bpm": 120, "notes": [
+        {"pitch": "C4", "beats": 1, "lyric": "la"}, {"pitch": "C7", "beats": 1, "technique": "whistle"}]});
+    let v = call(&ro, "vox_check", json!({"score": score}));
+    assert_eq!(v["notes"], json!(2), "{v}");
+    assert_eq!(v["syllables"][0]["text"], json!("la"));
+    // C7 is moved down an octave into the human range: nothing out of range or extended.
+    assert_eq!(v["fit"]["transpose"], json!(-12), "{v}");
+    assert_eq!(
+        call(&ro, "vox_check", json!({"score": score, "voice": "ada"})),
+        json!({"error": "unknown_voice"})
+    );
+    assert_eq!(
+        call(&ro, "vox_check", json!({"score": {"kind": "x"}})),
+        json!({"error": "bad_score"})
+    );
     drop(ro);
     let rw = server(&body, true, &all(&t));
-    assert_eq!(names(&rw).len(), plain_n + 40);
+    assert_eq!(names(&rw).len(), plain_n + 41);
     drop(rw);
     // An unknown store name and stores without a body are operator errors.
     let bad = StoreOptions {

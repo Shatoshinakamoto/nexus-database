@@ -15,6 +15,8 @@ use nxdb::body_doctwin as ndt;
 use nxdb::{body_curiosity as ncu, body_demo as ndm, body_world as nwd};
 use nxdb::{body_schema as nbs, body_turn_taking as ntt, body_vocal as nvg};
 use nxdb::body_episodes as nep;
+use nxdb::body_voice as nvx;
+use ring::signature::KeyPair;
 use nxdb::{body_affordance as naf, body_preferences as npf, body_rehearsal as nrh, body_vault as nvt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -1192,6 +1194,118 @@ fn main() {
             "see_nxdb": pct(sn), "see_embodb": pct(se), "recall_nxdb": pct(rn), "recall_embodb": pct(re_),
             "learn_nxdb": pct(ln), "learn_embodb": pct(le), "hear_nxdb": pct(hn), "hear_embodb": pct(he),
             "bytes_nxdb": tree_bytes(&dir.join("ep-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("ep-body")), "bytes_embodb": tree_bytes(&dir.join("ep.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ wave 2: voice bank and singing score
+    // (EMB-7 -> NXDB-58.7). Consents signed with seeded keys; every answer and refusal compared, f64 by value.
+    if want("voice") {
+        let mut b = Body::create(&dir.join("vx-body")).unwrap();
+        let e = emb::voice::VoiceBank::open(dir.join("vx.sqlite")).unwrap();
+        let mut r = Rng(seed ^ 7);
+        let hx = |v: &[u8]| v.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let keys: Vec<Ed25519KeyPair> = (0..12u8)
+            .map(|k| { let mut sd = [0u8; 32]; sd[0] = k; sd[1..9].copy_from_slice(&seed.to_le_bytes()); Ed25519KeyPair::from_seed_unchecked(&sd).unwrap() })
+            .collect();
+        let uses_all = ["speech", "singing", "measure", "share"];
+        let sine = |parts: &[(f64, f64)], r: &mut Rng| -> Vec<i16> {
+            let mut v = Vec::new();
+            for (hz, secs) in parts {
+                for i in 0..(secs * 16_000.0) as usize {
+                    v.push(((i as f64 * 2.0 * std::f64::consts::PI * hz / 16_000.0).sin() * 11_000.0 + (r.below(401) as f64 - 200.0)) as i16);
+                }
+            }
+            v
+        };
+        let names = ["C3", "D3", "E3", "G3", "A3", "C4", "E4", "G4", "C5", "E5", "G5", "C6", "rest", "Bb4", "F#3"];
+        let techs = ["sing", "hum", "whistle", "breath", "click"];
+        let (mut an, mut ae, mut zn, mut ze, mut fnx, mut fe, mut mn, mut me) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let es7 = |x: emb::store::EmbError| x.0.to_string();
+        for i in 0..n / 2 {
+            let vid = format!("v{}", r.below(12));
+            let kidx = vid[1..].parse::<usize>().unwrap();
+            match r.below(10) {
+                0..=1 => {
+                    // Add or renew; sometimes forged, expired, widened or under another key.
+                    let mut uses: Vec<String> = uses_all.iter().filter(|_| r.below(3) > 0).map(|u| u.to_string()).collect();
+                    if uses.is_empty() { uses.push("measure".into()); }
+                    let k = if r.below(15) == 0 { &keys[(kidx + 1) % 12] } else { &keys[kidx] };
+                    let exp = if r.below(20) == 0 { 1_000 } else { 4_102_444_800_000 };
+                    let mk = |c: &emb::voice::Consent| nvx::Consent { kind: c.kind.clone(), voice_id: c.voice_id.clone(), speaker: c.speaker.clone(), granted_to: c.granted_to.clone(), uses: c.uses.clone(), expires_ms: c.expires_ms, public_key: c.public_key.clone() };
+                    let mut c = emb::voice::Consent { kind: emb::voice::CONSENT_KIND.into(), voice_id: vid.clone(), speaker: format!("speaker {kidx}"),
+                        granted_to: "bench-pc".into(), uses, expires_ms: exp, public_key: hx(k.public_key().as_ref()) };
+                    let sig = hx(k.sign(&c.signing_bytes()).as_ref());
+                    if r.below(15) == 0 { c.uses.push("speech".into()); }
+                    let nc = mk(&c);
+                    assert_eq!(nc.signing_bytes(), c.signing_bytes(), "voice signing bytes {i}");
+                    let t = Instant::now();
+                    let x = e.add_voice(&c, &sig).map_err(es7);
+                    ae.push(us(t));
+                    let t = Instant::now();
+                    let y = nvx::add_voice(&mut b, &nc, &sig);
+                    an.push(us(t));
+                    assert_eq!(y, x, "voice add {i}");
+                }
+                2..=3 => {
+                    let parts: Vec<(f64, f64)> = (0..1 + r.below(3)).map(|_| (90.0 + r.below(500) as f64, 0.5)).collect();
+                    let pcm = if r.below(20) == 0 { vec![0i16; 16_000] } else { sine(&parts, &mut r) };
+                    let t = Instant::now();
+                    let x = e.measure(&vid, &pcm, 16_000).map(|v| serde_json::to_value(v).unwrap()).map_err(es7);
+                    me.push(us(t));
+                    let t = Instant::now();
+                    let y = nvx::measure(&mut b, &vid, &pcm, 16_000).map(|v| serde_json::to_value(v).unwrap());
+                    mn.push(us(t));
+                    assert_eq!(y, x, "voice measure {i}");
+                }
+                4..=6 => {
+                    let lyrics = ["la", "-", "", "oh"];
+                    let notes: Vec<Value> = (0..1 + r.below(40)).map(|_| {
+                        let (p, bt, ly, tq) = (names[r.below(15) as usize], 0.25 + r.below(8) as f64 * 0.25, lyrics[r.below(4) as usize], techs[r.below(5) as usize]);
+                        json!({"pitch": p, "beats": bt, "lyric": ly, "technique": tq, "vibrato": r.below(5) as f64 / 4.0, "glide": r.below(2) == 0})
+                    }).collect();
+                    let text = json!({"kind": "nexus-vox-score-v1", "tempo_bpm": 60 + r.below(120), "notes": notes}).to_string();
+                    let (xs, ys) = (emb::voice::Score::parse(&text).unwrap(), nvx::Score::parse(&text).unwrap());
+                    let t = Instant::now();
+                    let x = e.fit(&vid, &xs).map(|v| serde_json::to_value(v).unwrap()).map_err(es7);
+                    fe.push(us(t));
+                    let t = Instant::now();
+                    let y = nvx::fit(&b, &vid, &ys).map(|v| serde_json::to_value(v).unwrap());
+                    fnx.push(us(t));
+                    assert_eq!(y, x, "voice fit {i}");
+                    if i % 25 == 0 {
+                        same("voice timeline", &ys.timeline().unwrap(), &xs.timeline().unwrap());
+                        same("voice contour", &ys.f0_contour(10.0).unwrap(), &xs.f0_contour(10.0).unwrap());
+                        assert_eq!(ys.render_guide(16_000).unwrap(), xs.render_guide(16_000).unwrap(), "voice guide {i}");
+                    }
+                }
+                7..=8 => {
+                    let u = uses_all[r.below(4) as usize];
+                    let t = Instant::now();
+                    let x = e.authorize(&vid, u).map(|c| c.signing_bytes()).map_err(es7);
+                    ze.push(us(t));
+                    let t = Instant::now();
+                    let y = nvx::authorize(&b, &vid, u).map(|c| c.signing_bytes());
+                    zn.push(us(t));
+                    assert_eq!(y, x, "voice authorize {i}");
+                    same("voice get", &nvx::get(&b, &vid).map_err(|x| x), &e.get(&vid).map_err(es7));
+                }
+                _ => {
+                    if r.below(4) == 0 {
+                        assert_eq!(nvx::revoke(&mut b, &vid), e.revoke(&vid).map_err(es7), "voice revoke {i}");
+                    }
+                }
+            }
+        }
+        drop(b);
+        let rb = Body::open(&dir.join("vx-body")).unwrap();
+        for k in 0..12 {
+            let v = format!("v{k}");
+            same("voice get after reopen", &nvx::get(&rb, &v), &e.get(&v).map_err(es7));
+        }
+        drop(rb);
+        out.insert("voice".into(), json!({
+            "add_nxdb": pct(an), "add_embodb": pct(ae), "authorize_nxdb": pct(zn), "authorize_embodb": pct(ze),
+            "fit_nxdb": pct(fnx), "fit_embodb": pct(fe), "measure_nxdb": pct(mn), "measure_embodb": pct(me),
+            "bytes_nxdb": tree_bytes(&dir.join("vx-body")), "bytes_nxdb_trimmed": trimmed_bytes(&dir.join("vx-body")), "bytes_embodb": tree_bytes(&dir.join("vx.sqlite"))}));
     }
     println!("{}", Value::Object(out));
 }

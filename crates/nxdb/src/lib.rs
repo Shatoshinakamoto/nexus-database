@@ -79,6 +79,7 @@ pub mod body_saga_fs;
 pub mod body_schema;
 pub mod body_turn_taking;
 pub mod body_vocal;
+pub mod body_voice;
 pub mod body_curiosity;
 pub mod body_demo;
 pub mod body_doctwin;

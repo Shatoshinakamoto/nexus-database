@@ -52,13 +52,13 @@ use crate::body_vault::Vault;
 use crate::mcp::McpError;
 use crate::{
     body_affordance, body_curiosity, body_effector, body_preferences, body_prospective, body_receipts, body_rehearsal,
-    body_schema, body_turn_taking, body_vault, body_vocal, body_world,
+    body_schema, body_turn_taking, body_vault, body_vocal, body_voice, body_world,
 };
 
 /// Store faculties the operator turns on by name (`nxdb mcp --stores a,b` or `all`); each needs only the body.
 /// The vault, the file journal and the document twin need more from the operator (a key folder, a root) and are
 /// turned on by their own flags.
-pub const STORE_FACULTIES: [&str; 12] = [
+pub const STORE_FACULTIES: [&str; 13] = [
     "saga",
     "prospective",
     "affordance",
@@ -71,6 +71,7 @@ pub const STORE_FACULTIES: [&str; 12] = [
     "vocal",
     "body_schema",
     "turn_taking",
+    "voice",
 ];
 
 /// Error codes a faculty may pass to the model unchanged. Anything else (internal texts, paths, journal damage)
@@ -233,6 +234,15 @@ const PASSED_CODES: &[&str] = &[
     "bad_param",
     "too_many_gestures",
     "damaged_vocal",
+    // NXDB-58.7 voice bank and score (vox_check)
+    "bad_score",
+    "bad_pitch",
+    "bad_technique",
+    "unknown_voice",
+    "use_not_granted",
+    "consent_expired",
+    "bad_consent",
+    "not_measured",
     "bad_profile",
     "bad_metric",
     "unknown_profile",
@@ -542,6 +552,10 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           schema(json!({"sandbox_id": {"type": "string", "maxLength": 128}, "current_state": {"type": "string", "maxLength": 128}}),
                  &["sandbox_id", "current_state"])),
         // NXDB-58.28 / 58.29 / 58.33 (wave 2), embodb's texts.
+        // NXDB-58.7, embodb's text (always on in embodb; here with `--stores voice`, the voice read from the body).
+        d("vox_check", false, "voice",
+          "Validate a .nxvox singing score and return its length, syllable timing and best transposition (for a voice id when given, else the human singing range).",
+          schema(json!({"score": {"type": "object"}, "voice": {"type": "string", "maxLength": 64}}), &["score"])),
         d("vocal_list", false, "vocal",
           "List compact parametric vocal gesture programs (laugh, hum, sigh, whistle, click).",
           schema(json!({}), &[])),
@@ -1359,6 +1373,26 @@ impl BodyTools {
                     .map_err(fail)?}),
                 )
             }
+            "vox_check" => {
+                // SECURITY: the score is parsed and validated (size, notes, tempo, pitches) before any work (CWE-20,
+                // CWE-400); a voice fit re-verifies the speaker's signed consent for `singing` (NIST AC-3).
+                let text = args
+                    .get("score")
+                    .map(Value::to_string)
+                    .ok_or(McpError("bad_arguments"))?;
+                let sc = body_voice::Score::parse(&text).map_err(fail)?;
+                let (notes, syl) = sc.timeline().map_err(fail)?;
+                let fit = match s("voice") {
+                    Some(v) => body_voice::fit(body.ok_or(McpError("not_configured"))?, v, &sc).map_err(fail)?,
+                    None => {
+                        body_voice::fit_range(&sc, body_voice::HUMAN_LOW_HZ, body_voice::HUMAN_HIGH_HZ).map_err(fail)?
+                    }
+                };
+                Ok(
+                    json!({"notes": notes.len(), "seconds": notes.last().map_or(0.0, |n| n.start_s + n.dur_s),
+                    "syllables": syl, "fit": fit}),
+                )
+            }
             "vocal_list" => {
                 let body = body.ok_or(McpError("not_configured"))?;
                 Ok(json!({"gestures": body_vocal::list(body).map_err(fail)?}))
@@ -1498,6 +1532,7 @@ mod tests {
                 "world_route",
                 "curiosity_stats",
                 "curiosity_next",
+                "vox_check",
                 "vocal_list",
                 "body_profile",
                 "body_adapt",
