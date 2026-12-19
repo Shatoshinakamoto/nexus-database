@@ -395,8 +395,10 @@ fn append_hit(dir: &Path, key: &str, epoch: u64) -> Result<u64, String> {
     }
     rec.extend_from_slice(&epoch.to_le_bytes());
     use std::io::Seek;
+    // Records are written in place at their offset: never truncate the hits file.
     let mut f = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .write(true)
         .open(dir.join(HITS_FILE))
         .map_err(err)?;

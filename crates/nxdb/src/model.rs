@@ -186,9 +186,9 @@ pub struct RowRead {
     pub micros: f64,
 }
 
-/// A metadata value for people to read (`nxdb model show --metadata`): floats decoded from their bits, arrays as
-/// their element type and length, strings over 200 characters cut (marked with their full length). The stored value
-/// is unchanged; this is display only.
+// A metadata value for people to read (`nxdb model show --metadata`): floats decoded from their bits, arrays as
+// their element type and length, strings over 200 characters cut (marked with their full length). The stored value
+// is unchanged; this is display only. (Note left without its item; kept as a plain comment.)
 
 /// Tokenizer vocabulary records extracted from `Model.metadata` (NXDB-60).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -236,7 +236,7 @@ pub fn sha256_hex(b: &[u8]) -> String {
     hex(&Sha256::digest(b))
 }
 
-fn err(m: impl Into<String>) -> String {
+pub(crate) fn err(m: impl Into<String>) -> String {
     m.into()
 }
 
@@ -351,7 +351,7 @@ fn put_value(out: &mut Vec<u8>, t: u32, v: &Value, depth: u32) -> Result<(), Str
 }
 
 /// Allow-listed names: segment-safe tensor names (`[A-Za-z0-9._:+-]`, 1..=200 bytes, no `/`).
-fn valid_tensor_name(s: &str) -> bool {
+pub(crate) fn valid_tensor_name(s: &str) -> bool {
     (1..=200).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:+-".contains(&b))
 }
 
@@ -365,12 +365,12 @@ pub(crate) fn valid_part(s: &str) -> bool {
             && s[8..13].bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn layer_part(l: u32) -> String {
+pub(crate) fn layer_part(l: u32) -> String {
     format!("layers/l{l:05}.nxdbp")
 }
 
 /// Splits `blk.N.role` into (N, role).
-fn split_block(name: &str) -> Option<(u32, &str)> {
+pub(crate) fn split_block(name: &str) -> Option<(u32, &str)> {
     let rest = name.strip_prefix("blk.")?;
     let (n, role) = rest.split_once('.')?;
     if n.is_empty() || n.len() > 6 || !n.bytes().all(|b| b.is_ascii_digit()) || role.is_empty() {
@@ -380,7 +380,7 @@ fn split_block(name: &str) -> Option<(u32, &str)> {
 }
 
 /// A stacked expert tensor: 3 dims, a role naming experts, the expert count in the outermost dim.
-fn expert_count(role: &str, dims: &[u64]) -> Option<u64> {
+pub(crate) fn expert_count(role: &str, dims: &[u64]) -> Option<u64> {
     // `then` (not `then_some`): the argument must not be read unless the length check passed.
     (dims.len() == 3 && role.contains("_exps") && (2..=MAX_EXPERTS).contains(&dims[2])).then(|| dims[2])
 }
@@ -458,7 +458,7 @@ fn parse_header(src: &Path, file_len: u64) -> Result<Parsed, String> {
 }
 
 /// Bytes a tensor needs, from its type's block size (None: unknown type or not a whole number of blocks).
-fn tensor_bytes(dims: &[u64], t: u32) -> Option<u64> {
+pub(crate) fn tensor_bytes(dims: &[u64], t: u32) -> Option<u64> {
     let (be, bb) = ggml_block(t)?;
     let el = dims
         .iter()
@@ -569,7 +569,7 @@ fn schema_of(p: &Parsed, file_len: u64, sha256: String) -> Result<Schema, String
 }
 
 /// Checks a schema read back from a model folder (fail closed).
-fn check_schema(s: &Schema) -> Result<(), String> {
+pub(crate) fn check_schema(s: &Schema) -> Result<(), String> {
     let bad = |m: &str| Err(format!("model schema refused: {m}"));
     if s.format != MODEL_FORMAT || s.source.format != "gguf" {
         return bad("unknown format");
@@ -612,7 +612,7 @@ fn check_schema(s: &Schema) -> Result<(), String> {
 }
 
 /// Segment names of a tensor inside its partition (one per expert when split).
-fn segment_names(t: &TensorRec) -> Vec<String> {
+pub(crate) fn segment_names(t: &TensorRec) -> Vec<String> {
     match t.experts {
         Some(n) => (0..n).map(|e| format!("{}/e{e:04}", t.role)).collect(),
         None => vec![t.role.clone()],
@@ -742,6 +742,13 @@ fn write_model(src: &Path, dest: &Path, kvs: &[Kv], schema: &Schema, gaps: &[u8]
         }
         w.finish().map_err(|e| e.to_string())?;
     }
+    let root = write_schema_partition(dest, kvs, schema, gaps)?;
+    Ok((root, by_part.len() + 1))
+}
+
+/// Writes `model.nxdbp` (schema, metadata, padding) into `dest` and returns its partition root. Shared by the
+/// importer and by lineage.rs (NXDB-47), which writes the schema of a grown or merged model.
+pub(crate) fn write_schema_partition(dest: &Path, kvs: &[Kv], schema: &Schema, gaps: &[u8]) -> Result<String, String> {
     let schema_json = serde_json::to_vec(schema).map_err(|e| e.to_string())?;
     let meta_json = serde_json::to_vec(kvs).map_err(|e| e.to_string())?;
     if schema_json.len() as u64 > MAX_SCHEMA_JSON || meta_json.len() as u64 > MAX_METADATA_JSON {
@@ -770,7 +777,7 @@ fn write_model(src: &Path, dest: &Path, kvs: &[Kv], schema: &Schema, gaps: &[u8]
         .map_err(|e| e.to_string())?;
     }
     let m = w.finish().map_err(|e| e.to_string())?;
-    Ok((m.root, by_part.len() + 1))
+    Ok(m.root)
 }
 
 /// A model folder opened for reading: its schema, metadata and padding, every byte verified.
@@ -780,11 +787,21 @@ pub struct Model {
     pub metadata: Vec<Kv>,
     gaps: Vec<u8>,
     pub root: String,
+    /// NXDB-47: model-relative partition path -> another file that holds it (a grown or merged model keeps the
+    /// partitions it did not change in its sources). Empty for an ordinary model folder.
+    refs: BTreeMap<String, PathBuf>,
 }
 
 impl Model {
     /// Opens `dir` and checks its schema (strict JSON, allow-listed partition paths, sizes from element types).
     pub fn open(dir: &Path) -> Result<Self, String> {
+        Self::open_with_refs(dir, BTreeMap::new())
+    }
+
+    /// NXDB-47: opens `dir` where the partitions named in `refs` (model-relative path -> file) are read from those
+    /// files instead of from `dir`. The caller (lineage.rs) has already checked each file's partition root against
+    /// the root the lineage record names; every chunk read is still verified against its own manifest.
+    pub(crate) fn open_with_refs(dir: &Path, refs: BTreeMap<String, PathBuf>) -> Result<Self, String> {
         let mut r = PartitionReader::open(&dir.join(MODEL_FILE)).map_err(|e| format!("not an nxdb model: {e}"))?;
         if r.manifest().attrs.get("model_format").map(String::as_str) != Some(MODEL_FORMAT) {
             return Err(err("not an nxdb model"));
@@ -813,14 +830,46 @@ impl Model {
             metadata,
             gaps,
             root,
+            refs,
         })
     }
 
-    fn part(&self, rel: &str) -> Result<PartitionReader, String> {
+    /// NXDB-47: a model held in memory only (no folder yet), used to measure the header of a model lineage.rs is
+    /// composing; nothing is read from disk until a partition is asked for.
+    pub(crate) fn from_parts(
+        dir: &Path,
+        schema: Schema,
+        metadata: Vec<Kv>,
+        gaps: Vec<u8>,
+        refs: BTreeMap<String, PathBuf>,
+    ) -> Self {
+        Self {
+            dir: dir.to_path_buf(),
+            schema,
+            metadata,
+            gaps,
+            root: String::new(),
+            refs,
+        }
+    }
+
+    pub(crate) fn part(&self, rel: &str) -> Result<PartitionReader, String> {
         if !valid_part(rel) {
             return Err(err("partition path refused"));
         }
-        PartitionReader::open(&self.dir.join(rel)).map_err(|e| format!("{rel}: {e}"))
+        // SECURITY: a referenced partition path was fixed by the verified lineage record, never by free text.
+        let path = self.refs.get(rel).cloned().unwrap_or_else(|| self.dir.join(rel));
+        PartitionReader::open(&path).map_err(|e| format!("{rel}: {e}"))
+    }
+
+    /// NXDB-47: the folder this model was opened from.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// NXDB-47: length of the rebuilt GGUF header (it does not depend on the data layout or the padding).
+    pub(crate) fn header_len(&self) -> Result<u64, String> {
+        Ok(self.header()?.len() as u64)
     }
 
     /// The GGUF header rebuilt from the records (metadata in source order, tensor infos in header order).
@@ -1011,6 +1060,21 @@ impl Model {
     /// Streams header, padding and every tensor (in source offset order) into `w`, hashing as it goes. Returns the
     /// byte count, the SHA-256 and the writer; fails unless both match the source recorded at import (NIST SI-7).
     fn rebuild<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
+        let (n, sha, inner) = self.rebuild_unchecked(w)?;
+        if sha != self.schema.source.sha256 || n != self.schema.source.bytes {
+            return Err(err("rebuilt bytes do not match the source SHA-256"));
+        }
+        Ok((n, sha, inner))
+    }
+
+    /// NXDB-47: the byte count and SHA-256 of the GGUF these records rebuild, without comparing them with the
+    /// recorded source hash (lineage.rs uses it once, to fill in the hash of a model it has just composed).
+    pub(crate) fn stream_hash(&self) -> Result<(u64, String), String> {
+        let (n, sha, _) = self.rebuild_unchecked(std::io::sink())?;
+        Ok((n, sha))
+    }
+
+    fn rebuild_unchecked<W: Write>(&self, w: W) -> Result<(u64, String, W), String> {
         let mut out = HashOut {
             inner: w,
             h: Sha256::new(),
@@ -1052,9 +1116,6 @@ impl Model {
         }
         let HashOut { inner, h, n } = out;
         let sha = hex(&h.finalize());
-        if sha != s.source.sha256 || n != s.source.bytes {
-            return Err(err("rebuilt bytes do not match the source SHA-256"));
-        }
         Ok((n, sha, inner))
     }
 

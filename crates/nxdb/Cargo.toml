@@ -37,6 +37,17 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 ring = "=0.17.14"
+# NXDB-64b (2026-12-19): TLS 1.3 for `nxdb serve` / `NxdbClient` (owner decision O-1: own API over HTTPS). Same pin as
+# nexus-engine's lockfile; default features off so only the `ring` provider (already a dependency above) is built, no
+# aws-lc C build. TLS 1.2 is not compiled in (no `tls12` feature): the server and client speak TLS 1.3 only (NIST
+# SP 800-52r2, CWE-326). OSV clean 2026-12-19 (rustls 0.23.46, rustls-pki-types 1.16.0, rustls-webpki 0.103.17,
+# subtle 2.6.1, zeroize 1.9.2).
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
+
+[dev-dependencies]
+# Test-only: self-signed certificates for the TLS tests and the serve benchmark (never linked into the library or CLI).
+# Same pin as nexus-engine; `ring` backend so no aws-lc build. OSV clean 2026-12-19.
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "pem", "ring"] }
 
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW / O_NONBLOCK flag values for body file opens (src/body.rs `open_plain`); no new crate in the graph.

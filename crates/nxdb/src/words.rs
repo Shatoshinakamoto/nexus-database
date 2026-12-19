@@ -126,8 +126,8 @@ impl CountMinSketch {
         }
         let mut rows = [vec![0; width], vec![0; width], vec![0; width], vec![0; width]];
         let mut off = 12;
-        for r in 0..4 {
-            for c in &mut rows[r] {
+        for row in rows.iter_mut() {
+            for c in row.iter_mut() {
                 *c = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
                 off += 4;
             }
@@ -1094,7 +1094,7 @@ mod tests {
         cms.observe(b"alpha", 5);
         assert!(cms.estimate(b"alpha") >= 12);
         assert!(cms.estimate(b"beta") >= 3);
-        assert_eq!(cms.estimate(b"unseen-key-xyz") <= 15, true);
+        assert!(cms.estimate(b"unseen-key-xyz") <= 15);
         let raw = cms.to_bytes();
         let dec = CountMinSketch::from_bytes(&raw).unwrap();
         assert_eq!(dec, cms);

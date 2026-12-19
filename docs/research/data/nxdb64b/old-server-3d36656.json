@@ -1,0 +1,13 @@
+{
+  "rows": [
+    {
+      "answer_differences": 100,
+      "clients": 1,
+      "mode": "external_http",
+      "p50_ms": 117.611744,
+      "p95_ms": 165.13860599999998,
+      "queries": 100,
+      "queries_per_s": 8.120864149054077
+    }
+  ]
+}

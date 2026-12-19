@@ -280,7 +280,7 @@ impl Pb<'_> {
     /// Length of a length-delimited field, bounds-checked against `end`.
     fn len(&mut self, end: u64) -> Result<u64> {
         let n = self.varint()?;
-        if self.pos.checked_add(n).map_or(true, |t| t > end) {
+        if self.pos.checked_add(n).is_none_or(|t| t > end) {
             return Err(invalid("protobuf length overruns its parent"));
         }
         Ok(n)
@@ -437,7 +437,7 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
             return Err(invalid("no zip64 locator"));
         }
         let rec_at = le64(&tail, loc + 8)?;
-        if rec_at.checked_add(56).map_or(true, |e| e > file_len) {
+        if rec_at.checked_add(56).is_none_or(|e| e > file_len) {
             return Err(invalid("zip64 record outside the file"));
         }
         f.seek(SeekFrom::Start(rec_at))?;
@@ -450,7 +450,7 @@ fn parse_zip(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
         cd_size = le64(&rec, 40)?;
         cd_off = le64(&rec, 48)?;
     }
-    if cd_size > ZIP_MAX_CD || cd_off.checked_add(cd_size).map_or(true, |e| e > file_len) || count > 1_000_000 {
+    if cd_size > ZIP_MAX_CD || cd_off.checked_add(cd_size).is_none_or(|e| e > file_len) || count > 1_000_000 {
         return Err(invalid("zip directory out of range"));
     }
     f.seek(SeekFrom::Start(cd_off))?;
@@ -672,7 +672,7 @@ const TFLITE_MIN_BUFFER: u64 = 4096;
 
 fn read_u16_at(f: &mut File, file_len: u64, off: u64) -> Result<u16> {
     use std::io::{Seek, SeekFrom};
-    if off.checked_add(2).map_or(true, |e| e > file_len) {
+    if off.checked_add(2).is_none_or(|e| e > file_len) {
         return Err(invalid("tflite u16 out of range"));
     }
     f.seek(SeekFrom::Start(off))?;
@@ -683,7 +683,7 @@ fn read_u16_at(f: &mut File, file_len: u64, off: u64) -> Result<u16> {
 
 fn read_u32_at(f: &mut File, file_len: u64, off: u64) -> Result<u32> {
     use std::io::{Seek, SeekFrom};
-    if off.checked_add(4).map_or(true, |e| e > file_len) {
+    if off.checked_add(4).is_none_or(|e| e > file_len) {
         return Err(invalid("tflite u32 out of range"));
     }
     f.seek(SeekFrom::Start(off))?;
@@ -694,7 +694,7 @@ fn read_u32_at(f: &mut File, file_len: u64, off: u64) -> Result<u32> {
 
 fn read_i32_at(f: &mut File, file_len: u64, off: u64) -> Result<i32> {
     use std::io::{Seek, SeekFrom};
-    if off.checked_add(4).map_or(true, |e| e > file_len) {
+    if off.checked_add(4).is_none_or(|e| e > file_len) {
         return Err(invalid("tflite i32 out of range"));
     }
     f.seek(SeekFrom::Start(off))?;
@@ -711,7 +711,7 @@ fn fb_vtable(f: &mut File, file_len: u64, table_off: u64) -> Result<(u64, u16)> 
         .and_then(|v| u64::try_from(v).ok())
         .ok_or_else(|| invalid("tflite vtable offset out of range"))?;
     let vlen = read_u16_at(f, file_len, vtable_off)?;
-    if vlen < 4 || vtable_off.checked_add(u64::from(vlen)).map_or(true, |e| e > file_len) {
+    if vlen < 4 || vtable_off.checked_add(u64::from(vlen)).is_none_or(|e| e > file_len) {
         return Err(invalid("tflite vtable size out of range"));
     }
     Ok((vtable_off, vlen))
@@ -753,7 +753,7 @@ fn parse_tflite(f: &mut File, file_len: u64) -> Result<Vec<Cut>> {
         return Err(invalid("too many tflite buffers"));
     }
     let vec_data = bufs_vec + 4;
-    if vec_data.checked_add(count * 4).map_or(true, |e| e > file_len) {
+    if vec_data.checked_add(count * 4).is_none_or(|e| e > file_len) {
         return Err(invalid("tflite buffers vector truncated"));
     }
     let mut out = Vec::new();
@@ -815,6 +815,8 @@ fn valid_rel_path(rel: &str) -> bool {
         && rel.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
+// `root` is passed down unchanged so every level sees the same top folder (kept for path checks).
+#[allow(clippy::only_used_in_recursion)]
 fn walk_dir_sorted(root: &Path, cur: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) -> Result<()> {
     let mut entries: Vec<_> = std::fs::read_dir(cur)?.collect::<std::result::Result<Vec<_>, _>>()?;
     entries.sort_by_key(|e| e.file_name());
@@ -990,7 +992,7 @@ pub fn import_dir(src: &Path, dest: &Path) -> Result<AnyImport> {
         let file_sha = hex(&file_hasher.finalize());
         folder_hasher.update(pf.rel.as_bytes());
         folder_hasher.update(b"\0");
-        folder_hasher.update(&pf.len.to_le_bytes());
+        folder_hasher.update(pf.len.to_le_bytes());
         folder_hasher.update(file_sha.as_bytes());
         manifest_entries.push(FolderFileEntry {
             rel: pf.rel,
@@ -1082,7 +1084,7 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
             total_bytes = total_bytes.checked_add(n).ok_or_else(|| invalid("folder length overflow"))?;
             folder_hasher.update(entry.rel.as_bytes());
             folder_hasher.update(b"\0");
-            folder_hasher.update(&n.to_le_bytes());
+            folder_hasher.update(n.to_le_bytes());
             folder_hasher.update(sha.as_bytes());
         }
         let folder_sha = hex(&folder_hasher.finalize());
@@ -1338,6 +1340,62 @@ pub fn read_safetensors_tensor(part: &Path, tensor: &str, max_len: u64) -> Resul
     r.read_range(&seg, 0, len, max_len)
 }
 
+/// NXDB-44: Declares an NXDB partition as an explicit component inside a `.nxm` v2.1 composite
+/// container (`nxm_declared_component = "nxdb"`), preserving its exact bytes and Merkle root.
+///
+/// # Security
+/// Never hides a second format (CWE-345): records `nxdb_merkle_root` and `component_name` in the
+/// `.nxm` partition manifest and verifies the source partition before wrapping.
+pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &str) -> std::result::Result<String, String> {
+    if component_name.is_empty() || component_name.len() > 128 || component_name.contains("..") {
+        return Err("invalid component name".into());
+    }
+    let mut r = PartitionReader::open(nxdb_part).map_err(|e| e.to_string())?;
+    r.verify_all().map_err(|e| e.to_string())?;
+    let orig_root = r.manifest().root.clone();
+    let raw = std::fs::read(nxdb_part).map_err(|e| format!("read nxdb partition: {e}"))?;
+
+    let mut w = PartitionWriter::create(out_nxm, 65536, 4096).map_err(|e| e.to_string())?;
+    let mut attrs = BTreeMap::new();
+    attrs.insert("nxm_declared_component".into(), "nxdb".into());
+    attrs.insert("component_name".into(), component_name.into());
+    attrs.insert("nxdb_merkle_root".into(), orig_root.clone());
+    w.add_segment("nxm/nxdb_component", SegmentKind::Extent, attrs, &mut &raw[..], raw.len() as u64)
+        .map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    Ok(orig_root)
+}
+
+/// NXDB-44: Extracts a declared NXDB component from a `.nxm` composite container and verifies
+/// that its Merkle root matches the declared `nxdb_merkle_root`.
+pub fn extract_nxdb_from_nxm(nxm_path: &Path, out_nxdb_part: &Path) -> std::result::Result<String, String> {
+    let mut r = PartitionReader::open(nxm_path).map_err(|e| e.to_string())?;
+    r.verify_all().map_err(|e| e.to_string())?;
+    let seg = r
+        .manifest()
+        .segments
+        .iter()
+        .find(|s| s.name == "nxm/nxdb_component")
+        .ok_or_else(|| "missing nxm/nxdb_component segment".to_string())?
+        .clone();
+    let declared_root = seg
+        .attrs
+        .get("nxdb_merkle_root")
+        .cloned()
+        .ok_or_else(|| "missing nxdb_merkle_root attr".to_string())?;
+    let bytes = r
+        .read_range("nxm/nxdb_component", 0, seg.length, 512 << 20)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(out_nxdb_part, &bytes).map_err(|e| format!("write extracted nxdbp: {e}"))?;
+    let mut vr = PartitionReader::open(out_nxdb_part).map_err(|e| e.to_string())?;
+    vr.verify_all().map_err(|e| e.to_string())?;
+    if vr.manifest().root != declared_root {
+        let _ = std::fs::remove_file(out_nxdb_part);
+        return Err("extracted NXDB Merkle root mismatch".into());
+    }
+    Ok(declared_root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1358,7 +1416,7 @@ mod tests {
             "a.weight": {"dtype": "F32", "shape": [2, 4], "data_offsets": [0, 32]},
         });
         let mut h = serde_json::to_vec(&header).unwrap();
-        while h.len() % 8 != 0 {
+        while !h.len().is_multiple_of(8) {
             h.push(b' ');
         }
         let mut file = Vec::new();
@@ -1601,7 +1659,7 @@ mod tests {
             "tensors": [{"name": "blk.0.w", "shape": [12], "dtype": "F32", "byte_offset": 0, "byte_len": 48}]
         });
         let mbytes = serde_json::to_vec(&man).unwrap();
-        let pay_off = ((64 + mbytes.len() + 63) / 64 * 64) as u32;
+        let pay_off = ((64 + mbytes.len()).div_ceil(64) * 64) as u32;
         let mut nx = Vec::new();
         nx.extend_from_slice(b"NEXUS\0\x01\0");
         nx.extend_from_slice(&0u16.to_le_bytes());
@@ -1714,60 +1772,4 @@ mod tests {
         assert_eq!(std::fs::read(&back).unwrap(), std::fs::read(&part).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
-}
-
-/// NXDB-44: Declares an NXDB partition as an explicit component inside a `.nxm` v2.1 composite
-/// container (`nxm_declared_component = "nxdb"`), preserving its exact bytes and Merkle root.
-///
-/// # Security
-/// Never hides a second format (CWE-345): records `nxdb_merkle_root` and `component_name` in the
-/// `.nxm` partition manifest and verifies the source partition before wrapping.
-pub fn declare_nxdb_in_nxm(nxdb_part: &Path, out_nxm: &Path, component_name: &str) -> std::result::Result<String, String> {
-    if component_name.is_empty() || component_name.len() > 128 || component_name.contains("..") {
-        return Err("invalid component name".into());
-    }
-    let mut r = PartitionReader::open(nxdb_part).map_err(|e| e.to_string())?;
-    r.verify_all().map_err(|e| e.to_string())?;
-    let orig_root = r.manifest().root.clone();
-    let raw = std::fs::read(nxdb_part).map_err(|e| format!("read nxdb partition: {e}"))?;
-
-    let mut w = PartitionWriter::create(out_nxm, 65536, 4096).map_err(|e| e.to_string())?;
-    let mut attrs = BTreeMap::new();
-    attrs.insert("nxm_declared_component".into(), "nxdb".into());
-    attrs.insert("component_name".into(), component_name.into());
-    attrs.insert("nxdb_merkle_root".into(), orig_root.clone());
-    w.add_segment("nxm/nxdb_component", SegmentKind::Extent, attrs, &mut &raw[..], raw.len() as u64)
-        .map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())?;
-    Ok(orig_root)
-}
-
-/// NXDB-44: Extracts a declared NXDB component from a `.nxm` composite container and verifies
-/// that its Merkle root matches the declared `nxdb_merkle_root`.
-pub fn extract_nxdb_from_nxm(nxm_path: &Path, out_nxdb_part: &Path) -> std::result::Result<String, String> {
-    let mut r = PartitionReader::open(nxm_path).map_err(|e| e.to_string())?;
-    r.verify_all().map_err(|e| e.to_string())?;
-    let seg = r
-        .manifest()
-        .segments
-        .iter()
-        .find(|s| s.name == "nxm/nxdb_component")
-        .ok_or_else(|| "missing nxm/nxdb_component segment".to_string())?
-        .clone();
-    let declared_root = seg
-        .attrs
-        .get("nxdb_merkle_root")
-        .cloned()
-        .ok_or_else(|| "missing nxdb_merkle_root attr".to_string())?;
-    let bytes = r
-        .read_range("nxm/nxdb_component", 0, seg.length, 512 << 20)
-        .map_err(|e| e.to_string())?;
-    std::fs::write(out_nxdb_part, &bytes).map_err(|e| format!("write extracted nxdbp: {e}"))?;
-    let mut vr = PartitionReader::open(out_nxdb_part).map_err(|e| e.to_string())?;
-    vr.verify_all().map_err(|e| e.to_string())?;
-    if vr.manifest().root != declared_root {
-        let _ = std::fs::remove_file(out_nxdb_part);
-        return Err("extracted NXDB Merkle root mismatch".into());
-    }
-    Ok(declared_root)
 }

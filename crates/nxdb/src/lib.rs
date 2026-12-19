@@ -21,10 +21,19 @@
 //            - catalog:     database catalog over split files: genesis, generations, verify, chain log (NXDB-59)
 //            - model:       native model schema: GGUF converted into keyed NXDB records and back, byte-identical (NXDB-60a)
 //            - lookup:      lookup-native reads by key: verified-chunk cache, batch, prefetch, MoE experts, placement (NXDB-61)
+//            - hetero:      kinds sidecar, executor picking, bundles of many models and families (NXDB-45)
+//            - nxm_interop: NXDB folders as declared `.nxm` v2.1 components, `.nexus` read-only extent view (NXDB-44)
+//            - growth_caps: the two growth caps (parameters, storage) and the free-disk floor (NXDB-47/48)
+//            - lineage:     Merge / Grow kept by reference: lineage records, shared partitions, caps (NXDB-47)
+//            - selftrain:   Self-train store side: training data, signed reversible adapter generations under caps (NXDB-48)
+//            - distil:      a teacher's checked answer stored as a page through the teach path, under caps (NXDB-49)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
 //            - write_probe: bounded write probe on a scratch file (NXDB-26)
+//            - safetensors: hardened safetensors reader + byte-identical partition converter (NXDB-41/42)
+//            - imagegen:    adapters, latent / frame caches, diffusers folders (NXDB-41)
+//            - vision:      content-addressed images, encoder-output cache, image-embedding lookup (NXDB-42)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
 // Security: each module documents its own controls; no network, no unsafe
 //           except the page-aligned probe buffer in storage.rs, the Win32
@@ -87,6 +96,7 @@ pub mod compose;
 pub mod decision;
 /// Decentralized Merkle partition sync with central fallback (mutual opt-in) & ecosystem ingestors.
 pub mod decentralized_sync_and_interop;
+pub mod distil;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).
 mod edit_table;
 /// Cold-NVMe O(1) SHA-256 verified Engram hash-table store (Video 26oVpZpUFmg).
@@ -98,8 +108,10 @@ pub mod families;
 pub mod feasibility;
 pub mod formats;
 pub mod gguf;
+pub mod growth_caps;
 pub mod guards;
 pub mod knowledge;
+/// NXDB-55: experience memory (lessons from tool and test failures; catdb LRN parity).
 pub mod lessons;
 /// Pillar C Unified Bundle: neural/lightning-path branching router and repo/REA ingestion classifier.
 pub mod lightning_route;
@@ -107,12 +119,19 @@ pub mod lightning_route;
 pub mod universal_matrix;
 /// NXDB-61: lookup-native execution: keyed row / expert reads with a verified-chunk cache, batch and prefetch.
 pub mod lookup;
+/// NXDB-45: per-partition family / modality / executor / layer-kind records, executor picking, multi-model bundles.
+pub mod hetero;
+pub mod lineage;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;
+/// NXDB-55: the experience memory's MCP tools (catdb lesson tool names).
+pub mod mcp_lessons;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
 pub mod notebook;
+/// NXDB-44: declared polyglot `.nxm` v2.1 composite (NXDB folders as components) and read-only `.nexus` extent view.
+pub mod nxm_interop;
 pub mod partition;
 pub mod placement;
 /// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.
@@ -123,11 +142,22 @@ pub mod safeguards;
 pub mod self_train;
 pub mod serve;
 pub mod sharing;
+/// NXDB-41/42: hardened safetensors reader and byte-identical converter into partitions.
+pub mod safetensors;
+/// NXDB-41: adapters picked by prompt, latent and frame caches, diffusers folder import.
+pub mod imagegen;
+/// NXDB-42: images as content-addressed partitions, encoder-output cache, image-embedding lookup.
+pub mod vision;
+pub mod selftrain;
 pub mod sign;
 pub mod sliced;
 pub mod storage;
 pub mod store;
 pub mod tiers;
+/// NXDB-46: partitions as sweep slices: router order, hash-chained signed full-audit receipt, incremental sweep.
+pub mod sweep_slices;
+/// NXDB-43: tool cards as `tool` segments, per-request tool routing with a recall mode, tool-result cache.
+pub mod tools;
 pub mod wear;
 #[cfg(windows)]
 mod winacl;
