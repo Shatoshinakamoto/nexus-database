@@ -55,7 +55,7 @@ const USAGE: &str = "usage:
   nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
   nxdb ls <part.nxdbp> [--chunks]
-  nxdb verify <part.nxdbp> [--sig FILE (--trust HEX ... | --trust-file FILE)]
+  nxdb verify <part.nxdbp> [--sig FILE (--trust HEX ... | --trust-file FILE) [--revoke HEX ... | --revoke-file FILE]]
   nxdb key <key-folder>
   nxdb sign <part.nxdbp> --key-dir DIR [--label TEXT] [--out NEW.sig]
   nxdb cat <part.nxdbp> <segment> [--offset N] [--len N] [--out NEW_FILE]
@@ -974,9 +974,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     if trusted.is_empty() {
                         return Err(usage("--sig needs --trust HEX or --trust-file FILE"));
                     }
+                    // Revocation (NXDB-10c): a key listed here is refused even if it is also trusted, so a compromised
+                    // key can be dropped everywhere at once (NIST SP 800-57 §8.3.5). Optional; empty = no revocation.
+                    let mut revoked =
+                        sign::parse_revoked(flags_all(args, "--revoke")).map_err(|e| usage(&e.to_string()))?;
+                    if let Some(rf) = flag(args, "--revoke-file") {
+                        revoked.extend(sign::read_revocation_file(Path::new(rf)).map_err(|e| rt(e.to_string()))?);
+                    }
                     let s = sign::read_signature(Path::new(sp)).map_err(|e| rt(e.to_string()))?;
                     Some(
-                        sign::verify_signature(Path::new(p), &s, &trusted, sign::now_ms())
+                        sign::verify_signature_with_revoked(Path::new(p), &s, &trusted, &revoked, sign::now_ms())
                             .map_err(|e| rt(e.to_string()))?,
                     )
                 }

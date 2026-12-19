@@ -68,5 +68,30 @@ Every entry should say in a comment who the key belongs to, who asked for it and
 means trusting everything that key signs, so only the person who owns the store should change this file.
 
 Risks: a broad trust file (keys from people you do not know) turns signatures into a formality; a key copied from an
-untrusted chat or download could be an attacker's. There is no revocation list: removing the line is how a key stops
-being trusted.
+untrusted chat or download could be an attacker's. Removing a line is one way a key stops being trusted; to stop
+trusting a *compromised* key everywhere at once — without editing every trust file — add it to a revocation file
+(section 4).
+
+## 4. Revocation file (optional): `--revoke-file FILE` (NXDB-10c)
+
+**What:** public keys a reader refuses, even if the same key is still on a trust file. **Where:** anywhere the
+reader chooses. **Read by:** `nxdb verify --sig`, `sign::read_revocation_file`.
+
+Format: identical to the trust file — text, at most 256 KiB and 1,000 keys, one 64-character lowercase hex key per
+line, blank lines and `#` comments ignored. Each `--revoke HEX` flag adds one more key.
+
+```text
+# owner's old PC key, compromised and revoked 2026-12-19 by the owner (example entry)
+2533b0900d6fa8de4d7c5ec72f4d6506f6c909317c9b6ecff8278a47a9621e53
+```
+
+How it behaves: `nxdb verify` checks the revocation list **before** the trust list, so a revoked key is refused
+(`revoked_key`) whether or not it is also trusted — revocation always wins (fail-closed). This is what lets you keep
+a rotated-out key on the trust file (so its old, legitimately signed partitions still verify) while revoking a key
+that leaked. There is no partial/time-bounded revocation: a revoked key is refused outright.
+
+Each entry should say in a comment why the key was revoked, who asked and when. Risks: forgetting to distribute the
+revocation file to every reader means a compromised key is still honoured by readers who do not have it; revoking the
+wrong key makes good partitions fail to verify (`revoked_key`) until the line is removed.
+
+Standards: NIST SP 800-57 Part 1 §8.3.5 (key revocation); CWE-345 / CWE-347 (authenticity verification).

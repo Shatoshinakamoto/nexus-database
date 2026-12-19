@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 — NXDB-10c: Ed25519 signing-key revocation
+
+### Added
+- `sign::verify_signature_with_revoked(part, sig, trusted, revoked, now_ms)`: verifies a partition signature but
+  refuses any key on the `revoked` list first — even when that same key is still trusted (fail-closed; revocation
+  wins over trust). `sign::parse_revoked` / `sign::read_revocation_file` parse a revocation list (same strict
+  64-hex-per-line format as a trust file). New `SignError` code `revoked_key`.
+- `nxdb verify --sig` now accepts `--revoke HEX ...` and `--revoke-file FILE`, so an operator can stop honouring a
+  compromised key everywhere at once without editing every trust file, while keeping a rotated-out key trusted so its
+  old partitions still verify.
+- `docs/files/nxdb-partition-signature.md` section 4 (revocation file): format, behaviour, risks, standards.
+
+### Changed
+- `sign::verify_signature` is now a thin wrapper over `verify_signature_with_revoked` with an empty revocation list
+  (behaviour unchanged for every existing caller). Addresses the audit's "no way to rotate or revoke keys" finding
+  (item #10) and the module's own "no revocation list yet" note.
+
 ## 2026-12-19 (NXDB-58.6 / 58.8 visual episodes and sound events)
 
 ### Added
