@@ -1372,6 +1372,28 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 print(&c).map_err(rt)
             }
         }
+        // NXDB-46 runtime hook: `nxdb sweep-slices STORE QUESTION|- [--max-docs N] [--max-bytes N]` prints the store's
+        // documents as sweep slices, best partition first (read-only; text is untrusted data for the caller).
+        Some("sweep-slices") => {
+            let dir = args.get(1).ok_or_else(|| usage("sweep-slices needs a store folder"))?;
+            let q = args.get(2).ok_or_else(|| usage("sweep-slices needs a question (- reads stdin)"))?;
+            let stdin_q;
+            let q: &str = if q == "-" {
+                stdin_q = read_text_capped("-", MAX_QUESTION_BYTES).map_err(|e| usage(&e))?;
+                &stdin_q
+            } else {
+                q
+            };
+            let max_docs = num::<usize>(args, "--max-docs").map_err(|e| usage(&e))?.unwrap_or(2000).min(100_000);
+            let max_bytes = num::<u64>(args, "--max-bytes").map_err(|e| usage(&e))?.unwrap_or(8 << 20).min(64 << 20);
+            let st = store::Store::open_with(Path::new(dir), store::DEFAULT_SKETCH_RAM_MB, sliced::SlicedUse::OneShot)
+                .map_err(rt)?;
+            let ex = st.sweep_export(q, max_docs, max_bytes).map_err(rt)?;
+            let slices: Vec<_> = ex.docs.iter().map(|(id, text)| serde_json::json!({"id": id, "text": text})).collect();
+            print(&serde_json::json!({"slices": slices, "partitions_read": ex.partitions_read,
+                "truncated": ex.truncated, "unreadable": ex.unreadable}))
+            .map_err(rt)
+        }
         Some("compose-bench") => {
             let sd = flag(args, "--store").ok_or_else(|| usage("compose-bench needs --store"))?;
             let dd = flag(args, "--dir").ok_or_else(|| usage("compose-bench needs --dir"))?;

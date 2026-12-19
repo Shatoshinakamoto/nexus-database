@@ -862,6 +862,15 @@ pub struct Store {
     dup_keys: bool,
 }
 
+/// Documents for a runtime sweep (`Store::sweep_export`): `(partition#id, text)` in sweep order.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SweepExport {
+    pub docs: Vec<(String, String)>,
+    pub partitions_read: usize,
+    pub truncated: bool,
+    pub unreadable: Vec<String>,
+}
+
 /// One exact match.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Match {
@@ -1295,6 +1304,45 @@ impl Store {
     /// Store folder.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// NXDB-46 runtime hook: the store's documents as sweep slices in the question's order, for a runtime's sweep
+    /// executor. Partitions are ordered by `sweep_slices::order` (topic probability x best word run), each read
+    /// through the chunk-verified reader; a partition that fails its check is skipped and named in `unreadable`.
+    /// Stops at `max_docs` documents or `max_bytes` of text (caps, CWE-400).
+    ///
+    /// # Errors
+    /// More partitions than the slice cap, or a missing partition root.
+    pub fn sweep_export(&self, question: &str, max_docs: usize, max_bytes: u64) -> Result<SweepExport, String> {
+        use crate::sweep_slices::{order, slices_from_index, OrderMode};
+        let slices = slices_from_index(&self.index, |n| {
+            self.index.partitions.iter().position(|p| p.name == n).map(|i| self.metas[i].root.clone())
+        }, |_| None)?;
+        let ord = order(&self.index, &slices, question, OrderMode::Sketch);
+        let mut out = SweepExport::default();
+        let mut bytes = 0u64;
+        'parts: for &i in &ord {
+            // SECURITY: slices are in index order, so `i` is also the partition's file index.
+            let Some(mut r) = self.open_part(i) else {
+                out.unreadable.push(self.index.partitions[i].name.clone());
+                continue;
+            };
+            let Ok(data) = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES) else {
+                out.unreadable.push(self.index.partitions[i].name.clone());
+                continue;
+            };
+            out.partitions_read += 1;
+            for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+                let Ok(d) = serde_json::from_slice::<DocLine>(line) else { continue };
+                bytes += d.text.len() as u64;
+                if out.docs.len() >= max_docs || bytes > max_bytes {
+                    out.truncated = true;
+                    break 'parts;
+                }
+                out.docs.push((format!("{}#{}", self.index.partitions[i].name, d.id), d.text));
+            }
+        }
+        Ok(out)
     }
 
     /// Routes `q` with the hybrid router, reads the selection in probability / cost order and returns exact
@@ -1810,6 +1858,27 @@ mod tests {
         let p = dir.join("corpus.jsonl");
         std::fs::write(&p, s).unwrap();
         p
+    }
+
+    /// NXDB-46 runtime hook: every document comes out once as `partition#id`, the answering partition first, and
+    /// the caps stop the export.
+    #[test]
+    fn sweep_export_orders_and_caps() {
+        let d = tmp("sweepexp");
+        build(&corpus(&d), &d.join("store"), 4).unwrap();
+        let st = Store::open(&d.join("store"), DEFAULT_SKETCH_RAM_MB).unwrap();
+        let ex = st.sweep_export("mountain river valley stream", 100, 1 << 20).unwrap();
+        assert_eq!(ex.docs.len(), 7);
+        assert!(!ex.truncated && ex.unreadable.is_empty());
+        let ids: HashSet<_> = ex.docs.iter().map(|(i, _)| i.clone()).collect();
+        assert_eq!(ids.len(), 7, "each document once");
+        assert!(ex.docs[0].1.contains("river"), "river partition first: {:?}", ex.docs[0]);
+        let cut = st.sweep_export("apple", 3, 1 << 20).unwrap();
+        assert_eq!(cut.docs.len(), 3);
+        assert!(cut.truncated);
+        let small = st.sweep_export("apple", 100, 40).unwrap();
+        assert!(small.truncated && small.docs.len() < 7);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn tmp(tag: &str) -> PathBuf {

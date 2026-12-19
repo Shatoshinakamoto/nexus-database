@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-46 runtime hook, NXDB-44 engine check)
+
+### Added
+- `Store::sweep_export` and `nxdb sweep-slices STORE QUESTION|- [--max-docs N] [--max-bytes N]`: the store's documents in sweep order (best partition first), chunk-verified, capped; used by nexus-engine's new `source: {"nxdb": ...}` sweep source.
+
+### Verified
+- nexus-engine's own `open_composite` / `verify_composite` (all blobs) accept a `.nxm` written by `nxdb nxm pack`, the identity root matches, and nexus-detect sniffs it as `nxm-v2`, `polyglot=false` (engine test `nxdb_written_nxm.rs`, `NXDB_NXM_FIXTURE`). PC-NXDB-44-1 first half is therefore done in the cloud; loading a model from it (logits) still needs NXDB-50.
+
 ## 2026-12-19 (NXDB-41..49 and 61: model families, tools, sweeps, interop, build and train)
 
 ### Added
