@@ -170,7 +170,10 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     }
     // SAFETY: statvfs returned 0, so it initialised the struct.
     let st = unsafe { st.assume_init() };
-    (st.f_bavail as u64).checked_mul(st.f_frsize as u64)
+    // The casts are no-ops on Linux and needed on platforms where these fields are u32.
+    #[allow(clippy::unnecessary_cast)]
+    let r = (st.f_bavail as u64).checked_mul(st.f_frsize as u64);
+    r
 }
 
 /// Non-Unix: the figure is not read here (TODO(security): Windows `GetDiskFreeSpaceExW`, a PC check); callers pass a

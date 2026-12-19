@@ -73,7 +73,9 @@ pub struct Example {
 
 /// Valid category: `[a-z0-9_-]{1,32}` (a path component of the adapter folder, CWE-22).
 pub fn valid_category(s: &str) -> bool {
-    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    (1..=32).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 /// A training set after the guards and the provenance check.
@@ -309,7 +311,13 @@ pub fn status(dir: &Path) -> Result<Status, String> {
             c.score = first_before.get(k).copied().flatten();
         }
     }
-    Ok(Status { entries: es.len() as u64, chain_ok, categories: cats, total_adapter_bytes: total, active_parameters })
+    Ok(Status {
+        entries: es.len() as u64,
+        chain_ok,
+        categories: cats,
+        total_adapter_bytes: total,
+        active_parameters,
+    })
 }
 
 /// Wear context of the drive that holds the store.
@@ -348,7 +356,9 @@ fn append(dir: &Path, mut e: GenEntry) -> Result<GenEntry, String> {
         .append(true)
         .open(log_path(dir))
         .map_err(|_| "cannot open the generation log")?;
-    f.write_all(&line).and_then(|_| f.sync_data()).map_err(|_| "cannot write the generation log")?;
+    f.write_all(&line)
+        .and_then(|_| f.sync_data())
+        .map_err(|_| "cannot write the generation log")?;
     Ok(e)
 }
 
@@ -369,7 +379,13 @@ fn now_unix_ms() -> u64 {
 ///
 /// # Security
 /// See the file header: caps and wear before any byte, signed partition, append-only chain.
-pub fn commit_generation(dir: &Path, prep: &Prepared, adapter: &[u8], parameters: u64, r: &Round) -> Result<GenEntry, String> {
+pub fn commit_generation(
+    dir: &Path,
+    prep: &Prepared,
+    adapter: &[u8],
+    parameters: u64,
+    r: &Round,
+) -> Result<GenEntry, String> {
     if adapter.is_empty() || adapter.len() > (1 << 30) || parameters == 0 {
         return Err("the adapter is empty, above 1 GiB or has no parameters".into());
     }
@@ -398,8 +414,16 @@ pub fn commit_generation(dir: &Path, prep: &Prepared, adapter: &[u8], parameters
     let free = r.free_override.or_else(|| free_disk_bytes(dir));
     r.caps.check(&planned, free)?;
     // Wear budget (NXDB-25): a background write the budget may refuse.
-    let dec = with_ledger(r.wear.ledger, |l| l.charge(&r.wear.drive, WriteKind::Background, planned.new_bytes, r.wear.now_ms, true))
-        .map_err(|e| format!("wear ledger: {}", e.0))?;
+    let dec = with_ledger(r.wear.ledger, |l| {
+        l.charge(
+            &r.wear.drive,
+            WriteKind::Background,
+            planned.new_bytes,
+            r.wear.now_ms,
+            true,
+        )
+    })
+    .map_err(|e| format!("wear ledger: {}", e.0))?;
     if !dec.allowed {
         return Err("growth refused: the daily write-wear budget of this drive is used up".into());
     }
@@ -413,7 +437,11 @@ pub fn commit_generation(dir: &Path, prep: &Prepared, adapter: &[u8], parameters
 
 fn adapter_params(dir: &Path, cat: &str, gen: u64) -> u64 {
     read_entries(dir)
-        .map(|(es, _)| es.iter().find(|e| e.op == "generation" && e.category == cat && e.gen == gen).map_or(0, |e| e.parameters))
+        .map(|(es, _)| {
+            es.iter()
+                .find(|e| e.op == "generation" && e.category == cat && e.gen == gen)
+                .map_or(0, |e| e.parameters)
+        })
         .unwrap_or(0)
 }
 
@@ -421,7 +449,14 @@ fn adapter_path(dir: &Path, cat: &str, gen: u64) -> PathBuf {
     dir.join("adapters").join(cat).join(format!("g{gen:05}.nxdbp"))
 }
 
-fn write_generation(dir: &Path, prep: &Prepared, adapter: &[u8], parameters: u64, r: &Round, gen: u64) -> Result<GenEntry, String> {
+fn write_generation(
+    dir: &Path,
+    prep: &Prepared,
+    adapter: &[u8],
+    parameters: u64,
+    r: &Round,
+    gen: u64,
+) -> Result<GenEntry, String> {
     let path = adapter_path(dir, &prep.category, gen);
     std::fs::create_dir_all(path.parent().expect("has a parent")).map_err(|_| "cannot create the adapter folder")?;
     let sig_path = path.with_extension("nxdbp.sig");
@@ -432,8 +467,14 @@ fn write_generation(dir: &Path, prep: &Prepared, adapter: &[u8], parameters: u64
         w.set_attr("generation", &gen.to_string());
         w.set_attr("data_sha256", &prep.data_sha256);
         let attrs = BTreeMap::from([("parameters".to_string(), parameters.to_string())]);
-        w.add_segment("adapter/weights", SegmentKind::Extent, attrs, &mut &adapter[..], adapter.len() as u64)
-            .map_err(|e| e.to_string())?;
+        w.add_segment(
+            "adapter/weights",
+            SegmentKind::Extent,
+            attrs,
+            &mut &adapter[..],
+            adapter.len() as u64,
+        )
+        .map_err(|e| e.to_string())?;
         let m = w.finish().map_err(|e| e.to_string())?;
         let label = format!("nxu:{}:g{gen:05}", prep.category);
         sign_partition(&path, r.key, &label, now_unix_ms(), &sig_path).map_err(|e| e.0.to_string())?;
@@ -545,10 +586,19 @@ mod tests {
     fn store(tag: &str) -> (PathBuf, PathBuf) {
         let d = tmp(tag);
         let mut s = String::new();
-        for (i, t) in ["red apple fruit sweet orchard", "river flows into the sea delta"].iter().enumerate() {
-            let (a, c, sh) = if i == 0 { ("A", "x1", "A/X/x1/s000") } else { ("B", "z1", "B/Z/z1/s000") };
+        for (i, t) in ["red apple fruit sweet orchard", "river flows into the sea delta"]
+            .iter()
+            .enumerate()
+        {
+            let (a, c, sh) = if i == 0 {
+                ("A", "x1", "A/X/x1/s000")
+            } else {
+                ("B", "z1", "B/Z/z1/s000")
+            };
             let b = if i == 0 { "X" } else { "Z" };
-            s.push_str(&serde_json::json!({"id": 100 + i, "l1": a, "l2": b, "l3": c, "shard": sh, "text": t}).to_string());
+            s.push_str(
+                &serde_json::json!({"id": 100 + i, "l1": a, "l2": b, "l3": c, "shard": sh, "text": t}).to_string(),
+            );
             s.push('\n');
         }
         std::fs::write(d.join("corpus.jsonl"), s).unwrap();
@@ -561,16 +611,23 @@ mod tests {
     }
 
     fn ex(source: ExampleSource, text: &str) -> Example {
-        Example { category: "fruit".into(), source, text: text.into() }
+        Example {
+            category: "fruit".into(),
+            source,
+            text: text.into(),
+        }
     }
 
     /// Stands in for the engine's classifier: every model_ref scores 0.0 (safe) unless the text says `unsafe-marker`.
     fn safe_scores(e: &Example) -> BTreeMap<String, f64> {
         let v = if e.text.contains("unsafe-marker") { 0.9 } else { 0.0 };
-        ["nexus-content-safety/child-safety", "nexus-content-safety/mass-casualty-weapons"]
-            .iter()
-            .map(|k| (k.to_string(), v))
-            .collect()
+        [
+            "nexus-content-safety/child-safety",
+            "nexus-content-safety/mass-casualty-weapons",
+        ]
+        .iter()
+        .map(|k| (k.to_string(), v))
+        .collect()
     }
 
     fn guards() -> Registry {
@@ -581,7 +638,9 @@ mod tests {
             lock: Lock::Switchable,
             default_on: true,
             fail_closed: false,
-            detectors: vec![Detector::Lexical { terms: vec!["forbiddenword".into()] }],
+            detectors: vec![Detector::Lexical {
+                terms: vec!["forbiddenword".into()],
+            }],
             action: Action::Block,
         })
         .unwrap();
@@ -597,10 +656,17 @@ mod tests {
             ex(ExampleSource::Lesson, "lesson about fruit"),
             ex(ExampleSource::Confirmed, "contains forbiddenword here"),
             ex(ExampleSource::Lesson, "lesson about fruit"),
-            Example { category: "other".into(), source: ExampleSource::Lesson, text: "x".into() },
+            Example {
+                category: "other".into(),
+                source: ExampleSource::Lesson,
+                text: "x".into(),
+            },
         ];
         let p = prepare("fruit", &exs, &guards(), &safe_scores, Some(&sd)).unwrap();
-        assert_eq!((p.kept_count, p.dropped_by_guard, p.dropped_unverified, p.dropped_other), (2, 1, 1, 2));
+        assert_eq!(
+            (p.kept_count, p.dropped_by_guard, p.dropped_unverified, p.dropped_other),
+            (2, 1, 1, 2)
+        );
         // No store: every teach example is unverified.
         let p2 = prepare("fruit", &exs, &guards(), &safe_scores, None).unwrap();
         assert_eq!(p2.dropped_unverified, 2);
@@ -608,7 +674,10 @@ mod tests {
         assert!(prepare("../x", &exs, &guards(), &safe_scores, None).is_err());
         assert!(guards().is_on(CHILD_SAFETY_ID) == Some(true));
         // The classifier flags a text: dropped. No scores at all: the locked guard fails closed, nothing is kept.
-        let flagged = [ex(ExampleSource::Lesson, "fine"), ex(ExampleSource::Lesson, "has unsafe-marker")];
+        let flagged = [
+            ex(ExampleSource::Lesson, "fine"),
+            ex(ExampleSource::Lesson, "has unsafe-marker"),
+        ];
         let pf = prepare("fruit", &flagged, &guards(), &safe_scores, None).unwrap();
         assert_eq!((pf.kept_count, pf.dropped_by_guard), (1, 1));
         let none = prepare("fruit", &flagged, &guards(), &|_| BTreeMap::new(), None).unwrap();
@@ -621,15 +690,26 @@ mod tests {
         let (d, sd) = store("gen");
         let key = load_or_create_key(&d).unwrap().0;
         let trusted = [unhex::<32>(&public_key_hex(&key)).unwrap()];
-        let exs = [ex(ExampleSource::Lesson, "lesson about fruit"), ex(ExampleSource::Confirmed, "plums are fruit")];
+        let exs = [
+            ex(ExampleSource::Lesson, "lesson about fruit"),
+            ex(ExampleSource::Confirmed, "plums are fruit"),
+        ];
         let prep = prepare("fruit", &exs, &guards(), &safe_scores, Some(&sd)).unwrap();
         let ledger = d.join("wear.json");
         let wear = WearCtx {
             ledger: &ledger,
-            drive: DriveRef { key: "test-drive".into(), class: DeviceClass::Ram, capacity_bytes: None },
+            drive: DriveRef {
+                key: "test-drive".into(),
+                class: DeviceClass::Ram,
+                capacity_bytes: None,
+            },
             now_ms: 1_797_088_336_223,
         };
-        let caps = GrowthCaps { max_parameters: Some(1_000_100), max_storage_bytes: Some(1 << 20), min_free_disk_bytes: 0 };
+        let caps = GrowthCaps {
+            max_parameters: Some(1_000_100),
+            max_storage_bytes: Some(1 << 20),
+            min_free_disk_bytes: 0,
+        };
         let mk = |caps: &GrowthCaps, before, after| -> Result<GenEntry, String> {
             let r = Round {
                 caps,
@@ -655,28 +735,56 @@ mod tests {
         // Rollback restores the earlier generation and its score; nothing is deleted.
         select_generation(&sd, "fruit", 1).unwrap();
         let st = status(&sd).unwrap();
-        assert_eq!((st.categories["fruit"].active, st.categories["fruit"].score), (1, Some(0.55)));
+        assert_eq!(
+            (st.categories["fruit"].active, st.categories["fruit"].score),
+            (1, Some(0.55))
+        );
         assert!(adapter_path(&sd, "fruit", 2).exists());
         select_generation(&sd, "fruit", 0).unwrap();
-        assert_eq!(status(&sd).unwrap().categories["fruit"].score, Some(0.40), "no adapter: the score before training");
+        assert_eq!(
+            status(&sd).unwrap().categories["fruit"].score,
+            Some(0.40),
+            "no adapter: the score before training"
+        );
         assert!(select_generation(&sd, "fruit", 3).is_err() && select_generation(&sd, "nope", 0).is_err());
         // Parameter cap: base 1,000,000 + 60 is fine, +120 is over 1,000,100.
         select_generation(&sd, "fruit", 2).unwrap();
-        let tight = GrowthCaps { max_parameters: Some(1_000_050), ..caps };
+        let tight = GrowthCaps {
+            max_parameters: Some(1_000_050),
+            ..caps
+        };
         assert!(mk(&tight, None, None).unwrap_err().contains("parameter cap"));
         // Storage cap counts every generation ever stored (rollbacks free nothing).
-        let small = GrowthCaps { max_storage_bytes: Some(2 * 70_000), ..caps };
+        let small = GrowthCaps {
+            max_storage_bytes: Some(2 * 70_000),
+            ..caps
+        };
         let before = status(&sd).unwrap().total_adapter_bytes;
         assert!(before > 2 * 65_536);
         assert!(mk(&small, None, None).unwrap_err().contains("storage cap"));
         assert!(!adapter_path(&sd, "fruit", 3).exists(), "a refusal writes nothing");
         // Free-disk floor.
-        let floor = GrowthCaps { min_free_disk_bytes: 1 << 30, ..caps };
-        let r = Round { caps: &floor, base_parameters: 1_000_000, wear: &wear, key: &key, free_override: Some(1 << 20), score_before: None, score_after: None };
-        assert!(commit_generation(&sd, &prep, &[1u8; 10], 1, &r).unwrap_err().contains("kept free"));
+        let floor = GrowthCaps {
+            min_free_disk_bytes: 1 << 30,
+            ..caps
+        };
+        let r = Round {
+            caps: &floor,
+            base_parameters: 1_000_000,
+            wear: &wear,
+            key: &key,
+            free_override: Some(1 << 20),
+            score_before: None,
+            score_after: None,
+        };
+        assert!(commit_generation(&sd, &prep, &[1u8; 10], 1, &r)
+            .unwrap_err()
+            .contains("kept free"));
         // Tamper: a changed log entry breaks the chain and stops appends.
         let lp = log_path(&sd);
-        let txt = std::fs::read_to_string(&lp).unwrap().replacen("\"examples\":2", "\"examples\":9", 1);
+        let txt = std::fs::read_to_string(&lp)
+            .unwrap()
+            .replacen("\"examples\":2", "\"examples\":9", 1);
         std::fs::write(&lp, txt).unwrap();
         assert!(!status(&sd).unwrap().chain_ok);
         assert!(mk(&caps, None, None).is_err());
@@ -687,15 +795,41 @@ mod tests {
     fn an_exhausted_wear_budget_refuses_growth() {
         let (d, sd) = store("wear");
         let key = load_or_create_key(&d).unwrap().0;
-        let prep = prepare("fruit", &[ex(ExampleSource::Lesson, "lesson")], &guards(), &safe_scores, None).unwrap();
+        let prep = prepare(
+            "fruit",
+            &[ex(ExampleSource::Lesson, "lesson")],
+            &guards(),
+            &safe_scores,
+            None,
+        )
+        .unwrap();
         let ledger = d.join("wear.json");
         let now = 1_797_088_336_223;
-        let drive = DriveRef { key: "tiny-ssd".into(), class: DeviceClass::Ssd, capacity_bytes: Some(32_000_000_000) };
+        let drive = DriveRef {
+            key: "tiny-ssd".into(),
+            class: DeviceClass::Ssd,
+            capacity_bytes: Some(32_000_000_000),
+        };
         // Use the whole daily budget with an operator write, then a background growth must be refused.
         with_ledger(&ledger, |l| l.charge(&drive, WriteKind::Operator, 1 << 40, now, false)).unwrap();
-        let wear = WearCtx { ledger: &ledger, drive, now_ms: now };
-        let caps = GrowthCaps { min_free_disk_bytes: 0, ..GrowthCaps::default() };
-        let r = Round { caps: &caps, base_parameters: 1, wear: &wear, key: &key, free_override: Some(u64::MAX), score_before: None, score_after: None };
+        let wear = WearCtx {
+            ledger: &ledger,
+            drive,
+            now_ms: now,
+        };
+        let caps = GrowthCaps {
+            min_free_disk_bytes: 0,
+            ..GrowthCaps::default()
+        };
+        let r = Round {
+            caps: &caps,
+            base_parameters: 1,
+            wear: &wear,
+            key: &key,
+            free_override: Some(u64::MAX),
+            score_before: None,
+            score_after: None,
+        };
         let e = commit_generation(&sd, &prep, &[1u8; 100], 5, &r).unwrap_err();
         assert!(e.contains("wear"), "{e}");
         assert!(!sd.join("adapters").exists() && status(&sd).unwrap().entries == 0);

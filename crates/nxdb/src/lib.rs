@@ -26,6 +26,7 @@
 //            - growth_caps: the two growth caps (parameters, storage) and the free-disk floor (NXDB-47/48)
 //            - lineage:     Merge / Grow kept by reference: lineage records, shared partitions, caps (NXDB-47)
 //            - selftrain:   Self-train store side: training data, signed reversible adapter generations under caps (NXDB-48)
+//            - distil:      a teacher's checked answer stored as a page through the teach path, under caps (NXDB-49)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -91,6 +92,7 @@ pub mod compose;
 pub mod decision;
 /// Decentralized Merkle partition sync with central fallback (mutual opt-in) & ecosystem ingestors.
 pub mod decentralized_sync_and_interop;
+pub mod distil;
 /// NXDB-38h word-major edit word tables (checkpoint v3 and journal records).
 mod edit_table;
 /// Cold-NVMe O(1) SHA-256 verified Engram hash-table store (Video 26oVpZpUFmg).
