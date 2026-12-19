@@ -40,6 +40,12 @@ pub const VERSION: u32 = 1;
 pub const FORMAT: &str = "nxdb-partition-v1";
 /// Segment data alignment (bytes): page and O_DIRECT friendly.
 pub const ALIGN: u64 = 4096;
+/// NXDB-58.33c: partition attribute naming a smaller segment alignment (a power of two in
+/// [`MIN_SEGMENT_ALIGN`]..=[`ALIGN`]) for small files that are read with positional reads, never mapped (embodied
+/// body checkpoints). Absent = [`ALIGN`]. Covered by the partition root like every attribute.
+pub const SEGMENT_ALIGN_ATTR: &str = "segment_align";
+/// Smallest segment alignment a partition may name.
+pub const MIN_SEGMENT_ALIGN: u64 = 64;
 /// Largest manifest accepted. SECURITY: bounds JSON parsing work and memory (CWE-400).
 pub const MAX_MANIFEST_BYTES: u64 = 64 << 20;
 /// Most segments in one partition. SECURITY: CWE-400.
@@ -301,7 +307,25 @@ fn valid_attrs(a: &BTreeMap<String, String>) -> bool {
 }
 
 fn align_up(x: u64) -> Option<u64> {
-    x.checked_add(ALIGN - 1).map(|v| v / ALIGN * ALIGN)
+    align_up_to(x, ALIGN)
+}
+
+/// Rounds `x` up to a multiple of `a` (a power of two).
+fn align_up_to(x: u64, a: u64) -> Option<u64> {
+    x.checked_add(a - 1).map(|v| v / a * a)
+}
+
+/// The segment alignment a manifest names (NXDB-58.33c), [`ALIGN`] when it names none.
+///
+/// SECURITY: only powers of two in 64..=4096 are accepted (fail closed on anything else, CWE-20).
+fn manifest_align(attrs: &BTreeMap<String, String>) -> Result<u64> {
+    match attrs.get(SEGMENT_ALIGN_ATTR) {
+        None => Ok(ALIGN),
+        Some(v) => match v.parse::<u64>() {
+            Ok(a) if a.is_power_of_two() && (MIN_SEGMENT_ALIGN..=ALIGN).contains(&a) && v == &a.to_string() => Ok(a),
+            _ => Err(invalid("segment alignment not allowed")),
+        },
+    }
 }
 
 /// Writes a partition. Segments are streamed to a temp file; `finish` writes the manifest and renames atomically.
@@ -319,6 +343,10 @@ pub struct PartitionWriter {
     attrs: BTreeMap<String, String>,
     /// NXDB-38b: `finish` replaces `dest` (rename over it) instead of refusing an existing file.
     replace: bool,
+    /// NXDB-58.33c: segment alignment ([`ALIGN`] unless [`PartitionWriter::set_segment_align`] made it smaller) and
+    /// the manifest space asked for (to place the first segment again after a smaller alignment).
+    align: u64,
+    manifest_reserve: u64,
 }
 
 impl PartitionWriter {
@@ -367,7 +395,28 @@ impl PartitionWriter {
             segments: Vec::new(),
             attrs: BTreeMap::new(),
             replace: false,
+            align: ALIGN,
+            manifest_reserve,
         })
+    }
+
+    /// NXDB-58.33c: places segments on `align`-byte boundaries (a power of two in 64..=4096) instead of 4 KiB, and
+    /// the first one right after the manifest space, for small files read with positional reads (never mapped or
+    /// read with O_DIRECT). Recorded as the [`SEGMENT_ALIGN_ATTR`] attribute, so readers check the same layout.
+    /// Call before the first segment.
+    ///
+    /// # Errors
+    /// An alignment out of range, or segments already added.
+    pub fn set_segment_align(&mut self, align: u64) -> Result<()> {
+        if !(align.is_power_of_two() && (MIN_SEGMENT_ALIGN..=ALIGN).contains(&align)) || !self.segments.is_empty() {
+            return Err(invalid("segment alignment not allowed"));
+        }
+        self.align = align;
+        self.reserve =
+            align_up_to(HEADER_BYTES + self.manifest_reserve, align).ok_or_else(|| invalid("reserve overflow"))?;
+        self.pos = self.reserve;
+        self.attrs.insert(SEGMENT_ALIGN_ATTR.to_string(), align.to_string());
+        Ok(())
     }
 
     /// Sets a partition attribute (bounded; checked again in `finish`).
@@ -396,7 +445,7 @@ impl PartitionWriter {
         if self.segments.iter().any(|s| s.name == name) {
             return Err(invalid("duplicate segment name"));
         }
-        let offset = align_up(self.pos).ok_or_else(|| invalid("offset overflow"))?;
+        let offset = align_up_to(self.pos, self.align).ok_or_else(|| invalid("offset overflow"))?;
         self.file.seek(SeekFrom::Start(offset))?;
         let mut chunks = Vec::new();
         let mut leaves = Vec::new();
@@ -427,6 +476,14 @@ impl PartitionWriter {
 
     /// Writes the manifest, syncs, and renames the temp file to the destination. Returns the manifest.
     pub fn finish(mut self) -> Result<Manifest> {
+        // NXDB-58.33c: the recorded alignment is always the one the segments were placed with (a later `set_attr`
+        // cannot make the manifest disagree with the layout).
+        if self.align == ALIGN {
+            self.attrs.remove(SEGMENT_ALIGN_ATTR);
+        } else {
+            self.attrs
+                .insert(SEGMENT_ALIGN_ATTR.to_string(), self.align.to_string());
+        }
         if !valid_attrs(&self.attrs) {
             return Err(invalid("partition attributes out of bounds"));
         }
@@ -936,6 +993,7 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
     if !valid_attrs(&m.attrs) {
         return Err(invalid("partition attributes out of bounds"));
     }
+    let align = manifest_align(&m.attrs)?;
     let mut prev_end = header_end;
     let mut names = std::collections::BTreeSet::new();
     let mut leaves = Vec::with_capacity(m.segments.len());
@@ -950,7 +1008,7 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
             .offset
             .checked_add(s.length)
             .ok_or_else(|| invalid("segment overflow"))?;
-        if s.offset % ALIGN != 0 || s.offset < prev_end || end > file_len {
+        if s.offset % align != 0 || s.offset < prev_end || end > file_len {
             return Err(invalid("segment layout out of bounds or overlapping"));
         }
         prev_end = end;
@@ -1059,6 +1117,63 @@ mod tests {
             .unwrap();
         w.finish().unwrap();
         (a, b)
+    }
+
+    /// NXDB-58.33c: a partition with 64-byte segment alignment is small, reads and verifies; the alignment is
+    /// bounded, fixed before the first segment, and checked by readers against the layout.
+    #[test]
+    fn compact_alignment_round_trips_and_is_checked() {
+        let d = tmpdir("align");
+        let p = d.join("c.nxdbp");
+        let mut w = PartitionWriter::create(&p, MIN_CHUNK, 1024).unwrap();
+        for bad in [0, 32, 100, 8192] {
+            assert!(w.set_segment_align(bad).is_err(), "{bad}");
+        }
+        w.set_segment_align(64).unwrap();
+        // A caller attribute cannot change the recorded alignment.
+        w.set_attr(SEGMENT_ALIGN_ATTR, "4096");
+        for (i, n) in [3usize, 181, 0, 2833].iter().enumerate() {
+            let v = vec![i as u8 + 1; *n];
+            w.add_segment(
+                &format!("s{i}"),
+                SegmentKind::Table,
+                BTreeMap::new(),
+                &mut v.as_slice(),
+                *n as u64,
+            )
+            .unwrap();
+        }
+        assert!(w.set_segment_align(128).is_err(), "after a segment");
+        w.finish().unwrap();
+        let len = std::fs::metadata(&p).unwrap().len();
+        assert!(len < 8192, "{len}");
+        let mut r = PartitionReader::open(&p).unwrap();
+        r.verify_all().unwrap();
+        assert_eq!(
+            r.manifest().attrs.get(SEGMENT_ALIGN_ATTR).map(String::as_str),
+            Some("64")
+        );
+        for (i, n) in [3usize, 181, 0, 2833].iter().enumerate() {
+            let e = r.segment(&format!("s{i}")).unwrap().clone();
+            assert_eq!(e.offset % 64, 0);
+            assert_eq!(e.length, *n as u64);
+        }
+        // Default writers keep 4 KiB alignment and record no attribute.
+        let q = d.join("a.nxdbp");
+        sample(&q);
+        assert!(!PartitionReader::open(&q)
+            .unwrap()
+            .manifest()
+            .attrs
+            .contains_key(SEGMENT_ALIGN_ATTR));
+        // Readers refuse a named alignment out of range or not matching the layout.
+        assert!(manifest_align(&BTreeMap::from([(SEGMENT_ALIGN_ATTR.to_string(), "48".to_string())])).is_err());
+        assert!(manifest_align(&BTreeMap::from([(SEGMENT_ALIGN_ATTR.to_string(), "064".to_string())])).is_err());
+        assert_eq!(manifest_align(&BTreeMap::new()).unwrap(), ALIGN);
+        let mut m = PartitionReader::open(&p).unwrap().manifest().clone();
+        m.attrs.insert(SEGMENT_ALIGN_ATTR.to_string(), "4096".to_string());
+        assert!(check_manifest(&m, 24, len).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

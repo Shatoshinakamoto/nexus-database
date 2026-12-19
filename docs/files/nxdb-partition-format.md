@@ -15,7 +15,7 @@ All integers little-endian.
 | 12 | 4 | flags | `0` (any other value is refused) |
 | 16 | 8 | manifest length `M` | 1..=64 MiB, and `24 + M` <= file length |
 | 24 | `M` | manifest | UTF-8 JSON, below |
-| aligned | ... | segment data | each segment at a multiple of 4096, in manifest order, after the manifest, not overlapping |
+| aligned | ... | segment data | each segment at a multiple of the segment alignment (4096, or the partition attribute `segment_align`, below), in manifest order, after the manifest, not overlapping |
 
 ## Manifest (JSON, unknown fields refused)
 
@@ -33,7 +33,7 @@ Segment entry:
 |---|---|---|---|
 | `name` | string | 1..256 bytes of `[A-Za-z0-9._/:+-]`; no leading `/`, no empty, `.` or `..` parts; unique | segment name |
 | `kind` | string | one of `extent`, `postings`, `vectors`, `graph`, `spatial`, `table`, `cache`, `tool`, `meta` | what it holds |
-| `offset` | integer | multiple of 4096 | absolute file offset |
+| `offset` | integer | multiple of the segment alignment (4096 unless `segment_align` says otherwise) | absolute file offset |
 | `length` | integer | `offset + length` <= file length | bytes |
 | `chunks` | array of hex | exactly `ceil(length / chunk_bytes)` entries | SHA-256 leaf of each chunk |
 | `root` | hex | must equal the tree root of `chunks` | segment root |
@@ -48,6 +48,19 @@ Segment entry:
 - partition root = `SHA-256(0x03 || tree root of segment leaves || chunk_bytes (u64 LE) || partition attrs JSON)`
 
 "attrs JSON" is `serde_json` output of a key-sorted map (for example `{"a":"1","b":"2"}`).
+
+## Segment alignment (`segment_align`, NXDB-58.33c, 2026-12-19)
+
+| Key | Type | Default | Allowed | Meaning |
+|---|---|---|---|---|
+| `segment_align` (partition attribute) | decimal string | absent = 4096 | `64`, `128`, `256`, `512`, `1024`, `2048`, `4096` in canonical form (no sign, no leading zero) | boundary every segment offset is a multiple of |
+
+Written by `PartitionWriter::set_segment_align` (the embodied body uses 64 for checkpoints under 1 MiB of data);
+`finish` always records the alignment the segments were placed with, and the attribute is covered by the partition
+root, so it cannot be changed without breaking the root. Any other value, or an offset off the recorded boundary, is
+refused as damage. A file without the attribute is byte-for-byte the old layout. Readers older than NXDB-58.33c
+refuse a file with a smaller alignment (they check 4096): upgrade readers first. Smaller alignments are meant for
+small files read with positional reads; files that are memory-mapped for tensor data keep 4096.
 
 ## Attributes written by `nxdb gguf import`
 

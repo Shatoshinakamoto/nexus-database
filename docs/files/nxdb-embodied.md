@@ -1,4 +1,4 @@
-# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.tail`, `code-before/`, `body.lock` (`nxdb-embodied-v11`, NXDB-58.0)
+# Body folder: `body.nxdbp`, `body-<seq>.journal`, `base-<seq>.nxdbp`, `body.tail`, `code-before/`, `body.lock` (`nxdb-embodied-v12`, NXDB-58.0)
 
 Also: the code index partition and its `.log` (`nxdb-codegraph-v2`, NXDB-58.3b; `v1` still read), at the end of
 this page.
@@ -33,7 +33,7 @@ crash (exact name patterns only).
 
 | Attribute | Type | Meaning |
 |---|---|---|
-| `body_format` | string | `nxdb-embodied-v11` (written since NXDB-58.0c: the v10 segments plus `records/kb`, the store faculty); `-v10` since NXDB-58.0b ( the v9 segments; its writers write journal lines v2, [below](#journal-line)); `-v9` since NXDB-58.11b (the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes v10) |
+| `body_format` | string | `nxdb-embodied-v12` (written since NXDB-58.33c: the v11 segments; a checkpoint with under 1 MiB of segment data is written with partition attribute `segment_align` = `64` and a tight manifest reserve, [partition format](nxdb-partition-format.md#segment-alignment-segment_align-nxdb-5833c-2026-12-19)); `-v11` since NXDB-58.0c (the v10 segments plus `records/kb`, the store faculty); `-v10` since NXDB-58.0b ( the v9 segments; its writers write journal lines v2, [below](#journal-line)); `-v9` since NXDB-58.11b (the v8 segments, with the keyed ones as KB4; v8 since NXDB-58.32, v7 since NXDB-58.30, v6 since NXDB-58.11, v5 since NXDB-58.5c); `-v8` .. `-v1` are still read (see the segment rule below; the next fold writes the current format) |
 | `seq` | decimal | sequence of the last record folded in |
 | `head` | 64 hex | `h` of that record (the genesis head for 0) |
 | `t` | decimal | its time, Unix ms |

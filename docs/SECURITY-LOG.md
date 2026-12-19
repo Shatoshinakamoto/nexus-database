@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-19 — Compact partition layout stays bound by the root (NXDB-58.33c)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none (design guards against CWE-20 improper input validation and CWE-354 improper
+  validation of integrity check value)
+- **Severity:** none (no vulnerability; format change)
+- **Affected:** `crates/nxdb/src/partition.rs`, `crates/nxdb/src/body.rs` (format `nxdb-embodied-v12`)
+- **What changed:** partitions may place segments on smaller boundaries (64..=4096 bytes). The alignment is a
+  manifest attribute covered by the partition root; it must be a power of two in that range written in canonical
+  decimal, and every segment offset is checked against it. `finish` always writes the attribute that matches the
+  layout actually used, so a caller cannot record one layout and write another. Files without the attribute keep the
+  4096 rule unchanged. A manifest that does not fit the tight reserve is refused and the temp file removed (CWE-459)
+  before the body writes the roomy layout.
+- **Why it is secure now:** a changed or forged alignment breaks the root (NIST SI-7 integrity), and any offset off
+  the recorded boundary is refused as damage before data is read (ASVS V5.1 input validation).
+- **Verification:** `cargo test -p nxdb --lib` (partition::compact_alignment_round_trips_and_is_checked: wrong,
+  non-canonical and out-of-range values, misaligned offsets; body::small_checkpoints_are_compact_and_still_verify),
+  12 body/MCP integration test files, clippy -D warnings.
+
 ## 2026-12-19 — Bounded body history keeps the chain verifiable (NXDB-58.33b)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-400 (unbounded growth), CWE-662 (crash consistency), CWE-359 (retention)

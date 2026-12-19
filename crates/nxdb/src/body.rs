@@ -1,6 +1,6 @@
 // =============================================================================
 // File: crates/nxdb/src/body.rs
-// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v11` folder holds every embodied
+// Purpose: NXDB-58.0 (plan section 2.16): the body spine. One `nxdb-embodied-v12` folder holds every embodied
 //          faculty of an agent (wave 1: the screen atlas of body_atlas.rs, the task ledger of body_ledger.rs, the
 //          code edit journal of body_code.rs (58.3), the skill library of body_skills.rs (58.5), the
 //          competence ledger of body_competence.rs (58.10), the associative trails of body_trails.rs (58.11), the
@@ -10,8 +10,8 @@
 //          recovery, one integrity check (`verify`) and time travel (`history_at`) for the whole body, where
 //          nexus-embodb keeps one SQLite file per faculty.
 //
-// Folder layout (format `nxdb-embodied-v11`; v1..v10 still read; see SEGMENTS; v10 = v9's segments, journal lines v2;
-// v11 adds `records/kb`, the NXDB-58.0c store faculty):
+// Folder layout (format `nxdb-embodied-v12`; v1..v11 still read; see SEGMENTS; v10 = v9's segments, journal lines v2;
+// v11 adds `records/kb`, the NXDB-58.0c store faculty; v12 = v11's segments, small checkpoints 64-byte aligned):
 //   body.nxdbp                  latest checkpoint (partition, 64 KiB chunks; one `<faculty>/json` segment per
 //                               faculty, except competence: `competence/kb` keyed blocks (body_kb.rs) since v5,
 //                               `competence/json` in v4; trails: `trails/kb` keyed blocks since v6; waits:
@@ -87,9 +87,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.0c: v11 adds the records faculty
-/// (`records/kb`, the smaller embodied stores); otherwise v10's segments and journal lines v2.
-pub const FORMAT: &str = "nxdb-embodied-v11";
+/// Folder format name (checkpoint attribute `body_format`) written now. NXDB-58.33c: v12 holds v11's segments; a
+/// small checkpoint may place them on 64-byte boundaries (partition attribute `segment_align`), which a v11 reader
+/// refuses as a damaged layout, so upgrade readers first.
+pub const FORMAT: &str = "nxdb-embodied-v12";
+/// The format before NXDB-58.33c (segments always on 4 KiB boundaries): still read. NXDB-58.0c: v11 adds the
+/// records faculty (`records/kb`, the smaller embodied stores); otherwise v10's segments and journal lines v2.
+pub const FORMAT_V11: &str = "nxdb-embodied-v11";
 /// The format before NXDB-58.0c (no records faculty): still read. NXDB-58.0b: v10 holds v9's segments; its writers
 /// write journal lines v2 (the hash once, in base64url: about 40 % fewer bytes per record).
 pub const FORMAT_V10: &str = "nxdb-embodied-v10";
@@ -115,9 +119,9 @@ pub const FORMAT_V8: &str = "nxdb-embodied-v8";
 pub const FORMAT_V9: &str = "nxdb-embodied-v9";
 /// Every format this code reads, oldest first: a checkpoint of version `n` (1-based) carries exactly the segments
 /// of [`SEGMENTS`] whose versions include `n`; later faculties start empty.
-const FORMATS: [&str; 11] = [
+const FORMATS: [&str; 12] = [
     FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9, FORMAT_V10,
-    FORMAT,
+    FORMAT_V11, FORMAT,
 ];
 /// Still written (last version of a segment written now).
 const NOW: usize = usize::MAX;
@@ -2650,9 +2654,37 @@ fn write_checkpoint(dest: &Path, c: &Ckpt, segs: &[(&'static str, Vec<u8>)]) -> 
     }
     // Manifest space: one 64-hex chunk hash (plus JSON punctuation) per chunk, plus attributes.
     let chunks: u64 = segs.iter().map(|(_, v)| (v.len() as u64).div_ceil(CHUNK)).sum::<u64>() + 4;
-    let reserve = 16 * 1024 + chunks * 72;
+    let data: u64 = segs.iter().map(|(_, v)| v.len() as u64).sum();
+    // NXDB-58.33c: a small body (under COMPACT_BODY_BYTES of segment data) gets a tight manifest reserve and
+    // 64-byte segment alignment (a few KB of padding instead of a 20 KiB header + 4 KiB per segment). Should the
+    // tight reserve not hold the manifest after all, the checkpoint is written again in the roomy 4 KiB layout.
+    if data < COMPACT_BODY_BYTES {
+        let tight = 1024 + segs.len() as u64 * 400 + chunks * 72;
+        if let Ok(root) = write_checkpoint_with(dest, c, segs, tight, Some(COMPACT_SEGMENT_ALIGN)) {
+            return Ok(root);
+        }
+    }
+    write_checkpoint_with(dest, c, segs, 16 * 1024 + chunks * 72, None)
+}
+
+/// Segment data below which a checkpoint is written compactly (NXDB-58.33c); larger bodies keep 4 KiB alignment.
+const COMPACT_BODY_BYTES: u64 = 1 << 20;
+/// Segment alignment of a compact checkpoint (the partition format's smallest).
+const COMPACT_SEGMENT_ALIGN: u64 = 64;
+
+/// One checkpoint write with `reserve` bytes of manifest space and `align` (None = the partition default 4 KiB).
+fn write_checkpoint_with(
+    dest: &Path,
+    c: &Ckpt,
+    segs: &[(&'static str, Vec<u8>)],
+    reserve: u64,
+    align: Option<u64>,
+) -> Result<String, String> {
     let err = |_| "cannot write the body checkpoint".to_string();
     let mut w = PartitionWriter::create_replacing(dest, CHUNK, reserve).map_err(err)?;
+    if let Some(a) = align {
+        w.set_segment_align(a).map_err(err)?;
+    }
     w.set_attr("body_format", FORMAT);
     for (k, v) in [
         ("seq", c.seq.to_string()),
@@ -5397,6 +5429,49 @@ mod tests {
         // Reads need no lock and see every committed record.
         let ro = Body::open(&d).unwrap();
         assert_eq!(ro.status().unwrap().seq, 8);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn small_checkpoints_are_compact_and_still_verify() {
+        // NXDB-58.33c: a small body's checkpoint packs its segments on 64-byte boundaries after a tight manifest.
+        let d = tmp("compact");
+        let mut b = Body::create(&d).unwrap();
+        let s1 = b.observe_tree("mail", &screen("Inbox (12)", &["Compose"])).unwrap();
+        let s3 = b.observe_tree("mail", &screen("Compose", &["Send"])).unwrap();
+        b.record(&s1.id, &act("click", "button:Compose"), &s3.id, true).unwrap();
+        b.fold().unwrap();
+        drop(b);
+        let cp = d.join(CHECKPOINT_FILE);
+        let r = PartitionReader::open(&cp).unwrap();
+        assert_eq!(r.manifest().attrs.get("segment_align").map(String::as_str), Some("64"));
+        assert_eq!(r.manifest().attrs.get("body_format").map(String::as_str), Some(FORMAT));
+        let len = std::fs::metadata(&cp).unwrap().len();
+        assert!(len < 12 * 1024, "compact checkpoint is {len} bytes");
+        let v = Body::verify(&d).unwrap();
+        assert!(v.checkpoint_matches && v.records == 3);
+        let b = Body::open(&d).unwrap();
+        assert!(b
+            .atlas()
+            .unwrap()
+            .plan(&s1.id, &s3.id, DEFAULT_MIN_RELIABILITY)
+            .unwrap()
+            .is_some());
+        // A manifest that does not fit the tight reserve is refused (the writer then falls back to 4 KiB layout).
+        let segs = vec![("atlas/json", vec![b'x'; 64])];
+        let c = Ckpt {
+            seq: 0,
+            head: String::new(),
+            t: 0,
+            journal_len: 0,
+            base_seq: 0,
+            base_head: String::new(),
+            base_t: 0,
+            root: String::new(),
+        };
+        let other = d.join("tight.nxdbp");
+        assert!(write_checkpoint_with(&other, &c, &segs, 16, Some(64)).is_err());
+        assert!(!other.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -2,6 +2,20 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.33c compact small checkpoints)
+
+### Added
+- Partition attribute `segment_align` (64..=4096, power of two; absent = 4096) and
+  `PartitionWriter::set_segment_align`; readers check segment offsets against the recorded alignment.
+- research/nxdb58-compact-checkpoints.md and data/nxdb58/compact-checkpoints-58.33c.json.
+
+### Changed
+- Body format `nxdb-embodied-v12` (v11's segments; v1..v11 still read): a checkpoint with under 1 MiB of segment
+  data is written with a tight manifest reserve and 64-byte segment alignment (falls back to the 4 KiB layout if the
+  manifest does not fit). Trimmed turn store 112 KB -> 18 KB (embodb 20 KB), bschema 168 -> 75 KB, vocal 136 -> 42
+  KB, voice 118 -> 24 KB; every answer still equal to embodb, reads level. Readers older than this change refuse
+  compact checkpoints: upgrade readers first.
+
 ## 2026-12-19 (NXDB-58.33b bounded journal history)
 
 ### Added

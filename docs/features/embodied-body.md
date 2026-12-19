@@ -7,7 +7,7 @@ embodied work in nexus-engine (`nexus-embodb`, EMB-1..34) keeps each faculty of 
 code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carries all of it into NXDB on one
 **spine**, and wave 1 builds the spine and the first faculties:
 
-* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v11` since NXDB-58.0c adds the `records/kb` store segment; v10 since NXDB-58.0b: v9's paged keyed blocks
+* **NXDB-58.0, the spine** (`crates/nxdb/src/body.rs`): a *body* folder (`nxdb-embodied-v12` since NXDB-58.33c packs small checkpoints on 64-byte boundaries; v11 since NXDB-58.0c adds the `records/kb` store segment; v10 since NXDB-58.0b: v9's paged keyed blocks
   (NXDB-58.11b) and journal lines v2; v1..v9 bodies still open and are written as v10 at their next fold) in which every change
   of every faculty is one line of one hash-chained journal, folded now and then into a chunk-verified checkpoint
   partition. One timeline gives crash recovery, one integrity check (`verify`) and time travel (`history --at`) for
@@ -133,6 +133,11 @@ flowchart LR
   kept records unchanged into a new journal, so the hash chain continues from the new base's head. A writer can set
   `Body::set_history_keep(BYTES)`: each fold that leaves more than twice that much history cuts it back (off by
   default; older moments then answer `history_trimmed`).
+* **Compact small checkpoints** (NXDB-58.33c): a checkpoint with under 1 MiB of segment data keeps a tight manifest
+  reserve and puts its segments on 64-byte boundaries (partition attribute `segment_align`, covered by the root and
+  checked by readers) instead of a 20 KiB header and 4 KiB per segment. A trimmed turn-taking store drops from 112 KB
+  to 18 KB (embodb 20 KB); bigger bodies keep the 4 KiB layout
+  ([study](../research/nxdb58-compact-checkpoints.md)).
 * **Catalog**: `nxdb db commit --add NAME=PATH` on a body folder captures it as kind `embodied` under the body's writer
   lock, after a full `verify`; a journal that ends in an unfinished write is refused.
 
