@@ -101,6 +101,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+/// NXDB-57: fetches a partition file that is not on disk yet (a remote snapshot mirror, snapshot.rs). Called by
+/// the store's single partition-open point with the file's path and the Merkle root the router expects for it.
+///
+/// # Security
+/// Implementations must publish the file only after it has passed their integrity checks (the snapshot mirror
+/// checks length, SHA-256 and root against the signed manifest); the store then checks the root again and every
+/// chunk on read, so a fetcher can never make the store serve bytes the router does not list (NIST SI-7, CWE-345).
+pub trait PartFetch: Send + Sync {
+    /// Makes `path` exist with root `root`, or returns why it cannot.
+    fn fetch(&self, path: &Path, root: &str) -> Result<(), String>;
+}
+
 /// Store format label (attribute `store_format` of router.nxdbp).
 pub const STORE_FORMAT: &str = "nxdb-store-v1";
 /// Sketch scheme label (attribute `scheme` of each `router/sketch` segment).
@@ -192,7 +204,7 @@ fn load_sketches(files: &[PathBuf], metas: &[PartMeta], index: &mut Index) -> Re
     Ok(())
 }
 
-fn is_part_file(name: &str) -> bool {
+pub(crate) fn is_part_file(name: &str) -> bool {
     name.len() == 13
         && name.starts_with('p')
         && name.ends_with(".nxdbp")
@@ -863,6 +875,17 @@ pub struct Store {
     /// NXDB-38g: edit-only handle whose edited partitions have no sketch in RAM: `find_duplicate` adds the edited
     /// partitions holding a taught document with the text's key (the edits' `text_keys`) to the sliced candidates.
     dup_keys: bool,
+    /// NXDB-57: fetcher for partition files missing on disk (a lazy remote snapshot mirror); None = local only.
+    fetcher: Option<std::sync::Arc<dyn PartFetch>>,
+}
+
+/// Documents for a runtime sweep (`Store::sweep_export`): `(partition#id, text)` in sweep order.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SweepExport {
+    pub docs: Vec<(String, String)>,
+    pub partitions_read: usize,
+    pub truncated: bool,
+    pub unreadable: Vec<String>,
 }
 
 /// One exact match.
@@ -1295,12 +1318,52 @@ impl Store {
             ids_max: None,
             edits_written: 0,
             dup_keys: dup_keys && index_uses_sliced,
+            fetcher: None,
         })
     }
 
     /// Store folder.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// NXDB-46 runtime hook: the store's documents as sweep slices in the question's order, for a runtime's sweep
+    /// executor. Partitions are ordered by `sweep_slices::order` (topic probability x best word run), each read
+    /// through the chunk-verified reader; a partition that fails its check is skipped and named in `unreadable`.
+    /// Stops at `max_docs` documents or `max_bytes` of text (caps, CWE-400).
+    ///
+    /// # Errors
+    /// More partitions than the slice cap, or a missing partition root.
+    pub fn sweep_export(&self, question: &str, max_docs: usize, max_bytes: u64) -> Result<SweepExport, String> {
+        use crate::sweep_slices::{order, slices_from_index, OrderMode};
+        let slices = slices_from_index(&self.index, |n| {
+            self.index.partitions.iter().position(|p| p.name == n).map(|i| self.metas[i].root.clone())
+        }, |_| None)?;
+        let ord = order(&self.index, &slices, question, OrderMode::Sketch);
+        let mut out = SweepExport::default();
+        let mut bytes = 0u64;
+        'parts: for &i in &ord {
+            // SECURITY: slices are in index order, so `i` is also the partition's file index.
+            let Some(mut r) = self.open_part(i) else {
+                out.unreadable.push(self.index.partitions[i].name.clone());
+                continue;
+            };
+            let Ok(data) = read_segment(&mut r, "docs/jsonl", MAX_DOCS_BYTES) else {
+                out.unreadable.push(self.index.partitions[i].name.clone());
+                continue;
+            };
+            out.partitions_read += 1;
+            for line in data.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+                let Ok(d) = serde_json::from_slice::<DocLine>(line) else { continue };
+                bytes += d.text.len() as u64;
+                if out.docs.len() >= max_docs || bytes > max_bytes {
+                    out.truncated = true;
+                    break 'parts;
+                }
+                out.docs.push((format!("{}#{}", self.index.partitions[i].name, d.id), d.text));
+            }
+        }
+        Ok(out)
     }
 
     /// Routes `q` with the hybrid router, reads the selection in probability / cost order and returns exact
@@ -1504,6 +1567,14 @@ impl Store {
     /// (NXDB-36; NIST SI-7, CWE-345); the query reports it in `partitions_unreadable`.
     fn open_part(&self, p: usize) -> Option<PartitionReader> {
         let (f, want) = (self.files.get(p)?, &self.metas.get(p)?.root);
+        if let Some(fetch) = &self.fetcher {
+            // NXDB-57: a lazy remote mirror fetches the partition on first use. SECURITY: the fetcher publishes only
+            // bytes that match the signed snapshot manifest; the root check below and the chunk checks on read
+            // still apply (NIST SI-7, CWE-345). A failed fetch is an unreadable partition, never a partial one.
+            if !f.exists() && fetch.fetch(f, want).is_err() {
+                return None;
+            }
+        }
         if let Ok(r) = PartitionReader::open(f) {
             if &r.manifest().root == want {
                 return Some(r);
@@ -1534,6 +1605,11 @@ impl Store {
             .map(|d| (d.id, d.text, d.source))
             .collect();
         Some((docs, data.len() as u64, root))
+    }
+
+    /// NXDB-57: sets the fetcher used for partition files that are not on disk (a remote snapshot mirror).
+    pub fn set_fetcher(&mut self, f: std::sync::Arc<dyn PartFetch>) {
+        self.fetcher = Some(f);
     }
 
     /// Turns the shared partition cache on with `mb` MiB (0 turns it off and drops it).
@@ -1828,6 +1904,27 @@ mod tests {
         let p = dir.join("corpus.jsonl");
         std::fs::write(&p, s).unwrap();
         p
+    }
+
+    /// NXDB-46 runtime hook: every document comes out once as `partition#id`, the answering partition first, and
+    /// the caps stop the export.
+    #[test]
+    fn sweep_export_orders_and_caps() {
+        let d = tmp("sweepexp");
+        build(&corpus(&d), &d.join("store"), 4).unwrap();
+        let st = Store::open(&d.join("store"), DEFAULT_SKETCH_RAM_MB).unwrap();
+        let ex = st.sweep_export("mountain river valley stream", 100, 1 << 20).unwrap();
+        assert_eq!(ex.docs.len(), 7);
+        assert!(!ex.truncated && ex.unreadable.is_empty());
+        let ids: HashSet<_> = ex.docs.iter().map(|(i, _)| i.clone()).collect();
+        assert_eq!(ids.len(), 7, "each document once");
+        assert!(ex.docs[0].1.contains("river"), "river partition first: {:?}", ex.docs[0]);
+        let cut = st.sweep_export("apple", 3, 1 << 20).unwrap();
+        assert_eq!(cut.docs.len(), 3);
+        assert!(cut.truncated);
+        let small = st.sweep_export("apple", 100, 40).unwrap();
+        assert!(small.truncated && small.docs.len() < 7);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn tmp(tag: &str) -> PathBuf {

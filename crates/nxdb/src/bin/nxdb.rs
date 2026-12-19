@@ -1372,6 +1372,28 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 print(&c).map_err(rt)
             }
         }
+        // NXDB-46 runtime hook: `nxdb sweep-slices STORE QUESTION|- [--max-docs N] [--max-bytes N]` prints the store's
+        // documents as sweep slices, best partition first (read-only; text is untrusted data for the caller).
+        Some("sweep-slices") => {
+            let dir = args.get(1).ok_or_else(|| usage("sweep-slices needs a store folder"))?;
+            let q = args.get(2).ok_or_else(|| usage("sweep-slices needs a question (- reads stdin)"))?;
+            let stdin_q;
+            let q: &str = if q == "-" {
+                stdin_q = read_text_capped("-", MAX_QUESTION_BYTES).map_err(|e| usage(&e))?;
+                &stdin_q
+            } else {
+                q
+            };
+            let max_docs = num::<usize>(args, "--max-docs").map_err(|e| usage(&e))?.unwrap_or(2000).min(100_000);
+            let max_bytes = num::<u64>(args, "--max-bytes").map_err(|e| usage(&e))?.unwrap_or(8 << 20).min(64 << 20);
+            let st = store::Store::open_with(Path::new(dir), store::DEFAULT_SKETCH_RAM_MB, sliced::SlicedUse::OneShot)
+                .map_err(rt)?;
+            let ex = st.sweep_export(q, max_docs, max_bytes).map_err(rt)?;
+            let slices: Vec<_> = ex.docs.iter().map(|(id, text)| serde_json::json!({"id": id, "text": text})).collect();
+            print(&serde_json::json!({"slices": slices, "partitions_read": ex.partitions_read,
+                "truncated": ex.truncated, "unreadable": ex.unreadable}))
+            .map_err(rt)
+        }
         Some("compose-bench") => {
             let sd = flag(args, "--store").ok_or_else(|| usage("compose-bench needs --store"))?;
             let dd = flag(args, "--dir").ok_or_else(|| usage("compose-bench needs --dir"))?;
@@ -2473,6 +2495,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             serve::run_server(listener, cfg, stop).map_err(rt)
         }
+        Some("snapshot") => snapshot_cli(args),
         Some("replica") => match args.get(1).map(String::as_str) {
             Some("catalog") => {
                 let dir = args.get(2).map(Path::new).ok_or_else(|| usage("replica catalog needs <dir>"))?;
@@ -2786,5 +2809,119 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => print(&tiers::verify(d).map_err(rt)?).map_err(rt),
         _ => Err(usage("store tiers needs init, policy, status, plan, apply, move, detach, attach or verify")),
+    }
+}
+
+/// NXDB-57: `nxdb snapshot <create|verify|serve|pull|query|bench> ...` (docs/commands/nxdb-snapshot.md): share a
+/// store read-only as a checked snapshot; remote readers fetch only routed partitions by byte range.
+///
+/// Security: deny by default: `pull` and `query` need `--trust HEX` (Ed25519 key) or `--pin-root HEX`; the HTTP
+/// source and server are loopback only (CWE-918, CWE-319; a TLS tunnel carries it further); `serve --public` needs a
+/// users file (signed-in identity); tokens come from `NXDB_SNAPSHOT_TOKEN`, never argv (CWE-214).
+fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
+    use nxdb::{snapshot, snapshot_bench, snapshot_server};
+    use std::sync::Arc;
+    let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
+    let rt = |m: String| (1u8, m);
+    let pos = |i: usize, what: &str| -> Result<&str, (u8, String)> {
+        args.get(i).map(String::as_str).ok_or_else(|| usage(&format!("snapshot: missing {what}")))
+    };
+    let trust = || -> Result<snapshot::Trust, (u8, String)> {
+        if let Some(r) = flag(args, "--pin-root") {
+            return Ok(snapshot::Trust::Pin(r.to_string()));
+        }
+        let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
+        if keys.is_empty() {
+            return Err(usage("snapshot pull/query need --trust HEX or --pin-root HEX (deny by default)"));
+        }
+        Ok(snapshot::Trust::Keys(keys))
+    };
+    // SECURITY: a token is read from the environment so it does not show in the process list (CWE-214).
+    let token = || std::env::var("NXDB_SNAPSHOT_TOKEN").ok().filter(|t| !t.is_empty());
+    let source = |what: &str| -> Result<Arc<dyn snapshot::RangeSource>, (u8, String)> {
+        if what.starts_with("http://") {
+            Ok(Arc::new(snapshot::HttpSource::new(what, token()).map_err(rt)?))
+        } else {
+            Ok(Arc::new(snapshot::DirSource::new(Path::new(what))))
+        }
+    };
+    match args.get(1).map(String::as_str) {
+        Some("create") => {
+            let st = pos(2, "<store-dir>")?;
+            let out = pos(3, "<new-snapshot-dir>")?;
+            let label = flag(args, "--label").unwrap_or("snapshot");
+            let r = snapshot::create(Path::new(st), Path::new(out), label, flag(args, "--key-dir").map(Path::new));
+            print(&r.map_err(rt)?).map_err(rt)
+        }
+        Some("verify") => {
+            let d = pos(2, "<snapshot-dir>")?;
+            let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
+            let r = snapshot::verify_dir(Path::new(d), (!keys.is_empty()).then_some(keys.as_slice())).map_err(rt)?;
+            let ok = r.ok;
+            print(&r).map_err(rt)?;
+            if ok {
+                Ok(())
+            } else {
+                Err(rt("the snapshot does not verify".into()))
+            }
+        }
+        Some("serve") => {
+            let d = pos(2, "<snapshot-dir>")?;
+            let mut cfg = snapshot_server::ServeCfg::default();
+            if let Some(a) = flag(args, "--bind") {
+                cfg.bind = a.parse().map_err(|_| usage("--bind needs IP:PORT"))?;
+            }
+            let lim = |n: &str, d: usize| -> Result<usize, (u8, String)> {
+                match num::<usize>(args, n).map_err(|e| usage(&e))? {
+                    None => Ok(d),
+                    Some(v) if (1..=100_000).contains(&v) => Ok(v),
+                    Some(_) => Err(usage(&format!("{n} must be in 1..=100000"))),
+                }
+            };
+            cfg.max_conns = lim("--max-conns", cfg.max_conns)?;
+            cfg.max_conns_per_ip = lim("--max-conns-per-ip", cfg.max_conns_per_ip)?;
+            cfg.max_inflight_per_user = lim("--max-inflight-per-user", cfg.max_inflight_per_user)?;
+            cfg.per_ip_per_min = lim("--per-ip-per-min", cfg.per_ip_per_min as usize)? as u32;
+            cfg.per_user_per_min = lim("--per-user-per-min", cfg.per_user_per_min as usize)? as u32;
+            cfg.rate_limit = !args.iter().any(|a| a == "--no-rate-limit");
+            cfg.public = args.iter().any(|a| a == "--public");
+            cfg.client_ip_header = flag(args, "--client-ip-header").map(|h| h.to_ascii_lowercase());
+            if let Some(u) = flag(args, "--users") {
+                cfg.users = Some(snapshot_server::read_users(Path::new(u)).map_err(rt)?);
+            }
+            let (running, rep) = snapshot_server::start(Path::new(d), cfg).map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            running.wait();
+            Ok(())
+        }
+        Some("new-token") => {
+            let (tok, hash) = snapshot_server::new_token().map_err(rt)?;
+            // The token is shown once for the operator to hand over; only its hash goes in the users file.
+            print(&serde_json::json!({"token": tok, "users_file_line": format!("NAME {hash}")})).map_err(rt)
+        }
+        Some("pull") => {
+            let src = source(pos(2, "<url-or-dir>")?)?;
+            let out = pos(3, "<new-dir>")?;
+            print(&snapshot::pull(src.as_ref(), Path::new(out), &trust()?).map_err(rt)?).map_err(rt)
+        }
+        Some("query") => {
+            let src = source(pos(2, "<url-or-dir>")?)?;
+            let cache = pos(3, "<cache-dir>")?;
+            let q = pos(4, "<question>")?;
+            if q.len() > 64 * 1024 {
+                return Err(usage("question longer than 64 KiB"));
+            }
+            let (st, mirror, rep) = snapshot::open_remote(src, Path::new(cache), &trust()?, false).map_err(rt)?;
+            let r = st.query(q, 64, 20, 10, false);
+            print(&serde_json::json!({"open": rep, "query": r, "fetched": mirror.stats()})).map_err(rt)
+        }
+        Some("bench") => {
+            let snap = pos(2, "<snapshot-dir>")?;
+            let qs = pos(3, "<questions.jsonl>")?;
+            let work = flag(args, "--work").ok_or_else(|| usage("snapshot bench needs --work NEW-DIR"))?;
+            let n = num::<usize>(args, "--n").map_err(|e| usage(&e))?.unwrap_or(200).clamp(1, 100_000);
+            print(&snapshot_bench::bench(Path::new(snap), Path::new(qs), n, Path::new(work)).map_err(rt)?).map_err(rt)
+        }
+        _ => Err(usage("snapshot needs create, verify, serve, new-token, pull, query or bench")),
     }
 }

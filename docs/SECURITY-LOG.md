@@ -19,6 +19,22 @@
   refusals; the approval gate); bench `stores` seeds 59-61: every step, undo report and final file tree equal to
   nexus-embodb (research/nxdb58-stores-wave3c.md).
 
+## 2026-12-19 — Shared snapshots check every remote byte and deny untrusted publishers (NXDB-57)
+- **Type:** hardening (new trust boundary: bytes and manifests from a remote server or another machine's disk)
+- **CVE / CWE / advisory:** none; considered CWE-345, CWE-347, CWE-354, CWE-918, CWE-319, CWE-22, CWE-59, CWE-256,
+  CWE-359, CWE-367, CWE-400, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/snapshot.rs`, `snapshot_server.rs`, `snapshot_bench.rs`, `store.rs`, `bin/nxdb.rs`
+- **What changed:** readers accept a manifest only with a trusted Ed25519 signature or a pinned root; every fetched
+  file is checked (SHA-256 over all bytes, Merkle root) before it is published to the cache by a no-clobber rename;
+  the HTTP source accepts loopback URLs only and never follows redirects; the server binds loopback only, serves
+  allow-listed files and read-only routes, caps connections per IP and requests per user, rate-limits per minute
+  (switchable), stores only token hashes and refuses `--public` without a users file; snapshots carry no history,
+  research cache or id index; tokens come from the environment, not argv.
+- **Why it is secure now:** NIST SI-7 / IA-9 (integrity, authenticity), OWASP API4 (resource limits), owner
+  public-gateway rules 2026-12-07 (identity, per-IP caps, toggleable rate limiting), CWE-918 (no SSRF), CWE-214.
+- **Verification:** `cargo test -p nxdb` (snapshot_share 4 incl. a changed remote byte refused, caps and identity;
+  5 unit tests); `nxdb snapshot bench` 300/300 identical in every mode (research/nxdb57-sharing.md).
 ## 2026-12-19 — Encrypted fact vault and evidence stores on the body (NXDB-58.17/20/21/22)
 - **Type:** hardening (new modules: secrets at rest, human approval gates, privacy deletes)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-59, CWE-200, CWE-311, CWE-312, CWE-338, CWE-353, CWE-359,

@@ -17,6 +17,29 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Changed
 - Plan row NXDB-58.18 fully built (saga + file journal).
+## 2026-12-19 (NXDB-46 runtime hook, NXDB-44 engine check)
+
+### Added
+- `Store::sweep_export` and `nxdb sweep-slices STORE QUESTION|- [--max-docs N] [--max-bytes N]`: the store's documents in sweep order (best partition first), chunk-verified, capped; used by nexus-engine's new `source: {"nxdb": ...}` sweep source.
+
+### Verified
+- nexus-engine's own `open_composite` / `verify_composite` (all blobs) accept a `.nxm` written by `nxdb nxm pack`, the identity root matches, and nexus-detect sniffs it as `nxm-v2`, `polyglot=false` (engine test `nxdb_written_nxm.rs`, `NXDB_NXM_FIXTURE`). PC-NXDB-44-1 first half is therefore done in the cloud; loading a model from it (logits) still needs NXDB-50.
+## 2026-12-19 (NXDB-57 snapshot sharing)
+
+### Added
+- `crates/nxdb/src/snapshot.rs`, `snapshot_server.rs`, `snapshot_bench.rs`: read-only snapshots of a store
+  (manifest partition with SHA-256 + Merkle root per file, optional Ed25519 signature), remote mirrors that fetch
+  only routed partitions by HTTP range and check each before use, pulls that copy and check every file (the copy
+  can be served on: peer / mesh sharing), and a loopback-only read-only endpoint (manifest, file ranges, query,
+  context) with connection caps, per-IP and per-user limits (switchable), signed-in identity for `--public`.
+  `nxdb snapshot create|verify|serve|new-token|pull|query|bench`; `scripts/bench/nxdb57_make_corpus.py`.
+  Bench (300 questions, 200 partitions): every mode 300/300 contexts identical to local; range mirror first answer
+  68 ms vs 1,072 ms for a full pull with 16 % of the bytes; context route 1.58 MB for 300 questions
+  (research/nxdb57-sharing.md).
+
+### Changed
+- `store.rs` `open_part`: a mirror's fetcher brings a missing partition in on first use (before the NXDB-56 tier
+  relocation lookup); the root check applies to both.
 
 ## 2026-12-19 (NXDB-55 experience memory with catdb parity; NXDB-56 store tiers)
 

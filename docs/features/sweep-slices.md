@@ -39,3 +39,10 @@ runtime side (`sweep_exec`) calling this and real answers are PC check PC-NXDB-4
 `chain_broken`: entries edited, dropped or reordered. `root_changed`: a partition changed since the audit.
 `missing_partition` / `unknown_partition`: the store gained or lost partitions. `untrusted_key` / `unsigned`: pass the
 operator's trusted keys; an unsigned receipt is refused when keys are given.
+
+
+## Runtime hook (2026-12-19)
+
+`nxdb sweep-slices STORE QUESTION|-` prints `{"slices":[{"id":"partition#docid","text":...}],"partitions_read","truncated","unreadable"}` in
+`order(.., OrderMode::Sketch)` order (read-only, chunk-verified, `--max-docs` default 2000 / cap 100,000, `--max-bytes` default 8 MiB / cap 64 MiB).
+nexus-engine's sweep route calls it through its jailed helper launcher (`source: {"nxdb": {"store": name}}`). Slice texts are untrusted data for the caller.
