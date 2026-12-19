@@ -58,6 +58,10 @@ mod body_kb;
 pub mod body_ledger;
 /// NXDB-58.5: the skill library of a body (EMB-5).
 pub mod body_records;
+pub mod body_vault;
+pub mod body_rehearsal;
+pub mod body_affordance;
+pub mod body_preferences;
 pub mod body_prospective;
 pub mod body_saga;
 pub mod body_receipts;
