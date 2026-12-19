@@ -83,6 +83,12 @@
 | [features/body-trails.md](features/body-trails.md) | Associative trails: links learned between items touched in one session, recall, named trails and forget, as embodb's EMB-11 with fixed-point strengths and sessions that survive a restart (`nxdb body trail`, MCP `trail_*`; NXDB-58.11) |
 | [features/body-skills.md](features/body-skills.md) | Skills: proven screen routes become named, parameterised skills run one checked step at a time, with embodb-compatible export / import (`nxdb body skill`, MCP `skill_*`; NXDB-58.5) |
 | [features/code-graph.md](features/code-graph.md) | Code graph: outline, find, read, refs and callers of symbols, symbol replace with a SHA-256 precondition and journaled undo (`nxdb code`; NXDB-58.3); stored index read lazily from checked keyed blocks (NXDB-58.3b); edits stay lazy, the log folds into a delta partition (NXDB-58.3c); the new base is built in the background (NXDB-58.3d) |
+| [features/lookup-native.md](features/lookup-native.md) | Keyed row and expert reads: verified-chunk cache, batch, prefetch, placement (NXDB-61) |
+| [features/image-vision-stores.md](features/image-vision-stores.md) | safetensors converter, image-generation caches and adapters, vision inputs and encoder cache (NXDB-41/42) |
+| [features/tool-routing.md](features/tool-routing.md) | Tool cards routed per request and operator-flagged tool-result cache (NXDB-43) |
+| [features/sweep-slices.md](features/sweep-slices.md) | Partitions as sweep slices, signed full-audit receipts, incremental sweeps (NXDB-46) |
+| [features/nxm-interop-and-bundles.md](features/nxm-interop-and-bundles.md) | `.nxm` v2.1 declared interop, `.nexus` view, kinds sidecar, executor picking, bundles (NXDB-44/45; `nxdb nxm`) |
+| [features/lineage.md](features/lineage.md) | Merge and Grow by reference, growth caps, Self-train generations, Distil (NXDB-47/48/49) |
 | [features/database-catalog.md](features/database-catalog.md) | Database catalog: one root file over a database's split files, genesis and generations, verify and chain log (`nxdb db`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |

@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-19 — Keyed reads, untrusted model/image inputs, tool cache, receipts, polyglot reader, growth under caps (NXDB-41..49, 61)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-20, 22, 59, 190, 345, 347, 400, 434, 502, 636, 770
+- **Severity:** n/a (new code, no vulnerability fixed); KEV no
+- **Affected:** `lookup.rs`, `safetensors.rs`, `imagegen.rs`, `vision.rs`, `tools.rs`, `sweep_slices.rs`, `nxm_interop.rs`, `hetero.rs`, `growth_caps.rs`, `lineage.rs`, `selftrain.rs`, `distil.rs`
+- **What changed:** every keyed read and batch is bounds-checked and capped, chunks enter caches only after SHA-256 verification; safetensors headers capped with exact offset tiling and no pickle; images are never decoded here; tool results cached only for operator-flagged tools (never errors); sweep receipts hash-chained and Ed25519-signed; `.nxm` / `.nexus` read only when every byte is declared (no tails, no overlap, no unknown components); growth checks both caps, free-disk floor and wear before any write; training data passes the locked child-safety guard (fails closed); adapter generations signed, chained, reversible.
+- **Why it is secure now:** input validated at the boundary (ASVS V5, NIST SI-7, SC-5, AU-10); formal assessment still required.
+- **Accepted risk:** relocated partition attributes are not signed (a self-consistent forged partition with the same source hash and sizes passes the relocation check). TODO(security): store partition roots in model.nxdbp. Incremental sweeps trust an unchanged manifest root (bit rot shows only in a deep audit).
+- **Verification:** `cargo test -p nxdb` 373 lib tests + integration tests pass locally; no new dependencies (sha2, ring already pinned); clippy clean for the new files (pre-existing warnings in other threads' files: formats.rs, words.rs, bundle.rs, serve.rs, storage.rs, store_research.rs, model.rs doc comment, branch_proof.rs, engram_nvme_table.rs, bandwidth_aware_planner.rs); no live OSV scan this session.
+
 ## 2026-12-19 — Wave 3 store modules: signed receipts and triggers, person-only irreversible steps, checked saga files (NXDB-58.18/19/23/24)
 - **Type:** hardening (new modules on untrusted executor input) + patch (store faculty null-as-delete)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-59, CWE-345, CWE-347, CWE-367, CWE-400, CWE-532,

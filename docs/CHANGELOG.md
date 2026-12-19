@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-41..49 and 61: model families, tools, sweeps, interop, build and train)
+
+### Added
+- `lookup.rs` (NXDB-61): verified-chunk cache, hot-row cache, batch row reads with verify threads, bounded cancellable prefetcher, MoE expert reads with bytes accounting, rows placed in another directory. Verified row read 42 us -> 0.3-0.9 us warm; not faster than an unchecked mmap, more bytes and RAM (64 KiB chunk amplification). `features/lookup-native.md`.
+- `safetensors.rs`, `imagegen.rs`, `vision.rs` (NXDB-41/42): hardened safetensors import / byte-identical export, adapters picked by prompt, latent and frame caches, diffusers folders, content-addressed images, encoder-output cache, image-embedding lookup (f32 or int8). `features/image-vision-stores.md`.
+- `tools.rs` (NXDB-43): tool cards as segments, per-request tool router (All / Lean / Recall), operator-flagged result cache with TTL. Needed tool kept 79/79; estimated prompt tokens -89% (lean) / -70% (recall) on a synthetic 120-tool set. `features/tool-routing.md`.
+- `sweep_slices.rs` (NXDB-46): partitions as sweep slices in router order (mean answering rank 61.0 -> 1.05), signed hash-chained full-audit receipt with `verify_receipt`, incremental sweep (2.6% of bytes when 4 of 120 changed). `features/sweep-slices.md`.
+- `nxm_interop.rs`, `hetero.rs` (NXDB-44/45): NXDB folders as declared `.nxm` v2.1 components (strict re-reader, byte-identical round trip), read-only `.nexus` extent view, `nxdb nxm pack|verify|unpack`, kinds sidecar, executor picking, bundles of many models and families. `features/nxm-interop-and-bundles.md`.
+- `growth_caps.rs`, `lineage.rs`, `selftrain.rs`, `distil.rs` (NXDB-47/48/49): lineage-recorded Merge (linear) and Grow (depth) kept by reference under both growth caps, signed reversible training generations, Distil of a checked teacher answer into a store page. `features/lineage.md`; study `research/nxdb49-build-from-existing.md`.
+- Evidence: `research/nxdb61-lookup-native.md`, `nxdb41-42-image-vision.md`, `nxdb43-tool-routing.md`, `nxdb46-sweep-slices.md`, `nxdb44-45-polyglot-hetero.md`; numbers in `research/data/nxdb61/`.
+
+### Changed
+- `model.rs`: visibility only (`valid_part`, `Model::from_parts`, `open_with_refs`).
+
+### Studied, not built
+- Per-row hashes below 64 KiB (NXDB-61), embedding-based adapter routing and an ANN index (NXDB-41/42), TIES / widen / moe merge and Bundle / Bake / Carve builders (NXDB-47/49).
+
 ## 2026-12-16 (NXDB roadmap categories: tiers, lessons, notebook, sharing, replica, serve, families, vocab)
 
 ### Added
