@@ -20,7 +20,12 @@
 //   - Integrity: the signed root must equal the root recomputed from the partition's manifest (check_manifest), and
 //     every chunk is checked against the manifest on read (CWE-354).
 //   - Freshness: a signing time more than 5 minutes in the future is refused (clock-skew allowance). There is no
-//     expiry and no revocation list yet: remove a key from the trusted list to stop trusting it (documented).
+//     expiry yet.
+//   - Revocation (NXDB-10c, 2026-12-19): `verify_signature_with_revoked` refuses any key on a revocation list even
+//     when that key is still in the trusted list (fail-closed; revocation wins over trust). This lets an operator
+//     stop trusting a compromised key everywhere at once, without having to edit every trust list, while leaving the
+//     old key in place for key rotation (NIST SP 800-57 Part 1 §8.3.5 revocation, CWE-345, CWE-347). `verify_signature`
+//     keeps the old behaviour (no revocation list).
 //   - Key file: created with create_new and mode 0600 (Unix) / an owner-only ACL (Windows, winacl.rs); symlinks and
 //     files over 4 KiB refused; a key file not owned by this account is refused on Windows; the private key is
 //     never printed or logged (CWE-59, CWE-522, CWE-732, NIST SC-12).
@@ -57,7 +62,8 @@ pub const MAX_TRUST_FILE: u64 = 256 * 1024;
 const SKEW_MS: u64 = 5 * 60 * 1000;
 
 /// Error with a short, stable code (`io`, `bad_key`, `bad_label`, `bad_signature_file`, `untrusted_key`,
-/// `future_time`, `bad_signature`, `root_mismatch`, `bad_partition`, `exists`). No file contents (CWE-209).
+/// `revoked_key`, `future_time`, `bad_signature`, `root_mismatch`, `bad_partition`, `exists`). No file contents
+/// (CWE-209).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignError(pub &'static str);
 
@@ -285,26 +291,30 @@ pub fn read_signature(path: &Path) -> Result<Signature, SignError> {
     serde_json::from_slice(&bytes).map_err(|_| SignError("bad_signature_file"))
 }
 
-/// Parses trusted keys: `--trust` values and lines of a trust file (blank lines and `#` comments skipped).
+/// Parses a list of Ed25519 public keys given as values or file lines (blank lines and `#` comments skipped). `bad`
+/// is the error code reported for a malformed or over-long list, so the caller can distinguish a bad trust list
+/// (`untrusted_key`) from a bad revocation list (`revoked_key`).
 ///
-/// Errors: `untrusted_key` when a value is not 64 lowercase hex characters or there are more than MAX_TRUSTED.
-pub fn parse_trusted<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<Vec<[u8; 32]>, SignError> {
+/// Security: strict 64-lowercase-hex-per-key format (CWE-20, CWE-180) and a hard count cap (MAX_TRUSTED), so a
+/// hostile or fat-fingered file cannot allocate without bound (CWE-400).
+fn parse_hex_keys<'a>(values: impl IntoIterator<Item = &'a str>, bad: &'static str) -> Result<Vec<[u8; 32]>, SignError> {
     let mut out = Vec::new();
     for v in values {
         let v = v.trim();
         if v.is_empty() || v.starts_with('#') {
             continue;
         }
-        out.push(unhex::<32>(v).ok_or(SignError("untrusted_key"))?);
+        out.push(unhex::<32>(v).ok_or(SignError(bad))?);
         if out.len() > MAX_TRUSTED {
-            return Err(SignError("untrusted_key"));
+            return Err(SignError(bad));
         }
     }
     Ok(out)
 }
 
-/// Reads a trust file: one public key (64 lowercase hex) per line; `#` comments and blank lines allowed.
-pub fn read_trust_file(path: &Path) -> Result<Vec<[u8; 32]>, SignError> {
+/// Reads one key per line (size-capped, `#` comments and blank lines allowed). `bad` is the error code for a
+/// malformed entry.
+fn read_key_file(path: &Path, bad: &'static str) -> Result<Vec<[u8; 32]>, SignError> {
     let mut text = String::new();
     let f = std::fs::File::open(path).map_err(|_| SignError("io"))?;
     f.take(MAX_TRUST_FILE + 1)
@@ -313,7 +323,32 @@ pub fn read_trust_file(path: &Path) -> Result<Vec<[u8; 32]>, SignError> {
     if text.len() as u64 > MAX_TRUST_FILE {
         return Err(SignError("io"));
     }
-    parse_trusted(text.lines())
+    parse_hex_keys(text.lines(), bad)
+}
+
+/// Parses trusted keys: `--trust` values and lines of a trust file (blank lines and `#` comments skipped).
+///
+/// Errors: `untrusted_key` when a value is not 64 lowercase hex characters or there are more than MAX_TRUSTED.
+pub fn parse_trusted<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<Vec<[u8; 32]>, SignError> {
+    parse_hex_keys(values, "untrusted_key")
+}
+
+/// Reads a trust file: one public key (64 lowercase hex) per line; `#` comments and blank lines allowed.
+pub fn read_trust_file(path: &Path) -> Result<Vec<[u8; 32]>, SignError> {
+    read_key_file(path, "untrusted_key")
+}
+
+/// Parses revoked keys: `--revoke` values (blank lines and `#` comments skipped).
+///
+/// Errors: `revoked_key` when a value is not 64 lowercase hex characters or there are more than MAX_TRUSTED.
+pub fn parse_revoked<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<Vec<[u8; 32]>, SignError> {
+    parse_hex_keys(values, "revoked_key")
+}
+
+/// Reads a revocation file: one revoked public key (64 lowercase hex) per line; `#` comments and blank lines
+/// allowed. A key on this list is refused even if it is also on the trusted list (see `verify_signature_with_revoked`).
+pub fn read_revocation_file(path: &Path) -> Result<Vec<[u8; 32]>, SignError> {
+    read_key_file(path, "revoked_key")
 }
 
 /// Checks `sig` against the partition at `part`: format, label, a trusted key, signing time not in the future, the
@@ -323,11 +358,32 @@ pub fn read_trust_file(path: &Path) -> Result<Vec<[u8; 32]>, SignError> {
 /// (the CLI `nxdb verify --sig` does); range reads check their own chunks anyway.
 ///
 /// Security: deny by default (an empty `trusted` list refuses everything); the signature is checked before the
-/// partition root is trusted for anything (CWE-345, CWE-347).
+/// partition root is trusted for anything (CWE-345, CWE-347). No revocation list is applied — use
+/// `verify_signature_with_revoked` to refuse a compromised key.
 pub fn verify_signature(
     part: &Path,
     sig: &Signature,
     trusted: &[[u8; 32]],
+    now_ms: u64,
+) -> Result<Verified, SignError> {
+    // An empty revocation list is the historical behaviour.
+    verify_signature_with_revoked(part, sig, trusted, &[], now_ms)
+}
+
+/// Like `verify_signature`, but refuses any key on the `revoked` list first — even when that same key is also on the
+/// `trusted` list. Revocation wins over trust (fail-closed), so an operator who learns a signing key is compromised
+/// can stop honouring it everywhere at once by adding it to one revocation file, without editing every trust list,
+/// and can keep the old key listed for key rotation.
+///
+/// Security: revocation is checked before trust and before the costly Ed25519 verification, so a revoked key is
+/// refused regardless of trust state and cannot be used as a timing oracle for the trust list (NIST SP 800-57 Part 1
+/// §8.3.5 key revocation; CWE-345 insufficient verification of authenticity; CWE-347). Deny by default is unchanged
+/// (an empty `trusted` list refuses everything).
+pub fn verify_signature_with_revoked(
+    part: &Path,
+    sig: &Signature,
+    trusted: &[[u8; 32]],
+    revoked: &[[u8; 32]],
     now_ms: u64,
 ) -> Result<Verified, SignError> {
     if sig.format != SIG_FORMAT || !valid_label(&sig.label) {
@@ -336,6 +392,11 @@ pub fn verify_signature(
     let root = unhex::<32>(&sig.partition_root).ok_or(SignError("bad_signature_file"))?;
     let pk = unhex::<32>(&sig.public_key).ok_or(SignError("bad_signature_file"))?;
     let sg = unhex::<64>(&sig.signature).ok_or(SignError("bad_signature_file"))?;
+    // SECURITY: a revoked key is refused before the trust check, so revocation always wins over trust and the refusal
+    // reason does not depend on whether the key was trusted (NIST SP 800-57 §8.3.5, CWE-345).
+    if revoked.contains(&pk) {
+        return Err(SignError("revoked_key"));
+    }
     // SECURITY: only keys the operator listed (NIST IA-9, deny by default).
     if !trusted.contains(&pk) {
         return Err(SignError("untrusted_key"));
@@ -514,6 +575,48 @@ mod tests {
             parse_trusted(["AB".repeat(32).as_str()]),
             Err(SignError("untrusted_key"))
         );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn revoked_key_is_refused_even_when_trusted() {
+        let d = tmpdir("revoke");
+        let p = d.join("a.nxdbp");
+        part(&p, b"revocation test bytes");
+        let (key, _) = load_or_create_key(&d.join("keys")).unwrap();
+        let now = now_ms();
+        let sp = default_sig_path(&p);
+        let s = sign_partition(&p, &key, "owner-pc test", now, &sp).unwrap();
+        let trusted = parse_trusted([s.public_key.as_str()]).unwrap();
+
+        // Baseline: trusted and not revoked verifies, with and without a revocation list.
+        assert!(verify_signature_with_revoked(&p, &s, &trusted, &[], now).is_ok());
+        assert!(verify_signature(&p, &s, &trusted, now).is_ok());
+
+        // Revocation wins over trust: the SAME key, still trusted, is refused once it is revoked.
+        let revoked = parse_revoked([s.public_key.as_str()]).unwrap();
+        assert_eq!(
+            verify_signature_with_revoked(&p, &s, &trusted, &revoked, now),
+            Err(SignError("revoked_key"))
+        );
+        // Revoking some OTHER key leaves this signature valid.
+        let other = "ab".repeat(32);
+        let other = parse_revoked([other.as_str()]).unwrap();
+        assert!(verify_signature_with_revoked(&p, &s, &trusted, &other, now).is_ok());
+        // A revoked key is reported `revoked_key` even when it is not trusted (revocation is checked first), so the
+        // refusal reason never leaks whether the key was on the trust list.
+        assert_eq!(
+            verify_signature_with_revoked(&p, &s, &[], &revoked, now),
+            Err(SignError("revoked_key"))
+        );
+
+        // Revocation-file parsing: strict lowercase hex, `#` comments and blank lines allowed; malformed -> revoked_key.
+        let rf = d.join("revoked.txt");
+        std::fs::write(&rf, format!("# compromised 2026-12-19\n\n{}\n", s.public_key)).unwrap();
+        assert_eq!(read_revocation_file(&rf).unwrap(), revoked);
+        std::fs::write(&rf, b"ABCD").unwrap();
+        assert_eq!(read_revocation_file(&rf), Err(SignError("revoked_key")));
+
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

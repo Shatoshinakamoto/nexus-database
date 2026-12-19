@@ -1,5 +1,27 @@
 # Security log
 
+## 2026-12-19 — Ed25519 signing-key revocation (NXDB-10c)
+- **Type:** hardening (key management)
+- **CVE / CWE / advisory:** none; CWE-345 (insufficient verification of authenticity), CWE-347 (improper verification
+  of cryptographic signature); NIST SP 800-57 Part 1 §8.3.5 (key revocation), NIST IA-9
+- **Severity:** no CVSS assigned (local operator-facing verification; defence-in-depth for a compromised key)
+- **Affected:** `crates/nxdb/src/sign.rs`, `crates/nxdb/src/bin/nxdb.rs` (`verify` command)
+- **What changed:** partition-signature verification had a trusted-key allow-list but no revocation — the only way to
+  stop trusting a key was to edit every trust file, and a key kept on a trust file for rotation stayed fully honoured
+  even if it had leaked. Added `verify_signature_with_revoked`, which checks a revocation list **before** the trust
+  list and before the Ed25519 verification, so a revoked key is refused (`revoked_key`) whether or not it is trusted
+  and without acting as a timing oracle for the trust list. `verify_signature` is now a wrapper passing an empty
+  revocation list, so every existing caller is unchanged. The CLI `nxdb verify --sig` gained `--revoke HEX` /
+  `--revoke-file FILE`.
+- **Why it is secure now:** revocation wins over trust (fail-closed), so a compromised key can be dropped everywhere
+  at once from one list while a rotated-out key stays trusted for its old, legitimately signed partitions — NIST
+  SP 800-57 key revocation, deny-by-default authenticity (CWE-345/347). Revocation entries use the same strict
+  64-lowercase-hex-per-line, size- and count-capped parser as trust entries (CWE-20, CWE-400).
+- **Verification:** new unit test `sign::tests::revoked_key_is_refused_even_when_trusted` (revoked beats trusted,
+  other-key revocation is a no-op, revoked-and-untrusted still reports `revoked_key`, revocation-file parsing);
+  end-to-end CLI smoke test (sign → verify trusted ok → `--revoke`/`--revoke-file` → `revoked_key` exit 1 → revoke a
+  different key → ok); full `cargo test --lib` 440 pass / 0 fail / 2 ignored. No new dependency.
+
 ## 2026-12-19 — Perception memory keeps hashes and band masks only (NXDB-58.6 / 58.8)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-359, CWE-20, CWE-400, CWE-770
