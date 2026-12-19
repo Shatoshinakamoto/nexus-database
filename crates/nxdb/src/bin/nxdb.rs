@@ -1488,9 +1488,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 allow_write,
             )
             .map_err(rt)?;
-            let srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
+            let mut srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
                 .map_err(rt)?
                 .with_body(body_tools);
+            // NXDB-55: experience memory tools (catdb lesson tool names) for one store folder named by the operator;
+            // write tools only with --allow-write (deny by default, OWASP LLM06).
+            if let Some(ld) = flag(args, "--lessons") {
+                let lt = nxdb::mcp_lessons::LessonTools::open(Path::new(ld), allow_write, ram).map_err(rt)?;
+                srv = srv.with_lessons(lt);
+            }
             mcp::serve(&srv, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| rt(e.to_string()))
         }
         Some("db") => {
@@ -2156,8 +2162,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     if let Some(e) = &r.router_error {
                         return Err(rt(e.clone()));
                     }
+                    // NXDB-56: a store with tiers counts the partitions this query used (one small JSON write).
+                    if Path::new(d).join("tiers.nxdbt").is_file() {
+                        let mut tally = store::tiers::UseTally::new(&st);
+                        tally.add(&r);
+                        store::tiers::flush_uses(Path::new(d), &tally).map_err(rt)?;
+                    }
                     print(&r).map_err(rt)
                 }
+                Some("tiers") => store_tiers_cli(args),
                 Some("batch") => {
                     let d = args.get(2).ok_or_else(|| usage("store batch needs a store folder"))?;
                     let qf = args.get(3).ok_or_else(|| usage("store batch needs a queries file"))?;
@@ -2454,18 +2467,33 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         Some("serve") => {
             let root = args.get(1).map(Path::new).ok_or_else(|| usage("serve needs <store_dir>"))?;
             let addr_str = flag(args, "--addr").unwrap_or("127.0.0.1:8787");
-            let tok = flag(args, "--token").map(str::to_string)
+            // SECURITY: prefer NXDB_SERVE_TOKEN; a --token value is visible to other local users in the process
+            // list (CWE-214), so it is kept only for quick local tests.
+            let tok = flag(args, "--token")
+                .map(str::to_string)
                 .or_else(|| std::env::var("NXDB_SERVE_TOKEN").ok())
                 .filter(|t| !t.is_empty())
-                .ok_or_else(|| usage("serve needs --token <tok> or NXDB_SERVE_TOKEN"))?;
-            let listener = std::net::TcpListener::bind(&addr_str).map_err(|e| rt(format!("bind {addr_str}: {e}")))?;
+                .ok_or_else(|| usage("serve needs NXDB_SERVE_TOKEN (or --token <tok>)"))?;
+            // NXDB-64b: TLS 1.3 when both PEM files are given; plain HTTP only on a loopback address.
+            let tls = match (flag(args, "--tls-cert"), flag(args, "--tls-key")) {
+                (Some(c), Some(k)) => Some(serve::tls_server_config(Path::new(c), Path::new(k)).map_err(rt)?),
+                (None, None) => None,
+                _ => return Err(usage("serve needs both --tls-cert and --tls-key, or neither")),
+            };
+            let max_conns = match num::<usize>(args, "--max-conns").map_err(|e| usage(&e))? {
+                None => serve::DEFAULT_MAX_CONNS,
+                Some(n) if (1..=serve::MAX_CONNS_CEILING).contains(&n) => n,
+                Some(_) => return Err(usage("--max-conns must be in 1..=4096")),
+            };
+            let listener = std::net::TcpListener::bind(addr_str).map_err(|e| rt(format!("bind {addr_str}: {e}")))?;
             let cfg = serve::ServeConfig {
                 root: root.to_path_buf(),
                 tokens: vec![serve::TokenPolicy { token: tok, role: serve::Role::Admin, max_rpm: 120 }],
+                tls,
+                max_conns,
             };
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            serve::run_server(listener, cfg, stop);
-            Ok(())
+            serve::run_server(listener, cfg, stop).map_err(rt)
         }
         Some("replica") => match args.get(1).map(String::as_str) {
             Some("catalog") => {
@@ -2482,13 +2510,21 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             _ => Err(usage("replica needs catalog or sync")),
         },
         Some("lessons") => match args.get(1).map(String::as_str) {
+            // NXDB-55: the LRN-parity experience memory of a store (catdb `nexus-catdb lesson ...` equivalents).
+            Some(sub @ ("record-failure" | "record-fix" | "verify" | "lookup" | "list" | "stats" | "compact"
+            | "similar" | "fixes" | "delete" | "merge-families" | "import-history" | "digest" | "fold")) => {
+                lessons_cli(sub, args).map_err(rt)
+            }
             Some("query") => {
                 let dir = args.get(2).map(Path::new).ok_or_else(|| usage("lessons query needs <dir> <query>"))?;
                 let q = args.get(3).ok_or_else(|| usage("lessons query needs <dir> <query>"))?;
                 let st = lessons::LessonStore::open(dir).map_err(rt)?;
                 print(&st.query_for_chat(q, 10).map_err(rt)?).map_err(rt)
             }
-            _ => Err(usage("lessons needs query")),
+            _ => Err(usage(
+                "lessons needs record-failure, record-fix, verify, lookup, list, similar, fixes, stats, digest, \
+                 compact, fold, delete, merge-families, import-history or query",
+            )),
         },
         Some("notebook") => match args.get(1).map(String::as_str) {
             Some("pick-role") => {
@@ -2655,5 +2691,122 @@ fn main() -> ExitCode {
             eprintln!("nxdb: {msg}");
             ExitCode::from(code)
         }
+    }
+}
+
+/// NXDB-55: `nxdb lessons <sub> <store-dir> ...`, the experience memory of one store (see docs/commands/nxdb-lessons.md).
+///
+/// Security: tool names, error and fix text are untrusted; `nxdb::lessons` length-caps them, scrubs secrets before
+/// storage (CWE-532) and checks labels against allow-lists (CWE-20). Errors are fixed codes (CWE-209).
+fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
+    use nxdb::lessons::{LessonLimits, Lessons};
+    let dir = args.get(2).map(Path::new).ok_or("lessons: missing <store-dir>")?;
+    let pos = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or(format!("lessons {sub}: missing {what}"));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let lim = LessonLimits::default();
+    let mut l = Lessons::open(dir).map_err(|e| e.0.to_string())?;
+    let e = |x: nxdb::lessons::LessonError| x.0.to_string();
+    let out = match sub {
+        "record-failure" => serde_json::to_value(
+            l.lesson_record_failure(pos(3, "<tool>")?, pos(4, "<error>")?, flag(args, "--context").unwrap_or(""), now, &lim)
+                .map_err(e)?,
+        ),
+        "record-fix" => serde_json::to_value(
+            l.lesson_record_fix(pos(3, "<signature>")?, pos(4, "<fix>")?, flag(args, "--source").unwrap_or("person"), now)
+                .map_err(e)?,
+        ),
+        "verify" => serde_json::to_value(l.lesson_verify(pos(3, "<signature>")?, now).map_err(e)?),
+        "lookup" => serde_json::to_value(l.lesson_lookup(pos(3, "<tool>")?, pos(4, "<error>")?).map_err(e)?),
+        "similar" => serde_json::to_value(l.lessons_similar(pos(3, "<tool>")?, pos(4, "<error>")?, 5).map_err(e)?),
+        "fixes" => serde_json::to_value(l.lesson_fixes(pos(3, "<signature>")?).map_err(e)?),
+        "list" => serde_json::to_value(l.lessons_list(flag(args, "--tool"), flag(args, "--status"), 200).map_err(e)?),
+        "stats" => serde_json::to_value(l.lessons_stats()),
+        "digest" => serde_json::to_value(l.lessons_digest(now - 7 * 86_400, 20)),
+        "compact" => serde_json::to_value(l.lessons_compact(now, &lim).map_err(e)?),
+        "delete" => {
+            l.lesson_delete(pos(3, "<signature>")?).map_err(e)?;
+            Ok(serde_json::json!({"deleted": true}))
+        }
+        "merge-families" => serde_json::to_value(l.lessons_merge_families(now).map_err(e)?),
+        "fold" => {
+            l.fold_now().map_err(e)?;
+            Ok(serde_json::json!({"folded": true}))
+        }
+        "import-history" => serde_json::to_value(l.lessons_import_history(Path::new(pos(3, "<runs-dir>")?), &lim).map_err(e)?),
+        _ => return Err("lessons: unknown subcommand".into()),
+    }
+    .map_err(|_| "lessons: cannot encode the answer".to_string())?;
+    println!("{}", serde_json::to_string_pretty(&out).map_err(|_| "lessons: cannot encode the answer".to_string())?);
+    Ok(())
+}
+
+/// NXDB-56: `nxdb store tiers <store-dir> <init|policy|status|plan|apply|move|detach|attach|verify> ...`
+/// (docs/commands/nxdb-store-tiers.md).
+///
+/// Security: tier folders and archive files come from the operator; `store::tiers` checks names against
+/// allow-lists, refuses links (CWE-22, CWE-59), verifies every byte before use (NIST SI-7) and charges every move to
+/// the wear ledger, which `apply` and `move` require unless `--dry-run` (NIST SC-5).
+fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
+    use store::tiers;
+    let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
+    let rt = |m: String| (1u8, m);
+    let d = Path::new(args.get(2).ok_or_else(|| usage("store tiers needs a store folder"))?);
+    let policy = |base: tiers::Policy| -> Result<tiers::Policy, (u8, String)> {
+        let get = |n: &str, v: u64| -> Result<u64, (u8, String)> {
+            Ok(num::<u64>(args, n).map_err(|e| usage(&e))?.unwrap_or(v))
+        };
+        Ok(tiers::Policy {
+            warm_after: get("--warm-after", base.warm_after)?,
+            archive_after: get("--archive-after", base.archive_after)?,
+            promote_uses: get("--promote-uses", base.promote_uses)?,
+            hot_max_bytes: get("--hot-max-bytes", base.hot_max_bytes)?,
+        })
+    };
+    let opts = || -> Result<tiers::MoveOptions, (u8, String)> {
+        let dry_run = args.iter().any(|a| a == "--dry-run");
+        let ledger = flag(args, "--wear-ledger").map(std::path::PathBuf::from);
+        // SECURITY: real moves are always charged to a wear budget (NIST SC-5).
+        if !dry_run && ledger.is_none() {
+            return Err(usage("store tiers apply/move need --wear-ledger FILE (or --dry-run)"));
+        }
+        Ok(tiers::MoveOptions { ledger, dry_run })
+    };
+    match args.get(3).map(String::as_str) {
+        Some("init") => {
+            let w = flag(args, "--warm").ok_or_else(|| usage("store tiers init needs --warm DIR"))?;
+            let a = flag(args, "--archive").ok_or_else(|| usage("store tiers init needs --archive DIR"))?;
+            print(&tiers::init(d, Path::new(w), Path::new(a), policy(tiers::Policy::default())?).map_err(rt)?)
+                .map_err(rt)
+        }
+        Some("policy") => {
+            let cur = tiers::TierState::load(d).map_err(rt)?.ok_or_else(|| rt("store has no tiers (run init)".into()))?;
+            print(&tiers::set_policy(d, policy(cur.policy.clone())?).map_err(rt)?).map_err(rt)
+        }
+        Some("status") => print(&tiers::status(d).map_err(rt)?).map_err(rt),
+        Some("plan") => print(&tiers::plan(d).map_err(rt)?).map_err(rt),
+        Some("apply") => print(&tiers::apply(d, &opts()?).map_err(rt)?).map_err(rt),
+        Some("move") => {
+            let to = flag(args, "--to").and_then(tiers::Tier::parse).ok_or_else(|| usage("--to hot|warm|archive"))?;
+            let all = args.iter().any(|a| a == "--all");
+            let files: Vec<String> = flags_all(args, "--part").into_iter().map(str::to_string).collect();
+            if !all && files.is_empty() {
+                return Err(usage("store tiers move needs --part FILE ... or --all"));
+            }
+            print(&tiers::move_parts(d, &files, all, to, &opts()?).map_err(rt)?).map_err(rt)
+        }
+        Some("detach") => {
+            let a = args.get(4).ok_or_else(|| usage("store tiers detach needs <archive-file-name> --to DIR"))?;
+            let to = flag(args, "--to").ok_or_else(|| usage("store tiers detach needs --to DIR"))?;
+            print(&tiers::detach(d, a, Path::new(to)).map_err(rt)?).map_err(rt)
+        }
+        Some("attach") => {
+            let f = args.get(4).ok_or_else(|| usage("store tiers attach needs <archive-file>"))?;
+            print(&tiers::attach(d, Path::new(f), flag(args, "--wear-ledger").map(Path::new)).map_err(rt)?).map_err(rt)
+        }
+        Some("verify") => print(&tiers::verify(d).map_err(rt)?).map_err(rt),
+        _ => Err(usage("store tiers needs init, policy, status, plan, apply, move, detach, attach or verify")),
     }
 }

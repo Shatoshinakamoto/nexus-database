@@ -243,7 +243,7 @@ impl CitationProofBundle {
         let mut siblings = Vec::new();
 
         while level.len() > 1 {
-            let sib_idx = if idx % 2 == 0 {
+            let sib_idx = if idx.is_multiple_of(2) {
                 (idx + 1).min(level.len() - 1)
             } else {
                 idx - 1

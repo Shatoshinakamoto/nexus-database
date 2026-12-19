@@ -3,6 +3,14 @@
 | Page | What it covers |
 |---|---|
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
+| [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient` (NXDB-64 / 64b) |
+| [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
+| [research/nxdb55-lessons-vs-catdb.md](research/nxdb55-lessons-vs-catdb.md) | NXDB-55: experience memory vs catdb's lessons on 300 error shapes: 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes |
+| [research/nxdb56-tiers.md](research/nxdb56-tiers.md) | NXDB-56: use-based tiers on a skewed load: 62 % of bytes off the hot tier, same answers, archive attach checks every byte |
+| [features/experience-memory.md](features/experience-memory.md) | Experience memory of a store (catdb LRN parity) |
+| [features/tiers.md](features/tiers.md) | Hot / warm / archive tiers, sealed archives, detach and re-attach |
+| [commands/nxdb-lessons.md](commands/nxdb-lessons.md) | `nxdb lessons` subcommands |
+| [commands/nxdb-store-tiers.md](commands/nxdb-store-tiers.md) | `nxdb store tiers` subcommands |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
@@ -18,6 +26,7 @@
 | [research/nxdb58-mcp-body.md](research/nxdb58-mcp-body.md) | NXDB-58.4: the body tools in `nxdb mcp` against nexus-embodb's MCP server: same 18 tools and answers, every tool 2.0-14.9x faster per call, start 8.8 vs 174 ms |
 | [research/nxdb58-explain.md](research/nxdb58-explain.md) | NXDB-58.34: explain a task on the body against nexus-embodb: 300 / 300 reports equal, competence advice 300 vs 0 until embodb's bare-app-name bug was fixed (then equal 300 / 300), explain 7.6 vs 19.3 ms, reopen to the first explain about 2x faster, plus journal events, closing proof and past moments embodb cannot give |
 | [research/nxdb58-stores-wave3a.md](research/nxdb58-stores-wave3a.md) | Saga, prospective, receipts, effector stores vs nexus-embodb: equal answers, timings, disk |
+| [research/nxdb58-stores-wave3b.md](research/nxdb58-stores-wave3b.md) | Vault, affordance, rehearsal, preference stores vs nexus-embodb: equal answers, timings, disk |
 | [research/nxdb58-done.md](research/nxdb58-done.md) | NXDB-58.32: done criteria on the body against nexus-embodb: 5,000 / 5,000 check reports equal, 1,000 / 1,000 unproven "done" claims refused (embodb closes them as done), `done_check` 3.5-3.9 vs 24 us, checked finish 109-113 vs 1,192-1,233 us, reopen to the first check 35-40 vs 53-56 us after a fold (keyed blocks; the first JSON layout lost) |
 | [research/nxdb58-waits.md](research/nxdb58-waits.md) | NXDB-58.30: learned waits on the body against nexus-embodb: every recommendation equal (61,200 / 61,200), flaky steps 29-35 / 400 vs 190-211 with a fixed 150 ms sleep, recommend 1.7-2.4 vs 20-25 us, reopen about half embodb's; level at the worst live tail and observe p99 (rows 58.11b, 58.5d); embodb's published 400/400 is an RNG artifact |
 | [research/nxdb58-trails.md](research/nxdb58-trails.md) | NXDB-58.11: trails on the body against nexus-embodb: 1,500 / 1,500 recalls in the same order, touch 130 us vs 14 ms, recall 5.3 vs 17 us; reopen 56-59 vs 78 us folded / as left, keyed blocks v2; NXDB-58.11b paged keyed blocks (KB4) and a cheaper open: live tail now under embodb on 5 of 6 runs, worst live tail still behind (102-133 vs 62-122 us); NXDB-58.11d indexed tail (`body.tail`): worst live tail 51 / 49 / 76 us median vs embodb 60 / 74 / 85 (A/B without the index 106-127), same answers, write p99 level, touch p90 +110 us; NXDB-58.11c session end written with the next record: 8.8-9.6 us p50 (was 120-130, embodb 3) |
@@ -79,6 +88,10 @@
 | [features/body-prospective.md](features/body-prospective.md) | Prospective memory (NXDB-58.19): signed, rate-limited triggers that add ledger tasks |
 | [features/body-receipts.md](features/body-receipts.md) | Signed action receipts and RFC 6962 daily digests (NXDB-58.23), byte-equal to embodb |
 | [features/body-effector.md](features/body-effector.md) | Effector ladder (NXDB-58.24): cheapest rung that works, cli to pixels |
+| [features/body-vault.md](features/body-vault.md) | Fact vault (NXDB-58.17): AES-256-GCM fields, blind form filling with handles, policies, leak scan |
+| [features/body-affordance.md](features/body-affordance.md) | Affordance manual (NXDB-58.20): observed control effects and reversibility predictions |
+| [features/body-rehearsal.md](features/body-rehearsal.md) | Overlay rehearsal (NXDB-58.21): dry run, exact diff, digest-bound approval, single commit |
+| [features/body-preferences.md](features/body-preferences.md) | Preference ledger (NXDB-58.22): corrections with evidence and decay, exact forgetting |
 | [features/body-done.md](features/body-done.md) | Done criteria: proof rules per task type, as embodb's EMB-32; a typed task is finished as done only with a passing proof (also over MCP and on replay) and the proof fields the rules read are kept (`nxdb body done`, `task finish --proof`, MCP `done_check`; NXDB-58.32) |
 | [features/body-trails.md](features/body-trails.md) | Associative trails: links learned between items touched in one session, recall, named trails and forget, as embodb's EMB-11 with fixed-point strengths and sessions that survive a restart (`nxdb body trail`, MCP `trail_*`; NXDB-58.11) |
 | [features/body-skills.md](features/body-skills.md) | Skills: proven screen routes become named, parameterised skills run one checked step at a time, with embodb-compatible export / import (`nxdb body skill`, MCP `skill_*`; NXDB-58.5) |

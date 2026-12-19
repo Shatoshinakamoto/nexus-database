@@ -284,7 +284,7 @@ impl ColdNvmeEngramStore {
             return Err(e);
         }
 
-        if let Err(_) = std::fs::rename(&tmp_path, path) {
+        if std::fs::rename(&tmp_path, path).is_err() {
             let _ = std::fs::remove_file(&tmp_path);
             return Err("failed atomic rename of engram store".into());
         }
@@ -301,7 +301,7 @@ impl ColdNvmeEngramStore {
     }
 
     fn read_and_verify_header(f: &mut File, file_len: u64) -> Result<(u64, u64, u64, [u8; 32]), String> {
-        if file_len < PAGE_ALIGN_BYTES as u64 || file_len > MAX_FILE_BYTES || file_len % (PAGE_ALIGN_BYTES as u64) != 0
+        if file_len < PAGE_ALIGN_BYTES as u64 || file_len > MAX_FILE_BYTES || !file_len.is_multiple_of(PAGE_ALIGN_BYTES as u64)
         {
             return Err("invalid engram file size or 4 KiB page alignment (CWE-20)".into());
         }

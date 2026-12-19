@@ -76,7 +76,7 @@ pub fn load_devices_json(path: &Path) -> Result<Vec<TierDevice>, String> {
 }
 
 /// Select the highest-bandwidth tier that can hold `required_gb` (even if another tier has more raw capacity).
-pub fn pick_fastest_fitting_tier<'a>(devices: &'a [TierDevice], required_gb: f64) -> Option<&'a TierDevice> {
+pub fn pick_fastest_fitting_tier(devices: &[TierDevice], required_gb: f64) -> Option<&TierDevice> {
     if !required_gb.is_finite() || required_gb <= 0.0 {
         return None;
     }

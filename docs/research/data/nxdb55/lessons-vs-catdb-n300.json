@@ -1,0 +1,32 @@
+[
+ {
+  "engine": "nxdb",
+  "shapes": 300,
+  "errors": 0,
+  "lookup_found": 300,
+  "bytes_on_disk": 870048,
+  "record_failure_p50_us": 674.2,
+  "record_fix_p50_us": 486.5,
+  "verify_p50_us": 2865.6,
+  "lookup_p50_us": 157.8,
+  "record_failure_p99_us": 2555.5,
+  "record_fix_p99_us": 2644.7,
+  "verify_p99_us": 4907.4,
+  "lookup_p99_us": 512.5
+ },
+ {
+  "engine": "catdb",
+  "shapes": 300,
+  "errors": 0,
+  "lookup_found": 300,
+  "bytes_on_disk": 741376,
+  "record_failure_p50_us": 1934.0,
+  "record_fix_p50_us": 2462.9,
+  "verify_p50_us": 4353.4,
+  "lookup_p50_us": 490.9,
+  "record_failure_p99_us": 4756.7,
+  "record_fix_p99_us": 6015.1,
+  "verify_p99_us": 7453.5,
+  "lookup_p99_us": 825.5
+ }
+]

@@ -2133,6 +2133,10 @@ impl Store {
     /// Updates the in-memory partition after its file was replaced.
     fn after_write(&mut self, p: usize, bytes: u64, root: &str, bloom: router::Bloom, sketches_ready: bool) {
         self.index.partitions[p].bytes = bytes;
+        // NXDB-56: an edit always publishes in parts/ (hot), even for a partition read from the warm tier.
+        if let Some(n) = self.files[p].file_name().map(|n| n.to_owned()) {
+            self.files[p] = self.dir.join("parts").join(n);
+        }
         // NXDB-36: the root reads must now find (the edit recorded it as committed).
         self.metas[p] = super::PartMeta {
             root: root.to_string(),
@@ -2319,9 +2323,15 @@ impl Store {
                 None => {
                     let n = match next_num {
                         Some(n) => n,
+                        // NXDB-56: partitions on the warm / archive tier are not in parts/, so the store's own
+                        // list counts too (a number is never given twice).
                         None => list_parts(&self.dir)?
-                            .last()
-                            .and_then(|n| n[1..7].parse::<usize>().ok())
+                            .iter()
+                            .map(String::as_str)
+                            .chain(self.files.iter().filter_map(|f| f.file_name()?.to_str()))
+                            .filter(|n| is_part_file(n))
+                            .filter_map(|n| n[1..7].parse::<usize>().ok())
+                            .max()
                             .map_or(0, |n| n + 1),
                     };
                     if n > 999_999 {
@@ -2863,6 +2873,8 @@ pub struct CompactReport {
 pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
     let t0 = Instant::now();
     let _lock = lock(dir)?;
+    // NXDB-56: compact reads every partition from parts/.
+    super::tiers::refuse_if_tiered(dir)?;
     let mut st = Store::open_with(dir, 0, SlicedUse::Off)?;
     // NXDB-36: a v1 router is rewritten as v2 (word-major) even when there are no edits: the upgrade path to the
     // fast open. NXDB-38i: so is a v2 router without stored word totals (`router/word-sums`), the upgrade path to
@@ -2988,6 +3000,8 @@ pub struct IdsReport {
 pub fn index_ids(dir: &Path) -> Result<IdsReport, String> {
     let t0 = Instant::now();
     let _lock = lock(dir)?;
+    // NXDB-56: index-ids reads every partition from parts/.
+    super::tiers::refuse_if_tiered(dir)?;
     let rr = PartitionReader::open(&dir.join("router.nxdbp")).map_err(|e| e.to_string())?;
     if rr.manifest().attrs.get("store_format").map(String::as_str) != Some(STORE_FORMAT) {
         return Err("not an nxdb store".into());

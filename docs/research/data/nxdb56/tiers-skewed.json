@@ -1,0 +1,47 @@
+{
+ "partitions_bytes_before": 3498240,
+ "queries_counted": 150,
+ "hot_topics": 5,
+ "topics": 60,
+ "moves_done": 37,
+ "apply_s": 0.083,
+ "hot_bytes_after": 1340992,
+ "warm_bytes_after": 2157248,
+ "answers_identical_after_demote": true,
+ "query_ms_p50_before": 3.4,
+ "query_ms_p50_after": 4.51,
+ "seal_all_s": 0.024,
+ "archive_bytes": 3510717,
+ "attach_verify_s": 0.017,
+ "tampered_attach_refused": true,
+ "verify_ok": {
+  "warm_checked": 0,
+  "archives_checked": 1,
+  "archives_detached": 0,
+  "bytes": 3510717,
+  "ms": 6.212714999999999,
+  "errors": []
+ },
+ "wear_charged": {
+  "format": "nxdb-wear-ledger-v1",
+  "drives": {
+   "vda": {
+    "class": "network",
+    "capacity_bytes": 274877906944,
+    "rating": {
+     "endurance_tb": 82.4633720832,
+     "over_years": 5.0,
+     "source": "typical",
+     "basis": "medium hidden: SATA SSD assumption, 300 TBW per TB, 5 years"
+    },
+    "share_pct": 10.0,
+    "days": {
+     "2026-12-19": {
+      "background": 5667965,
+      "operator": 0
+     }
+    }
+   }
+  }
+ }
+}

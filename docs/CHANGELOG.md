@@ -10,6 +10,27 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Verified
 - nexus-engine's own `open_composite` / `verify_composite` (all blobs) accept a `.nxm` written by `nxdb nxm pack`, the identity root matches, and nexus-detect sniffs it as `nxm-v2`, `polyglot=false` (engine test `nxdb_written_nxm.rs`, `NXDB_NXM_FIXTURE`). PC-NXDB-44-1 first half is therefore done in the cloud; loading a model from it (logits) still needs NXDB-50.
 
+## 2026-12-19 (NXDB-55 experience memory with catdb parity; NXDB-56 store tiers)
+
+### Added
+- `crates/nxdb/src/lessons.rs` (+ `lessons_text.rs`, `mcp_lessons.rs`): `Lessons`, the experience memory of a store
+  with catdb LRN parity: error shapes, lifecycle open / learned / verified / regressed / unresolved, fix candidates,
+  families, similar-shape hints, HistoryTest import, consolidated summaries taught to `lessons/<tool>`, raw samples
+  deleted once learned; `lessons.nxdbp` checkpoint + hash-chained `lessons.journal` (folded at 256 KiB).
+  `nxdb lessons record-failure|record-fix|verify|lookup|similar|fixes|list|stats|digest|compact|fold|delete|
+  merge-families|import-history`; `nxdb mcp --lessons STORE [--allow-write]` (catdb's lesson tool names).
+  Bench vs catdb (300 shapes): 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes
+  (research/nxdb55-lessons-vs-catdb.md). 14 ported tests in `tests/lessons.rs`.
+- `crates/nxdb/src/store_tiers.rs` (`nxdb::store::tiers`): use-based hot / warm / archive tiers for a store's
+  partitions, moves charged to the wear budget, sealed `.nxar` archives chained by seal, detach and verified
+  re-attach, readers find moved partitions; `nxdb store tiers init|policy|status|plan|apply|move|detach|attach|
+  verify`; `nxdb store query` counts uses when the store has tiers. Bench: 62 % of bytes off the hot tier, 40/40
+  answers identical, flipped bit refused (research/nxdb56-tiers.md).
+- `scripts/bench/nxdb55_lessons_vs_catdb.py`, `scripts/bench/nxdb56_tiers.py`.
+
+### Changed
+- The earlier `LessonStore` moved to `nxdb::lessons::quick` (same API and files, re-exported as
+  `nxdb::lessons::LessonStore`), so the runtime's lessons route keeps working.
 ## 2026-12-19 (NXDB-41..49 and 61: model families, tools, sweeps, interop, build and train)
 
 ### Added
@@ -26,6 +47,27 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Studied, not built
 - Per-row hashes below 64 KiB (NXDB-61), embedding-based adapter routing and an ANN index (NXDB-41/42), TIES / widen / moe merge and Bundle / Bake / Carve builders (NXDB-47/49).
+
+## 2026-12-19 (NXDB-64b: `nxdb serve` over HTTPS)
+
+### Added
+- `nxdb serve --tls-cert FILE --tls-key FILE`: TLS 1.3 only (rustls =0.23.46, ring provider), owner decision O-1.
+  `serve::tls_server_config`, `serve::tls_client_config`, `NxdbClient::with_tls`, `NxdbClient::query`.
+- `nxdb serve --max-conns N` (default 64, at most 4,096) and `serve::stop_server`.
+- `crates/nxdb/examples/serve_bench.rs` and [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md): TLS 1.3
+  adds about 0.4 ms per request on loopback; query p50 3.3-3.6 ms over TLS vs 117.6 ms for the server before.
+- [features/network-server.md](features/network-server.md); `serve` rows in [commands/nxdb.md](commands/nxdb.md);
+  PC check NXDB-PC-16.
+
+### Changed
+- `serve::run_server` returns `Result` and refuses plain HTTP on a non-loopback address.
+- The server opens the store once and shares it (reopened when `router.nxdbp` or `edits.nxdbp` changes) instead of
+  opening it for every query; accept is blocking (the old 10 ms poll added up to 10 ms per request).
+- Responses are written in one piece; client errors are fixed strings.
+
+### Fixed
+- Query strings are percent-decoded strictly: the old server decoded only `+`, so clients that encode spaces as `%20`
+  got answers for the wrong words (100 of 100 benchmark queries differed).
 
 ## 2026-12-16 (NXDB roadmap categories: tiers, lessons, notebook, sharing, replica, serve, families, vocab)
 
@@ -51,6 +93,27 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   entries, `.dbrt`, `.nexus` v1, `.nxm` v2, and `.tflite` FlatBuffer buffers; everything else stored whole; byte-identical rebuild proven by SHA-256.
 - `formats::import_dir` / `export_dir` (dispatched by `import_any` / `export_any`): diffusers and Hugging Face model directories stored in one partition with per-tensor splitting for member safetensors/ONNX/PyTorch zip files and byte-identical directory rebuild (symlinks refused).
 - `nxdb convert detect|import|export|tensor` (see `docs/features/convert.md`).
+
+## 2026-12-19 (NXDB-58.17 / 20 / 21 / 22: vault, affordances, rehearsal, preferences on the body)
+
+### Added
+- `crates/nxdb/src/body_vault.rs` (NXDB-58.17): AES-256-GCM fact vault with blind form filling (`{vault:name}`
+  handles, allow-listed targets, ask-first, daily cap, all-or-nothing fill, `leak_scan`, use log without values);
+  key file outside the body (`load_or_create_key` refuses a folder inside it); `forget_exact`.
+- `crates/nxdb/src/body_affordance.rs` (NXDB-58.20): affordance manual with reversibility predictions.
+- `crates/nxdb/src/body_rehearsal.rs` (NXDB-58.21): overlay rehearsal, digest-bound approval, single commit; large
+  diffs kept as checked saga files (`SAGA_FILE_KINDS` now includes `reh_run`).
+- `crates/nxdb/src/body_preferences.rs` (NXDB-58.22): preference ledger with decay, evidence, `forget`,
+  `forget_exact`; weights stored as bit patterns.
+- Bench `stores` runs all eight wave 3 stores; docs features/body-vault.md, body-affordance.md, body-rehearsal.md,
+  body-preferences.md, research/nxdb58-stores-wave3b.md.
+
+### Changed
+- `body_records::MAX_SETS` 64 -> 128 (a vault fill of 64 distinct handles is one record).
+
+### Measured
+- Same answers as nexus-embodb on seeds 59-61 for all eight stores; writes 4-8x faster at p50 (rehearsal 1.3x),
+  folders 1.3-15x larger.
 
 ## 2026-12-19 (NXDB-58.18 / 19 / 23 / 24: saga, prospective memory, receipts, effector ladder on the body)
 

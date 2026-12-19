@@ -65,6 +65,9 @@ mod journal;
 pub use journal::{JOURNAL_FILE, RESEARCH_JOURNAL_FILE};
 #[path = "store_research.rs"]
 mod research;
+// NXDB-56: hot / warm / archive tiers with use-based moves, sealed archives, detach and verified re-attach.
+#[path = "store_tiers.rs"]
+pub mod tiers;
 pub(crate) use edit::edits_in_force;
 // NXDB-38: research cache and document import.
 pub use import::{
@@ -1003,6 +1006,9 @@ impl Store {
             }
         };
         let listed_by: HashMap<&str, &PartRecord> = listed.iter().flatten().map(|p| (p.file.as_str(), p)).collect();
+        // NXDB-56: partitions moved to the warm tier are read there (a hot copy in parts/ wins); an invalid tier
+        // state file makes the open fail (fail closed, CWE-20). No tier file: one failed stat, nothing else.
+        let warm = tiers::warm_paths(dir)?;
         let cap = sketch_ram_mb.saturating_mul(1 << 20);
         let mut files = Vec::with_capacity(names.len());
         let mut metas = Vec::with_capacity(names.len());
@@ -1060,7 +1066,7 @@ impl Store {
         };
         let mut opened: HashMap<String, Result<OpenedPart, String>> = open_parts(&dir.join("parts"), &todo);
         for n in names {
-            let path = dir.join("parts").join(&n);
+            let path = tiers::resolve(dir, &n, &warm);
             let pe = edits.as_ref().and_then(|e| e.parts.get(&n));
             // NXDB-38g: an edit-only open takes an edited partition's shard, topic and sizes from the committed edits
             // (like NXDB-36 takes an unedited one's from the router list) when the edit recorded them and its
@@ -1545,8 +1551,20 @@ impl Store {
     /// Security: a partition swapped for another valid file, or rewritten outside teach / forget, is never served
     /// (NXDB-36; NIST SI-7, CWE-345); the query reports it in `partitions_unreadable`.
     fn open_part(&self, p: usize) -> Option<PartitionReader> {
-        let r = PartitionReader::open(self.files.get(p)?).ok()?;
-        (r.manifest().root == self.metas.get(p)?.root).then_some(r)
+        let (f, want) = (self.files.get(p)?, &self.metas.get(p)?.root);
+        if let Ok(r) = PartitionReader::open(f) {
+            if &r.manifest().root == want {
+                return Some(r);
+            }
+        }
+        // NXDB-56: a tier move since this handle opened: look the partition up at its current place. SECURITY: the
+        // root check still applies there, so only the committed partition is served (NIST SI-7, CWE-345).
+        let alt = tiers::relocate(&self.dir, f.file_name()?.to_str()?)?;
+        if &alt == f {
+            return None;
+        }
+        let r = PartitionReader::open(&alt).ok()?;
+        (&r.manifest().root == want).then_some(r)
     }
 
     /// NXDB-6: reads one partition's documents with their full text through the chunk-verified reader. Returns the

@@ -1,5 +1,40 @@
 # Security log
 
+## 2026-12-19 — Encrypted fact vault and evidence stores on the body (NXDB-58.17/20/21/22)
+- **Type:** hardening (new modules: secrets at rest, human approval gates, privacy deletes)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-59, CWE-200, CWE-311, CWE-312, CWE-338, CWE-353, CWE-359,
+  CWE-367, CWE-400, CWE-532, CWE-732, CWE-770, CWE-862
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_vault.rs`, `body_affordance.rs`, `body_rehearsal.rs`, `body_preferences.rs`,
+  `body_records.rs` (`MAX_SETS` 128), `body_saga.rs` (`SAGA_FILE_KINDS`)
+- **What changed:** vault values are AES-256-GCM sealed (random nonce, field name as AAD) before they reach the
+  journal; the key is a CSPRNG 256-bit owner-only file outside the body (links, wrong size, foreign owner and
+  folders inside the body refused); fills are deny-by-default, all-or-nothing, rate-capped and logged without
+  values. Rehearsal approval is bound to the diff's SHA-256 and commit re-checks the live state. Preferences and
+  vault fields have `forget_exact` (delete + journal trim). `MAX_SETS` raised to 128 (record size still bounded).
+- **Why it is secure now:** NIST SC-12, SC-13, SC-28 (key and data at rest), AC-3 / AC-6 (policy gates), AU-2 /
+  AU-9 (use log without secrets), SI-7 (digests, GCM tags, chained journal); CWE-359 exact forgetting.
+- **Verification:** `cargo test --offline --lib` (all pass; tests scan every body file for the plain vault value
+  and for forgotten preference text, check wrong key and moved ciphertext fail with `crypto`); bench `stores`
+  seeds 59-61 all answers equal to nexus-embodb (research/nxdb58-stores-wave3b.md).
+
+## 2026-12-19 — Experience memory and store tiers check every byte they read back (NXDB-55, NXDB-56)
+- **Type:** hardening (new untrusted-input surfaces: error text from tools and agents; archive files from offline media)
+- **CVE / CWE / advisory:** none; considered CWE-532, CWE-200, CWE-20, CWE-22, CWE-59, CWE-345, CWE-362, CWE-367,
+  CWE-400, CWE-459, CWE-770
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/lessons.rs`, `lessons_text.rs`, `mcp_lessons.rs`, `store_tiers.rs`, `store.rs`,
+  `bin/nxdb.rs`
+- **What changed:** lesson text is scrubbed of secrets and capped before storage; labels allow-listed; lesson files
+  are a chunk-checked checkpoint plus a hash-chained journal, owner-only, written under the store's edit lock; MCP
+  lesson write tools exist only with `--allow-write`. Tier moves copy, fsync, verify chunks and root, charge the wear
+  budget, then switch the state atomically and remove the source last; archive attach checks seal, chain, store tag
+  and every entry over the bytes copied in; names allow-listed, links refused.
+- **Why it is secure now:** NIST SI-7 integrity before use, NIST SC-5 resource budget, OWASP LLM01 / LLM06 (fixes are
+  data, writes opt-in), CWE-532 (no secrets at rest), CWE-367 (check what will be read).
+- **Verification:** `cargo test -p nxdb` (lessons 14 tests incl. changed byte, torn line, secrets; tiers 6 tests incl.
+  tampered warm copy, flipped archive bit, wear refusal); `cargo clippy -p nxdb --all-targets -- -D warnings`;
+  benches research/nxdb55-lessons-vs-catdb.md, research/nxdb56-tiers.md.
 ## 2026-12-19 — Keyed reads, untrusted model/image inputs, tool cache, receipts, polyglot reader, growth under caps (NXDB-41..49, 61)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-20, 22, 59, 190, 345, 347, 400, 434, 502, 636, 770
@@ -31,6 +66,26 @@
   `cargo clippy -p nxdb --all-targets -D warnings` clean for these files; bench `stores` seeds 59-61 all answers
   equal to nexus-embodb (research/nxdb58-stores-wave3a.md).
 
+## 2026-12-19 — NXDB server speaks TLS 1.3 and refuses clear text off loopback (NXDB-64b)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; addressed CWE-319 (clear-text transmission of bearer tokens), CWE-400 / CWE-770
+  (one thread per connection without a cap), CWE-444 (Transfer-Encoding now refused), CWE-209 (OS errors no longer
+  sent to clients), CWE-214 (`NXDB_SERVE_TOKEN` preferred over `--token`), CWE-20 (strict percent-decoding)
+- **Severity:** no CVSS (internal hardening before any public deployment); EPSS / KEV not applicable
+- **Affected:** `crates/nxdb/src/serve.rs`, `crates/nxdb/src/bin/nxdb.rs` (`serve`), `crates/nxdb/Cargo.toml`
+  (rustls =0.23.46 with `ring` + `std` only; dev-dependency rcgen =0.14.12)
+- **What changed:** `--tls-cert` / `--tls-key` turn on TLS 1.3 (TLS 1.2 is not compiled in); without them the server
+  binds only to 127.0.0.1 / ::1 (for a local client or a Cloudflare Tunnel connector); at most `--max-conns`
+  connections at once; read / write timeouts also bound the TLS handshake; one response write; client response cap;
+  rate-limit windows keyed by the token's SHA-256 instead of the token; every token compared without early exit.
+- **Why it is secure now:** tokens and data cross networks only inside TLS 1.3 with a verified certificate (NIST SC-8,
+  SC-13, SP 800-52r2; ASVS V9.1); resource use per client is bounded (NIST SC-5).
+- **Verification:** `cargo test --lib` 311 passed, 1 ignored (5 serve tests: TLS end to end, wrong name, untrusted
+  certificate, plain client to TLS port, plain HTTP off loopback refused, 11 hostile requests, strict decoding);
+  `curl --tls-max 1.2` refused with a protocol-version alert; OSV queried 2026-12-19 for rustls 0.23.46,
+  rustls-pki-types 1.16.0, rustls-webpki 0.103.17, rcgen 0.14.12, subtle 2.6.1, zeroize 1.9.2, once_cell 1.21.4: no advisories.
+  Benchmark: [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md).
+
 ## 2026-12-14 — Store faculty records are bounded, canonical and journaled as one change (NXDB-58.0c)
 - **Type:** hardening (new untrusted-input surface: store records in the journal and checkpoint)
 - **CVE / CWE / advisory:** none; considered CWE-20 (input validation), CWE-400 / CWE-770 (unbounded growth),
@@ -40,7 +95,7 @@
   `Body::stores_write`, `stores_change`, tail header byte 154)
 - **What changed:** a generic store faculty. Every kind is an allow-listed name (`[a-z0-9_]`, 32 bytes), keys are
   at most 512 bytes without control characters, values at most 16 KiB of JSON written in one canonical spelling,
-  at most 64 sets per change and 500,000 entries per body. A change is checked in full before it is journaled and
+  at most 128 sets per change and 500,000 entries per body. A change is checked in full before it is journaled and
   applied all-or-nothing; `stores_change` reads and writes under the body's writer lock.
 - **Why it is secure now:** input validation at the trust boundary (ASVS V5.1, NIST SI-10); records sit in the same
   hash-chained journal and SHA-256-checked checkpoint as every other faculty (NIST SI-7); bounds cap memory and disk
