@@ -1,5 +1,14 @@
 # Security log
 
+## 2026-12-19 — Size caps enforced on read, not on a prior stat (TOCTOU) in three file loaders
+- **Type:** patch (hardening)
+- **CVE / CWE / advisory:** CWE-367 (TOCTOU), CWE-400 (resource exhaustion); NIST SI-10
+- **Severity:** no CVSS assigned (local operator-facing loaders; first-party code)
+- **Affected:** `crates/nxdb/src/adaptive_io_and_guards.rs` (topic-guard file), `catdb_bridge.rs` (`.dbrt` manifest), `bandwidth_aware_planner.rs` (devices JSON)
+- **What changed:** each loader checked `metadata().len()` and then read the whole file with `read_to_string`, so a file that grew between the stat and the read could exceed its cap. They now open the file and read through `take(cap + 1)`, rejecting the input when the bytes read exceed the cap — the same TOCTOU-safe idiom already used by `read_text_capped` and `storage.rs`. The engram/research `@file` path (`bin/nxdb.rs`) already used `read_text_capped`, so it was already safe.
+- **Why it is secure now:** the cap is enforced on the bytes actually read, independent of any earlier stat, so a concurrently growing file cannot bypass it.
+- **Verification:** new test `load_devices_json_rejects_a_file_over_the_cap` (writes a >1 MiB file, asserts rejection); full `cargo test --lib` 436/0.
+
 ## 2026-12-19 — Citation Merkle proofs: leaf/node domain separation + no odd-node duplication (CVE-2012-2459 class)
 - **Type:** patch (cryptographic correctness / integrity)
 - **CVE / CWE / advisory:** CWE-345 (insufficient verification of authenticity), CWE-328 (weak hash use), CVE-2012-2459 class (Merkle tree ambiguity); NIST SI-7

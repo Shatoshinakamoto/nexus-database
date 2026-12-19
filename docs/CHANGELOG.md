@@ -13,6 +13,10 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   `sitelearn_sink` that did not exist; now built (nxdb e94ac02 + engine 1a070075e; engine 8c6ff4b12). Desktop card
   buttons for row 52 are still not built.
 
+## 2026-12-19 — TOCTOU-safe size caps in file loaders
+### Fixed
+- `adaptive_io_and_guards.rs`, `catdb_bridge.rs`, `bandwidth_aware_planner.rs`: enforce the byte cap on the read (`take(cap+1)`) instead of a prior `metadata().len()` stat, closing a TOCTOU where a growing file could bypass the cap (CWE-367/400). New over-cap rejection test; full `cargo test --lib` 436/0. See [SECURITY-LOG](SECURITY-LOG.md).
+
 ## 2026-12-19 — Citation Merkle proof domain separation
 ### Fixed
 - `crates/nxdb/src/branch_proof.rs`: domain-separate Merkle leaves (`0x00`) from internal nodes (`0x01`) and carry an odd final node up unchanged instead of self-duplicating it, closing a CVE-2012-2459-class tree-ambiguity / second-preimage forgery (CWE-345/328). `build` + `verify_offline` updated together. New tests: all sizes 1..=6 × every index, sibling-tamper rejection, domain-separation assertion. Full `cargo test --lib` 435/0. See [SECURITY-LOG](SECURITY-LOG.md).

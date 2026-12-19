@@ -268,11 +268,17 @@ impl DbrtBridgeManifest {
         if path.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err("refused manifest path containing '..' (CWE-22)".into());
         }
-        let meta = std::fs::metadata(path).map_err(|_| "cannot read manifest path".to_string())?;
-        if meta.len() > MAX_BRIDGE_JSON_BYTES {
+        // SECURITY (CWE-367 TOCTOU / CWE-400): cap on the read, not on a prior metadata().len().
+        use std::io::Read;
+        let mut raw = String::new();
+        std::fs::File::open(path)
+            .map_err(|_| "cannot read manifest file".to_string())?
+            .take(MAX_BRIDGE_JSON_BYTES + 1)
+            .read_to_string(&mut raw)
+            .map_err(|_| "cannot read manifest file".to_string())?;
+        if raw.len() as u64 > MAX_BRIDGE_JSON_BYTES {
             return Err("manifest exceeds 64 MiB cap (CWE-400)".into());
         }
-        let raw = std::fs::read_to_string(path).map_err(|_| "cannot read manifest file".to_string())?;
         let parsed: Self = serde_json::from_str(&raw).map_err(|_| "invalid dbrt bridge JSON".to_string())?;
         if parsed.schema != "catdb-dbrt-bridge-v1" {
             return Err("unsupported dbrt bridge schema".into());
