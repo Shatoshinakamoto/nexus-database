@@ -507,7 +507,7 @@ record:
 {"k":"rec","sets":[{"kind":"<kind>","key":"<key>","v":<json>}, {"kind":"<kind>","key":"<key>"}]}
 ```
 
-A set with `v` stores the value; one without removes the entry. Every set of a record applies, or none (1..64 sets).
+A set with `v` stores the value; one without removes the entry. Every set of a record applies, or none (1..128 sets; 1..64 before 2026-12-19). A put of JSON `null` is refused (it would replay as a delete).
 Kinds are 1..32 bytes of `[a-z0-9_]` starting with a letter; keys 1..512 bytes without control characters; values at
 most 16 KiB of JSON, stored in serde_json's canonical text; at most 500,000 entries per body. The rules are checked on
 write, on replay and on checkpoint load. Each store module (`body_<kind>.rs`) documents its own kind, keys and value

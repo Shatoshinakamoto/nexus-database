@@ -36,7 +36,7 @@ flowchart LR
 * Input validation (CWE-20): allow-listed event kinds, names `[A-Za-z0-9._:-]{1,64}`.
 
 Shared with every store module: kinds and keys are allow-listed and bounded, values are canonical JSON of at most
-16 KiB, a change holds at most 64 sets, a body holds at most 500,000 entries (CWE-20, CWE-400, CWE-770); stored
+16 KiB, a change holds at most 128 sets, a body holds at most 500,000 entries (CWE-20, CWE-400, CWE-770); stored
 values are decoded fail-closed; errors are short fixed codes (CWE-209); the journal and checkpoint are SHA-256
 checked (NIST SI-7).
 

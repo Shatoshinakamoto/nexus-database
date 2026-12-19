@@ -110,6 +110,27 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `formats::import_dir` / `export_dir` (dispatched by `import_any` / `export_any`): diffusers and Hugging Face model directories stored in one partition with per-tensor splitting for member safetensors/ONNX/PyTorch zip files and byte-identical directory rebuild (symlinks refused).
 - `nxdb convert detect|import|export|tensor` (see `docs/features/convert.md`).
 
+## 2026-12-19 (NXDB-58.17 / 20 / 21 / 22: vault, affordances, rehearsal, preferences on the body)
+
+### Added
+- `crates/nxdb/src/body_vault.rs` (NXDB-58.17): AES-256-GCM fact vault with blind form filling (`{vault:name}`
+  handles, allow-listed targets, ask-first, daily cap, all-or-nothing fill, `leak_scan`, use log without values);
+  key file outside the body (`load_or_create_key` refuses a folder inside it); `forget_exact`.
+- `crates/nxdb/src/body_affordance.rs` (NXDB-58.20): affordance manual with reversibility predictions.
+- `crates/nxdb/src/body_rehearsal.rs` (NXDB-58.21): overlay rehearsal, digest-bound approval, single commit; large
+  diffs kept as checked saga files (`SAGA_FILE_KINDS` now includes `reh_run`).
+- `crates/nxdb/src/body_preferences.rs` (NXDB-58.22): preference ledger with decay, evidence, `forget`,
+  `forget_exact`; weights stored as bit patterns.
+- Bench `stores` runs all eight wave 3 stores; docs features/body-vault.md, body-affordance.md, body-rehearsal.md,
+  body-preferences.md, research/nxdb58-stores-wave3b.md.
+
+### Changed
+- `body_records::MAX_SETS` 64 -> 128 (a vault fill of 64 distinct handles is one record).
+
+### Measured
+- Same answers as nexus-embodb on seeds 59-61 for all eight stores; writes 4-8x faster at p50 (rehearsal 1.3x),
+  folders 1.3-15x larger.
+
 ## 2026-12-19 (NXDB-58.18 / 19 / 23 / 24: saga, prospective memory, receipts, effector ladder on the body)
 
 ### Added

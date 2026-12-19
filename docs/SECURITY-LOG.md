@@ -16,6 +16,23 @@
   public-gateway rules 2026-12-07 (identity, per-IP caps, toggleable rate limiting), CWE-918 (no SSRF), CWE-214.
 - **Verification:** `cargo test -p nxdb` (snapshot_share 4 incl. a changed remote byte refused, caps and identity;
   5 unit tests); `nxdb snapshot bench` 300/300 identical in every mode (research/nxdb57-sharing.md).
+## 2026-12-19 — Encrypted fact vault and evidence stores on the body (NXDB-58.17/20/21/22)
+- **Type:** hardening (new modules: secrets at rest, human approval gates, privacy deletes)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-59, CWE-200, CWE-311, CWE-312, CWE-338, CWE-353, CWE-359,
+  CWE-367, CWE-400, CWE-532, CWE-732, CWE-770, CWE-862
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_vault.rs`, `body_affordance.rs`, `body_rehearsal.rs`, `body_preferences.rs`,
+  `body_records.rs` (`MAX_SETS` 128), `body_saga.rs` (`SAGA_FILE_KINDS`)
+- **What changed:** vault values are AES-256-GCM sealed (random nonce, field name as AAD) before they reach the
+  journal; the key is a CSPRNG 256-bit owner-only file outside the body (links, wrong size, foreign owner and
+  folders inside the body refused); fills are deny-by-default, all-or-nothing, rate-capped and logged without
+  values. Rehearsal approval is bound to the diff's SHA-256 and commit re-checks the live state. Preferences and
+  vault fields have `forget_exact` (delete + journal trim). `MAX_SETS` raised to 128 (record size still bounded).
+- **Why it is secure now:** NIST SC-12, SC-13, SC-28 (key and data at rest), AC-3 / AC-6 (policy gates), AU-2 /
+  AU-9 (use log without secrets), SI-7 (digests, GCM tags, chained journal); CWE-359 exact forgetting.
+- **Verification:** `cargo test --offline --lib` (all pass; tests scan every body file for the plain vault value
+  and for forgotten preference text, check wrong key and moved ciphertext fail with `crypto`); bench `stores`
+  seeds 59-61 all answers equal to nexus-embodb (research/nxdb58-stores-wave3b.md).
 
 ## 2026-12-19 — Experience memory and store tiers check every byte they read back (NXDB-55, NXDB-56)
 - **Type:** hardening (new untrusted-input surfaces: error text from tools and agents; archive files from offline media)
@@ -94,7 +111,7 @@
   `Body::stores_write`, `stores_change`, tail header byte 154)
 - **What changed:** a generic store faculty. Every kind is an allow-listed name (`[a-z0-9_]`, 32 bytes), keys are
   at most 512 bytes without control characters, values at most 16 KiB of JSON written in one canonical spelling,
-  at most 64 sets per change and 500,000 entries per body. A change is checked in full before it is journaled and
+  at most 128 sets per change and 500,000 entries per body. A change is checked in full before it is journaled and
   applied all-or-nothing; `stores_change` reads and writes under the body's writer lock.
 - **Why it is secure now:** input validation at the trust boundary (ASVS V5.1, NIST SI-10); records sit in the same
   hash-chained journal and SHA-256-checked checkpoint as every other faculty (NIST SI-7); bounds cap memory and disk
