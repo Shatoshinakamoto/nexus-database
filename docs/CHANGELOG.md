@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-52 store writes for MCP and the runtime helper)
+
+### Added
+- `crates/nxdb/src/op.rs`: `nxdb store op <dir> [--write]`, one JSON store operation per process (`stats`,
+  `passages`, `research_lookup`; `teach`, `forget`, `research_remember`, `import` with `--write`), answer format
+  `nxdb-op-v1`, fixed error codes: the helper interface of nexus-engine's jailed `/v1/nexus/nxdb/op` route.
+- `crates/nxdb/src/store_list.rs` (`store::list`): `Store::stats`, `Store::passages` (catdb `stats` / `passages`).
+- MCP: `nxdb_store_stats`, `nxdb_passages`, and the write tools `nxdb_teach`, `nxdb_forget`,
+  `nxdb_research_remember`, `nxdb_import` behind `--allow-store-write` with a `--max-writes` session budget.
+
 ## 2026-12-19 (NXDB-58.26 / 27 / 31: demo capture, world atlas, curiosity)
 
 ### Added

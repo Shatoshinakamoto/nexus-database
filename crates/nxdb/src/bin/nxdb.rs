@@ -79,7 +79,7 @@ const USAGE: &str = "usage:
   nxdb escalate decide <decide-output.jsonl> --model NAME --threshold T (--temps FILE | --raw) [--attempt 0|1]
   nxdb route-bench --dir <prepared-dataset-dir> [--sketch-bits 1..32] [--store STORE_DIR]
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
-  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
+  nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--allow-store-write [--max-writes 1..100000]]
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
   nxdb db init <new-db-dir> --name NAME
   nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
@@ -138,11 +138,14 @@ const USAGE: &str = "usage:
   nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
   nxdb store slice <store-dir> [--max-groups 1..64]
   nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
-  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--wear-ledger FILE]
+  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--wear-ledger FILE]
   nxdb store forget <store-dir> <id> [--wear-ledger FILE]
   nxdb store research-lookup <store-dir> <link> [--no-count]
   nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--wear-ledger FILE]
-  nxdb store import <store-dir> <document> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--wear-ledger FILE]
+  nxdb store import <store-dir> <document | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--wear-ledger FILE]
+  nxdb store op <store-dir> [--write]   (one JSON request on stdin, one nxdb-op-v1 JSON answer on stdout)
+  nxdb store stats <store-dir>
+  nxdb store passages <store-dir> [--topic TOPIC] [--limit 1..200] [--offset 0..1000000]
   nxdb store compact <store-dir> [--no-slice] [--wear-ledger FILE]
   nxdb store index-ids <store-dir>
   nxdb store log <store-dir> [--last N]
@@ -1506,6 +1509,18 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let lt = nxdb::mcp_lessons::LessonTools::open(Path::new(ld), allow_write, ram).map_err(rt)?;
                 srv = srv.with_lessons(lt);
             }
+            // NXDB-52: store write tools only with --allow-store-write (separate from the body's --allow-write: least
+            // privilege, NIST AC-6), at most --max-writes writes per session (CWE-400).
+            let max_writes = match num::<u64>(args, "--max-writes").map_err(|e| usage(&e))? {
+                None => mcp::DEFAULT_MAX_WRITES,
+                Some(v) if (1..=mcp::MAX_MAX_WRITES).contains(&v) => v,
+                Some(_) => return Err(usage("--max-writes must be in 1..=100000")),
+            };
+            if args.iter().any(|a| a == "--allow-store-write") {
+                srv = srv.with_store_writes(max_writes);
+            } else if flag(args, "--max-writes").is_some() {
+                return Err(usage("--max-writes needs --allow-store-write"));
+            }
             mcp::serve(&srv, &mut std::io::stdin().lock(), &mut std::io::stdout().lock()).map_err(|e| rt(e.to_string()))
         }
         Some("db") => {
@@ -2269,6 +2284,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let src = flag(args, "--file").ok_or_else(|| usage("store teach needs --file FILE (or -)"))?;
                     let id = num::<u64>(args, "--id").map_err(|e| usage(&e))?;
                     let text = read_text_capped(src, store::MAX_TEACH_BYTES).map_err(rt)?;
+                    // NXDB-52: optional citation (a link or file name; checked by the store: length, no controls).
+                    let source = flag(args, "--source");
                     // NXDB-38b: edit-only open (no topic word table, id index header only) with one-shot sketch
                     // mode (one edit per process: sliced rows are read per lookup, not loaded).
                     let mut st = store::EditStore::open_with(d, sliced_flag_or(args, sliced::SlicedUse::OneShot)?)
@@ -2277,7 +2294,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     // journal record, or a fold that rewrites the checkpoint).
                     let planned = (2 << 20) + edits_files_len(d).saturating_mul(2);
                     let charge = wear_begin(args, d, planned)?;
-                    let r = st.teach(leaf, &text, id).map_err(rt)?;
+                    let r = st.teach_with_source(leaf, &text, id, source).map_err(rt)?;
                     // NXDB-38e: the edits bytes this process really wrote (journal record, any fold).
                     wear_end(
                         charge,
@@ -2342,8 +2359,19 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         store::MAX_CHUNK_CHARS as u64,
                     )? as usize;
                     let timeout = bounded("--timeout", store::DEFAULT_TIMEOUT.as_secs(), 1, 600)?;
-                    let label = store::label_for_name(f)
-                        .ok_or_else(|| usage("store import takes .md, .markdown, .txt or a format nexus-docconv reads"))?;
+                    // NXDB-52: `-` reads Markdown already converted (the runtime converts documents in its own
+                    // isolated helper) from stdin; then --name gives the citation and its extension is not used.
+                    let stdin_md = f == "-";
+                    if stdin_md && flag(args, "--name").is_none() {
+                        return Err(usage("store import - needs --name NAME (the citation)"));
+                    }
+                    let label = if stdin_md {
+                        "md"
+                    } else {
+                        store::label_for_name(f).ok_or_else(|| {
+                            usage("store import takes .md, .markdown, .txt or a format nexus-docconv reads")
+                        })?
+                    };
                     let name = flag(args, "--name").unwrap_or(f);
                     let text = store::is_text_label(label);
                     let conv = if text {
@@ -2364,7 +2392,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     } else {
                         store::MAX_DOC_INPUT_BYTES
                     };
-                    let bytes = read_file_capped(f, cap).map_err(rt)?;
+                    let bytes = if stdin_md {
+                        // SECURITY: the same cap as a Markdown file, read from the open handle (CWE-400).
+                        read_text_capped("-", cap).map_err(rt)?.into_bytes()
+                    } else {
+                        read_file_capped(f, cap).map_err(rt)?
+                    };
                     // NXDB-38b: a file this store imported before, unchanged (same bytes, topic, name, part size and
                     // converter), whose documents are all still there, is not converted again: same report, nothing
                     // written.
@@ -2413,6 +2446,40 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         file_len(&d.join("parts").join(&r.partition)) + st.edits_bytes_written(),
                     );
                     print(&r).map_err(rt)
+                }
+                Some("op") => {
+                    // NXDB-52: one JSON request on stdin, one JSON answer on stdout (the runtime's jailed helper
+                    // interface; untrusted data never on argv, CWE-214). Write ops need --write (deny by default).
+                    let d = args.get(2).ok_or_else(|| usage("store op needs a store folder"))?;
+                    let write = args.iter().any(|a| a == "--write");
+                    let mut req = Vec::new();
+                    // SECURITY: bounded read of the request (CWE-400).
+                    std::io::Read::read_to_end(
+                        &mut std::io::Read::take(std::io::stdin().lock(), nxdb::op::MAX_REQUEST_BYTES as u64 + 1),
+                        &mut req,
+                    )
+                    .map_err(|_| rt("cannot read the request".to_string()))?;
+                    let a = nxdb::op::answer(Path::new(d), &req, write);
+                    println!("{a}");
+                    if a["ok"] == true {
+                        Ok(())
+                    } else {
+                        Err((1, "refused".to_string()))
+                    }
+                }
+                Some("stats") => {
+                    // NXDB-52: read-only: topics, documents, partitions, generation, cached links.
+                    let d = args.get(2).ok_or_else(|| usage("store stats needs a store folder"))?;
+                    let st = store::Store::open_with(Path::new(d), 0, sliced::SlicedUse::OneShot).map_err(rt)?;
+                    print(&st.stats()).map_err(rt)
+                }
+                Some("passages") => {
+                    // NXDB-52: read-only: one page of documents (id, topic, citation, preview), to pick one to forget.
+                    let d = args.get(2).ok_or_else(|| usage("store passages needs a store folder"))?;
+                    let limit = bounded("--limit", 50, 1, store::MAX_PASSAGES_PAGE as u64)? as usize;
+                    let offset = bounded("--offset", 0, 0, store::MAX_PASSAGES_OFFSET as u64)? as usize;
+                    let st = store::Store::open_with(Path::new(d), 0, sliced::SlicedUse::OneShot).map_err(rt)?;
+                    print(&st.passages(flag(args, "--topic"), limit, offset).map_err(rt)?).map_err(rt)
                 }
                 Some("compact") => {
                     let d = Path::new(args.get(2).ok_or_else(|| usage("store compact needs a store folder"))?);
@@ -2478,7 +2545,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 _ => Err(usage(
                     "store needs build, query, batch, concurrency, slice, slice-check, teach, forget, research-lookup, \
-                     research-remember, import, compact, index-ids, log or edit-bench",
+                     research-remember, import, op, stats, passages, compact, index-ids, log or edit-bench",
                 )),
             }
         }

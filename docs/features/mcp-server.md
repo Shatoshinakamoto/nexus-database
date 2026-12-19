@@ -56,6 +56,26 @@ flowchart LR
 Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`,
 `openWorldHint: false`.
 
+### Store read and write tools (NXDB-52)
+
+| Tool | Arguments (all others refused) | Returns |
+|---|---|---|
+| `nxdb_store_stats` | `store` | topics, documents, partitions, edits generation, cached links |
+| `nxdb_passages` | `store`, optional `topic` (sub-tree), `limit` 1..page cap, `offset` | one page of documents: id, topic, citation, 200-character preview (control characters replaced) |
+| `nxdb_teach` (write) | `store`, `topic` (1-6 levels), `text` (<= 64 KiB), optional `source` (<= 4 KiB) | the teach report (document id, partition) |
+| `nxdb_forget` (write) | `store`, `id` | the forget report |
+| `nxdb_research_remember` (write) | `store`, `url` (http/https), `title`, `text` (<= 256 KiB), `topic`, optional `ttl_days` | the research report |
+| `nxdb_import` (write) | `store`, `topic`, `name` (`[A-Za-z0-9._-]{1,64}`), `markdown` (<= 1 MiB), optional `chunk_chars` | parts taught, new / unchanged |
+
+The four write tools exist only with `--allow-store-write` (a separate switch from the body's `--allow-write`: least
+privilege, NIST AC-6); without it they are not listed and a call answers `unknown_tool` before its arguments are
+read. A session makes at most `--max-writes` writes (default 1,000, 1..100,000; CWE-400). Write tools are announced
+with `readOnlyHint: false`.
+
+The same operations are offered to nexus-engine's runtime through `nxdb store op <store-dir> [--write]` (one JSON
+request on stdin, one `nxdb-op-v1` answer on stdout, fixed error codes): the runtime runs the helper in a jail that
+may change files only inside the store folder (nexus-engine `isolation::pre_exec_plan_store_writer`, Landlock).
+
 ### Body tools (NXDB-58.4)
 
 35 tools since NXDB-58.34 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in

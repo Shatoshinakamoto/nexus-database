@@ -139,6 +139,8 @@ pub mod model;
 pub mod notebook;
 /// NXDB-44: declared polyglot `.nxm` v2.1 composite (NXDB folders as components) and read-only `.nexus` extent view.
 pub mod nxm_interop;
+/// NXDB-52: `nxdb store op`, one JSON store operation per process (the runtime's jailed helper interface).
+pub mod op;
 pub mod partition;
 pub mod placement;
 /// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.

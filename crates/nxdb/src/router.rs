@@ -1134,6 +1134,11 @@ impl Index {
         Ok(())
     }
 
+    /// NXDB-52: documents in topic `leaf` (edits in force included; 0 for an unknown index).
+    pub fn docs_in(&self, leaf: usize) -> u64 {
+        self.leaf_docs.get(leaf).copied().unwrap_or(0)
+    }
+
     /// NXDB-35: adds (`sign` = 1) or removes (`sign` = -1) one document's words to / from leaf `leaf` and
     /// recomputes the priors, giving exactly the state a rebuild from the edited counts would give. Removing more
     /// than is there is refused before anything changes (the caller's counts and the store disagree: CWE-682).

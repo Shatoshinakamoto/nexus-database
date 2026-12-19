@@ -61,8 +61,12 @@ pub(crate) mod edit;
 mod import;
 #[path = "store_journal.rs"]
 mod journal;
+// NXDB-52: read-only stats and document pages (runtime op route, MCP).
+#[path = "store_list.rs"]
+mod list;
 /// NXDB-38e: name of the edits journal file in a store folder.
 pub use journal::{JOURNAL_FILE, RESEARCH_JOURNAL_FILE};
+pub use list::{Passage, Passages, StoreStats, MAX_OFFSET as MAX_PASSAGES_OFFSET, MAX_PAGE as MAX_PASSAGES_PAGE};
 #[path = "store_research.rs"]
 mod research;
 // NXDB-56: hot / warm / archive tiers with use-based moves, sealed archives, detach and verified re-attach.
@@ -77,7 +81,7 @@ pub use import::{
 };
 pub use research::{
     normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES, MAX_TTL_DAYS,
-    RESEARCH_FILE,
+    MAX_URL_LEN, RESEARCH_FILE,
 };
 /// Largest document `teach` takes (NXDB-35).
 pub const MAX_TEACH_BYTES: usize = edit::MAX_TEXT_BYTES;

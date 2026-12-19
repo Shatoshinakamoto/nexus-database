@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-19 — Store writes for agents are off by default and budgeted (NXDB-52)
+- **Type:** hardening (new write paths: MCP tools and a helper for the runtime)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-74, CWE-117, CWE-209, CWE-214, CWE-400, CWE-915, OWASP LLM06
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/op.rs`, `store_list.rs`, `mcp.rs`, `bin/nxdb.rs`
+- **What changed:** store write tools exist only with `--allow-store-write` (separate from the body's switch) and
+  stop after `--max-writes`; `nxdb store op` reads its request from stdin only (never argv), refuses unknown keys
+  and write ops without `--write`, caps the request, and answers fixed codes; passage previews replace control
+  characters.
+- **Why it is secure now:** deny by default and least privilege for agent writes (NIST AC-6, OWASP LLM06), bounded
+  input (CWE-400), no internals in errors (CWE-209).
+- **Verification:** `cargo test -p nxdb` (514 pass), `cargo clippy -p nxdb --all-targets -- -D warnings` clean.
+
 ## 2026-12-19 — Demo capture, world atlas and curiosity on the body (NXDB-58.26/27/31)
 - **Type:** hardening (new modules: consent-gated capture, sandbox-gated exploration, device attributes)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-190, CWE-312, CWE-359, CWE-400, CWE-703, CWE-770
