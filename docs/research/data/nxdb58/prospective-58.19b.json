@@ -1,0 +1,44 @@
+{
+ "row": "NXDB-58.19b",
+ "date": "2026-12-19",
+ "bench": "scripts/bench/body_vs_embodb stores --only prospective",
+ "before": "main 989d0dc (counters in the envelope)",
+ "runs": [
+  {
+   "seed": 59,
+   "fired": 13549,
+   "bytes_nxdb_before": 12798124,
+   "bytes_nxdb_after": 5909102,
+   "bytes_embodb": 3244032,
+   "evaluate_p50_us_nxdb": 4232.3,
+   "evaluate_p50_us_embodb": 14787.5,
+   "evaluate_p99_us_nxdb": 11234.0,
+   "evaluate_p99_us_embodb": 43367.0,
+   "answers_equal": true
+  },
+  {
+   "seed": 60,
+   "fired": 15626,
+   "bytes_nxdb_before": 14698839,
+   "bytes_nxdb_after": 6759957,
+   "bytes_embodb": 3715072,
+   "evaluate_p50_us_nxdb": 4848.0,
+   "evaluate_p50_us_embodb": 17570.2,
+   "evaluate_p99_us_nxdb": 10932.4,
+   "evaluate_p99_us_embodb": 38634.2,
+   "answers_equal": true
+  },
+  {
+   "seed": 61,
+   "fired": 13105,
+   "bytes_nxdb_before": 12384907,
+   "bytes_nxdb_after": 5714196,
+   "bytes_embodb": 3145728,
+   "evaluate_p50_us_nxdb": 4164.5,
+   "evaluate_p50_us_embodb": 13768.3,
+   "evaluate_p99_us_nxdb": 9176.9,
+   "evaluate_p99_us_embodb": 31291.3,
+   "answers_equal": true
+  }
+ ]
+}

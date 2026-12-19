@@ -195,6 +195,7 @@ const PASSED_CODES: &[&str] = &[
     // NXDB-58.19 prospective triggers
     "damaged_trig",
     "damaged_trig_name",
+    "damaged_trig_fire",
     // NXDB-58.20 affordances
     "bad_control",
     "bad_effect",

@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.19b trigger fire counters in their own entry)
+
+### Changed
+- `body_prospective`: a firing writes kind `trig_fire` `<event_kind>/<name>` -> `[last_fired_ms, fire_count]`
+  instead of rewriting the signed envelope; register (replace) and revoke drop the entry; triggers written before
+  keep counting from their envelope. Prospective folder on the stores bench -54 % (12.4-14.7 -> 5.7-6.8 MB), same
+  outcomes on seeds 59-61 (research/data/nxdb58/prospective-58.19b.json). New MCP code `damaged_trig_fire`.
+- Plan row NXDB-58.19b built.
+
 ## 2026-12-19 (NXDB-58.4b store tools over MCP and the person's CLI)
 
 ### Added

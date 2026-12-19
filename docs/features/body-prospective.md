@@ -16,6 +16,7 @@ Code: `crates/nxdb/src/body_prospective.rs`. Records (kind, key -> value):
 
 * `trig` `<event_kind>/<name>` -> the signed envelope and counters (a prefix scan of `<event_kind>/` is embodb's `WHERE event_kind=? ORDER BY name`)
 * `trig_name` `<name>` -> `{"k": event_kind}` (lookup by name for revoke and replace)
+* `trig_fire` `<event_kind>/<name>` -> `[last_fired_ms, fire_count]` (NXDB-58.19b: a firing journals this small entry instead of rewriting the signed envelope; a trigger written before 58.19b counts from its envelope's counters until it fires; replace and revoke drop the entry). Prospective folder on the stores bench 12.4-14.7 -> 5.7-6.8 MB (embodb 3.2-3.7), same outcomes
 
 Every change goes through `Body::stores_change`: the module reads the current records, decides, and returns the sets
 it wants; the body checks them and writes them as one journal record under the writer lock (all or none).
@@ -66,9 +67,9 @@ ring (Ed25519), serde, serde_json: pinned nxdb dependencies. No new dependency w
 
 * `bad_signature` / `untrusted_publisher`: the trigger was not signed by a trusted key.
 * `too_many_triggers`: 1,000 reached.
-* `damaged_trig`: a stored trigger has the wrong shape.
+* `damaged_trig`: a stored trigger has the wrong shape (or its counters are negative). `damaged_trig_fire`: a counters entry is not two integers.
 
 ## 8. Test evidence
 
-`cargo test -p nxdb --offline --lib body_prospective` (4 tests: signed triggers, rate limits and reopen, patterns, expiry, revoke and replace, trigger cap); embodb's tests for the module are ported as Rust
+`cargo test -p nxdb --offline --lib body_prospective` (5 tests: signed triggers, rate limits and reopen, patterns, expiry, revoke and replace, trigger cap, counters entry: size, replace reset, envelope counters of older bodies, damaged entry); embodb's tests for the module are ported as Rust
 tests with the same inputs and answers. nexus-database keeps evidence in docs/research (no HistoryTest folder).

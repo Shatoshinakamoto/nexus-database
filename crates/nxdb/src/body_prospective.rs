@@ -16,7 +16,10 @@
 // Outputs: stored trigger list, created ledger task ids, names of triggers that were rate-limited or expired.
 // Storage: kind `trig`, key `<event_kind>/<name>` -> the signed envelope and counters (event kinds and names hold no
 //          `/`, so a prefix scan of `<event_kind>/` is embodb's `WHERE event_kind=? ORDER BY name`); kind
-//          `trig_name`, key `<name>` -> `{"k": event_kind}` (lookup by name for revoke / replace).
+//          `trig_name`, key `<name>` -> `{"k": event_kind}` (lookup by name for revoke / replace); kind `trig_fire`,
+//          key `<event_kind>/<name>` -> `[last_fired_ms, fire_count]` (NXDB-58.19b: a firing journals these few
+//          bytes instead of rewriting the signed envelope; when absent, the envelope's own counters hold, as in
+//          bodies written before 58.19b).
 // Security controls:
 //   - Authenticity and integrity (NIST SI-7, CWE-345, CWE-347): the Ed25519 signature is verified on register AND
 //     again on every firing, against the operator's trusted keys; a stored trigger whose signature no longer
@@ -38,6 +41,8 @@ use crate::body_records::{get_as, to_value, RecSet, RecordsView};
 pub const KIND: &str = "trig";
 /// Records kind of the name index (key `<name>`).
 pub const KIND_NAME: &str = "trig_name";
+/// Records kind of the fire counters (key `<event_kind>/<name>`, value `[last_fired_ms, fire_count]`; NXDB-58.19b).
+pub const KIND_FIRE: &str = "trig_fire";
 /// Allowed event sources a trigger may watch (CWE-20), as nexus-embodb.
 pub const EVENT_KINDS: &[&str] = &["atlas_state", "sound", "file", "task_done", "time"];
 /// Minimum cooldown between two firings of one trigger (1 second), as nexus-embodb.
@@ -233,6 +238,19 @@ fn stored(view: &dyn RecordsView, key: &str) -> Result<Option<Stored>, String> {
     get_as(view, KIND, key)
 }
 
+/// A trigger's `(last_fired_ms, fire_count)`: its `trig_fire` entry, else the envelope's own counters (a trigger
+/// written before NXDB-58.19b, or never fired since).
+///
+/// # Errors
+/// `damaged_trig` when the counters entry is not two non-negative integers (fail closed, CWE-703).
+fn counters(view: &dyn RecordsView, key: &str, s: &Stored) -> Result<(i64, i64), String> {
+    match get_as::<(i64, i64)>(view, KIND_FIRE, key)? {
+        Some((last, n)) if last >= 0 && n >= 0 => Ok((last, n)),
+        Some(_) => Err("damaged_trig".into()),
+        None => Ok((s.last_fired_ms, s.fire_count)),
+    }
+}
+
 /// Registers (or replaces) a signed trigger after verifying its signature and the trust list. A replaced trigger
 /// starts again with no firings, as in nexus-embodb (`INSERT OR REPLACE`).
 ///
@@ -256,11 +274,13 @@ pub fn register(
         if old.is_none() && r.count(KIND_NAME) >= MAX_TRIGGERS {
             return Err("too_many_triggers".into());
         }
-        let mut sets = Vec::with_capacity(3);
+        let mut sets = Vec::with_capacity(5);
         if let Some(o) = &old {
             if o.k != spec.event_kind {
                 sets.push(RecSet::del(KIND, &trig_key(&o.k, &spec.name)));
             }
+            // A replaced trigger starts with no firings: its counters go too (deleting an absent key is a no-op).
+            sets.push(RecSet::del(KIND_FIRE, &trig_key(&o.k, &spec.name)));
         }
         let s = Stored {
             body_json: signed.body_json.clone(),
@@ -299,11 +319,12 @@ pub fn list(body: &Body) -> Result<Vec<TriggerRecord>, String> {
         let s = stored(r, &trig_key(&ix.k, &name))?.ok_or("damaged_trig_name")?;
         // Fail closed: a stored body that does not parse is damage, not an empty spec.
         let spec: TriggerSpec = serde_json::from_str(&s.body_json).map_err(|_| "damaged_trig".to_string())?;
+        let (last_fired_ms, fire_count) = counters(r, &trig_key(&ix.k, &name), &s)?;
         out.push(TriggerRecord {
             spec,
             enabled: s.enabled,
-            last_fired_ms: s.last_fired_ms,
-            fire_count: s.fire_count,
+            last_fired_ms,
+            fire_count,
             public_key: s.public_key,
         });
     }
@@ -322,7 +343,11 @@ pub fn revoke(body: &mut Body, name: &str) -> Result<bool, String> {
         };
         Ok((
             true,
-            vec![RecSet::del(KIND, &trig_key(&ix.k, name)), RecSet::del(KIND_NAME, name)],
+            vec![
+                RecSet::del(KIND, &trig_key(&ix.k, name)),
+                RecSet::del(KIND_NAME, name),
+                RecSet::del(KIND_FIRE, &trig_key(&ix.k, name)),
+            ],
         ))
     })
 }
@@ -353,17 +378,18 @@ pub fn evaluate_event(
         return Err("bad_event".into());
     }
     let prefix = format!("{event_kind}/");
-    let candidates: Vec<(String, Stored)> = body
-        .stores()?
+    let r = body.stores()?;
+    let candidates: Vec<(String, Stored, (i64, i64))> = r
         .scan(KIND, &prefix, MAX_TRIGGERS + 1)
         .into_iter()
         .map(|(k, v)| {
             let s: Stored = serde_json::from_value(v).map_err(|_| "damaged_trig".to_string())?;
-            Ok((k[prefix.len()..].to_string(), s))
+            let c = counters(r, &k, &s)?;
+            Ok((k[prefix.len()..].to_string(), s, c))
         })
         .collect::<Result<_, String>>()?;
     let mut out = TriggerEvalOutcome::default();
-    for (name, s) in candidates {
+    for (name, s, (last_fired_ms, fire_count)) in candidates {
         if !s.enabled {
             continue;
         }
@@ -383,11 +409,11 @@ pub fn evaluate_event(
             out.skipped_expired.push(name);
             continue;
         }
-        if spec.max_fires.is_some_and(|max| s.fire_count >= max) {
+        if spec.max_fires.is_some_and(|max| fire_count >= max) {
             out.rate_limited.push(name);
             continue;
         }
-        if s.last_fired_ms > 0 && now.saturating_sub(s.last_fired_ms) < spec.min_interval_ms {
+        if last_fired_ms > 0 && now.saturating_sub(last_fired_ms) < spec.min_interval_ms {
             out.rate_limited.push(name);
             continue;
         }
@@ -395,11 +421,19 @@ pub fn evaluate_event(
         let tries = u32::try_from(spec.task_max_tries).map_err(|_| "bad_trigger".to_string())?;
         let task_id = body.task_add(None, &spec.task_title, spec.task_check.as_deref(), tries)?;
         let key = trig_key(event_kind, &name);
+        // NXDB-58.19b: only the counters entry changes (tens of bytes), read again inside the change so a
+        // concurrent reader-decide-writer can never lose a firing; the trigger must still exist.
         body.stores_change(|r| {
-            let mut cur = stored(r, &key)?.ok_or("damaged_trig")?;
-            cur.last_fired_ms = now;
-            cur.fire_count = cur.fire_count.saturating_add(1);
-            Ok(((), vec![RecSet::put(KIND, &key, to_value(&cur)?)]))
+            let cur = stored(r, &key)?.ok_or("damaged_trig")?;
+            let (_, n) = counters(r, &key, &cur)?;
+            Ok((
+                (),
+                vec![RecSet::put(
+                    KIND_FIRE,
+                    &key,
+                    serde_json::json!([now, n.saturating_add(1)]),
+                )],
+            ))
         })?;
         out.fired.push((name, task_id));
     }
@@ -531,6 +565,82 @@ mod tests {
         assert_eq!(revoke(&mut b, "a/b").unwrap_err(), "bad_trigger");
         assert!(list(&b).unwrap().is_empty());
         assert_eq!(b.stores().unwrap().count(KIND_NAME), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.19b: a firing journals only the small counters entry; a replace under the same event kind and a
+    /// revoke drop it; a trigger written before 58.19b keeps counting from its envelope's counters.
+    #[test]
+    fn fire_counters_live_in_their_own_small_entry() {
+        let d = tmp("fire");
+        let mut b = Body::create(&d).unwrap();
+        b.set_auto_fold(0);
+        let key = keypair();
+        let t = [crate::sign::public_key_hex(&key)];
+        let mut sp = spec();
+        sp.max_fires = None;
+        sp.min_interval_ms = 1_000;
+        register(&mut b, &sign_trigger(&key, &sp).unwrap(), &t, None).unwrap();
+        let journal_bytes = |d: &std::path::Path| -> u64 {
+            std::fs::read_dir(d)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".journal"))
+                .map(|e| e.metadata().unwrap().len())
+                .sum()
+        };
+        evaluate_event(&mut b, "file", "logs/build-0", 10_000, &t, None).unwrap();
+        let before = journal_bytes(&d);
+        // The counters record alone (the task record is the ledger's): measure one more firing's counters by
+        // writing the same change the firing writes.
+        let k = trig_key("file", &sp.name);
+        b.stores_write(vec![RecSet::put(KIND_FIRE, &k, serde_json::json!([20_000, 2]))])
+            .unwrap();
+        let counters_bytes = journal_bytes(&d) - before;
+        assert!(counters_bytes < 200, "{counters_bytes}");
+        let envelope = b.stores().unwrap().get(KIND, &k).unwrap().to_string().len() as u64;
+        assert!(
+            counters_bytes * 3 < envelope + 100,
+            "{counters_bytes} vs envelope {envelope}"
+        );
+        let o = evaluate_event(&mut b, "file", "logs/build-3", 30_000, &t, None).unwrap();
+        assert_eq!(o.fired.len(), 1);
+        assert_eq!(
+            (list(&b).unwrap()[0].fire_count, list(&b).unwrap()[0].last_fired_ms),
+            (3, 30_000)
+        );
+        // Replace under the same event kind: counters restart.
+        register(&mut b, &sign_trigger(&key, &sp).unwrap(), &t, None).unwrap();
+        assert_eq!(
+            (list(&b).unwrap()[0].fire_count, b.stores().unwrap().count(KIND_FIRE)),
+            (0, 0)
+        );
+        // A trigger written before 58.19b (counters in the envelope, no counters entry).
+        let mut legacy: Stored = stored(b.stores().unwrap(), &k).unwrap().unwrap();
+        legacy.fire_count = 5;
+        legacy.last_fired_ms = 40_000;
+        b.stores_write(vec![RecSet::put(KIND, &k, to_value(&legacy).unwrap())])
+            .unwrap();
+        assert_eq!(list(&b).unwrap()[0].fire_count, 5);
+        assert_eq!(
+            evaluate_event(&mut b, "file", "logs/build-9", 40_500, &t, None)
+                .unwrap()
+                .rate_limited,
+            vec![sp.name.clone()]
+        );
+        evaluate_event(&mut b, "file", "logs/build-9", 41_000, &t, None).unwrap();
+        assert_eq!(list(&b).unwrap()[0].fire_count, 6);
+        // A damaged counters entry fails closed; revoke removes the entry.
+        b.stores_write(vec![RecSet::put(KIND_FIRE, &k, serde_json::json!([-1, 2]))])
+            .unwrap();
+        assert_eq!(list(&b).unwrap_err(), "damaged_trig");
+        b.stores_write(vec![RecSet::put(KIND_FIRE, &k, serde_json::json!("x"))])
+            .unwrap();
+        assert_eq!(list(&b).unwrap_err(), "damaged_trig_fire");
+        assert!(revoke(&mut b, &sp.name).unwrap());
+        assert_eq!(b.stores().unwrap().count(KIND_FIRE), 0);
+        drop(b);
+        assert!(Body::verify(&d).is_ok());
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -55,7 +55,10 @@ Disk (whole folders after the run, NXDB includes its journal):
 * **Usage:** NXDB folders are 3-13x larger. The journal keeps every change, which is what gives `history --at` and
   `verify`; a `trim` drops it. The worst case is prospective memory, which rewrites a trigger's whole signed
   envelope at each firing to update its counters (13,500 firings per run). Follow-up row NXDB-58.19b: keep the
-  counters in their own small record kind so a firing journals tens of bytes, not the envelope.
+  counters in their own small record kind so a firing journals tens of bytes, not the envelope. **Built
+  2026-12-19 (58.19b):** kind `trig_fire` `[last_fired_ms, fire_count]`; prospective folder 12.80 / 14.70 / 12.38 ->
+  5.91 / 6.76 / 5.71 MB on seeds 59 / 60 / 61 (-54 %; embodb 3.24 / 3.72 / 3.15), same firings (13,549 / 15,626 /
+  13,105) and outcomes, evaluate p50 4.2-4.8 vs embodb 13.8-17.6 ms (data/nxdb58/prospective-58.19b.json).
 * **Accuracy:** equal answers; NXDB adds journal verification, history at a past moment and atomic multi-record
   changes (a saga rollback or a trigger registration is one record).
 
