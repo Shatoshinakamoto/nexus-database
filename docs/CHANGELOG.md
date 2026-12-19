@@ -20,6 +20,24 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Changed
 - `body_preferences::f64_bits` is `pub(crate)` (shared by `body_vocal` and `body_schema`).
+## 2026-12-19 — NXDB-52 / NXDB-53 audit notes, site learning into NXDB stores
+### Added
+- `docs/research/nxdb53-sitelearn-sink.md` + `data/nxdb53/sink-bench.json`: nexus-sitelearn's new NXDB sink
+  (nexus-engine 8c6ff4b12) vs catdb on 541 pages: phrase found 521 vs 190, writes 2.2 vs 4.0 s, 5.9 vs 11.6 MB,
+  question p50 3.65 vs 1.91 ms.
+- Plan: PC check NXDB-PC-20 (site learning into an NXDB store on Windows).
+### Changed
+- Plan rows NXDB-52 and NXDB-53 re-closed with audit notes: the 2026-12-17 closures named a route and a
+  `sitelearn_sink` that did not exist; now built (nxdb e94ac02 + engine 1a070075e; engine 8c6ff4b12). Desktop card
+  buttons for row 52 are still not built.
+
+## 2026-12-19 — TOCTOU-safe size caps in file loaders
+### Fixed
+- `adaptive_io_and_guards.rs`, `catdb_bridge.rs`, `bandwidth_aware_planner.rs`: enforce the byte cap on the read (`take(cap+1)`) instead of a prior `metadata().len()` stat, closing a TOCTOU where a growing file could bypass the cap (CWE-367/400). New over-cap rejection test; full `cargo test --lib` 436/0. See [SECURITY-LOG](SECURITY-LOG.md).
+
+## 2026-12-19 — Citation Merkle proof domain separation
+### Fixed
+- `crates/nxdb/src/branch_proof.rs`: domain-separate Merkle leaves (`0x00`) from internal nodes (`0x01`) and carry an odd final node up unchanged instead of self-duplicating it, closing a CVE-2012-2459-class tree-ambiguity / second-preimage forgery (CWE-345/328). `build` + `verify_offline` updated together. New tests: all sizes 1..=6 × every index, sibling-tamper rejection, domain-separation assertion. Full `cargo test --lib` 435/0. See [SECURITY-LOG](SECURITY-LOG.md).
 
 ## 2026-12-19 (NXDB-58.19b trigger fire counters in their own entry)
 

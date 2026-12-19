@@ -204,11 +204,18 @@ impl TopicSafetyGuardRegistry {
             }
             return Err("topic guard file does not exist".into());
         }
-        let meta = std::fs::metadata(path).map_err(|_| "cannot stat topic guard file".to_string())?;
-        if meta.len() > MAX_TOPIC_GUARD_FILE_BYTES {
+        // SECURITY (CWE-367 TOCTOU / CWE-400): enforce the cap on the READ, not on an earlier
+        // metadata().len() stat. A file that grows between stat and read would otherwise bypass it.
+        use std::io::Read;
+        let mut raw = String::new();
+        std::fs::File::open(path)
+            .map_err(|_| "cannot read topic guard file".to_string())?
+            .take(MAX_TOPIC_GUARD_FILE_BYTES + 1)
+            .read_to_string(&mut raw)
+            .map_err(|_| "cannot read topic guard file".to_string())?;
+        if raw.len() as u64 > MAX_TOPIC_GUARD_FILE_BYTES {
             return Err("topic guard file exceeds 4 MiB cap (CWE-400)".into());
         }
-        let raw = std::fs::read_to_string(path).map_err(|_| "cannot read topic guard file".to_string())?;
         let parsed: Self = serde_json::from_str(&raw).map_err(|_| "topic guard file is not valid JSON".to_string())?;
         for (k, g) in &parsed.guards {
             validate_topic_id(k)?;

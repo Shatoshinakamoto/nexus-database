@@ -17,6 +17,23 @@
 - **Verification:** `cargo test -p nxdb --offline --lib` 435 pass; `cargo test --test mcp_body_stores` 3/3;
   `cargo clippy -p nxdb --lib --tests --bin nxdb -D warnings` clean; stores bench seeds 59-61 every answer and
   refusal equal to nexus-embodb. No new dependency.
+## 2026-12-19 — Size caps enforced on read, not on a prior stat (TOCTOU) in three file loaders
+- **Type:** patch (hardening)
+- **CVE / CWE / advisory:** CWE-367 (TOCTOU), CWE-400 (resource exhaustion); NIST SI-10
+- **Severity:** no CVSS assigned (local operator-facing loaders; first-party code)
+- **Affected:** `crates/nxdb/src/adaptive_io_and_guards.rs` (topic-guard file), `catdb_bridge.rs` (`.dbrt` manifest), `bandwidth_aware_planner.rs` (devices JSON)
+- **What changed:** each loader checked `metadata().len()` and then read the whole file with `read_to_string`, so a file that grew between the stat and the read could exceed its cap. They now open the file and read through `take(cap + 1)`, rejecting the input when the bytes read exceed the cap — the same TOCTOU-safe idiom already used by `read_text_capped` and `storage.rs`. The engram/research `@file` path (`bin/nxdb.rs`) already used `read_text_capped`, so it was already safe.
+- **Why it is secure now:** the cap is enforced on the bytes actually read, independent of any earlier stat, so a concurrently growing file cannot bypass it.
+- **Verification:** new test `load_devices_json_rejects_a_file_over_the_cap` (writes a >1 MiB file, asserts rejection); full `cargo test --lib` 436/0.
+
+## 2026-12-19 — Citation Merkle proofs: leaf/node domain separation + no odd-node duplication (CVE-2012-2459 class)
+- **Type:** patch (cryptographic correctness / integrity)
+- **CVE / CWE / advisory:** CWE-345 (insufficient verification of authenticity), CWE-328 (weak hash use), CVE-2012-2459 class (Merkle tree ambiguity); NIST SI-7
+- **Severity:** no CVSS assigned (first-party integrity feature; the proofs are produced/consumed offline). No live CVE lookup (algorithm-logic flaw, not a dependency CVE).
+- **Affected:** `crates/nxdb/src/branch_proof.rs` (`CitationProofBundle::build`, `verify_offline`)
+- **What changed:** the offline citation Merkle tree now domain-separates leaves from internal nodes (RFC 6962 §2.1: `H(0x00 ‖ data)` for a leaf, `H(0x01 ‖ left ‖ right)` for a node). Previously a leaf and an internal node were hashed identically, so a 32-byte leaf digest could be presented as an internal node (second-preimage / tree-ambiguity forgery). An odd final node is now carried UP unchanged instead of being hashed with itself, removing the CVE-2012-2459 duplicate-node ambiguity. `build` and `verify_offline` were changed together so they stay consistent.
+- **Why it is secure now:** distinct 0x00/0x01 prefixes make a leaf hash and a node hash occupy disjoint domains, and carry-up gives each leaf set exactly one root — so a forged tree can no longer share a victim root.
+- **Verification:** `cargo test --lib branch_proof` — 5/5 (new: proofs verify for sizes 1..=6 at every index incl. carry-up levels; a tampered sibling is rejected; the root equals the 0x00/0x01-domained construction and differs from the old undomained scheme). Full `cargo test --lib` 435/0.
 
 ## 2026-12-19 — Store tools for agents: off by default, human gates kept (NXDB-58.4b)
 - **Type:** hardening (new MCP tools that read and change agent stores and files under operator roots)
