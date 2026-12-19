@@ -1228,6 +1228,43 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 _ => Err(usage("model subcommands: import, export, verify, show, row")),
             }
         }
+        Some("nxm") => {
+            // NXDB-44: model folders as declared components of a `.nxm` v2.1 composite. Paths and ids are operator
+            // input; the `.nxm` file is untrusted and read by the strict reader (nxm_interop).
+            use nxdb::nxm_interop::{pack_folders, FolderInput, Limits, NxmFile};
+            match args.get(1).map(String::as_str) {
+                Some("pack") => {
+                    let uuid = args.get(2).ok_or_else(|| usage("nxm pack <uuid> <out.nxm> <id=folder>..."))?;
+                    let out = args.get(3).ok_or_else(|| usage("nxm pack needs a new .nxm path"))?;
+                    let mut inputs = Vec::new();
+                    for a in &args[4.min(args.len())..] {
+                        let (id, f) = a.split_once('=').ok_or_else(|| usage("components are id=folder"))?;
+                        inputs.push(FolderInput { id: id.into(), name: id.into(), folder: PathBuf::from(f) });
+                    }
+                    let r = pack_folders(&inputs, uuid, Path::new(out), &Limits::default()).map_err(rt)?;
+                    print(&serde_json::json!({"file_bytes": r.file_bytes, "blobs": r.blobs, "members": r.members,
+                        "payload_bytes": r.payload_bytes, "identity_root": r.identity_root, "components": r.components}))
+                    .map_err(rt)
+                }
+                Some("verify") => {
+                    let p = args.get(2).ok_or_else(|| usage("nxm verify needs a .nxm file"))?;
+                    let n = NxmFile::open(Path::new(p), &Limits::default()).map_err(rt)?;
+                    n.verify().map_err(rt)?;
+                    print(&serde_json::json!({"ok": true, "file_bytes": n.file_bytes, "identity_root": n.identity_root,
+                        "components": n.components.iter().map(|c| serde_json::json!({"id": c.id, "folder_root": c.folder_root, "members": c.members.len()})).collect::<Vec<_>>()}))
+                    .map_err(rt)
+                }
+                Some("unpack") => {
+                    let p = args.get(2).ok_or_else(|| usage("nxm unpack <file> <id> <new folder>"))?;
+                    let id = args.get(3).ok_or_else(|| usage("nxm unpack needs a component id"))?;
+                    let dst = args.get(4).ok_or_else(|| usage("nxm unpack needs a new folder"))?;
+                    let n = NxmFile::open(Path::new(p), &Limits::default()).map_err(rt)?;
+                    let root = n.unpack_component(id, Path::new(dst)).map_err(rt)?;
+                    print(&serde_json::json!({"ok": true, "folder_root": root})).map_err(rt)
+                }
+                _ => Err(usage("nxm subcommands: pack, verify, unpack")),
+            }
+        }
         Some("decide-eval") => {
             let p = args.get(1).ok_or_else(|| usage("decide-eval needs a JSONL file"))?;
             let (records, bad_lines) = decision::parse_jsonl(&read_json_file(p).map_err(rt)?);

@@ -21,6 +21,8 @@
 //            - catalog:     database catalog over split files: genesis, generations, verify, chain log (NXDB-59)
 //            - model:       native model schema: GGUF converted into keyed NXDB records and back, byte-identical (NXDB-60a)
 //            - lookup:      lookup-native reads by key: verified-chunk cache, batch, prefetch, MoE experts, placement (NXDB-61)
+//            - hetero:      kinds sidecar, executor picking, bundles of many models and families (NXDB-45)
+//            - nxm_interop: NXDB folders as declared `.nxm` v2.1 components, `.nexus` read-only extent view (NXDB-44)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -106,12 +108,16 @@ pub mod lightning_route;
 pub mod universal_matrix;
 /// NXDB-61: lookup-native execution: keyed row / expert reads with a verified-chunk cache, batch and prefetch.
 pub mod lookup;
+/// NXDB-45: per-partition family / modality / executor / layer-kind records, executor picking, multi-model bundles.
+pub mod hetero;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;
 /// NXDB-60a: native model schema (model, layer, global and row-table records).
 pub mod model;
 pub mod notebook;
+/// NXDB-44: declared polyglot `.nxm` v2.1 composite (NXDB folders as components) and read-only `.nexus` extent view.
+pub mod nxm_interop;
 pub mod partition;
 pub mod placement;
 /// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.
