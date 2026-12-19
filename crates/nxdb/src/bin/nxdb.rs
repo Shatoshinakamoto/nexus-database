@@ -81,6 +81,8 @@ const USAGE: &str = "usage:
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--allow-store-write [--max-writes 1..100000]]
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
+           [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity]
+           [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
   nxdb db init <new-db-dir> --name NAME
   nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
   nxdb db verify <db-dir> [--generation N] [--full]
@@ -121,6 +123,13 @@ const USAGE: &str = "usage:
   nxdb body done register <body-dir> <spec.json>
   nxdb body done list <body-dir>
   nxdb body done check <body-dir> <task-type> <proof.json>
+  nxdb body journal pending|status|approve|undo <body-dir> [<saga-id> | <step-id>] --root DIR
+  nxdb body vault put <body-dir> <name> --value-file FILE --allow TARGET ... [--ask-first] [--max-per-day 1..1000] --key-dir DIR
+  nxdb body vault list|forget <body-dir> [<name>] --key-dir DIR
+  nxdb body saga list <body-dir> [--session S] [--limit 1..200]
+  nxdb body saga record <body-dir> --session S --kind K --target T --reversibility undoable|compensable|irreversible
+       [--comp-kind K [--comp-target T] [--comp-payload JSON]] [--approved-by-person]
+  nxdb body saga rollback <body-dir> <session> [--limit 1..200]
   nxdb body explain <body-dir> <task-id> [--app APP] [--at MOMENT]
   nxdb body history <body-dir> --at MOMENT
   nxdb body log <body-dir> [--from MOMENT] [--to MOMENT] [--limit 1..100000]
@@ -1499,6 +1508,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 flag(args, "--code-index").map(Path::new),
                 allow_write,
             )
+            .map_err(rt)?
+            // NXDB-58.17..58.31: store tools, each off unless the operator names it (deny by default, NIST CM-7).
+            .with_stores(&nxdb::mcp_body::StoreOptions {
+                stores: flag(args, "--stores")
+                    .map(|v| v.split(',').map(str::to_string).collect())
+                    .unwrap_or_default(),
+                vault_key_dir: flag(args, "--vault-key-dir").map(PathBuf::from),
+                journal_root: flag(args, "--journal-root").map(PathBuf::from),
+                doctwin_root: flag(args, "--doctwin-root").map(PathBuf::from),
+            })
             .map_err(rt)?;
             let mut srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
                 .map_err(rt)?
@@ -1609,7 +1628,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             use nxdb::body::Body;
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
-            let (sub, d) = if let Some(group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done")) = sub {
+            let (sub, d) = if let Some(
+                group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done" | "journal" | "vault" | "saga"),
+            ) = sub
+            {
                 (
                     args.get(2).map(|s| format!("{group} {s}")),
                     args.get(3)
@@ -2074,11 +2096,119 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .collect();
                     print(&v).map_err(rt)
                 }
+                // NXDB-58.18: the file journal's person-side commands. `approve` is the ONLY way an irreversible
+                // journal step gets its approval: the MCP server has no tool for it (OWASP LLM06, CWE-862).
+                Some("journal pending" | "journal approve" | "journal status" | "journal undo") => {
+                    let root = flag(args, "--root").ok_or_else(|| usage("body journal needs --root DIR"))?;
+                    let num_at = |i: usize, what: &str| -> Result<i64, (u8, String)> {
+                        i64::try_from(id_at(i, what)?).map_err(|_| usage(&format!("{what} is too large")))
+                    };
+                    match sub.as_deref() {
+                        Some("journal pending") => {
+                            let b = Body::open(d).map_err(rt)?;
+                            let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                            print(&g.pending(&b).map_err(rt)?).map_err(rt)
+                        }
+                        Some("journal status") => {
+                            let b = Body::open(d).map_err(rt)?;
+                            let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                            print(&g.steps(&b, num_at(4, "a saga id")?).map_err(rt)?).map_err(rt)
+                        }
+                        Some("journal approve") => {
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                            print(&g.approve(&mut b, num_at(4, "a step id")?).map_err(rt)?).map_err(rt)
+                        }
+                        _ => {
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            let g = nxdb::body_saga_fs::FileSaga::open(&b, root).map_err(rt)?;
+                            print(&g.undo(&mut b, num_at(4, "a saga id")?).map_err(rt)?).map_err(rt)
+                        }
+                    }
+                }
+                // NXDB-58.17: the fact vault's person-side commands. A value is read from a file (never from the
+                // command line, where other local users can see it: CWE-214) and never printed (CWE-532).
+                Some("vault put" | "vault list" | "vault forget") => {
+                    use nxdb::body_vault::{load_or_create_key, Policy, Vault, MAX_VALUE};
+                    let kd = flag(args, "--key-dir").ok_or_else(|| usage("body vault needs --key-dir DIR"))?;
+                    let key = load_or_create_key(Path::new(kd), d).map_err(rt)?;
+                    let v = Vault::new(&key).map_err(rt)?;
+                    match sub.as_deref() {
+                        Some("vault list") => print(&v.list(&Body::open(d).map_err(rt)?).map_err(rt)?).map_err(rt),
+                        Some("vault forget") => {
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            let gone = v.forget(&mut b, pos(4, "a field name")?).map_err(rt)?;
+                            print(&serde_json::json!({ "forgotten": gone })).map_err(rt)
+                        }
+                        _ => {
+                            let name = pos(4, "a field name")?;
+                            let vf = flag(args, "--value-file").ok_or_else(|| usage("vault put needs --value-file FILE"))?;
+                            // SECURITY: bounded read of a regular file, no links (CWE-400, CWE-59).
+                            let m = std::fs::symlink_metadata(vf).map_err(|_| rt("io".into()))?;
+                            if !m.file_type().is_file() || m.len() > MAX_VALUE as u64 + 2 {
+                                return Err(rt("bad_value".into()));
+                            }
+                            let raw = std::fs::read_to_string(vf).map_err(|_| rt("bad_value".into()))?;
+                            let value = raw.strip_suffix('\n').unwrap_or(&raw);
+                            let value = value.strip_suffix('\r').unwrap_or(value);
+                            let policy = Policy {
+                                allow: flags_all(args, "--allow").into_iter().map(str::to_string).collect(),
+                                ask_first: args.iter().any(|a| a == "--ask-first"),
+                                max_per_day: bounded("--max-per-day", 20, 1, 1000)? as u32,
+                            };
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            v.put(&mut b, name, value, &policy).map_err(rt)?;
+                            print(&serde_json::json!({ "stored": name })).map_err(rt)
+                        }
+                    }
+                }
+                // NXDB-58.18: the action saga. `--approved-by-person` exists only here, for the person at the
+                // terminal; the MCP tool refuses a model-supplied approval (`approval_not_from_model`).
+                Some("saga list" | "saga record" | "saga rollback") => {
+                    use nxdb::body_saga::{CompensatingAction, Reversibility, SagaJournal};
+                    let sg = SagaJournal::new();
+                    match sub.as_deref() {
+                        Some("saga list") => {
+                            let lim = bounded("--limit", 50, 1, 200)? as usize;
+                            let b = Body::open(d).map_err(rt)?;
+                            print(&sg.list(&b, flag(args, "--session"), lim).map_err(rt)?).map_err(rt)
+                        }
+                        Some("saga rollback") => {
+                            let lim = bounded("--limit", 20, 1, 200)? as usize;
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            print(&sg.rollback_last(&mut b, pos(4, "a session")?, lim).map_err(rt)?).map_err(rt)
+                        }
+                        _ => {
+                            let need = |n: &str| flag(args, n).ok_or_else(|| usage(&format!("saga record needs {n}")));
+                            let rev = Reversibility::parse(need("--reversibility")?).map_err(rt)?;
+                            let comp = flag(args, "--comp-kind").map(|k| CompensatingAction {
+                                kind: k.to_string(),
+                                target: flag(args, "--comp-target").unwrap_or("").to_string(),
+                                payload_json: flag(args, "--comp-payload").unwrap_or("{}").to_string(),
+                            });
+                            let approved = args.iter().any(|a| a == "--approved-by-person");
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            let seq = sg
+                                .record(
+                                    &mut b,
+                                    need("--session")?,
+                                    need("--kind")?,
+                                    need("--target")?,
+                                    rev,
+                                    comp.as_ref(),
+                                    approved,
+                                )
+                                .map_err(rt)?;
+                            print(&serde_json::json!({ "seq": seq })).map_err(rt)
+                        }
+                    }
+                }
                 _ => Err(usage(
                     "body needs init, status, verify, fold, trim, observe, record, label, plan, explain, history, log, \
                      task add|dep|next|start|finish|recover|list|checklist or \
                      skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
-                     trail touch|end|recall|save|get|forget, wait observe|recommend or done register|list|check",
+                     trail touch|end|recall|save|get|forget, wait observe|recommend, done register|list|check, \
+                     journal pending|status|approve|undo, vault put|list|forget or saga list|record|rollback",
                 )),
             }
         }

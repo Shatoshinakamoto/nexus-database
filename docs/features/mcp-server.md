@@ -78,7 +78,7 @@ may change files only inside the store folder (nexus-engine `isolation::pre_exec
 
 ### Body tools (NXDB-58.4)
 
-35 tools since NXDB-58.34 (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+35 tools since NXDB-58.34, plus 35 store tools since NXDB-58.4b below (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
 58.32, `explain_task` in 58.34). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
@@ -157,6 +157,37 @@ Without `--allow-write` the body is opened **read-only** (no writer lock, no jou
 checkpoint or journal changes on disk, so a read-only server sees what another writer (the CLI, the runtime) did.
 With `--allow-write` the server holds the body's writer lock until it exits; a second writer is refused meanwhile.
 The code root is indexed at start (as embodb does), into memory or into `--code-index FILE`.
+
+### Store tools (NXDB-58.4b, 2026-12-19)
+
+35 more tools of nexus-embodb's MCP server (its wave 3 stores) under the **same names, descriptions, arguments and
+answer shapes**, served from the body's journal instead of one SQLite file per store. Each store is **off unless the
+operator names it** at start; all need `--body`:
+
+| Flag | Turns on | Tools (write tools only with `--allow-write`) |
+|---|---|---|
+| `--stores saga` | action saga ([feature](body-saga.md)) | `saga_list`; write `saga_record`, `saga_rollback` |
+| `--stores prospective` | signed triggers ([feature](body-prospective.md)) | `prospective_list` |
+| `--stores affordance` | per-control manual ([feature](body-affordance.md)) | `affordance_predict`; write `affordance_observe` |
+| `--stores rehearsal` | overlay rehearsals ([feature](body-rehearsal.md)) | `rehearsal_list`, `rehearsal_get` |
+| `--stores preferences` | scoped preferences ([feature](body-preferences.md)) | `pref_get`, `pref_list`; write `pref_learn` |
+| `--stores receipts` | signed receipts ([feature](body-receipts.md)) | `receipts_list` (`day` YYYY-MM-DD or `task_id`), `receipts_verify` |
+| `--stores effector` | effector ladder ([feature](body-effector.md)) | `effector_recommend`; write `effector_record` |
+| `--stores world` | world device atlas ([feature](body-world.md)) | `world_states`, `world_route` |
+| `--stores curiosity` | sandboxed curiosity ([feature](body-curiosity.md)) | `curiosity_stats`, `curiosity_next` |
+| `--stores all` | all nine above | |
+| `--vault-key-dir DIR` | fact vault ([feature](body-vault.md)); key file `nxdb-vault.key`, created owner-only, refused inside the body | `vault_list`, `vault_check` (names, policies, handle states; **never values**) |
+| `--journal-root DIR` | file journal ([feature](body-saga-fs.md)), confined to DIR | `journal_status`; write (destructive) `journal_begin`, `_write`, `_mkdir`, `_move`, `_delete`, `_set`, `_external`, `_undo`, `_compensated` |
+| `--doctwin-root DIR` | document twin ([feature](body-doctwin.md)), confined to DIR, indexed at start by a writer | `doctwin_outline`, `doctwin_read`; write (destructive) `doctwin_replace`, `doctwin_undo` |
+
+Human gates stay with the person: an irreversible journal step answers `needs_approval` and lists a request in
+`journal_status.pending_approvals`; only `nxdb body journal approve <body> <step> --root DIR` (the person's
+terminal) approves it, for that saga and exact intent, once. `saga_record` refuses `approved_by_person: true` from a
+model (`approval_not_from_model`); the person records an approved irreversible step with
+`nxdb body saga record ... --approved-by-person`. Vault values are stored with `nxdb body vault put` (value read
+from a file) and filled only by the executor. A read-only server answers `read_only` when a document twin file
+changed since it was indexed (a writer re-indexes it on its next read). `journal_set`'s `value` takes any JSON value
+(empty schema); its size is bounded by the 4 MiB line cap and the journal's `too_large`.
 
 Error codes: `bad_arguments` (schema check failed: unknown or missing key, wrong type, out of range, too long, not in
 the enum), `unknown_tool`, `unknown_store`, `bad_file_name`, `outside_folder` (a symlink leads out of the folder), `not_found`,

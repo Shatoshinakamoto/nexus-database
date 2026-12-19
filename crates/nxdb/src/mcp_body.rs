@@ -26,7 +26,13 @@
 //   - Bounded answers (CWE-400): limits clamped as embodb does (ready steps <= 50, symbols <= 100, refs and callers
 //     <= 500); the code graph's own caps apply (file 2 MiB, replacement 1 MiB, ...).
 //   - The server never acts on the computer and never runs code; file text returned by `code_read` is data.
-// Dependencies: serde_json (pinned); crate::{body, body_atlas, body_code, body_ledger, mcp, sign}. No new crate.
+//   - Store tools (NXDB-58.17..58.31, embodb's wave 3 names): each store is off unless the operator names it
+//     (`--stores`, `--vault-key-dir`, `--journal-root`, `--doctwin-root`); the vault returns names and policies,
+//     never values (CWE-200); irreversible journal steps need the person's `nxdb body journal approve`, bound to
+//     the exact intent and used once, and a model-supplied saga approval is refused (`approval_not_from_model`,
+//     CWE-862); journal and document twin paths stay inside their roots, the body folder refused (CWE-22).
+// Dependencies: serde_json (pinned); crate::{body, body_atlas, body_code, body_ledger, body_* stores, mcp, sign}.
+//          No new crate.
 // =============================================================================
 
 use std::path::{Path, PathBuf};
@@ -37,8 +43,32 @@ use serde_json::{json, Map, Value};
 use crate::body::Body;
 use crate::body_atlas::{Action, UiNode, ACTION_KINDS, DEFAULT_MIN_RELIABILITY};
 use crate::body_code::CodeGraph;
+use crate::body_doctwin::DocTwin;
+use crate::body_effector::{EffectorTier, DEFAULT_MIN_SUCCESS};
+use crate::body_saga::{CompensatingAction, Reversibility, SagaJournal};
+use crate::body_saga_fs::{Class, FileSaga};
 use crate::body_trails::{TrailStep, REF_KINDS};
+use crate::body_vault::Vault;
 use crate::mcp::McpError;
+use crate::{
+    body_affordance, body_curiosity, body_effector, body_preferences, body_prospective, body_receipts, body_rehearsal,
+    body_vault, body_world,
+};
+
+/// Store faculties the operator turns on by name (`nxdb mcp --stores a,b` or `all`); each needs only the body.
+/// The vault, the file journal and the document twin need more from the operator (a key folder, a root) and are
+/// turned on by their own flags.
+pub const STORE_FACULTIES: [&str; 9] = [
+    "saga",
+    "prospective",
+    "affordance",
+    "rehearsal",
+    "preferences",
+    "receipts",
+    "effector",
+    "world",
+    "curiosity",
+];
 
 /// Error codes a faculty may pass to the model unchanged. Anything else (internal texts, paths, journal damage)
 /// becomes `refused` (CWE-209).
@@ -122,6 +152,78 @@ const PASSED_CODES: &[&str] = &[
     "bad_proof",
     // explain at a moment before the body's last trim (NXDB-58.34)
     "history_trimmed",
+    // NXDB-58.17 vault (names, policies and template checks only; values never leave the vault)
+    "bad_key",
+    "bad_policy",
+    "bad_target",
+    "bad_template",
+    "bad_value",
+    "malformed_handle",
+    "needs_approval",
+    "not_allowed",
+    "rate_limited",
+    "too_many_handles",
+    "unknown_field",
+    // NXDB-58.18 file journal (saga_fs; `bad_path`, `bad_text`, `unknown_file` above)
+    "approval_mismatch",
+    "bad_class",
+    "bad_json",
+    "compensation_due",
+    "conflict",
+    "exists",
+    "needs_compensation",
+    "no_parent",
+    "not_a_file",
+    "not_due",
+    "not_pending",
+    "pending_approval",
+    "too_large",
+    "too_many_steps",
+    "unknown_saga",
+    "unknown_step",
+    // NXDB-58.18 saga (a model-supplied approval is refused before the store sees it)
+    "approval_not_from_model",
+    "bad_compensation",
+    "bad_reversibility",
+    "bad_session",
+    "missing_compensation",
+    "saga_full",
+    "damaged_saga_step",
+    "damaged_saga_file",
+    "saga_file_missing",
+    "tampered",
+    // NXDB-58.19 prospective triggers
+    "damaged_trig",
+    "damaged_trig_name",
+    // NXDB-58.20 affordances
+    "bad_control",
+    "bad_effect",
+    "damaged_afford",
+    "manual_full",
+    // NXDB-58.21 rehearsal
+    "not_found",
+    // NXDB-58.22 preferences
+    "bad_half_life",
+    "bad_scope",
+    "damaged_pref",
+    "damaged_pref_ev",
+    "prefs_full",
+    // NXDB-58.23 receipts
+    "bad_day",
+    "bad_signature",
+    "chain_broken",
+    // NXDB-58.24 effector ladder
+    "bad_family",
+    "bad_tier",
+    // NXDB-58.25 document twin (`changed_since`, `unknown_edit`, `already_undone`, `file_too_big` above)
+    "unknown_handle",
+    // NXDB-58.27 world atlas
+    "bad_device",
+    "bad_state",
+    // NXDB-58.31 curiosity
+    "bad_sandbox",
+    "budget_exhausted",
+    "sandbox_required",
     // body
     "read_only",
     "body_poisoned",
@@ -306,18 +408,137 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           schema(json!({"app": app, "edge_key": {"type": "string", "maxLength": 256},
                         "settle_ms": {"type": "integer", "minimum": 1, "maximum": 10000}}),
                  &["app", "edge_key", "settle_ms"])),
+        // NXDB-58.17..58.31 stores (embodb's wave 3 tool names, texts and schemas).
+        d("vault_list", false, "vault",
+          "Facts the person stored for form filling: field names and policies only, never values. Write {vault:<name>} where a value belongs; the executor fills it for allowed targets.",
+          schema(json!({}), &[])),
+        d("vault_check", false, "vault",
+          "Before typing a template with {vault:<name>} handles into a target (app:<id> or site:<host>), see which handles are ready, which need the person's approval and which are refused. Returns no values.",
+          schema(json!({"template": {"type": "string", "maxLength": 65536}, "target": {"type": "string", "maxLength": 300}}),
+                 &["template", "target"])),
+        d("journal_status", false, "journal",
+          "Steps of a journal saga (a task's real file/settings actions) with reversibility class (undoable, compensable, irreversible) and status, plus approvals waiting for the person.",
+          schema(json!({"saga": id}), &["saga"])),
+        d("journal_begin", true, "journal",
+          "Start a journal saga for one task. Every file or settings change made through journal_* tools can then be undone exactly.",
+          schema(json!({"label": {"type": "string", "maxLength": 2048}}), &["label"])),
+        d("journal_write", true, "journal",
+          "Create or replace a text file (relative path under the journal root). Undoable. Overwriting a file over 16 MiB is irreversible: the reply is needs_approval and the person must approve the listed request.",
+          schema(json!({"saga": id, "path": {"type": "string", "maxLength": 1024}, "text": {"type": "string", "maxLength": 1048576}, "approval": id}),
+                 &["saga", "path", "text"])),
+        d("journal_mkdir", true, "journal", "Create a folder (its parent must exist). Undoable while it stays empty.",
+          schema(json!({"saga": id, "path": {"type": "string", "maxLength": 1024}}), &["saga", "path"])),
+        d("journal_move", true, "journal",
+          "Move or rename a file or folder; never replaces something already at the destination. Undoable.",
+          schema(json!({"saga": id, "from": {"type": "string", "maxLength": 1024}, "to": {"type": "string", "maxLength": 1024}}),
+                 &["saga", "from", "to"])),
+        d("journal_delete", true, "journal",
+          "Delete a file into the journal (undoable). Files over 16 MiB would be gone for good and need the person's approval.",
+          schema(json!({"saga": id, "path": {"type": "string", "maxLength": 1024}, "approval": id}), &["saga", "path"])),
+        d("journal_set", true, "journal",
+          "Set one key (dotted for nested objects) in a JSON settings file. Undo restores only that key, keeping other changes.",
+          schema(json!({"saga": id, "path": {"type": "string", "maxLength": 1024}, "key": {"type": "string", "maxLength": 600}, "value": {}}),
+                 &["saga", "path", "key", "value"])),
+        d("journal_external", true, "journal",
+          "Record an action done in an app or site. compensable needs a compensation (draft created -> delete draft). irreversible (send, pay, delete for good) first returns needs_approval; after the person approves, call again with the approval id and the same intent.",
+          schema(json!({"saga": id, "class": {"type": "string", "enum": ["compensable", "irreversible"]}, "intent": {"type": "string", "maxLength": 2048},
+                        "compensation": {"type": "string", "maxLength": 2048}, "approval": id}), &["saga", "class", "intent"])),
+        d("journal_undo", true, "journal",
+          "Undo a journal saga newest step first. Stops at the first step whose result was changed since (the person's change is kept). Lists compensations to run and irreversible steps.",
+          schema(json!({"saga": id}), &["saga"])),
+        d("journal_compensated", true, "journal", "Mark a due compensation as done after running it.",
+          schema(json!({"step": id}), &["step"])),
+        d("saga_list", false, "saga", "List recorded real-world actions and their reversibility classes.",
+          schema(json!({"session": {"type": "string", "maxLength": 64}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}), &[])),
+        d("saga_record", true, "saga",
+          "Record an effector action and compensating inverse. Irreversible actions are refused here (needs_approval): a model cannot approve them; the person records them with the CLI, or use journal_external, which asks the person.",
+          schema(json!({"session": {"type": "string", "maxLength": 64}, "action_kind": {"type": "string", "maxLength": 64}, "target": {"type": "string", "maxLength": 512},
+                        "reversibility": {"type": "string", "enum": ["undoable", "compensable", "irreversible"]},
+                        "comp_kind": {"type": "string", "maxLength": 64}, "comp_target": {"type": "string", "maxLength": 512}, "comp_payload": {"type": "string", "maxLength": 16384},
+                        "approved_by_person": {"type": "boolean"}}), &["session", "action_kind", "target", "reversibility"])),
+        d("saga_rollback", true, "saga",
+          "Reverse up to limit un-reverted steps in a session, emitting compensating actions and stopping cleanly at any irreversible barrier.",
+          schema(json!({"session": {"type": "string", "maxLength": 64}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}), &["session"])),
+        d("prospective_list", false, "prospective", "List registered Ed25519-signed event triggers and cooldowns.",
+          schema(json!({}), &[])),
+        d("affordance_predict", false, "affordance",
+          "Predict whether acting on (app, control) is reversible and recommend settle wait from historical atlas runs.",
+          schema(json!({"app": app, "control": {"type": "string", "maxLength": 256}}), &["app", "control"])),
+        d("affordance_observe", true, "affordance",
+          "Record observed UI control side effects, settle latency and reversibility outcome.",
+          schema(json!({"app": app, "control": {"type": "string", "maxLength": 256}, "state_changed": {"type": "boolean"},
+                        "files_touched": {"type": "integer", "minimum": 0}, "network_seen": {"type": "boolean"}, "reversible": {"type": "boolean"},
+                        "settle_ms": {"type": "integer", "minimum": 0}, "effect_summary": {"type": "string", "maxLength": 256}}),
+                 &["app", "control", "state_changed", "reversible", "settle_ms"])),
+        d("rehearsal_list", false, "rehearsal", "List overlay dry-run batch rehearsals and conflict status.",
+          schema(json!({"session": {"type": "string", "maxLength": 128}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}), &[])),
+        d("rehearsal_get", false, "rehearsal",
+          "Read a full overlay rehearsal report including diff entries and conflicts.",
+          schema(json!({"run_id": id}), &["run_id"])),
+        d("pref_get", false, "preferences",
+          "Return the strongest active preference and supporting evidence for (scope, key).",
+          schema(json!({"scope": {"type": "string", "maxLength": 64}, "key": {"type": "string", "maxLength": 64}}), &["scope", "key"])),
+        d("pref_list", false, "preferences", "List active preferences ordered by decayed score.",
+          schema(json!({"scope": {"type": "string", "maxLength": 64}}), &[])),
+        d("pref_learn", true, "preferences",
+          "Record a user correction with supporting evidence and optional half-life.",
+          schema(json!({"scope": {"type": "string", "maxLength": 64}, "key": {"type": "string", "maxLength": 64}, "value": {"type": "string", "maxLength": 256},
+                        "evidence": {"type": "string", "maxLength": 512}, "half_life_days": {"type": "number", "minimum": 0.01, "maximum": 3650}}),
+                 &["scope", "key", "value", "evidence"])),
+        d("receipts_list", false, "receipts",
+          "List Ed25519-signed action receipts for a date (YYYY-MM-DD) or task_id.",
+          schema(json!({"day": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}, "task_id": id}), &[])),
+        d("receipts_verify", false, "receipts",
+          "Verify both the SHA-256 hash chain and every Ed25519 signature in the receipt log.",
+          schema(json!({}), &[])),
+        d("effector_recommend", false, "effector",
+          "Recommend cheapest-first effector ladder order (cli -> api -> mcp -> a11y -> pixels) for a task family.",
+          schema(json!({"family": {"type": "string", "maxLength": 128}, "min_success": {"type": "number", "minimum": 0, "maximum": 1}}), &["family"])),
+        d("effector_record", true, "effector",
+          "Record outcome, token count and latency for one effector rung execution.",
+          schema(json!({"family": {"type": "string", "maxLength": 128}, "tier": {"type": "string", "enum": ["cli", "api", "mcp", "a11y", "pixels"]},
+                        "ok": {"type": "boolean"}, "tokens": {"type": "integer", "minimum": 0}, "elapsed_ms": {"type": "integer", "minimum": 0}}),
+                 &["family", "tier", "ok", "tokens", "elapsed_ms"])),
+        d("doctwin_outline", false, "doctwin",
+          "List hashed structural handles (CSV cells, JSON keys, INI keys, Markdown headings/slides) for one confined relative path.",
+          schema(json!({"path": {"type": "string", "maxLength": 512}}), &["path"])),
+        d("doctwin_read", false, "doctwin",
+          "Read one document cell, config key or slide section by hashed handle instead of reading the whole file.",
+          schema(json!({"handle": handle}), &["handle"])),
+        d("doctwin_replace", true, "doctwin",
+          "Replace one document handle atomically when its live SHA-256 matches expected_sha256.",
+          schema(json!({"handle": handle, "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "new_text": {"type": "string", "maxLength": 1048576}}),
+                 &["handle", "expected_sha256", "new_text"])),
+        d("doctwin_undo", true, "doctwin",
+          "Undo a previous document twin edit by edit_id if the file on disk still matches after_sha.",
+          schema(json!({"edit_id": id}), &["edit_id"])),
+        d("world_states", false, "world", "List known external device states from the world atlas.",
+          schema(json!({"device_id": {"type": "string", "maxLength": 128}}), &[])),
+        d("world_route", false, "world",
+          "Plan the shortest action path across device states via Dijkstra on world_atlas.",
+          schema(json!({"device_id": {"type": "string", "maxLength": 128}, "from_state": {"type": "string", "maxLength": 128}, "to_state": {"type": "string", "maxLength": 128}}),
+                 &["device_id", "from_state", "to_state"])),
+        d("curiosity_stats", false, "curiosity",
+          "Inspect sandboxed exploration visit count and remaining step budget.",
+          schema(json!({"sandbox_id": {"type": "string", "maxLength": 128}}), &["sandbox_id"])),
+        d("curiosity_next", false, "curiosity",
+          "Select least-visited frontier transition from current_state inside a sandbox session.",
+          schema(json!({"sandbox_id": {"type": "string", "maxLength": 128}, "current_state": {"type": "string", "maxLength": 128}}),
+                 &["sandbox_id", "current_state"])),
     ]
 }
 
-/// The tool annotations: reads are read-only; replace and undo change source files, so they are marked
-/// destructive (a client that confirms destructive tools asks the person; stricter than embodb, which marks them
-/// non-destructive because they can be undone).
+/// The tool annotations: reads are read-only; code replace / undo and the journal's and the document twin's write
+/// tools change files on disk, so they are marked destructive (a client that confirms destructive tools asks the
+/// person; stricter than embodb, which marks them non-destructive because they can be undone).
 pub(crate) fn annotations(d: &BodyToolDef) -> Value {
     match (d.write, d.faculty) {
         (false, _) => json!({"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true,
                              "openWorldHint": false}),
-        (true, "code_edit") => json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false,
-                                      "openWorldHint": false}),
+        (true, "code_edit" | "journal" | "doctwin") => {
+            json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false,
+                                      "openWorldHint": false})
+        }
         (true, _) => json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false,
                             "openWorldHint": false}),
     }
@@ -352,6 +573,29 @@ pub struct BodyTools {
     stamp: Option<Stamp>,
     code: Option<CodeGraph>,
     allow_write: bool,
+    /// Store faculties turned on by name (`STORE_FACULTIES`), all kept in the body.
+    stores: Vec<&'static str>,
+    /// NXDB-58.17: the fact vault (its key lives outside the body, in the folder the operator named).
+    vault: Option<Vault>,
+    /// NXDB-58.18: the file journal, confined to the root the operator named.
+    journal: Option<FileSaga>,
+    /// NXDB-58.25: the document twin, confined to the root the operator named.
+    doctwin: Option<DocTwin>,
+    saga: SagaJournal,
+}
+
+/// What the operator turns on beyond the body's own tools (`nxdb mcp --stores ... --vault-key-dir ...
+/// --journal-root ... --doctwin-root ...`). Every store lives in the body, so each needs `--body`.
+#[derive(Debug, Clone, Default)]
+pub struct StoreOptions {
+    /// Names from `STORE_FACULTIES`, or `all`.
+    pub stores: Vec<String>,
+    /// Folder of the vault key (`nxdb-vault.key`, created owner-only on first use; refused inside the body).
+    pub vault_key_dir: Option<PathBuf>,
+    /// Folder the journal_* tools may change (give the narrowest folder that covers the task).
+    pub journal_root: Option<PathBuf>,
+    /// Folder the doctwin_* tools may read and edit.
+    pub doctwin_root: Option<PathBuf>,
 }
 
 impl BodyTools {
@@ -394,7 +638,61 @@ impl BodyTools {
             stamp,
             code,
             allow_write,
+            stores: Vec::new(),
+            vault: None,
+            journal: None,
+            doctwin: None,
+            saga: SagaJournal::new(),
         })
+    }
+
+    /// Turns on the store faculties the operator named (NXDB-58.17..58.31 over MCP).
+    ///
+    /// # Errors
+    /// Operator-facing text: `stores need --body`, `unknown store: <name>`, and the vault key's, the journal
+    /// root's and the document twin's open errors (`key_in_body`, `bad_root`, ...).
+    ///
+    /// Security: each store is off unless named (deny by default, NIST AC-6, CM-7); the roots confine every file
+    /// the journal and the twin touch, and the body folder is refused as a target by both (CWE-22).
+    pub fn with_stores(mut self, o: &StoreOptions) -> Result<BodyTools, String> {
+        let any =
+            !o.stores.is_empty() || o.vault_key_dir.is_some() || o.journal_root.is_some() || o.doctwin_root.is_some();
+        if !any {
+            return Ok(self);
+        }
+        let (Some(body), Some(dir)) = (self.body.as_mut(), self.body_dir.as_ref()) else {
+            return Err("stores need --body".into());
+        };
+        for n in &o.stores {
+            if n == "all" {
+                self.stores = STORE_FACULTIES.to_vec();
+                continue;
+            }
+            let f = STORE_FACULTIES
+                .iter()
+                .find(|f| **f == n.as_str())
+                .ok_or_else(|| format!("unknown store: {n}"))?;
+            if !self.stores.contains(f) {
+                self.stores.push(f);
+            }
+        }
+        if let Some(kd) = &o.vault_key_dir {
+            // SECURITY: the key file never sits inside the body it protects (`key_in_body`, NIST SC-12, SC-28).
+            self.vault = Some(Vault::new(&body_vault::load_or_create_key(kd, dir)?)?);
+        }
+        if let Some(r) = &o.journal_root {
+            self.journal = Some(FileSaga::open(body, r)?);
+        }
+        if let Some(r) = &o.doctwin_root {
+            let dt = DocTwin::open(body, r)?;
+            // Indexed at start as embodb does; a read-only server indexes on first use only when it can write
+            // (a changed document then answers `read_only` until a writer re-indexes it).
+            if self.allow_write {
+                dt.index(body)?;
+            }
+            self.doctwin = Some(dt);
+        }
+        Ok(self)
     }
 
     /// True when the operator configured nothing (no body, no code root).
@@ -407,7 +705,10 @@ impl BodyTools {
             "atlas" | "ledger" | "skills" | "competence" | "trails" | "waits" | "done" => self.body.is_some(),
             "code" => self.code.is_some(),
             "code_edit" => self.code.is_some() && self.body.is_some(),
-            _ => false,
+            "vault" => self.vault.is_some(),
+            "journal" => self.journal.is_some(),
+            "doctwin" => self.doctwin.is_some(),
+            f => self.body.is_some() && self.stores.contains(&f),
         }
     }
 
@@ -786,6 +1087,242 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!({"recorded": true}))
             }
+            // ---- NXDB-58.17..58.31 stores: embodb's answers, every change one journal record ----
+            "vault_list" | "vault_check" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let v = self.vault.as_ref().ok_or(McpError("not_configured"))?;
+                // SECURITY: names, policies and handle states only; no tool returns a stored value (CWE-200).
+                if def.name == "vault_list" {
+                    return Ok(json!({"fields": v.list(body).map_err(fail)?}));
+                }
+                Ok(json!(v
+                    .check(body, req_s("template")?, req_s("target")?)
+                    .map_err(fail)?))
+            }
+            "journal_status"
+            | "journal_begin"
+            | "journal_write"
+            | "journal_mkdir"
+            | "journal_move"
+            | "journal_delete"
+            | "journal_set"
+            | "journal_external"
+            | "journal_undo"
+            | "journal_compensated" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let g = self.journal.as_ref().ok_or(McpError("not_configured"))?;
+                let int = |k: &str| u(k).map(|v| i64::try_from(v).map_err(|_| bad)).transpose();
+                let saga = || int("saga")?.ok_or(bad);
+                // SECURITY: an approval id only names a request the PERSON approved (`nxdb body journal approve`);
+                // the journal checks it belongs to this exact step and intent (`approval_mismatch`, CWE-862).
+                let appr = int("approval")?;
+                let r = match def.name {
+                    "journal_status" => {
+                        let steps = g.steps(body, saga()?).map_err(fail)?;
+                        return Ok(json!({"steps": steps, "pending_approvals": g.pending(body).map_err(fail)?}));
+                    }
+                    "journal_begin" => return Ok(json!({"saga": g.begin(body, req_s("label")?).map_err(fail)?})),
+                    "journal_write" => g.write(body, saga()?, req_s("path")?, req_s("text")?.as_bytes(), appr),
+                    "journal_mkdir" => g.mkdir(body, saga()?, req_s("path")?),
+                    "journal_move" => g.move_path(body, saga()?, req_s("from")?, req_s("to")?),
+                    "journal_delete" => g.delete(body, saga()?, req_s("path")?, appr),
+                    "journal_set" => g.set_json(
+                        body,
+                        saga()?,
+                        req_s("path")?,
+                        req_s("key")?,
+                        args.get("value").ok_or(bad)?,
+                    ),
+                    "journal_external" => {
+                        let class = Class::parse(req_s("class")?).map_err(fail)?;
+                        g.external(body, saga()?, class, req_s("intent")?, s("compensation"), appr)
+                    }
+                    "journal_undo" => return Ok(json!(g.undo(body, saga()?).map_err(fail)?)),
+                    _ => g.compensated(body, int("step")?.ok_or(bad)?),
+                };
+                Ok(json!(r.map_err(fail)?))
+            }
+            "saga_list" => {
+                let lim = u("limit").unwrap_or(50).clamp(1, 200) as usize;
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"steps": self.saga.list(body, s("session"), lim).map_err(fail)?}))
+            }
+            "saga_record" => {
+                // SECURITY: the approval bit must come from the person, never from the model calling this tool
+                // (OWASP LLM06, CWE-862); as embodb, the argument stays in the schema so old callers get a clear
+                // refusal. Irreversible steps then answer `needs_approval` from the saga itself.
+                if b("approved_by_person") == Some(true) {
+                    return Err(McpError("approval_not_from_model"));
+                }
+                let rev = Reversibility::parse(req_s("reversibility")?).map_err(fail)?;
+                let comp = s("comp_kind").map(|ck| CompensatingAction {
+                    kind: ck.to_string(),
+                    target: s("comp_target").unwrap_or("").to_string(),
+                    payload_json: s("comp_payload").unwrap_or("{}").to_string(),
+                });
+                let body = body.ok_or(McpError("not_configured"))?;
+                let seq = self
+                    .saga
+                    .record(
+                        body,
+                        req_s("session")?,
+                        req_s("action_kind")?,
+                        req_s("target")?,
+                        rev,
+                        comp.as_ref(),
+                        false,
+                    )
+                    .map_err(fail)?;
+                Ok(json!({"seq": seq}))
+            }
+            "saga_rollback" => {
+                let lim = u("limit").unwrap_or(20).clamp(1, 200) as usize;
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(self
+                    .saga
+                    .rollback_last(body, req_s("session")?, lim)
+                    .map_err(fail)?))
+            }
+            "prospective_list" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"triggers": body_prospective::list(body).map_err(fail)?}))
+            }
+            "affordance_predict" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(body_affordance::predict_reversible(
+                    body,
+                    req_s("app")?,
+                    req_s("control")?
+                )
+                .map_err(fail)?))
+            }
+            "affordance_observe" => {
+                // Clamped as embodb does, so no other value reaches the journal (CWE-20).
+                let obs = body_affordance::Observation {
+                    app: req_s("app")?,
+                    control: req_s("control")?,
+                    state_changed: b("state_changed").ok_or(bad)?,
+                    files_touched: u("files_touched").unwrap_or(0).min(100_000) as u32,
+                    network_seen: b("network_seen").unwrap_or(false),
+                    reversible: b("reversible").ok_or(bad)?,
+                    settle_ms: u("settle_ms").unwrap_or(100).min(120_000) as u32,
+                    effect_summary: s("effect_summary"),
+                };
+                body_affordance::observe(body.ok_or(McpError("not_configured"))?, &obs).map_err(fail)?;
+                Ok(json!({"recorded": true}))
+            }
+            "rehearsal_list" => {
+                let lim = u("limit").unwrap_or(20).clamp(1, 200) as usize;
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"runs": body_rehearsal::list(body, s("session"), lim).map_err(fail)?}))
+            }
+            "rehearsal_get" => {
+                let id = i64::try_from(req_u("run_id")?).map_err(|_| bad)?;
+                Ok(json!(
+                    body_rehearsal::get(body.ok_or(McpError("not_configured"))?, id).map_err(fail)?
+                ))
+            }
+            "pref_get" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(
+                    json!({"preferred": body_preferences::preferred(body, req_s("scope")?, req_s("key")?).map_err(fail)?}),
+                )
+            }
+            "pref_list" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let now = body_receipts::now_ms();
+                Ok(json!({"preferences": body_preferences::list(body, s("scope"), now).map_err(fail)?}))
+            }
+            "pref_learn" => {
+                let hl = args.get("half_life_days").and_then(Value::as_f64);
+                let body = body.ok_or(McpError("not_configured"))?;
+                body_preferences::learn(
+                    body,
+                    req_s("scope")?,
+                    req_s("key")?,
+                    req_s("value")?,
+                    req_s("evidence")?,
+                    hl,
+                )
+                .map_err(fail)?;
+                Ok(json!({"learned": true}))
+            }
+            "receipts_list" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let rows = match (s("day"), u("task_id")) {
+                    (Some(d), _) => body_receipts::list_day(body, d),
+                    (None, Some(t)) => body_receipts::list_for_task(body, i64::try_from(t).map_err(|_| bad)?),
+                    _ => return Err(bad),
+                };
+                Ok(json!({"receipts": rows.map_err(fail)?}))
+            }
+            "receipts_verify" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"verified_count": body_receipts::verify_all(body).map_err(fail)?}))
+            }
+            "effector_recommend" => {
+                let ms = args
+                    .get("min_success")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(DEFAULT_MIN_SUCCESS);
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(
+                    body_effector::recommend(body, req_s("family")?, ms).map_err(fail)?
+                ))
+            }
+            "effector_record" => {
+                let tier = EffectorTier::parse(req_s("tier")?).map_err(fail)?;
+                let (tokens, ms) = (
+                    u("tokens").unwrap_or(0).min(1_000_000),
+                    u("elapsed_ms").unwrap_or(0).min(600_000),
+                );
+                let body = body.ok_or(McpError("not_configured"))?;
+                body_effector::record(
+                    body,
+                    req_s("family")?,
+                    tier,
+                    b("ok").ok_or(bad)?,
+                    tokens as u32,
+                    ms as u32,
+                )
+                .map_err(fail)?;
+                Ok(json!({"recorded": true}))
+            }
+            "doctwin_outline" | "doctwin_read" | "doctwin_replace" | "doctwin_undo" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let dt = self.doctwin.as_ref().ok_or(McpError("not_configured"))?;
+                match def.name {
+                    "doctwin_outline" => Ok(json!({"units": dt.outline(body, req_s("path")?).map_err(fail)?})),
+                    "doctwin_read" => Ok(json!(dt.read_handle(body, req_s("handle")?).map_err(fail)?)),
+                    "doctwin_replace" => Ok(json!(dt
+                        .replace(body, req_s("handle")?, req_s("expected_sha256")?, req_s("new_text")?)
+                        .map_err(fail)?)),
+                    _ => {
+                        let id = i64::try_from(req_u("edit_id")?).map_err(|_| bad)?;
+                        Ok(json!({"path": dt.undo(body, id).map_err(fail)?}))
+                    }
+                }
+            }
+            "world_states" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"states": body_world::list_states(body, s("device_id")).map_err(fail)?}))
+            }
+            "world_route" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let r = body_world::find_route(body, req_s("device_id")?, req_s("from_state")?, req_s("to_state")?);
+                Ok(json!({"route": r.map_err(fail)?}))
+            }
+            "curiosity_stats" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(body_curiosity::stats(body, req_s("sandbox_id")?).map_err(fail)?))
+            }
+            "curiosity_next" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(
+                    json!({"next": body_curiosity::next_step(body, req_s("sandbox_id")?, req_s("current_state")?)
+                    .map_err(fail)?}),
+                )
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -852,14 +1389,52 @@ mod tests {
                 "done_check",
                 "explain_task",
                 "wait_recommend",
-                "wait_observe"
+                "wait_observe",
+                // NXDB-58.17..58.31 stores, embodb's order
+                "vault_list",
+                "vault_check",
+                "journal_status",
+                "journal_begin",
+                "journal_write",
+                "journal_mkdir",
+                "journal_move",
+                "journal_delete",
+                "journal_set",
+                "journal_external",
+                "journal_undo",
+                "journal_compensated",
+                "saga_list",
+                "saga_record",
+                "saga_rollback",
+                "prospective_list",
+                "affordance_predict",
+                "affordance_observe",
+                "rehearsal_list",
+                "rehearsal_get",
+                "pref_get",
+                "pref_list",
+                "pref_learn",
+                "receipts_list",
+                "receipts_verify",
+                "effector_recommend",
+                "effector_record",
+                "doctwin_outline",
+                "doctwin_read",
+                "doctwin_replace",
+                "doctwin_undo",
+                "world_states",
+                "world_route",
+                "curiosity_stats",
+                "curiosity_next"
             ]
         );
         for d in defs() {
             assert_eq!(d.input["additionalProperties"], json!(false), "{}", d.name);
             let a = annotations(&d);
             assert_eq!(a["readOnlyHint"], json!(!d.write), "{}", d.name);
-            assert_eq!(a["destructiveHint"], json!(d.faculty == "code_edit"), "{}", d.name);
+            // Tools that change files on disk (code, journal, document twin) are marked destructive.
+            let files = d.write && matches!(d.faculty, "code_edit" | "journal" | "doctwin");
+            assert_eq!(a["destructiveHint"], json!(files), "{}", d.name);
         }
     }
 }

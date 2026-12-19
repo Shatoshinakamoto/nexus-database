@@ -724,6 +724,18 @@ fn pattern_ok(pattern: &str, s: &str) -> bool {
         "^[A-Za-z0-9_.:/-]{1,64}$" => {
             (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:/-".contains(&b))
         }
+        // NXDB-58.23: receipts_list day (YYYY-MM-DD; the receipts store checks the date itself).
+        "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" => {
+            let b = s.as_bytes();
+            b.len() == 10
+                && b.iter().enumerate().all(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        *c == b'-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                })
+        }
         "^[A-Za-z0-9._-]{1,64}$" => {
             (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         }
@@ -737,6 +749,11 @@ fn check_value(p: &Value, v: &Value, depth: usize) -> Result<(), McpError> {
     if depth > 4 {
         return Err(bad);
     }
+    // An empty schema (`{}`, journal_set's `value`) takes any JSON value: its size is bounded by the line cap and
+    // its faculty checks it (`too_large`, `bad_json`). Nothing below applies to it.
+    if p.as_object().is_some_and(Map::is_empty) {
+        return Ok(());
+    }
     let ty = p.get("type").and_then(Value::as_str).unwrap_or("");
     let type_ok = match ty {
         "string" => v.is_string(),
@@ -745,6 +762,7 @@ fn check_value(p: &Value, v: &Value, depth: usize) -> Result<(), McpError> {
         "boolean" => v.is_boolean(),
         "object" => v.is_object(),
         "array" => v.is_array(),
+        // Any other unknown type fails closed.
         _ => false,
     };
     if !type_ok {

@@ -1,5 +1,26 @@
 # Security log
 
+## 2026-12-19 — Store tools for agents: off by default, human gates kept (NXDB-58.4b)
+- **Type:** hardening (new MCP tools that read and change agent stores and files under operator roots)
+- **CVE / CWE / advisory:** none; considered CWE-20, CWE-22, CWE-200, CWE-209, CWE-214, CWE-532, CWE-862; OWASP LLM06
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/mcp_body.rs`, `mcp.rs` (schema check), `bin/nxdb.rs`; new test `tests/mcp_body_stores.rs`
+- **What changed:** every store is off unless the operator names it at start; write tools exist only with
+  `--allow-write`; the vault answers names, policies and handle states, never values (the CLI reads a value from a
+  file, never argv, and never prints it); irreversible journal steps need the person's `nxdb body journal approve`
+  (bound to saga and exact intent, used once; no MCP tool approves); `saga_record` refuses a model-supplied
+  `approved_by_person` (`approval_not_from_model`); journal and document twin paths stay inside their roots with the
+  body folder refused, and their write tools are marked destructive; the vault key folder may not sit inside the
+  body (`key_in_body`); faculty errors reach the model only as allow-listed fixed codes. The one widened schema rule
+  (an empty schema takes any JSON value) is bounded by the 4 MiB line cap and the journal's own size checks.
+- **Why it is secure now:** least agency and deny by default (OWASP LLM06, NIST AC-6, CM-7), approvals outside the
+  model's reach (CWE-862), confinement (CWE-22), no secret disclosure (CWE-200, CWE-214, CWE-532), fixed error codes
+  (CWE-209).
+- **Verification:** `cargo test --offline --lib` 431 pass; `cargo test --offline --test mcp_body_stores --test
+  mcp_body` 3 + 4 pass (a forged approval id answers `approval_mismatch`, a used approval cannot be reused, the
+  vault value never appears in CLI or MCP output, `../` refused); `cargo clippy --lib --tests --bin nxdb -D warnings`
+  clean.
+
 ## 2026-12-19 — Document twin edits files under a root with hash preconditions (NXDB-58.25)
 - **Type:** hardening (new module that reads and rewrites parts of user documents for an agent)
 - **CVE / CWE / advisory:** none; considered CWE-22, CWE-59, CWE-367, CWE-377, CWE-400, CWE-703, CWE-770

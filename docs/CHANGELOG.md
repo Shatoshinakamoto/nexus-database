@@ -2,6 +2,25 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.4b store tools over MCP and the person's CLI)
+
+### Added
+- `nxdb mcp`: the 35 nexus-embodb wave 3 store tools with embodb's names, texts, schemas and answer shapes
+  (`vault_*`, `journal_*`, `saga_*`, `prospective_list`, `affordance_*`, `rehearsal_*`, `pref_*`, `receipts_*`,
+  `effector_*`, `doctwin_*`, `world_*`, `curiosity_*`), each off unless named: `--stores all|a,b`,
+  `--vault-key-dir`, `--journal-root`, `--doctwin-root` (all need `--body`). `mcp_body::StoreOptions`,
+  `BodyTools::with_stores`, `STORE_FACULTIES`.
+- `nxdb body journal pending|status|approve|undo --root DIR`, `nxdb body vault put|list|forget --key-dir DIR`
+  (value from a file), `nxdb body saga list|record|rollback` (`--approved-by-person` for the person only).
+- `crates/nxdb/tests/mcp_body_stores.rs` (3 tests: gates, every store tool end to end, person CLI approvals).
+
+### Changed
+- MCP schema check: an empty property schema (`{}`) takes any JSON value (journal_set `value`); new pattern
+  `^[0-9]{4}-[0-9]{2}-[0-9]{2}$` (receipts_list `day`). Unknown types and patterns still fail closed.
+- Journal and document twin write tools carry `destructiveHint: true`; 60 store error codes added to the
+  MCP allow-list.
+- Plan row NXDB-58.4 notes 58.4b; feature page mcp-server.md, command page nxdb.md.
+
 ## 2026-12-19 (NXDB-58.25 document twin)
 
 ### Added
