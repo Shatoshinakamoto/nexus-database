@@ -1,0 +1,1511 @@
+// =============================================================================
+// File: crates/nxdb/src/lineage.rs
+// Purpose: NXDB-47, "Merge" and "Grow" with the store (MODEL-BUILDING-TERMS-PLAN names: Build lane = Merge, Grow,
+//          Bundle, Bake, Carve). A model built from other models is written as a new model folder that KEEPS ITS
+//          UNCHANGED PARTITIONS BY REFERENCE: the new `model.nxdbp` (schema, metadata, padding) and `lineage.nxdbp`
+//          are written, every partition that is byte-identical to a source's is not copied but named in the lineage
+//          record by its partition root, and only new or changed tensors are written (like `grow_nxm` linked
+//          generations in nexus-engine). Built here:
+//            * grow_depth   stack layer ranges of one or more same-family models (SOLAR-style depth up-scaling).
+//                           Every layer partition is shared with its source layer, so no new tensor bytes are
+//                           written at all, only metadata (schema, lineage).
+//            * merge_linear a weighted average of 2..8 same-shape models of F32 / F16 / BF16 tensors. Partitions that
+//                           are identical in every source are shared; the others are written blended. A quantised
+//                           tensor is refused unless it is byte-identical in every source.
+//          Recorded but NOT built (study only, docs/features/lineage.md section 6): TIES merge, widen, moe (Net2Net
+//          neuron copy and expert up-cycling need dequantise / requantise rules and a router that only a runtime
+//          check can judge), Bundle (a heterogeneous container, engine-side), Bake and Carve (engine-side).
+//          Deterministic merge algorithm (the reference the tests check against): weights are normalised to sum 1;
+//          per element, if every source holds the same bits the element is copied unchanged (identity rule, so
+//          merging identical parts is exact); otherwise result = round_to_type(round_to_f32(sum_i w_i * x_i)) with
+//          the sum taken in f64 in source order and round-to-nearest-even at each rounding; a non-finite result is
+//          an error.
+// Inputs:  source model folders (UNTRUSTED partitions, opened with `Model::open`: strict schema, every chunk read is
+//          verified), growth caps (growth_caps.rs), operator-chosen destination, weights and layer ranges.
+// Outputs: a new model folder (never overwrites) plus a JSON report of numbers (bytes written, shared, full copy).
+//          The model opens with `open_composed(dest, sources)`, which re-checks the lineage record.
+// Security controls:
+//   - Caps before writes (NIST SC-5, CWE-400): parameters, new bytes, storage and free-disk floor are checked by
+//     `GrowthCaps::check` BEFORE the first byte is written; a refusal leaves no folder.
+//   - By-reference integrity (NIST SI-7, CWE-345): a shared partition is named by its Merkle root; `open_composed`
+//     opens each source (its model root must equal the recorded one), opens each shared partition and requires its
+//     root to equal the recorded root. Every chunk read afterwards is verified against that partition's manifest.
+//   - Kinship check (measured 2026-11-29 in nexus-engine: unrelated parents with weight cosine 0.45 gave 0/8
+//     answers): sources must agree on shapes, and their sampled weight cosine must reach 0.8 (the engine's
+//     KINSHIP_MIN); a source with no comparable tensor is unrelated (fail closed).
+//   - No paths in records (CWE-200, CWE-22): sources are named by model root and partition root, never by path;
+//     partition paths come from the allow-list pattern; the lineage text is capped at 16 MiB and strict-parsed.
+//   - Writes go to a new folder, removed on any failure; partitions are published no-clobber (partition.rs).
+//   - Licences: lineage moves bytes by reference; it does not change a model's licence. Never commit weights.
+// Dependencies: model.rs, partition.rs, growth_caps.rs; serde, serde_json, sha2 (pinned). No new dependency.
+// =============================================================================
+
+use crate::growth_caps::{free_disk_bytes, GrowthCaps, Planned};
+use crate::model::{
+    check_schema, layer_part, segment_names, split_block, valid_part, write_schema_partition, Kv, Model, Schema,
+    TensorRec, MODEL_FILE,
+};
+use crate::partition::{PartitionReader, PartitionWriter, SegmentKind};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// Format name of a lineage record.
+pub const LINEAGE_FORMAT: &str = "nxdb-lineage-v1";
+/// File of the lineage record inside a composed model folder.
+pub const LINEAGE_FILE: &str = "lineage.nxdbp";
+const LINEAGE_SEGMENT: &str = "lineage/json";
+const MAX_LINEAGE_JSON: u64 = 16 << 20;
+const MAX_SOURCES: usize = 8;
+const MAX_SHARED: usize = 200_000;
+/// Smallest mean weight cosine of a source with the first source (nexus-engine `KINSHIP_MIN`, measured there).
+pub const KINSHIP_MIN: f64 = 0.8;
+const KINSHIP_LAYERS: u32 = 8;
+const KINSHIP_ROWS: u64 = 256;
+/// GGML element types the merge may blend.
+const T_F32: u32 = 0;
+const T_F16: u32 = 1;
+const T_BF16: u32 = 30;
+/// Bytes a blend step handles at once (a multiple of 4, so whole elements of every blendable type).
+const BLEND_BLOCK: usize = 1 << 20;
+
+/// How a model was built from others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    MergeLinear,
+    GrowDepth,
+}
+
+/// One source, named by roots only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRec {
+    pub model_root: String,
+    pub source_sha256: String,
+    pub layers: u32,
+    pub family: Option<String>,
+}
+
+/// A partition kept by reference: `part` of the new model is `from_part` of source `from`, root `root`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedPart {
+    pub part: String,
+    pub from: usize,
+    pub from_part: String,
+    pub root: String,
+}
+
+/// Weight kinship of one source with source 0 (mean cosine over `tensors` sampled tensors).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KinshipRec {
+    pub source: usize,
+    pub cosine: f64,
+    pub tensors: usize,
+}
+
+/// One depth segment: layers `[from, to)` of source `source`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DepthSeg {
+    pub source: usize,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// The lineage record of a composed model (`lineage.nxdbp`, segment `lineage/json`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lineage {
+    pub format: String,
+    pub method: Method,
+    pub sources: Vec<SourceRec>,
+    /// Merge weights as given after normalisation (empty for grow).
+    pub weights: Vec<f64>,
+    /// Depth segments in output order (empty for merge).
+    pub segments: Vec<DepthSeg>,
+    pub kinship: Vec<KinshipRec>,
+    /// Root of the new `model.nxdbp`: the output root.
+    pub output_model_root: String,
+    pub shared: Vec<SharedPart>,
+    pub written: Vec<String>,
+    pub parameters: u64,
+}
+
+/// Caps and the numbers a growth step is checked with.
+pub struct Limits<'a> {
+    pub caps: &'a GrowthCaps,
+    /// Bytes already counted against the storage cap (other generations).
+    pub existing_bytes: u64,
+    /// Free bytes on the destination volume; `None` reads them from the destination's parent folder.
+    pub free_override: Option<u64>,
+}
+
+/// What a build wrote, measured.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BuildReport {
+    pub method: Method,
+    pub layers: u32,
+    pub parameters: u64,
+    /// Bytes this build put on disk (every file of the new folder, including the fixed manifest reserves of
+    /// `model.nxdbp`, `lineage.nxdbp` and each written partition: a fixed overhead, about 64 KiB per file).
+    pub bytes_written: u64,
+    /// Tensor payload bytes this build wrote (segments of written partitions): 0 for a depth grow.
+    pub tensor_bytes_written: u64,
+    /// Tensor payload bytes of the whole composed model: what a full copy would write.
+    pub tensor_bytes_total: u64,
+    /// Bytes of partitions kept by reference.
+    pub bytes_shared: u64,
+    /// Size of the model as a GGUF file: what a full copy would write.
+    pub full_copy_bytes: u64,
+    pub shared_parts: usize,
+    pub written_parts: usize,
+    pub output_root: String,
+}
+
+// ----------------------------------------------------------------------------------------------------------------
+// Element codecs (the deterministic merge rule)
+// ----------------------------------------------------------------------------------------------------------------
+
+/// f32 -> f16 bits, round to nearest even; overflow gives infinity (the caller refuses non-finite results first).
+pub fn f32_to_f16(x: f32) -> u16 {
+    let b = x.to_bits();
+    let s = ((b >> 16) & 0x8000) as u16;
+    let e = ((b >> 23) & 0xff) as i32;
+    let m = b & 0x7f_ffff;
+    if e == 0xff {
+        return s | 0x7c00 | if m != 0 { 0x200 } else { 0 };
+    }
+    let ne = e - 127 + 15;
+    if ne >= 0x1f {
+        return s | 0x7c00;
+    }
+    if ne <= 0 {
+        if ne < -10 {
+            return s;
+        }
+        let m24 = m | 0x80_0000;
+        let shift = (14 - ne) as u32;
+        let mut h = (m24 >> shift) as u16;
+        let rem = m24 & ((1 << shift) - 1);
+        let half = 1u32 << (shift - 1);
+        if rem > half || (rem == half && h & 1 == 1) {
+            h += 1;
+        }
+        return s | h;
+    }
+    let mut h = (((ne as u32) << 10) | (m >> 13)) as u16;
+    let rem = m & 0x1fff;
+    if rem > 0x1000 || (rem == 0x1000 && h & 1 == 1) {
+        h += 1;
+    }
+    s | h
+}
+
+/// f16 bits -> f32 (exact).
+pub fn f16_to_f32(h: u16) -> f32 {
+    let s = ((h as u32) & 0x8000) << 16;
+    let e = ((h >> 10) & 0x1f) as u32;
+    let m = (h & 0x3ff) as u32;
+    let bits = match (e, m) {
+        (0, 0) => s,
+        (0, _) => {
+            // Subnormal: normalise.
+            let mut e2 = 127 - 15 + 1;
+            let mut m2 = m;
+            while m2 & 0x400 == 0 {
+                m2 <<= 1;
+                e2 -= 1;
+            }
+            s | ((e2 as u32) << 23) | ((m2 & 0x3ff) << 13)
+        }
+        (0x1f, _) => s | 0x7f80_0000 | (m << 13),
+        _ => s | ((e + 127 - 15) << 23) | (m << 13),
+    };
+    f32::from_bits(bits)
+}
+
+/// f32 -> bf16 bits, round to nearest even (NaN stays NaN).
+pub fn f32_to_bf16(x: f32) -> u16 {
+    let b = x.to_bits();
+    if x.is_nan() {
+        return ((b >> 16) | 0x40) as u16;
+    }
+    let lsb = (b >> 16) & 1;
+    ((b.wrapping_add(0x7fff + lsb)) >> 16) as u16
+}
+
+fn bf16_to_f32(h: u16) -> f32 {
+    f32::from_bits((h as u32) << 16)
+}
+
+fn elem_size(ty: u32) -> Option<usize> {
+    match ty {
+        T_F32 => Some(4),
+        T_F16 | T_BF16 => Some(2),
+        _ => None,
+    }
+}
+
+fn decode(ty: u32, b: &[u8]) -> f64 {
+    match ty {
+        T_F32 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
+        T_F16 => f16_to_f32(u16::from_le_bytes([b[0], b[1]])) as f64,
+        _ => bf16_to_f32(u16::from_le_bytes([b[0], b[1]])) as f64,
+    }
+}
+
+/// Blends one block of equal-length source blocks into `out` by the deterministic rule in the file header.
+///
+/// # Errors
+/// A non-finite result (CWE-682): a merge never writes NaN or infinity it made itself.
+pub fn blend_block(ty: u32, blocks: &[&[u8]], weights: &[f64], out: &mut Vec<u8>) -> Result<(), String> {
+    let es = elem_size(ty).ok_or("tensor type cannot be blended")?;
+    let n = blocks[0].len() / es;
+    out.clear();
+    out.reserve(blocks[0].len());
+    for j in 0..n {
+        let at = j * es;
+        let first = &blocks[0][at..at + es];
+        // Identity rule: all sources agree bitwise, the element is copied (exact; also keeps NaN payloads of inputs).
+        if blocks.iter().all(|b| &b[at..at + es] == first) {
+            out.extend_from_slice(first);
+            continue;
+        }
+        let mut acc = 0f64;
+        for (b, w) in blocks.iter().zip(weights) {
+            acc += w * decode(ty, &b[at..at + es]);
+        }
+        let r = acc as f32;
+        if !acc.is_finite() || !r.is_finite() {
+            return Err("merge produced a non-finite value".into());
+        }
+        match ty {
+            T_F32 => out.extend_from_slice(&r.to_le_bytes()),
+            T_F16 => {
+                let h = f32_to_f16(r);
+                if h & 0x7c00 == 0x7c00 {
+                    return Err("merge produced a value outside the f16 range".into());
+                }
+                out.extend_from_slice(&h.to_le_bytes());
+            }
+            _ => out.extend_from_slice(&f32_to_bf16(r).to_le_bytes()),
+        }
+    }
+    Ok(())
+}
+
+/// A `Read` that yields one blended segment block by block (so the writer never holds a whole tensor).
+struct BlendReader<'a> {
+    readers: &'a mut [PartitionReader],
+    name: String,
+    ty: u32,
+    weights: &'a [f64],
+    len: u64,
+    pos: u64,
+    buf: Vec<u8>,
+    at: usize,
+}
+
+impl Read for BlendReader<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.at == self.buf.len() {
+            if self.pos == self.len {
+                return Ok(0);
+            }
+            let n = (self.len - self.pos).min(BLEND_BLOCK as u64);
+            let io = |m: String| std::io::Error::other(m);
+            let mut blocks = Vec::with_capacity(self.readers.len());
+            for r in self.readers.iter_mut() {
+                blocks.push(
+                    r.read_range(&self.name, self.pos, n, BLEND_BLOCK as u64)
+                        .map_err(|e| io(e.to_string()))?,
+                );
+            }
+            let refs: Vec<&[u8]> = blocks.iter().map(Vec::as_slice).collect();
+            blend_block(self.ty, &refs, self.weights, &mut self.buf).map_err(io)?;
+            self.pos += n;
+            self.at = 0;
+        }
+        let k = (self.buf.len() - self.at).min(out.len());
+        out[..k].copy_from_slice(&self.buf[self.at..self.at + k]);
+        self.at += k;
+        Ok(k)
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------
+// Checks shared by both builds
+// ----------------------------------------------------------------------------------------------------------------
+
+fn source_rec(m: &Model) -> SourceRec {
+    SourceRec {
+        model_root: m.root.clone(),
+        source_sha256: m.schema.source.sha256.clone(),
+        layers: m.schema.layers,
+        family: m.schema.family.clone(),
+    }
+}
+
+fn open_sources(paths: &[&Path]) -> Result<Vec<Model>, String> {
+    if paths.is_empty() || paths.len() > MAX_SOURCES {
+        return Err("between 1 and 8 source models are needed".into());
+    }
+    paths.iter().map(|p| Model::open(p)).collect()
+}
+
+/// Metadata equality for "same shape": every key except `general.*` (names, urls) must match; the architecture too.
+fn same_metadata(a: &[Kv], b: &[Kv]) -> bool {
+    let keep = |k: &&Kv| !k.key.starts_with("general.") || k.key == "general.architecture";
+    a.iter().filter(keep).eq(b.iter().filter(keep))
+}
+
+fn dequant_rows(m: &Model, t: &TensorRec) -> Option<Vec<f64>> {
+    let es = elem_size(t.ggml_type)?;
+    if t.experts.is_some() || t.dims.len() != 2 {
+        return None;
+    }
+    let rows = t.dims[1];
+    let row_bytes = t.bytes / rows;
+    let take = rows.min(KINSHIP_ROWS);
+    let mut r = m.part(&t.part).ok()?;
+    let mut v = Vec::new();
+    for k in 0..take {
+        let row = if take == 1 { 0 } else { k * (rows - 1) / (take - 1) };
+        let b = r.read_range(&t.role, row * row_bytes, row_bytes, row_bytes).ok()?;
+        v.extend(b.chunks_exact(es).map(|c| decode(t.ggml_type, c)));
+    }
+    Some(v)
+}
+
+fn cosine(a: &[f64], b: &[f64]) -> f64 {
+    let (mut d, mut na, mut nb) = (0f64, 0f64, 0f64);
+    for (x, y) in a.iter().zip(b) {
+        d += x * y;
+        na += x * x;
+        nb += y * y;
+    }
+    let c = d / (na.sqrt() * nb.sqrt());
+    // SECURITY: NaN (zero or non-finite weights) counts as 0, so the check fails closed.
+    if c.is_finite() {
+        c
+    } else {
+        0.0
+    }
+}
+
+/// Mean cosine of `other` with `base` over `attn_output.weight` and `ffn_down.weight` of up to 8 evenly spaced
+/// layers (the engine's sample), and how many tensors were comparable. Quantised tensors are not comparable.
+pub fn kinship(base: &Model, other: &Model) -> (f64, usize) {
+    let layers = base.schema.layers.min(other.schema.layers);
+    if layers == 0 {
+        return (0.0, 0);
+    }
+    let n = layers.min(KINSHIP_LAYERS);
+    let (mut sum, mut cnt) = (0f64, 0usize);
+    for k in 0..n {
+        let l = if n == 1 { 0 } else { k * (layers - 1) / (n - 1) };
+        for role in ["attn_output.weight", "ffn_down.weight"] {
+            let name = format!("blk.{l}.{role}");
+            let find = |m: &Model| m.schema.tensors.iter().find(|t| t.name == name).cloned();
+            if let (Some(ta), Some(tb)) = (find(base), find(other)) {
+                if ta.dims == tb.dims && ta.ggml_type == tb.ggml_type {
+                    if let (Some(a), Some(b)) = (dequant_rows(base, &ta), dequant_rows(other, &tb)) {
+                        sum += cosine(&a, &b);
+                        cnt += 1;
+                    }
+                }
+            }
+        }
+    }
+    if cnt == 0 {
+        (0.0, 0)
+    } else {
+        (sum / cnt as f64, cnt)
+    }
+}
+
+fn kinship_all(ms: &[Model]) -> Result<Vec<KinshipRec>, String> {
+    let mut out = Vec::new();
+    for (i, m) in ms.iter().enumerate().skip(1) {
+        let (c, n) = kinship(&ms[0], m);
+        if n == 0 || c < KINSHIP_MIN {
+            return Err(format!(
+                "source {i} is unrelated to source 0 (weight cosine {c:.2} over {n} tensors, need {KINSHIP_MIN}): combine only models of the same parent"
+            ));
+        }
+        out.push(KinshipRec {
+            source: i,
+            cosine: c,
+            tensors: n,
+        });
+    }
+    Ok(out)
+}
+
+fn parameters_of(ts: &[TensorRec]) -> u64 {
+    ts.iter().fold(0u64, |a, t| {
+        a.saturating_add(t.dims.iter().fold(1u64, |p, d| p.saturating_mul(*d)))
+    })
+}
+
+fn align_up(x: u64, a: u64) -> u64 {
+    x.div_ceil(a) * a
+}
+
+/// Reads a partition's root without reading its data.
+fn part_root(path: &Path) -> Result<String, String> {
+    let r = PartitionReader::open(path).map_err(|e| e.to_string())?;
+    Ok(r.manifest().root.clone())
+}
+
+fn dir_bytes(d: &Path) -> Result<u64, String> {
+    let mut n = 0;
+    let mut stack = vec![d.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        for e in std::fs::read_dir(&p).map_err(|_| "cannot list the new model folder")? {
+            let e = e.map_err(|_| "cannot list the new model folder")?;
+            let md = std::fs::symlink_metadata(e.path()).map_err(|_| "cannot stat a file")?;
+            if md.is_dir() {
+                stack.push(e.path());
+            } else {
+                n += md.len();
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// Checks the planned growth against the caps before anything is written.
+fn check_caps(lim: &Limits, dest: &Path, parameters: u64, new_bytes: u64) -> Result<(), String> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let free = lim.free_override.or_else(|| free_disk_bytes(parent));
+    lim.caps.check(
+        &Planned {
+            parameters,
+            new_bytes,
+            existing_bytes: lim.existing_bytes,
+        },
+        free,
+    )
+}
+
+/// Fills in the layout-dependent fields of a composed schema (header length, data start, padding, size, hash) by
+/// measuring the model it describes, and writes `model.nxdbp`. Returns its root.
+fn finish_model(
+    dest: &Path,
+    mut schema: Schema,
+    metadata: &[Kv],
+    refs: &BTreeMap<String, PathBuf>,
+) -> Result<String, String> {
+    let align = schema.source.alignment;
+    // Offsets (relative to the data area) and padding between tensors: zero bytes, aligned.
+    let mut at = 0u64;
+    let n = schema.tensors.len();
+    let mut gaps = vec![0u64; n + 1];
+    for i in 0..n {
+        schema.tensors[i].offset = at;
+        let end = at + schema.tensors[i].bytes;
+        let next = if i + 1 < n { align_up(end, align) } else { end };
+        gaps[i + 1] = next - end;
+        at = next;
+    }
+    schema.source.tensor_order = schema.tensors.iter().map(|t| t.name.clone()).collect();
+    // The header length does not depend on the data layout, so measure it with a model held in memory.
+    schema.source.gap_lens = gaps.clone();
+    let probe = Model::from_parts(dest, schema.clone(), metadata.to_vec(), Vec::new(), refs.clone());
+    let header_len = probe.header_len()?;
+    let data_start = align_up(header_len, align);
+    gaps[0] = data_start - header_len;
+    schema.source.data_start = data_start;
+    schema.source.gap_lens = gaps.clone();
+    let pad = vec![0u8; gaps.iter().sum::<u64>() as usize];
+    schema.source.bytes = data_start + at;
+    check_schema(&schema)?;
+    // Hash of the GGUF these records rebuild (streams every partition once; reads, writes nothing).
+    let probe = Model::from_parts(dest, schema.clone(), metadata.to_vec(), pad.clone(), refs.clone());
+    let (bytes, sha) = probe.stream_hash()?;
+    if bytes != schema.source.bytes {
+        return Err("composed model size does not match its layout".into());
+    }
+    schema.source.sha256 = sha;
+    write_schema_partition(dest, metadata, &schema, &pad)
+}
+
+fn write_lineage(dest: &Path, l: &Lineage) -> Result<(), String> {
+    let json = serde_json::to_vec(l).map_err(|e| e.to_string())?;
+    let mut w = PartitionWriter::create(&dest.join(LINEAGE_FILE), 64 << 10, 65_536).map_err(|e| e.to_string())?;
+    w.set_attr("lineage_format", LINEAGE_FORMAT);
+    w.add_segment(
+        LINEAGE_SEGMENT,
+        SegmentKind::Meta,
+        BTreeMap::new(),
+        &mut &json[..],
+        json.len() as u64,
+    )
+    .map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn report(dest: &Path, l: &Lineage, m: &Model, shared_bytes: u64) -> Result<BuildReport, String> {
+    Ok(BuildReport {
+        method: l.method,
+        layers: m.schema.layers,
+        parameters: l.parameters,
+        bytes_written: dir_bytes(dest)?,
+        tensor_bytes_written: l.written.iter().map(|p| part_bytes(&m.schema, p)).sum(),
+        tensor_bytes_total: m.schema.tensors.iter().map(|t| t.bytes).sum(),
+        bytes_shared: shared_bytes,
+        full_copy_bytes: m.schema.source.bytes,
+        shared_parts: l.shared.len(),
+        written_parts: l.written.len() + 2,
+        output_root: l.output_model_root.clone(),
+    })
+}
+
+fn part_bytes(schema: &Schema, part: &str) -> u64 {
+    schema.tensors.iter().filter(|t| t.part == part).map(|t| t.bytes).sum()
+}
+
+/// Runs `body` on a new folder `dest`; removes the folder if it fails.
+fn in_new_folder<T>(dest: &Path, body: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if std::fs::symlink_metadata(dest).is_ok() {
+        return Err("the model folder exists; refusing to overwrite".into());
+    }
+    std::fs::create_dir(dest).map_err(|_| "cannot create the model folder".to_string())?;
+    let r = body();
+    if r.is_err() {
+        // The folder was created by this call and holds only files this call wrote.
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    r
+}
+
+// ----------------------------------------------------------------------------------------------------------------
+// Grow: depth
+// ----------------------------------------------------------------------------------------------------------------
+
+/// Depth up-scaling: the new model's layers are the listed layer ranges of the sources, in order. Every layer
+/// partition (and the global and row-table partitions of source 0) is kept by reference; no tensor bytes are written.
+///
+/// # Errors
+/// Sources that do not open or are not the same family and width, a range outside its source, per-layer metadata
+/// arrays (refused, since their meaning after stacking is not known), unrelated sources, a cap crossed, or a write
+/// failure. A refusal leaves no folder.
+///
+/// # Security
+/// Caps checked first; sources opened with strict schema checks; only partition paths from the allow-list.
+pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limits) -> Result<BuildReport, String> {
+    let ms = open_sources(sources)?;
+    if segs.is_empty() {
+        return Err("no layer ranges".into());
+    }
+    let base = &ms[0];
+    let arch = base.schema.family.clone().ok_or("source 0 names no architecture")?;
+    for m in &ms {
+        if m.schema.family.as_deref() != Some(arch.as_str()) {
+            return Err("sources are not the same family".into());
+        }
+    }
+    let layer_recs = |m: &Model, l: u32| -> Vec<TensorRec> {
+        m.schema
+            .tensors
+            .iter()
+            .filter(|t| t.layer == Some(l))
+            .cloned()
+            .collect()
+    };
+    let shape = |ts: &[TensorRec]| -> Vec<(String, u32, Vec<u64>)> {
+        ts.iter()
+            .map(|t| (t.role.clone(), t.ggml_type, t.dims.clone()))
+            .collect()
+    };
+    // Reference shape: the first layer of the first segment. Every used layer must match it.
+    let s0 = segs[0];
+    if s0.source >= ms.len() || s0.from >= ms[s0.source].schema.layers {
+        return Err("a layer range is outside its source".into());
+    }
+    let ref_shape = shape(&layer_recs(&ms[s0.source], s0.from));
+    let mut new_layers: Vec<(usize, u32)> = Vec::new();
+    for s in segs {
+        if s.source >= ms.len() || s.from >= s.to || s.to > ms[s.source].schema.layers {
+            return Err("a layer range is outside its source".into());
+        }
+        for l in s.from..s.to {
+            if shape(&layer_recs(&ms[s.source], l)) != ref_shape {
+                return Err("a layer does not have the shape of the first layer".into());
+            }
+            new_layers.push((s.source, l));
+        }
+    }
+    let n_new = u32::try_from(new_layers.len()).map_err(|_| "too many layers")?;
+    // Global tensors of every source must have source 0's shapes (same vocabulary and width).
+    let globals = |m: &Model| -> Vec<(String, u32, Vec<u64>)> {
+        m.schema
+            .tensors
+            .iter()
+            .filter(|t| t.layer.is_none())
+            .map(|t| (t.name.clone(), t.ggml_type, t.dims.clone()))
+            .collect()
+    };
+    let tok = |m: &Model| m.metadata.iter().find(|k| k.key == "tokenizer.ggml.tokens").cloned();
+    for m in &ms[1..] {
+        if globals(m) != globals(base) || tok(m) != tok(base) {
+            return Err("sources differ in vocabulary or global tensors".into());
+        }
+    }
+    // Metadata: block_count set to the new depth; per-layer arrays refused (meaning unknown after stacking).
+    let mut metadata = base.metadata.clone();
+    let bc_key = format!("{arch}.block_count");
+    let mut set = false;
+    for kv in &mut metadata {
+        if kv.key == bc_key && (kv.ty == 4 || kv.ty == 10) {
+            kv.v = serde_json::json!(n_new);
+            set = true;
+        } else if kv.ty == 9 && !kv.key.starts_with("tokenizer.") {
+            let len = kv.v.get("values").and_then(|v| v.as_array()).map_or(0, Vec::len) as u32;
+            if len == base.schema.layers && len > 1 {
+                return Err("a per-layer metadata array cannot be stacked".into());
+            }
+        }
+    }
+    if !set {
+        return Err("the metadata has no integer block_count".into());
+    }
+    let kin = kinship_all(&ms)?;
+    // Tensor records of the new model: globals in source order, then every new layer.
+    let mut tensors: Vec<TensorRec> = base
+        .schema
+        .tensors
+        .iter()
+        .filter(|t| t.layer.is_none())
+        .cloned()
+        .collect();
+    let mut shared: Vec<SharedPart> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for t in &tensors {
+        if seen.insert(t.part.clone()) {
+            shared.push(SharedPart {
+                part: t.part.clone(),
+                from: 0,
+                from_part: t.part.clone(),
+                root: String::new(),
+            });
+        }
+    }
+    for (i, (si, l)) in new_layers.iter().enumerate() {
+        let i = i as u32;
+        let part = layer_part(i);
+        for t in layer_recs(&ms[*si], *l) {
+            if split_block(&t.name) != Some((*l, t.role.as_str())) {
+                return Err("a layer tensor is not named blk.N.role".into());
+            }
+            tensors.push(TensorRec {
+                name: format!("blk.{i}.{}", t.role),
+                layer: Some(i),
+                part: part.clone(),
+                ..t
+            });
+        }
+        shared.push(SharedPart {
+            part,
+            from: *si,
+            from_part: layer_part(*l),
+            root: String::new(),
+        });
+    }
+    let mut schema = base.schema.clone();
+    schema.layers = n_new;
+    schema.tensors = tensors;
+    let parameters = parameters_of(&schema.tensors);
+    // Roots of the shared partitions, read from the sources (manifest only).
+    let mut refs: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut shared_bytes = 0u64;
+    for s in &mut shared {
+        let path = ms[s.from].dir().join(&s.from_part);
+        s.root = part_root(&path)?;
+        refs.insert(s.part.clone(), path);
+        shared_bytes += part_bytes(&schema, &s.part);
+    }
+    // Caps before the first byte: new bytes are the schema, metadata and lineage (a generous bound, 1 MiB + JSON).
+    let meta_est =
+        serde_json::to_vec(&metadata).map_or(0, |v| v.len() as u64) + 4096 * (schema.tensors.len() as u64 + 16);
+    check_caps(lim, dest, parameters, meta_est + (1 << 20))?;
+    in_new_folder(dest, || {
+        if n_new > 0 {
+            std::fs::create_dir(dest.join("layers")).map_err(|_| "cannot create layers/")?;
+        }
+        let root = finish_model(dest, schema, &metadata, &refs)?;
+        let l = Lineage {
+            format: LINEAGE_FORMAT.into(),
+            method: Method::GrowDepth,
+            sources: ms.iter().map(source_rec).collect(),
+            weights: Vec::new(),
+            segments: segs.to_vec(),
+            kinship: kin,
+            output_model_root: root,
+            shared,
+            written: vec![MODEL_FILE.into()],
+            parameters,
+        };
+        write_lineage(dest, &l)?;
+        let m = open_composed(dest, sources)?.0;
+        report(dest, &l, &m, shared_bytes)
+    })
+}
+
+// ----------------------------------------------------------------------------------------------------------------
+// Merge: linear
+// ----------------------------------------------------------------------------------------------------------------
+
+/// Linear merge of 2..=8 same-shape models: `weights` (positive, finite, normalised to sum 1) blend the F32 / F16 /
+/// BF16 tensors by the deterministic rule in the file header. A partition identical in every source is kept by
+/// reference; a quantised tensor must be byte-identical in every source or the merge is refused.
+///
+/// # Errors
+/// Fewer than two sources, a weight count or value out of range, sources that differ in shape or metadata, unrelated
+/// sources (kinship), a quantised tensor that differs, a cap crossed, a non-finite result, or a write failure.
+///
+/// # Security
+/// Caps checked before any write; the new folder is removed on failure; every source chunk read is verified.
+pub fn merge_linear(sources: &[&Path], weights: &[f64], dest: &Path, lim: &Limits) -> Result<BuildReport, String> {
+    let ms = open_sources(sources)?;
+    if ms.len() < 2 || weights.len() != ms.len() {
+        return Err("a merge needs 2 to 8 sources and one weight each".into());
+    }
+    if weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+        return Err("weights must be positive and finite".into());
+    }
+    let total: f64 = weights.iter().sum();
+    let w: Vec<f64> = weights.iter().map(|x| x / total).collect();
+    let base = &ms[0];
+    for m in &ms[1..] {
+        let same = m.schema.family == base.schema.family
+            && m.schema.layers == base.schema.layers
+            && m.schema.tensors.len() == base.schema.tensors.len()
+            && m.schema.tensors.iter().zip(&base.schema.tensors).all(|(a, b)| {
+                (
+                    &a.name,
+                    &a.kind,
+                    a.layer,
+                    &a.role,
+                    a.ggml_type,
+                    &a.dims,
+                    a.bytes,
+                    a.experts,
+                    &a.part,
+                ) == (
+                    &b.name,
+                    &b.kind,
+                    b.layer,
+                    &b.role,
+                    b.ggml_type,
+                    &b.dims,
+                    b.bytes,
+                    b.experts,
+                    &b.part,
+                )
+            })
+            && same_metadata(&m.metadata, &base.metadata);
+        if !same {
+            return Err("sources differ in shape or metadata: a linear merge needs the same architecture".into());
+        }
+    }
+    let kin = kinship_all(&ms)?;
+    // Which partitions are identical in every source (roots only), and which tensors need blending.
+    let parts: BTreeSet<&str> = base.schema.tensors.iter().map(|t| t.part.as_str()).collect();
+    let mut shared: Vec<SharedPart> = Vec::new();
+    let mut refs: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut to_write: Vec<&str> = Vec::new();
+    let mut shared_bytes = 0u64;
+    for p in &parts {
+        let roots: Vec<String> = ms
+            .iter()
+            .map(|m| part_root(&m.dir().join(p)))
+            .collect::<Result<_, _>>()?;
+        if roots.iter().all(|r| *r == roots[0]) {
+            let path = base.dir().join(p);
+            refs.insert((*p).into(), path);
+            shared.push(SharedPart {
+                part: (*p).into(),
+                from: 0,
+                from_part: (*p).into(),
+                root: roots[0].clone(),
+            });
+            shared_bytes += part_bytes(&base.schema, p);
+        } else {
+            to_write.push(p);
+        }
+    }
+    // A tensor that differs between sources must be blendable.
+    for t in base
+        .schema
+        .tensors
+        .iter()
+        .filter(|t| to_write.contains(&t.part.as_str()))
+    {
+        if elem_size(t.ggml_type).is_none() {
+            for name in segment_names(t) {
+                let roots: Vec<String> = ms
+                    .iter()
+                    .map(|m| {
+                        let r = m.part(&t.part)?;
+                        r.segment(&name)
+                            .map(|s| s.root.clone())
+                            .ok_or_else(|| "segment missing".to_string())
+                    })
+                    .collect::<Result<_, _>>()?;
+                if roots.iter().any(|r| *r != roots[0]) {
+                    return Err(format!(
+                        "tensor {} is quantised and differs between sources: refused",
+                        t.name
+                    ));
+                }
+            }
+        }
+    }
+    let new_bytes: u64 = to_write.iter().map(|p| part_bytes(&base.schema, p)).sum::<u64>()
+        + serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64)
+        + 4096 * (base.schema.tensors.len() as u64 + 16)
+        + (1 << 20);
+    let parameters = parameters_of(&base.schema.tensors);
+    check_caps(lim, dest, parameters, new_bytes)?;
+    in_new_folder(dest, || {
+        if base.schema.layers > 0 {
+            std::fs::create_dir(dest.join("layers")).map_err(|_| "cannot create layers/")?;
+        }
+        for p in &to_write {
+            write_blended_part(&ms, p, &w, dest)?;
+        }
+        let root = finish_model(dest, base.schema.clone(), &base.metadata, &refs)?;
+        let mut written: Vec<String> = to_write.iter().map(|p| (*p).to_string()).collect();
+        written.push(MODEL_FILE.into());
+        let l = Lineage {
+            format: LINEAGE_FORMAT.into(),
+            method: Method::MergeLinear,
+            sources: ms.iter().map(source_rec).collect(),
+            weights: w.clone(),
+            segments: Vec::new(),
+            kinship: kin,
+            output_model_root: root,
+            shared,
+            written,
+            parameters,
+        };
+        write_lineage(dest, &l)?;
+        let m = open_composed(dest, sources)?.0;
+        report(dest, &l, &m, shared_bytes)
+    })
+}
+
+/// Writes one partition of the merged model: every tensor segment blended (or copied when quantised and identical).
+fn write_blended_part(ms: &[Model], part: &str, w: &[f64], dest: &Path) -> Result<(), String> {
+    let base = &ms[0];
+    let ts: Vec<&TensorRec> = base.schema.tensors.iter().filter(|t| t.part == part).collect();
+    let chunk = if part == "rows.nxdbp" { 64 << 10 } else { 1 << 20 };
+    let segs: u64 = ts.iter().map(|t| t.experts.unwrap_or(1)).sum();
+    let total: u64 = ts.iter().map(|t| t.bytes).sum();
+    let reserve = 65_536 + (total / chunk + segs) * 72 + segs * 512;
+    let mut readers: Vec<PartitionReader> = ms.iter().map(|m| m.part(part)).collect::<Result<_, _>>()?;
+    let mut out = PartitionWriter::create(&dest.join(part), chunk, reserve).map_err(|e| e.to_string())?;
+    for (k, v) in &readers[0].manifest().attrs.clone() {
+        out.set_attr(k, v);
+    }
+    for t in ts {
+        for name in segment_names(t) {
+            let entry = readers[0].segment(&name).ok_or("segment missing")?.clone();
+            if elem_size(t.ggml_type).is_some() {
+                let mut br = BlendReader {
+                    readers: &mut readers,
+                    name: name.clone(),
+                    ty: t.ggml_type,
+                    weights: w,
+                    len: entry.length,
+                    pos: 0,
+                    buf: Vec::new(),
+                    at: 0,
+                };
+                out.add_segment(&name, entry.kind, entry.attrs.clone(), &mut br, entry.length)
+                    .map_err(|e| e.to_string())?;
+            } else {
+                // Quantised and identical in every source (checked before the write): copy the source's bytes.
+                let bytes = readers[0]
+                    .read_range(&name, 0, entry.length, entry.length)
+                    .map_err(|e| e.to_string())?;
+                out.add_segment(&name, entry.kind, entry.attrs.clone(), &mut &bytes[..], entry.length)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    out.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------------------------------------------
+// Open and verify a composed model
+// ----------------------------------------------------------------------------------------------------------------
+
+/// Reads and checks a lineage record from a composed model folder.
+pub fn read_lineage(dest: &Path) -> Result<Lineage, String> {
+    let mut r = PartitionReader::open(&dest.join(LINEAGE_FILE)).map_err(|e| format!("no lineage record: {e}"))?;
+    let len = r.segment(LINEAGE_SEGMENT).ok_or("lineage record has no body")?.length;
+    if len > MAX_LINEAGE_JSON {
+        return Err("lineage record above its cap".into());
+    }
+    let b = r
+        .read_range(LINEAGE_SEGMENT, 0, len, MAX_LINEAGE_JSON)
+        .map_err(|e| e.to_string())?;
+    let l: Lineage = serde_json::from_slice(&b).map_err(|_| "lineage record refused")?;
+    if l.format != LINEAGE_FORMAT
+        || l.sources.is_empty()
+        || l.sources.len() > MAX_SOURCES
+        || l.shared.len() > MAX_SHARED
+    {
+        return Err("lineage record refused".into());
+    }
+    if l.shared
+        .iter()
+        .any(|s| !valid_part(&s.part) || !valid_part(&s.from_part) || s.from >= l.sources.len())
+        || l.written.iter().any(|p| p != MODEL_FILE && !valid_part(p))
+    {
+        return Err("lineage record names a partition outside the allow-list".into());
+    }
+    Ok(l)
+}
+
+/// Opens a composed model: `sources` are the source model folders in the order of the lineage record. Each source's
+/// model root and each shared partition's root must equal what the record names, or the open is refused.
+///
+/// # Security
+/// Substituting a source or a shared partition is detected by its Merkle root (NIST SI-7, CWE-345); a path in the
+/// record is never followed (there are none).
+pub fn open_composed(dest: &Path, sources: &[&Path]) -> Result<(Model, Lineage), String> {
+    let l = read_lineage(dest)?;
+    if sources.len() != l.sources.len() {
+        return Err("the number of source folders differs from the lineage record".into());
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for (p, rec) in sources.iter().zip(&l.sources) {
+        let m = Model::open(p)?;
+        if m.root != rec.model_root {
+            return Err("a source model is not the one the lineage record names".into());
+        }
+        dirs.push(p.to_path_buf());
+    }
+    let mut refs = BTreeMap::new();
+    for s in &l.shared {
+        let path = dirs[s.from].join(&s.from_part);
+        if part_root(&path)? != s.root {
+            return Err("a shared partition does not match its recorded root".into());
+        }
+        refs.insert(s.part.clone(), path);
+    }
+    let m = Model::open_with_refs(dest, refs)?;
+    if m.root != l.output_model_root {
+        return Err("the model schema is not the one the lineage record names".into());
+    }
+    Ok((m, l))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::import_gguf;
+
+    fn xs(seed: u64, n: usize) -> Vec<f32> {
+        let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                ((s >> 40) as f32 / (1u64 << 23) as f32) - 1.0
+            })
+            .collect()
+    }
+
+    fn enc(ty: u32, v: &[f32]) -> Vec<u8> {
+        v.iter()
+            .flat_map(|x| match ty {
+                T_F32 => x.to_le_bytes().to_vec(),
+                T_F16 => f32_to_f16(*x).to_le_bytes().to_vec(),
+                _ => f32_to_bf16(*x).to_le_bytes().to_vec(),
+            })
+            .collect()
+    }
+
+    fn put_str(h: &mut Vec<u8>, s: &str) {
+        h.extend((s.len() as u64).to_le_bytes());
+        h.extend(s.as_bytes());
+    }
+
+    /// Layer tensors: (role, dims). Globals: token table (rows), output norm, optional quantised extra.
+    const LROLES: [(&str, [u64; 2]); 3] = [
+        ("attn_output.weight", [8, 8]),
+        ("ffn_down.weight", [16, 8]),
+        ("attn_norm.weight", [8, 1]),
+    ];
+    type Layer = Vec<Vec<f32>>;
+
+    fn layer_vals(seed: u64, noise: f32, l: u64) -> Layer {
+        LROLES
+            .iter()
+            .enumerate()
+            .map(|(i, (_, d))| {
+                let n = (d[0] * d[1]) as usize;
+                let a = xs(100 + l * 10 + i as u64, n);
+                let b = xs(seed * 7777 + l * 10 + i as u64, n);
+                a.iter().zip(&b).map(|(x, y)| x + noise * y).collect()
+            })
+            .collect()
+    }
+
+    /// A GGUF of `layers` (each three tensors), globals, element type `ty`, optional quantised extra tensor.
+    fn gguf(layers: &[Layer], glob: &[Vec<f32>], ty: u32, q: Option<&[u8]>) -> Vec<u8> {
+        struct T {
+            name: String,
+            dims: Vec<u64>,
+            ty: u32,
+            data: Vec<u8>,
+        }
+        let mut ts = vec![
+            T {
+                name: "token_embd.weight".into(),
+                dims: vec![8, 10],
+                ty,
+                data: enc(ty, &glob[0]),
+            },
+            T {
+                name: "output_norm.weight".into(),
+                dims: vec![8],
+                ty,
+                data: enc(ty, &glob[1]),
+            },
+        ];
+        if let Some(q) = q {
+            ts.push(T {
+                name: "rope_freqs.weight".into(),
+                dims: vec![32, 2],
+                ty: 8,
+                data: q.to_vec(),
+            });
+        }
+        for (l, ly) in layers.iter().enumerate() {
+            for (i, (role, d)) in LROLES.iter().enumerate() {
+                let dims = if d[1] == 1 { vec![d[0]] } else { d.to_vec() };
+                ts.push(T {
+                    name: format!("blk.{l}.{role}"),
+                    dims,
+                    ty,
+                    data: enc(ty, &ly[i]),
+                });
+            }
+        }
+        let mut h = Vec::new();
+        h.extend(0x4655_4747u32.to_le_bytes());
+        h.extend(3u32.to_le_bytes());
+        h.extend((ts.len() as u64).to_le_bytes());
+        h.extend(3u64.to_le_bytes());
+        put_str(&mut h, "general.architecture");
+        h.extend(8u32.to_le_bytes());
+        put_str(&mut h, "testarch");
+        put_str(&mut h, "testarch.block_count");
+        h.extend(4u32.to_le_bytes());
+        h.extend((layers.len() as u32).to_le_bytes());
+        put_str(&mut h, "tokenizer.ggml.tokens");
+        h.extend(9u32.to_le_bytes());
+        h.extend(8u32.to_le_bytes());
+        h.extend(3u64.to_le_bytes());
+        for s in ["a", "b", "c"] {
+            put_str(&mut h, s);
+        }
+        let mut off = 0u64;
+        let mut offs = Vec::new();
+        for t in &ts {
+            offs.push(off);
+            off = (off + t.data.len() as u64).div_ceil(32) * 32;
+        }
+        for (t, o) in ts.iter().zip(&offs) {
+            put_str(&mut h, &t.name);
+            h.extend((t.dims.len() as u32).to_le_bytes());
+            for d in &t.dims {
+                h.extend(d.to_le_bytes());
+            }
+            h.extend(t.ty.to_le_bytes());
+            h.extend(o.to_le_bytes());
+        }
+        while h.len() % 32 != 0 {
+            h.push(0);
+        }
+        for (t, o) in ts.iter().zip(&offs) {
+            let _ = o;
+            h.extend(&t.data);
+            while h.len() % 32 != 0 && t.name != ts.last().unwrap().name {
+                h.push(0);
+            }
+        }
+        h
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-lin-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn globals(seed: u64) -> Vec<Vec<f32>> {
+        vec![xs(seed, 80), xs(seed + 1, 8)]
+    }
+
+    fn model(d: &Path, name: &str, layers: &[Layer], glob: &[Vec<f32>], ty: u32, q: Option<&[u8]>) -> PathBuf {
+        let f = d.join(format!("{name}.gguf"));
+        std::fs::write(&f, gguf(layers, glob, ty, q)).unwrap();
+        let out = d.join(name);
+        import_gguf(&f, &out).unwrap();
+        out
+    }
+
+    fn open_lim(caps: &GrowthCaps) -> Limits<'_> {
+        Limits {
+            caps,
+            existing_bytes: 0,
+            free_override: Some(u64::MAX),
+        }
+    }
+
+    #[test]
+    fn f16_codec_matches_a_brute_force_nearest_even_reference() {
+        // Reference: nearest finite f16 by enumeration, ties to the even code.
+        let table: Vec<(u16, f32)> = (0..=0xffffu16)
+            .map(|h| (h, f16_to_f32(h)))
+            .filter(|(_, v)| v.is_finite())
+            .collect();
+        let mut probes = xs(5, 4000);
+        probes.extend(xs(6, 2000).iter().map(|x| x * 1e-6));
+        probes.extend([0.0, 1.0, 65504.0, 1e-8, 6.0e-8, 3.0e-8]);
+        for p in probes {
+            let got = f32_to_f16(p);
+            let best =
+                table
+                    .iter()
+                    .map(|(h, v)| (((*v as f64) - p as f64).abs(), *h))
+                    .fold((f64::MAX, 0u16), |a, b| {
+                        if b.0 < a.0
+                            || (b.0 == a.0
+                                && b.1 & 1 == 0
+                                && a.1 & 1 == 1
+                                && (b.1 & 0x7fff) != 0
+                                && (a.1 & 0x7fff) != 0)
+                        {
+                            b
+                        } else {
+                            a
+                        }
+                    });
+            assert_eq!((f16_to_f32(got) as f64 - p as f64).abs(), best.0, "{p}");
+        }
+        assert_eq!(f32_to_f16(1.0), 0x3c00);
+        assert_eq!(f32_to_bf16(1.0), 0x3f80);
+    }
+
+    #[test]
+    fn depth_grow_writes_no_tensor_bytes_and_equals_the_reference_gguf() {
+        let d = tmp("depth");
+        let layers: Vec<Layer> = (0..4).map(|l| layer_vals(0, 0.0, l)).collect();
+        let g = globals(1);
+        let src = model(&d, "src", &layers, &g, T_F32, None);
+        let caps = GrowthCaps::default();
+        let rep = grow_depth(
+            &[&src],
+            &[
+                DepthSeg {
+                    source: 0,
+                    from: 0,
+                    to: 3,
+                },
+                DepthSeg {
+                    source: 0,
+                    from: 1,
+                    to: 4,
+                },
+            ],
+            &d.join("grown"),
+            &open_lim(&caps),
+        )
+        .unwrap();
+        assert_eq!(rep.layers, 6);
+        // Reference: the same layers stacked by hand, built as a plain GGUF.
+        let stacked: Vec<Layer> = [0, 1, 2, 1, 2, 3].iter().map(|l| layers[*l].clone()).collect();
+        let want = gguf(&stacked, &g, T_F32, None);
+        let (m, lin) = open_composed(&d.join("grown"), &[&src]).unwrap();
+        m.export_gguf(&d.join("out.gguf")).unwrap();
+        assert_eq!(
+            std::fs::read(d.join("out.gguf")).unwrap(),
+            want,
+            "bytes equal the by-hand stacking"
+        );
+        assert_eq!(lin.method, Method::GrowDepth);
+        assert_eq!(lin.shared.len(), 6 + 2, "six layers plus globals and rows by reference");
+        assert_eq!(rep.tensor_bytes_written, 0, "{rep:?}");
+        assert!(
+            rep.tensor_bytes_total > 0 && rep.bytes_shared == rep.tensor_bytes_total,
+            "{rep:?}"
+        );
+        assert!(
+            !d.join("grown/layers").read_dir().unwrap().any(|_| true),
+            "no layer partition is written"
+        );
+        println!("depth grow: {rep:?}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn caps_refuse_before_any_write_and_leave_no_folder() {
+        let d = tmp("caps");
+        let layers: Vec<Layer> = (0..4).map(|l| layer_vals(0, 0.0, l)).collect();
+        let src = model(&d, "src", &layers, &globals(1), T_F32, None);
+        let seg = [
+            DepthSeg {
+                source: 0,
+                from: 0,
+                to: 4,
+            },
+            DepthSeg {
+                source: 0,
+                from: 0,
+                to: 4,
+            },
+        ];
+        let p = GrowthCaps {
+            max_parameters: Some(10),
+            ..GrowthCaps::default()
+        };
+        assert!(grow_depth(&[&src], &seg, &d.join("g1"), &open_lim(&p))
+            .unwrap_err()
+            .contains("parameter cap"));
+        let s = GrowthCaps {
+            max_storage_bytes: Some(100),
+            ..GrowthCaps::default()
+        };
+        assert!(grow_depth(&[&src], &seg, &d.join("g2"), &open_lim(&s))
+            .unwrap_err()
+            .contains("storage cap"));
+        let f = GrowthCaps::default();
+        let lim = Limits {
+            caps: &f,
+            existing_bytes: 0,
+            free_override: Some(1000),
+        };
+        assert!(grow_depth(&[&src], &seg, &d.join("g3"), &lim)
+            .unwrap_err()
+            .contains("kept free"));
+        for n in ["g1", "g2", "g3"] {
+            assert!(!d.join(n).exists());
+        }
+        // Within the caps it works, and the existing bytes count against the storage cap.
+        let ok = GrowthCaps {
+            max_parameters: Some(10_000),
+            max_storage_bytes: Some(10 << 20),
+            min_free_disk_bytes: 0,
+        };
+        assert!(grow_depth(&[&src], &seg, &d.join("g4"), &open_lim(&ok)).is_ok());
+        let lim = Limits {
+            caps: &ok,
+            existing_bytes: 10 << 20,
+            free_override: Some(u64::MAX),
+        };
+        assert!(grow_depth(&[&src], &seg, &d.join("g5"), &lim).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn reference_merge(ty: u32, a: &[f32], b: &[f32], w: [f64; 2]) -> Vec<u8> {
+        let table: Vec<(u16, f32)> = (0..=0xffffu16)
+            .map(|h| (h, f16_to_f32(h)))
+            .filter(|(_, v)| v.is_finite())
+            .collect();
+        let (ea, eb) = (enc(ty, a), enc(ty, b));
+        let sz = if ty == T_F32 { 4 } else { 2 };
+        let dec = |e: &[u8], i: usize| -> f64 {
+            match ty {
+                T_F32 => f32::from_le_bytes(e[i * 4..i * 4 + 4].try_into().unwrap()) as f64,
+                T_F16 => f16_to_f32(u16::from_le_bytes([e[i * 2], e[i * 2 + 1]])) as f64,
+                _ => f32::from_bits((u16::from_le_bytes([e[i * 2], e[i * 2 + 1]]) as u32) << 16) as f64,
+            }
+        };
+        let mut out = Vec::new();
+        for i in 0..a.len() {
+            if ea[i * sz..i * sz + sz] == eb[i * sz..i * sz + sz] {
+                out.extend(&ea[i * sz..i * sz + sz]);
+                continue;
+            }
+            let r = (w[0] * dec(&ea, i) + w[1] * dec(&eb, i)) as f32;
+            match ty {
+                T_F32 => out.extend(r.to_le_bytes()),
+                T_F16 => {
+                    let mut best = (f64::MAX, 0u16);
+                    for (h, v) in &table {
+                        let e = ((*v as f64) - r as f64).abs();
+                        if e < best.0 || (e == best.0 && h & 1 == 0) {
+                            best = (e, *h);
+                        }
+                    }
+                    out.extend(best.1.to_le_bytes());
+                }
+                _ => {
+                    // bf16: nearest of the two neighbours by truncation, ties to even.
+                    let lo = (r.to_bits() >> 16) as u16;
+                    let (vl, vh) = (bf16_to_f32(lo) as f64, bf16_to_f32(lo.wrapping_add(1)) as f64);
+                    let (dl, dh) = ((r as f64 - vl).abs(), (vh - r as f64).abs());
+                    let pick = if dl < dh || (dl == dh && lo & 1 == 0) {
+                        lo
+                    } else {
+                        lo.wrapping_add(1)
+                    };
+                    out.extend(pick.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn linear_merge_matches_the_reference_for_f32_f16_and_bf16() {
+        for ty in [T_F32, T_F16, T_BF16] {
+            let d = tmp(&format!("merge{ty}"));
+            let la: Vec<Layer> = (0..3).map(|l| layer_vals(0, 0.0, l)).collect();
+            // B: the same parent, layers 1 and 2 changed a little; globals and layer 0 identical.
+            let lb: Vec<Layer> = (0..3)
+                .map(|l| if l == 0 { la[0].clone() } else { layer_vals(3, 0.05, l) })
+                .collect();
+            let g = globals(1);
+            let a = model(&d, "a", &la, &g, ty, None);
+            let b = model(&d, "b", &lb, &g, ty, None);
+            let caps = GrowthCaps::default();
+            let rep = merge_linear(&[&a, &b], &[1.0, 3.0], &d.join("m"), &open_lim(&caps)).unwrap();
+            let blended: Vec<Layer> = (0..3)
+                .map(|l| {
+                    (0..3)
+                        .map(|i| bytes_to_vals(ty, &reference_merge(ty, &la[l][i], &lb[l][i], [0.25, 0.75])))
+                        .collect()
+                })
+                .collect();
+            // Re-encoding the reference values is exact (they are already in the type's grid).
+            let want = gguf(&blended, &g, ty, None);
+            let (m, lin) = open_composed(&d.join("m"), &[&a, &b]).unwrap();
+            m.export_gguf(&d.join("out.gguf")).unwrap();
+            assert_eq!(std::fs::read(d.join("out.gguf")).unwrap(), want, "type {ty}");
+            // Finding: partition attrs (the source file's SHA-256) are part of a partition root, so partitions of
+            // two different GGUF imports never share a root: a merge of separate imports shares nothing.
+            assert!(lin.shared.is_empty());
+            assert_eq!(rep.tensor_bytes_written, rep.tensor_bytes_total, "{rep:?}");
+            // The same GGUF imported twice has equal partition roots: a merge of the two shares every partition and,
+            // by the identity rule, reproduces the source exactly.
+            if ty == T_F32 {
+                let a2 = model(&d, "a2", &la, &g, ty, None);
+                let r2 = merge_linear(&[&a, &a2], &[1.0, 1.0], &d.join("m2"), &open_lim(&caps)).unwrap();
+                assert_eq!((r2.tensor_bytes_written, r2.shared_parts), (0, 5), "{r2:?}");
+                let (m2, _) = open_composed(&d.join("m2"), &[&a, &a2]).unwrap();
+                m2.export_gguf(&d.join("o2.gguf")).unwrap();
+                assert_eq!(std::fs::read(d.join("o2.gguf")).unwrap(), gguf(&la, &g, ty, None));
+            }
+            println!("merge type {ty}: {rep:?}");
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    fn bytes_to_vals(ty: u32, b: &[u8]) -> Vec<f32> {
+        match ty {
+            T_F32 => b.chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
+            T_F16 => b
+                .chunks(2)
+                .map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]])))
+                .collect(),
+            _ => b
+                .chunks(2)
+                .map(|c| bf16_to_f32(u16::from_le_bytes([c[0], c[1]])))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn unrelated_quantised_and_tampered_inputs_are_refused() {
+        let d = tmp("refuse");
+        let la: Vec<Layer> = (0..2).map(|l| layer_vals(0, 0.0, l)).collect();
+        let a = model(&d, "a", &la, &globals(1), T_F32, None);
+        let caps = GrowthCaps::default();
+        // Unrelated weights (cosine near 0).
+        let lu: Vec<Layer> = (0..2)
+            .map(|l| {
+                (0..3)
+                    .map(|i| xs(900 + l * 3 + i, LROLES[i as usize].1.iter().product::<u64>() as usize))
+                    .collect()
+            })
+            .collect();
+        let u = model(&d, "u", &lu, &globals(1), T_F32, None);
+        let e = merge_linear(&[&a, &u], &[1.0, 1.0], &d.join("m1"), &open_lim(&caps)).unwrap_err();
+        assert!(e.contains("unrelated"), "{e}");
+        assert!(!d.join("m1").exists());
+        // Quantised tensor that differs: refused; identical: carried over.
+        let q1 = vec![1u8; 68];
+        let mut q2 = q1.clone();
+        q2[5] = 9;
+        let lb: Vec<Layer> = (0..2).map(|l| layer_vals(3, 0.05, l)).collect();
+        let qa = model(&d, "qa", &la, &globals(1), T_F32, Some(&q1));
+        let qb = model(&d, "qb", &lb, &globals(1), T_F32, Some(&q2));
+        let qc = model(&d, "qc", &lb, &globals(1), T_F32, Some(&q1));
+        let e = merge_linear(&[&qa, &qb], &[1.0, 1.0], &d.join("m2"), &open_lim(&caps)).unwrap_err();
+        assert!(e.contains("quantised"), "{e}");
+        assert!(merge_linear(&[&qa, &qc], &[1.0, 1.0], &d.join("m3"), &open_lim(&caps)).is_ok());
+        // Bad weights, one source, different shapes.
+        let b = model(&d, "b", &lb, &globals(1), T_F32, None);
+        assert!(merge_linear(&[&a, &b], &[1.0, -1.0], &d.join("m4"), &open_lim(&caps)).is_err());
+        assert!(merge_linear(&[&a], &[1.0], &d.join("m5"), &open_lim(&caps)).is_err());
+        let a3: Vec<Layer> = (0..3).map(|l| layer_vals(0, 0.0, l)).collect();
+        let c = model(&d, "c3", &a3, &globals(1), T_F32, None);
+        assert!(merge_linear(&[&a, &c], &[1.0, 1.0], &d.join("m6"), &open_lim(&caps)).is_err());
+        // Tamper: a shared partition changed in the source, or a different source offered.
+        let seg = [
+            DepthSeg {
+                source: 0,
+                from: 0,
+                to: 2,
+            },
+            DepthSeg {
+                source: 0,
+                from: 0,
+                to: 2,
+            },
+        ];
+        grow_depth(&[&a], &seg, &d.join("g"), &open_lim(&caps)).unwrap();
+        assert!(open_composed(&d.join("g"), &[&b]).is_err(), "wrong source");
+        assert!(open_composed(&d.join("g"), &[&a, &a]).is_err(), "wrong count");
+        let p = a.join("layers/l00001.nxdbp");
+        let mut bytes = std::fs::read(&p).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x10;
+        std::fs::write(&p, bytes).unwrap();
+        // Opening checks roots (manifests); the changed data byte is caught when the chunk is read and verified.
+        let (gm, _) = open_composed(&d.join("g"), &[&a]).unwrap();
+        assert!(
+            gm.verify_rebuild().is_err(),
+            "a changed shared partition is detected on read"
+        );
+        // A swapped partition (another manifest) is caught at open by its root.
+        std::fs::copy(b.join("layers/l00001.nxdbp"), &p).unwrap();
+        assert!(
+            open_composed(&d.join("g"), &[&a]).is_err(),
+            "a swapped shared partition is detected at open"
+        );
+        // Existing folder never overwritten.
+        assert!(grow_depth(&[&b], &seg, &d.join("g"), &open_lim(&caps)).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

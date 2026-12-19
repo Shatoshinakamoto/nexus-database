@@ -23,6 +23,8 @@
 //            - lookup:      lookup-native reads by key: verified-chunk cache, batch, prefetch, MoE experts, placement (NXDB-61)
 //            - hetero:      kinds sidecar, executor picking, bundles of many models and families (NXDB-45)
 //            - nxm_interop: NXDB folders as declared `.nxm` v2.1 components, `.nexus` read-only extent view (NXDB-44)
+//            - growth_caps: the two growth caps (parameters, storage) and the free-disk floor (NXDB-47/48)
+//            - lineage:     Merge / Grow kept by reference: lineage records, shared partitions, caps (NXDB-47)
 //            - mcp:         read-only MCP server over stores, partitions, guards and bounds (NXDB-19)
 //            - wear:        per-drive daily write-wear budget and ledger (NXDB-25)
 //            - safeguards:  card and dataset safeguard detectors (NXDB-9f)
@@ -99,6 +101,7 @@ pub mod families;
 pub mod feasibility;
 pub mod formats;
 pub mod gguf;
+pub mod growth_caps;
 pub mod guards;
 pub mod knowledge;
 pub mod lessons;
@@ -110,6 +113,7 @@ pub mod universal_matrix;
 pub mod lookup;
 /// NXDB-45: per-partition family / modality / executor / layer-kind records, executor picking, multi-model bundles.
 pub mod hetero;
+pub mod lineage;
 pub mod mcp;
 /// NXDB-58.4: the embodied body's MCP tools (atlas, ledger, code graph; nexus-embodb names).
 pub mod mcp_body;
