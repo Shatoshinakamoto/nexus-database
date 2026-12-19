@@ -1,0 +1,97 @@
+{
+  "snapshot_root": "e8ec6bdeccee68891a9bfb4d58e63467057b05cb3f356052f257f33d71f4002e",
+  "snapshot_files": 202,
+  "snapshot_bytes": 21680689,
+  "server_verify_seconds": 0.029461661,
+  "questions": 300,
+  "modes": [
+    {
+      "mode": "local",
+      "bytes_transferred": 0,
+      "time_to_first_answer_ms": 10.547112,
+      "open_ms": 2.824559,
+      "total_ms": 2315.7585320000003,
+      "per_question_p50_ms": 7.232644,
+      "per_question_p95_ms": 12.140469,
+      "identical": 300,
+      "questions": 300,
+      "verify_ms": 0.0,
+      "files_fetched": 0,
+      "requests": 0
+    },
+    {
+      "mode": "range",
+      "bytes_transferred": 21787355,
+      "time_to_first_answer_ms": 68.260312,
+      "open_ms": 24.559341,
+      "total_ms": 3467.832677000001,
+      "per_question_p50_ms": 8.889403,
+      "per_question_p95_ms": 28.437052,
+      "identical": 300,
+      "questions": 300,
+      "verify_ms": 170.36766799999998,
+      "files_fetched": 202,
+      "requests": 203,
+      "bytes_after": [
+        [
+          1,
+          3470939
+        ],
+        [
+          10,
+          10434993
+        ],
+        [
+          100,
+          21691957
+        ],
+        [
+          300,
+          21787355
+        ]
+      ]
+    },
+    {
+      "mode": "warm",
+      "bytes_transferred": 60194,
+      "time_to_first_answer_ms": 18.808686,
+      "open_ms": 9.419323,
+      "total_ms": 2785.1810269999987,
+      "per_question_p50_ms": 8.828427,
+      "per_question_p95_ms": 14.157005,
+      "identical": 300,
+      "questions": 300,
+      "verify_ms": 0.0,
+      "files_fetched": 0,
+      "requests": 1
+    },
+    {
+      "mode": "context",
+      "bytes_transferred": 1578000,
+      "time_to_first_answer_ms": 12.403302,
+      "open_ms": 0.0,
+      "total_ms": 3766.0913829999977,
+      "per_question_p50_ms": 12.300073999999999,
+      "per_question_p95_ms": 19.00489,
+      "identical": 300,
+      "questions": 300,
+      "verify_ms": 0.0,
+      "files_fetched": 0,
+      "requests": 300
+    },
+    {
+      "mode": "pull",
+      "bytes_transferred": 21787355,
+      "time_to_first_answer_ms": 1072.009265,
+      "open_ms": 1061.799479,
+      "total_ms": 3686.0330870000007,
+      "per_question_p50_ms": 8.317751,
+      "per_question_p95_ms": 14.013639,
+      "identical": 300,
+      "questions": 300,
+      "verify_ms": 146.33765699999995,
+      "files_fetched": 202,
+      "requests": 203
+    }
+  ]
+}

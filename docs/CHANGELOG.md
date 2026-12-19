@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-57 snapshot sharing)
+
+### Added
+- `crates/nxdb/src/snapshot.rs`, `snapshot_server.rs`, `snapshot_bench.rs`: read-only snapshots of a store
+  (manifest partition with SHA-256 + Merkle root per file, optional Ed25519 signature), remote mirrors that fetch
+  only routed partitions by HTTP range and check each before use, pulls that copy and check every file (the copy
+  can be served on: peer / mesh sharing), and a loopback-only read-only endpoint (manifest, file ranges, query,
+  context) with connection caps, per-IP and per-user limits (switchable), signed-in identity for `--public`.
+  `nxdb snapshot create|verify|serve|new-token|pull|query|bench`; `scripts/bench/nxdb57_make_corpus.py`.
+  Bench (300 questions, 200 partitions): every mode 300/300 contexts identical to local; range mirror first answer
+  68 ms vs 1,072 ms for a full pull with 16 % of the bytes; context route 1.58 MB for 300 questions
+  (research/nxdb57-sharing.md).
+
+### Changed
+- `store.rs` `open_part`: a mirror's fetcher brings a missing partition in on first use (before the NXDB-56 tier
+  relocation lookup); the root check applies to both.
+
 ## 2026-12-19 (NXDB-55 experience memory with catdb parity; NXDB-56 store tiers)
 
 ### Added
@@ -85,27 +102,6 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   entries, `.dbrt`, `.nexus` v1, `.nxm` v2, and `.tflite` FlatBuffer buffers; everything else stored whole; byte-identical rebuild proven by SHA-256.
 - `formats::import_dir` / `export_dir` (dispatched by `import_any` / `export_any`): diffusers and Hugging Face model directories stored in one partition with per-tensor splitting for member safetensors/ONNX/PyTorch zip files and byte-identical directory rebuild (symlinks refused).
 - `nxdb convert detect|import|export|tensor` (see `docs/features/convert.md`).
-
-## 2026-12-19 (NXDB-58.17 / 20 / 21 / 22: vault, affordances, rehearsal, preferences on the body)
-
-### Added
-- `crates/nxdb/src/body_vault.rs` (NXDB-58.17): AES-256-GCM fact vault with blind form filling (`{vault:name}`
-  handles, allow-listed targets, ask-first, daily cap, all-or-nothing fill, `leak_scan`, use log without values);
-  key file outside the body (`load_or_create_key` refuses a folder inside it); `forget_exact`.
-- `crates/nxdb/src/body_affordance.rs` (NXDB-58.20): affordance manual with reversibility predictions.
-- `crates/nxdb/src/body_rehearsal.rs` (NXDB-58.21): overlay rehearsal, digest-bound approval, single commit; large
-  diffs kept as checked saga files (`SAGA_FILE_KINDS` now includes `reh_run`).
-- `crates/nxdb/src/body_preferences.rs` (NXDB-58.22): preference ledger with decay, evidence, `forget`,
-  `forget_exact`; weights stored as bit patterns.
-- Bench `stores` runs all eight wave 3 stores; docs features/body-vault.md, body-affordance.md, body-rehearsal.md,
-  body-preferences.md, research/nxdb58-stores-wave3b.md.
-
-### Changed
-- `body_records::MAX_SETS` 64 -> 128 (a vault fill of 64 distinct handles is one record).
-
-### Measured
-- Same answers as nexus-embodb on seeds 59-61 for all eight stores; writes 4-8x faster at p50 (rehearsal 1.3x),
-  folders 1.3-15x larger.
 
 ## 2026-12-19 (NXDB-58.18 / 19 / 23 / 24: saga, prospective memory, receipts, effector ladder on the body)
 

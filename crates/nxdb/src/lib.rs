@@ -67,10 +67,6 @@ mod body_kb;
 pub mod body_ledger;
 /// NXDB-58.5: the skill library of a body (EMB-5).
 pub mod body_records;
-pub mod body_vault;
-pub mod body_rehearsal;
-pub mod body_affordance;
-pub mod body_preferences;
 pub mod body_prospective;
 pub mod body_saga;
 pub mod body_receipts;
@@ -151,6 +147,12 @@ pub mod vision;
 pub mod selftrain;
 pub mod sign;
 pub mod sliced;
+/// NXDB-57: read-only snapshots of a store, remote range-read mirrors, pulls (peer / replica import).
+pub mod snapshot;
+/// NXDB-57: the read-only snapshot endpoint (`nxdb snapshot serve`).
+pub mod snapshot_server;
+/// NXDB-57: snapshot benchmark (local vs range mirror vs context route vs full pull).
+pub mod snapshot_bench;
 pub mod storage;
 pub mod store;
 pub mod tiers;
