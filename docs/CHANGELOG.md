@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.40 shared pack vectors)
+
+### Added
+- `crates/nxdb/tests/data/nxdb-pack-vectors.json`: one NXDB-made pack signed two ways (envelope v1 Ed25519 and v2
+  hybrid Ed25519 + ML-DSA-65) with its publisher keys and expected contents (5 states, 4 edges, 1 skill); test
+  `nxdb_pack_vectors_verify_and_import` checks it and rewrites it with `NXDB_WRITE_PACK_VECTORS=1`.
+- The same file is P2P-AI's `embodiedpack/testdata/nxdb-pack-vectors.json` (branch `claude/project-thread-qfx7ch`,
+  on top of P2P-AI PR #746): the Go reader and the gateway commons/federation read NXDB packs.
+
+### Changed
+- Plan row NXDB-58.40..47: reader part built; server-side serving stays open (NXDB-64/65).
+
 ## 2026-12-19 (NXDB-58.15 swarm share on NXDB packs)
 
 ### Added

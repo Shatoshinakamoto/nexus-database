@@ -115,6 +115,17 @@ sequenceDiagram
 * **Mixed swarms** work both ways: an NXDB node's pack imports into an embodb node and the other way round
   (nexus-engine `tests/embodb_swarm_lab_nxdb.rs`).
 
+### Shared vectors with P2P-AI (NXDB-58.40)
+
+`crates/nxdb/tests/data/nxdb-pack-vectors.json` holds one NXDB-made pack signed as envelope v1 (Ed25519) and as
+envelope v2 (hybrid Ed25519 + ML-DSA-65), the publisher's public keys and the expected contents. The file holds
+public test keys and signatures only, no private keys. The test `nxdb_pack_vectors_verify_and_import` verifies and
+imports both; `NXDB_WRITE_PACK_VECTORS=1` rewrites the file after a deliberate format change. P2P-AI carries the same
+file in `P2P-AI-Nodes/Go/embodiedpack/testdata/`: its Go reader verifies both envelopes, refuses tampered hybrid
+packs (flipped signatures, stripped or partial post-quantum fields, uppercase hex, swapped keys, wrong algorithm,
+extra keys), and the gateway's federation heads carry `pq_alg`, `pq_public_key`, `pq_signature` all together or not
+at all. Change the vector in both repos at the same time.
+
 ## 3. How it is secure
 
 | Threat | Control | Standard |

@@ -544,3 +544,49 @@ fn pack_import_method_is_runtime_only_and_keeps_the_rules() {
     drop(b);
     Body::verify(&db).unwrap();
 }
+
+/// NXDB-58.40: packs written by an NXDB body, shared with the P2P-AI Go reader (`embodiedpack`, copied to its
+/// `testdata/nxdb-pack-vectors.json`): one Ed25519-only (envelope v1) and one hybrid (Ed25519 + ML-DSA-65) pack of
+/// the same body. Regenerate with `NXDB_WRITE_PACK_VECTORS=1 cargo test -p nxdb --test body_pack
+/// nxdb_pack_vectors` and copy the file to P2P-AI when it changes.
+#[test]
+fn nxdb_pack_vectors_verify_and_import() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/nxdb-pack-vectors.json");
+    if std::env::var_os("NXDB_WRITE_PACK_VECTORS").is_some() {
+        let t = tmp("vectors-w");
+        let da = t.0.join("a");
+        let mut a = Body::create(&da).unwrap();
+        let ids = learn(&mut a, 4);
+        a.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+        let (k, pq) = keys(&t.0.join("keys"), &da);
+        let opt = ExportOptions {
+            created_at: Some(1_766_000_000_000),
+            ..Default::default()
+        };
+        let v1 = body_pack::export(&a, &apps(), opt, &k, None).unwrap();
+        let v2 = body_pack::export(&a, &apps(), opt, &k, Some(&pq)).unwrap();
+        let doc = serde_json::json!({
+            "about": "NXDB-58.40 vectors: packs written by an NXDB body (nexus-database crates/nxdb/src/body_pack.rs). \
+                      Same body, same head; `ed25519` is envelope v1, `hybrid` is envelope v2 (Ed25519 + ML-DSA-65).",
+            "publisher": body_pack::public_key_hex(&k),
+            "apps": apps(),
+            "states": 5, "edges": 4, "skills": 1,
+            "ed25519": v1,
+            "hybrid": v2,
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let pk = vec![doc["publisher"].as_str().unwrap().to_string()];
+    for (name, pq) in [("ed25519", false), ("hybrid", true)] {
+        let p: Pack = serde_json::from_value(doc[name].clone()).unwrap();
+        assert_eq!(p.pq_signature.is_some(), pq, "{name}");
+        let policy = if pq { ON } else { OFF };
+        body_pack::verify(&p, &pk, None, policy).unwrap();
+        let t = tmp(&format!("vectors-{name}"));
+        let mut b = Body::create(&t.0.join("b")).unwrap();
+        let rep = body_pack::import(&mut b, &p, &pk, None, None, policy).unwrap();
+        let at = rep.atlas.unwrap();
+        assert_eq!((at.states_added, at.edges_added, rep.skills_added.len()), (5, 4, 1), "{name}");
+    }
+}

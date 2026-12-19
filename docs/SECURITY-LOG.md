@@ -1,5 +1,19 @@
 # Security log
 
+## 2026-12-19 — Cross-language pack vectors and hybrid federation heads (NXDB-58.40)
+- **Type:** hardening (verification coverage)
+- **CVE / CWE / advisory:** none; CWE-345, CWE-347, CWE-757 (downgrade by stripping post-quantum fields)
+- **Severity:** none (no vulnerability fixed)
+- **Affected:** `crates/nxdb/tests/{body_pack.rs,data/nxdb-pack-vectors.json}`; P2P-AI `embodiedpack` tests and gateway `embodied_federation.go` (branch `claude/project-thread-qfx7ch`)
+- **What changed:** a shared NXDB pack vector (v1 and hybrid v2) is now verified by both the Rust and the Go reader;
+  P2P-AI federation heads keep the three post-quantum fields together so a relay cannot strip them and pass a
+  hybrid pack off as Ed25519-only.
+- **Why it is secure now:** both readers must agree on the same signed bytes (NIST SSDF PW.8 testing; FIPS 204
+  ML-DSA-65 with Ed25519, NIST SC-13); partial post-quantum sets are refused (fail closed). The vector holds public
+  keys only.
+- **Verification:** `cargo test -p nxdb --test body_pack` 8/8 pass; P2P-AI HistoryTest 2026-12-19_202055Z gateway
+  pass, 202049Z nodes (change tests pass; one pre-existing lab gitleaks test fails on main too).
+
 ## 2026-12-19 — Swarm pack import into an NXDB body only through a non-tool writer method (NXDB-58.15)
 - **Type:** hardening (new input path with its controls)
 - **CVE / CWE / advisory:** none; CWE-22, CWE-20, CWE-88, CWE-345, CWE-347, CWE-117, CWE-400; OWASP LLM06
