@@ -1,0 +1,445 @@
+//! File: crates/nxdb/tests/body_pack.rs
+//!
+//! Purpose: NXDB-58.14 (plan section 2.16, EMB-14): signed embodied packs read and written by an NXDB body.
+//! A body exports its atlas and skills, a second body that trusts the key imports them as peer data, plans the same
+//! route with capped peer reliabilities and replays the skill; peer data is never re-exported; the import lives in
+//! the hash-chained journal (reopen, verify). Plus the nexus-embodb cross-language vector
+//! (`tests/data/embodb-pack-v2-vector.json`, copied from nexus-engine crates/nexus-embodb/testdata at 74354a9d9),
+//! which the P2P-AI Go reader also checks.
+//!
+//! Security tests: CWE-347 / CWE-345 (tampered head, segment, signature, stripped or partial post-quantum fields,
+//! untrusted publisher, future head, unknown fields), NIST AC-3 deny by default, `NEXUS_REQUIRE_PQ` downgrade
+//! refusal, CWE-732 (key files 0600, a wider key refused, key folder inside the body refused), CWE-345 (a peer state
+//! colliding with another app's id refuses the whole pack, nothing written).
+
+use std::path::{Path, PathBuf};
+
+use nxdb::body::Body;
+use nxdb::body_atlas::{Action, PeerEdge, PeerSegment, PeerState, UiNode, PEER_COUNT_CAP};
+use nxdb::body_pack::{self, ExportOptions, Pack, Policy};
+
+struct Tmp(PathBuf);
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(tag: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("nxdb-pack-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+fn screen(title: &str, buttons: &[&str]) -> UiNode {
+    UiNode {
+        role: "window".into(),
+        name: Some(title.into()),
+        children: buttons
+            .iter()
+            .map(|b| UiNode {
+                role: "button".into(),
+                name: Some((*b).into()),
+                children: vec![],
+            })
+            .collect(),
+    }
+}
+
+fn act(kind: &str, target: &str) -> Action {
+    Action {
+        kind: kind.into(),
+        target: target.into(),
+    }
+}
+
+/// home -File-> menu -Save As-> dialog -type-> typed -enter-> saved, `times` successful runs; labels on both ends.
+fn learn(b: &mut Body, times: usize) -> Vec<String> {
+    let ids: Vec<String> = [
+        ("Home", vec!["File"]),
+        ("Home", vec!["File", "Save As"]),
+        ("Save As", vec!["Name"]),
+        ("Save As", vec!["Name", "Save"]),
+        ("Saved", vec![]),
+    ]
+    .iter()
+    .map(|(t, bt)| b.observe_tree("ed", &screen(t, bt)).unwrap().id)
+    .collect();
+    let acts = [
+        act("click", "button:File"),
+        act("click", "button:Save As"),
+        act("type", "edit:Name"),
+        act("key", "enter"),
+    ];
+    for _ in 0..times {
+        for (k, a) in acts.iter().enumerate() {
+            b.record(&ids[k], a, &ids[k + 1], true).unwrap();
+        }
+    }
+    b.label(&ids[0], "home").unwrap();
+    b.label(&ids[4], "saved").unwrap();
+    ids
+}
+
+fn apps() -> Vec<String> {
+    vec!["ed".into()]
+}
+
+fn keys(dir: &Path, body: &Path) -> (ring::signature::Ed25519KeyPair, body_pack::PqKey) {
+    (
+        body_pack::load_or_create_key(dir, body).unwrap(),
+        body_pack::load_or_create_pq_key(dir, body).unwrap(),
+    )
+}
+
+const OFF: Policy = Policy { require_pq: false };
+const ON: Policy = Policy { require_pq: true };
+
+#[test]
+fn round_trip_between_two_bodies_with_peer_rules() {
+    let t = tmp("rt");
+    let (da, db) = (t.0.join("a"), t.0.join("b"));
+    let mut a = Body::create(&da).unwrap();
+    let ids = learn(&mut a, 5);
+    a.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let (k, pq) = keys(&t.0.join("keys"), &da);
+    let pk = body_pack::public_key_hex(&k);
+    let opt = ExportOptions {
+        include_labels: true,
+        ..Default::default()
+    };
+    let p = body_pack::export(&a, &apps(), opt, &k, Some(&pq)).unwrap();
+    assert!(p.pq_signature.is_some(), "a pq key writes the hybrid envelope");
+    let file = t.0.join("ed.pack.json");
+    body_pack::write_file(&file, &p).unwrap();
+    assert!(body_pack::write_file(&file, &p).is_err(), "never overwrites");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let read = body_pack::read_file(&file).unwrap();
+    assert_eq!(read, p);
+
+    // Untrusted: refused, nothing written.
+    let mut b = Body::create(&db).unwrap();
+    assert_eq!(
+        body_pack::import(&mut b, &read, &[], None, None, OFF).unwrap_err(),
+        "untrusted_publisher"
+    );
+    assert_eq!(b.atlas().unwrap().stats().states, 0);
+
+    let rep = body_pack::import(&mut b, &read, std::slice::from_ref(&pk), None, None, ON).unwrap();
+    assert!(rep.post_quantum);
+    assert_eq!(rep.publisher, pk);
+    let at = rep.atlas.unwrap();
+    assert_eq!(
+        (at.states_added, at.edges_added, at.edges_kept_local, at.labels_added),
+        (5, 4, 0, 2)
+    );
+    assert_eq!(rep.skills_added, vec!["save-as".to_string()]);
+    // Same route, peer counts capped: 3 successes -> (3+1)/(3+2) = 0.8 per edge.
+    let route = b.atlas().unwrap().plan(&ids[0], &ids[4], 0.5).unwrap().unwrap();
+    assert_eq!(route.steps.len(), 4);
+    let (ok, fail) = b
+        .atlas()
+        .unwrap()
+        .edge_counts(&ids[0], &act("click", "button:File"), &ids[1])
+        .unwrap();
+    assert_eq!((ok, fail), (PEER_COUNT_CAP, 0));
+    assert!(route.steps.iter().all(|s| (s.reliability - 0.8).abs() < 1e-12));
+    assert_eq!(b.atlas().unwrap().find_label("ed", "saved"), Some(ids[4].clone()));
+    assert!(b.skills().unwrap().is_peer("save-as"));
+
+    // Peer data is never re-exported under B's key: nothing of A's survives in B's pack.
+    let (kb, _) = keys(&t.0.join("keys-b"), &db);
+    let pb = body_pack::export(&b, &apps(), ExportOptions::default(), &kb, None).unwrap();
+    assert_eq!(pb.segments["atlas"], r#"{"states":[],"edges":[]}"#);
+    assert_eq!(pb.segments["skills"], r#"{"skills":[]}"#);
+
+    // B's own outcome replaces the peer counts of that edge; then B exports that edge (its own evidence now),
+    // but only between states B has seen itself.
+    b.observe_tree("ed", &screen("Home", &["File"])).unwrap();
+    b.observe_tree("ed", &screen("Home", &["File", "Save As"])).unwrap();
+    b.record(&ids[0], &act("click", "button:File"), &ids[1], true).unwrap();
+    assert_eq!(
+        b.atlas()
+            .unwrap()
+            .edge_counts(&ids[0], &act("click", "button:File"), &ids[1])
+            .unwrap(),
+        (1, 0)
+    );
+    let pb = body_pack::export(&b, &apps(), ExportOptions::default(), &kb, None).unwrap();
+    let seg: serde_json::Value = serde_json::from_str(&pb.segments["atlas"]).unwrap();
+    assert_eq!(seg["states"].as_array().unwrap().len(), 2);
+    assert_eq!(seg["edges"].as_array().unwrap().len(), 1);
+
+    // A second import of the same pack adds nothing and keeps B's counts.
+    let rep2 = body_pack::import(&mut b, &read, std::slice::from_ref(&pk), None, None, OFF).unwrap();
+    let at2 = rep2.atlas.unwrap();
+    assert_eq!((at2.states_added, at2.edges_added, at2.edges_kept_local), (0, 0, 4));
+    assert_eq!(
+        rep2.skills_skipped,
+        vec![("save-as".to_string(), "skill_exists".to_string())]
+    );
+    assert_eq!(
+        b.atlas()
+            .unwrap()
+            .edge_counts(&ids[0], &act("click", "button:File"), &ids[1])
+            .unwrap(),
+        (1, 0)
+    );
+
+    // The import is in the journal: a reopen rebuilds it and the chain verifies.
+    let stats = b.atlas().unwrap().stats();
+    drop(b);
+    Body::verify(&db).unwrap();
+    let b = Body::open(&db).unwrap();
+    assert_eq!(b.atlas().unwrap().stats(), stats);
+    assert!(b.skills().unwrap().is_peer("save-as"));
+    assert_eq!(
+        b.atlas()
+            .unwrap()
+            .edge_counts(&ids[1], &act("click", "button:Save As"), &ids[2])
+            .unwrap(),
+        (3, 0)
+    );
+}
+
+#[test]
+fn tampering_downgrades_and_policy_are_refused() {
+    let t = tmp("tamper");
+    let da = t.0.join("a");
+    let mut a = Body::create(&da).unwrap();
+    learn(&mut a, 2);
+    let (k, pq) = keys(&t.0.join("keys"), &da);
+    let pk = vec![body_pack::public_key_hex(&k)];
+    let v2 = body_pack::export(&a, &apps(), ExportOptions::default(), &k, Some(&pq)).unwrap();
+    let v1 = body_pack::export(&a, &apps(), ExportOptions::default(), &k, None).unwrap();
+    body_pack::verify(&v2, &pk, None, ON).unwrap();
+    body_pack::verify(&v1, &pk, None, OFF).unwrap();
+    // This machine's own key is trusted without a list.
+    body_pack::verify(&v1, &[], Some(&pk[0]), OFF).unwrap();
+    assert_eq!(body_pack::verify(&v1, &pk, None, ON).unwrap_err(), "pq_required");
+
+    let check = |p: &Pack, why: &str| {
+        assert_eq!(body_pack::verify(p, &pk, None, OFF).unwrap_err(), "bad_pack", "{why}");
+    };
+    // Stripping the pq fields of a v2 pack does not make a valid v1 pack (the Ed25519 signature is over the
+    // hybrid message).
+    let mut p = v2.clone();
+    (p.pq_alg, p.pq_public_key, p.pq_signature) = (None, None, None);
+    check(&p, "stripped pq fields");
+    let mut p = v2.clone();
+    p.pq_signature = None;
+    check(&p, "partial pq fields");
+    let mut p = v2.clone();
+    p.pq_alg = Some("ml-dsa-87".into());
+    check(&p, "unknown pq alg");
+    // Another ML-DSA key cannot be paired with this Ed25519 signature.
+    let other = body_pack::PqKey::generate().unwrap();
+    let mut p = v2.clone();
+    p.pq_public_key = Some(other.public_key_hex());
+    check(&p, "substituted pq key");
+    let mut p = v2.clone();
+    let mut sig = p.pq_signature.clone().unwrap();
+    let last = if sig.ends_with('0') { "1" } else { "0" };
+    sig.replace_range(sig.len() - 1.., last);
+    p.pq_signature = Some(sig);
+    check(&p, "pq signature changed");
+    let mut p = v1.clone();
+    p.head = p.head.replace("\"ed\"", "\"ee\"");
+    check(&p, "head changed");
+    let mut p = v1.clone();
+    p.segments
+        .insert("atlas".into(), p.segments["atlas"].replace("click", "clack"));
+    check(&p, "segment changed");
+    let mut p = v1.clone();
+    p.segments.insert("sounds".into(), "{}".into());
+    check(&p, "segment the head does not list");
+    // A future head (signed by the right key) is refused.
+    let fut = body_pack::export(
+        &a,
+        &apps(),
+        ExportOptions {
+            created_at: Some(i64::MAX / 2),
+            ..Default::default()
+        },
+        &k,
+        None,
+    )
+    .unwrap();
+    check(&fut, "head from the future");
+    // Unknown fields in the file are refused before anything else.
+    let text = serde_json::to_string(&v1).unwrap().replacen('{', r#"{"extra":1,"#, 1);
+    assert!(serde_json::from_str::<Pack>(&text).is_err());
+}
+
+#[test]
+fn colliding_state_refuses_the_whole_pack() {
+    let t = tmp("collide");
+    let mut b = Body::create(&t.0.join("b")).unwrap();
+    let mine = b.observe_tree("ed", &screen("Home", &["File"])).unwrap().id;
+    let state = |id: &str, app: &str| PeerState {
+        id: id.into(),
+        app: app.into(),
+        source: "tree".into(),
+        dhash: None,
+        nodes: 2,
+        label: None,
+    };
+    let fresh = "0123456789abcdef0123456789abcdef";
+    // A peer claims this body's state id for another app: the whole segment is refused, nothing written.
+    let seg = PeerSegment {
+        states: vec![state(fresh, "other"), state(&mine, "other")],
+        edges: vec![],
+    };
+    assert_eq!(
+        b.atlas_import_peer(&seg, &["other".to_string()]).unwrap_err(),
+        "bad_pack"
+    );
+    assert_eq!(b.atlas().unwrap().stats().states, 1, "nothing written");
+    // A state of an app the head does not list, an edge to a state outside the segment, a negative count, a
+    // non-canonical action and a picture state without its hash are refused the same way.
+    let edge = |from: &str, action: &str, to: &str, ok: i64| PeerEdge {
+        from: from.into(),
+        action: action.into(),
+        to: to.into(),
+        ok,
+        fail: 0,
+    };
+    let other = "fedcba9876543210fedcba9876543210";
+    let apps = vec!["x".to_string()];
+    let bad = [
+        PeerSegment {
+            states: vec![state(fresh, "y")],
+            edges: vec![],
+        },
+        PeerSegment {
+            states: vec![state(fresh, "x")],
+            edges: vec![edge(fresh, "click|b", other, 1)],
+        },
+        PeerSegment {
+            states: vec![state(fresh, "x"), state(other, "x")],
+            edges: vec![edge(fresh, "click|b", other, -1)],
+        },
+        PeerSegment {
+            states: vec![state(fresh, "x"), state(other, "x")],
+            edges: vec![edge(fresh, "teleport|b", other, 1)],
+        },
+        PeerSegment {
+            states: vec![PeerState {
+                source: "pixels".into(),
+                ..state(fresh, "x")
+            }],
+            edges: vec![],
+        },
+    ];
+    for (i, seg) in bad.iter().enumerate() {
+        assert_eq!(b.atlas_import_peer(seg, &apps).unwrap_err(), "bad_pack", "case {i}");
+    }
+    assert_eq!(b.atlas().unwrap().stats().states, 1, "nothing written");
+}
+
+#[test]
+fn key_files_are_private_and_never_in_the_body() {
+    let t = tmp("keys");
+    let body = t.0.join("body");
+    Body::create(&body).unwrap();
+    assert_eq!(
+        body_pack::load_or_create_key(&body.join("keys"), &body).unwrap_err(),
+        "key_in_body"
+    );
+    assert_eq!(
+        body_pack::load_or_create_pq_key(&body, &body).unwrap_err(),
+        "key_in_body"
+    );
+    let kd = t.0.join("keys");
+    let k1 = body_pack::load_or_create_key(&kd, &body).unwrap();
+    let k2 = body_pack::load_or_create_key(&kd, &body).unwrap();
+    assert_eq!(
+        body_pack::public_key_hex(&k1),
+        body_pack::public_key_hex(&k2),
+        "loaded, not replaced"
+    );
+    let q1 = body_pack::load_or_create_pq_key(&kd, &body).unwrap();
+    let q2 = body_pack::load_or_create_pq_key(&kd, &body).unwrap();
+    assert_eq!(q1.public_key_hex(), q2.public_key_hex());
+    assert!(!format!("{q1:?}").contains(&q1.public_key_hex()[..64]));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&kd), 0o700);
+        assert_eq!(mode(&kd.join(body_pack::KEY_FILE)), 0o600);
+        assert_eq!(mode(&kd.join(body_pack::PQ_KEY_FILE)), 0o600);
+        std::fs::set_permissions(kd.join(body_pack::KEY_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            body_pack::load_or_create_key(&kd, &body).unwrap_err(),
+            "key_not_private"
+        );
+        std::os::unix::fs::symlink(kd.join(body_pack::KEY_FILE), t.0.join("link")).unwrap();
+        let kd2 = t.0.join("k2");
+        std::fs::create_dir_all(&kd2).unwrap();
+        std::os::unix::fs::symlink(kd.join(body_pack::PQ_KEY_FILE), kd2.join(body_pack::PQ_KEY_FILE)).unwrap();
+        assert_eq!(
+            body_pack::load_or_create_pq_key(&kd2, &body).unwrap_err(),
+            "bad_key",
+            "links refused"
+        );
+    }
+}
+
+#[test]
+fn embodb_cross_language_vector_imports() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/embodb-pack-v2-vector.json");
+    let p = body_pack::read_file(&path).unwrap();
+    let pk = vec![p.public_key.clone()];
+    let (h, v2) = body_pack::verify(&p, &pk, None, OFF).unwrap();
+    assert_eq!(h.format, body_pack::FORMAT_V2);
+    assert_eq!(h.app_fps.len(), 2);
+    assert_eq!((v2.recipes, v2.sounds, v2.vocal), (1, 1, 1));
+    let names: Vec<_> = h.segments.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["recipes", "sounds", "vocal"]);
+    // An Ed25519-only vector is refused when the person requires post-quantum signatures.
+    assert_eq!(body_pack::verify(&p, &pk, None, ON).unwrap_err(), "pq_required");
+    // Importing it into a body: no atlas or skills segment, so nothing is written; counts reported.
+    let t = tmp("vector");
+    let mut b = Body::create(&t.0.join("b")).unwrap();
+    let rep = body_pack::import(&mut b, &p, &pk, None, None, OFF).unwrap();
+    assert!(rep.atlas.is_none() && rep.skills_added.is_empty());
+    assert_eq!(rep.v2, v2);
+    // A recipe step changed to carry a value: the segment digest no longer matches.
+    let mut bad = p.clone();
+    let r = bad.segments["recipes"].replacen("library", "4111 1111 1111 1111", 1);
+    bad.segments.insert("recipes".into(), r);
+    assert_eq!(body_pack::verify(&bad, &pk, None, OFF).unwrap_err(), "bad_pack");
+}
+
+#[test]
+fn large_atlas_is_written_in_several_records() {
+    let t = tmp("large");
+    let (da, db) = (t.0.join("a"), t.0.join("b"));
+    let mut a = Body::create(&da).unwrap();
+    let mut prev: Option<String> = None;
+    for i in 0..1500 {
+        // Names are digit-masked into the state id, so number the screens with letters.
+        let name: String = format!("{i:04}").bytes().map(|d| (b'a' + d - b'0') as char).collect();
+        let id = a.observe_tree("big", &screen(&name, &["Next"])).unwrap().id;
+        if let Some(p) = &prev {
+            a.record(p, &act("click", "button:Next"), &id, true).unwrap();
+        }
+        prev = Some(id);
+    }
+    let (k, _) = keys(&t.0.join("keys"), &da);
+    let p = body_pack::export(&a, &["big".to_string()], ExportOptions::default(), &k, None).unwrap();
+    let mut b = Body::create(&db).unwrap();
+    let rep = body_pack::import(&mut b, &p, &[body_pack::public_key_hex(&k)], None, None, OFF).unwrap();
+    let at = rep.atlas.unwrap();
+    assert_eq!((at.states_added, at.edges_added), (1500, 1499));
+    drop(b);
+    let v = Body::verify(&db).unwrap();
+    assert!(v.records > 2, "split into several records: {}", v.records);
+}

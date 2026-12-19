@@ -16,6 +16,8 @@ publish = false
 # The code under test, by path (no registry download).
 nxdb = { path = "../../../crates/nxdb" }
 nexus-embodb = { path = "../../../../nexus-engine/crates/nexus-embodb" }
+# NXDB-58.14 packs bench: nexus-embodb's post-quantum verify policy type.
+nexus-pq-sign = { path = "../../../../nexus-engine/crates/nexus-pq-sign" }
 # Same pins as nxdb.
 serde_json = "=1.0.157"
 # Ed25519 keys for the receipt and trigger workloads (src/bin/stores.rs); same pin as nxdb and nexus-embodb.

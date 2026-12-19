@@ -45,6 +45,9 @@ code graph, skills, voice, ...) in its own SQLite file. Plan section 2.16 carrie
 * **NXDB-58.34, explain** (`body_explain.rs`, EMB-34): "why did you do that?" for one task in one read-only call:
   embodb's report plus the task's journal events, its done rules and closing proof, and the same report as of any
   past moment. Own page: [body-explain.md](body-explain.md).
+* **NXDB-58.14, packs** (`body_pack.rs`, EMB-14): signed packs of the atlas and skills in nexus-embodb's own format
+  (Ed25519 or hybrid Ed25519 + ML-DSA-65); import writes peer data (`atlas_peer` records, peer skills, counts capped
+  at 3). Own page: [body-pack.md](body-pack.md).
 
 Every nexus-embodb atlas and ledger test is mirrored on the body with the same inputs and answers
 (`crates/nxdb/tests/body_faculties.rs`).
@@ -208,8 +211,9 @@ read-only `atlas()` / `ledger()` / `skills()` / `competence()` views.
 
 ## 5. Dependencies
 
-No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as pinned in `crates/nxdb/Cargo.toml`
-(OSV check 2026-12-12, clean); `std::fs::File::try_lock` (Rust 1.89, the crate's MSRV). The bench
+`serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as pinned in `crates/nxdb/Cargo.toml` (OSV check
+2026-12-12, clean); since NXDB-58.14 also `aws-lc-rs` =1.20.0 for ML-DSA-65 pack signatures (OSV clean 2026-12-19,
+see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the crate's MSRV). The bench
 (`scripts/bench/body_vs_embodb`) also builds `nexus-embodb` from a nexus-engine checkout; it is never shipped.
 
 ## 6. Limitations and known risks
@@ -217,8 +221,8 @@ No new dependency: `serde` / `serde_json`, `sha2` and `ring` (`SystemRandom`) as
 * **Wave 1 so far**: atlas, ledger, code graph, MCP tools, skills, competence, fast open (58.5b), keyed
   competence blocks (58.5c), trails (58.11), learned waits (58.30), done criteria (58.32) and explain (58.34).
   Wave 1 follow-ups (58.11b/c/d, 58.3b/c/d, 58.5d/e, 58.0b, 58.1c, 58.34b built; 58.30b studied, not built) are done; packs, perception, voice, vault and sagas in waves
-  2-4. nexus-embodb stays the runtime's embodied backend until the runtime switch
-  (`embodied_backend = embodb | nxdb`) is built.
+  2-4. Since NXDB-58.13 the nexus-engine runtime can serve its embodied routes from an NXDB body (`embodb.json`
+  `backend: "nxdb"`); nexus-embodb stays the default.
 * **The journal keeps all history** until `trim` (or, since NXDB-58.33b, about the last `--keep` bytes of it), so a body folder is larger than nexus-embodb's files (which keep
   no atlas history). The checkpoint alone is about the size of embodb's atlas file (results below). Since NXDB-58.0b
   a record takes about a third fewer bytes (136 instead of 222 for a learned wait): M 2.88 MB vs embodb 1.55, K

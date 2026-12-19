@@ -99,6 +99,20 @@ for s in 59 60 61; do /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb
 for s in 59 60 61; do /tmp/bodybench-target/release/body-vs-embodb --dir /tmp/bb-wb-$s --waits 20000 --wait-edges 1000 --waits-only --seed $s > bb-wb-$s.json; done
 ```
 
+**Second binary `packs` (NXDB-58.14):** signed embodied packs written and read by both sides on one learned atlas
+(both learn the same screens, actions, labels and skills; one key folder gives both the same publisher key).
+Output: `segments_byte_identical`, `verify_across_ok` (hybrid, post-quantum required), four `imports` with their
+reports and times (`import_reports_equal`), `plans` (sampled pairs planned on all four importers: `mismatch`),
+`reexport_empty`, `nxdb_bodies_verify`, `export_ms`, `pack_bytes`. Flags: `--dir NEW` (required), `--seed` 59,
+`--states` 3000, `--edges` 12000, `--skills` 50, `--plans` 400.
+
+```sh
+CARGO_TARGET_DIR=/tmp/bodybench-target cargo build --release --offline --bin packs
+for s in 59 60 61; do p=$(mktemp -d); /tmp/bodybench-target/release/packs --seed $s --dir "$p/run" > packs-$s.json; done
+```
+
+Results: [research/nxdb58-packs.md](../research/nxdb58-packs.md).
+
 **Security of `--code-tree`:** the tree is copied (regular files only) into the new scratch folder and every edit and
 undo runs on the copy; the output holds counts and timings only, never source text or symbol names.
 

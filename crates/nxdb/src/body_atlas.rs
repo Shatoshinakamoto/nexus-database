@@ -228,6 +228,68 @@ pub struct AtlasCheckpoint {
     pub edges: Vec<EdgeRec>,
 }
 
+/// Most states one peer pack's atlas segment may carry (CWE-400; nexus-embodb `MAX_PACK_STATES`).
+pub const MAX_PEER_STATES: usize = 100_000;
+/// Most edges one peer pack's atlas segment may carry (nexus-embodb `MAX_PACK_EDGES`).
+pub const MAX_PEER_EDGES: usize = 500_000;
+/// A peer's success and failure counts are capped at this per edge (nexus-embodb `PEER_COUNT_CAP`): three peer
+/// successes score 0.8, which competence reads as "act with checks", never as proven local experience.
+pub const PEER_COUNT_CAP: u64 = 3;
+
+/// One state of a peer pack's atlas segment (NXDB-58.14). Wire form: the same JSON as nexus-embodb `PackState`, so
+/// packs written by either side read on the other. Ids and hashes only, never screen text; `dhash` is the 64-bit
+/// picture hash as a signed integer (SQLite's form in nexus-embodb; the same bits as the `u64` kept here).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerState {
+    pub id: String,
+    pub app: String,
+    /// `tree` or `pixels`.
+    pub source: String,
+    pub dhash: Option<i64>,
+    pub nodes: i64,
+    /// Present only when the publisher chose to share labels.
+    pub label: Option<String>,
+}
+
+/// One edge of a peer pack's atlas segment (wire form of nexus-embodb `PackEdge`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PeerEdge {
+    pub from: String,
+    pub action: String,
+    pub to: String,
+    pub ok: i64,
+    pub fail: i64,
+}
+
+/// The atlas segment of a pack (wire form of nexus-embodb `AtlasSegment`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PeerSegment {
+    pub states: Vec<PeerState>,
+    pub edges: Vec<PeerEdge>,
+}
+
+/// What a peer import changed (same fields as nexus-embodb `AtlasImport`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+pub struct PeerImport {
+    pub states_added: usize,
+    pub edges_added: usize,
+    /// Edges this atlas already knew: local evidence wins, the peer's counts are ignored.
+    pub edges_kept_local: usize,
+    pub labels_added: usize,
+}
+
+impl PeerImport {
+    pub(crate) fn add(&mut self, o: PeerImport) {
+        self.states_added += o.states_added;
+        self.edges_added += o.edges_added;
+        self.edges_kept_local += o.edges_kept_local;
+        self.labels_added += o.labels_added;
+    }
+}
+
 /// Picture states of one app with a band index: the 64-bit hash is cut into `radius + 1` bands, so any hash within
 /// `radius` bits of a stored one equals it exactly in at least one band (pigeonhole). Candidates come from those
 /// exact band matches only; each is then checked by its full distance.
@@ -470,6 +532,35 @@ impl Ord for Node {
 impl PartialOrd for Node {
     fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
         Some(self.cmp(o))
+    }
+}
+
+/// One peer state's own fields (nexus-embodb `import_peer` rules): id shape, app id, source with its hash (a
+/// picture state has one, a tree state none), nodes 0..=20,000, label printable and <= 128 bytes.
+fn peer_state_ok(s: &PeerState) -> Result<(), ()> {
+    let src_ok = match s.source.as_str() {
+        "tree" => s.dhash.is_none(),
+        "pixels" => s.dhash.is_some(),
+        _ => false,
+    };
+    let ok = is_state_id(&s.id)
+        && check_app(&s.app).is_ok()
+        && src_ok
+        && (0..=MAX_NODES as i64).contains(&s.nodes)
+        && s.label.as_deref().is_none_or(|l| printable(l, 128));
+    if ok {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
+/// One peer edge's own fields: a canonical action key and counts that are not negative.
+fn peer_edge_ok(e: &PeerEdge) -> Result<(), ()> {
+    if Action::from_key(&e.action).key().as_deref() == Ok(e.action.as_str()) && e.ok >= 0 && e.fail >= 0 {
+        Ok(())
+    } else {
+        Err(())
     }
 }
 
@@ -1178,6 +1269,199 @@ impl Atlas {
         }
         let probability = steps.iter().map(|s| s.reliability).product();
         Ok(Some(Route { steps, probability }))
+    }
+
+    // ------------------------------------------------------------------------------------- peer packs (58.14)
+
+    /// The atlas segment of a pack for `apps` (NXDB-58.14, nexus-embodb `Atlas::export_peer`): states this atlas
+    /// has seen itself (`seen > 0`) in id order, and the edges between them whose counts are its own (peer edges
+    /// left out), in (from, action, to) order, app by app in the order given. The bytes equal nexus-embodb's for
+    /// the same atlas, so a pack reads the same from either writer.
+    ///
+    /// # Security
+    /// A node never re-publishes what it got from a peer under its own key (EMB-15): peer-only states have
+    /// `seen = 0` and peer edges keep `peer = true` until this machine's own outcome replaces their counts.
+    /// Labels are the person's words: only with `include_labels` (CWE-359).
+    ///
+    /// # Errors
+    /// `bad_app`, `too_large`.
+    pub fn export_peer(&self, apps: &[String], include_labels: bool) -> Result<PeerSegment, String> {
+        let mut seg = PeerSegment::default();
+        for app in apps {
+            check_app(app).map_err(|_| "bad_app".to_string())?;
+            let seen = |id: &str| self.states.get(id).is_some_and(|s| s.seen > 0);
+            for (id, st) in self.states.iter().filter(|(_, st)| st.app == *app && st.seen > 0) {
+                seg.states.push(PeerState {
+                    id: id.clone(),
+                    app: app.clone(),
+                    source: st.source.clone(),
+                    // The same 64 bits nexus-embodb keeps as a signed SQLite integer.
+                    dhash: st.dhash.map(|h| h as i64),
+                    nodes: st.nodes as i64,
+                    label: if include_labels { st.label.clone() } else { None },
+                });
+            }
+            let mut es: Vec<&EdgeRec> = self
+                .edges
+                .iter()
+                .filter(|e| !e.peer && seen(&e.from) && seen(&e.to))
+                .filter(|e| self.states.get(&e.from).is_some_and(|s| s.app == *app))
+                .collect();
+            es.sort_by(|a, b| (&a.from, &a.action, &a.to).cmp(&(&b.from, &b.action, &b.to)));
+            for e in es {
+                seg.edges.push(PeerEdge {
+                    from: e.from.clone(),
+                    action: e.action.clone(),
+                    to: e.to.clone(),
+                    ok: i64::try_from(e.ok).unwrap_or(i64::MAX),
+                    fail: i64::try_from(e.fail).unwrap_or(i64::MAX),
+                });
+            }
+        }
+        if seg.states.len() > MAX_PEER_STATES || seg.edges.len() > MAX_PEER_EDGES {
+            return Err("too_large".into());
+        }
+        Ok(seg)
+    }
+
+    /// Checks a whole peer atlas segment before anything is written (nexus-embodb `import_peer` rules): every
+    /// state well-formed and of an app in `apps`, no id twice, every edge's action canonical, counts not negative,
+    /// both ends among the segment's own states and in one app unless the action opens an app, and no state id
+    /// that this atlas already holds for another app or source.
+    ///
+    /// # Security
+    /// Every field allow-listed before use (CWE-20); caps before work (CWE-400); a colliding id refuses the whole
+    /// pack, so a peer cannot graft its screens onto another app's map (CWE-345).
+    ///
+    /// # Errors
+    /// `bad_pack`, `too_large`.
+    pub(crate) fn check_peer(&self, seg: &PeerSegment, apps: &[String]) -> Result<(), String> {
+        let bad = || "bad_pack".to_string();
+        if seg.states.len() > MAX_PEER_STATES || seg.edges.len() > MAX_PEER_EDGES {
+            return Err("too_large".into());
+        }
+        let mut app_of: HashMap<&str, &str> = HashMap::with_capacity(seg.states.len());
+        for s in &seg.states {
+            peer_state_ok(s).map_err(|_| bad())?;
+            if !apps.contains(&s.app) || app_of.insert(&s.id, &s.app).is_some() {
+                return Err(bad());
+            }
+            if let Some(l) = self.states.get(&s.id) {
+                if l.app != s.app || l.source != s.source {
+                    return Err(bad());
+                }
+            }
+        }
+        for e in &seg.edges {
+            peer_edge_ok(e).map_err(|_| bad())?;
+            let (Some(fa), Some(ta)) = (app_of.get(e.from.as_str()), app_of.get(e.to.as_str())) else {
+                return Err(bad());
+            };
+            if fa != ta && !e.action.starts_with("open|") {
+                return Err(bad());
+            }
+        }
+        Ok(())
+    }
+
+    /// What applying `states` then `edges` would change now (counts only; no change made). Used to report an
+    /// import chunk by chunk, each counted right before it is written.
+    pub(crate) fn peer_counts(&self, states: &[PeerState], edges: &[PeerEdge]) -> PeerImport {
+        let mut out = PeerImport::default();
+        let mut taken: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
+        let mut labelled: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for s in states {
+            if !self.states.contains_key(&s.id) {
+                out.states_added += 1;
+            }
+        }
+        for s in states {
+            let Some(l) = s.label.as_deref() else { continue };
+            let has = self.states.get(&s.id).is_some_and(|x| x.label.is_some()) || labelled.contains(s.id.as_str());
+            let free = !self.labels.contains_key(&(s.app.clone(), l.to_string())) && !taken.contains(&(&s.app, l));
+            if !has && free {
+                taken.insert((&s.app, l));
+                labelled.insert(&s.id);
+                out.labels_added += 1;
+            }
+        }
+        let mut new: std::collections::HashSet<(&str, &str, &str)> = std::collections::HashSet::new();
+        for e in edges {
+            let known = match (self.num.get(&e.from), self.num.get(&e.to)) {
+                (Some(&f), Some(&t)) => self.edge_at.contains_key(&(f, t, e.action.clone())),
+                _ => false,
+            };
+            if known || !new.insert((&e.from, &e.action, &e.to)) {
+                out.edges_kept_local += 1;
+            } else {
+                out.edges_added += 1;
+            }
+        }
+        out
+    }
+
+    /// Applies one peer import record (journal record `atlas_peer`): new states with `seen = 0` (a state this atlas
+    /// knows is left as it is), then labels where the state has none and the name is free in its app, then edges
+    /// this atlas does not know, marked `peer` with counts capped at [`PEER_COUNT_CAP`]; an edge it knows keeps
+    /// its local counts.
+    ///
+    /// # Security
+    /// The rules are checked again here, so a replayed journal line is held to them too (NIST SI-7).
+    pub(crate) fn apply_peer(&mut self, states: &[PeerState], edges: &[PeerEdge], t: u64) -> Result<(), String> {
+        let bad = || "atlas_peer: bad record".to_string();
+        for s in states {
+            peer_state_ok(s).map_err(|_| bad())?;
+            if let Some(l) = self.states.get(&s.id) {
+                if l.app != s.app || l.source != s.source {
+                    return Err(bad());
+                }
+                continue;
+            }
+            if self.states.len() >= MAX_STATES {
+                return Err("atlas: too many states".into());
+            }
+            self.insert_state(
+                s.id.clone(),
+                StateRec {
+                    app: s.app.clone(),
+                    source: s.source.clone(),
+                    dhash: s.dhash.map(|h| h as u64),
+                    nodes: s.nodes as u64,
+                    label: None,
+                    seen: 0,
+                    first_ms: t,
+                    last_ms: t,
+                },
+            )?;
+        }
+        for s in states {
+            let Some(l) = s.label.as_deref() else { continue };
+            let has = self.states.get(&s.id).is_some_and(|x| x.label.is_some());
+            if !has && !self.labels.contains_key(&(s.app.clone(), l.to_string())) {
+                self.apply_label(&s.id, l)?;
+            }
+        }
+        for e in edges {
+            peer_edge_ok(e).map_err(|_| bad())?;
+            self.check_edge(&e.from, &e.action, &e.to).map_err(|_| bad())?;
+            let (f, tn) = (self.num[&e.from], self.num[&e.to]);
+            if self.edge_at.contains_key(&(f, tn, e.action.clone())) {
+                continue;
+            }
+            if self.edges.len() >= MAX_EDGES {
+                return Err("atlas: too many edges".into());
+            }
+            self.insert_edge(EdgeRec {
+                from: e.from.clone(),
+                action: e.action.clone(),
+                to: e.to.clone(),
+                ok: (e.ok as u64).min(PEER_COUNT_CAP),
+                fail: (e.fail as u64).min(PEER_COUNT_CAP),
+                last_ms: t,
+                peer: true,
+            })?;
+        }
+        Ok(())
     }
 
     /// Counts for a status display.

@@ -36,6 +36,7 @@
 | [research/nxdb58-stores-wave3a.md](research/nxdb58-stores-wave3a.md) | Saga, prospective, receipts, effector stores vs nexus-embodb: equal answers, timings, disk |
 | [research/nxdb58-history-keep.md](research/nxdb58-history-keep.md) | Bounded journal history (trim --keep, set_history_keep): folders -45..-85 %, writes level; fixed checkpoint cost left |
 | [research/nxdb58-compact-checkpoints.md](research/nxdb58-compact-checkpoints.md) | Compact small checkpoints (64-byte segment alignment): trimmed turn 112 -> 18 KB (embodb 20 KB), bschema 168 -> 75 KB; reads level |
+| [research/nxdb58-packs.md](research/nxdb58-packs.md) | NXDB-58.14 packs vs nexus-embodb: byte-identical segments, equal imports and 1,200/1,200 equal plans on seeds 59-61, export 22-25 vs 32-33 ms; Go reader reads Ed25519 packs only |
 | [research/nxdb58-blackboard-retest.md](research/nxdb58-blackboard-retest.md) | NXDB-58.9 blackboard retest on LiveCodeBench (board 27/80 vs best-of-4 34/80) and NXDB-58.12 cliché retest on fitting tasks (16 vs 15 of 16): neither built |
 | [research/nxdb58-voice.md](research/nxdb58-voice.md) | Voice bank and singing score vs nexus-embodb: equal answers and guide tones, add 4x faster |
 | [research/nxdb58-episodes.md](research/nxdb58-episodes.md) | Visual episodes and sound events vs nexus-embodb: equal answers, see 5x and recall 4x faster, disk gap |
@@ -116,6 +117,7 @@
 | [features/body-curiosity.md](features/body-curiosity.md) | Budgeted curiosity in a sandbox (NXDB-58.31): least-visited frontier, hard sandbox gate, step budget |
 | [features/body-world.md](features/body-world.md) | World atlas over devices (NXDB-58.27): device states, transitions, cheapest action routes |
 | [features/body-demo.md](features/body-demo.md) | Demonstration capture to skill (NXDB-58.26): consent, vault values scrubbed to handles, compile to a skill |
+| [features/body-pack.md](features/body-pack.md) | Signed embodied packs (NXDB-58.14): nexus-embodb's pack format read and written by the body (Ed25519 + ML-DSA-65), peer import rules, `nxdb body pack` |
 | [features/body-saga-fs.md](features/body-saga-fs.md) | File-acting saga journal (NXDB-58.18): performs file / settings actions, exact undo, stops at the person's change, approval-gated irreversible steps |
 | [features/body-rehearsal.md](features/body-rehearsal.md) | Overlay rehearsal (NXDB-58.21): dry run, exact diff, digest-bound approval, single commit |
 | [features/body-preferences.md](features/body-preferences.md) | Preference ledger (NXDB-58.22): corrections with evidence and decay, exact forgetting |

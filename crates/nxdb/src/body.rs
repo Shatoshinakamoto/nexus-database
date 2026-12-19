@@ -64,7 +64,9 @@
 //               (Rust >= 1.89).
 // =============================================================================
 
-use crate::body_atlas::{self, Action, Atlas, AtlasCheckpoint, AtlasStats, StateInfo, UiNode};
+use crate::body_atlas::{
+    self, Action, Atlas, AtlasCheckpoint, AtlasStats, PeerEdge, PeerImport, PeerSegment, PeerState, StateInfo, UiNode,
+};
 use crate::body_code::{undo_name, CodeEditRec, CodeEdits, MAX_UNDO_BYTES, UNDO_DIR};
 use crate::body_competence::{self, Assessment, Competence, Outcome};
 use crate::body_done::{self, Done, DoneCheckReport, DoneSpec};
@@ -270,6 +272,14 @@ pub enum Op {
     },
     /// A state got a label.
     AtlasLabel { id: String, label: String },
+    /// Part of a verified peer pack's atlas (NXDB-58.14): states it adds (`seen = 0`), their labels where free,
+    /// edges it adds with peer counts (capped). A large pack is written as several of these records.
+    AtlasPeer {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        states: Vec<PeerState>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        edges: Vec<PeerEdge>,
+    },
     /// A task was added (`id` = the ledger's next id).
     TaskAdd {
         id: u64,
@@ -825,6 +835,7 @@ fn atlas_op(a: &mut Atlas, op: &Op, t: u64) -> Result<(), String> {
         } => a.apply_state(id, app, source, *dhash, *nodes, t),
         Op::AtlasEdge { from, action, to, ok } => a.apply_edge(from, action, to, *ok, t),
         Op::AtlasLabel { id, label } => a.apply_label(id, label),
+        Op::AtlasPeer { states, edges } => a.apply_peer(states, edges, t),
         _ => Err("not an atlas operation".into()),
     }
 }
@@ -1074,7 +1085,7 @@ fn done_op(d: &mut Done, op: &Op, _t: u64) -> Result<(), String> {
 /// 8 records (NXDB-58.0c).
 fn faculty_of(op: &Op) -> usize {
     match op {
-        Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } => 0,
+        Op::AtlasState { .. } | Op::AtlasEdge { .. } | Op::AtlasLabel { .. } | Op::AtlasPeer { .. } => 0,
         Op::TaskAdd { .. }
         | Op::TaskDep { .. }
         | Op::TaskStart { .. }
@@ -3514,6 +3525,65 @@ impl Body {
             label: label.to_string(),
         };
         self.commit(&op, self.next_t())
+    }
+
+    /// Merges a verified peer pack's atlas segment (NXDB-58.14, nexus-embodb `Atlas::import_peer`). The whole
+    /// segment is checked first; then it is written as `atlas_peer` records of at most ~28 KiB each (states first,
+    /// then edges), each counted right before it is written.
+    ///
+    /// Trust rules: a peer's counts are capped at [`body_atlas::PEER_COUNT_CAP`], an edge this body already knows
+    /// keeps its local counts, a label is added only where the state has none and the name is free in its app,
+    /// peer-only states have `seen = 0` and are never re-exported.
+    ///
+    /// The caller must have verified the pack's signature, publisher and segment digest (`body_pack`).
+    ///
+    /// # Errors
+    /// `bad_pack`, `too_large`, write errors.
+    pub fn atlas_import_peer(&mut self, seg: &PeerSegment, apps: &[String]) -> Result<PeerImport, String> {
+        self.fac.0.atlas()?.check_peer(seg, apps)?;
+        // A record line also holds the sequence number, time, hash and tag: keep the payload well under the cap.
+        const CHUNK: usize = MAX_RECORD_BYTES - 4096;
+        let mut out = PeerImport::default();
+        let mut chunks: Vec<(Vec<PeerState>, Vec<PeerEdge>)> = Vec::new();
+        let (mut cur, mut size) = (Vec::new(), 0usize);
+        for st in &seg.states {
+            let n = serde_json::to_string(st).map_err(|_| "bad_pack".to_string())?.len() + 1;
+            if size + n > CHUNK && !cur.is_empty() {
+                chunks.push((std::mem::take(&mut cur), Vec::new()));
+                size = 0;
+            }
+            cur.push(st.clone());
+            size += n;
+        }
+        if !cur.is_empty() {
+            chunks.push((cur, Vec::new()));
+        }
+        let (mut cur, mut size) = (Vec::new(), 0usize);
+        for e in &seg.edges {
+            let n = serde_json::to_string(e).map_err(|_| "bad_pack".to_string())?.len() + 1;
+            if size + n > CHUNK && !cur.is_empty() {
+                chunks.push((Vec::new(), std::mem::take(&mut cur)));
+                size = 0;
+            }
+            cur.push(e.clone());
+            size += n;
+        }
+        if !cur.is_empty() {
+            chunks.push((Vec::new(), cur));
+        }
+        for (states, edges) in chunks {
+            out.add(self.fac.0.atlas()?.peer_counts(&states, &edges));
+            self.commit(&Op::AtlasPeer { states, edges }, self.next_t())?;
+        }
+        Ok(out)
+    }
+
+    /// The atlas segment of a pack for `apps` (NXDB-58.14): see [`Atlas::export_peer`].
+    ///
+    /// # Errors
+    /// `bad_app`, `too_large`, load errors.
+    pub fn atlas_export_peer(&self, apps: &[String], include_labels: bool) -> Result<PeerSegment, String> {
+        self.atlas()?.export_peer(apps, include_labels)
     }
 
     // ---------------------------------------------------------------------------------------------- ledger
@@ -6661,8 +6731,25 @@ mod tests {
             Op::Rec {
                 sets: vec![RecSet::put("pref", "k", serde_json::json!({"a": 1}))],
             },
+            Op::AtlasPeer {
+                states: vec![PeerState {
+                    id: "s".into(),
+                    app: "a".into(),
+                    source: "pixels".into(),
+                    dhash: Some(-1),
+                    nodes: 1,
+                    label: None,
+                }],
+                edges: vec![PeerEdge {
+                    from: "s".into(),
+                    action: "click|b".into(),
+                    to: "s".into(),
+                    ok: 3,
+                    fail: 0,
+                }],
+            },
         ];
-        let mut seen = [false; 22];
+        let mut seen = [false; 23];
         for op in &ops {
             seen[match op {
                 Op::AtlasState { .. } => 0,
@@ -6687,6 +6774,7 @@ mod tests {
                 Op::TaskFinishChecked { .. } => 19,
                 Op::DoneRegister { .. } => 20,
                 Op::Rec { .. } => 21,
+                Op::AtlasPeer { .. } => 22,
             }] = true;
             let text = serde_json::to_string(op).unwrap();
             assert_eq!(tag_faculty(&text), Some(faculty_of(op)), "{text}");
@@ -6733,7 +6821,8 @@ mod tests {
             assert_eq!(wait_key_of(text), None, "{text}");
         }
         // The type of a done registration is read from the text serde writes (exact), else parsed (NXDB-58.32).
-        let rec = serde_json::to_string(&ops[ops.len() - 2]).unwrap();
+        let done = ops.iter().find(|o| matches!(o, Op::DoneRegister { .. })).unwrap();
+        let rec = serde_json::to_string(done).unwrap();
         assert_eq!(done_type_of(&rec), Some("patch-file"));
         for text in [
             r#"{"k":"done_register","spec":{"rules":[],"task_type":"patch-file"}}"#,

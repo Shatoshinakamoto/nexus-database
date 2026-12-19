@@ -1,12 +1,27 @@
+# Changelog
+
+All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
+
+## 2026-12-19 (NXDB-58.14 signed embodied packs)
+
+### Added
+- `crates/nxdb/src/body_pack.rs`: nexus-embodb's pack format (content v1 / v2, envelope v1 Ed25519 / v2 hybrid
+  Ed25519 + ML-DSA-65) read and written by the NXDB body: verify (signatures, trust, head, RFC 6962 Merkle root,
+  every segment, v2 recipes / sounds / vocal with signed consents), export of this body's own atlas and skills,
+  import as peer data. Owner-only key files (`embodb-signing.key`, `embodb-signing-mldsa65.pk8`), never inside the body.
+- Journal record `atlas_peer` (states with `seen = 0`, labels where free, peer edges with counts capped at 3);
+  `Body::atlas_import_peer` / `atlas_export_peer`; `Atlas::export_peer` gives the same bytes as nexus-embodb.
+- CLI `nxdb body pack key|export|verify|import` (env `NEXUS_REQUIRE_PQ`).
+- Tests `crates/nxdb/tests/body_pack.rs` (6) with the embodb cross-language vector in `tests/data/`.
+- Bench `scripts/bench/body_vs_embodb/src/bin/packs.rs`; research/nxdb58-packs.md and data/nxdb58/packs-58.14.json:
+  byte-identical segments, equal imports, 1,200/1,200 equal plans on seeds 59-61, export 22-25 vs 32-33 ms.
+- Dependency `aws-lc-rs` =1.20.0 (ML-DSA-65; same pin as nexus-engine).
+
 ## 2026-12-19 - NXDB-58.13: nexus-engine embodied routes on an NXDB body
 
 ### Changed
 - Plan row NXDB-58.13 BUILT: nexus-engine `embodb.json` `backend: "nxdb"` serves `/v1/nexus/embodb/*` from one NXDB
   body via `nxdb mcp --body` (nexus-engine main fc2cb2e5e, run 2026-12-19_191529Z_embodb-nxdb58-13_f455b1e).
-
-# Changelog
-
-All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
 ## 2026-12-19 (NXDB-58.12 cliché retest)
 

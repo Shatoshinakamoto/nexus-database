@@ -1,0 +1,155 @@
+# Signed embodied packs (NXDB-58.14)
+
+## 1. Overview
+
+One machine learns how an app's screens connect (screen atlas) and which routes work (skills). It exports that
+knowledge as one signed file. Another machine that trusts the publisher's key imports it, and can then plan routes and
+replay skills in that app without exploring it first.
+
+This is EMB-14 of nexus-embodb carried into NXDB (owner ask 2026-12-13 09:32Z, plan section 2.16). The NXDB body now
+reads and writes **nexus-embodb's own pack format**, byte for byte:
+
+* content `nexus-embodb-pack-v1` (segments `atlas`, `skills`) and `-v2` (adds `app_fps`, `recipes`, `sounds`,
+  `vocal`);
+* envelope v1 (Ed25519 over the head) and envelope v2 (hybrid Ed25519 + ML-DSA-65, NTI-106).
+
+So NXDB packs import into nexus-embodb, the P2P-AI gateway commons and the Go reader (`embodiedpack`), and theirs
+import here. Measured on the same learned atlas:
+
+* both writers produce byte-identical segments;
+* all four importer/writer pairs give equal import reports;
+* 1,200 sampled plans after import are identical (seeds 59-61);
+* NXDB exports in 22-25 ms against embodb's 32-33 ms.
+
+Details: [research/nxdb58-packs.md](../research/nxdb58-packs.md).
+
+**Design choice.** The plan row's first idea was a pack as a signed partition subset, with the partition root as the
+Merkle root. It was not built, because no peer, gateway commons or Go reader reads that format. A second format would
+split the network for no measured gain.
+
+## 2. How it works
+
+Code:
+
+* `crates/nxdb/src/body_pack.rs`: format, signatures, checks, export and import.
+* `crates/nxdb/src/body_atlas.rs`: peer segment types, `export_peer`, `check_peer`, `apply_peer`.
+* `crates/nxdb/src/body.rs`: the `atlas_peer` journal record, `Body::atlas_import_peer` and `atlas_export_peer`.
+* CLI: `nxdb body pack ...`.
+
+```mermaid
+flowchart LR
+  A[body A: atlas + skills] -->|export: own data only| P[pack file\nhead + segments\nEd25519 / + ML-DSA-65]
+  P -->|verify: signatures, trust,\nhead, Merkle root, every segment| V{ok?}
+  V -->|no| X[refused, nothing written]
+  V -->|yes| I[body B: atlas_peer records\npeer skills skill_add peer=true]
+  P -.same bytes.-> E[nexus-embodb / Go reader]
+```
+
+**Export** (`body_pack::export`) works app by app:
+
+* **States:** the ones this body has seen itself (`seen > 0`), in id order.
+* **Edges:** the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
+  out.
+* **Skills:** the ones compiled here, never peer skills.
+* **Labels:** only with `--labels`.
+* **Head:** each segment's length and SHA-256, plus the RFC 6962 Merkle root over them.
+* **Signature:** Ed25519 over the head bytes. With an ML-DSA-65 key, both signatures cover
+  `NEXUS-HYBRID-SIG-V2\nnexus-embodb-pack\n<ed key>\nml-dsa-65\n<pq key>\n<head>`.
+
+**Import** (`body_pack::import`) runs these steps in order:
+
+1. Check the signatures (both, in envelope v2).
+2. Check the publisher is trusted: one of the person's listed keys, or this machine's own.
+3. Check the head: format, segment order, Merkle root, and that the time is not in the future.
+4. Check every segment present against the head.
+5. Check the v2 items in full.
+6. Parse the wanted segments.
+7. Write:
+   * **Atlas:** checked in full first, then written as `atlas_peer` journal records of at most about 28 KiB each.
+     A 3,000-state pack takes about 80 records.
+   * **Skills:** written as `skill_add` with `peer: true`, starting at zero runs.
+
+v2 segments are counted, not stored, as in embodb: the gateway commons serves them.
+
+**Peer rules** (the same as embodb):
+
+* A new state gets `seen = 0`. A known state is left as it is.
+* A label is added only where the state has none and the name is free in its app.
+* A new edge is marked `peer`, with counts capped at 3 (three successes give reliability 0.8, which competence reads
+  as "act with checks").
+* An edge this body already knows keeps its local counts.
+* The first local outcome of a peer edge replaces its counts. From then on the edge is this body's own and can be
+  exported.
+
+## 3. How it is secure
+
+| Threat | Control | Standard |
+|---|---|---|
+| Forged or altered pack | Signature over the exact head bytes, checked before parsing. Then SHA-256 per segment and the Merkle root, for every segment present before any is used. | NIST SI-7, SC-13; CWE-345, CWE-347 |
+| Quantum or classical signature break | Envelope v2 needs Ed25519 AND ML-DSA-65 (aws-lc-rs, FIPS 204). The message names both public keys (no key substitution) and the format domain (no cross-format replay). | FIPS 204, CNSA 2.0 |
+| Downgrade | Stripping the pq fields gives no valid v1 pack: the Ed25519 signature covers the hybrid message. A partial pq field set is malformed. `NEXUS_REQUIRE_PQ=1` refuses v1, and any value other than off-words counts as on. | CWE-757, CWE-636 |
+| Untrusted publisher | Deny by default: only listed keys, or this machine's own. | NIST AC-3 |
+| Poisoned evidence | Peer counts capped at 3 and local counts win. Imported skills start at zero runs, and each step is still checked against the live screen. | OWASP LLM04 |
+| Map grafting | A state id this body holds for another app or source refuses the whole pack. Edges must stay in one app unless the action opens an app. | CWE-345 |
+| Re-publishing others' data | Peer states (`seen = 0`), peer edges and peer skills are never exported. | EMB-15 |
+| Resource exhaustion | Caps checked before work: file 64 MiB, head 1 MiB, 100,000 states, 500,000 edges, 5,000 skills, 2,000 v2 items. Strict JSON (`deny_unknown_fields`). | CWE-400, CWE-770 |
+| Privacy | The atlas holds no screen text. Labels are shared only on request. Recipes pass the values guard (no `@`, no runs of 6+ digits). Voice-derived sounds and gestures need the speaker's signed consent with `share`. | CWE-359, NIST AC-3 |
+| Key theft or swap | The key is created owner-only before any byte is written (0600; owner-only ACL on Windows) and never overwritten. Links, wider modes and foreign owners are refused. The key folder is refused inside the body. | NIST SC-12; CWE-732, CWE-59, CWE-367 |
+| Information leak | Fixed error codes; keys never print (Debug shows the key id). | CWE-209, CWE-532 |
+| Model misuse | Export and import are person actions on the CLI, not MCP tools. | OWASP LLM06 |
+
+Formal compliance with these standards needs an assessment. This page lists the controls built in.
+
+## 4. How to use it
+
+```sh
+# Publisher: one key folder (outside the body) holds embodb-signing.key + embodb-signing-mldsa65.pk8
+nxdb body pack key ./body --key-dir ~/.nexus/pack-keys            # prints public_key + pq_key_id
+nxdb body pack export ./body --key-dir ~/.nexus/pack-keys --app notepad --out notepad.pack.json
+#   --labels (share labels)  --no-skills  --no-atlas  --no-pq (Ed25519 only, for readers without ML-DSA)
+
+# Receiver: trust the publisher's Ed25519 key, then verify / import
+nxdb body pack verify ./mybody --file notepad.pack.json --trust <64-hex public key>
+NEXUS_REQUIRE_PQ=1 nxdb body pack import ./mybody --file notepad.pack.json --trust-file trusted-keys.txt
+#   --only atlas,skills   --key-dir DIR (also trust this machine's own key)
+```
+
+The key file names are the same as nexus-embodb's. A person who points `--key-dir` at their embodb key folder keeps
+one publisher identity across both.
+
+From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq))`,
+`body_pack::import(&mut body, &pack, &trusted, own, None, Policy::from_env())`.
+
+## 5. Dependencies
+
+| Name | Version | Purpose | CVE check |
+|---|---|---|---|
+| ring | =0.17.14 (already used) | Ed25519 sign / verify, CSPRNG | OSV clean 2026-12-19 |
+| aws-lc-rs | =1.20.0 (new for nxdb; same pin as nexus-engine) | ML-DSA-65 sign / verify | OSV clean 2026-12-19 |
+| aws-lc-sys | 0.48.0 (with aws-lc-rs; build adds cmake 0.1.58, dunce 1.0.5, jobserver 0.1.35, pkg-config 0.3.34, getrandom 0.4.3, r-efi 6.0.0) | AWS-LC C library | OSV clean 2026-12-19 |
+| sha2, serde, serde_json | as pinned | digests, strict JSON | unchanged |
+
+## 6. Limitations and known risks
+
+* **Go reader and hybrid packs.** The P2P-AI Go reader (`embodiedpack.Parse`) accepts only envelope v1. It refuses
+  hybrid packs from NXDB and from nexus-embodb's own CLI alike. Use `--no-pq` for packs bound for Go gateways until
+  the Go reader gains ML-DSA-65. This is a P2P-AI gap.
+* **v2 segments are not stored.** v2 content (recipes, sounds, vocal) is checked and counted on import, not stored,
+  and export writes content v1 only (atlas and skills), as the embodb CLI does.
+* **Large imports are not atomic.** A large atlas is written as several records. An I/O failure in the middle leaves
+  the records written so far, and the body is then refused for writes until reopened. Importing the same pack again
+  is safe: it adds what is missing and keeps what is there.
+* **Windows.** The Windows build of the ML-DSA path (aws-lc-sys) has not been checked from the cloud. It is PC check
+  NXDB-PC-21.
+
+## 7. Troubleshooting
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `untrusted_publisher` | The key is not in `--trust` / `--trust-file` | Check the publisher's key out of band, then add it |
+| `pq_required` | `NEXUS_REQUIRE_PQ` is on and the pack is Ed25519-only | Ask for a hybrid pack, or unset the switch |
+| `bad_pack` | Bad signature, tampered head or segment, wrong order, future time, a malformed row, or a colliding state | Get the pack again from the publisher; do not edit pack files |
+| `needs_consent`, `consent_not_share`, `consent_expired` | A voice-derived v2 item lacks a valid sharing consent | The publisher must include the speaker's signed consent |
+| `key_in_body` | `--key-dir` is inside the body folder | Use a folder outside the body |
+| `key_not_private` | The key file is readable by others or owned by another account | `chmod 600` it, if it is really yours |
+| `too_large` | Above the caps | Export fewer apps per pack |

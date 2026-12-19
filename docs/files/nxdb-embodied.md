@@ -348,6 +348,7 @@ journal").
 | `atlas_state` | `id, app, source, dhash?, nodes` | new state or one more sighting; id shape, app allow-list, source matches `dhash`, caps |
 | `atlas_edge` | `from, action, to, ok` | both states known, same app unless `open`, action allow-list; a peer edge's counts reset first |
 | `atlas_label` | `id, label` | state known, label printable and free in its app |
+| `atlas_peer` | `states?, edges?` | NXDB-58.14 part of a verified peer pack ([feature](../features/body-pack.md)): each state well-formed (id shape, app, source with its hash, nodes <= 20,000, label printable <= 128) and, when already known, of the same app and source (left as it is); new states get `seen = 0`; a label only where the state has none and the name is free; each edge's action canonical, counts not negative, both states known and in one app unless `open`; a known edge keeps its counts, a new one is marked peer with counts capped at 3. A record holds at most ~28 KiB of rows (a large pack is several records) |
 | `task_add` | `id, parent?, title, check?, max_attempts, done_type?` | `id` = next id; parent open; text bounds; `done_type` a valid type (v8; registration is checked when written, not on replay, so rules replaced later do not break history) |
 | `task_dep` | `task, needs` | both known, not itself, not an ancestor, no cycle (inherited dependencies included) |
 | `task_start` | `id, lease, until` | ready leaf; `lease` 32 hex; lease length 1 s..24 h |

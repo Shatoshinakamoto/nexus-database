@@ -94,6 +94,7 @@ name = "body-vs-embodb"
 version = "0.0.0"
 dependencies = [
  "nexus-embodb",
+ "nexus-pq-sign",
  "nxdb",
  "ring",
  "serde",
@@ -381,6 +382,7 @@ dependencies = [
 name = "nxdb"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "libc",
  "ring",
  "rustls",

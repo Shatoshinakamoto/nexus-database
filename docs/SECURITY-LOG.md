@@ -1,5 +1,29 @@
 # Security log
 
+## 2026-12-19 — Signed embodied packs: hybrid signatures, deny-by-default trust, capped peer evidence (NXDB-58.14)
+- **Type:** hardening (new feature with its controls)
+- **CVE / CWE / advisory:** none; CWE-345, CWE-347, CWE-757, CWE-636, CWE-400, CWE-359, CWE-732, CWE-59, CWE-367,
+  CWE-209, CWE-532
+- **Severity:** none (no vulnerability fixed; new input path for untrusted pack files)
+- **Affected:** `crates/nxdb/src/{body_pack.rs,body_atlas.rs,body.rs,bin/nxdb.rs}`, `crates/nxdb/Cargo.toml`
+  (new dependency aws-lc-rs =1.20.0 / aws-lc-sys 0.48.0, plus build crates cmake 0.1.58, dunce 1.0.5, jobserver
+  0.1.35, pkg-config 0.3.34, getrandom 0.4.3, r-efi 6.0.0; OSV queries 2026-12-19 returned no advisories)
+- **What changed:** pack files from peers are verified before any use. Signatures are checked over the exact head
+  bytes before it is parsed: in a hybrid pack both Ed25519 and ML-DSA-65 (FIPS 204) over a message naming both keys
+  and the format domain. A partial post-quantum field set is malformed. `NEXUS_REQUIRE_PQ` refuses Ed25519-only packs
+  (unknown values count as on). The publisher must be listed (deny by default). Then the head (format, order, Merkle
+  root, no future time) and every segment present are checked, and v2 items (values guard, signed sharing consent).
+  The atlas is checked in full before the first write. Peer counts are capped at 3, local counts win, and peer data
+  is never re-exported. A state id held for another app refuses the pack. Caps are checked before work. Key files
+  are owner-only from creation, never overwritten; links, wider modes, foreign owners and key folders inside the
+  body are refused. Export and import are CLI actions for the person, not MCP tools.
+- **Why it is secure now:** authenticity and integrity per NIST SI-7 / SC-13 with a post-quantum signature (CNSA 2.0
+  readiness); NIST AC-3 deny by default; NIST SC-12 key handling; bounded parsing (ASVS V5.1).
+- **Verification:** `cargo test -p nxdb --test body_pack` 6 passed (tampered head, segment and signature; stripped,
+  partial and substituted pq fields; untrusted key; future head; collisions; key modes; `key_in_body`; the embodb
+  vector); `cargo test -p nxdb --lib` 445 passed; clippy clean on the changed files; cross-check with nexus-embodb
+  (seeds 59-61, research/nxdb58-packs.md).
+
 ## 2026-12-19 — Compact partition layout stays bound by the root (NXDB-58.33c)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none (design guards against CWE-20 improper input validation and CWE-354 improper

@@ -1636,7 +1636,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             use nxdb::body_atlas::{Action, UiNode};
             let sub = args.get(1).map(String::as_str);
             let (sub, d) = if let Some(
-                group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done" | "journal" | "vault" | "saga"),
+                group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done" | "journal" | "vault" | "saga"
+                | "pack"),
             ) = sub
             {
                 (
@@ -2212,12 +2213,110 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         }
                     }
                 }
+                // NXDB-58.14: signed embodied packs (nexus-embodb's format, so embodb and the P2P-AI Go reader read
+                // them). Person actions only (no MCP tool, OWASP LLM06). Keys live in --key-dir, never inside the
+                // body; trusted publisher keys come from --trust / --trust-file (deny by default, NIST AC-3);
+                // NEXUS_REQUIRE_PQ=1 refuses Ed25519-only packs.
+                Some("pack key" | "pack export" | "pack verify" | "pack import") => {
+                    use nxdb::body_pack::{self, ExportOptions, Policy};
+                    let no_pq = args.iter().any(|a| a == "--no-pq");
+                    let key_dir = flag(args, "--key-dir").map(Path::new);
+                    let trusted = || -> Result<Vec<String>, (u8, String)> {
+                        let mut t: Vec<String> = flags_all(args, "--trust").into_iter().map(str::to_string).collect();
+                        if let Some(tf) = flag(args, "--trust-file") {
+                            // SECURITY: bounded read of a regular file, no links (CWE-400, CWE-59).
+                            let m = std::fs::symlink_metadata(tf).map_err(|_| rt("io".into()))?;
+                            if !m.file_type().is_file() || m.len() > 256 * 1024 {
+                                return Err(rt("bad_trust_file".into()));
+                            }
+                            let text = std::fs::read_to_string(tf).map_err(|_| rt("bad_trust_file".into()))?;
+                            t.extend(
+                                text.lines()
+                                    .map(str::trim)
+                                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                                    .map(str::to_string),
+                            );
+                        }
+                        // SECURITY: every trusted key is exactly 64 hex characters; at most 1,000 (CWE-20, CWE-400).
+                        if t.len() > 1000 || t.iter().any(|k| k.len() != 64 || !k.bytes().all(|b| b.is_ascii_hexdigit()))
+                        {
+                            return Err(usage("--trust / --trust-file need Ed25519 keys as 64 hex characters"));
+                        }
+                        Ok(t)
+                    };
+                    let own = || -> Result<Option<String>, (u8, String)> {
+                        match key_dir {
+                            Some(kd) => Ok(Some(body_pack::public_key_hex(
+                                &body_pack::load_or_create_key(kd, d).map_err(rt)?,
+                            ))),
+                            None => Ok(None),
+                        }
+                    };
+                    let pack_file = || -> Result<body_pack::Pack, (u8, String)> {
+                        let f = flag(args, "--file").ok_or_else(|| usage("body pack needs --file PACK"))?;
+                        body_pack::read_file(Path::new(f)).map_err(rt)
+                    };
+                    match sub.as_deref() {
+                        Some("pack key") => {
+                            let kd = key_dir.ok_or_else(|| usage("body pack key needs --key-dir DIR"))?;
+                            let k = body_pack::load_or_create_key(kd, d).map_err(rt)?;
+                            let pq = if no_pq {
+                                None
+                            } else {
+                                Some(body_pack::load_or_create_pq_key(kd, d).map_err(rt)?.key_id())
+                            };
+                            print(&serde_json::json!({"public_key": body_pack::public_key_hex(&k), "pq_key_id": pq}))
+                                .map_err(rt)
+                        }
+                        Some("pack export") => {
+                            let kd = key_dir.ok_or_else(|| usage("body pack export needs --key-dir DIR"))?;
+                            let out = flag(args, "--out").ok_or_else(|| usage("body pack export needs --out FILE"))?;
+                            let apps: Vec<String> = flags_all(args, "--app").into_iter().map(str::to_string).collect();
+                            let k = body_pack::load_or_create_key(kd, d).map_err(rt)?;
+                            let pq = if no_pq { None } else { Some(body_pack::load_or_create_pq_key(kd, d).map_err(rt)?) };
+                            let opt = ExportOptions {
+                                atlas: !args.iter().any(|a| a == "--no-atlas"),
+                                skills: !args.iter().any(|a| a == "--no-skills"),
+                                include_labels: args.iter().any(|a| a == "--labels"),
+                                created_at: None,
+                            };
+                            let b = Body::open(d).map_err(rt)?;
+                            let p = body_pack::export(&b, &apps, opt, &k, pq.as_ref()).map_err(rt)?;
+                            body_pack::write_file(Path::new(out), &p).map_err(rt)?;
+                            let segs: Vec<&String> = p.segments.keys().collect();
+                            print(&serde_json::json!({"written": out, "publisher": p.public_key,
+                                "post_quantum": p.pq_signature.is_some(), "segments": segs}))
+                            .map_err(rt)
+                        }
+                        Some("pack verify") => {
+                            let p = pack_file()?;
+                            let (h, v2) =
+                                body_pack::verify(&p, &trusted()?, own()?.as_deref(), Policy::from_env()).map_err(rt)?;
+                            print(&serde_json::json!({"ok": true, "publisher": p.public_key.to_ascii_lowercase(),
+                                "post_quantum": p.pq_signature.is_some(), "format": h.format, "apps": h.apps,
+                                "created_at": h.created_at, "merkle_root": h.merkle_root,
+                                "segments": h.segments.iter().map(|s| &s.name).collect::<Vec<_>>(), "v2": v2}))
+                            .map_err(rt)
+                        }
+                        _ => {
+                            let p = pack_file()?;
+                            let only: Option<Vec<String>> =
+                                flag(args, "--only").map(|o| o.split(',').map(str::to_string).collect());
+                            let (t, o) = (trusted()?, own()?);
+                            let mut b = Body::open_rw(d).map_err(rt)?;
+                            let rep = body_pack::import(&mut b, &p, &t, o.as_deref(), only.as_deref(), Policy::from_env())
+                                .map_err(rt)?;
+                            print(&rep).map_err(rt)
+                        }
+                    }
+                }
                 _ => Err(usage(
                     "body needs init, status, verify, fold, trim, observe, record, label, plan, explain, history, log, \
                      task add|dep|next|start|finish|recover|list|checklist or \
                      skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
                      trail touch|end|recall|save|get|forget, wait observe|recommend, done register|list|check, \
-                     journal pending|status|approve|undo, vault put|list|forget or saga list|record|rollback",
+                     journal pending|status|approve|undo, vault put|list|forget, saga list|record|rollback or \
+                     pack key|export|verify|import",
                 )),
             }
         }

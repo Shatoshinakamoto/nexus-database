@@ -1,0 +1,257 @@
+{
+ "row": "NXDB-58.14",
+ "date": "2026-12-19",
+ "bench": "scripts/bench/body_vs_embodb/src/bin/packs.rs (release, cloud 4 vCPU)",
+ "workload": "3,000 screens (apps sim + aux, every 25th a picture state), 12,000 random edges + a proven chain, 50 skills, 73 labels; 400 sampled plans per seed after import",
+ "runs": [
+  {
+   "atlas_segment_bytes": 1856813,
+   "edges_recorded": 12000,
+   "export_ms": {
+    "embodb": 31.817040999999996,
+    "nxdb": 22.388896
+   },
+   "import_reports_equal": true,
+   "imports": {
+    "embodb<-embodb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 155.02270900000002,
+     "skills_added": 50,
+     "skills_skipped": 0
+    },
+    "embodb<-nxdb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 166.04609200000002,
+     "skills_added": 50,
+     "skills_skipped": 0
+    },
+    "nxdb<-embodb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 145.04405,
+     "skills_added": 50,
+     "skills_skipped": 0
+    },
+    "nxdb<-nxdb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 146.242279,
+     "skills_added": 50,
+     "skills_skipped": 0
+    }
+   },
+   "nxdb_bodies_verify": true,
+   "pack_bytes": {
+    "embodb": 2167577,
+    "nxdb": 2167577
+   },
+   "plans": {
+    "found": 310,
+    "mismatch": 0,
+    "sampled": 400
+   },
+   "reexport_empty": true,
+   "seed": 59,
+   "segments_byte_identical": {
+    "atlas": true,
+    "skills": true
+   },
+   "skill_compile_mismatch": 0,
+   "skills": 50,
+   "state_id_mismatch": 0,
+   "states": 3000,
+   "verify_across_ok": {
+    "embodb_of_nxdb": true,
+    "nxdb_of_embodb": true
+   },
+   "verify_hybrid_ms": {
+    "embodb_of_nxdb": 0.271901,
+    "nxdb_of_embodb": 1.80259
+   }
+  },
+  {
+   "atlas_segment_bytes": 1856690,
+   "edges_recorded": 12000,
+   "export_ms": {
+    "embodb": 33.372074000000005,
+    "nxdb": 22.758899
+   },
+   "import_reports_equal": true,
+   "imports": {
+    "embodb<-embodb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 154.763476,
+     "skills_added": 49,
+     "skills_skipped": 0
+    },
+    "embodb<-nxdb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 145.78453,
+     "skills_added": 49,
+     "skills_skipped": 0
+    },
+    "nxdb<-embodb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 128.78104000000002,
+     "skills_added": 49,
+     "skills_skipped": 0
+    },
+    "nxdb<-nxdb": {
+     "atlas": {
+      "edges_added": 12165,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 152.798353,
+     "skills_added": 49,
+     "skills_skipped": 0
+    }
+   },
+   "nxdb_bodies_verify": true,
+   "pack_bytes": {
+    "embodb": 2166441,
+    "nxdb": 2166441
+   },
+   "plans": {
+    "found": 320,
+    "mismatch": 0,
+    "sampled": 400
+   },
+   "reexport_empty": true,
+   "seed": 60,
+   "segments_byte_identical": {
+    "atlas": true,
+    "skills": true
+   },
+   "skill_compile_mismatch": 0,
+   "skills": 50,
+   "state_id_mismatch": 0,
+   "states": 3000,
+   "verify_across_ok": {
+    "embodb_of_nxdb": true,
+    "nxdb_of_embodb": true
+   },
+   "verify_hybrid_ms": {
+    "embodb_of_nxdb": 0.235741,
+    "nxdb_of_embodb": 1.867491
+   }
+  },
+  {
+   "atlas_segment_bytes": 1857884,
+   "edges_recorded": 12000,
+   "export_ms": {
+    "embodb": 33.332254,
+    "nxdb": 25.051595
+   },
+   "import_reports_equal": true,
+   "imports": {
+    "embodb<-embodb": {
+     "atlas": {
+      "edges_added": 12173,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 142.089628,
+     "skills_added": 47,
+     "skills_skipped": 0
+    },
+    "embodb<-nxdb": {
+     "atlas": {
+      "edges_added": 12173,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 160.33480699999998,
+     "skills_added": 47,
+     "skills_skipped": 0
+    },
+    "nxdb<-embodb": {
+     "atlas": {
+      "edges_added": 12173,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 125.07057899999998,
+     "skills_added": 47,
+     "skills_skipped": 0
+    },
+    "nxdb<-nxdb": {
+     "atlas": {
+      "edges_added": 12173,
+      "edges_kept_local": 0,
+      "labels_added": 73,
+      "states_added": 3000
+     },
+     "ms": 134.109615,
+     "skills_added": 47,
+     "skills_skipped": 0
+    }
+   },
+   "nxdb_bodies_verify": true,
+   "pack_bytes": {
+    "embodb": 2165737,
+    "nxdb": 2165737
+   },
+   "plans": {
+    "found": 324,
+    "mismatch": 0,
+    "sampled": 400
+   },
+   "reexport_empty": true,
+   "seed": 61,
+   "segments_byte_identical": {
+    "atlas": true,
+    "skills": true
+   },
+   "skill_compile_mismatch": 0,
+   "skills": 50,
+   "state_id_mismatch": 0,
+   "states": 3000,
+   "verify_across_ok": {
+    "embodb_of_nxdb": true,
+    "nxdb_of_embodb": true
+   },
+   "verify_hybrid_ms": {
+    "embodb_of_nxdb": 0.238558,
+    "nxdb_of_embodb": 1.777544
+   }
+  }
+ ]
+}

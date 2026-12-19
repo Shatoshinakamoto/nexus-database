@@ -54,6 +54,7 @@ pub mod bandwidth_aware_planner;
 pub mod body;
 /// NXDB-58.1: screen atlas faculty (EMB-1 carried into NXDB).
 pub mod body_atlas;
+pub mod body_pack;
 /// NXDB-58.3: code graph (EMB-3 carried into NXDB); its edits are journaled in the body.
 pub mod body_code;
 /// NXDB-58.10: the competence ledger of a body (EMB-10).
