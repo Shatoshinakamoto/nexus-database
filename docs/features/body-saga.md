@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Every effector call is recorded with its target, a reversibility class (`undoable`, `compensable`, `irreversible`) and its compensating action. A reverse rollback ("undo the last N steps", or every step since a time) walks one session's steps newest first and stops at the first irreversible step. An irreversible step is refused unless the person's approval is recorded with it. The file-journal half of the row (`saga_fs`, kept copies of changed files) is the next part of NXDB-58.18.
+Every effector call is recorded with its target, a reversibility class (`undoable`, `compensable`, `irreversible`) and its compensating action. A reverse rollback ("undo the last N steps", or every step since a time) walks one session's steps newest first and stops at the first irreversible step. An irreversible step is refused unless the person's approval is recorded with it. The file-journal half of the row, which performs file and settings actions and undoes them exactly, is [body-saga-fs](body-saga-fs.md).
 
 It is EMB-18 of nexus-embodb carried into NXDB (owner ask 2026-12-13 09:32Z, plan section 2.16): same operations,
 checks, limits, error codes and answers as `nexus-embodb/src/saga.rs`. What NXDB changes: the state is records
@@ -63,7 +63,7 @@ serde, serde_json, sha2, libc (Unix `O_NOFOLLOW`), windows-sys via `winacl` (Win
 
 * The rollback plan says what to run; executing the compensations is the executor's job.
 * `history_at` views of steps whose saga files were removed by `files_gc` answer `saga_file_missing`.
-* The file-journal half (`saga_fs`) is not built yet.
+* File and settings actions with exact undo are the other half of the row: [body-saga-fs](body-saga-fs.md).
 
 ## 7. Troubleshooting
 

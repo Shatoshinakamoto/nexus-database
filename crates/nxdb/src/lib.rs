@@ -73,6 +73,7 @@ pub mod body_affordance;
 pub mod body_preferences;
 pub mod body_prospective;
 pub mod body_saga;
+pub mod body_saga_fs;
 pub mod body_receipts;
 pub mod body_effector;
 pub mod bundle;

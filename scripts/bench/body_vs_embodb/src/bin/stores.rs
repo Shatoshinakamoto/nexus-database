@@ -1,4 +1,4 @@
-//! NXDB-58.17-24 bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
+//! NXDB-58.17-24 (+ 58.18 saga_fs) bench (plan section 2.16): the wave 3 store modules on the NXDB body against nexus-embodb
 //! (SQLite), same seeded workload, same answers asserted, timings printed as JSON. Not shipped; scratch folders only.
 //!
 //! Usage: `stores --dir <new folder> --seed <n> [--n <ops>]`. `--dir` must not exist (both stores are created
@@ -10,6 +10,7 @@ use std::time::Instant;
 use nexus_embodb as emb;
 use nxdb::body::Body;
 use nxdb::{body_effector as nef, body_prospective as npm, body_receipts as nrc, body_saga as nsg};
+use nxdb::body_saga_fs as nfs;
 use nxdb::{body_affordance as naf, body_preferences as npf, body_rehearsal as nrh, body_vault as nvt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -460,6 +461,134 @@ fn main() {
         out.insert("vault".into(), json!({
             "fill_nxdb": pct(tn), "fill_embodb": pct(te), "ok_fills": oks,
             "bytes_nxdb": tree_bytes(&dir.join("vt-body")), "bytes_embodb": tree_bytes(&dir.join("vt.sqlite"))}));
+    }
+    // ------------------------------------------------------------------ file saga (EMB-18b / NXDB-58.18)
+    {
+        let (er, nr) = (dir.join("fs-root-e"), dir.join("fs-root-n"));
+        std::fs::create_dir_all(&er).unwrap();
+        std::fs::create_dir_all(&nr).unwrap();
+        let mut b = Body::create(&dir.join("fs-body")).unwrap();
+        let e = emb::saga_fs::FileSaga::open(Some(&dir.join("fs.sqlite")), &er).unwrap();
+        let f = nfs::FileSaga::open(&b, &nr).unwrap();
+        let mut r = Rng(seed ^ 11);
+        // Same starting files in both roots; contents 0..2 KiB so copies are both inline and saga files.
+        let body = |r: &mut Rng| -> Vec<u8> { (0..r.below(2048)).map(|i| (i as u8) ^ (r.below(256) as u8)).collect() };
+        for i in 0..100 {
+            let c = body(&mut r);
+            std::fs::write(er.join(format!("f{i}")), &c).unwrap();
+            std::fs::write(nr.join(format!("f{i}")), &c).unwrap();
+        }
+        // StepInfo minus the wall-clock time; errors as their code.
+        let strip = |x: Result<Value, String>| x.map(|mut v| { v.as_object_mut().unwrap().remove("at_ms"); v });
+        let ev = |x: Result<emb::saga_fs::StepInfo, emb::store::EmbError>| strip(x.map(|s| serde_json::to_value(s).unwrap()).map_err(|er| er.0.to_string()));
+        let nv = |x: Result<nfs::StepInfo, String>| strip(x.map(|s| serde_json::to_value(s).unwrap()));
+        let (mut tn, mut te, mut un, mut ue) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut oks, mut undos, mut conflicts) = (0usize, 0usize, 0usize);
+        let mut saga = (e.begin("task 0").unwrap(), f.begin(&mut b, "task 0").unwrap());
+        assert_eq!(saga.0, saga.1);
+        for i in 0..n {
+            let p = format!("f{}", r.below(140));
+            let q = format!("d{}/f{}", r.below(4), r.below(140));
+            let op = r.below(100);
+            let data = body(&mut r);
+            let key = format!("k{}.v{}", r.below(5), r.below(3));
+            let val = json!(r.below(1000));
+            let dname = format!("d{}", r.below(4));
+            let (x, y);
+            macro_rules! both {
+                ($ee:expr, $nn:expr) => {{
+                    let t = Instant::now();
+                    x = ev($ee);
+                    te.push(us(t));
+                    let t = Instant::now();
+                    y = nv($nn);
+                    tn.push(us(t));
+                }};
+            }
+            match op {
+                0..=39 => both!(e.write(saga.0, &p, &data, None), f.write(&mut b, saga.1, &p, &data, None)),
+                40..=44 => both!(e.mkdir(saga.0, &dname), f.mkdir(&mut b, saga.1, &dname)),
+                45..=59 => both!(e.move_path(saga.0, &p, &q), f.move_path(&mut b, saga.1, &p, &q)),
+                60..=74 => both!(e.delete(saga.0, &p, None), f.delete(&mut b, saga.1, &p, None)),
+                75..=89 => both!(e.set_json(saga.0, "s.json", &key, &val), f.set_json(&mut b, saga.1, "s.json", &key, &val)),
+                90..=95 => both!(
+                    e.external(saga.0, emb::saga_fs::Class::Compensable, &format!("draft {i}"), Some("delete draft"), None),
+                    f.external(&mut b, saga.1, nfs::Class::Compensable, &format!("draft {i}"), Some("delete draft"), None)),
+                _ => {
+                    // Irreversible: ask (needs_approval), the person approves the pending step, then act once.
+                    let it = format!("send mail {}", r.below(3));
+                    both!(
+                        e.external(saga.0, emb::saga_fs::Class::Irreversible, &it, None, None),
+                        f.external(&mut b, saga.1, nfs::Class::Irreversible, &it, None, None));
+                    assert_eq!(x, y, "file saga op {i}");
+                    let pe = e.pending().unwrap();
+                    let pn = f.pending(&b).unwrap();
+                    let ids = |v: Vec<(i64, String, String)>| v;
+                    same("pending", &ids(pn.iter().map(|s| (s.id, s.intent.clone(), s.status.clone())).collect()),
+                        &ids(pe.iter().map(|s| (s.id, s.intent.clone(), s.status.clone())).collect()));
+                    if let Some(last) = pe.last() {
+                        assert_eq!(nv(f.approve(&mut b, last.id)), ev(e.approve(last.id)), "approve");
+                        let (x2, y2) = (
+                            ev(e.external(saga.0, emb::saga_fs::Class::Irreversible, &it, None, Some(last.id))),
+                            nv(f.external(&mut b, saga.1, nfs::Class::Irreversible, &it, None, Some(last.id))));
+                        assert_eq!(x2, y2, "file saga approved op {i}");
+                    }
+                    continue;
+                }
+            }
+            assert_eq!(x, y, "file saga op {i} ({op})");
+            oks += usize::from(x.is_ok());
+            if i % 50 == 49 {
+                // Now and then the person edits a file the saga wrote: undo must stop there in both.
+                if r.below(3) == 0 {
+                    let c = body(&mut r);
+                    let victim = format!("f{}", r.below(140));
+                    if er.join(&victim).is_file() {
+                        std::fs::write(er.join(&victim), &c).unwrap();
+                        std::fs::write(nr.join(&victim), &c).unwrap();
+                    }
+                }
+                let t = Instant::now();
+                let xe = e.undo(saga.0).map_err(|er| er.0.to_string());
+                ue.push(us(t));
+                let t = Instant::now();
+                let xn = f.undo(&mut b, saga.1);
+                un.push(us(t));
+                assert_eq!(serde_json::to_value(&xn).unwrap(), serde_json::to_value(&xe).unwrap(), "undo {i}");
+                undos += 1;
+                conflicts += usize::from(xe.as_ref().is_ok_and(|u| u.stopped_at.is_some()));
+                same("steps", &f.steps(&b, saga.1).unwrap().into_iter().map(|s| (s.id, s.status)).collect::<Vec<_>>(),
+                    &e.steps(saga.0).unwrap().into_iter().map(|s| (s.id, s.status)).collect::<Vec<_>>());
+                let label = format!("task {i}");
+                saga = (e.begin(&label).unwrap(), f.begin(&mut b, &label).unwrap());
+                assert_eq!(saga.0, saga.1);
+            }
+        }
+        same("undo since 0", &f.undo_since(&mut b, 0).unwrap(), &e.undo_since(0).unwrap());
+        // Both roots end byte-identical.
+        fn tree(d: &Path, base: &Path, out: &mut Vec<(String, String)>) {
+            let mut v: Vec<_> = std::fs::read_dir(d).unwrap().flatten().collect();
+            v.sort_by_key(|x| x.file_name());
+            for x in v {
+                let p = x.path();
+                let rel = p.strip_prefix(base).unwrap().display().to_string();
+                if p.is_dir() {
+                    out.push((rel, "dir".into()));
+                    tree(&p, base, out);
+                } else {
+                    out.push((rel, { let d = ring::digest::digest(&ring::digest::SHA256, &std::fs::read(&p).unwrap()); d.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>() }));
+                }
+            }
+        }
+        let (mut te2, mut tn2) = (Vec::new(), Vec::new());
+        tree(&er, &er, &mut te2);
+        tree(&nr, &nr, &mut tn2);
+        assert_eq!(tn2, te2, "file saga roots differ");
+        drop(b);
+        out.insert("saga_fs".into(), json!({
+            "act_nxdb": pct(tn), "act_embodb": pct(te), "undo_nxdb": pct(un), "undo_embodb": pct(ue),
+            "ok_actions": oks, "undos": undos, "undos_stopped_by_conflict": conflicts, "files_equal": te2.len(),
+            "bytes_nxdb": tree_bytes(&dir.join("fs-body")), "bytes_embodb": tree_bytes(&dir.join("fs.sqlite"))}));
     }
     println!("{}", Value::Object(out));
 }

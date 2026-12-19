@@ -1,5 +1,24 @@
 # Security log
 
+## 2026-12-19 — File-acting saga journal on the body (NXDB-58.18, `saga_fs`)
+- **Type:** hardening (new module that writes, moves and deletes files for an agent)
+- **CVE / CWE / advisory:** none; considered CWE-22, CWE-59, CWE-362, CWE-367, CWE-377, CWE-400, CWE-703,
+  CWE-770, CWE-862
+- **Severity:** n/a (no vulnerability fixed)
+- **Affected:** `crates/nxdb/src/body_saga_fs.rs` (new), `crates/nxdb/src/lib.rs`
+- **What changed:** agent file actions go through a journal confined to one root: relative paths only, canonical
+  parent under the root, links refused, and the body folder refused even when it lies under the root (embodb has no
+  such rule: its journal is a separate file). Temp files get CSPRNG names and `create_new`, 0600. Irreversible steps
+  wait for the person's `approve`, bound to the saga and the intent's SHA-256, used once. Undo checks each step's
+  result hash and stops at the first change it did not make. Kept copies are written and synced before the file
+  changes, and checked by SHA-256 on read.
+- **Why it is secure now:** root confinement (CWE-22/59), human gate for irreversible actions (OWASP LLM06, NIST
+  AC-3, CWE-862), TOCTOU-safe undo preconditions (CWE-367), caps on copies, steps and settings sizes (CWE-400/770),
+  integrity of steps through the hash-chained journal (NIST SI-7).
+- **Verification:** `cargo test --offline --lib` (4 new tests incl. `../`, absolute, `C:`, link and body-folder
+  refusals; the approval gate); bench `stores` seeds 59-61: every step, undo report and final file tree equal to
+  nexus-embodb (research/nxdb58-stores-wave3c.md).
+
 ## 2026-12-19 — Encrypted fact vault and evidence stores on the body (NXDB-58.17/20/21/22)
 - **Type:** hardening (new modules: secrets at rest, human approval gates, privacy deletes)
 - **CVE / CWE / advisory:** none; considered CWE-20, CWE-59, CWE-200, CWE-311, CWE-312, CWE-338, CWE-353, CWE-359,

@@ -1,0 +1,103 @@
+{
+ "row": "NXDB-58.18 saga_fs",
+ "date": "2026-12-19",
+ "bench": "scripts/bench/body_vs_embodb stores --seed N (release)",
+ "seeds": {
+  "59": {
+   "act_embodb": {
+    "mean_us": 896.9385169999996,
+    "n": 2000,
+    "p50_us": 948.445,
+    "p99_us": 2406.0769999999998
+   },
+   "act_nxdb": {
+    "mean_us": 385.55671100000006,
+    "n": 2000,
+    "p50_us": 384.287,
+    "p99_us": 1692.729
+   },
+   "bytes_embodb": 1474560,
+   "bytes_nxdb": 4205403,
+   "files_equal": 102,
+   "ok_actions": 1590,
+   "undo_embodb": {
+    "mean_us": 30896.98532432433,
+    "n": 37,
+    "p50_us": 28177.959,
+    "p99_us": 77682.557
+   },
+   "undo_nxdb": {
+    "mean_us": 17004.588837837837,
+    "n": 37,
+    "p50_us": 15898.617,
+    "p99_us": 38748.097
+   },
+   "undos": 37,
+   "undos_stopped_by_conflict": 1
+  },
+  "60": {
+   "act_embodb": {
+    "mean_us": 918.6438475000006,
+    "n": 2000,
+    "p50_us": 957.644,
+    "p99_us": 2531.195
+   },
+   "act_nxdb": {
+    "mean_us": 491.5543544999998,
+    "n": 2000,
+    "p50_us": 394.914,
+    "p99_us": 2556.4390000000003
+   },
+   "bytes_embodb": 1265664,
+   "bytes_nxdb": 4216920,
+   "files_equal": 103,
+   "ok_actions": 1563,
+   "undo_embodb": {
+    "mean_us": 27654.678205128203,
+    "n": 39,
+    "p50_us": 26792.592,
+    "p99_us": 55082.560000000005
+   },
+   "undo_nxdb": {
+    "mean_us": 14161.747512820511,
+    "n": 39,
+    "p50_us": 13833.863,
+    "p99_us": 30641.471999999998
+   },
+   "undos": 39,
+   "undos_stopped_by_conflict": 4
+  },
+  "61": {
+   "act_embodb": {
+    "mean_us": 1049.5542394999993,
+    "n": 2000,
+    "p50_us": 1050.2930000000001,
+    "p99_us": 3689.099
+   },
+   "act_nxdb": {
+    "mean_us": 479.81670199999985,
+    "n": 2000,
+    "p50_us": 404.44,
+    "p99_us": 3135.102
+   },
+   "bytes_embodb": 1253376,
+   "bytes_nxdb": 4216502,
+   "files_equal": 101,
+   "ok_actions": 1573,
+   "undo_embodb": {
+    "mean_us": 35361.02560526315,
+    "n": 38,
+    "p50_us": 32154.335,
+    "p99_us": 84046.013
+   },
+   "undo_nxdb": {
+    "mean_us": 20412.284710526317,
+    "n": 38,
+    "p50_us": 17595.642,
+    "p99_us": 59601.66
+   },
+   "undos": 38,
+   "undos_stopped_by_conflict": 2
+  }
+ }
+}

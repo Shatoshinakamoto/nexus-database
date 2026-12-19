@@ -2,6 +2,22 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-19 (NXDB-58.18 file-acting saga journal)
+
+### Added
+- `crates/nxdb/src/body_saga_fs.rs`: `FileSaga` (EMB-18b `saga_fs` of nexus-embodb on the body): `open`, `begin`,
+  `write`, `mkdir`, `move_path`, `delete`, `set_json`, `external`, `approve` (person only), `pending`,
+  `compensated`, `step`, `steps`, `undo`, `undo_since`. Steps are body records (kinds `saga_fs_step`,
+  `saga_fs_saga`, `saga_fs_sidx`, `saga_fs_pend`, `saga_fs_done`, `saga_fs_meta`); earlier file contents are kept
+  with `body_saga::keep` before the file changes. Same intents, statuses, error codes and undo reports as embodb.
+  Feature page features/body-saga-fs.md.
+- `stores` bench: file saga section (2,000 actions, undos with planted person edits, final trees compared);
+  research/nxdb58-stores-wave3c.md + data/nxdb58/stores-wave3c.json: equal on seeds 59-61, act p50 384-404 vs
+  948-1,050 us, undo p50 13.8-17.6 vs 26.8-32.2 ms, folder 4.2 vs 1.3-1.5 MB.
+
+### Changed
+- Plan row NXDB-58.18 fully built (saga + file journal).
+
 ## 2026-12-19 (NXDB-55 experience memory with catdb parity; NXDB-56 store tiers)
 
 ### Added
