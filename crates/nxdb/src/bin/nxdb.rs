@@ -3256,7 +3256,13 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
         .unwrap_or(0);
     let lim = LessonLimits::default();
     let mut l = Lessons::open(dir).map_err(|e| e.0.to_string())?;
-    let e = |x: nxdb::lessons::LessonError| x.0.to_string();
+    // Fixed codes only; the one a person can fix alone also says how (PC run 2026-12-20, NXDB-PC-18 finding b).
+    let e = |x: nxdb::lessons::LessonError| match x.0 {
+        "store_needs_two_topics" => {
+            "store_needs_two_topics: the store has one topic and cannot route; teach a second topic first".to_string()
+        }
+        c => c.to_string(),
+    };
     let out = match sub {
         "record-failure" => serde_json::to_value(
             l.lesson_record_failure(pos(3, "<tool>")?, pos(4, "<error>")?, flag(args, "--context").unwrap_or(""), now, &lim)

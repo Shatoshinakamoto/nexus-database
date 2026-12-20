@@ -680,3 +680,29 @@ fn a_folder_without_a_store_is_refused() {
     std::fs::create_dir_all(&d).unwrap();
     assert_eq!(Lessons::open(&d).err(), Some(LessonError("not_a_store")));
 }
+
+/// PC run 2026-12-20 (NXDB-PC-18 finding b): a store left with one topic cannot be opened for edits, and lessons
+/// that teach into it must say why instead of a bare `store`.
+#[test]
+fn a_one_topic_store_names_the_cause() {
+    let d = std::env::temp_dir().join(format!("nxdb-lessons-{}-onetopic", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let doc = json!({"id": 0, "l1": "Base", "l2": "Things", "l3": "fruit", "shard": "Base/Things/fruit/s000",
+        "text": "red apple fruit sweet orchard"});
+    std::fs::write(d.join("corpus.jsonl"), format!("{doc}\n")).unwrap();
+    let built = nxdb::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4);
+    assert!(built.is_ok(), "{:?}", built.err());
+    let dir = d.join("store");
+    let opened = nxdb::store::EditStore::open(&dir).err().unwrap_or_default();
+    assert!(opened.contains("at least two topics"), "{opened}");
+    let mut db = Lessons::open(&dir).unwrap();
+    let lim = LessonLimits::default();
+    let a = db
+        .lesson_record_failure("cargo:test", "linker `cc` not found", "running cargo test", T0, &lim)
+        .unwrap();
+    db.lesson_record_fix(&a.signature, "install build-essential", "person", T0 + 60)
+        .unwrap();
+    let r = db.lesson_verify(&a.signature, T0 + 120);
+    assert_eq!(r.err(), Some(LessonError("store_needs_two_topics")));
+}

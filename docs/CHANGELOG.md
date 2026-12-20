@@ -2,6 +2,18 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-PC-18 findings)
+
+### Fixed
+- Store journals (`edits.journal`, research journal) are created owner-only: mode 0600 on Unix, one owner ACE on
+  Windows before any byte is written (they inherited the folder ACL on the PC). Older journals are replaced at the
+  next fold or compaction.
+- Lessons: a store with one topic (which cannot route) now fails with `store_needs_two_topics` and a hint in the CLI,
+  not a bare `store`. Test `a_one_topic_store_names_the_cause`.
+
+### Changed
+- Plan: NXDB-PC-18 PASSED, NXDB-PC-21 partial, new recheck row NXDB-PC-18b.
+
 ## 2026-12-19 (NXDB-58.40 shared pack vectors)
 
 ### Added

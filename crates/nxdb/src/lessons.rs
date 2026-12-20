@@ -697,6 +697,19 @@ fn chain_build(k: &ChainKind, header: &[String], lines: &[(u64, String)]) -> (Ve
     (b, tail)
 }
 
+/// Maps a store error text to a fixed lesson error code.
+///
+/// The store's own text can hold a file name, so only fixed codes leave this module (CWE-209). The one cause a
+/// person can fix by themselves gets its own code: a store with a single topic cannot route (`EditStore::open`
+/// refuses it), which PC run 2026-12-20 showed as a bare `store` after 3 lessons.
+fn store_error(e: &str) -> LessonError {
+    if e.contains("at least two topics") {
+        LessonError("store_needs_two_topics")
+    } else {
+        LessonError("store")
+    }
+}
+
 /// Makes a lesson file owner-only.
 ///
 /// Security: error text and fixes may name private paths or hosts even after scrubbing (CWE-732, CWE-200).
@@ -1280,9 +1293,9 @@ impl Lessons {
         }
         self.sink = match (&self.sink, reopen) {
             (Sink::Full(_), true) => Sink::Full(Box::new(
-                Store::open(&self.dir, crate::store::DEFAULT_SKETCH_RAM_MB).map_err(|_| LessonError("store"))?,
+                Store::open(&self.dir, crate::store::DEFAULT_SKETCH_RAM_MB).map_err(|e| store_error(&e))?,
             )),
-            _ => Sink::Edit(Box::new(EditStore::open(&self.dir).map_err(|_| LessonError("store"))?)),
+            _ => Sink::Edit(Box::new(EditStore::open(&self.dir).map_err(|e| store_error(&e))?)),
         };
         Ok(())
     }
@@ -1300,7 +1313,7 @@ impl Lessons {
             match r {
                 Ok(r) => return Ok(r.duplicate_of.unwrap_or(r.id)),
                 Err(e) if attempt == 0 && e.starts_with("the store changed") => continue,
-                Err(_) => return Err(LessonError("store")),
+                Err(e) => return Err(store_error(&e)),
             }
         }
         Err(LessonError("store"))
@@ -1319,7 +1332,7 @@ impl Lessons {
                 Ok(_) => return Ok(()),
                 Err(e) if attempt == 0 && e.starts_with("the store changed") => continue,
                 Err(e) if e.starts_with("no document") => return Ok(()),
-                Err(_) => return Err(LessonError("store")),
+                Err(e) => return Err(store_error(&e)),
             }
         }
         Err(LessonError("store"))

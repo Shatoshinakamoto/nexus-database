@@ -492,11 +492,25 @@ impl NewFile {
         let tmp = crate::partition::temp_path_for(dest).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&tmp);
         // SECURITY: create_new never follows or reuses an existing path (CWE-59, CWE-367).
-        let f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .map_err(|_| format!("cannot write {}", name_of(dest)))?;
+        let mut o = OpenOptions::new();
+        o.write(true).create_new(true);
+        // SECURITY: the journal holds taught text and edit history, so it is owner-only like lessons.journal
+        // (CWE-732, NIST AC-3). PC run 2026-12-20 (NXDB-PC-18): edits.journal inherited the folder ACL
+        // (Authenticated Users: Modify) on Windows. Unix: mode 0600 at creation, no window with wider rights.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let f = o.open(&tmp).map_err(|_| format!("cannot write {}", name_of(dest)))?;
+        // SECURITY: Windows: replace the inherited ACL with one owner-only ACE before any byte is written; the
+        // rename in `publish` keeps this ACL. Fail closed: a journal that cannot be made private is not written.
+        #[cfg(windows)]
+        if crate::winacl::restrict_to_owner(&tmp).is_err() {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("cannot write {}", name_of(dest)));
+        }
         Ok(NewFile {
             tmp,
             dest: dest.to_path_buf(),
@@ -790,6 +804,13 @@ mod tests {
         assert_eq!((r.records.len(), r.last_generation), (2, 7));
         assert_eq!(r.head_of(1), b"{\"b\":2}");
         assert_eq!(r.words_of(0).unwrap(), b"\x00");
+        // SECURITY: the journal is owner-only (NXDB-PC-18 finding a, CWE-732).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(d.join(JOURNAL_FILE)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         // Another base: newer records refuse it, folded ones are ignored.
         assert!(read(&d, &base(6), true).is_err());
         assert!(!read(&d, &base(7), true).unwrap().active);

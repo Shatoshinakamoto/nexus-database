@@ -1,5 +1,19 @@
 # Security log
 
+## 2026-12-20 — Store journals owner-only (NXDB-PC-18 finding)
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-732 (incorrect permission assignment)
+- **Severity:** not scored; local only: another signed-in account on the PC could read or change a store's edit
+  history (taught text) because `edits.journal` inherited the folder ACL (Authenticated Users: Modify)
+- **Affected:** `crates/nxdb/src/store_journal.rs` (`NewFile::create`), every store journal created before this
+- **What changed:** new journals are created with mode 0600 (Unix) and, on Windows, get one owner-only ACE via
+  `winacl::restrict_to_owner` before data is written; if that fails the journal is not written (fail closed).
+  Appends reopen the same file and keep its ACL. A journal made before this fix stays as it was until the next fold
+  or compaction replaces it (`nxdb store compact` does it at once).
+- **Why it is secure now:** same control as lessons and key files (NIST AC-3, AC-6; CWE-732).
+- **Verification:** unit test asserts mode 0600 on Unix; `cargo test -p nxdb --lib` 445 pass; Windows recheck queued
+  as NXDB-PC-18b.
+
 ## 2026-12-19 — Cross-language pack vectors and hybrid federation heads (NXDB-58.40)
 - **Type:** hardening (verification coverage)
 - **CVE / CWE / advisory:** none; CWE-345, CWE-347, CWE-757 (downgrade by stripping post-quantum fields)
