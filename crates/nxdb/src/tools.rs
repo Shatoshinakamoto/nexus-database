@@ -552,6 +552,49 @@ impl ToolCatalog {
         }
     }
 
+    /// [`Self::route`], then at most `max_tools` names (PC-NXDB-43-1: the NEXUS runtime refuses more than 64 tool
+    /// definitions with HTTP 400, so an all-tools fallback over a 120-tool catalog failed the whole request).
+    /// Over the cap, tools the conversation already called are kept first, then the best-scored ones (ties in
+    /// catalog order). Returns the selection and whether the cap cut it. `max_tools` 0 = no cap.
+    ///
+    /// Security: bounds what is offered to the model (CWE-400); never adds a tool the route did not keep.
+    pub fn route_capped(
+        &self,
+        request: &str,
+        called: &[&str],
+        mode: RecallMode,
+        max_tools: usize,
+    ) -> (Selection, bool) {
+        let sel = self.route(request, called, mode);
+        if max_tools == 0 || sel.names.len() <= max_tools {
+            return (sel, false);
+        }
+        let sc = self.scores(request);
+        let kept: HashSet<&str> = sel.names.iter().map(String::as_str).collect();
+        let mut order: Vec<usize> = (0..self.cards.len())
+            .filter(|&i| kept.contains(self.cards[i].name.as_str()))
+            .collect();
+        let is_called = |i: usize| called.contains(&self.cards[i].name.as_str());
+        order.sort_by(|&a, &b| {
+            is_called(b)
+                .cmp(&is_called(a))
+                .then(sc[b].total_cmp(&sc[a]))
+                .then(a.cmp(&b))
+        });
+        let mut idx: Vec<usize> = order.into_iter().take(max_tools).collect();
+        idx.sort_unstable();
+        let names: Vec<String> = idx.iter().map(|&i| self.cards[i].name.clone()).collect();
+        let kept_called = sel.kept_called.min(names.len());
+        (
+            Selection {
+                names,
+                kept_called,
+                ..sel
+            },
+            true,
+        )
+    }
+
     /// Bytes of the OpenAI `tools[]` JSON for `names` (compact), the text a chat template receives.
     pub fn prompt_bytes(&self, names: &[String]) -> usize {
         self.cards
@@ -1055,6 +1098,11 @@ mod tests {
         let cat = catalog120();
         let s = cat.route("hmm", &[], RecallMode::Lean);
         assert!(s.all_kept && s.names.len() == 120);
+        // PC-NXDB-43-1: the fallback stays under the runtime's 64-tool cap, called tools first.
+        let (c, cut) = cat.route_capped("hmm", &["get_photo"], RecallMode::Lean, 64);
+        assert!(cut && c.all_kept && c.names.len() == 64 && c.names.contains(&"get_photo".to_string()));
+        let (c, cut) = cat.route_capped("delete the invoice with id 9", &[], RecallMode::Lean, 64);
+        assert!(!cut && c == cat.route("delete the invoice with id 9", &[], RecallMode::Lean));
     }
 
     #[test]

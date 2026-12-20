@@ -3046,12 +3046,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let text = std::fs::read_to_string(file).map_err(|_| rt("cannot read the tools file".to_string()))?;
                 let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| rt("tools file is not JSON".to_string()))?;
                 let cat = nxdb::tools::ToolCatalog::from_json_array(&v).map_err(rt)?;
-                let sel = cat.route(request, &called, mode);
+                // PC-NXDB-43-1: default cap 64 = the NEXUS runtime's MAX_TOOL_DEFS (more is HTTP 400); 0 = no cap.
+                let max_tools = num::<usize>(args, "--max-tools").map_err(|e| usage(&e))?.unwrap_or(64);
+                let (sel, capped) = cat.route_capped(request, &called, mode, max_tools);
                 let all: Vec<String> = cat.cards().iter().map(|c| c.name.clone()).collect();
                 print(&serde_json::json!({
                     "names": sel.names,
                     "all_kept": sel.all_kept,
                     "kept_called": sel.kept_called,
+                    "capped": capped,
                     "top_score": sel.top_score,
                     "tools_total": all.len(),
                     "prompt_bytes_all": cat.prompt_bytes(&all),
@@ -3059,7 +3062,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }))
                 .map_err(rt)
             }
-            _ => Err(usage("tools needs: route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]")),
+            _ => Err(usage(
+                "tools needs: route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b] [--max-tools N]",
+            )),
         },
         Some("bandwidth-plan") => {
             let req_raw = args.get(1).ok_or_else(|| usage("bandwidth-plan needs <required-gb>"))?;

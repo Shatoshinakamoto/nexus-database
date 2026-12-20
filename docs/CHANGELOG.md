@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (PC-NXDB-43-1 findings)
+
+### Fixed
+- `nxdb tools route --max-tools N` (default 64; `ToolCatalog::route_capped`): the all-tools fallback over a 120-tool
+  catalog sent 120 tools and the NEXUS runtime refused the request (HTTP 400, `MAX_TOOL_DEFS` 64). Over the cap,
+  tools already called are kept first, then the best-scored. Output gains `capped`.
+- Plan: PC-NXDB-43-1 PARTIAL recorded (catalog 36: recall never below all-tools at 59 % fewer prompt tokens, lean
+  -70 % but the 7B's `<tools>`-wrapped call went unparsed: fixed in nexus-engine `tool_calls.rs`).
+
 ## 2026-12-20 (NXDB-65 replica pull of the pack commons)
 
 ### Added
