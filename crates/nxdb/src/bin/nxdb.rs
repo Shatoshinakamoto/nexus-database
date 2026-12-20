@@ -201,7 +201,8 @@ const USAGE: &str = "usage:
   nxdb bandwidth-plan <required-gb> [--devices devices.json]
   nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]
   nxdb topic-guard define <guards.json> <topic-id> <kw1,kw2,...> [--disabled]
-  nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable)
+  nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable [--for-hours N])
+      (every define / toggle is logged to <guards.json>.audit.jsonl first; child-safety cannot be disabled)
   nxdb topic-guard eval <guards.json> <query>
   nxdb topic-guard list <guards.json>
   pack, gguf import/export, store build, store slice and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
@@ -3304,6 +3305,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let keywords: Vec<String> = kw_csv.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                 let mut reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, true).map_err(rt)?;
                 reg.define_guard(topic_id, enabled, keywords).map_err(rt)?;
+                // SECURITY: NIST AU-2 / AU-5 — the change is logged before it is saved; no log line, no change.
+                adaptive_io_and_guards::audit_guard_change(gpath, "define", topic_id, enabled, None).map_err(rt)?;
                 reg.save_atomic(gpath).map_err(rt)?;
                 print(&serde_json::json!({"topic_id": topic_id, "enabled": enabled, "total_guards": reg.list_guards().len()})).map_err(rt)
             }
@@ -3317,10 +3320,22 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 } else {
                     return Err(usage("topic-guard toggle needs --enable or --disable"));
                 };
+                // Optional expiry of a disable: 1..=720 hours (30 days), so a switch-off is not forgotten.
+                let until = match flag(args, "--for-hours") {
+                    None => None,
+                    Some(_) if enable => return Err(usage("--for-hours goes with --disable")),
+                    Some(h) => {
+                        let h: u64 = h.parse().ok().filter(|h| (1..=720).contains(h)).ok_or_else(|| usage("--for-hours must be 1..720"))?;
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| rt(e.to_string()))?;
+                        Some(now.as_millis() as u64 + h * 3_600_000)
+                    }
+                };
                 let mut reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, false).map_err(rt)?;
-                reg.set_topic_enabled(topic_id, enable).map_err(rt)?;
+                reg.set_topic_enabled_until(topic_id, enable, until).map_err(rt)?;
+                // SECURITY: NIST AU-2 / AU-5 — the change is logged before it is saved; no log line, no change.
+                adaptive_io_and_guards::audit_guard_change(gpath, "toggle", topic_id, enable, until).map_err(rt)?;
                 reg.save_atomic(gpath).map_err(rt)?;
-                print(&serde_json::json!({"topic_id": topic_id, "enabled": enable})).map_err(rt)
+                print(&serde_json::json!({"topic_id": topic_id, "enabled": enable, "disabled_until_ms": until})).map_err(rt)
             }
             Some("eval") => {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard eval needs <guards.json> <query>"))?);

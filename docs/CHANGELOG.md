@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (topic guards: audit log, child-safety lock, expiry, whole words)
+
+### Changed
+- `nxdb topic-guard define | toggle` write every change to a hash-chained `<guards.json>.audit.jsonl` before saving
+  (no log line, no change). A `child-safety` topic can no longer be disabled (also ignored if a file is hand-edited).
+  `toggle --disable --for-hours N` (1..720) sets an end time after which the guard is on again. Keywords now match
+  whole words after case and punctuation folding instead of raw substrings. Audit 2026-12-19 "second, unaudited
+  guard system" finding. Old guard files still load.
+
 ## 2026-12-20 (export redaction catches more secrets)
 
 ### Fixed

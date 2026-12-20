@@ -1,5 +1,19 @@
 # Security log
 
+## 2026-12-20 — Topic guards: change log, child-safety lock, expiry
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-778 (insufficient logging), CWE-284, CWE-185 (incorrect regular matching) (none filed)
+- **Severity:** medium (guards could be switched off with no record, child safety included)
+- **Affected:** `crates/nxdb/src/adaptive_io_and_guards.rs`, `bin/nxdb.rs` (`topic-guard define | toggle`)
+- **What changed:** hash-chained change log written before each save (fail closed); child-safety topic cannot be
+  disabled and evaluates as on even if the file says off; optional disable expiry; whole-word matching.
+- **Why it is secure now:** guard changes are attributable and tamper-evident (NIST AU-2, AU-9, AU-10, CM-3,
+  AU-5); the owner's one locked guard (D10) holds here too; a temporary disable ends by itself.
+- **Verification:** `cargo test -p nxdb --lib -- adaptive_io_and_guards` (5 passed: lock refused for define and
+  toggle in any case/underscore form, hand-edited disabled child-safety still fires, expiry at the exact time, old
+  files load, change log verifies); local CI and Windows cross-check.
+- **Accepted risk:** still a word list (easy to word around); real policy stays with `guards.rs` detectors.
+
 ## 2026-12-20 — Export redaction: wider secret and PII coverage
 - **Type:** patch
 - **CVE / CWE / advisory:** CWE-200, CWE-522, CWE-532 (none filed)

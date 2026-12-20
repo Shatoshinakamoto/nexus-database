@@ -9,6 +9,13 @@
 //!   validated both at definition time and when deserialized from disk.
 //! - CWE-367 (TOCTOU): `save_atomic` writes to a unique temp file, `sync_all()`s, and renames.
 //! - CWE-400 (Resource Consumption): guard registry files are capped at `4 MiB` on load.
+//! - NIST AU-2 / AU-9 / AU-10 (audit 2026-12-19): every `nxdb topic-guard define | toggle` is written to a
+//!   hash-chained log `<guards.json>.audit.jsonl` (audit_chain.rs) BEFORE the registry changes; no log line, no change.
+//! - Owner decision D10 / 2026-12-12: a topic id naming child safety (`child-safety`, `child_safety`, any case) can
+//!   be defined but never disabled; every other topic is switchable.
+//! - NIST AC-2(3)-style expiry: a disable can carry an end time (`disabled_until_ms`); the guard is on again after it.
+//! - Matching is on whole words after folding case and punctuation, so a keyword does not fire inside a longer word
+//!   (over-blocking) and punctuation or case changes do not hide it. Still a word list, not a classifier.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -79,6 +86,53 @@ pub struct TopicSafetyGuard {
     pub topic_id: String,
     pub enabled: bool,
     pub keywords: Vec<String>,
+    /// When set on a disabled guard: the guard counts as enabled again from this time (ms since the Unix epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_until_ms: Option<u64>,
+}
+
+/// True when `topic_id` names the child-safety guard, which may never be switched off (owner D10).
+pub fn is_locked_topic(topic_id: &str) -> bool {
+    topic_id.to_ascii_lowercase().replace('_', "-") == crate::guards::CHILD_SAFETY_ID
+}
+
+/// Lower-case words of `text` (letters and digits; everything else separates), joined by single spaces with a space
+/// at both ends, so `" kw "` matching is whole-word.
+fn word_fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push(' ');
+    for w in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+        out.push_str(&w.to_lowercase());
+        out.push(' ');
+    }
+    out
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Path of the hash-chained change log kept next to a guard file: `<guards.json>.audit.jsonl`.
+pub fn guard_audit_path(guard_file: &Path) -> std::path::PathBuf {
+    let mut p = guard_file.as_os_str().to_os_string();
+    p.push(".audit.jsonl");
+    std::path::PathBuf::from(p)
+}
+
+/// Appends one change record to the guard file's chained log. Call BEFORE saving the change.
+///
+/// Errors: the log could not be opened or written (the caller must then NOT save; NIST AU-5).
+pub fn audit_guard_change(guard_file: &Path, action: &str, topic_id: &str, enabled: bool, until: Option<u64>) -> Result<(), String> {
+    let log = crate::audit_chain::AuditChain::open(&guard_audit_path(guard_file))
+        .map_err(|e| format!("guard audit log: {}", e.kind()))?;
+    // SECURITY: topic ids are validated to [A-Za-z0-9_-] before this point and the line is JSON (CWE-117).
+    log.append(&serde_json::json!({"ts_ms": now_ms(), "action": action, "topic_id": topic_id,
+        "enabled": enabled, "disabled_until_ms": until}))
+        .map(|_| ())
+        .map_err(|e| format!("guard audit log: {}", e.kind()))
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -99,13 +153,15 @@ fn validate_topic_id(topic_id: &str) -> Result<(), String> {
 }
 
 impl TopicSafetyGuardRegistry {
-    pub fn define_guard(
-        &mut self,
-        topic_id: &str,
-        enabled: bool,
-        keywords: Vec<String>,
-    ) -> Result<(), String> {
+    /// Defines (or replaces) a topic guard.
+    ///
+    /// Errors: invalid id; a disabled definition of the locked child-safety topic.
+    pub fn define_guard(&mut self, topic_id: &str, enabled: bool, keywords: Vec<String>) -> Result<(), String> {
         validate_topic_id(topic_id)?;
+        // SECURITY: owner D10 — child safety is the one guard that cannot be off.
+        if !enabled && is_locked_topic(topic_id) {
+            return Err("guard_locked: child safety cannot be disabled".into());
+        }
         self.guards.insert(
             topic_id.to_string(),
             TopicSafetyGuard {
@@ -113,20 +169,34 @@ impl TopicSafetyGuardRegistry {
                 enabled,
                 keywords: keywords
                     .into_iter()
-                    .map(|k| k.trim().to_lowercase())
+                    .map(|k| word_fold(&k).trim().to_string())
                     .filter(|k| !k.is_empty())
                     .collect(),
+                disabled_until_ms: None,
             },
         );
         Ok(())
     }
 
+    /// Switches a guard on or off with no end time.
     pub fn set_topic_enabled(&mut self, topic_id: &str, enabled: bool) -> Result<(), String> {
+        self.set_topic_enabled_until(topic_id, enabled, None)
+    }
+
+    /// Switches a guard on, or off until `until_ms` (None = until switched on again).
+    ///
+    /// Errors: unknown topic; disabling the locked child-safety topic (`guard_locked`).
+    pub fn set_topic_enabled_until(&mut self, topic_id: &str, enabled: bool, until_ms: Option<u64>) -> Result<(), String> {
+        // SECURITY: owner D10 — refuse before touching the entry.
+        if !enabled && is_locked_topic(topic_id) {
+            return Err("guard_locked: child safety cannot be disabled".into());
+        }
         let g = self
             .guards
             .get_mut(topic_id)
             .ok_or_else(|| format!("unknown topic_id '{}'", topic_id))?;
         g.enabled = enabled;
+        g.disabled_until_ms = if enabled { None } else { until_ms };
         Ok(())
     }
 
@@ -136,9 +206,22 @@ impl TopicSafetyGuardRegistry {
 
     /// Returns `Some(topic_id)` if an enabled topic guard blocks the query, else `None`.
     pub fn evaluate_query(&self, query: &str) -> Option<String> {
-        let q = query.to_lowercase();
+        self.evaluate_query_at(query, now_ms())
+    }
+
+    /// `evaluate_query` at time `now_ms`: a guard is active when enabled, when its disable has expired, or when it
+    /// is the locked child-safety topic (even if a hand-edited file says otherwise). Keywords match whole words
+    /// (or whole word sequences) after case and punctuation folding.
+    pub fn evaluate_query_at(&self, query: &str, now_ms: u64) -> Option<String> {
+        let q = word_fold(query);
         for g in self.guards.values() {
-            if g.enabled && g.keywords.iter().any(|kw| !kw.is_empty() && q.contains(kw)) {
+            let active = g.enabled || g.disabled_until_ms.is_some_and(|t| now_ms >= t) || is_locked_topic(&g.topic_id);
+            if active
+                && g.keywords.iter().any(|kw| {
+                    let k = word_fold(kw);
+                    k.len() > 2 && q.contains(&k)
+                })
+            {
                 return Some(g.topic_id.clone());
             }
         }
@@ -328,10 +411,47 @@ mod tests {
         );
         assert_eq!(reloaded2.evaluate_query("write ransomware payload"), None);
 
+        // Whole words only: "prescribed" does not fire "prescribe"; punctuation and case do not hide a word.
+        assert_eq!(reloaded2.evaluate_query("prescribed earlier"), None);
+        assert_eq!(reloaded2.evaluate_query("PRESCRIBE, now").as_deref(), Some("medical_rx"));
+
         let markers = TopicSafetyGuardRegistry::detect_guard_markers(
             "Sorry, I cannot assist with that as it is against my safety policy.",
         );
         assert_eq!(markers.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn child_safety_topic_is_locked_and_disables_expire() {
+        let mut reg = TopicSafetyGuardRegistry::default();
+        assert!(reg.define_guard("Child_Safety", false, vec!["x".into()]).unwrap_err().starts_with("guard_locked"));
+        reg.define_guard("child-safety", true, vec!["placeholder term".into()]).unwrap();
+        assert!(reg.set_topic_enabled("child-safety", false).unwrap_err().starts_with("guard_locked"));
+        // A hand-edited file that says disabled still evaluates as on.
+        reg.guards.get_mut("child-safety").unwrap().enabled = false;
+        assert_eq!(reg.evaluate_query_at("a placeholder term here", 0).as_deref(), Some("child-safety"));
+        // Other topics: off until a time, then on again by themselves.
+        reg.define_guard("medical_rx", true, vec!["prescribe".into()]).unwrap();
+        reg.set_topic_enabled_until("medical_rx", false, Some(1_000)).unwrap();
+        assert_eq!(reg.evaluate_query_at("prescribe", 999), None);
+        assert_eq!(reg.evaluate_query_at("prescribe", 1_000).as_deref(), Some("medical_rx"));
+        // Old files without the field still load (serde default).
+        let old: TopicSafetyGuard =
+            serde_json::from_str(r#"{"topic_id":"a","enabled":true,"keywords":["b"]}"#).unwrap();
+        assert_eq!(old.disabled_until_ms, None);
+    }
+
+    #[test]
+    fn guard_changes_are_chained_in_an_audit_log() {
+        let dir = std::env::temp_dir().join(format!("nxdb_topic_guard_audit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = dir.join("guards.json");
+        audit_guard_change(&g, "define", "medical_rx", true, None).unwrap();
+        audit_guard_change(&g, "toggle", "medical_rx", false, Some(5)).unwrap();
+        let r = crate::audit_chain::verify(&guard_audit_path(&g)).unwrap();
+        assert_eq!((r.lines, r.broken_at), (2, None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
