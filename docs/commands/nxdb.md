@@ -53,7 +53,9 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--sig FILE` | path | none | signature file ([format](../files/nxdb-partition-signature.md)) | Also checks the signature first: trusted key, Ed25519, signing time not in the future, signed root = partition root; adds `signature: {publisher, label, signed_at_ms, partition_root}` |
 | | `--trust HEX` | 64 lowercase hex, repeatable | none | Ed25519 public keys | Keys accepted for `--sig`; at least one key (here or in a trust file) is required |
 | | `--trust-file FILE` | path | none | <= 256 KiB, <= 1,000 keys | One key per line, `#` comments |
+| | `--rotation FILE` | path, repeatable | none | <= 4 KiB rotation statement | Applies a key rotation: trusts the statement's new key when its old key is trusted, and refuses the old key's signatures dated after the rotation (`retired_key`) |
 | `key <dir>` | key folder | path | required | | Loads `nxdb-signing.key` from the folder, creating folder and key on first use (0600 / owner-only ACL); prints `{public_key, created}`, never the private key |
+| `key rotate <dir>` | `--out FILE` | path | required | new path | Replaces the key in `<dir>` with a new one (old destroyed) and writes a rotation statement signed by both keys to FILE; prints both public keys. See files/nxdb-partition-signature.md §5 |
 | `sign <part>` | partition | path | required | valid partition | Writes a detached Ed25519 signature over the partition root |
 | | `--key-dir DIR` | path | required | | Key folder (as for `key`) |
 | | `--label TEXT` | string | empty | up to 128 of letters, digits, space, `._:-@/` | Signer name or purpose, inside the signed message |

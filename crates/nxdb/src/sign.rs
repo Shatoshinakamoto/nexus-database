@@ -259,7 +259,7 @@ pub fn sign_partition(
 }
 
 /// Writes `bytes` to the new path `dest` (temp file, sync, no-clobber publish).
-fn write_new(dest: &Path, bytes: &[u8]) -> Result<(), SignError> {
+pub(crate) fn write_new(dest: &Path, bytes: &[u8]) -> Result<(), SignError> {
     if dest.exists() {
         return Err(SignError("exists"));
     }

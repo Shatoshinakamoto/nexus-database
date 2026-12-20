@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (signing-key rotation)
+
+### Added
+- `nxdb key rotate <dir> --out FILE` and `nxdb verify ... --rotation FILE` (`key_rotation.rs`): the new signing key
+  replaces the old one (old destroyed) and a statement signed by both keys moves trust to the new key; the old key is
+  retired for signatures dated after the rotation. Chains apply in any order; revocation still wins. Audit 2026-12-19
+  item "Ed25519 Key-Rotation & Revocation" (rotation was missing). Tests: 3 unit + `tests/key_rotation_cli.rs`.
+
 ## 2026-12-20 (UNXDB-1 knowledge branches)
 
 ### Added

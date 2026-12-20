@@ -61,7 +61,9 @@ const USAGE: &str = "usage:
   nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
   nxdb ls <part.nxdbp> [--chunks]
-  nxdb verify <part.nxdbp> [--sig FILE (--trust HEX ... | --trust-file FILE) [--revoke HEX ... | --revoke-file FILE]]
+  nxdb verify <part.nxdbp> [--sig FILE (--trust HEX ... | --trust-file FILE) [--revoke HEX ... | --revoke-file FILE]
+              [--rotation STATEMENT ...]]
+  nxdb key rotate <key-dir> --out <new-statement.json>
   nxdb key <key-folder>
   nxdb sign <part.nxdbp> --key-dir DIR [--label TEXT] [--out NEW.sig]
   nxdb cat <part.nxdbp> <segment> [--offset N] [--len N] [--out NEW_FILE]
@@ -990,8 +992,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         revoked.extend(sign::read_revocation_file(Path::new(rf)).map_err(|e| rt(e.to_string()))?);
                     }
                     let s = sign::read_signature(Path::new(sp)).map_err(|e| rt(e.to_string()))?;
+                    // Key rotation statements (`key rotate`): each moves trust from a trusted key to its successor
+                    // and retires the old key for signatures dated after the rotation.
+                    let mut set = nxdb::key_rotation::TrustSet::new(trusted, revoked);
+                    let mut rots = Vec::new();
+                    for rf in flags_all(args, "--rotation") {
+                        rots.push(nxdb::key_rotation::read_rotation(Path::new(rf)).map_err(|e| rt(e.to_string()))?);
+                    }
+                    set.apply(&rots, sign::now_ms()).map_err(|e| rt(e.to_string()))?;
                     Some(
-                        sign::verify_signature_with_revoked(Path::new(p), &s, &trusted, &revoked, sign::now_ms())
+                        nxdb::key_rotation::verify_with_trust(Path::new(p), &s, &set, sign::now_ms())
                             .map_err(|e| rt(e.to_string()))?,
                     )
                 }
@@ -1009,6 +1019,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 out["signature"] = serde_json::json!(v);
             }
             print(&out).map_err(rt)
+        }
+        Some("key") if args.get(1).map(String::as_str) == Some("rotate") => {
+            // Key rotation: new key replaces the old one (old destroyed); the statement signed by both goes to a NEW
+            // file that verifiers pass with `verify --rotation`. Prints public keys only (CWE-522).
+            let dir = args.get(2).ok_or_else(|| usage("key rotate needs a key folder and --out FILE"))?;
+            let out = flag(args, "--out").ok_or_else(|| usage("key rotate needs --out FILE"))?;
+            let r = nxdb::key_rotation::rotate(Path::new(dir), Path::new(out), sign::now_ms())
+                .map_err(|e| rt(e.to_string()))?;
+            print(&serde_json::json!({"statement": out, "old_public_key": r.old_public_key,
+                "new_public_key": r.new_public_key, "rotated_at_ms": r.rotated_at_ms}))
+            .map_err(rt)
         }
         Some("key") => {
             // Prints only the PUBLIC key; the private key never leaves the key file (CWE-522).

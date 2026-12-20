@@ -95,3 +95,36 @@ revocation file to every reader means a compromised key is still honoured by rea
 wrong key makes good partitions fail to verify (`revoked_key`) until the line is removed.
 
 Standards: NIST SP 800-57 Part 1 §8.3.5 (key revocation); CWE-345 / CWE-347 (authenticity verification).
+
+## 5. Key rotation statement (optional): `--rotation FILE` (2026-12-20)
+
+`nxdb key rotate <key folder> --out FILE` replaces the machine's signing key with a new one and writes a statement
+(a NEW file; an existing path is refused). The old private key is destroyed: the new key file is renamed over it.
+
+```json
+{
+  "format": "nxdb-key-rotation-v1",
+  "old_public_key": "<64 lowercase hex>",
+  "new_public_key": "<64 lowercase hex>",
+  "rotated_at_ms": 1766275200000,
+  "old_signature": "<128 lowercase hex>",
+  "new_signature": "<128 lowercase hex>"
+}
+```
+
+Both keys sign `"nxdb-key-rotation-v1" 0x00 || old key || new key || rotated_at_ms (u64 LE)`: the old key names
+its successor and the new key proves its holder agreed. Size cap 4 KiB, strict JSON (unknown fields refused).
+
+How a verifier uses it: `nxdb verify <part> --sig S --trust <old key> --rotation FILE` (repeatable; chains A->B->C
+apply in any order). A statement is accepted only when both signatures check, its old key is trusted, neither key is
+revoked and its time is not in the future. Then the new key is trusted and the old key is **retired**: its signatures
+dated after `rotated_at_ms` are refused (`retired_key`); its earlier signatures still verify.
+
+Distribute the statement with the new public key (for example beside the trust file). Errors: `bad_rotation`,
+`bad_rotation_signature`, `future_time`, `untrusted_rotation` (old key not trusted), `revoked_key`, `no_key` (nothing
+to rotate), `exists`.
+
+Limit: the signing time inside a signature is chosen by the signer, so retirement only stops honest later use; a key
+that may be compromised must be **revoked** (section 4), which refuses every signature it made. Code:
+`crates/nxdb/src/key_rotation.rs`. Standards: NIST SP 800-57 Part 1 (cryptoperiods, key transition, destruction);
+CWE-345 / CWE-347.

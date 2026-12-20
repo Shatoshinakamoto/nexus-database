@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-20 — Signing-key rotation with dual-signed statements and retired keys
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-345, CWE-347, CWE-732, CWE-367 (none filed)
+- **Severity:** none (new capability; no CVSS)
+- **Affected:** `crates/nxdb/src/key_rotation.rs` (new), `sign.rs` (`write_new` now crate-visible), `nxdb key rotate`,
+  `nxdb verify --rotation`
+- **What changed:** operators can rotate the partition signing key without re-issuing every trust list: the old and
+  new keys both sign a statement; verifiers trusting the old key accept the new one and refuse the old key's later
+  signatures. The old private key file is destroyed by an atomic rename of the new key (written 0600 / owner-only ACL
+  first). A statement from an untrusted or revoked key changes nothing (fail closed).
+- **Why it is secure now:** NIST SP 800-57 Part 1 (cryptoperiod end, key transition, key destruction), NIST SC-12,
+  CWE-345/347 (both signatures checked), CWE-732 (owner-only key), CWE-367 (no-clobber statement publish).
+- **Verification:** `cargo test -p nxdb --lib key_rotation` 3/3 (retire, chain, forged successor, revoked, future
+  time, no key, no overwrite); `cargo test -p nxdb --test key_rotation_cli` 1/1; clippy `-D warnings` clean.
+  Accepted risk: signing times are signer-chosen, so a compromised key needs revocation, not rotation (documented).
+
 ## 2026-12-20 — Knowledge branch repositories verify every commit they read (UNXDB-1)
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-345, CWE-22, CWE-362, CWE-367, CWE-400, CWE-59 (none filed)

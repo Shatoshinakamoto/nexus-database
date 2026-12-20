@@ -41,7 +41,7 @@ graph LR
 | Two writers racing | `lock` file created exclusively; refs move only if they still hold the commit read (compare-and-swap) | CWE-362 |
 | Torn writes | temp file, `sync_all`, rename, folder sync | CWE-662 |
 | Link planted at the repository path | `init` refuses an existing path; `open` refuses links for the folder and its subfolders | CWE-59 |
-| Other local users | folders 0700, files 0600 (Unix) | NIST AC-3, AC-6 |
+| Other local users | folders 0700, files 0600 (Unix); owner-only inherited ACL (Windows) | NIST AC-3, AC-6 |
 
 ## How to use it
 ```bash

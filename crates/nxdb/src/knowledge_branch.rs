@@ -25,7 +25,7 @@
 //     catalogs are capped at MAX_DOCS entries and ancestry walks at MAX_WALK commits (CWE-400).
 //   - Writes go to a new temp file, are synced, then renamed; refs change only under the repository lock and only
 //     if the ref still holds the commit the writer read (compare-and-swap, CWE-362).
-//   - Unix: folder 0700, files 0600 (NIST AC-3, AC-6).
+//   - Unix: folder 0700, files 0600; Windows: owner-only inherited ACL on each folder (NIST AC-3, AC-6).
 // Dependencies: serde/serde_json (commit files), sha2 (ids). No new crate.
 // =============================================================================
 
@@ -224,14 +224,21 @@ fn write_atomic(dst: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn mkdir_private(p: &Path) -> Result<(), String> {
-    let mut b = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let b = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut b = fs::DirBuilder::new();
         // SECURITY: owner-only folder (NIST AC-3).
         b.mode(0o700);
-    }
-    b.create(p).map_err(|e| format!("cannot create {}: {e}", p.display()))
+        b
+    };
+    #[cfg(not(unix))]
+    let b = fs::DirBuilder::new();
+    b.create(p).map_err(|e| format!("cannot create {}: {e}", p.display()))?;
+    // SECURITY: owner-only, inherited ACL on Windows, so files created inside are private too (NIST AC-3, CWE-732).
+    #[cfg(windows)]
+    crate::winacl::restrict_dir_to_owner(p).map_err(|e| format!("cannot restrict {}: {e}", p.display()))?;
+    Ok(())
 }
 
 /// The repository's writer lock; released (file removed) on drop.
