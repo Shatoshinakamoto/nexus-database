@@ -106,6 +106,7 @@ ring (AES-256-GCM, SystemRandom), serde, serde_json: pinned nxdb dependencies; `
 * `needs_approval`: an `ask_first` field without the person's approval.
 * `rate_limited`: the daily cap is used up.
 * `crypto`: wrong key, or a tampered or moved ciphertext.
+* `no_key`: `list` / `forget` (or a `put` into a body that already has fields) found no key in `--key-dir` or the credential; point it at the folder that holds this body's key. Only a first `put` creates a key.
 * `key_in_body`, `bad_key`: the key or credential folder is inside the body; or the key file is not a regular 32-byte file of this user; or `nxdb-vault.key.dpapi` does not open for this user (another account or machine, or a damaged file); or a credential is not 32 bytes.
 
 ## 8. Test evidence

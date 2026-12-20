@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-20 — Vault: read-only commands no longer create a key
+- **Type:** patch
+- **CVE / CWE / advisory:** CWE-1188 (insecure default), CWE-320 (key management) (none filed)
+- **Severity:** low (no disclosure; a wrong `--key-dir` could give one body two keys, and fields sealed with one
+  would not open with the other)
+- **Affected:** `bin/nxdb.rs` (`body vault list | forget | put`), `body_vault.rs` (`load_key`, `has_fields`)
+- **What changed:** only a first `put` into a body without vault fields may create a key; everything else needs the
+  existing key (`no_key`).
+- **Why it is secure now:** one key per body, and no state change from a read-only command (NIST SC-12, CM-7).
+- **Verification:** `tests/body_vault_cli.rs`: list on an empty key folder is refused and creates nothing; list,
+  forget and put with another empty key folder are refused; a bad `--allow` names its forms; the value is never
+  printed. Unit check `load_key_from` on an empty folder gives `no_key` with nothing created.
+
 ## 2026-12-20 — Signed safeguard evaluation reports
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-345, CWE-347, CWE-367 (none filed)

@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (vault key: no silent second key)
+
+### Fixed
+- `nxdb body vault list | forget` with a `--key-dir` holding no key minted a new key there. Now they answer
+  `no_key` and create nothing. `put` creates a key only for a body with no vault fields yet (`load_key`,
+  `has_fields`). A bad `--allow` now names the accepted forms. Found by PC check NXDB-PC-24 (which passed).
+  Test `tests/body_vault_cli.rs`.
+
 ## 2026-12-20 (signed safeguard reports)
 
 ### Added

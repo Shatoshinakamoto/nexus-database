@@ -2264,9 +2264,26 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 // NXDB-58.17: the fact vault's person-side commands. A value is read from a file (never from the
                 // command line, where other local users can see it: CWE-214) and never printed (CWE-532).
                 Some("vault put" | "vault list" | "vault forget") => {
-                    use nxdb::body_vault::{load_or_create_key, Policy, Vault, MAX_VALUE};
+                    use nxdb::body_vault::{has_fields, load_key, load_or_create_key, Policy, Vault, MAX_VALUE};
                     let kd = flag(args, "--key-dir").ok_or_else(|| usage("body vault needs --key-dir DIR"))?;
-                    let key = load_or_create_key(Path::new(kd), d).map_err(rt)?;
+                    // SECURITY (PC-NXDB-24 finding): only `put` on a body with NO vault fields may create a key;
+                    // `list` / `forget`, or a put into a body that already has fields, need the existing key, so a
+                    // wrong --key-dir cannot silently give one body two keys (NIST SC-12).
+                    let no_key = || {
+                        rt("no_key: no vault key in --key-dir (or credential); pass the folder that holds this \
+                            body's key"
+                            .into())
+                    };
+                    let key = match load_key(Path::new(kd), d) {
+                        Ok(k) => k,
+                        Err(e) if e == "no_key" => {
+                            if sub.as_deref() != Some("vault put") || has_fields(&Body::open(d).map_err(rt)?).map_err(rt)? {
+                                return Err(no_key());
+                            }
+                            load_or_create_key(Path::new(kd), d).map_err(rt)?
+                        }
+                        Err(e) => return Err(rt(e)),
+                    };
                     let v = Vault::new(&key).map_err(rt)?;
                     match sub.as_deref() {
                         Some("vault list") => print(&v.list(&Body::open(d).map_err(rt)?).map_err(rt)?).map_err(rt),
@@ -2292,7 +2309,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                                 max_per_day: bounded("--max-per-day", 20, 1, 1000)? as u32,
                             };
                             let mut b = Body::open_rw(d).map_err(rt)?;
-                            v.put(&mut b, name, value, &policy).map_err(rt)?;
+                            v.put(&mut b, name, value, &policy).map_err(|e| {
+                                if e == "bad_policy" {
+                                    // Name the accepted forms (PC-NXDB-24 finding); the code stays `bad_policy`.
+                                    rt("bad_policy: --allow takes 1..32 of site:<host>, site:*.<domain> or app:<id>; \
+                                        --max-per-day 1..1000"
+                                        .into())
+                                } else {
+                                    rt(e)
+                                }
+                            })?;
                             print(&serde_json::json!({ "stored": name })).map_err(rt)
                         }
                     }

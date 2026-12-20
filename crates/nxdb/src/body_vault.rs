@@ -292,6 +292,35 @@ fn write_sealed(sealed: &Path, key: &[u8; 32]) -> Result<(), String> {
 
 /// `load_or_create_key` with the credential folder given (None = no systemd credential).
 pub fn load_or_create_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<[u8; 32], String> {
+    if let Some(k) = find_key(dir, body_dir, cred_dir)? {
+        return Ok(k);
+    }
+    create_key(dir)
+}
+
+/// Loads an EXISTING vault key (same sources and order as `load_or_create_key`) and never creates one: read-only
+/// commands use it, so pointing them at the wrong key folder cannot mint a second key for a body (PC-NXDB-24
+/// finding, 2026-12-20).
+///
+/// # Errors
+/// `no_key` when no source holds a key; otherwise as `load_or_create_key`.
+pub fn load_key(dir: &Path, body_dir: &Path) -> Result<[u8; 32], String> {
+    let cred = std::env::var_os("CREDENTIALS_DIRECTORY").map(std::path::PathBuf::from);
+    load_key_from(dir, body_dir, cred.as_deref())
+}
+
+/// `load_key` with the credential folder given.
+pub fn load_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<[u8; 32], String> {
+    find_key(dir, body_dir, cred_dir)?.ok_or_else(|| "no_key".to_string())
+}
+
+/// True when the body already holds sealed vault fields (so a new key would not open them).
+pub fn has_fields(b: &Body) -> Result<bool, String> {
+    Ok(!b.stores()?.scan(KIND, "", 1).is_empty())
+}
+
+/// Steps 1-3 of the key lookup: `Ok(None)` when no source holds a key.
+fn find_key(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<Option<[u8; 32]>, String> {
     // SECURITY: the key never lives in the folder it protects (NIST SC-12, SC-28).
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     if abs(dir).starts_with(abs(body_dir)) {
@@ -303,7 +332,7 @@ pub fn load_or_create_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Pa
             return Err("key_in_body".into());
         }
         if let Some(b) = read_regular(&c.join(VAULT_KEY_CREDENTIAL), 32)? {
-            return b.try_into().map_err(|_| "bad_key".to_string());
+            return b.try_into().map(Some).map_err(|_| "bad_key".to_string());
         }
     }
     let sealed = dir.join(VAULT_KEY_SEALED_FILE);
@@ -316,7 +345,7 @@ pub fn load_or_create_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Pa
         if crate::keyseal::available() && path.exists() {
             let _ = std::fs::remove_file(&path);
         }
-        return Ok(key);
+        return Ok(Some(key));
     }
     // 3. clear key file (as written before sealing existed, and on platforms without sealing).
     if let Some(b) = read_regular(&path, 32)? {
@@ -327,8 +356,15 @@ pub fn load_or_create_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Pa
             write_sealed(&sealed, &key)?;
             std::fs::remove_file(&path).map_err(|_| "io".to_string())?;
         }
-        return Ok(key);
+        return Ok(Some(key));
     }
+    Ok(None)
+}
+
+/// Step 4: a new key in `dir` (sealed where the OS can seal).
+fn create_key(dir: &Path) -> Result<[u8; 32], String> {
+    let sealed = dir.join(VAULT_KEY_SEALED_FILE);
+    let path = dir.join(VAULT_KEY_FILE);
     // 4. new key.
     let made_dir = !dir.exists();
     std::fs::create_dir_all(dir).map_err(|_| "io".to_string())?;
@@ -740,6 +776,11 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o077, 0, "clear key must be owner-only");
         }
+        // The read-only lookup finds the same key and never creates one.
+        assert_eq!(load_key_from(&keys, &body_dir, None).unwrap(), k1);
+        let empty = t.0.join("empty-keys");
+        assert_eq!(load_key_from(&empty, &body_dir, None).unwrap_err(), "no_key");
+        assert!(!empty.exists(), "load_key must not create anything");
         // A systemd credential wins over the key folder; a folder without the credential falls through.
         let cred = t.0.join("creds");
         std::fs::create_dir_all(&cred).unwrap();
