@@ -189,6 +189,9 @@ const USAGE: &str = "usage:
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
   nxdb safeguards card <README.md> [--template FILE] [--repo ORG/NAME]
   nxdb safeguards data <rows.jsonl> --field PATH [--after MARKER] [--category-field PATH] [--limit N]
+      (card | data: add --sign KEYDIR --out FILE [--label L] to also write a signed report)
+  nxdb safeguards verify <signed.json> (--trust HEX ... | --trust-file F) [--revoke HEX ... | --revoke-file F]
+                          [--input ROLE=FILE ...]
   nxdb engram put <store.nxengm> <key-hex-or-u64> <text-or-@file>
   nxdb engram get <store.nxengm> <key-hex-or-u64>
   nxdb engram inspect <store.nxengm>
@@ -529,7 +532,7 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
     // SECURITY: capped text read (CWE-400): at most cap + 1 bytes are read from the open handle, so a file that
     // grows after a size check cannot exhaust memory (no TOCTOU); the error names the argument, not file contents
     // (CWE-209).
-    let read_capped = |p: &str, cap: usize, what: &str| -> Result<String, (u8, String)> {
+    let read_capped = |p: &str, cap: usize, what: &str| -> Result<Vec<u8>, (u8, String)> {
         use std::io::Read;
         let f = std::fs::File::open(p).map_err(|_| rt(format!("cannot read the {what}")))?;
         let mut bytes = Vec::new();
@@ -539,20 +542,52 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
         if bytes.len() > cap {
             return Err(rt(format!("the {what} is larger than {} KiB", cap >> 10)));
         }
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(bytes)
+    };
+    // Audit 2026-12-19 item 16: with --sign KEYDIR --out FILE the printed report is also written as a signed report
+    // bound to the SHA-256 of every input. Both flags or neither; --out must be a new file (never overwritten).
+    let signing = match (flag(args, "--sign"), flag(args, "--out")) {
+        (Some(k), Some(o)) => {
+            let label = flag(args, "--label").unwrap_or("");
+            if !sign::valid_label(label) {
+                return Err(usage("--label: up to 128 of letters, digits, space and ._:-@/"));
+            }
+            Some((k, o, label))
+        }
+        (None, None) => None,
+        _ => return Err(usage("safeguards needs both --sign KEYDIR and --out FILE, or neither")),
+    };
+    let emit = |kind: &str, text: String, inputs: Vec<nxdb::safeguard_signing::InputDigest>| {
+        if let Some((k, o, label)) = signing {
+            let (key, _) = sign::load_or_create_key(Path::new(k)).map_err(|e| rt(e.to_string()))?;
+            let s = nxdb::safeguard_signing::sign_report(kind, inputs, text.clone(), &key, label, sign::now_ms())
+                .map_err(|e| rt(e.to_string()))?;
+            let mut j = serde_json::to_vec_pretty(&s).map_err(|e| rt(e.to_string()))?;
+            j.push(b'\n');
+            // SECURITY: temp file + no-clobber publish, so an existing report is never replaced (CWE-367).
+            sign::write_new_file(Path::new(o), &j).map_err(|e| rt(e.to_string()))?;
+        }
+        println!("{text}");
+        Ok(())
     };
     match args.get(1).map(String::as_str) {
         Some("card") => {
             let p = args
                 .get(2)
                 .ok_or_else(|| usage("safeguards card needs a model card file"))?;
-            let card = read_capped(p, safeguards::MAX_CARD_BYTES, "model card")?;
+            let card_b = read_capped(p, safeguards::MAX_CARD_BYTES, "model card")?;
+            let mut inputs = vec![nxdb::safeguard_signing::bytes_digest("card", &card_b)];
+            let card = String::from_utf8_lossy(&card_b).into_owned();
             let tpl = match flag(args, "--template") {
-                Some(t) => Some(read_capped(t, safeguards::MAX_TEMPLATE_BYTES, "chat template")?),
+                Some(t) => {
+                    let b = read_capped(t, safeguards::MAX_TEMPLATE_BYTES, "chat template")?;
+                    inputs.push(nxdb::safeguard_signing::bytes_digest("template", &b));
+                    Some(String::from_utf8_lossy(&b).into_owned())
+                }
                 None => None,
             };
             let r = safeguards::card_report(&card, tpl.as_deref(), flag(args, "--repo")).map_err(|e| usage(&e))?;
-            print(&r).map_err(rt)
+            emit("card", serde_json::to_string_pretty(&r).map_err(|e| rt(e.to_string()))?, inputs)
         }
         Some("data") => {
             let p = args
@@ -570,11 +605,44 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 category_field: flag(args, "--category-field").map(str::to_string),
                 limit,
             };
+            // The rows file is hashed before and after the report; a file that changed in between is refused, so the
+            // signed digest always names the bytes the report counted (CWE-367).
+            let before = nxdb::safeguard_signing::file_digest(Path::new(p)).map_err(|e| rt(e.to_string()))?;
             let f = std::fs::File::open(p).map_err(|_| rt("cannot read the rows file".into()))?;
             let r = safeguards::data_report(std::io::BufReader::new(f), &opts).map_err(|e| usage(&e))?;
-            print(&r).map_err(rt)
+            let after = nxdb::safeguard_signing::file_digest(Path::new(p)).map_err(|e| rt(e.to_string()))?;
+            if before != after {
+                return Err(rt("the rows file changed while it was read".into()));
+            }
+            let inputs =
+                vec![nxdb::safeguard_signing::InputDigest { role: "rows".into(), sha256: after.0, bytes: after.1 }];
+            emit("data", serde_json::to_string_pretty(&r).map_err(|e| rt(e.to_string()))?, inputs)
         }
-        _ => Err(usage("safeguards needs card or data")),
+        Some("verify") => {
+            let f = args.get(2).ok_or_else(|| usage("safeguards verify needs a signed report file"))?;
+            // Deny by default: at least one trusted key (same flags as `nxdb verify --sig`).
+            let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
+            if let Some(tf) = flag(args, "--trust-file") {
+                trusted.extend(sign::read_trust_file(Path::new(tf)).map_err(|e| rt(e.to_string()))?);
+            }
+            if trusted.is_empty() {
+                return Err(usage("safeguards verify needs --trust HEX or --trust-file FILE"));
+            }
+            let mut revoked = sign::parse_revoked(flags_all(args, "--revoke")).map_err(|e| usage(&e.to_string()))?;
+            if let Some(rf) = flag(args, "--revoke-file") {
+                revoked.extend(sign::read_revocation_file(Path::new(rf)).map_err(|e| rt(e.to_string()))?);
+            }
+            let mut inputs = Vec::new();
+            for v in flags_all(args, "--input") {
+                let (role, path) = v.split_once('=').ok_or_else(|| usage("--input needs ROLE=FILE"))?;
+                inputs.push((role.to_string(), std::path::PathBuf::from(path)));
+            }
+            let s = nxdb::safeguard_signing::read_signed_report(Path::new(f)).map_err(|e| rt(e.to_string()))?;
+            let v = nxdb::safeguard_signing::verify_report(&s, &trusted, &revoked, &inputs, sign::now_ms())
+                .map_err(|e| rt(e.to_string()))?;
+            print(&v).map_err(rt)
+        }
+        _ => Err(usage("safeguards needs card, data or verify")),
     }
 }
 

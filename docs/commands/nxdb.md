@@ -44,6 +44,9 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--after MARKER` | string | none | 1..64 bytes | Use only the text after the marker's last occurrence (`Assistant:` for hh-rlhf dialogues) |
 | | `--category-field PATH` | string | none | as `--field` | Also report rows / refusals / share per category value (`(none)` when missing) |
 | | `--limit N` | int | 1,000,000 | 1..1,000,000 | Stop after N rows |
+| | `--sign KEYDIR` + `--out FILE` (card and data) | path, new file | none | both or neither (else exit 2); `--out` must not exist | Audit 2026-12-19 item 16: also writes a [signed report](../files/nxdb-safeguard-report.md) binding the printed report to the SHA-256 of each input (`card`, `template`, `rows`), signed with the key in KEYDIR (made on first use, as `nxdb key`). A rows file that changes while it is read is refused |
+| | `--label L` | string | empty | <= 128 of letters, digits, space, `._:-@/` | Signer label inside the signed report |
+| `safeguards verify <signed.json>` | `--trust HEX` (repeatable) / `--trust-file F`, `--revoke HEX` / `--revoke-file F`, `--input ROLE=FILE` (repeatable) | | trust required (exit 2 without) | | Checks a signed safeguard report: revocation before trust, signing time, Ed25519 signature, then each given input file's SHA-256 and size. Prints `{publisher, kind, label, signed_at_ms, tool, inputs_checked, report}`; exit 1 with a fixed code otherwise |
 | `pack <new.nxdbp>` | output path | path | required | must not exist | Writes a partition from files ([features/partitions.md](../features/partitions.md)) |
 | | `--seg KIND NAME FILE` | 3 words, repeatable | at least one | KIND: `extent postings vectors graph spatial table cache tool meta`; NAME: [format rules](../files/nxdb-partition-format.md) | Adds FILE as segment NAME |
 | | `--chunk-kb N` | int | 1024 | power of two, 64..65,536 | Chunk size in KiB |

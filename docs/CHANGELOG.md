@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (signed safeguard reports)
+
+### Added
+- `nxdb safeguards card | data ... --sign KEYDIR --out FILE [--label L]` and `nxdb safeguards verify`
+  (`safeguard_signing.rs`). Reports are signed with Ed25519, bound to the SHA-256 and size of every input, and carry
+  the exact report text. Verification uses the partition-signature trust and revocation flags. Audit 2026-12-19
+  item 16. Format: `docs/files/nxdb-safeguard-report.md`.
+
 ## 2026-12-20 (vault key sealing)
 
 ### Added

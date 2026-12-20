@@ -88,6 +88,11 @@ nxdb safeguards data /tmp/s/oh.jsonl --field "conversations[-1].value" --categor
 Read a card verdict as "what the publisher says", and a refusal share together with the dataset's prompt mix (see
 limitations).
 
+Signed reports (audit 2026-12-19 item 16): add `--sign KEYDIR --out FILE [--label L]` to `card` or `data`. The
+report is then also written with the SHA-256 of every input and an Ed25519 signature
+([format](../files/nxdb-safeguard-report.md)). Others check it with
+`nxdb safeguards verify FILE --trust <key> [--input card=README.md]`.
+
 ## 5. Dependencies
 
 No new dependency: `serde =1.0.230`, `serde_json =1.0.157` (already pinned; OSV clean 2026-12-12). The fetch
@@ -129,3 +134,6 @@ script uses the Python standard library only.
   (2026-12-12).
 * Real cards and dataset samples: [research/nxdb9f-safeguard-detectors.md](../research/nxdb9f-safeguard-detectors.md)
   (raw JSON in [research/data/nxdb9f/](../research/data/nxdb9f/)).
+
+Signed reports: `cargo test -p nxdb --lib safeguard_signing` (any edit of a signed field, a changed input, an unknown
+role, revoked / untrusted / future keys refused) and `cargo test -p nxdb --test safeguard_signing_cli`.

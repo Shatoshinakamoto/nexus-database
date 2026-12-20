@@ -161,6 +161,8 @@ pub mod replica;
 pub mod roles;
 pub mod router;
 pub mod safeguards;
+/// Audit 2026-12-19 item 16: Ed25519-signed safeguard reports bound to their input bytes.
+pub mod safeguard_signing;
 pub mod self_train;
 pub mod serve;
 pub mod serve_packs;

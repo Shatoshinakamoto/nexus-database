@@ -258,6 +258,11 @@ pub fn sign_partition(
     Ok(s)
 }
 
+/// Public form of `write_new` for CLI outputs that must never replace a file (signed reports).
+pub fn write_new_file(dest: &Path, bytes: &[u8]) -> Result<(), SignError> {
+    write_new(dest, bytes)
+}
+
 /// Writes `bytes` to the new path `dest` (temp file, sync, no-clobber publish).
 pub(crate) fn write_new(dest: &Path, bytes: &[u8]) -> Result<(), SignError> {
     if dest.exists() {

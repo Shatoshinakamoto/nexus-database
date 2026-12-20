@@ -163,6 +163,7 @@
 | [commands/mcp-conformance-client.md](commands/mcp-conformance-client.md) | Checks `nxdb mcp` with the official MCP Python SDK |
 | [commands/fetch-rows.md](commands/fetch-rows.md) | Fetches a spread sample of a public Hugging Face dataset for `nxdb safeguards data` |
 | [commands/prepare-fact-eval.md](commands/prepare-fact-eval.md) | Builds the NXDB-8 entity questions (with and without composed context) |
+| [files/nxdb-safeguard-report.md](files/nxdb-safeguard-report.md) | Signed safeguard report (`nxdb-safeguard-report-v1`): fields, signed message, how to verify |
 | [files/safeguard-terms.md](files/safeguard-terms.md) | Term lists of the safeguard detectors: every entry, why, source, date |
 | [files/guards-json.md](files/guards-json.md) | Guard definition file format and sample entries |
 | [files/placement-input.md](files/placement-input.md) | `nxdb plan` input format |

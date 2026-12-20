@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-20 — Signed safeguard evaluation reports
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-345, CWE-347, CWE-367 (none filed)
+- **Severity:** none (new capability)
+- **Affected:** `crates/nxdb/src/safeguard_signing.rs` (new), `bin/nxdb.rs` (`safeguards` flags, `safeguards
+  verify`), `sign.rs` (`write_new_file`)
+- **What changed:** safeguard reports can be signed (Ed25519, domain-separated, length-prefixed message) together
+  with the SHA-256 of their inputs, and verified with deny-by-default trust, revocation-first and future-time checks.
+  A rows file that changes during the report is refused.
+- **Why it is secure now:** a safeguard verdict passed between people or systems can be checked for origin and
+  integrity (NIST SI-7, AU-10, SP 800-57 key revocation). Before this it was plain JSON that anyone could edit.
+- **Verification:** unit test covering 8 field edits, a changed input, an unknown role, revoked, untrusted and
+  future keys, shape refusals and an oversized file; CLI process test (card and data sign + verify, no-clobber
+  `--out`, deny by default, no dataset text in the signed file); local CI gates.
+
 ## 2026-12-20 — Body vault key sealed to the OS user (DPAPI) or the TPM (systemd credential)
 - **Type:** hardening (+ accepted risk)
 - **CVE / CWE / advisory:** CWE-312, CWE-522, CWE-59, CWE-226 (none filed)
