@@ -311,6 +311,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--pack-inbox DIR` | path | none | an existing folder; needs `--body` and `--allow-write` | NXDB-58.15: turns on ONE non-tool JSON-RPC method, `nxdb/pack_import` `{file: "<64 lower-hex>.pack", trusted: [hex64], require_pq?: bool}` (unknown keys refused) -> `{report}` or `{error: code}`, for the runtime that spawned the server (swarm pack share, EMB-15). Never listed as a tool, so a model cannot call it; the file is a bare name inside DIR (no path); every import and refusal leaves one JSON audit line on stderr |
 | | `--allow-write` | switch | off | | **Write tools**: `atlas_observe/record/label`, `task_add/start/finish`, and with `--body` + `--code-root` `code_replace/undo` (they overwrite source files under the root; every edit journaled, undoable). Holds the body's writer lock until exit. Leave off for agents that only need to read |
 | `serve <store-dir>` | folder | path | required | an `nxdb-store-v1` folder | NXDB-64 / 64b: NXDB's own JSON API for many clients over HTTPS (TLS 1.3 only), plain HTTP only on a loopback address ([feature](../features/network-server.md)). Token from `NXDB_SERVE_TOKEN` (role admin, 120 requests per minute). Runs until stopped; exit 1 on a refused bind, bad certificate or key, or plain HTTP off loopback |
+| `tools route <tools.json>` | `--request TEXT`, `--mode`, `--called a,b` | path, text, enum, names | mode `lean` | `lean`, `recall`, `all`; file at most 16 MiB, OpenAI `tools[]` array | NXDB-43 tool router for one request: prints `{names, all_kept, kept_called, top_score, tools_total, prompt_bytes_all, prompt_bytes_selected}`. Read-only, never runs a tool; an unclear request keeps every tool (fail open). Used by nexus-engine `tool_loop_bench.py --route` (PC-NXDB-43-1) |
 | | `--addr HOST:PORT` | socket address | 127.0.0.1:8787 | | Listen address. A non-loopback address needs `--tls-cert` and `--tls-key` |
 | | `--tls-cert FILE` | path | none | PEM certificate chain | Server certificate (with `--tls-key`; both or neither) |
 | | `--tls-key FILE` | path | none | PEM key: PKCS#8, PKCS#1 or SEC1 | Private key; keep it readable by the server's user only, never in git or a shared folder |
@@ -454,6 +455,9 @@ nxdb model row ~/models/coder-nxdb token_embd.weight 0 151643 151645
 # NXDB-40: why a question got its context; what the store had learned at a moment
 nxdb explain ~/stores/dbpedia "Who is Edwin Towler?"
 nxdb store history ~/stores/dbpedia --at 2026-12-12T12:00:00Z
+# NXDB-43: which tools does this request need? (prints the chosen names and prompt bytes)
+nxdb tools route tools.json --request "What is the weather in Paris?" --mode lean
+
 # NXDB-36: upgrade a store built before NXDB-36 to the v2 router once (opens in ms afterwards)
 nxdb store compact ~/stores/old-store
 nxdb compose ~/stores/dbpedia "rivers of colorado" --sliced auto   # load sliced rows into RAM instead of one-shot

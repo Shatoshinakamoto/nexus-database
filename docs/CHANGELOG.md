@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-43 routed tool benchmark)
+
+### Added
+- `nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]`: the NXDB-43 router for
+  one request, read-only, so nexus-engine `tool_loop_bench.py --catalog N --route lean|recall` can compare all tools
+  vs routed tools on a real model (PC-NXDB-43-1). Dry run on the bench tasks: the needed tool is sent 15/15 at 13,
+  36 and 120 tools; 3 tools sent per tool request (9 for the e-mail task at 120), every tool when no tool fits.
+
 ## 2026-12-20 (NXDB-PC-18 findings)
 
 ### Fixed

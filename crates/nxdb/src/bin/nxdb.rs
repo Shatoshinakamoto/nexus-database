@@ -183,6 +183,7 @@ const USAGE: &str = "usage:
   nxdb catdb-bridge export <store-dir> <out-manifest.json> [--max-snippet 64..65536]
   nxdb catdb-bridge query <manifest.json> [--prefix CAT] [--keyword KW]
   nxdb bandwidth-plan <required-gb> [--devices devices.json]
+  nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]
   nxdb topic-guard define <guards.json> <topic-id> <kw1,kw2,...> [--disabled]
   nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable)
   nxdb topic-guard eval <guards.json> <query>
@@ -2951,6 +2952,45 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 print(&hits).map_err(rt)
             }
             _ => Err(usage("catdb-bridge needs export or query")),
+        },
+        // NXDB-43 (PC-NXDB-43-1): route one request over an OpenAI `tools[]` file and print the chosen names, so a
+        // benchmark (nexus-engine tool_loop_bench.py --route) can send a model only the tools the request needs.
+        // Read-only: never runs a tool. The file and the request are untrusted text (tools.rs caps and allow-lists).
+        Some("tools") => match args.get(1).map(String::as_str) {
+            Some("route") => {
+                let file = args.get(2).ok_or_else(|| usage("tools route needs <tools.json>"))?;
+                let request = flag(args, "--request").ok_or_else(|| usage("tools route needs --request TEXT"))?;
+                let mode = match flag(args, "--mode").unwrap_or("lean") {
+                    "lean" => nxdb::tools::RecallMode::Lean,
+                    "recall" => nxdb::tools::RecallMode::Recall,
+                    "all" => nxdb::tools::RecallMode::All,
+                    _ => return Err(usage("tools route --mode must be lean, recall or all")),
+                };
+                let called: Vec<&str> = flag(args, "--called")
+                    .map(|c| c.split(',').filter(|n| !n.is_empty()).collect())
+                    .unwrap_or_default();
+                // SECURITY: bounded read of an untrusted file (CWE-400): 16 MiB covers 4,096 cards of 4 KiB.
+                let meta = std::fs::metadata(file).map_err(|_| rt("cannot read the tools file".to_string()))?;
+                if meta.len() > 16 * 1024 * 1024 {
+                    return Err(rt("tools file is larger than 16 MiB".to_string()));
+                }
+                let text = std::fs::read_to_string(file).map_err(|_| rt("cannot read the tools file".to_string()))?;
+                let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| rt("tools file is not JSON".to_string()))?;
+                let cat = nxdb::tools::ToolCatalog::from_json_array(&v).map_err(rt)?;
+                let sel = cat.route(request, &called, mode);
+                let all: Vec<String> = cat.cards().iter().map(|c| c.name.clone()).collect();
+                print(&serde_json::json!({
+                    "names": sel.names,
+                    "all_kept": sel.all_kept,
+                    "kept_called": sel.kept_called,
+                    "top_score": sel.top_score,
+                    "tools_total": all.len(),
+                    "prompt_bytes_all": cat.prompt_bytes(&all),
+                    "prompt_bytes_selected": cat.prompt_bytes(&sel.names),
+                }))
+                .map_err(rt)
+            }
+            _ => Err(usage("tools needs: route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]")),
         },
         Some("bandwidth-plan") => {
             let req_raw = args.get(1).ok_or_else(|| usage("bandwidth-plan needs <required-gb>"))?;
