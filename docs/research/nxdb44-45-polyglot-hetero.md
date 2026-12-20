@@ -30,4 +30,4 @@ sidecar records inside `model.nxdbp` itself (the sidecar stays outside nxdb-mode
 - PC-NXDB-44-1: `nexus-ollama` `open_composite` + `verify_composite` on an NXDB-written `.nxm`; then nexus-detect reports
   "declared, not polyglot"; runtime loads a model from it with identical logits (needs NXDB-50).
 - PC-NXDB-44-2: a real `.nexus` (compiled by nexus-ollama) opened by `NexusView`.
-- PC-NXDB-45-1: executor choice on real catalog records from nexus-detect for the PC's models.
+- PC-NXDB-45-1: executor choice on real catalog records from nexus-detect for the PC's models. PASSED 2026-12-20, 5/5 (MambaHybrid for qwen35, StandardProxy for the qwen2 GGUFs, NativeNexus for the ternary .nexus; archived on the PC pass).
