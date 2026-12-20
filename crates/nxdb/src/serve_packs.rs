@@ -1,0 +1,327 @@
+// =============================================================================
+// File: crates/nxdb/src/serve_packs.rs
+// Purpose: NXDB-58.40 (EMB-40 server side) - the pack commons of `nxdb serve`: signed embodied body packs
+//          (nexus-embodb pack v1/v2 wire format, see body_pack.rs) that an admin publishes and readers list and
+//          fetch. The server keeps each pack under `<store>/packs/<sha256>.pack` with a small summary
+//          `<sha256>.json` beside it. serve.rs owns HTTP, auth, rate limits and audit; this file owns the files.
+// Inputs:  pack bytes from an authenticated admin request (UNTRUSTED content even from an admin token: a token can
+//          leak), list cursors and pack ids from reader requests (UNTRUSTED), the store folder (operator).
+// Outputs: pack files + summaries in `<store>/packs/`, summaries and raw pack bytes for responses.
+// Trust boundary: everything in a request. The server does NOT decide whom to trust: it only refuses packs whose
+//          signatures, head or segments do not verify (a commons of well-formed signed packs). Each reader still
+//          verifies every pack against ITS OWN trusted publisher list (`NxdbClient::fetch_pack`).
+// Security controls:
+//   - NIST SI-7 / CWE-345 / CWE-347: a pack is stored only after its signatures (v2 = Ed25519 AND ML-DSA-65), head,
+//     Merkle root and every segment present verify; `pq_required` policy honoured (NEXUS_REQUIRE_PQ).
+//   - NIST SI-7: the file name IS the SHA-256 of the stored bytes; every fetch re-hashes the file and refuses a
+//     changed one (`pack_damaged`), so disk tampering cannot reach a reader unseen.
+//   - CWE-22: ids are exactly 64 lowercase hex characters; no client text ever becomes a path any other way.
+//   - CWE-59: only regular files are read (symlink_metadata), links are refused.
+//   - CWE-400: upload cap 4 MiB, summary cap 64 KiB, at most 10,000 packs, list pages of at most 200.
+//   - CWE-367 / CWE-732: new files are created with create_new, owner-only (0600 Unix, owner ACL Windows), written
+//     to a temporary name, synced, then renamed, so a reader never sees half a pack.
+//   - CWE-209: errors are short fixed codes.
+// Dependencies: sha2 (SHA-256), ring (CSPRNG for temporary names), serde / serde_json; body_pack.rs (verification), winacl.rs (Windows ACL).
+// =============================================================================
+
+use crate::body_pack::{self, Pack, Policy};
+use crate::partition::hex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+/// Largest pack the commons accepts (also the largest request body `nxdb serve` reads for this route).
+pub const MAX_UPLOAD_BYTES: usize = 4 * 1024 * 1024;
+/// Most packs one commons holds (quota, CWE-400).
+pub const MAX_PACKS: usize = 10_000;
+/// Largest list page.
+pub const MAX_PAGE: usize = 200;
+/// Largest summary file read back.
+const MAX_SUMMARY_BYTES: u64 = 64 * 1024;
+
+/// What the list shows for one pack. Built from the VERIFIED head at publish time.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackSummary {
+    /// SHA-256 of the stored pack bytes (lowercase hex) = the pack id.
+    pub sha256: String,
+    pub bytes: u64,
+    /// Ed25519 publisher key (lowercase hex). Readers decide whether they trust it.
+    pub publisher: String,
+    /// `v1` (Ed25519) or `v2` (hybrid Ed25519 + ML-DSA-65).
+    pub envelope: String,
+    pub format: String,
+    pub created_at: i64,
+    pub apps: Vec<String>,
+    /// Segment names present in the file.
+    pub segments: Vec<String>,
+}
+
+/// The commons folder of a store.
+pub fn dir(root: &Path) -> PathBuf {
+    root.join("packs")
+}
+
+/// True for a pack id: exactly 64 lowercase hex characters.
+pub fn valid_id(id: &str) -> bool {
+    // SECURITY: strict allow-list keeps ids inside the commons folder (CWE-22).
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Writes `bytes` to `dest` through a temporary file: owner-only, synced, renamed into place.
+fn write_new(dir: &Path, dest: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    let mut rnd = [0u8; 8];
+    // CSPRNG name so two uploads never share a temporary file.
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut rnd).map_err(|_| "io")?;
+    let tmp = dir.join(format!(".tmp-{}", hex(&rnd)));
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // SECURITY: owner-only from creation (CWE-732); create_new never follows or reuses a planted file (CWE-367).
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp).map_err(|_| "io")?;
+    #[cfg(windows)]
+    if crate::winacl::restrict_to_owner(&tmp).is_err() {
+        drop(f);
+        let _ = fs::remove_file(&tmp);
+        return Err("io");
+    }
+    let done = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if done.is_err() || fs::rename(&tmp, dest).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("io");
+    }
+    Ok(())
+}
+
+/// Ids of the stored packs, sorted.
+fn ids(root: &Path) -> Vec<String> {
+    let Ok(rd) = fs::read_dir(dir(root)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|n| n.strip_suffix(".pack"))
+                .map(str::to_string)
+        })
+        .filter(|id| valid_id(id))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Verifies `body` as a signed pack and stores it. Returns its summary and whether it was already stored.
+///
+/// The server checks that the pack is well formed and signed by the key it names; it does not decide trust
+/// (`verify_head` is given the pack's own key as the trusted list). Readers apply their own list.
+///
+/// # Errors
+/// `too_large`, `bad_pack`, `pq_required`, `commons_full`, `io`.
+pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary, bool), &'static str> {
+    if body.len() > MAX_UPLOAD_BYTES {
+        return Err("too_large");
+    }
+    // SECURITY: strict parse (deny_unknown_fields in Pack) of a size-capped body (CWE-20, CWE-400).
+    let p: Pack = serde_json::from_slice(body).map_err(|_| "bad_pack")?;
+    // SECURITY: signatures over the exact head bytes first (CWE-347), honouring the pq policy (fail closed).
+    let (publisher, v2) = body_pack::verify_signatures(&p, policy).map_err(|e| code(&e))?;
+    let head = body_pack::verify_head(&p, std::slice::from_ref(&publisher), None, policy).map_err(|e| code(&e))?;
+    // SECURITY: every segment text present must match the signed head (no unsigned bytes ride along, SI-7).
+    for (name, text) in &p.segments {
+        body_pack::verify_segment(&head, name, text).map_err(|e| code(&e))?;
+    }
+    if p.segments.is_empty() {
+        return Err("bad_pack");
+    }
+    let sha = hex(&Sha256::digest(body));
+    let summary = PackSummary {
+        sha256: sha.clone(),
+        bytes: body.len() as u64,
+        publisher: publisher.to_ascii_lowercase(),
+        envelope: if v2 { "v2" } else { "v1" }.into(),
+        format: head.format.clone(),
+        created_at: head.created_at,
+        apps: head.apps.clone(),
+        segments: p.segments.keys().cloned().collect(),
+    };
+    let d = dir(root);
+    fs::create_dir_all(&d).map_err(|_| "io")?;
+    let dest = d.join(format!("{sha}.pack"));
+    if fs::symlink_metadata(&dest).is_ok() {
+        return Ok((summary, true));
+    }
+    if ids(root).len() >= MAX_PACKS {
+        return Err("commons_full");
+    }
+    let text = serde_json::to_vec(&summary).map_err(|_| "io")?;
+    // Summary first: a listed pack always has its summary (list skips ids whose summary is missing).
+    let sum_path = d.join(format!("{sha}.json"));
+    if fs::symlink_metadata(&sum_path).is_err() {
+        write_new(&d, &sum_path, &text)?;
+    }
+    write_new(&d, &dest, body)?;
+    Ok((summary, false))
+}
+
+/// Maps body_pack error text to a fixed code (never echoes anything else, CWE-209).
+fn code(e: &str) -> &'static str {
+    match e {
+        "pq_required" => "pq_required",
+        "too_large" => "too_large",
+        _ => "bad_pack",
+    }
+}
+
+/// Reads a regular file with a cap (links refused, CWE-59 / CWE-400).
+fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>, &'static str> {
+    let m = fs::symlink_metadata(path).map_err(|_| "not_found")?;
+    if !m.file_type().is_file() {
+        return Err("not_found");
+    }
+    if m.len() > cap {
+        return Err("pack_damaged");
+    }
+    let mut out = Vec::with_capacity(m.len() as usize);
+    fs::File::open(path)
+        .map_err(|_| "io")?
+        .take(cap + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| "io")?;
+    if out.len() as u64 > cap {
+        return Err("pack_damaged");
+    }
+    Ok(out)
+}
+
+/// One page of summaries, sorted by id, starting after `after` (exclusive). Returns the page and the next cursor.
+pub fn list(root: &Path, after: Option<&str>, limit: usize) -> (Vec<PackSummary>, Option<String>) {
+    let limit = limit.clamp(1, MAX_PAGE);
+    let d = dir(root);
+    let mut out = Vec::new();
+    let mut next = None;
+    for id in ids(root).into_iter().filter(|id| after.is_none_or(|a| id.as_str() > a)) {
+        if out.len() == limit {
+            next = out.last().map(|s: &PackSummary| s.sha256.clone());
+            break;
+        }
+        let Ok(raw) = read_capped(&d.join(format!("{id}.json")), MAX_SUMMARY_BYTES) else {
+            continue;
+        };
+        // A summary that does not parse or names another id is skipped, never served (SI-7).
+        if let Ok(s) = serde_json::from_slice::<PackSummary>(&raw) {
+            if s.sha256 == id {
+                out.push(s);
+            }
+        }
+    }
+    (out, next)
+}
+
+/// The stored bytes of pack `id`, re-hashed before they leave the server.
+///
+/// # Errors
+/// `bad_id`, `not_found`, `pack_damaged` (bytes no longer match the id), `io`.
+pub fn get(root: &Path, id: &str) -> Result<Vec<u8>, &'static str> {
+    if !valid_id(id) {
+        return Err("bad_id");
+    }
+    let bytes = read_capped(&dir(root).join(format!("{id}.pack")), MAX_UPLOAD_BYTES as u64)?;
+    // SECURITY: content addressing re-checked on every read (NIST SI-7).
+    if hex(&Sha256::digest(&bytes)) != id {
+        return Err("pack_damaged");
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nxdb-packs-{n}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn vectors() -> serde_json::Value {
+        serde_json::from_str(include_str!("../tests/data/nxdb-pack-vectors.json")).unwrap()
+    }
+
+    #[test]
+    fn publish_list_get_and_refusals() {
+        let d = tmp("plg");
+        let v = vectors();
+        let ed = serde_json::to_vec(&v["ed25519"]).unwrap();
+        let hy = serde_json::to_vec(&v["hybrid"]).unwrap();
+        let (s1, dup) = publish(&d, &ed, Policy::default()).unwrap();
+        assert!(!dup);
+        assert_eq!(s1.envelope, "v1");
+        assert_eq!(s1.publisher, v["publisher"].as_str().unwrap());
+        assert!(publish(&d, &ed, Policy::default()).unwrap().1, "same bytes = duplicate");
+        // pq policy: v1 refused, v2 accepted.
+        let d2 = tmp("pq");
+        assert_eq!(publish(&d2, &ed, Policy { require_pq: true }), Err("pq_required"));
+        let (s2, _) = publish(&d, &hy, Policy { require_pq: true }).unwrap();
+        assert_eq!(s2.envelope, "v2");
+        // List pages.
+        let (all, next) = list(&d, None, 10);
+        assert_eq!(all.len(), 2);
+        assert!(next.is_none());
+        let (p1, n1) = list(&d, None, 1);
+        assert_eq!(p1.len(), 1);
+        let (p2, _) = list(&d, n1.as_deref(), 1);
+        assert_ne!(p1[0].sha256, p2[0].sha256);
+        // Get returns the exact bytes.
+        assert_eq!(get(&d, &s1.sha256).unwrap(), ed);
+        // Tampered segment: refused at publish.
+        let mut bad = v["ed25519"].clone();
+        let seg = bad["segments"].as_object_mut().unwrap();
+        let k = seg.keys().next().unwrap().clone();
+        let t = seg[&k].as_str().unwrap().replacen('1', "2", 1);
+        seg.insert(k, serde_json::Value::String(t));
+        assert_eq!(
+            publish(&d, &serde_json::to_vec(&bad).unwrap(), Policy::default()),
+            Err("bad_pack")
+        );
+        // Unknown field, junk, oversize.
+        let mut extra = v["ed25519"].clone();
+        extra["x"] = serde_json::json!(1);
+        assert_eq!(
+            publish(&d, &serde_json::to_vec(&extra).unwrap(), Policy::default()),
+            Err("bad_pack")
+        );
+        assert_eq!(publish(&d, b"not json", Policy::default()), Err("bad_pack"));
+        assert_eq!(
+            publish(&d, &vec![b' '; MAX_UPLOAD_BYTES + 1], Policy::default()),
+            Err("too_large")
+        );
+        // Ids: traversal and case refused.
+        assert_eq!(get(&d, "../x"), Err("bad_id"));
+        assert_eq!(get(&d, &s1.sha256.to_ascii_uppercase()), Err("bad_id"));
+        assert_eq!(get(&d, &"0".repeat(64)), Err("not_found"));
+        // Disk tampering is caught on read.
+        let path = dir(&d).join(format!("{}.pack", s1.sha256));
+        let mut b = fs::read(&path).unwrap();
+        b[0] = b' ';
+        fs::write(&path, b).unwrap();
+        assert_eq!(get(&d, &s1.sha256), Err("pack_damaged"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = fs::metadata(dir(&d).join(format!("{}.pack", s2.sha256))).unwrap();
+            assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        }
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&d2);
+    }
+}

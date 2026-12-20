@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-20 — Pack commons on nxdb serve (NXDB-58.40)
+- **Type:** hardening (new network surface, built with its controls)
+- **CVE / CWE / advisory:** none; designed against CWE-345, CWE-347, CWE-22, CWE-59, CWE-400, CWE-444, CWE-732
+- **Severity:** not scored (new feature, off by default)
+- **Affected:** `crates/nxdb/src/serve_packs.rs` (new), `crates/nxdb/src/serve.rs`, `crates/nxdb/src/bin/nxdb.rs`
+- **What changed:** `--packs` adds publish (admin) / list / fetch routes for signed body packs. Publish verifies
+  signatures (v2 needs both Ed25519 and ML-DSA-65), head, Merkle root and every segment, honours `NEXUS_REQUIRE_PQ`,
+  stores under the SHA-256 of the bytes (owner-only, temp file + rename); fetch re-hashes; the client re-verifies
+  against the reader's own trusted keys. The larger 4 MiB body cap is granted only after the admin token is checked
+  in the parser; a repeated `Content-Length` is refused (smuggling). A reader token can be set from the environment
+  only (`NXDB_SERVE_READER_TOKEN`, CWE-214).
+- **Why it is secure now:** deny by default (NIST AC-3, AC-6), integrity end to end (SI-7), bounded resources
+  (CWE-400); the server is not a trust anchor, so a compromised server can withhold but not alter or forge packs.
+- **Verification:** `cargo test -p nxdb --lib` 447 passed (new: `serve::tests::pack_commons_publish_list_fetch`,
+  `serve_packs::tests::publish_list_get_and_refusals`); clippy clean on the touched files; Windows lib + tests check
+  (`x86_64-pc-windows-gnu`) clean.
+
 ## 2026-12-20 — Store journals owner-only (NXDB-PC-18 finding)
 - **Type:** patch
 - **CVE / CWE / advisory:** none; CWE-732 (incorrect permission assignment)

@@ -67,7 +67,7 @@ use crate::store::{EditStore, Store};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -729,7 +729,7 @@ fn owner_only(path: &Path) -> Res<()> {
 /// Syncs a folder so a rename in it survives a crash (Unix).
 fn sync_dir(dir: &Path) -> Res<()> {
     #[cfg(unix)]
-    File::open(dir)
+    std::fs::File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|_| LessonError("io"))?;
     #[cfg(not(unix))]

@@ -73,6 +73,10 @@ pub struct ServeConfig {
     pub tokens: Vec<TokenPolicy>,
     pub tls: Option<Arc<rustls::ServerConfig>>,
     pub max_conns: usize,
+    /// NXDB-58.40: serve the pack commons (`/v1/packs`). Off by default (deny by default, NIST AC-3).
+    pub packs: bool,
+    /// What a published pack must meet (`require_pq` refuses Ed25519-only envelopes).
+    pub pack_policy: crate::body_pack::Policy,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,6 +212,7 @@ fn write_resp(out: &mut dyn Write, r: &Resp) {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
         429 => "Too Many Requests",
@@ -269,7 +274,11 @@ struct Req {
 }
 
 /// Reads one request with hard caps. Err carries the response to send (malformed or too large).
-fn read_request<R: BufRead>(rd: &mut R) -> Result<Option<Req>, Resp> {
+///
+/// The body cap is `MAX_BODY_BYTES`, except `POST /v1/packs` from an admin token when the pack commons is on: that
+/// route may send one pack of up to `serve_packs::MAX_UPLOAD_BYTES`. The token is checked BEFORE the larger body is
+/// read, so an unauthenticated client can never make the server buffer more than 256 KiB (CWE-400).
+fn read_request<R: BufRead>(rd: &mut R, cfg: &ServeConfig) -> Result<Option<Req>, Resp> {
     let mut head_lines = Vec::new();
     let mut total_hdr = 0usize;
     loop {
@@ -300,7 +309,7 @@ fn read_request<R: BufRead>(rd: &mut R) -> Result<Option<Req>, Resp> {
     let (method, target) = (parts[0].to_string(), parts[1]);
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut auth = None;
-    let mut content_len = 0usize;
+    let mut content_len: Option<usize> = None;
     for h in &head_lines[1..] {
         let Some((k, v)) = h.split_once(':') else {
             return Err(Resp::err(400, "malformed header"));
@@ -308,14 +317,32 @@ fn read_request<R: BufRead>(rd: &mut R) -> Result<Option<Req>, Resp> {
         if k.eq_ignore_ascii_case("authorization") {
             auth = Some(v.trim().to_string());
         } else if k.eq_ignore_ascii_case("content-length") {
-            content_len = match v.trim().parse::<usize>() {
-                Ok(n) if n <= MAX_BODY_BYTES => n,
-                _ => return Err(Resp::err(413, "body too large")),
-            };
+            // SECURITY: a repeated or unparsable length is refused (request smuggling, CWE-444).
+            if content_len.is_some() {
+                return Err(Resp::err(400, "malformed header"));
+            }
+            content_len = Some(
+                v.trim()
+                    .parse::<usize>()
+                    .map_err(|_| Resp::err(400, "malformed header"))?,
+            );
         } else if k.eq_ignore_ascii_case("transfer-encoding") {
             // SECURITY: chunked bodies are not supported; refusing avoids request-smuggling ambiguity (CWE-444).
             return Err(Resp::err(400, "transfer-encoding not supported"));
         }
+    }
+    let content_len = content_len.unwrap_or(0);
+    let cap = if cfg.packs
+        && method == "POST"
+        && path == "/v1/packs"
+        && check_auth(cfg, auth.as_deref()).is_some_and(|t| t.role == Role::Admin)
+    {
+        crate::serve_packs::MAX_UPLOAD_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    if content_len > cap {
+        return Err(Resp::err(413, "body too large"));
     }
     let mut body = vec![0u8; content_len];
     if content_len > 0 && rd.read_exact(&mut body).is_err() {
@@ -332,7 +359,7 @@ fn read_request<R: BufRead>(rd: &mut R) -> Result<Option<Req>, Resp> {
 
 /// Handles one connection: one request, one response, then close.
 fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
-    let req = match read_request(rd) {
+    let req = match read_request(rd, &sh.cfg) {
         Ok(Some(r)) => r,
         Ok(None) => return,
         Err(resp) => {
@@ -412,12 +439,58 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
                 )
             }
         }
+    } else if cfg.packs && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/")) {
+        packs_route(req, cfg, policy.role)
     } else if req.method == "GET" && req.path.starts_with("/v1/partitions/") {
         partition_route(&req.path["/v1/partitions/".len()..], &req.query, &cfg.root)
     } else {
         Resp::err(404, "not found")
     };
     (resp, Some(role.into()))
+}
+
+/// NXDB-58.40 pack commons: `GET /v1/packs` (list), `GET /v1/packs/{sha256}` (raw pack), `POST /v1/packs` (admin
+/// publishes one signed pack). Readers verify each pack against their own trusted keys after fetching it.
+fn packs_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
+    use crate::serve_packs as sp;
+    let status = |code: &str| match code {
+        "bad_pack" | "pq_required" | "bad_id" => 400,
+        "not_found" => 404,
+        "too_large" => 413,
+        "commons_full" => 503,
+        _ => 500,
+    };
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/v1/packs") => {
+            let after = parse_query_param(&req.query, "after").filter(|a| sp::valid_id(a));
+            let limit = parse_query_param(&req.query, "limit")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(50usize);
+            let (packs, next) = sp::list(&cfg.root, after, limit);
+            Resp::json(200, &serde_json::json!({ "packs": packs, "next": next }))
+        }
+        ("POST", "/v1/packs") => {
+            // SECURITY: publishing writes to the server: admin only (NIST AC-3, AC-6).
+            if role != Role::Admin {
+                return Resp::err(403, "forbidden");
+            }
+            match sp::publish(&cfg.root, &req.body, cfg.pack_policy) {
+                Ok((summary, duplicate)) => {
+                    Resp::json(200, &serde_json::json!({ "pack": summary, "duplicate": duplicate }))
+                }
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
+        ("GET", p) => match sp::get(&cfg.root, &p["/v1/packs/".len().min(p.len())..]) {
+            Ok(bytes) => Resp {
+                status: 200,
+                ctype: "application/json",
+                body: bytes,
+            },
+            Err(code) => Resp::err(status(code), code),
+        },
+        _ => Resp::err(404, "not found"),
+    }
 }
 
 fn partition_route(rest: &str, query: &str, root: &Path) -> Resp {
@@ -820,6 +893,60 @@ impl NxdbClient {
         serde_json::from_slice(&body).map_err(|e| e.to_string())
     }
 
+    /// `POST /v1/packs` (admin token): publishes one signed pack file's exact bytes; returns the server's summary.
+    pub fn publish_pack(&self, pack_bytes: &[u8]) -> Result<serde_json::Value, String> {
+        let (st, body) = self.request("POST", "/v1/packs", Some(pack_bytes))?;
+        let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!("publish status {st}: {}", v["error"].as_str().unwrap_or("?")));
+        }
+        Ok(v)
+    }
+
+    /// `GET /v1/packs`: one page of pack summaries (`limit` 1..=200) after the id `after`.
+    pub fn list_packs(&self, after: Option<&str>, limit: usize) -> Result<serde_json::Value, String> {
+        let mut target = format!("/v1/packs?limit={}", limit.clamp(1, crate::serve_packs::MAX_PAGE));
+        if let Some(a) = after {
+            if !crate::serve_packs::valid_id(a) {
+                return Err("invalid pack id".into());
+            }
+            target.push_str(&format!("&after={a}"));
+        }
+        let (st, body) = self.request("GET", &target, None)?;
+        if st != 200 {
+            return Err(format!("list status {st}"));
+        }
+        serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+
+    /// `GET /v1/packs/{sha256}`, then the reader's own checks: the bytes must hash to the id asked for, and the pack
+    /// must verify against `trusted` (the reader's publisher keys) under `policy` - the server is never trusted.
+    ///
+    /// # Security
+    /// NIST SI-7 / CWE-345 / CWE-347: content address + signatures + Merkle root + every segment are checked here;
+    /// a pack from a key the reader did not list is refused (`untrusted_publisher`).
+    pub fn fetch_pack(
+        &self,
+        id: &str,
+        trusted: &[String],
+        policy: crate::body_pack::Policy,
+    ) -> Result<crate::body_pack::Pack, String> {
+        if !crate::serve_packs::valid_id(id) {
+            return Err("invalid pack id".into());
+        }
+        let (st, body) = self.request("GET", &format!("/v1/packs/{id}"), None)?;
+        if st != 200 {
+            return Err(format!("fetch status {st}"));
+        }
+        // SECURITY: the server could be compromised: re-hash and re-verify everything locally.
+        if body.len() > crate::serve_packs::MAX_UPLOAD_BYTES || hex(&Sha256::digest(&body)) != id {
+            return Err("pack bytes do not match the id".into());
+        }
+        let p: crate::body_pack::Pack = serde_json::from_slice(&body).map_err(|_| "bad_pack".to_string())?;
+        crate::body_pack::verify(&p, trusted, None, policy)?;
+        Ok(p)
+    }
+
     /// Fetches a remote partition by verified byte ranges, checks its Merkle root & chunks,
     /// and refuses if any byte was modified.
     pub fn fetch_verified_partition(&self, name: &str, expected_root: &str, dest: &Path) -> Result<u64, String> {
@@ -997,6 +1124,7 @@ mod tests {
             }],
             tls: Some(tls_server_config(&cert, &key).unwrap()),
             max_conns: 8,
+            ..Default::default()
         };
         let (addr, stop, handle) = start(cfg);
         let ccfg = tls_client_config(&cert).unwrap();
@@ -1036,6 +1164,98 @@ mod tests {
         assert!(tls_server_config(&junk, &junk).is_err());
         assert!(tls_client_config(&junk).is_err());
         assert!(tls_server_config(&d.join("missing.pem"), &junk).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// NXDB-58.40: admin publishes, reader lists and fetches with its own trust list; readers cannot publish; the
+    /// commons is off unless switched on; a big body is refused before auth for non-admins.
+    #[test]
+    fn pack_commons_publish_list_fetch() {
+        let d = tmp("packs");
+        let v: serde_json::Value = serde_json::from_str(include_str!("../tests/data/nxdb-pack-vectors.json")).unwrap();
+        let publisher = v["publisher"].as_str().unwrap().to_string();
+        let ed = serde_json::to_vec(&v["ed25519"]).unwrap();
+        let hy = serde_json::to_vec(&v["hybrid"]).unwrap();
+        let toks = vec![
+            TokenPolicy {
+                token: "admin".into(),
+                role: Role::Admin,
+                max_rpm: 1000,
+            },
+            TokenPolicy {
+                token: "reader".into(),
+                role: Role::Reader,
+                max_rpm: 1000,
+            },
+        ];
+        // Off by default: 404.
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.clone(),
+            tokens: toks.clone(),
+            ..Default::default()
+        });
+        assert!(NxdbClient::new(addr, "admin").publish_pack(&ed).is_err());
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+
+        let cfg = ServeConfig {
+            root: d.clone(),
+            tokens: toks,
+            packs: true,
+            ..Default::default()
+        };
+        let (addr, stop, handle) = start(cfg);
+        let admin = NxdbClient::new(addr, "admin");
+        let reader = NxdbClient::new(addr, "reader");
+        let e = reader.publish_pack(&ed).unwrap_err();
+        assert!(e.contains("403"), "{e}");
+        let r = admin.publish_pack(&ed).unwrap();
+        let id1 = r["pack"]["sha256"].as_str().unwrap().to_string();
+        assert_eq!(r["duplicate"], false);
+        assert_eq!(admin.publish_pack(&ed).unwrap()["duplicate"], true);
+        let id2 = admin.publish_pack(&hy).unwrap()["pack"]["sha256"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(admin.publish_pack(b"{}").unwrap_err().contains("bad_pack"));
+        let l = reader.list_packs(None, 10).unwrap();
+        assert_eq!(l["packs"].as_array().unwrap().len(), 2);
+        // Reader trust: listed key passes, empty list refuses.
+        let p = reader
+            .fetch_pack(
+                &id2,
+                std::slice::from_ref(&publisher),
+                crate::body_pack::Policy { require_pq: true },
+            )
+            .unwrap();
+        assert_eq!(p.pq_alg.as_deref(), Some("ml-dsa-65"));
+        assert!(reader
+            .fetch_pack(&id1, &[], Default::default())
+            .unwrap_err()
+            .contains("untrusted_publisher"));
+        assert!(reader
+            .fetch_pack(
+                &id1,
+                std::slice::from_ref(&publisher),
+                crate::body_pack::Policy { require_pq: true }
+            )
+            .unwrap_err()
+            .contains("pq_required"));
+        assert!(reader.fetch_pack(&id1, &[publisher], Default::default()).is_ok());
+        // A body over 256 KiB from a reader token is refused before it is read.
+        let big = format!(
+            "POST /v1/packs HTTP/1.1\r\nAuthorization: Bearer reader\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
+        assert!(raw_exchange(addr, big.as_bytes()).contains(" 413 "));
+        // Traversal-shaped id.
+        let t = raw_exchange(
+            addr,
+            b"GET /v1/packs/..%2F..%2Fx HTTP/1.1\r\nAuthorization: Bearer reader\r\n\r\n",
+        );
+        assert!(t.contains(" 400 "), "{t}");
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);
     }
 

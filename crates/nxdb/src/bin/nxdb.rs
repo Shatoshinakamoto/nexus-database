@@ -2822,11 +2822,23 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 Some(_) => return Err(usage("--max-conns must be in 1..=4096")),
             };
             let listener = std::net::TcpListener::bind(addr_str).map_err(|e| rt(format!("bind {addr_str}: {e}")))?;
+            let mut tokens = vec![serve::TokenPolicy { token: tok, role: serve::Role::Admin, max_rpm: 120 }];
+            // NXDB-58.40: an optional read-only token (list / fetch / query; never publish), from the environment
+            // only, so it never shows in the process list (CWE-214).
+            if let Some(r) = std::env::var("NXDB_SERVE_READER_TOKEN").ok().filter(|t| !t.is_empty()) {
+                if tokens.iter().any(|t| t.token == r) {
+                    return Err(usage("NXDB_SERVE_READER_TOKEN must differ from the admin token"));
+                }
+                tokens.push(serve::TokenPolicy { token: r, role: serve::Role::Reader, max_rpm: 600 });
+            }
             let cfg = serve::ServeConfig {
                 root: root.to_path_buf(),
-                tokens: vec![serve::TokenPolicy { token: tok, role: serve::Role::Admin, max_rpm: 120 }],
+                tokens,
                 tls,
                 max_conns,
+                // NXDB-58.40: pack commons only when asked for; NEXUS_REQUIRE_PQ refuses Ed25519-only packs.
+                packs: args.iter().any(|a| a == "--packs"),
+                pack_policy: nxdb::body_pack::Policy::from_env(),
             };
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             serve::run_server(listener, cfg, stop).map_err(rt)

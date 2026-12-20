@@ -2,6 +2,23 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-58.40 pack commons on nxdb serve)
+
+### Added
+- `nxdb serve --packs`: pack commons for signed embodied body packs. `POST /v1/packs` (admin token) keeps a pack only
+  after its signatures, head, Merkle root and segments verify; `GET /v1/packs` lists summaries (cursor pages);
+  `GET /v1/packs/<sha256>` returns the exact bytes, re-hashed on every read. New module `serve_packs.rs`.
+- `NxdbClient::publish_pack`, `list_packs`, `fetch_pack` (re-hashes and re-verifies with the reader's own trusted
+  keys and pq policy).
+- `NXDB_SERVE_READER_TOKEN`: optional read-only token for `nxdb serve`.
+
+### Changed
+- `nxdb serve` request parser: a repeated or unparsable `Content-Length` is now 400 (was 413 for unparsable); the
+  body cap is 4 MiB only for an admin `POST /v1/packs` with the commons on, checked before the body is read.
+
+### Fixed
+- `lessons.rs`: unused `File` import on Windows builds.
+
 ## 2026-12-20 (NXDB-43 routed tool benchmark)
 
 ### Added

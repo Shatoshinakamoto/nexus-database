@@ -1,4 +1,4 @@
-# NXDB network server (`nxdb serve`, NXDB-64 / 64b, NXDB-66 client)
+# NXDB network server (`nxdb serve`, NXDB-64 / 64b, NXDB-66 client, NXDB-58.40 pack commons)
 
 ## 1. Overview
 
@@ -29,6 +29,22 @@ Routes: `GET /health` (no token), `GET /v1/snapshot/query?q=..&limit=1..20`, `PO
 connections; it is reopened when `router.nxdbp` or `edits.nxdbp` changes size or time, so answers match a fresh open
 after `teach`, `forget` or `compact`.
 
+### Pack commons (NXDB-58.40)
+
+With `--packs`, the server also keeps a commons of signed embodied body packs (nexus-embodb pack v1 / v2, the files
+`nxdb body pack export` writes, [body-pack.md](body-pack.md)) under `<store>/packs/<sha256>.pack`:
+
+| Route | Token | Result |
+|---|---|---|
+| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head, Merkle root and every segment present verify; `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
+| `GET /v1/packs?after=<sha256>&limit=1..200` | any | `{packs: [{sha256, bytes, publisher, envelope, format, created_at, apps, segments}], next}` sorted by id |
+| `GET /v1/packs/<sha256>` | any | the exact pack bytes, re-hashed on every read (`pack_damaged` 500 if the file changed on disk) |
+
+The server does not decide whom to trust: any well-formed signed pack can be published by an admin. Each reader
+decides: `NxdbClient::fetch_pack(id, trusted_keys, policy)` re-hashes the bytes against the id and runs the full
+`body_pack::verify` with the reader's own publisher list, so a compromised server can only withhold packs, never
+change one or pass off an untrusted publisher. Import the fetched pack with `nxdb body pack import`.
+
 ## 3. How it is secure
 
 | Threat | Control | Reference |
@@ -43,6 +59,9 @@ after `teach`, `forget` or `compact`.
 | Log forgery | audit lines are JSON (control characters escaped) | CWE-117, AU-3 |
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
 | Tampered partitions | `fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256 before the rename | SI-7 |
+| Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
+| Big uploads before auth | the 4 MiB body cap applies only to `POST /v1/packs` with an admin token, checked before the body is read; everyone else 256 KiB | CWE-400 |
+| Pack ids as paths | exactly 64 lowercase hex; files read only if regular (links refused); new files 0600 / owner ACL, written to a temp name then renamed | CWE-22, CWE-59, CWE-732 |
 | Token in process list | `NXDB_SERVE_TOKEN` preferred; `--token` only for local tests | CWE-214 |
 
 Writing secure code does not by itself make a deployment compliant with any standard; that needs an assessment.
@@ -78,7 +97,10 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * One request per connection: each HTTPS request pays a handshake (about 0.4 ms on loopback,
   [research](../research/nxdb64b-https-cost.md)). Keep-alive is the next measured lever, not built.
 * HTTP/1.1 only (the plan named HTTP/2; nothing measured needs it yet). No streamed tokens: no model runs in the server.
-* One token from the CLI (role admin, 120 requests per minute); several tokens and roles only through the library.
+* Two tokens from the CLI at most (admin from `NXDB_SERVE_TOKEN`, reader from `NXDB_SERVE_READER_TOKEN`); more
+  tokens and other rates only through the library.
+* Pack commons: no replay votes, app-update warnings, receipt-log heads or revocation lists yet (rest of
+  NXDB-58.40..47); no delete route (remove `packs/<sha256>.pack` and `.json` by hand); replicas do not pull packs yet.
 * No client certificates (mTLS) yet; no Python client or `nxdb connect` yet.
 * The certificate is loaded at start; restart the server to rotate it.
 
@@ -92,10 +114,16 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 | curl `(35) ... protocol version` | the client asked for TLS 1.2 or older; only TLS 1.3 is offered |
 | `429` | the token's requests-per-minute limit |
 | `503 server busy` | more than `--max-conns` connections at once |
+| `403 forbidden` on `POST /v1/packs` | the token is a reader token; publishing needs the admin token |
+| `404` on `/v1/packs` | the server runs without `--packs` |
+| client `untrusted_publisher` | the pack's publisher key is not in the reader's trusted list (by design) |
 
 ## 8. Test evidence
 
 `cargo test --lib serve::` (5 tests: end to end with auth, rate limit, chat and verified fetch; TLS 1.3 end to end with
 wrong name, untrusted certificate and plain client refused; plain HTTP off loopback refused, bad PEM files refused; 11
-hostile requests; strict URL decoding). Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
+hostile requests; strict URL decoding; pack commons end to end: off by default, reader cannot publish, duplicate,
+junk refused, list, reader trust and pq policy, 256 KiB cap before auth, traversal-shaped id) and
+`serve_packs::` (publish / list pages / exact bytes, pq policy, tampered segment, unknown field, oversize, id
+allow-list, disk tampering caught on read, 0600 files). Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
 This repository keeps evidence in `docs/research` and `docs/research/data`, not HistoryTest.

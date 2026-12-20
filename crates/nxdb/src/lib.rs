@@ -159,6 +159,7 @@ pub mod router;
 pub mod safeguards;
 pub mod self_train;
 pub mod serve;
+pub mod serve_packs;
 pub mod sharing;
 /// NXDB-41/42: hardened safetensors reader and byte-identical converter into partitions.
 pub mod safetensors;
