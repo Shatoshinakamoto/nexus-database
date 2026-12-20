@@ -2,6 +2,12 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (Windows embodied-memory writer)
+
+### Added
+- PC check NXDB-PC-23: the embodied-memory NXDB writer now runs on Windows in its own AppContainer (nexus-engine
+  0d8e736fd, `sandbox_windows::spawn_body_writer`); this needs nxdb e3951e5 (owner-only files keep the container SID).
+
 ## 2026-12-20 (NXDB-PC-22 PC recheck)
 
 ### Verified
