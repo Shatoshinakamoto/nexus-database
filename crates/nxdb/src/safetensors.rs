@@ -606,6 +606,29 @@ impl StPartition {
         self.reader.verify_all().map_err(|e| e.to_string())
     }
 
+    /// Rebuilds the source file in memory and proves it byte-identical by SHA-256 (NXDB-41: the runtime loads
+    /// diffusion components from a partition with no temp file). Refuses sources above `max_bytes`.
+    ///
+    /// # Security
+    /// The size check comes before the allocation (CWE-400); every chunk is verified while it is copied and the
+    /// whole result is hashed against the source hash recorded at import, so a changed partition never reaches the
+    /// caller (NIST SI-7, fail closed).
+    pub fn to_bytes(&mut self, max_bytes: u64) -> Result<Vec<u8>, String> {
+        if self.header.file_len > max_bytes {
+            return Err(err("source larger than the cap"));
+        }
+        let mut out = Vec::with_capacity(self.header.file_len as usize);
+        out.extend_from_slice(&self.header.raw);
+        let names: Vec<String> = self.header.tensors.iter().map(|t| mapped_name(&t.name)).collect();
+        for m in names {
+            self.reader.copy_segment(&m, &mut out).map_err(|e| e.to_string())?;
+        }
+        if out.len() as u64 != self.header.file_len || hex(&Sha256::digest(&out)) != self.sha256 {
+            return Err(err("rebuilt bytes differ from the source hash"));
+        }
+        Ok(out)
+    }
+
     /// Rebuilds the source file at `dest` (must not exist) and proves it byte-identical by SHA-256; the output is
     /// deleted when the hash differs from the one recorded at import.
     pub fn export(&mut self, dest: &Path) -> Result<ExportReport, String> {
@@ -755,6 +778,12 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), bytes);
         assert!(import(&src, &part, &Limits::default()).is_err(), "no clobber");
         assert!(p.export(&out).is_err(), "no clobber on export");
+        // NXDB-41: in-memory rebuild is the same bytes; the cap is checked before allocating.
+        assert_eq!(p.to_bytes(1 << 20).unwrap(), bytes);
+        assert!(
+            p.to_bytes(bytes.len() as u64 - 1).is_err(),
+            "cap refuses a larger source"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

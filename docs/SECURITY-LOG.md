@@ -1,5 +1,17 @@
 # Security log
 
+## 2026-12-20 — In-memory safetensors rebuild for the runtime (NXDB-41)
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-400, CWE-345 (none filed)
+- **Severity:** none (new read path; no CVSS)
+- **Affected:** `crates/nxdb/src/safetensors.rs` (`StPartition::to_bytes`)
+- **What changed:** the runtime can load a diffusion component from a partition without a temp file. The source size
+  is checked against the caller's cap before the buffer is allocated; every chunk is hash-checked while copied; the
+  whole result must equal the SHA-256 and size recorded at import, else an error and no bytes.
+- **Why it is secure now:** integrity checked end to end (NIST SI-7), bounded allocation (CWE-400), fail closed.
+- **Verification:** `cargo test -p nxdb --lib safetensors` 9/9 (round trip equals the source, cap refuses); engine
+  unit test `nxdb_partition_component_loads_the_same_bytes` (flipped tensor byte refused).
+
 ## 2026-12-20 — Owner-only ACL keeps the jailed writer's AppContainer SID (NXDB-PC-22)
 - **Type:** patch
 - **CVE / CWE / advisory:** none; CWE-732 (permissions), CWE-459 (leftover temp file)

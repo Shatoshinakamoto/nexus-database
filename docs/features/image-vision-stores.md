@@ -34,6 +34,7 @@ let rep = nxdb::safetensors::import(src, dest, &Limits::default())?;      // new
 let mut p = StPartition::open(dest, &Limits::default())?;
 let w = p.read_tensor("unet.block.weight", 64 << 20)?;                    // one tensor, verified
 p.export(out)?;                                                           // byte-identical, hash-checked
+let bytes = p.to_bytes(cap)?;                                             // same, in memory (runtime load)
 let mut g = GenCache::open(dir, CacheLimits { max_entry_bytes: 8 << 20, max_total_bytes: 1 << 30 })?;
 g.put_latent("sd21", prompt, seed, step, "F16", &[4, 64, 64], &bytes)?;
 let id = ImageStore::open(root, 32 << 20, 100_000)?.put(&png_bytes, "camera")?;
@@ -58,6 +59,8 @@ change. Verify with `cargo audit` / `osv-scanner --lockfile Cargo.lock`.
 unknown dtype. "header too large / tensor count" raise `Limits` only for a source you trust. Evidence:
 `docs/research/nxdb41-42-image-vision.md` (no HistoryTest folder in this repo); unit tests 17 in the three modules,
 plus `tests/nxdb41_42_measure.rs` (`--ignored`).
-PC checks: PC-NXDB-41-1 SD 2.1 loaded from the partition gives pixel-identical output to the runtime's own load;
+PC checks: PC-NXDB-41-1 SD 2.1 loaded from the partition gives pixel-identical output to the runtime's own load
+(nexus-runtime loads `<component>.nxdbp` since 2026-12-20; run `NEXUS_REAL_SD2_DIR=<sd21-base> cargo test --release -p
+nexus-runtime --test nxdb41_sd_partitions_real -- --nocapture`);
 PC-NXDB-41-2 one video DiT (Wan2.1) the same; PC-NXDB-41-3 latent-cache resume vs recompute on the real GPU (GPU
 rules: owner's yes, Windows PC); PC-NXDB-42-1 real SmolVLM / CLIP encoder output hit vs recompute.

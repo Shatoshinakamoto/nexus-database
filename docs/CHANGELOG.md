@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-41 runtime loads SD from partitions)
+
+### Added
+- `StPartition::to_bytes(max_bytes)` (safetensors.rs): rebuilds an imported safetensors file in memory, cap checked
+  before allocating, every chunk hash-checked and the whole result checked against the import SHA-256. nexus-runtime's
+  SD 2.x pipeline now loads `<component>.nxdbp` partitions with it (nexus-engine `image_diffusion_sd.rs`); the PC check
+  PC-NXDB-41-1 is the engine test `tests/nxdb41_sd_partitions_real.rs` (SD 2.1 folder mirrored as partitions, same
+  requests, byte-identical pixels and U-Net hash).
+
 ## 2026-12-20 (Windows embodied-memory writer)
 
 ### Added
