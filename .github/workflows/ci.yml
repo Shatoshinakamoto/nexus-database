@@ -1,3 +1,18 @@
+# =============================================================================
+# File: .github/workflows/ci.yml
+# Purpose: Continuous integration for the nxdb crate. Four gates run on every push and pull request to main:
+#          unit + integration tests, clippy with warnings as errors, a RustSec dependency audit and a secret scan.
+#          The same commands run locally before every push (see docs/commands/ci.md).
+# Security controls:
+#   - Least privilege: the workflow token is read-only (NIST AC-6).
+#   - Every third-party action is pinned to a full commit SHA, not a moving tag (NIST SP 800-161, CWE-829).
+#   - `--locked` everywhere: builds use exactly the reviewed Cargo.lock (NIST SSDF PS.3, SLSA).
+#   - cargo-audit fails on any RustSec advisory, including unmaintained/yanked warnings (NIST RA-5, SSDF RV.1).
+#   - gitleaks is downloaded at a pinned version and checked against its published SHA-256 before it runs
+#     (CWE-494 download without integrity check); reviewed false positives live in .gitleaksignore.
+# Not gated (yet): `cargo fmt --check` (239 files on main are not rustfmt-clean; formatting them in one commit would
+#          collide with every open thread). TODO(security): add the fmt gate once the tree is formatted.
+# =============================================================================
 name: CI
 
 on:
@@ -7,15 +22,85 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# SECURITY: read-only token for every job (NIST AC-6).
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller target dir and faster cold builds on hosted runners.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
-  rust-test:
-    name: Rust nxdb unit & universal-matrix tests
+  test:
+    name: Tests (lib + integration, nxdb)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Check formatting
-        run: cargo test --lib
+      # SECURITY: actions pinned by SHA (CWE-829); persist-credentials off so later steps cannot reuse the token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-20
+        with:
+          toolchain: stable
+      # `--tests` runs the lib unit tests too; `--examples` makes sure every example still builds.
+      - name: Unit + integration tests, examples build
+        run: cargo test --locked -p nxdb --tests --examples
+
+  clippy:
+    name: Clippy (all targets, -D warnings)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-20
+        with:
+          toolchain: stable
+          components: clippy
+      # SECURITY: zero-warning gate (NIST SSDF PW.7 code review / static analysis).
+      - name: Clippy
+        run: cargo clippy --locked -p nxdb --all-targets -- -D warnings
+
+  supply-chain:
+    name: Dependency audit (RustSec)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-20
+        with:
+          toolchain: stable
+      # SECURITY: pinned tool version, installed from its own lock file (--locked).
+      - name: Install cargo-audit 0.23.0
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      # SECURITY: any advisory, unmaintained or yanked crate fails the build (NIST RA-5, SI-2).
+      - name: cargo audit
+        run: cargo audit --deny warnings
+
+  secrets:
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: a secret removed in a later commit is still leaked (CWE-540).
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks 8.30.1 (SHA-256 checked)
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d)"
+          curl -fsSL -o "$d/gitleaks.tar.gz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          # SECURITY: refuse a tampered or swapped download (CWE-494); digest from the release's checksums file.
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $d/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$d/gitleaks.tar.gz" -C "$d" gitleaks
+          echo "$d" >> "$GITHUB_PATH"
+      - name: gitleaks (git history)
+        run: gitleaks detect --no-banner --redact --source .
+      - name: gitleaks (working tree)
+        run: gitleaks detect --no-banner --redact --no-git --source .

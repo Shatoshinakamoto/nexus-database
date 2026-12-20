@@ -19,6 +19,7 @@
 | [research/nxdb57-sharing.md](research/nxdb57-sharing.md) | NXDB-57: snapshot sharing: 300/300 contexts identical in every mode; range mirror first answer 68 vs 1,072 ms for a pull with 16 % of the bytes; context route 7 % of the bytes |
 | [features/snapshot-sharing.md](features/snapshot-sharing.md) | Read-only snapshots, remote range mirrors, pulls and the snapshot endpoint |
 | [commands/nxdb-snapshot.md](commands/nxdb-snapshot.md) | `nxdb snapshot` subcommands and flags |
+| [commands/ci.md](commands/ci.md) | CI gates (tests, clippy, RustSec audit, gitleaks) and how to run them locally |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |

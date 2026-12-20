@@ -180,6 +180,7 @@ fn main() {
         tokens: policy(),
         tls: Some(tls_cfg),
         max_conns: 256,
+        ..Default::default()
     });
     let plain = NxdbClient::new(pa, tok.clone());
     let tls = NxdbClient::with_tls(ta, "localhost", tok.clone(), serve::tls_client_config(&cert).unwrap()).unwrap();

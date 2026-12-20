@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (CI gates: clippy, RustSec audit, secret scan)
+
+### Added
+- CI runs four gates: unit + integration tests with examples built (`--tests --examples`, was `--lib` only), clippy on
+  all targets with `-D warnings`, `cargo audit --deny warnings` and gitleaks over history and working tree
+  (commands/ci.md).
+
+### Fixed
+- The CI step that ran `cargo test --lib` was named "Check formatting"; steps now say what they run.
+- `examples/serve_bench.rs` no longer built (missing `ServeConfig` fields); found by the new examples build.
+
+### Changed
+- `release.yml`: workflow token read-only, `contents: write` only on the upload job; actions pinned by SHA; release
+  builds use `--locked`.
+
 ## 2026-12-20 (NXDB-42 / NXDB-44 real-model checks)
 
 ### Verified

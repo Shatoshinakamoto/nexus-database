@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-20 — CI supply-chain, secret and zero-warning gates; release token narrowed
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-829, CWE-494, CWE-532, CWE-540 (none filed)
+- **Severity:** none (process hardening; no CVSS)
+- **Affected:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitleaksignore`
+- **What changed:** CI gained clippy `-D warnings`, `cargo audit --deny warnings` (cargo-audit 0.23.0) and gitleaks
+  8.30.1 (download SHA-256 checked, `--redact`) over full history and the working tree; tests now cover integration
+  tests and examples. Every action is pinned to a commit SHA with `persist-credentials: false`. `release.yml` no longer
+  grants `contents: write` to every job (only the asset upload job) and builds with `--locked`. Two reviewed gitleaks
+  false positives (made-up test secrets in the `lessons_text.rs` scrub test) were added to `.gitleaksignore` with
+  their reason.
+- **Why it is secure now:** NIST AC-6 (least-privilege token), NIST RA-5 / SSDF RV.1 (dependency advisories block a
+  merge), NIST SP 800-161 / CWE-829 (pinned third-party code), CWE-494 (tool integrity), CWE-532 (no secret printed).
+- **Verification:** locally on this commit: `cargo test --locked -p nxdb --tests --examples` all pass (lib 454 + 2
+  ignored); `cargo clippy -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` exit 0 (1,666
+  advisories, 86 crates); gitleaks history and working tree "no leaks found".
+
 ## 2026-12-20 — Stored self-train adapters are read back only after signature checks (NXDB-48)
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-345, CWE-400 (none filed)
