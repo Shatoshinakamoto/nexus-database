@@ -112,6 +112,13 @@ nxdb verify model.nxdbp --sig model.nxdbp.sig --trust <publisher public key hex>
 From Rust: `nxdb::partition::{PartitionWriter, PartitionReader}`, `nxdb::gguf::{read_layout, import_gguf,
 export_gguf, read_tensor}`, `nxdb::sign::{load_or_create_key, sign_partition, read_signature, verify_signature}`.
 
+Zero-copy verified slices (`nxdb::partition_map::VerifiedMap`, audit 2026-12-19 item 15): `VerifiedMap::open(path)`
+maps the partition read-only; `slice(segment, offset, len)` returns `&[u8]` borrowed from the page cache after every
+chunk the range touches has had its SHA-256 checked once (a per-chunk bit remembers it); `recheck()` hashes every
+verified chunk again. Warm reads run at unchecked-mmap speed, with each chunk hashed once instead of on every cache
+miss ([research/nxdb-verified-map-bench.md](../research/nxdb-verified-map-bench.md)). Use it only for folders no other
+principal can write (see section 6).
+
 ## 5. Dependencies
 
 `serde =1.0.230`, `serde_json =1.0.157`, `sha2 =0.10.9` (pinned in `crates/nxdb/Cargo.toml`), and for signatures
@@ -132,6 +139,11 @@ SECURITY-LOG). Neither
 - On filesystems without hard links (FAT, exFAT, some network shares) publishing falls back to check + rename, which
   has a small race window.
 - The GGUF parser accepts versions 2 and 3 only. Unknown ggml types are copied but their size is not checked.
+- `VerifiedMap` (accepted risk): a memory map shows later changes to the file. A chunk changed by another process
+  after it was verified is only caught by `recheck()`, and a file truncated under the map ends the process (SIGBUS
+  on Unix, access violation on Windows). Partitions are never edited in place by NXDB, so use it only on the
+  caller's own owner-only model or store folders; for shared, removable or network folders use
+  `PartitionReader::read_range` or lookup.rs, which copy and verify.
 - Loading a model straight from a partition (no export) is NXDB-20 in nexus-engine; today the runtime loads the
   exported GGUF.
 

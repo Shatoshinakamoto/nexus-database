@@ -204,6 +204,32 @@ fn bench_lookup() {
             all.push(r);
             drop(map);
             std::hint::black_box(sink);
+            // ---- partition_map::VerifiedMap: zero-copy slices, each chunk hashed once on first touch
+            for (label, copy) in [("verified_map_copy", true), ("verified_map_borrow", false)] {
+                sys::drop_cache(&rows_file);
+                let rss0 = sys::rss();
+                let vm = crate::partition_map::VerifiedMap::open(&rows_file).unwrap();
+                let mut sink = 0u64;
+                let mut run_vm = |seq: &[u64]| {
+                    single(seq, |r| {
+                        let b = vm.slice(tname, r * rb, rb).unwrap();
+                        if copy {
+                            let v = b.to_vec();
+                            sink = sink.wrapping_add(u64::from(v[0]) + u64::from(v[v.len() - 1]));
+                        } else {
+                            sink = sink.wrapping_add(u64::from(b[0]) + u64::from(b[b.len() - 1]));
+                        }
+                    })
+                };
+                let cold = run_vm(&seq);
+                let warm = run_vm(&seq);
+                let r = json!({"shape": shape, "row_bytes": rb, "workload": wl, "calls": calls, "path": label,
+                    "cold": cold, "warm": warm, "rss_delta_bytes": sys::rss().saturating_sub(rss0),
+                    "verified_chunks": vm.verified_chunks()});
+                println!("{r}");
+                all.push(r);
+                std::hint::black_box(sink);
+            }
             // ---- existing uncached RowTable (verifies a chunk per read)
             sys::drop_cache(&rows_file);
             let mut rt = m.row_table(tname).unwrap();

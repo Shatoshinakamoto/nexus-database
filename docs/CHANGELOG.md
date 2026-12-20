@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (zero-copy verified partition map)
+
+### Added
+- `nxdb::partition_map::VerifiedMap` (audit 2026-12-19 item 15): read-only memory map of a partition that hands out
+  borrowed segment slices after each touched chunk's SHA-256 matched once. Warm reads match unchecked mmap speed and
+  run 9-210x the verified chunk cache (`docs/research/nxdb-verified-map-bench.md`). Bench paths
+  `verified_map_copy` / `verified_map_borrow` in the NXDB-61 bench. For owner-only folders (see SECURITY-LOG).
+
 ## 2026-12-20 (vault key: no silent second key)
 
 ### Fixed

@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-20 — Zero-copy verified partition map (accepted risk: later file changes)
+- **Type:** accepted risk
+- **CVE / CWE / advisory:** CWE-367 (TOCTOU), CWE-345, CWE-125 (none filed)
+- **Severity:** low for owner-only folders (an attacker who can write the folder can already replace the model)
+- **Affected:** `crates/nxdb/src/partition_map.rs` (new), `partition.rs` (`leaf_hash_pub`), Cargo feature
+  `Win32_System_Memory` of the already pinned `windows-sys =0.61.2`
+- **What changed:** new read-only map (PROT_READ / PAGE_READONLY) that returns no byte of a chunk before its hash
+  matched the manifest; every range is bounds- and overflow-checked against the segment.
+- **Why it is secure now / accepted risk:** verification per chunk meets NIST SI-7. A map still shows changes made
+  after verification, and a truncated file ends the process. Accepted for the caller's own owner-only folders only
+  (documented in `docs/features/partitions.md` section 6); `recheck()` re-hashes verified chunks; shared or network
+  folders keep the copying, verify-every-read paths.
+- **Verification:** unit test `partition_map::tests::slices_equal_verified_reads_and_tampering_is_refused` (slices
+  equal `read_range`, a flipped byte is refused, out-of-range and overflow refused); NXDB-61 bench in release;
+  Windows cross-check of the crate; cargo-audit and gitleaks clean.
+
 ## 2026-12-20 — Vault: read-only commands no longer create a key
 - **Type:** patch
 - **CVE / CWE / advisory:** CWE-1188 (insecure default), CWE-320 (key management) (none filed)

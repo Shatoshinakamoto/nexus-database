@@ -153,6 +153,7 @@ pub mod nxm_interop;
 /// NXDB-52: `nxdb store op`, one JSON store operation per process (the runtime's jailed helper interface).
 pub mod op;
 pub mod partition;
+pub mod partition_map;
 pub mod placement;
 /// Polyglot zero-port-forwarding Merkle replication & TandemForge Dreaming checkpoint ledger.
 pub mod polyglot_replication_and_dream_store;

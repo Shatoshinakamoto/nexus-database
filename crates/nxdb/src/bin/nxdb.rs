@@ -2277,7 +2277,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let key = match load_key(Path::new(kd), d) {
                         Ok(k) => k,
                         Err(e) if e == "no_key" => {
-                            if sub.as_deref() != Some("vault put") || has_fields(&Body::open(d).map_err(rt)?).map_err(rt)? {
+                            // SECURITY: only a first `put` into a body with no vault fields may mint a key.
+                            let is_put = sub.as_deref() == Some("vault put");
+                            if !is_put || has_fields(&Body::open(d).map_err(rt)?).map_err(rt)? {
                                 return Err(no_key());
                             }
                             load_or_create_key(Path::new(kd), d).map_err(rt)?

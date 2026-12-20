@@ -5,6 +5,7 @@
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
 | [features/knowledge-branches.md](features/knowledge-branches.md) | Persistent knowledge branches: zero-copy branch, store snapshot, diff, three-way merge (UNXDB-1) |
 | [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40), isolated tenants with quotas (`--tenants`) |
+| [research/nxdb-verified-map-bench.md](research/nxdb-verified-map-bench.md) | Zero-copy verified memory map: warm verified reads at unchecked-mmap speed, 9-210x the verified chunk cache, each chunk hashed once |
 | [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
 | [research/nxdb55-lessons-vs-catdb.md](research/nxdb55-lessons-vs-catdb.md) | NXDB-55: experience memory vs catdb's lessons on 300 error shapes: 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes |
 | [research/nxdb56-tiers.md](research/nxdb56-tiers.md) | NXDB-56: use-based tiers on a skewed load: 62 % of bytes off the hot tier, same answers, archive attach checks every byte |

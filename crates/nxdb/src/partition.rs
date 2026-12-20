@@ -155,6 +155,11 @@ pub(crate) fn invalid(m: impl Into<String>) -> PartitionError {
 }
 
 /// Hash of one chunk: SHA-256(0x00 || bytes).
+/// Crate-visible alias of `leaf_hash` for `partition_map` (same leaf domain tag).
+pub(crate) fn leaf_hash_pub(bytes: &[u8]) -> [u8; 32] {
+    leaf_hash(bytes)
+}
+
 fn leaf_hash(bytes: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update([0u8]);
