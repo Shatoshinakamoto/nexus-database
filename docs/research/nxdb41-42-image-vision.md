@@ -26,3 +26,22 @@ files), caches, content-addressed images (dedup), routing. Int8 vectors: a usage
 this data, so kept as a switch; f32 stays default. Recall numbers measure a clustering fixture, not real CLIP
 embeddings (PC-NXDB-42-2). Studied, not built: embedding-based adapter routing (extra model call, keyword routing
 already has 0 wrong picks), ANN index (exact scan of 10^4 x 512 takes about 4 ms per query).
+
+## NXDB-42 on a real model (2026-12-20)
+
+nexus-engine `NexusEngine::attach_nxdb_encoder_cache(dir, max_bytes)` (engine d72d6e2a6) puts this crate's
+`vision::EncoderCache` behind the engine's image encoder: key = (SHA-256 over the vision spec and every vision
+tensor, SHA-256 of the decoded picture), value = the soft tokens as f32 bit patterns. Test
+`crates/nexus-runtime/tests/nxdb_vision_cache_real.rs` with SmolVLM-256M-Instruct Q8_0 + its f16 projector:
+
+| Check | Result |
+|---|---|
+| 8 generated pictures x 2 questions, greedy, vs the GGUF pair with no NXDB | 16/16 answers identical |
+| First engine (question 1) | 0 hits, 8 puts |
+| New engine over the same folder (restart), question 2 | 8 hits, 0 puts: the encoder did not run |
+| Encoder vs cache hit, per picture | 1,543 ms vs 0.4 ms |
+| All 8 entries corrupted, then asked again | counted as corrupt, re-encoded, same answer |
+| `EmbeddingIndex` on mean-pooled real tokens, pictures + pixel noise (+-12) | recall@1 8/8 f32, 8/8 int8 |
+
+Qwen2-VL (dynamic resolution) was not run: no such model in the cloud (PC-NXDB-42-2). Evidence: nexus-engine
+`HistoryTest/runs/2026-12-20_212500Z_nxdb42-vision-cache_80d6b24`.

@@ -83,6 +83,7 @@
 | [research/perspectives/10-link-groups.md](research/perspectives/10-link-groups.md) | Every link group seen from the database |
 | [research/perspectives/11-debate-lessons.md](research/perspectives/11-debate-lessons.md) | Design rules taken from the LLM debate |
 | [research/perspectives/12-twil-8b-deep.md](research/perspectives/12-twil-8b-deep.md) | TwIL-8B runs, parity, thinking gap, run costs |
+| [research/nxdb44-real-model.md](research/nxdb44-real-model.md) | NXDB-44 on real models: loading from a `.nxm` component (logits), real `.nexus` through NexusView |
 | [features/storage-planner.md](features/storage-planner.md) | Drive detection, read probe, tier placement with strain guard |
 | [features/safeguard-detectors.md](features/safeguard-detectors.md) | Card and dataset safeguard detectors (`nxdb safeguards card / data`) |
 | [features/safety-guards.md](features/safety-guards.md) | Guards outside the weights; locked child-safety guard; audit chain |

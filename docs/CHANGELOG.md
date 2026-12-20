@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-42 / NXDB-44 real-model checks)
+
+### Verified
+- NXDB-44: the runtime loads models from an NXDB component of a `.nxm` v2.1 composite with logits bit-identical to
+  the GGUF (dense, MoE and Mamba-2 hybrid), and real `.nexus` files read through `NexusView` byte-identical to the
+  engine (research/nxdb44-real-model.md). Row done.
+- NXDB-42: the engine's image encoder output is cached on disk in `vision::EncoderCache`; SmolVLM answers unchanged,
+  second questions after a restart skip the encoder, image lookup recall 8/8 (research/nxdb41-42-image-vision.md).
+  Row done; Qwen2-VL stays a PC check.
+
 ## 2026-12-20 (NXDB-48 read a stored generation back)
 
 ### Added
