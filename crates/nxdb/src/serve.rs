@@ -1127,6 +1127,23 @@ impl NxdbClient {
         Ok((doc, issued_at))
     }
 
+    /// `GET /v1/packs/{sha256}` raw bytes, checked only against the id (content address). Callers must verify the
+    /// pack before use: [`Self::fetch_pack`] (reader trust) or `serve_packs::publish` (replica, NXDB-65).
+    pub fn fetch_pack_bytes(&self, id: &str) -> Result<Vec<u8>, String> {
+        if !crate::serve_packs::valid_id(id) {
+            return Err("invalid pack id".into());
+        }
+        let (st, body) = self.request("GET", &format!("/v1/packs/{id}"), None)?;
+        if st != 200 {
+            return Err(format!("fetch status {st}"));
+        }
+        // SECURITY: the server could be compromised: the bytes must hash to the id asked for (SI-7).
+        if body.len() > crate::serve_packs::MAX_UPLOAD_BYTES || hex(&Sha256::digest(&body)) != id {
+            return Err("pack bytes do not match the id".into());
+        }
+        Ok(body)
+    }
+
     /// `GET /v1/packs/{sha256}`, then the reader's own checks: the bytes must hash to the id asked for, and the pack
     /// must verify against `trusted` (the reader's publisher keys) under `policy` - the server is never trusted.
     ///
@@ -1142,14 +1159,7 @@ impl NxdbClient {
         if !crate::serve_packs::valid_id(id) {
             return Err("invalid pack id".into());
         }
-        let (st, body) = self.request("GET", &format!("/v1/packs/{id}"), None)?;
-        if st != 200 {
-            return Err(format!("fetch status {st}"));
-        }
-        // SECURITY: the server could be compromised: re-hash and re-verify everything locally.
-        if body.len() > crate::serve_packs::MAX_UPLOAD_BYTES || hex(&Sha256::digest(&body)) != id {
-            return Err("pack bytes do not match the id".into());
-        }
+        let body = self.fetch_pack_bytes(id)?;
         let p: crate::body_pack::Pack = serde_json::from_slice(&body).map_err(|_| "bad_pack".to_string())?;
         crate::body_pack::verify(&p, trusted, None, policy)?;
         Ok(p)
@@ -1463,6 +1473,18 @@ mod tests {
             b"GET /v1/packs/..%2F..%2Fx HTTP/1.1\r\nAuthorization: Bearer reader\r\n\r\n",
         );
         assert!(t.contains(" 400 "), "{t}");
+        // NXDB-65 replica pull: a second store copies both packs (verified here), then nothing new.
+        let d2 = tmp("packs-replica");
+        let r = crate::serve_packs::pull(&reader, &d2, crate::body_pack::Policy::default()).unwrap();
+        assert_eq!((r.listed, r.added, r.already, r.refused), (2, 2, 0, 0));
+        let r = crate::serve_packs::pull(&reader, &d2, crate::body_pack::Policy::default()).unwrap();
+        assert_eq!((r.added, r.already), (0, 2));
+        // A replica that requires post-quantum packs refuses the Ed25519-only one.
+        let d3 = tmp("packs-replica-pq");
+        let r = crate::serve_packs::pull(&reader, &d3, crate::body_pack::Policy { require_pq: true }).unwrap();
+        assert_eq!((r.added, r.refused), (1, 1));
+        let _ = fs::remove_dir_all(&d2);
+        let _ = fs::remove_dir_all(&d3);
         // Replay votes (EMB-41/42): five node keys; a warning appears at k = 3 (test config), not before.
         let keys: Vec<_> = (1..=3u8)
             .map(|i| ring::signature::Ed25519KeyPair::from_seed_unchecked(&[i; 32]).unwrap())

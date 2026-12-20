@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-65 replica pull of the pack commons)
+
+### Added
+- `nxdb replica pull-packs <store> --from HOST:PORT [--tls-ca --server-name --revocations-key]`, `serve_packs::pull`,
+  `NxdbClient::fetch_pack_bytes`: a replica copies a primary's packs, re-verifying each one locally.
+- Command rows for `replica catalog` / `replica sync` (were missing from commands/nxdb.md).
+
 ## 2026-12-20 (NXDB-58.46/47 receipt-log witness and revocation mirror)
 
 ### Added

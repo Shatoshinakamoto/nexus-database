@@ -57,6 +57,11 @@ version. A vote is signed by the node's Ed25519 key over `nxdb-replay-vote-v1\n<
 
 k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only).
 
+**Replicas (NXDB-65).** `nxdb replica pull-packs <store> --from HOST:PORT --tls-ca cert.pem` (token in
+`NXDB_PULL_TOKEN`) copies a primary's commons into another store, verifying every pack as if it were published there
+(`serve_packs::pull`); a replica can be stricter (`NEXUS_REQUIRE_PQ=1` skips Ed25519-only packs, counted as
+`refused`). Votes are not copied (they are stored without signatures).
+
 ### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
 
 The P2P-AI-Private master keeps an RFC 6962 receipt transparency log and signs its tree heads; it also signs the
@@ -166,5 +171,6 @@ unknown field / wrong pack / damaged votes file fails closed; warning at k and n
 end test also sends votes from three node keys and sees the warning appear only at the third. Witness:
 `serve_witness::` (the Private vector's 7 roots and 6 consistency proofs, tampered proofs fail, signed head checks;
 grow / same / rollback / split view / wrong key / damaged held head; revocation vector, stale and tampered lists,
-bad scope ids) and `serve::tests::witness_routes_end_to_end`. Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
+bad scope ids) and `serve::tests::witness_routes_end_to_end`; replica pull inside the pack commons test (2 added, then
+2 already; a pq-only replica adds 1 and refuses 1). Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
 This repository keeps evidence in `docs/research` and `docs/research/data`, not HistoryTest.

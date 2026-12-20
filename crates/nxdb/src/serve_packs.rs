@@ -266,6 +266,63 @@ pub fn get(root: &Path, id: &str) -> Result<Vec<u8>, &'static str> {
     Ok(bytes)
 }
 
+/// What a replica pull did (NXDB-65 for the pack commons).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PullReport {
+    pub listed: usize,
+    pub added: usize,
+    pub already: usize,
+    /// Packs the primary listed but that failed the id check or verification here (never stored).
+    pub refused: usize,
+}
+
+/// Copies every pack the primary lists into this store's commons. Each pack is re-hashed against its id and then
+/// fully verified by [`publish`] (signatures, head, Merkle root, segments, `policy`), exactly as if an admin had
+/// posted it here: the primary is not trusted.
+///
+/// # Errors
+/// A transport or list error stops the pull (packs already stored stay).
+pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Result<PullReport, String> {
+    let mut rep = PullReport::default();
+    let mut after: Option<String> = None;
+    // SECURITY: bounded walk: at most MAX_PACKS ids, strictly increasing cursor (CWE-400, CWE-835).
+    while rep.listed < MAX_PACKS {
+        let page = cli.list_packs(after.as_deref(), MAX_PAGE)?;
+        let ids: Vec<String> = page["packs"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p["sha256"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            break;
+        }
+        for id in &ids {
+            if !valid_id(id) || after.as_deref().is_some_and(|a| id.as_str() <= a) {
+                return Err("primary sent a bad page".into());
+            }
+            rep.listed += 1;
+            after = Some(id.clone());
+            if fs::symlink_metadata(dir(root).join(format!("{id}.pack"))).is_ok() {
+                rep.already += 1;
+                continue;
+            }
+            match cli.fetch_pack_bytes(id).ok().map(|b| publish(root, &b, policy)) {
+                Some(Ok((_, false))) => rep.added += 1,
+                Some(Ok((_, true))) => rep.already += 1,
+                Some(Err("commons_full")) => return Err("commons_full".into()),
+                _ => rep.refused += 1,
+            }
+        }
+        if page["next"].is_null() {
+            break;
+        }
+    }
+    Ok(rep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2872,7 +2872,48 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let rep = args.get(3).map(Path::new).ok_or_else(|| usage("replica sync needs <primary> <replica>"))?;
                 print(&replica::sync_replica(pri, rep).map_err(rt)?).map_err(rt)
             }
-            _ => Err(usage("replica needs catalog or sync")),
+            // NXDB-65 for the pack commons: copy a primary's signed packs (and its revocation mirror) into a local
+            // store; every pack is re-hashed and fully verified here, the primary is not trusted.
+            Some("pull-packs") => {
+                let dest = args.get(2).map(Path::new).ok_or_else(|| usage("replica pull-packs needs <store_dir>"))?;
+                let from = flag(args, "--from").ok_or_else(|| usage("replica pull-packs needs --from HOST:PORT"))?;
+                let addr: std::net::SocketAddr = std::net::ToSocketAddrs::to_socket_addrs(from)
+                    .map_err(|e| rt(format!("--from {from}: {e}")))?
+                    .next()
+                    .ok_or_else(|| usage("--from resolves to no address"))?;
+                // SECURITY: token from the environment only (CWE-214).
+                let tok = std::env::var("NXDB_PULL_TOKEN")
+                    .ok()
+                    .filter(|t| !t.is_empty())
+                    .ok_or_else(|| usage("replica pull-packs needs NXDB_PULL_TOKEN"))?;
+                let cli = match flag(args, "--tls-ca") {
+                    Some(ca) => {
+                        let name = flag(args, "--server-name").unwrap_or_else(|| from.rsplit_once(':').map_or(from, |x| x.0));
+                        nxdb::serve::NxdbClient::with_tls(addr, name, tok, nxdb::serve::tls_client_config(Path::new(ca)).map_err(rt)?)
+                            .map_err(rt)?
+                    }
+                    // SECURITY: plain HTTP only to a loopback primary (the token must not cross a network in clear).
+                    None if addr.ip().is_loopback() => nxdb::serve::NxdbClient::new(addr, tok),
+                    None => return Err(usage("replica pull-packs needs --tls-ca for a non-loopback primary")),
+                };
+                let rep = nxdb::serve_packs::pull(&cli, dest, nxdb::body_pack::Policy::from_env()).map_err(rt)?;
+                let mut out = serde_json::to_value(&rep).map_err(|e| rt(e.to_string()))?;
+                if let Some(k) = flag(args, "--revocations-key") {
+                    if !nxdb::serve_witness::valid_key(k) {
+                        return Err(usage("--revocations-key needs 64 lowercase hex characters"));
+                    }
+                    let (doc, issued_at) = cli.revocations(k).map_err(rt)?;
+                    let body = serde_json::to_vec(&doc).map_err(|e| rt(e.to_string()))?;
+                    let kept = match nxdb::serve_witness::post_revocations(dest, &body, k) {
+                        Ok(_) => true,
+                        Err("stale_list") => false,
+                        Err(e) => return Err(rt(e.to_string())),
+                    };
+                    out["revocations"] = serde_json::json!({ "issued_at": issued_at, "updated": kept });
+                }
+                print(&out).map_err(rt)
+            }
+            _ => Err(usage("replica needs catalog, sync or pull-packs")),
         },
         Some("lessons") => match args.get(1).map(String::as_str) {
             // NXDB-55: the LRN-parity experience memory of a store (catdb `nexus-catdb lesson ...` equivalents).
