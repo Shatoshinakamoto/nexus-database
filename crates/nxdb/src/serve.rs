@@ -79,6 +79,10 @@ pub struct ServeConfig {
     pub pack_policy: crate::body_pack::Policy,
     /// Distinct voters a pack-update warning needs (0 = `serve_votes::DEFAULT_WARN_K`; never below 3).
     pub warn_k: usize,
+    /// EMB-46: pinned P2P-AI-Private receipt-log key (64 hex). Set = `/v1/receipt-heads` routes on.
+    pub receipt_log_key: Option<String>,
+    /// EMB-47: pinned master key of revocation lists (64 hex). Set = `/v1/revocations` routes on.
+    pub revocations_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,12 +344,11 @@ fn read_request<R: BufRead>(rd: &mut R, cfg: &ServeConfig) -> Result<Option<Req>
         }
     }
     let content_len = content_len.unwrap_or(0);
-    let cap = if cfg.packs
-        && method == "POST"
-        && path == "/v1/packs"
-        && check_auth(cfg, auth.as_deref()).is_some_and(|t| t.role == Role::Admin)
-    {
+    let admin = || check_auth(cfg, auth.as_deref()).is_some_and(|t| t.role == Role::Admin);
+    let cap = if cfg.packs && method == "POST" && path == "/v1/packs" && admin() {
         crate::serve_packs::MAX_UPLOAD_BYTES
+    } else if cfg.revocations_key.is_some() && method == "POST" && path == "/v1/revocations" && admin() {
+        crate::serve_witness::MAX_LIST_BODY + 1024
     } else {
         MAX_BODY_BYTES
     };
@@ -451,6 +454,8 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
         && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/") || req.path == "/v1/pack-warnings")
     {
         packs_route(req, sh, policy)
+    } else if req.path == "/v1/receipt-heads" || req.path == "/v1/revocations" {
+        witness_route(req, cfg, policy.role)
     } else if req.method == "GET" && req.path.starts_with("/v1/partitions/") {
         partition_route(&req.path["/v1/partitions/".len()..], &req.query, &cfg.root)
     } else {
@@ -551,6 +556,51 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
                 body: bytes,
             },
             Err(code) => Resp::err(status(code), code),
+        },
+        _ => Resp::err(404, "not found"),
+    }
+}
+
+/// EMB-46 / EMB-47 witness: `GET|POST /v1/receipt-heads` (latest master tree head; admin posts a newer head with a
+/// consistency proof) and `GET|POST /v1/revocations` (master-signed list, served byte for byte; admin posts a newer
+/// one). Off (404) unless the matching master key is pinned.
+fn witness_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
+    use crate::serve_witness as w;
+    let status = |code: &str| match code {
+        "bad_head" | "bad_list" | "wrong_key" => 400,
+        "rollback" | "inconsistent" | "stale_list" => 409,
+        _ => 500,
+    };
+    let key = if req.path == "/v1/receipt-heads" {
+        cfg.receipt_log_key.as_deref()
+    } else {
+        cfg.revocations_key.as_deref()
+    };
+    let Some(key) = key else {
+        return Resp::err(404, "not found");
+    };
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/v1/receipt-heads") => match w::latest_head(&cfg.root) {
+            Ok(h) => Resp::json(200, &serde_json::json!({ "head": h, "log_key": key })),
+            Err(c) => Resp::err(status(c), c),
+        },
+        ("GET", "/v1/revocations") => match w::revocations(&cfg.root) {
+            Ok(Some(doc)) => Resp::json(200, &serde_json::to_value(doc).unwrap_or_default()),
+            Ok(None) => Resp::err(404, "no list held"),
+            Err(c) => Resp::err(status(c), c),
+        },
+        // SECURITY: only an admin may write what the server witnesses (NIST AC-3, AC-6).
+        ("POST", _) if role != Role::Admin => Resp::err(403, "forbidden"),
+        ("POST", "/v1/receipt-heads") => match w::post_head(&cfg.root, &req.body, key) {
+            Ok((h, changed)) => Resp::json(200, &serde_json::json!({ "head": h, "changed": changed })),
+            Err(c) => Resp::err(status(c), c),
+        },
+        ("POST", "/v1/revocations") => match w::post_revocations(&cfg.root, &req.body, key) {
+            Ok((issued_at, scopes, keys)) => Resp::json(
+                200,
+                &serde_json::json!({ "issued_at": issued_at, "scopes": scopes, "keys": keys }),
+            ),
+            Err(c) => Resp::err(status(c), c),
         },
         _ => Resp::err(404, "not found"),
     }
@@ -879,8 +929,8 @@ impl NxdbClient {
         }
         s.flush().map_err(|e| e.to_string())?;
         let mut raw = Vec::new();
-        // SECURITY: cap the response at the largest legitimate one (a 4 MiB range + headers), CWE-400.
-        s.take(MAX_REMOTE_RANGE + 64 * 1024)
+        // SECURITY: cap the response at the largest legitimate one (an 8 MiB revocation list + headers), CWE-400.
+        s.take((MAX_REMOTE_RANGE as usize).max(crate::serve_witness::MAX_LIST_BODY + 1024) as u64 + 64 * 1024)
             .read_to_end(&mut raw)
             .map_err(|e| e.to_string())?;
         Ok(raw)
@@ -1016,6 +1066,65 @@ impl NxdbClient {
             return Err(format!("warnings status {st}"));
         }
         serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+
+    /// `POST /v1/receipt-heads` (admin): a newer master tree head plus the consistency proof from the held head.
+    pub fn post_receipt_head(
+        &self,
+        head: &crate::serve_witness::SignedTreeHead,
+        consistency: &[String],
+    ) -> Result<serde_json::Value, String> {
+        let body = serde_json::to_vec(&serde_json::json!({ "head": head, "consistency": consistency }))
+            .map_err(|e| e.to_string())?;
+        let (st, resp) = self.request("POST", "/v1/receipt-heads", Some(&body))?;
+        let j: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!("head status {st}: {}", j["error"].as_str().unwrap_or("?")));
+        }
+        Ok(j)
+    }
+
+    /// `GET /v1/receipt-heads`, checked against the caller's pinned `log_key` (the server is not trusted).
+    pub fn receipt_head(&self, log_key: &str) -> Result<Option<crate::serve_witness::SignedTreeHead>, String> {
+        let (st, body) = self.request("GET", "/v1/receipt-heads", None)?;
+        if st != 200 {
+            return Err(format!("head status {st}"));
+        }
+        let j: serde_json::Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        if j["head"].is_null() {
+            return Ok(None);
+        }
+        let h: crate::serve_witness::SignedTreeHead =
+            serde_json::from_value(j["head"].clone()).map_err(|_| "bad_head".to_string())?;
+        crate::serve_witness::verify_head(&h, log_key)?;
+        Ok(Some(h))
+    }
+
+    /// `POST /v1/revocations` (admin): a newer master-signed revocation document.
+    pub fn post_revocations(&self, doc: &crate::serve_witness::RevocationDoc) -> Result<serde_json::Value, String> {
+        let body = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
+        let (st, resp) = self.request("POST", "/v1/revocations", Some(&body))?;
+        let j: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!(
+                "revocations status {st}: {}",
+                j["error"].as_str().unwrap_or("?")
+            ));
+        }
+        Ok(j)
+    }
+
+    /// `GET /v1/revocations`, checked against the caller's pinned master key; returns the document and its
+    /// issued_at. The caller applies its own max-age rule (nodes fail closed on an old list).
+    pub fn revocations(&self, key: &str) -> Result<(crate::serve_witness::RevocationDoc, i64), String> {
+        let (st, body) = self.request("GET", "/v1/revocations", None)?;
+        if st != 200 {
+            return Err(format!("revocations status {st}"));
+        }
+        let doc: crate::serve_witness::RevocationDoc =
+            serde_json::from_slice(&body).map_err(|_| "bad_list".to_string())?;
+        let (issued_at, _, _) = crate::serve_witness::verify_revocations(&doc, key)?;
+        Ok((doc, issued_at))
     }
 
     /// `GET /v1/packs/{sha256}`, then the reader's own checks: the bytes must hash to the id asked for, and the pack
@@ -1375,6 +1484,67 @@ mod tests {
         assert_eq!(w["warnings"][0]["app_version"], "2.0");
         assert_eq!(w["min_reporters"], 3);
         assert!(reader.vote(&keys[0], &id1, "../x", 1, 0).unwrap_err().contains("400"));
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// EMB-46 / EMB-47 witness end to end with the shared Private vectors: off without keys, reader cannot post,
+    /// heads and lists verified by the client against its own pinned keys.
+    #[test]
+    fn witness_routes_end_to_end() {
+        let d = tmp("witness");
+        let lv: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/receipt-log-vector.json")).unwrap();
+        let rv: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/embodied-revocations-vector.json")).unwrap();
+        let (lk, rk) = (lv["log_key"].as_str().unwrap(), rv["public_key"].as_str().unwrap());
+        let toks = vec![
+            TokenPolicy {
+                token: "admin".into(),
+                role: Role::Admin,
+                max_rpm: 1000,
+            },
+            TokenPolicy {
+                token: "reader".into(),
+                role: Role::Reader,
+                max_rpm: 1000,
+            },
+        ];
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.clone(),
+            tokens: toks.clone(),
+            ..Default::default()
+        });
+        assert!(NxdbClient::new(addr, "reader")
+            .receipt_head(lk)
+            .unwrap_err()
+            .contains("404"));
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let cfg = ServeConfig {
+            root: d.clone(),
+            tokens: toks,
+            receipt_log_key: Some(lk.into()),
+            revocations_key: Some(rk.into()),
+            ..Default::default()
+        };
+        let (addr, stop, handle) = start(cfg);
+        let (admin, reader) = (NxdbClient::new(addr, "admin"), NxdbClient::new(addr, "reader"));
+        let head: crate::serve_witness::SignedTreeHead = serde_json::from_value(lv["sth"].clone()).unwrap();
+        assert_eq!(reader.receipt_head(lk).unwrap(), None);
+        assert!(reader.post_receipt_head(&head, &[]).unwrap_err().contains("403"));
+        assert_eq!(admin.post_receipt_head(&head, &[]).unwrap()["changed"], true);
+        assert_eq!(reader.receipt_head(lk).unwrap().unwrap(), head);
+        assert!(
+            reader.receipt_head(&"0".repeat(64)).is_err(),
+            "client checks its own pinned key"
+        );
+        let doc: crate::serve_witness::RevocationDoc = serde_json::from_value(rv["doc"].clone()).unwrap();
+        assert!(reader.revocations(rk).unwrap_err().contains("404"));
+        admin.post_revocations(&doc).unwrap();
+        assert_eq!(reader.revocations(rk).unwrap(), (doc.clone(), 1_800_000_000_000));
+        assert!(admin.post_revocations(&doc).unwrap_err().contains("stale_list"));
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);

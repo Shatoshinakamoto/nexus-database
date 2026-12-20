@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-58.46/47 receipt-log witness and revocation mirror)
+
+### Added
+- `nxdb serve --receipt-log-key HEX`: witnesses the P2P-AI-Private receipt-log signed tree heads
+  (`GET/POST /v1/receipt-heads`); a new head is kept only with a valid RFC 9162 consistency proof from the held one.
+- `nxdb serve --revocations-key HEX`: mirrors master-signed revocation lists (`GET/POST /v1/revocations`), newer only.
+- `serve_witness.rs` (RFC 6962 roots, consistency verifier), `NxdbClient::{post_receipt_head, receipt_head,
+  post_revocations, revocations}`; shared vectors `tests/data/receipt-log-vector.json`,
+  `embodied-revocations-vector.json` (from P2P-AI-Private c34a247); `.gitleaksignore` for the vector's public key.
+
 ## 2026-12-20 (NXDB-58.40 replay votes and app-update warnings)
 
 ### Added

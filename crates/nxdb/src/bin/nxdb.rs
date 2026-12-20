@@ -2844,6 +2844,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     Some(k) if (nxdb::serve_votes::MIN_WARN_K..=1000).contains(&k) => k,
                     Some(_) => return Err(usage("--warn-k must be in 3..=1000")),
                 },
+                // EMB-46 / EMB-47 witness: pinned master public keys (64 lowercase hex); routes off when unset.
+                receipt_log_key: match flag(args, "--receipt-log-key") {
+                    Some(k) if nxdb::serve_witness::valid_key(k) => Some(k.to_string()),
+                    Some(_) => return Err(usage("--receipt-log-key needs 64 lowercase hex characters")),
+                    None => None,
+                },
+                revocations_key: match flag(args, "--revocations-key") {
+                    Some(k) if nxdb::serve_witness::valid_key(k) => Some(k.to_string()),
+                    Some(_) => return Err(usage("--revocations-key needs 64 lowercase hex characters")),
+                    None => None,
+                },
             };
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             serve::run_server(listener, cfg, stop).map_err(rt)

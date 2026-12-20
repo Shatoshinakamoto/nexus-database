@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-20 — Receipt-log witness and revocation mirror (NXDB-58.46/47)
+- **Type:** hardening (new routes, off unless a master key is pinned)
+- **CVE / CWE / advisory:** none; designed against CWE-345, CWE-347, CWE-294, CWE-400, CWE-636; NIST AU-9/AU-10/SI-7
+- **Severity:** not scored (new feature)
+- **Affected:** `crates/nxdb/src/serve_witness.rs` (new), `serve.rs`, `serve_packs.rs`, `bin/nxdb.rs`, `.gitleaksignore`
+- **What changed:** admin-posted master tree heads are kept only when signed by the pinned key and proven consistent
+  with the held head (RFC 9162); rollbacks and split views are refused; history is append-only. Revocation lists are
+  kept only when signed by the pinned key and strictly newer, and served byte for byte; clients re-verify both. The
+  8 MiB body for a list is granted only to an admin token, checked before the body is read.
+- **Why it is secure now:** a master that rewrites its receipt log is detected by the witness; a stale or forged list
+  cannot replace a newer one. **Accepted:** `.gitleaksignore` lists the receipt-log vector's `log_key` (a test public
+  key, flagged as generic-api-key). A gitleaks finding in `crates/nxdb/src/lessons_text.rs:385` belongs to another
+  thread's file and is not changed here.
+- **Verification:** `cargo test -p nxdb --lib` 453 passed (`serve_witness::tests::*`,
+  `serve::tests::witness_routes_end_to_end`); Windows lib + tests check clean; gitleaks on tests/data clean with the
+  ignore file.
+
 ## 2026-12-20 — Signed replay votes on the pack commons (NXDB-58.40, EMB-41/42)
 - **Type:** hardening (new route set, built with its controls)
 - **CVE / CWE / advisory:** none; designed against CWE-294, CWE-347, CWE-359, CWE-770, CWE-636

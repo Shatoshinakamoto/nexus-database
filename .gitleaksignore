@@ -1,0 +1,5 @@
+# gitleaks false positives (reviewed 2026-12-20). Each entry: why it is safe.
+# receipt-log-vector.json: `log_key` is the PUBLIC Ed25519 key of a test-only log key (seed 0x5a*32), copied from
+# P2P-AI-Private master/registry/tests/fixtures (c34a247); a public key is not a secret.
+crates/nxdb/tests/data/receipt-log-vector.json:generic-api-key:3
+crates/nxdb/tests/data/receipt-log-vector.json:generic-api-key:14

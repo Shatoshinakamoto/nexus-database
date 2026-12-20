@@ -57,6 +57,24 @@ version. A vote is signed by the node's Ed25519 key over `nxdb-replay-vote-v1\n<
 
 k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only).
 
+### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
+
+The P2P-AI-Private master keeps an RFC 6962 receipt transparency log and signs its tree heads; it also signs the
+revocation list of remote-hands scopes and requester keys. With the master's public keys pinned, `nxdb serve`
+witnesses the log and mirrors the list (formats byte-compatible with `receipt_log.ts` / `embodied_revocations.ts`,
+shared vectors in `crates/nxdb/tests/data/`):
+
+| Route | Token | Result |
+|---|---|---|
+| `POST /v1/receipt-heads` | admin | `{head: {sth, sig, log_key}, consistency: [hex64]}`. Kept only if the master signed it with `--receipt-log-key` and, when a head is held, the RFC 9162 consistency proof shows the held tree is a prefix of the new one. Codes: `bad_head`, `wrong_key` (400), `rollback` (smaller tree), `inconsistent` (bad proof, or same size with another root = split view) (409). Every kept head is appended to `witness/receipt-heads.jsonl` |
+| `GET /v1/receipt-heads` | any | `{head, log_key}` (head null when none is held). `NxdbClient::receipt_head(key)` re-checks the signature with the caller's own pinned key |
+| `POST /v1/revocations` | admin | the master's `{list, sig}` document (at most 8 MiB, 100,000 entries), kept only if signed by `--revocations-key` and strictly newer (`issued_at`) than the held one (`stale_list` 409) |
+| `GET /v1/revocations` | any | the held document byte for byte; `NxdbClient::revocations(key)` verifies it and returns `issued_at` so the node applies its own max age |
+
+A cron job on the operator's side posts the master's current head (`GET /v1/receipts/sth` and
+`/v1/receipts/consistency?first=<held size>&second=<new size>` on the master) and its list
+(`GET /v1/embodied/revocations`). The witness never contacts the master itself (no outbound requests, no SSRF).
+
 ## 3. How it is secure
 
 | Threat | Control | Reference |
@@ -74,6 +92,8 @@ k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (co
 | Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
 | Inflated or replayed votes | Ed25519-signed votes, one per key / pack / version, newer replaces and older is refused, time window, publisher cannot vote on its own pack, 120 votes per token per hour, caps 4,096 per pack / 32 versions / 200,000 in all | CWE-294, CWE-347, CWE-770 |
 | Voter privacy | counts only, voter keys never listed, no warning below k voters (k >= 3) | CWE-359 |
+| Master rewrites the receipt log or shows a split view | heads kept only with a valid RFC 9162 consistency proof from the held head; same size with another root and smaller trees refused; history append-only | AU-9, AU-10, SI-7 |
+| Forged or rolled-back revocation lists | Ed25519 by the pinned master key over the exact list text; strictly newer `issued_at` only; clients re-verify | CWE-294, CWE-347 |
 | Big uploads before auth | the 4 MiB body cap applies only to `POST /v1/packs` with an admin token, checked before the body is read; everyone else 256 KiB | CWE-400 |
 | Pack ids as paths | exactly 64 lowercase hex; files read only if regular (links refused); new files 0600 / owner ACL, written to a temp name then renamed | CWE-22, CWE-59, CWE-732 |
 | Token in process list | `NXDB_SERVE_TOKEN` preferred; `--token` only for local tests | CWE-214 |
@@ -113,7 +133,9 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * HTTP/1.1 only (the plan named HTTP/2; nothing measured needs it yet). No streamed tokens: no model runs in the server.
 * Two tokens from the CLI at most (admin from `NXDB_SERVE_TOKEN`, reader from `NXDB_SERVE_READER_TOKEN`); more
   tokens and other rates only through the library.
-* Pack commons: no receipt-log heads or revocation lists yet (rest of NXDB-58.40..47). Votes prove which key voted,
+* Witness: the server does not fetch heads or lists itself; an operator job must post them (a stale mirror makes
+  nodes with a max-age rule fail closed, which is safe but stops remote hands). One master key per kind.
+* Pack commons: Votes prove which key voted,
   not that the count is true: anyone can make many keys (Sybil), so scores are advice and k only hides small groups; no delete route (remove `packs/<sha256>.pack` and `.json` by hand); replicas do not pull packs yet.
 * No client certificates (mTLS) yet; no Python client or `nxdb connect` yet.
 * The certificate is loaded at start; restart the server to rotate it.
@@ -141,5 +163,8 @@ junk refused, list, reader trust and pq policy, 256 KiB cap before auth, travers
 `serve_packs::` (publish / list pages / exact bytes, pq policy, tampered segment, unknown field, oversize, id
 allow-list, disk tampering caught on read, 0600 files) and `serve_votes::` (replace / stale / forged / window /
 unknown field / wrong pack / damaged votes file fails closed; warning at k and not below; Wilson bounds); the end to
-end test also sends votes from three node keys and sees the warning appear only at the third. Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
+end test also sends votes from three node keys and sees the warning appear only at the third. Witness:
+`serve_witness::` (the Private vector's 7 roots and 6 consistency proofs, tampered proofs fail, signed head checks;
+grow / same / rollback / split view / wrong key / damaged held head; revocation vector, stale and tampered lists,
+bad scope ids) and `serve::tests::witness_routes_end_to_end`. Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
 This repository keeps evidence in `docs/research` and `docs/research/data`, not HistoryTest.

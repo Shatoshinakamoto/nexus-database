@@ -1,0 +1,11 @@
+{
+  "about": "EMB-47 revocation list vector: key seed 0x6b*32, issued_at 1800000000000 ms",
+  "public_key": "8320a51977d8c38ca8a4927c670df5821e449761945e15e9efb26a1509d230ea",
+  "now_ms": 1800000000000,
+  "scope_revoked": "sc_abababababababababababababababab",
+  "key_revoked": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "doc": {
+    "list": "{\"issued_at\":1800000000000,\"keys\":[\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"],\"scopes\":[\"sc_abababababababababababababababab\"],\"v\":1}",
+    "sig": "52bdd9647a3ff66c12e5b61e5ff4ba333c97badfba25d95b627b7347401c209bfd5c21b1956eb954b2700563a081fb94d59d4006c19591ec39604676aa2b2505"
+  }
+}

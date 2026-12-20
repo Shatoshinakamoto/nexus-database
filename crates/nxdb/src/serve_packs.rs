@@ -71,7 +71,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// Writes `bytes` to `dest` through a temporary file: owner-only, synced, renamed into place.
-fn write_new(dir: &Path, dest: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+pub(crate) fn write_new(dir: &Path, dest: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     let mut rnd = [0u8; 8];
     // CSPRNG name so two uploads never share a temporary file.
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut rnd).map_err(|_| "io")?;
