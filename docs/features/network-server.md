@@ -45,6 +45,18 @@ decides: `NxdbClient::fetch_pack(id, trusted_keys, policy)` re-hashes the bytes 
 `body_pack::verify` with the reader's own publisher list, so a compromised server can only withhold packs, never
 change one or pass off an untrusted publisher. Import the fetched pack with `nxdb body pack import`.
 
+**Replay votes and app-update warnings (EMB-41 / EMB-42).** Nodes report how a pack's skills replayed on an app
+version. A vote is signed by the node's Ed25519 key over `nxdb-replay-vote-v1\n<pack>\n<app_version>\n<ok>\n<fail>\n<signed_at>`
+(`serve_votes::sign`, `NxdbClient::vote`). Same rules as the P2P-AI gateway commons:
+
+| Route | Token | Result |
+|---|---|---|
+| `POST /v1/packs/<sha256>/votes` | any | body `{pack, app_version, ok, fail, signed_at, voter, signature}` (4 KiB, unknown keys refused; counts 0..1000, not both 0; `signed_at` 30 days back to 5 minutes ahead). One vote per (voter key, pack, version): a newer `signed_at` replaces, an equal or older one is `stale_vote` (409). The pack's publisher key gets `own_pack` (403). 120 votes per token per hour (429). Returns the tally |
+| `GET /v1/packs/<sha256>/votes` | any | `{pack, ok_votes, fail_votes, score, versions: [[version, ok, fail]]}`; score = Wilson lower bound (z 1.96) |
+| `GET /v1/pack-warnings?app=` | any | `{warnings: [{pack, apps, app_version, reporters, fail_share, worked_on}], min_reporters}`: the newest version where at least k distinct voters reported and half or more failed, while the pack had ok votes on another version |
+
+k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (counts only).
+
 ## 3. How it is secure
 
 | Threat | Control | Reference |
@@ -60,6 +72,8 @@ change one or pass off an untrusted publisher. Import the fetched pack with `nxd
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
 | Tampered partitions | `fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256 before the rename | SI-7 |
 | Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
+| Inflated or replayed votes | Ed25519-signed votes, one per key / pack / version, newer replaces and older is refused, time window, publisher cannot vote on its own pack, 120 votes per token per hour, caps 4,096 per pack / 32 versions / 200,000 in all | CWE-294, CWE-347, CWE-770 |
+| Voter privacy | counts only, voter keys never listed, no warning below k voters (k >= 3) | CWE-359 |
 | Big uploads before auth | the 4 MiB body cap applies only to `POST /v1/packs` with an admin token, checked before the body is read; everyone else 256 KiB | CWE-400 |
 | Pack ids as paths | exactly 64 lowercase hex; files read only if regular (links refused); new files 0600 / owner ACL, written to a temp name then renamed | CWE-22, CWE-59, CWE-732 |
 | Token in process list | `NXDB_SERVE_TOKEN` preferred; `--token` only for local tests | CWE-214 |
@@ -99,8 +113,8 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * HTTP/1.1 only (the plan named HTTP/2; nothing measured needs it yet). No streamed tokens: no model runs in the server.
 * Two tokens from the CLI at most (admin from `NXDB_SERVE_TOKEN`, reader from `NXDB_SERVE_READER_TOKEN`); more
   tokens and other rates only through the library.
-* Pack commons: no replay votes, app-update warnings, receipt-log heads or revocation lists yet (rest of
-  NXDB-58.40..47); no delete route (remove `packs/<sha256>.pack` and `.json` by hand); replicas do not pull packs yet.
+* Pack commons: no receipt-log heads or revocation lists yet (rest of NXDB-58.40..47). Votes prove which key voted,
+  not that the count is true: anyone can make many keys (Sybil), so scores are advice and k only hides small groups; no delete route (remove `packs/<sha256>.pack` and `.json` by hand); replicas do not pull packs yet.
 * No client certificates (mTLS) yet; no Python client or `nxdb connect` yet.
 * The certificate is loaded at start; restart the server to rotate it.
 
@@ -125,5 +139,7 @@ wrong name, untrusted certificate and plain client refused; plain HTTP off loopb
 hostile requests; strict URL decoding; pack commons end to end: off by default, reader cannot publish, duplicate,
 junk refused, list, reader trust and pq policy, 256 KiB cap before auth, traversal-shaped id) and
 `serve_packs::` (publish / list pages / exact bytes, pq policy, tampered segment, unknown field, oversize, id
-allow-list, disk tampering caught on read, 0600 files). Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
+allow-list, disk tampering caught on read, 0600 files) and `serve_votes::` (replace / stale / forged / window /
+unknown field / wrong pack / damaged votes file fails closed; warning at k and not below; Wilson bounds); the end to
+end test also sends votes from three node keys and sees the warning appear only at the third. Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
 This repository keeps evidence in `docs/research` and `docs/research/data`, not HistoryTest.

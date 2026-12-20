@@ -77,6 +77,8 @@ pub struct ServeConfig {
     pub packs: bool,
     /// What a published pack must meet (`require_pq` refuses Ed25519-only envelopes).
     pub pack_policy: crate::body_pack::Policy,
+    /// Distinct voters a pack-update warning needs (0 = `serve_votes::DEFAULT_WARN_K`; never below 3).
+    pub warn_k: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,7 +104,12 @@ type StoreStamp = [(u64, u128); 2];
 #[derive(Default)]
 struct ServerState {
     rate_windows: BTreeMap<String, VecDeque<u64>>,
+    /// Replay votes per token digest in the last hour (NXDB-58.40, CWE-770).
+    vote_windows: BTreeMap<String, VecDeque<u64>>,
 }
+
+/// Replay votes one token may send per hour.
+const VOTES_PER_HOUR: usize = 120;
 
 /// The store opened once and shared by every connection (NXDB-64b). Reopened when the router or edits file changes
 /// (teach / forget / compact), so answers always match a fresh local open.
@@ -213,6 +220,7 @@ fn write_resp(out: &mut dyn Write, r: &Resp) {
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
+        409 => "Conflict",
         404 => "Not Found",
         413 => "Payload Too Large",
         429 => "Too Many Requests",
@@ -439,8 +447,10 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
                 )
             }
         }
-    } else if cfg.packs && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/")) {
-        packs_route(req, cfg, policy.role)
+    } else if cfg.packs
+        && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/") || req.path == "/v1/pack-warnings")
+    {
+        packs_route(req, sh, policy)
     } else if req.method == "GET" && req.path.starts_with("/v1/partitions/") {
         partition_route(&req.path["/v1/partitions/".len()..], &req.query, &cfg.root)
     } else {
@@ -451,11 +461,15 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
 
 /// NXDB-58.40 pack commons: `GET /v1/packs` (list), `GET /v1/packs/{sha256}` (raw pack), `POST /v1/packs` (admin
 /// publishes one signed pack). Readers verify each pack against their own trusted keys after fetching it.
-fn packs_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
+fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     use crate::serve_packs as sp;
+    use crate::serve_votes as sv;
+    let (cfg, role) = (&sh.cfg, policy.role);
     let status = |code: &str| match code {
-        "bad_pack" | "pq_required" | "bad_id" => 400,
+        "bad_pack" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
+        "own_pack" => 403,
         "not_found" => 404,
+        "stale_vote" | "limit_reached" => 409,
         "too_large" => 413,
         "commons_full" => 503,
         _ => 500,
@@ -478,6 +492,55 @@ fn packs_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
                 Ok((summary, duplicate)) => {
                     Resp::json(200, &serde_json::json!({ "pack": summary, "duplicate": duplicate }))
                 }
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
+        ("GET", "/v1/pack-warnings") => {
+            let app = parse_query_param(&req.query, "app");
+            if app.is_some_and(|a| !sv::valid_app(a)) {
+                return Resp::err(400, "bad_app");
+            }
+            let k = if cfg.warn_k == 0 {
+                sv::DEFAULT_WARN_K
+            } else {
+                cfg.warn_k
+            }
+            .max(sv::MIN_WARN_K);
+            match sv::warnings(&cfg.root, app, k) {
+                Ok(w) => Resp::json(200, &serde_json::json!({ "warnings": w, "min_reporters": k })),
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
+        (m, p) if p.ends_with("/votes") => {
+            let id = &p["/v1/packs/".len().min(p.len())..p.len() - "/votes".len()];
+            if !sp::valid_id(id) {
+                return Resp::err(400, "bad_id");
+            }
+            let r = match m {
+                "GET" => sv::tally(&cfg.root, id),
+                "POST" => {
+                    // SECURITY: per-token hourly vote budget (CWE-770); keyed by the token's digest (CWE-316).
+                    let now = now_ms();
+                    {
+                        let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let q = st
+                            .vote_windows
+                            .entry(hex(&Sha256::digest(policy.token.as_bytes())))
+                            .or_default();
+                        while q.front().is_some_and(|&t| t + 3_600_000 < now) {
+                            q.pop_front();
+                        }
+                        if q.len() >= VOTES_PER_HOUR {
+                            return Resp::err(429, "vote budget exceeded");
+                        }
+                        q.push_back(now);
+                    }
+                    sv::record(&cfg.root, id, &req.body, now as i64)
+                }
+                _ => return Resp::err(404, "not found"),
+            };
+            match r {
+                Ok(t) => Resp::json(200, &serde_json::to_value(t).unwrap_or_default()),
                 Err(code) => Resp::err(status(code), code),
             }
         }
@@ -919,6 +982,42 @@ impl NxdbClient {
         serde_json::from_slice(&body).map_err(|e| e.to_string())
     }
 
+    /// `POST /v1/packs/{id}/votes`: one signed replay report from this node's key; returns the pack's tally.
+    pub fn vote(
+        &self,
+        key: &ring::signature::Ed25519KeyPair,
+        id: &str,
+        app_version: &str,
+        ok: u32,
+        fail: u32,
+    ) -> Result<serde_json::Value, String> {
+        if !crate::serve_packs::valid_id(id) {
+            return Err("invalid pack id".into());
+        }
+        let v = crate::serve_votes::sign(key, id, app_version, ok, fail, now_ms() as i64);
+        let body = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+        let (st, resp) = self.request("POST", &format!("/v1/packs/{id}/votes"), Some(&body))?;
+        let j: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!("vote status {st}: {}", j["error"].as_str().unwrap_or("?")));
+        }
+        Ok(j)
+    }
+
+    /// `GET /v1/pack-warnings[?app=]`: app-update early warnings (at least k distinct voters).
+    pub fn pack_warnings(&self, app: Option<&str>) -> Result<serde_json::Value, String> {
+        let target = match app {
+            Some(a) if crate::serve_votes::valid_app(a) => format!("/v1/pack-warnings?app={a}"),
+            Some(_) => return Err("invalid app".into()),
+            None => "/v1/pack-warnings".to_string(),
+        };
+        let (st, body) = self.request("GET", &target, None)?;
+        if st != 200 {
+            return Err(format!("warnings status {st}"));
+        }
+        serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+
     /// `GET /v1/packs/{sha256}`, then the reader's own checks: the bytes must hash to the id asked for, and the pack
     /// must verify against `trusted` (the reader's publisher keys) under `policy` - the server is never trusted.
     ///
@@ -1202,6 +1301,7 @@ mod tests {
             root: d.clone(),
             tokens: toks,
             packs: true,
+            warn_k: 3,
             ..Default::default()
         };
         let (addr, stop, handle) = start(cfg);
@@ -1254,6 +1354,27 @@ mod tests {
             b"GET /v1/packs/..%2F..%2Fx HTTP/1.1\r\nAuthorization: Bearer reader\r\n\r\n",
         );
         assert!(t.contains(" 400 "), "{t}");
+        // Replay votes (EMB-41/42): five node keys; a warning appears at k = 3 (test config), not before.
+        let keys: Vec<_> = (1..=3u8)
+            .map(|i| ring::signature::Ed25519KeyPair::from_seed_unchecked(&[i; 32]).unwrap())
+            .collect();
+        for k in &keys[..2] {
+            reader.vote(k, &id1, "1.0", 5, 0).unwrap();
+            reader.vote(k, &id1, "2.0", 0, 4).unwrap();
+        }
+        assert_eq!(
+            reader.pack_warnings(None).unwrap()["warnings"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        let t = reader.vote(&keys[2], &id1, "2.0", 0, 4).unwrap();
+        assert_eq!((t["ok_votes"].as_u64(), t["fail_votes"].as_u64()), (Some(2), Some(3)));
+        let w = reader.pack_warnings(Some("ed")).unwrap();
+        assert_eq!(w["warnings"][0]["app_version"], "2.0");
+        assert_eq!(w["min_reporters"], 3);
+        assert!(reader.vote(&keys[0], &id1, "../x", 1, 0).unwrap_err().contains("400"));
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);

@@ -226,6 +226,30 @@ pub fn list(root: &Path, after: Option<&str>, limit: usize) -> (Vec<PackSummary>
     (out, next)
 }
 
+/// The stored summary of pack `id` (None when the pack or its summary is missing or does not match).
+pub fn summary(root: &Path, id: &str) -> Option<PackSummary> {
+    if !valid_id(id) {
+        return None;
+    }
+    let d = dir(root);
+    let m = fs::symlink_metadata(d.join(format!("{id}.pack"))).ok()?;
+    if !m.file_type().is_file() {
+        return None;
+    }
+    let raw = read_capped(&d.join(format!("{id}.json")), MAX_SUMMARY_BYTES).ok()?;
+    serde_json::from_slice::<PackSummary>(&raw)
+        .ok()
+        .filter(|s| s.sha256 == id)
+}
+
+/// Replaces `<store>/packs/<name>` whole (owner-only temp file, synced, renamed over the old one).
+/// `name` is a fixed name chosen by NXDB code, never client text.
+pub(crate) fn replace_file(root: &Path, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    let d = dir(root);
+    fs::create_dir_all(&d).map_err(|_| "io")?;
+    write_new(&d, &d.join(name), bytes)
+}
+
 /// The stored bytes of pack `id`, re-hashed before they leave the server.
 ///
 /// # Errors

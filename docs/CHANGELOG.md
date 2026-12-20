@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-58.40 replay votes and app-update warnings)
+
+### Added
+- `nxdb serve --packs`: signed replay votes (`POST/GET /v1/packs/<sha256>/votes`) and app-update early warnings
+  (`GET /v1/pack-warnings?app=`), EMB-41 / EMB-42 on NXDB. New module `serve_votes.rs`; `--warn-k` (default 5).
+- `NxdbClient::vote` (signs with the node's Ed25519 key) and `pack_warnings`.
+
 ## 2026-12-20 (NXDB-58.40 pack commons on nxdb serve)
 
 ### Added

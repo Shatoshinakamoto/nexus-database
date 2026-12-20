@@ -317,6 +317,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--max-conns N` | int | 64 | 1..4096 | Connections handled at once; more get `503` (plain) or are dropped (TLS) |
 | | `--token TOK` | string | none | non-empty | **Avoid**: visible to other local users in the process list (CWE-214); use `NXDB_SERVE_TOKEN` |
 | | `--packs` | switch | off | | NXDB-58.40: turns on the pack commons ([feature](../features/network-server.md#pack-commons-nxdb-5840)): `GET /v1/packs`, `GET /v1/packs/<sha256>` (any token), `POST /v1/packs` (admin token; one signed body pack, at most 4 MiB, verified before it is kept). `NEXUS_REQUIRE_PQ=1` refuses Ed25519-only packs |
+| | `--warn-k K` | int | 5 | 3..1000 | NXDB-58.40: distinct voters a `GET /v1/pack-warnings` entry needs (k-anonymity). Lower is noisier and says more about each voter |
 | `tools route <tools.json>` | `--request TEXT`, `--mode`, `--called a,b` | path, text, enum, names | mode `lean` | `lean`, `recall`, `all`; file at most 16 MiB, OpenAI `tools[]` array | NXDB-43 tool router for one request: prints `{names, all_kept, kept_called, top_score, tools_total, prompt_bytes_all, prompt_bytes_selected}`. Read-only, never runs a tool; an unclear request keeps every tool (fail open). Used by nexus-engine `tool_loop_bench.py --route` (PC-NXDB-43-1) |
 
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and

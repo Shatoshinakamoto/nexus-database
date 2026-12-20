@@ -2839,6 +2839,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 // NXDB-58.40: pack commons only when asked for; NEXUS_REQUIRE_PQ refuses Ed25519-only packs.
                 packs: args.iter().any(|a| a == "--packs"),
                 pack_policy: nxdb::body_pack::Policy::from_env(),
+                warn_k: match num::<usize>(args, "--warn-k").map_err(|e| usage(&e))? {
+                    None => 0,
+                    Some(k) if (nxdb::serve_votes::MIN_WARN_K..=1000).contains(&k) => k,
+                    Some(_) => return Err(usage("--warn-k must be in 3..=1000")),
+                },
             };
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             serve::run_server(listener, cfg, stop).map_err(rt)

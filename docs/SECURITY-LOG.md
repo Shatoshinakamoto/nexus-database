@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-20 — Signed replay votes on the pack commons (NXDB-58.40, EMB-41/42)
+- **Type:** hardening (new route set, built with its controls)
+- **CVE / CWE / advisory:** none; designed against CWE-294, CWE-347, CWE-359, CWE-770, CWE-636
+- **Severity:** not scored (new feature, only with `--packs`)
+- **Affected:** `crates/nxdb/src/serve_votes.rs` (new), `serve.rs`, `serve_packs.rs`, `bin/nxdb.rs`
+- **What changed:** votes are Ed25519-signed over a domain-separated message; one per key, pack and version; newer
+  replaces, older refused; 30-day / 5-minute time window; publisher cannot vote on its own pack; 120 votes per token
+  per hour; caps per pack and in all; warnings only at k >= 3 distinct voters (default 5); votes file written
+  owner-only through temp + rename, a damaged file fails closed.
+- **Why it is secure now:** votes cannot be replayed, inflated by resending or forged (CWE-294, CWE-347); voter keys
+  are never shown (CWE-359). **Accepted risk:** a key costs nothing to make, so many keys can still sway a score
+  (Sybil); scores are advice and nodes still check every replayed step on the live screen (ENW-R4).
+- **Verification:** `cargo test -p nxdb --lib` 449 passed (`serve_votes::tests::*`, extended
+  `serve::tests::pack_commons_publish_list_fetch`); Windows lib + tests check clean.
+
 ## 2026-12-20 — Pack commons on nxdb serve (NXDB-58.40)
 - **Type:** hardening (new network surface, built with its controls)
 - **CVE / CWE / advisory:** none; designed against CWE-345, CWE-347, CWE-22, CWE-59, CWE-400, CWE-444, CWE-732
