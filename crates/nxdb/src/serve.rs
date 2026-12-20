@@ -425,6 +425,8 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
             .clamp(1, 20);
         let hits = query_store_hits(sh, &q, limit);
         Resp::json(200, &serde_json::json!({"query": q, "hits": hits}))
+    } else if req.method == "POST" && req.path == "/v1/snapshot/query" {
+        focal_context(sh, &req.body)
     } else if req.method == "POST" && req.path == "/v1/chat/completions" {
         match serde_json::from_slice::<serde_json::Value>(&req.body) {
             Err(_) => Resp::err(400, "invalid json"),
@@ -666,6 +668,75 @@ fn shared_store(sh: &Shared) -> Option<Arc<Store>> {
         c.stamp = Some(stamp);
     }
     c.store.clone()
+}
+
+/// Body of `POST /v1/snapshot/query` (audit 2026-12-19 item 18: the GET form returns raw hits only).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FocalBody {
+    /// The question (`q` accepted too).
+    #[serde(alias = "q")]
+    query: String,
+    /// Token budget of the composed context (composer default when absent).
+    #[serde(default)]
+    budget: Option<usize>,
+    /// Most partitions read.
+    #[serde(default)]
+    partitions: Option<usize>,
+    /// Most passages returned.
+    #[serde(default)]
+    chunks: Option<usize>,
+}
+
+/// `POST /v1/snapshot/query`: the focal context the composer builds for a question (the same context `nxdb compose
+/// --chat` gives a local chat): the rendered block, one source per `[n]` marker with its partition root, and costs.
+///
+/// Security: strict JSON (unknown fields refused), question 1 byte..64 KiB without NUL, every number range-checked by
+/// `ComposeCfg::validate` before any read (CWE-20, CWE-400); the rendered text is neutralised by `compose::render`
+/// (stored text is data, not instructions); errors are fixed codes (CWE-209).
+fn focal_context(sh: &Shared, body: &[u8]) -> Resp {
+    let Ok(b) = serde_json::from_slice::<FocalBody>(body) else {
+        return Resp::err(400, "invalid json");
+    };
+    if b.query.trim().is_empty() || b.query.len() > 64 << 10 || b.query.contains('\0') {
+        return Resp::err(400, "bad question");
+    }
+    let mut cfg = crate::compose::ComposeCfg::default();
+    if let Some(v) = b.budget {
+        cfg.budget_tokens = v;
+    }
+    if let Some(v) = b.partitions {
+        cfg.max_partitions = v;
+    }
+    if let Some(v) = b.chunks {
+        cfg.max_chunks = v;
+    }
+    if cfg.validate().is_err() {
+        return Resp::err(400, "out of range");
+    }
+    let Some(store) = shared_store(sh) else {
+        return Resp::err(503, "store unavailable");
+    };
+    match crate::compose::compose(&store, &b.query, &cfg) {
+        Ok(c) => {
+            let sources: Vec<serde_json::Value> = c
+                .chunks
+                .iter()
+                .enumerate()
+                .map(|(i, ch)| {
+                    serde_json::json!({"n": i + 1, "source": ch.source, "partition_root": ch.partition_root,
+                        "cite": ch.cite.as_deref().map(crate::compose::neutralise)})
+                })
+                .collect();
+            Resp::json(
+                200,
+                &serde_json::json!({"query": b.query, "path": c.path, "render": crate::compose::render(&c),
+                    "sources": sources, "tokens": c.tokens, "budget_tokens": c.budget_tokens,
+                    "partitions_read": c.partitions_read, "partitions_unreadable": c.partitions_unreadable}),
+            )
+        }
+        Err(_) => Resp::err(503, "context unavailable"),
+    }
 }
 
 fn query_store_hits(sh: &Shared, query: &str, limit: usize) -> Vec<String> {
@@ -990,6 +1061,17 @@ impl NxdbClient {
         let (st, body) = self.request("GET", &format!("/v1/snapshot/query?q={enc}&limit={limit}"), None)?;
         if st != 200 {
             return Err(format!("query status {st}"));
+        }
+        serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+
+    /// `POST /v1/snapshot/query`: the composed focal context for `question` within `budget` tokens.
+    pub fn focal_context(&self, question: &str, budget: usize) -> Result<serde_json::Value, String> {
+        let payload =
+            serde_json::to_vec(&serde_json::json!({"query": question, "budget": budget})).map_err(|e| e.to_string())?;
+        let (st, body) = self.request("POST", "/v1/snapshot/query", Some(&payload))?;
+        if st != 200 {
+            return Err(format!("context status {st}"));
         }
         serde_json::from_slice(&body).map_err(|e| e.to_string())
     }
@@ -1323,6 +1405,67 @@ mod tests {
         }
         assert!(limited, "rate limit never hit");
 
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn post_snapshot_query_returns_the_composed_focal_context() {
+        let d = tmp("focal");
+        let mut corpus = String::new();
+        for (i, (l3, t)) in [
+            ("x1", "red apple fruit sweet orchard"),
+            ("x1", "green pear fruit soft orchard"),
+            ("z1", "mountain river valley stream water"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            corpus.push_str(
+                &serde_json::json!({"id": i, "l1": "A", "l2": "B", "l3": l3,
+                    "shard": format!("A/B/{l3}/s000"), "text": t})
+                .to_string(),
+            );
+            corpus.push('\n');
+        }
+        fs::write(d.join("corpus.jsonl"), corpus).unwrap();
+        crate::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.join("store"),
+            tokens: vec![TokenPolicy {
+                token: "tok".into(),
+                role: Role::Reader,
+                max_rpm: 100,
+            }],
+            ..Default::default()
+        });
+        let cli = NxdbClient::new(addr, "tok");
+        let c = cli.focal_context("sweet apple orchard", 256).unwrap();
+        // Same context a local compose gives.
+        let st = Store::open(&d.join("store"), crate::store::DEFAULT_SKETCH_RAM_MB).unwrap();
+        let cfg = crate::compose::ComposeCfg {
+            budget_tokens: 256,
+            ..Default::default()
+        };
+        let local = crate::compose::compose(&st, "sweet apple orchard", &cfg).unwrap();
+        assert_eq!(c["render"], crate::compose::render(&local).as_str());
+        assert!(c["render"].as_str().unwrap().contains("red apple"));
+        assert_eq!(c["sources"][0]["n"], 1);
+        assert_eq!(c["sources"][0]["partition_root"].as_str().unwrap().len(), 64);
+        // Hostile bodies: unknown field, empty question, NUL, out-of-range budget, not JSON -> 400.
+        for body in [
+            &br#"{"query":"x","evil":1}"#[..],
+            br#"{"query":"  "}"#,
+            br#"{"query":"a\u0000b"}"#,
+            br#"{"query":"x","budget":0}"#,
+            b"not json",
+        ] {
+            let (st, _) = cli.request("POST", "/v1/snapshot/query", Some(body)).unwrap();
+            assert_eq!(st, 400, "{}", String::from_utf8_lossy(body));
+        }
+        // No token -> 401.
+        assert!(NxdbClient::new(addr, "nope").focal_context("x", 256).is_err());
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);

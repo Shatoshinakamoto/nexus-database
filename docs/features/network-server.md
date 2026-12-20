@@ -23,7 +23,10 @@ flowchart LR
   RT --> AU[audit.jsonl]
 ```
 
-Routes: `GET /health` (no token), `GET /v1/snapshot/query?q=..&limit=1..20`, `POST /v1/chat/completions`
+Routes: `GET /health` (no token), `GET /v1/snapshot/query?q=..&limit=1..20` (raw hits), `POST /v1/snapshot/query`
+(focal context: JSON `{"query", "budget"?, "partitions"?, "chunks"?}` -> the composed, neutralised context block
+`render` with one `sources` entry per `[n]` marker and its partition root; the same context `nxdb compose --chat` gives;
+unknown fields and out-of-range numbers are 400; `NxdbClient::focal_context`), `POST /v1/chat/completions`
 (context service: the reply is the store's top passages; no model runs here), `GET /v1/partitions/<name>/meta`,
 `GET /v1/partitions/<name>/range?offset=O&len=L` (L at most 4 MiB). The store is opened once and shared by all
 connections; it is reopened when `router.nxdbp` or `edits.nxdbp` changes size or time, so answers match a fresh open
@@ -115,7 +118,13 @@ export NXDB_SERVE_TOKEN="$(openssl rand -hex 32)"
 nxdb serve ./store --addr 0.0.0.0:8787 --tls-cert cert.pem --tls-key key.pem --max-conns 64
 curl --cacert cert.pem -H "Authorization: Bearer $NXDB_SERVE_TOKEN" \
   "https://nxdb.example:8787/v1/snapshot/query?q=Tomichi%20Creek&limit=3"
+# Composed focal context for a chat prompt (POST form)
+curl --cacert cert.pem -H "Authorization: Bearer $NXDB_SERVE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"query":"Where does Tomichi Creek flow?","budget":512}' https://nxdb.example:8787/v1/snapshot/query
 ```
+
+Browser pages (such as `site/examples/apps/snapshot-explorer`) cannot call `nxdb serve` directly: it sends no CORS
+headers and needs a bearer token. Call it from a server-side proxy on the same origin.
 
 Behind a Cloudflare Tunnel connector on the same machine, plain HTTP on loopback is allowed
 (`nxdb serve ./store --addr 127.0.0.1:8787`); the tunnel provides TLS to the outside.

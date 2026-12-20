@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (POST /v1/snapshot/query focal context)
+
+### Added
+- `nxdb serve`: `POST /v1/snapshot/query` returns the composed focal context (rendered block, sources with partition
+  roots, token use), identical to a local `compose`; `NxdbClient::focal_context`. Audit 2026-12-19 item 18 (GET only,
+  raw hits). Test `serve::tests::post_snapshot_query_returns_the_composed_focal_context`.
+
 ## 2026-12-20 (CLI capped reads)
 
 ### Fixed
