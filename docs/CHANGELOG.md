@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-48 read a stored generation back)
+
+### Added
+- `selftrain::read_generation(dir, category, gen, trusted, max_bytes)`: returns a stored adapter's bytes for the
+  engine to install, only after `verify_generation` (log chain, root, every chunk, Ed25519 signature against the
+  caller's trusted keys) and a size cap. Used by the engine's NXDB-48 round test
+  (`nexus-runtime/tests/nxdb48_selftrain_round_real.rs`, PC-NXDB-48-1/2).
+
 ## 2026-12-20 (NXDB-41 runtime loads SD from partitions)
 
 ### Added

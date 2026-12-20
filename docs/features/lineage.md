@@ -55,6 +55,7 @@ let (model, lineage) = open_composed(dest, &[src])?;          // checks roots, t
 let prep = prepare("medicine", &examples, &guards, &scores, Some(store))?;
 commit_generation(store, &prep, adapter_bytes, params, &round)?;   // refused past either cap or the wear budget
 select_generation(store, "medicine", 1)?;                        // rollback; deletes nothing
+let bytes = read_generation(store, "medicine", 1, &trusted_keys, cap)?;  // engine reload: verified + signed first
 distil_answer(store, "a/b/c", question, answer, &teacher, &guards, &caps, &wear, None)?;
 ```
 There is no CLI flag yet (not requested; the lead may add one line to `nxdb`).

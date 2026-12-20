@@ -1,5 +1,16 @@
 # Security log
 
+## 2026-12-20 — Stored self-train adapters are read back only after signature checks (NXDB-48)
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-345, CWE-400 (none filed)
+- **Severity:** none (new read path; no CVSS)
+- **Affected:** `crates/nxdb/src/selftrain.rs` (`read_generation`)
+- **What changed:** the engine reads a generation's adapter bytes through one function that first verifies the log
+  chain, the partition root named by the log, every chunk and the Ed25519 signature (deny by default: no trusted key,
+  no bytes), then checks the size against the caller's cap before allocating.
+- **Why it is secure now:** NIST SI-7 / CWE-345 (no unsigned or changed adapter reaches the model), CWE-400.
+- **Verification:** `cargo test -p nxdb --lib selftrain` 3/3 (same bytes back; wrong key and small cap refused).
+
 ## 2026-12-20 — In-memory safetensors rebuild for the runtime (NXDB-41)
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-400, CWE-345 (none filed)

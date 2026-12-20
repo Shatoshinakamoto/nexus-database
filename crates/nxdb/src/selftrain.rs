@@ -567,6 +567,33 @@ pub fn verify_generation(dir: &Path, category: &str, gen: u64, trusted: &[[u8; 3
     Ok(())
 }
 
+/// Reads the adapter bytes of generation `gen` of `category` for the engine to load (NXDB-48 round: the engine
+/// re-installs exactly what the store holds). Refuses adapters above `max_bytes`.
+///
+/// # Security
+/// [`verify_generation`] runs first (log chain, partition root named by the log, every chunk, and the Ed25519
+/// signature against `trusted`, deny by default), so unsigned or changed bytes never reach the engine (NIST SI-7,
+/// CWE-345); the size is checked before the buffer is allocated (CWE-400).
+pub fn read_generation(
+    dir: &Path,
+    category: &str,
+    gen: u64,
+    trusted: &[[u8; 32]],
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    verify_generation(dir, category, gen, trusted)?;
+    let mut r = PartitionReader::open(&adapter_path(dir, category, gen)).map_err(|e| e.to_string())?;
+    let len = r
+        .segment("adapter/weights")
+        .ok_or("the adapter segment is missing")?
+        .length;
+    if len > max_bytes {
+        return Err("the adapter is larger than the cap".into());
+    }
+    r.read_range("adapter/weights", 0, len, max_bytes)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,6 +759,15 @@ mod tests {
         assert_eq!((c.active, c.generations, c.score), (2, 2, Some(0.50)));
         verify_generation(&sd, "fruit", 1, &trusted).unwrap();
         assert!(verify_generation(&sd, "fruit", 1, &[]).is_err(), "deny by default");
+        assert_eq!(
+            read_generation(&sd, "fruit", 1, &trusted, 1 << 20).unwrap(),
+            vec![7u8; 5000]
+        );
+        assert!(
+            read_generation(&sd, "fruit", 1, &[], 1 << 20).is_err(),
+            "unsigned for this key: refused"
+        );
+        assert!(read_generation(&sd, "fruit", 1, &trusted, 4999).is_err(), "cap checked");
         // Rollback restores the earlier generation and its score; nothing is deleted.
         select_generation(&sd, "fruit", 1).unwrap();
         let st = status(&sd).unwrap();
