@@ -46,6 +46,7 @@
 
 /// Pillar C: Storage-physics adaptive I/O (NVMe/SSD/HDD), toggleable topic guards, license/REA ingestion filter.
 pub mod adaptive_io_and_guards;
+pub mod audit_chain;
 /// UNXDB-5 & UNXDB-9: adaptive RAM/NVMe/HDD tier autopilot and PII/secret redaction compactor.
 pub mod autopilot_redact;
 /// Bandwidth-over-capacity partition planner (Video 26oVpZpUFmg).

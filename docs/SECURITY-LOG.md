@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-20 — Serve audit log: hash chain and fail-closed writes
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-117, CWE-778 (insufficient logging), CWE-390 (error ignored) (none filed)
+- **Severity:** medium for multi-user servers (log lines could be edited or dropped without notice)
+- **Affected:** `crates/nxdb/src/serve.rs`, `audit_chain.rs` (new), `bin/nxdb.rs` (`serve-audit verify`)
+- **What changed:** each audit line links to the SHA-256 of the line before; the line is written before the answer
+  and a failed write answers 503; audit logs are opened (and their head loaded) before the first request; the head
+  lock recovers from poisoning instead of panicking.
+- **Why it is secure now:** edits, deletions and reordering inside the log are detectable (NIST AU-9, AU-10); no
+  answer is sent that the log could not record (AU-5). Accepted limit: a cut-off end or a fully rewritten file needs
+  the head recorded off-host (documented in `docs/features/network-server.md` section 6).
+- **Verification:** unit tests `audit_chain::tests` (edit / delete / swap caught at the right line, legacy prefix
+  continued, unchained line after chaining refused, write failure leaves the head unchanged) and the serve auth test
+  now verifies the chain; local CI (tests, clippy -D warnings, cargo-audit, gitleaks) and Windows cross-check.
+
 ## 2026-12-20 — Zero-copy verified partition map (accepted risk: later file changes)
 - **Type:** accepted risk
 - **CVE / CWE / advisory:** CWE-367 (TOCTOU), CWE-345, CWE-125 (none filed)

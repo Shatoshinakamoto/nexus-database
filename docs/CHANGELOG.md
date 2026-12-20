@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (hash-chained serve audit log)
+
+### Changed
+- `nxdb serve` audit logs (`<root>/audit.jsonl` and each tenant's) are hash-chained: every line carries `prev`, the
+  SHA-256 of the line before (`audit_chain.rs`). A line that cannot be written now turns the answer into 503
+  `audit_unavailable` instead of being dropped silently; a log that cannot be opened stops the server at start.
+  Existing logs are continued (older lines count as `legacy`). Audit 2026-12-19 serve.rs finding.
+
+### Added
+- `nxdb serve-audit verify <audit.jsonl>`: checks the chain, prints the head, exit 1 on a break.
+
 ## 2026-12-20 (zero-copy verified partition map)
 
 ### Added

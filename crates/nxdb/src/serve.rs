@@ -19,7 +19,9 @@
 //   - CWE-287 / CWE-208: bearer tokens compared through fixed-length SHA-256 digests without early exit.
 //   - NIST AC-3 / AC-6: deny by default; `/health` is the only route without a token.
 //   - NIST AU-2 / AU-3: every authenticated or refused request is appended to `audit.jsonl` (JSON-encoded, so a
-//     client-chosen path cannot forge log lines, CWE-117).
+//     client-chosen path cannot forge log lines, CWE-117). NIST AU-9 / AU-10: each line carries `prev`, the SHA-256 of
+//     the line before (audit_chain.rs; `nxdb serve-audit verify`). NIST AU-5: a line that cannot be written turns the
+//     answer into 503 `audit_unavailable`.
 //   - NIST SI-7: `NxdbClient::fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256.
 //   - CWE-209: errors sent to clients are short fixed strings; no internal paths or stack traces.
 //   - Audit 2026-12-19 (multi-tenant): `cfg.tenants` (serve_tenants.rs) binds each tenant token to ONE store folder
@@ -36,7 +38,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -141,6 +143,8 @@ struct Shared {
     /// Per-tenant quota windows and in-flight counters.
     quotas: crate::serve_tenants::Quotas,
     active: AtomicUsize,
+    /// Hash-chained audit logs: slot 0 = `<root>/audit.jsonl`, slot i + 1 = tenant i's (NIST AU-9 / AU-10).
+    audits: Vec<crate::audit_chain::AuditChain>,
 }
 
 /// Who an authenticated request acts as.
@@ -252,17 +256,16 @@ fn check_rate(st: &mut ServerState, token: &str, max_rpm: usize, now: u64) -> bo
     true
 }
 
-fn append_audit(root: &Path, entry: &AuditEntry) {
-    // SECURITY: serde_json escapes control characters, so a hostile path cannot start a new log line (CWE-117).
-    if let Ok(line) = serde_json::to_string(entry) {
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(root.join("audit.jsonl"))
-        {
-            let _ = writeln!(f, "{line}");
-        }
+/// Appends `entry` to every chained log that must see it: the server's (slot 0) and, for a tenant request, the
+/// tenant's own (slot i + 1).
+///
+/// Errors: the first write error. Security: NIST AU-5 — the caller answers 503 instead of an unrecorded result.
+fn append_audit(sh: &Shared, entry: &AuditEntry, tenant: Option<usize>) -> std::io::Result<()> {
+    sh.audits[0].append(entry)?;
+    if let Some(i) = tenant {
+        sh.audits[i + 1].append(entry)?;
     }
+    Ok(())
 }
 
 fn write_resp(out: &mut dyn Write, r: &Resp) {
@@ -425,8 +428,7 @@ fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
             return;
         }
     };
-    let (resp, who) = route(&req, sh);
-    write_resp(rd.get_mut(), &resp);
+    let (mut resp, who) = route(&req, sh);
     if let Some((role, tenant)) = who {
         let entry = AuditEntry {
             ts_ms: now_ms(),
@@ -437,11 +439,14 @@ fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
             tenant: tenant.map(|i| sh.cfg.tenants[i].name.clone()),
         };
         // NIST AU-2 / AU-9: the operator's log sees every request; a tenant's own folder gets its own lines only.
-        append_audit(&sh.cfg.root, &entry);
-        if let Some(i) = tenant {
-            append_audit(&sh.cfg.tenants[i].root, &entry);
+        // SECURITY: NIST AU-5 — the line is written BEFORE the answer; if it cannot be written the client gets 503
+        // and no result (a write it asked for may already have happened; the operator sees the stderr line).
+        if let Err(e) = append_audit(sh, &entry, tenant) {
+            eprintln!("nxdb serve: audit log write failed: {}", e.kind());
+            resp = Resp::err(503, "audit_unavailable");
         }
     }
+    write_resp(rd.get_mut(), &resp);
 }
 
 /// Who to audit a request as: (role, tenant index).
@@ -1013,7 +1018,15 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
         n => n.min(MAX_CONNS_CEILING),
     };
     let n_tenants = cfg.tenants.len();
+    // SECURITY: open every audit log (and load its chain head) before the first request; a log that cannot be read
+    // stops the server instead of serving unaudited (NIST AU-5).
+    let audits = std::iter::once(&cfg.root)
+        .chain(cfg.tenants.iter().map(|t| &t.root))
+        .map(|r| crate::audit_chain::AuditChain::open(&r.join("audit.jsonl")))
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|e| format!("audit log: {e}"))?;
     let sh = Arc::new(Shared {
+        audits,
         cfg,
         state: Mutex::new(ServerState::default()),
         stores: (0..=n_tenants).map(|_| Mutex::new(StoreCache::default())).collect(),
@@ -1506,6 +1519,9 @@ mod tests {
         let audit = fs::read_to_string(d.join("audit.jsonl")).unwrap();
         assert!(audit.contains("401"));
         assert!(audit.contains("200"));
+        // The log is hash-chained end to end.
+        let rep = crate::audit_chain::verify(&d.join("audit.jsonl")).unwrap();
+        assert!(rep.lines >= 3 && rep.legacy == 0 && rep.broken_at.is_none(), "{rep:?}");
 
         // 5. Rate limit: 20 per minute for this token, 5 already used above.
         let mut limited = false;

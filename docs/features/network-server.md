@@ -124,6 +124,8 @@ flowchart LR
 | Path traversal | partition names `[A-Za-z0-9._-]`, no dot-only names | CWE-22 |
 | Request smuggling | `Transfer-Encoding` refused; `Content-Length` only | CWE-444 |
 | Log forgery | audit lines are JSON (control characters escaped) | CWE-117, AU-3 |
+| Audit log edited, lines deleted or reordered | every line carries `prev` = SHA-256 of the line before (`audit_chain.rs`); `nxdb serve-audit verify` names the first broken line | AU-9, AU-10 |
+| Audit log cannot be written | the line is written before the answer; on failure the client gets 503 `audit_unavailable`; logs that cannot be opened stop the server at start | AU-5 |
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
 | Tampered partitions | `fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256 before the rename | SI-7 |
 | Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
@@ -173,6 +175,11 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 | rcgen (dev only) | =0.14.12 | throwaway certificates in tests and the benchmark | OSV clean 2026-12-19 |
 
 ## 6. Limitations and known risks
+
+* The audit chain shows edits, deletions and reordering inside the log, but not lines cut off the end or a whole
+  rewritten file. Record the `head` printed by `nxdb serve-audit verify` somewhere the server cannot write (another
+  host, a signed note) and compare later. Lines written before chaining are reported as `legacy`. A 503
+  `audit_unavailable` can follow a write that already happened (teach, forget); the stderr line tells the operator.
 
 * One request per connection: each HTTPS request pays a handshake (about 0.4 ms on loopback,
   [research](../research/nxdb64b-https-cost.md)). Keep-alive is the next measured lever, not built.

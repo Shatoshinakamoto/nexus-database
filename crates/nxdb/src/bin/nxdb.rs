@@ -61,6 +61,7 @@ const USAGE: &str = "usage:
              [--packs] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
   nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
   nxdb serve-tenants check <tenants.json> <store_dir>
+  nxdb serve-audit verify <audit.jsonl>   (checks the hash chain; prints lines, legacy, head, broken_at)
   nxdb guards check <guards.json>
   nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
@@ -3016,6 +3017,20 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             serve::run_server(listener, cfg, stop).map_err(rt)
         }
+        // NIST AU-9 / AU-10: walk a serve audit log's hash chain. Exit 1 (runtime error) on a break, so scripts and
+        // cron jobs notice; the head is printed so it can be recorded off-host.
+        Some("serve-audit") => match args.get(1).map(String::as_str) {
+            Some("verify") => {
+                let f = args.get(2).ok_or_else(|| usage("serve-audit verify needs <audit.jsonl>"))?;
+                let r = nxdb::audit_chain::verify(Path::new(f)).map_err(|e| rt(format!("audit log: {e}")))?;
+                println!("{}", serde_json::to_string(&r).map_err(|e| rt(e.to_string()))?);
+                match r.broken_at {
+                    None => Ok(()),
+                    Some(n) => Err(rt(format!("audit chain broken at line {n}"))),
+                }
+            }
+            _ => Err(usage("serve-audit verify <audit.jsonl>")),
+        },
         Some("serve-tenants") => match args.get(1).map(String::as_str) {
             // SECURITY: the token comes from stdin, never argv, so it does not show in the process list (CWE-214);
             // only its digest is printed.
