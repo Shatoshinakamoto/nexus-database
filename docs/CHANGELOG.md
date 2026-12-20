@@ -31,6 +31,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   `a_failed_publish_removes_its_temp_file`). `edit.lock` (lock file) and `*.nxdbp.next` (cleared or rolled forward
   by the next edit under the lock) stay by design.
 
+## 2026-12-20 (PC-NXDB-43-1b recheck)
+
+### Changed
+- `nxdb tools route` default mode is now `recall` (was `lean`). PC-NXDB-43-1b (CPU, 0.8B / coder-1.5B / coder-7B):
+  recall matched all tools on every model at catalog 36 and 120 (calls 5/5, same answers) at -59 % prompt tokens;
+  lean lost one coder-7B call at catalog 36 that came back as XML-ish text (`<xml><send_email><arguments>...`).
+  That shape is NOT parsed by the runtime on purpose (free-form XML has no types or escaping rules to check
+  against the schema, and prose or code can look like it); lean stays available with `--mode lean`.
+
 ## 2026-12-20 (PC-NXDB-43-1 findings)
 
 ### Fixed

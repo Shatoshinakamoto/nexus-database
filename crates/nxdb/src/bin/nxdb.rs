@@ -3029,7 +3029,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             Some("route") => {
                 let file = args.get(2).ok_or_else(|| usage("tools route needs <tools.json>"))?;
                 let request = flag(args, "--request").ok_or_else(|| usage("tools route needs --request TEXT"))?;
-                let mode = match flag(args, "--mode").unwrap_or("lean") {
+                // PC-NXDB-43-1b: default recall. On the PC it matched all-tools on every model (5/5 calls, answers
+                // equal) at -59 % prompt tokens; lean (-70 %) lost one Qwen2.5-Coder-7B call that came back as XML-ish
+                // text. Lean stays available with --mode lean.
+                let mode = match flag(args, "--mode").unwrap_or("recall") {
                     "lean" => nxdb::tools::RecallMode::Lean,
                     "recall" => nxdb::tools::RecallMode::Recall,
                     "all" => nxdb::tools::RecallMode::All,
