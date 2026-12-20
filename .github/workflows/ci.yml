@@ -41,9 +41,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-20
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # action from its stable branch, 2026-12-20; toolchain pinned below
         with:
-          toolchain: stable
+          # Pinned toolchain: a moving `stable` brought new clippy lints (rustc 1.100) that failed the gate on
+          # unchanged code. Bump deliberately with the lint fixes in the same commit (reproducible builds, SSDF PS.3).
+          toolchain: 1.97.0
       # `--tests` runs the lib unit tests too; `--examples` makes sure every example still builds.
       - name: Unit + integration tests, examples build
         run: cargo test --locked -p nxdb --tests --examples
@@ -55,9 +57,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-20
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # action from its stable branch, 2026-12-20; toolchain pinned below
         with:
-          toolchain: stable
+          # Pinned toolchain: a moving `stable` brought new clippy lints (rustc 1.100) that failed the gate on
+          # unchanged code. Bump deliberately with the lint fixes in the same commit (reproducible builds, SSDF PS.3).
+          toolchain: 1.97.0
           components: clippy
       # SECURITY: zero-warning gate (NIST SSDF PW.7 code review / static analysis).
       - name: Clippy
@@ -70,9 +74,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-20
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # action from its stable branch, 2026-12-20; toolchain pinned below
         with:
-          toolchain: stable
+          # Pinned toolchain: a moving `stable` brought new clippy lints (rustc 1.100) that failed the gate on
+          # unchanged code. Bump deliberately with the lint fixes in the same commit (reproducible builds, SSDF PS.3).
+          toolchain: 1.97.0
       # SECURITY: pinned tool version, installed from its own lock file (--locked).
       - name: Install cargo-audit 0.23.0
         run: cargo install cargo-audit --version 0.23.0 --locked

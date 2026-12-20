@@ -33,6 +33,11 @@ Full flag lists: [cargo test](https://doc.rust-lang.org/cargo/commands/cargo-tes
 Dangerous flags never used here: `cargo audit --ignore` without a reviewed reason, `gitleaks --exit-code 0`
 (would hide findings), `clippy -A` on whole lint groups.
 
+## Toolchain
+CI pins Rust 1.97.0 (`toolchain:` in each job). The runner's moving `stable` (1.100.1 on 2026-12-20) added clippy
+lints that failed unchanged code. Run the gates locally with the same version (`rustup toolchain install 1.97.0`,
+`cargo +1.97.0 clippy ...`), and bump the pin in the same commit that fixes the new lints.
+
 ## Environment
 `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` keep the target folder small (a debug target folder reached
 44 GB once and filled a disk). Exit codes: 0 pass, non-zero fail (cargo 101 on test failure, gitleaks 1 on a finding).

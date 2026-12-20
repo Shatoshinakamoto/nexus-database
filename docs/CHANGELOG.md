@@ -19,6 +19,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   (commands/ci.md).
 
 ### Fixed
+- CI pins Rust 1.97.0: the hosted `stable` (1.100.1) failed clippy on unchanged code with new lints.
 - The CI step that ran `cargo test --lib` was named "Check formatting"; steps now say what they run.
 - `examples/serve_bench.rs` no longer built (missing `ServeConfig` fields); found by the new examples build.
 
