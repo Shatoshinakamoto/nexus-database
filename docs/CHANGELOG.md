@@ -2,6 +2,16 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (multi-tenant nxdb serve)
+
+### Added
+- `nxdb serve --tenants FILE` (`serve_tenants.rs`): isolated tenants in one server, each with one store folder,
+  token SHA-256 digests (the file holds no tokens), requests per minute, response bytes per hour, requests in flight,
+  its own audit log and store cache. Tenant tokens get 403 on server-wide routes. `nxdb serve-tenants digest`
+  (token on stdin) and `nxdb serve-tenants check`. Audit 2026-12-19 item "serve: single root, one admin token".
+  Tests: `serve::tests::tenants_are_isolated_and_quotas_hold_per_tenant`, 4 `serve_tenants` unit tests,
+  `tests/serve_tenants_cli.rs`.
+
 ## 2026-12-20 (fuzz harness for untrusted bytes)
 
 ### Added

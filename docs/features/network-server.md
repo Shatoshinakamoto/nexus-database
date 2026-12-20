@@ -83,6 +83,35 @@ A cron job on the operator's side posts the master's current head (`GET /v1/rece
 `/v1/receipts/consistency?first=<held size>&second=<new size>` on the master) and its list
 (`GET /v1/embodied/revocations`). The witness never contacts the master itself (no outbound requests, no SSRF).
 
+### Tenants (audit 2026-12-19)
+
+`nxdb serve <store> --tenants tenants.json` serves several isolated tenants from one process
+([file format](../files/nxdb-serve-tenants.md)). A request authenticated by a tenant token:
+
+1. Is admitted against the tenant's quotas: requests in flight, then requests per minute. Either refusal returns 429.
+2. Is routed only to the per-folder routes, `GET`/`POST /v1/snapshot/query`, `POST /v1/chat/completions` and
+   `GET /v1/partitions/...`, inside the tenant's own folder. The folder comes from the token, never from the request.
+3. Gets `403 forbidden` on the server-wide routes (`/v1/packs*`, `/v1/pack-warnings`, `/v1/receipt-heads`,
+   `/v1/revocations`), even with an admin tenant token. Other paths get 404.
+4. Is charged its response bytes. A response that would pass the hourly byte quota becomes `429 tenant byte quota
+   exceeded`.
+5. Is logged twice: to the server's `audit.jsonl` and to `<tenant root>/audit.jsonl`, with `"tenant":"<name>"`.
+
+Each tenant has its own opened-store cache and lock, so one tenant's slow store open never blocks another's. The
+server's own tokens work exactly as before, on the server root.
+
+```mermaid
+flowchart LR
+  R[request + bearer token] --> A{authenticate: server tokens + tenant digests, full scan}
+  A -- server token --> S[server root: every enabled route]
+  A -- tenant i --> Q{quotas of i: in flight, per minute}
+  Q -- refused --> E[429]
+  Q --> F[per-folder routes in tenant i's root] --> B{bytes per hour}
+  B -- over --> E
+  B --> OK[response + tenant audit line]
+  A -- none --> U[401]
+```
+
 ## 3. How it is secure
 
 | Threat | Control | Reference |
@@ -105,6 +134,9 @@ A cron job on the operator's side posts the master's current head (`GET /v1/rece
 | Big uploads before auth | the 4 MiB body cap applies only to `POST /v1/packs` with an admin token, checked before the body is read; everyone else 256 KiB | CWE-400 |
 | Pack ids as paths | exactly 64 lowercase hex; files read only if regular (links refused); new files 0600 / owner ACL, written to a temp name then renamed | CWE-22, CWE-59, CWE-732 |
 | Token in process list | `NXDB_SERVE_TOKEN` preferred; `--token` only for local tests | CWE-214 |
+| One tenant reads another's data | the folder comes from the token; tenant roots canonicalized and may not overlap each other or the server root; token digests unique across tenants and server; server-wide routes 403 for tenants | CWE-639, NIST AC-3, AC-4, AC-6 |
+| One tenant starves the others | per-tenant requests per minute, bytes per hour (checked before sending), requests in flight; separate store locks | CWE-400, CWE-770, NIST SC-5 |
+| Tenants file leaks or is changed | it holds SHA-256 digests, not tokens; refused when group- or world-writable (Unix); strict parse, unknown keys refused, capped read | CWE-256, CWE-522, CWE-732, CWE-20 |
 
 Writing secure code does not by itself make a deployment compliant with any standard; that needs an assessment.
 
@@ -145,8 +177,11 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * One request per connection: each HTTPS request pays a handshake (about 0.4 ms on loopback,
   [research](../research/nxdb64b-https-cost.md)). Keep-alive is the next measured lever, not built.
 * HTTP/1.1 only (the plan named HTTP/2; nothing measured needs it yet). No streamed tokens: no model runs in the server.
-* Two tokens from the CLI at most (admin from `NXDB_SERVE_TOKEN`, reader from `NXDB_SERVE_READER_TOKEN`); more
-  tokens and other rates only through the library.
+* Two server tokens from the CLI at most (admin from `NXDB_SERVE_TOKEN`, reader from `NXDB_SERVE_READER_TOKEN`);
+  tenants add up to 64 tokens each through `--tenants`. Tenants file changes need a restart.
+* Tenants cannot write through `nxdb serve` (it has no write routes for stores); per-tenant disk quotas therefore do
+  not apply. Tenants get no pack commons of their own.
+* Quotas live in memory: a restart resets the windows.
 * Witness: the server does not fetch heads or lists itself; an operator job must post them (a stale mirror makes
   nodes with a max-age rule fail closed, which is safe but stops remote hands). One master key per kind.
 * Pack commons: Votes prove which key voted,
@@ -163,6 +198,9 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 | client: `invalid peer certificate` | the client does not trust the certificate, or the name differs from its subjectAltName |
 | curl `(35) ... protocol version` | the client asked for TLS 1.2 or older; only TLS 1.3 is offered |
 | `429` | the token's requests-per-minute limit |
+| `429 tenant rate limit exceeded` / `tenant busy` / `tenant byte quota exceeded` | the tenant's `max_rpm`, `max_inflight` or `max_bytes_per_hour` (see the tenants file) |
+| `403 forbidden` with a tenant token | server-wide routes are not served to tenants (by design) |
+| serve exits with `root overlaps ...` | each tenant needs its own folder, outside the server's store and other tenants' |
 | `503 server busy` | more than `--max-conns` connections at once |
 | `403 forbidden` on `POST /v1/packs` | the token is a reader token; publishing needs the admin token |
 | `404` on `/v1/packs` | the server runs without `--packs` |
@@ -183,3 +221,6 @@ grow / same / rollback / split view / wrong key / damaged held head; revocation 
 bad scope ids) and `serve::tests::witness_routes_end_to_end`; replica pull inside the pack commons test (2 added, then
 2 already; a pq-only replica adds 1 and refuses 1). Benchmark: [research/nxdb64b-https-cost.md](../research/nxdb64b-https-cost.md).
 This repository keeps evidence in `docs/research` and `docs/research/data`, not HistoryTest.
+
+Tenants (2026-12-20): `cargo test --lib serve` includes `serve::tests::tenants_are_isolated_and_quotas_hold_per_tenant`
+and 4 `serve_tenants::tests`; `cargo test --test serve_tenants_cli`.

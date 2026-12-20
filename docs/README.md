@@ -4,7 +4,7 @@
 |---|---|
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
 | [features/knowledge-branches.md](features/knowledge-branches.md) | Persistent knowledge branches: zero-copy branch, store snapshot, diff, three-way merge (UNXDB-1) |
-| [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40) |
+| [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40), isolated tenants with quotas (`--tenants`) |
 | [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
 | [research/nxdb55-lessons-vs-catdb.md](research/nxdb55-lessons-vs-catdb.md) | NXDB-55: experience memory vs catdb's lessons on 300 error shapes: 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes |
 | [research/nxdb56-tiers.md](research/nxdb56-tiers.md) | NXDB-56: use-based tiers on a skewed load: 62 % of bytes off the hot tier, same answers, archive attach checks every byte |
@@ -137,6 +137,7 @@
 | [features/lineage.md](features/lineage.md) | Merge and Grow by reference, growth caps, Self-train generations, Distil (NXDB-47/48/49) |
 | [features/database-catalog.md](features/database-catalog.md) | Database catalog: one root file over a database's split files, genesis and generations, verify and chain log (`nxdb db`) |
 | [features/escalation.md](features/escalation.md) | Escalation policy on calibrated confidence and stored temperatures (`nxdb escalate`) |
+| [files/nxdb-serve-tenants.md](files/nxdb-serve-tenants.md) | `nxdb serve --tenants` file: tenant folders, token SHA-256 digests, quotas; how to change it safely |
 | [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) | Partition signature (`.sig`), signing key and trust files |
 | [files/nxdb-store-layout.md](files/nxdb-store-layout.md) | Routed store folder: shard partitions, sketch and topic-count encodings |
 | [files/nxdb-sliced-sketch.md](files/nxdb-sliced-sketch.md) | Sliced sketch file (`sketch-sliced.nxdbp`, `nxdb-sliced-bloom-v1`): groups, rows, store binding |

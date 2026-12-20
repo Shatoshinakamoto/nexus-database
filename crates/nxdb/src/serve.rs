@@ -22,6 +22,10 @@
 //     client-chosen path cannot forge log lines, CWE-117).
 //   - NIST SI-7: `NxdbClient::fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256.
 //   - CWE-209: errors sent to clients are short fixed strings; no internal paths or stack traces.
+//   - Audit 2026-12-19 (multi-tenant): `cfg.tenants` (serve_tenants.rs) binds each tenant token to ONE store folder
+//     and its own quotas. The folder a request reads comes only from the token (CWE-639, NIST AC-3 / AC-4); tenant
+//     tokens never reach the server-wide pack commons or witness routes; each tenant gets its own audit log, store
+//     cache and quota windows, so one tenant cannot read, slow or exhaust another (NIST SC-5, CWE-770).
 // Dependencies: rustls =0.23.46 (ring provider, TLS 1.3 only), serde / serde_json, sha2; partition.rs, store.rs.
 // =============================================================================
 
@@ -83,6 +87,8 @@ pub struct ServeConfig {
     pub receipt_log_key: Option<String>,
     /// EMB-47: pinned master key of revocation lists (64 hex). Set = `/v1/revocations` routes on.
     pub revocations_key: Option<String>,
+    /// Isolated tenants (validated by `serve_tenants::load`). Empty = single-root server as before.
+    pub tenants: Vec<crate::serve_tenants::Tenant>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +98,9 @@ pub struct AuditEntry {
     pub method: String,
     pub path: String,
     pub status: u16,
+    /// Tenant name for a tenant token's request (absent for the server's own tokens and refused requests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,8 +135,27 @@ struct StoreCache {
 struct Shared {
     cfg: ServeConfig,
     state: Mutex<ServerState>,
-    stores: Mutex<StoreCache>,
+    /// Slot 0 = the server root's store; slot i + 1 = tenant i's store (one lock each, so tenants never wait on each
+    /// other's store opens).
+    stores: Vec<Mutex<StoreCache>>,
+    /// Per-tenant quota windows and in-flight counters.
+    quotas: crate::serve_tenants::Quotas,
     active: AtomicUsize,
+}
+
+/// Who an authenticated request acts as.
+#[derive(Clone, Copy)]
+enum Principal<'a> {
+    /// One of the server's own tokens: the server root and every enabled route.
+    Server(&'a TokenPolicy),
+    /// Tenant `i`'s token: that tenant's folder only.
+    Tenant(usize, Role),
+}
+
+/// Which folder (and store slot) a request reads.
+struct Scope<'a> {
+    root: &'a Path,
+    slot: usize,
 }
 
 /// One response, built in full before anything is written.
@@ -188,6 +216,25 @@ fn check_auth<'a>(cfg: &'a ServeConfig, auth_hdr: Option<&str>) -> Option<&'a To
         }
     }
     found
+}
+
+/// Authenticates a request against the server's tokens AND every tenant token.
+///
+/// Security: both lists are always scanned in full (no early exit, no short-circuit between them), so response
+/// timing does not reveal whether a token belongs to the server or to some tenant (CWE-208). Digests are unique
+/// across both lists (`serve_tenants::parse` refuses reuse), so at most one principal can match.
+fn authenticate<'a>(cfg: &'a ServeConfig, auth_hdr: Option<&str>) -> Option<Principal<'a>> {
+    let server = check_auth(cfg, auth_hdr);
+    let raw = auth_hdr.and_then(|h| h.strip_prefix("Bearer ")).map(str::trim);
+    let tenant = match raw {
+        Some(r) if !cfg.tenants.is_empty() => crate::serve_tenants::find(&cfg.tenants, r),
+        _ => None,
+    };
+    match (server, tenant) {
+        (Some(tp), _) => Some(Principal::Server(tp)),
+        (None, Some((i, role))) => Some(Principal::Tenant(i, role)),
+        (None, None) => None,
+    }
 }
 
 fn check_rate(st: &mut ServerState, token: &str, max_rpm: usize, now: u64) -> bool {
@@ -378,22 +425,30 @@ fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
             return;
         }
     };
-    let (resp, role) = route(&req, sh);
+    let (resp, who) = route(&req, sh);
     write_resp(rd.get_mut(), &resp);
-    if let Some(role) = role {
+    if let Some((role, tenant)) = who {
         let entry = AuditEntry {
             ts_ms: now_ms(),
             role,
             method: req.method,
             path: req.path,
             status: resp.status,
+            tenant: tenant.map(|i| sh.cfg.tenants[i].name.clone()),
         };
+        // NIST AU-2 / AU-9: the operator's log sees every request; a tenant's own folder gets its own lines only.
         append_audit(&sh.cfg.root, &entry);
+        if let Some(i) = tenant {
+            append_audit(&sh.cfg.tenants[i].root, &entry);
+        }
     }
 }
 
-/// Routes an authenticated request. Returns the response and the role to audit (None = not audited: `/health`).
-fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
+/// Who to audit a request as: (role, tenant index).
+type AuditWho = (String, Option<usize>);
+
+/// Routes an authenticated request. Returns the response and who to audit (None = not audited: `/health`).
+fn route(req: &Req, sh: &Shared) -> (Resp, Option<AuditWho>) {
     if req.method == "GET" && req.path == "/health" {
         return (
             Resp::json(200, &serde_json::json!({"ok": true, "format": "nxdb-serve-v1"})),
@@ -402,31 +457,92 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
     }
     let cfg = &sh.cfg;
     let ts = now_ms();
-    let Some(policy) = check_auth(cfg, req.auth.as_deref()) else {
-        return (Resp::err(401, "unauthorized"), Some("none".into()));
+    let Some(principal) = authenticate(cfg, req.auth.as_deref()) else {
+        return (Resp::err(401, "unauthorized"), Some(("none".into(), None)));
+    };
+    let policy = match principal {
+        Principal::Server(p) => p,
+        Principal::Tenant(i, role) => return tenant_route(req, sh, i, role, ts),
     };
     let role = match policy.role {
         Role::Reader => "reader",
         Role::Admin => "admin",
     };
+    let who = Some((role.to_string(), None));
     {
         let mut guard = sh.state.lock().unwrap_or_else(|e| e.into_inner());
         if !check_rate(&mut guard, &policy.token, policy.max_rpm, ts) {
-            return (Resp::err(429, "rate limit exceeded"), Some(role.into()));
+            return (Resp::err(429, "rate limit exceeded"), who);
         }
     }
+    let scope = Scope {
+        root: &cfg.root,
+        slot: 0,
+    };
+    let resp = if let Some(r) = store_route(req, sh, &scope, ts) {
+        r
+    } else if cfg.packs
+        && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/") || req.path == "/v1/pack-warnings")
+    {
+        packs_route(req, sh, policy)
+    } else if req.path == "/v1/receipt-heads" || req.path == "/v1/revocations" {
+        witness_route(req, cfg, policy.role)
+    } else {
+        Resp::err(404, "not found")
+    };
+    (resp, who)
+}
+
+/// A tenant token's request: quotas first, then only the per-folder routes, inside the tenant's folder.
+///
+/// Security: the folder is `cfg.tenants[i].root`, chosen by the token, never by the request (CWE-639); server-wide
+/// routes answer 403 (NIST AC-6); a response that would pass the hourly byte quota is replaced by a 429 before
+/// anything is written (CWE-770).
+fn tenant_route(req: &Req, sh: &Shared, i: usize, role: Role, ts: u64) -> (Resp, Option<AuditWho>) {
+    let t = &sh.cfg.tenants[i];
+    let who = Some((
+        if role == Role::Admin { "admin" } else { "reader" }.to_string(),
+        Some(i),
+    ));
+    let _slot = match sh.quotas.admit(i, t, ts) {
+        Ok(s) => s,
+        Err(q) => return (Resp::err(429, q.message()), who),
+    };
+    let scope = Scope {
+        root: &t.root,
+        slot: i + 1,
+    };
+    let resp = match store_route(req, sh, &scope, ts) {
+        Some(r) => r,
+        None if req.path.starts_with("/v1/packs")
+            || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/receipt-heads"
+            || req.path == "/v1/revocations" =>
+        {
+            Resp::err(403, "forbidden")
+        }
+        None => Resp::err(404, "not found"),
+    };
+    if let Err(q) = sh.quotas.charge_bytes(i, t, resp.body.len() as u64, ts) {
+        return (Resp::err(429, q.message()), who);
+    }
+    (resp, who)
+}
+
+/// The routes that read one store folder (shared by server and tenant tokens). None = not one of them.
+fn store_route(req: &Req, sh: &Shared, scope: &Scope, ts: u64) -> Option<Resp> {
     let resp = if req.method == "GET" && req.path == "/v1/snapshot/query" {
         let Some(q) = url_decode(parse_query_param(&req.query, "q").unwrap_or("")) else {
-            return (Resp::err(400, "invalid query encoding"), Some(role.into()));
+            return Some(Resp::err(400, "invalid query encoding"));
         };
         let limit = parse_query_param(&req.query, "limit")
             .and_then(|s| s.parse().ok())
             .unwrap_or(5usize)
             .clamp(1, 20);
-        let hits = query_store_hits(sh, &q, limit);
+        let hits = query_store_hits(sh, scope, &q, limit);
         Resp::json(200, &serde_json::json!({"query": q, "hits": hits}))
     } else if req.method == "POST" && req.path == "/v1/snapshot/query" {
-        focal_context(sh, &req.body)
+        focal_context(sh, scope, &req.body)
     } else if req.method == "POST" && req.path == "/v1/chat/completions" {
         match serde_json::from_slice::<serde_json::Value>(&req.body) {
             Err(_) => Resp::err(400, "invalid json"),
@@ -436,7 +552,7 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
                     .and_then(|a| a.last())
                     .and_then(|m| m["content"].as_str())
                     .unwrap_or("");
-                let hits = query_store_hits(sh, prompt, 3);
+                let hits = query_store_hits(sh, scope, prompt, 3);
                 let reply = if hits.is_empty() {
                     "No matching NXDB context found.".to_string()
                 } else {
@@ -452,18 +568,12 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<String>) {
                 )
             }
         }
-    } else if cfg.packs
-        && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/") || req.path == "/v1/pack-warnings")
-    {
-        packs_route(req, sh, policy)
-    } else if req.path == "/v1/receipt-heads" || req.path == "/v1/revocations" {
-        witness_route(req, cfg, policy.role)
     } else if req.method == "GET" && req.path.starts_with("/v1/partitions/") {
-        partition_route(&req.path["/v1/partitions/".len()..], &req.query, &cfg.root)
+        partition_route(&req.path["/v1/partitions/".len()..], &req.query, scope.root)
     } else {
-        Resp::err(404, "not found")
+        return None;
     };
-    (resp, Some(role.into()))
+    Some(resp)
 }
 
 /// NXDB-58.40 pack commons: `GET /v1/packs` (list), `GET /v1/packs/{sha256}` (raw pack), `POST /v1/packs` (admin
@@ -659,12 +769,12 @@ fn store_stamp(root: &Path) -> Option<StoreStamp> {
 }
 
 /// The shared store, opened on first use and reopened when its router or edits file changed.
-fn shared_store(sh: &Shared) -> Option<Arc<Store>> {
-    let stamp = store_stamp(&sh.cfg.root)?;
-    let mut c = sh.stores.lock().unwrap_or_else(|e| e.into_inner());
+fn shared_store(sh: &Shared, scope: &Scope) -> Option<Arc<Store>> {
+    let stamp = store_stamp(scope.root)?;
+    let mut c = sh.stores[scope.slot].lock().unwrap_or_else(|e| e.into_inner());
     if c.stamp != Some(stamp) || c.store.is_none() {
         // Opened under the lock so concurrent first requests open it once, not once each.
-        c.store = Store::open(&sh.cfg.root, 64).ok().map(Arc::new);
+        c.store = Store::open(scope.root, 64).ok().map(Arc::new);
         c.stamp = Some(stamp);
     }
     c.store.clone()
@@ -694,7 +804,7 @@ struct FocalBody {
 /// Security: strict JSON (unknown fields refused), question 1 byte..64 KiB without NUL, every number range-checked by
 /// `ComposeCfg::validate` before any read (CWE-20, CWE-400); the rendered text is neutralised by `compose::render`
 /// (stored text is data, not instructions); errors are fixed codes (CWE-209).
-fn focal_context(sh: &Shared, body: &[u8]) -> Resp {
+fn focal_context(sh: &Shared, scope: &Scope, body: &[u8]) -> Resp {
     let Ok(b) = serde_json::from_slice::<FocalBody>(body) else {
         return Resp::err(400, "invalid json");
     };
@@ -714,7 +824,7 @@ fn focal_context(sh: &Shared, body: &[u8]) -> Resp {
     if cfg.validate().is_err() {
         return Resp::err(400, "out of range");
     }
-    let Some(store) = shared_store(sh) else {
+    let Some(store) = shared_store(sh, scope) else {
         return Resp::err(503, "store unavailable");
     };
     match crate::compose::compose(&store, &b.query, &cfg) {
@@ -739,11 +849,11 @@ fn focal_context(sh: &Shared, body: &[u8]) -> Resp {
     }
 }
 
-fn query_store_hits(sh: &Shared, query: &str, limit: usize) -> Vec<String> {
+fn query_store_hits(sh: &Shared, scope: &Scope, query: &str, limit: usize) -> Vec<String> {
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let Some(store) = shared_store(sh) else {
+    let Some(store) = shared_store(sh, scope) else {
         return Vec::new();
     };
     let rep = store.query(query, 16, 4, limit, true);
@@ -902,10 +1012,12 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
         0 => DEFAULT_MAX_CONNS,
         n => n.min(MAX_CONNS_CEILING),
     };
+    let n_tenants = cfg.tenants.len();
     let sh = Arc::new(Shared {
         cfg,
         state: Mutex::new(ServerState::default()),
-        stores: Mutex::new(StoreCache::default()),
+        stores: (0..=n_tenants).map(|_| Mutex::new(StoreCache::default())).collect(),
+        quotas: crate::serve_tenants::Quotas::new(n_tenants),
         active: AtomicUsize::new(0),
     });
     while !stop.load(Ordering::Relaxed) {
@@ -1466,6 +1578,121 @@ mod tests {
         }
         // No token -> 401.
         assert!(NxdbClient::new(addr, "nope").focal_context("x", 256).is_err());
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Builds a small store in `dir` whose passages are `texts`.
+    fn tiny_store(dir: &Path, texts: &[&str]) {
+        let mut corpus = String::new();
+        for (i, t) in texts.iter().enumerate() {
+            let l3 = if i % 2 == 0 { "x1" } else { "z1" };
+            corpus.push_str(
+                &serde_json::json!({"id": i, "l1": "A", "l2": "B", "l3": l3,
+                    "shard": format!("A/B/{l3}/s000"), "text": t})
+                .to_string(),
+            );
+            corpus.push('\n');
+        }
+        let c = dir.with_extension("jsonl");
+        fs::write(&c, corpus).unwrap();
+        crate::store::build(&c, dir, 4).unwrap();
+    }
+
+    #[test]
+    fn tenants_are_isolated_and_quotas_hold_per_tenant() {
+        let d = tmp("tenants");
+        tiny_store(
+            &d.join("srv"),
+            &["server only passage lighthouse beacon", "server harbour tide chart"],
+        );
+        tiny_store(
+            &d.join("ta"),
+            &["alpha tenant secret apple orchard", "alpha pear grove notes"],
+        );
+        tiny_store(
+            &d.join("tb"),
+            &["bravo tenant mountain river valley", "bravo stream water notes"],
+        );
+        sample_partition(&d.join("tb"));
+        let tok = |n: &str| crate::serve_tenants::token_digest_hex(n);
+        let file = serde_json::json!({"tenants": [
+            {"name": "alpha", "root": d.join("ta"), "max_rpm": 1000, "max_inflight": 4,
+             "tokens": [{"sha256": tok("ta-1"), "role": "reader"}, {"sha256": tok("ta-2"), "role": "admin"}]},
+            {"name": "bravo", "root": d.join("tb"), "max_rpm": 1000, "max_bytes_per_hour": 1024,
+             "tokens": [{"sha256": tok("tb-1"), "role": "reader"}]},
+        ]});
+        let tenants = crate::serve_tenants::parse(
+            &serde_json::to_vec(&file).unwrap(),
+            &d.join("srv"),
+            &[crate::serve_tenants::token_digest("srv-tok")],
+        )
+        .unwrap();
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.join("srv"),
+            tokens: vec![TokenPolicy {
+                token: "srv-tok".into(),
+                role: Role::Admin,
+                max_rpm: 1000,
+            }],
+            packs: true,
+            tenants,
+            ..Default::default()
+        });
+        let srv = NxdbClient::new(addr, "srv-tok");
+        let a = NxdbClient::new(addr, "ta-1");
+        let a2 = NxdbClient::new(addr, "ta-2");
+        let b = NxdbClient::new(addr, "tb-1");
+        let joined = |c: &NxdbClient, q: &str| c.query(q, 5).unwrap()["hits"].to_string();
+        // Each token sees only its own folder's passages, whatever it asks for.
+        assert!(joined(&a, "apple orchard").contains("apple"));
+        assert!(!joined(&a, "mountain river valley").contains("mountain"));
+        assert!(!joined(&a, "lighthouse beacon").contains("lighthouse"));
+        assert!(joined(&a2, "pear grove").contains("pear"));
+        assert!(joined(&b, "mountain river valley").contains("mountain"));
+        assert!(!joined(&b, "apple orchard").contains("apple"));
+        assert!(joined(&srv, "lighthouse beacon").contains("lighthouse"));
+        assert!(!joined(&srv, "apple orchard").contains("apple"));
+        // The focal context is per folder too.
+        let fa = a.focal_context("apple orchard", 256).unwrap();
+        assert!(fa["render"].as_str().unwrap().contains("apple"));
+        let fb = b.focal_context("apple orchard", 256).unwrap();
+        assert!(!fb["render"].as_str().unwrap_or("").contains("apple"));
+        // Partitions resolve inside the token's folder only: bravo has `sample`, alpha and the server do not.
+        let (st, _) = b.request("GET", "/v1/partitions/sample/meta", None).unwrap();
+        assert_eq!(st, 200);
+        for c in [&a, &srv] {
+            let (st, _) = c.request("GET", "/v1/partitions/sample/meta", None).unwrap();
+            assert_eq!(st, 404);
+        }
+        // Server-wide routes are refused to tenant tokens, even an admin one.
+        for path in ["/v1/packs", "/v1/pack-warnings", "/v1/receipt-heads", "/v1/revocations"] {
+            let (st, _) = a2.request("GET", path, None).unwrap();
+            assert_eq!(st, 403, "{path}");
+        }
+        let (st, _) = srv.request("GET", "/v1/packs", None).unwrap();
+        assert_eq!(st, 200);
+        // Bravo's 1 KiB hourly byte quota runs out; alpha is unaffected.
+        let mut refused = false;
+        for _ in 0..40 {
+            let (st, body) = b.request("GET", "/v1/snapshot/query?q=river", None).unwrap();
+            if st == 429 {
+                assert!(String::from_utf8_lossy(&body).contains("byte quota"));
+                refused = true;
+                break;
+            }
+        }
+        assert!(refused, "byte quota never hit");
+        assert!(joined(&a, "apple orchard").contains("apple"));
+        // Each tenant's audit log names it and holds only its own lines; the server log has them all.
+        let la = fs::read_to_string(d.join("ta").join("audit.jsonl")).unwrap();
+        let lb = fs::read_to_string(d.join("tb").join("audit.jsonl")).unwrap();
+        assert!(la.lines().all(|l| l.contains("\"tenant\":\"alpha\"")));
+        assert!(lb.lines().all(|l| l.contains("\"tenant\":\"bravo\"")));
+        assert!(lb.contains("429"));
+        let ls = fs::read_to_string(d.join("srv").join("audit.jsonl")).unwrap();
+        assert!(ls.contains("alpha") && ls.contains("bravo"));
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);

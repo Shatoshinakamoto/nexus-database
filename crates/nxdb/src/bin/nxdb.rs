@@ -57,6 +57,10 @@ const USAGE: &str = "usage:
   nxdb branch snapshot <repo> <branch> <store> [-m MSG]
   nxdb branch diff <repo> <base> <head> | log <repo> <branch|commit> [--limit N]
   nxdb branch merge <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
+  nxdb serve <store_dir> [--addr IP:PORT] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
+             [--packs] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
+  nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
+  nxdb serve-tenants check <tenants.json> <store_dir>
   nxdb guards check <guards.json>
   nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
@@ -2877,6 +2881,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 tokens.push(serve::TokenPolicy { token: r, role: serve::Role::Reader, max_rpm: 600 });
             }
+            // Audit 2026-12-19 multi-tenant: each tenant token reaches only its own folder, with its own quotas.
+            // SECURITY: the file holds token digests, never tokens (CWE-256); validated before the server starts.
+            let tenants = match flag(args, "--tenants") {
+                Some(f) => {
+                    let own: Vec<[u8; 32]> =
+                        tokens.iter().map(|t| nxdb::serve_tenants::token_digest(&t.token)).collect();
+                    nxdb::serve_tenants::load(Path::new(f), root, &own).map_err(|e| usage(&e))?
+                }
+                None => Vec::new(),
+            };
             let cfg = serve::ServeConfig {
                 root: root.to_path_buf(),
                 tokens,
@@ -2901,10 +2915,51 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     Some(_) => return Err(usage("--revocations-key needs 64 lowercase hex characters")),
                     None => None,
                 },
+                tenants,
             };
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             serve::run_server(listener, cfg, stop).map_err(rt)
         }
+        Some("serve-tenants") => match args.get(1).map(String::as_str) {
+            // SECURITY: the token comes from stdin, never argv, so it does not show in the process list (CWE-214);
+            // only its digest is printed.
+            Some("digest") => {
+                use std::io::{BufRead, Read};
+                let mut line = String::new();
+                std::io::stdin()
+                    .lock()
+                    .take(4096)
+                    .read_line(&mut line)
+                    .map_err(|e| rt(format!("stdin: {e}")))?;
+                let tok = line.trim_end_matches(['\r', '\n']);
+                if tok.is_empty() {
+                    return Err(usage("serve-tenants digest reads one non-empty token on stdin"));
+                }
+                println!("{}", nxdb::serve_tenants::token_digest_hex(tok));
+                Ok(())
+            }
+            Some("check") => {
+                let f = args.get(2).ok_or_else(|| usage("serve-tenants check needs <tenants.json> <store_dir>"))?;
+                let root = args.get(3).ok_or_else(|| usage("serve-tenants check needs <tenants.json> <store_dir>"))?;
+                // The server's own tokens, when set here, are checked for reuse exactly as `serve` will.
+                let own: Vec<[u8; 32]> = ["NXDB_SERVE_TOKEN", "NXDB_SERVE_READER_TOKEN"]
+                    .iter()
+                    .filter_map(|k| std::env::var(k).ok().filter(|t| !t.is_empty()))
+                    .map(|t| nxdb::serve_tenants::token_digest(&t))
+                    .collect();
+                let t = nxdb::serve_tenants::load(Path::new(f), Path::new(root), &own).map_err(rt)?;
+                let out: Vec<serde_json::Value> = t
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({"name": t.name, "root": t.root, "tokens": t.tokens.len(),
+                            "max_rpm": t.max_rpm, "max_bytes_per_hour": t.max_bytes_per_hour,
+                            "max_inflight": t.max_inflight})
+                    })
+                    .collect();
+                print(&serde_json::json!({"ok": true, "tenants": out})).map_err(rt)
+            }
+            _ => Err(usage("serve-tenants needs digest or check")),
+        },
         Some("snapshot") => snapshot_cli(args),
         Some("replica") => match args.get(1).map(String::as_str) {
             Some("catalog") => {

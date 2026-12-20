@@ -164,6 +164,8 @@ pub mod safeguards;
 pub mod self_train;
 pub mod serve;
 pub mod serve_packs;
+/// Audit 2026-12-19: per-tenant isolation and quotas for `nxdb serve` (tenants file of token digests).
+pub mod serve_tenants;
 pub mod serve_votes;
 pub mod serve_witness;
 pub mod sharing;

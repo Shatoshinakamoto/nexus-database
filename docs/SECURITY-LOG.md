@@ -1,5 +1,29 @@
 # Security log
 
+## 2026-12-20 — Per-tenant isolation and quotas for `nxdb serve`
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-639, CWE-770, CWE-400, CWE-256, CWE-732, CWE-208 (none filed)
+- **Severity:** none (new capability; the single-root server had no tenant boundary to break)
+- **Affected:** `crates/nxdb/src/serve_tenants.rs` (new), `serve.rs` (`authenticate`, `tenant_route`, `store_route`,
+  per-slot store cache, `AuditEntry.tenant`), `bin/nxdb.rs` (`serve --tenants`, `serve-tenants digest|check`)
+- **What changed:** one server can now host several tenants. A tenant token is bound to one canonical folder that
+  overlaps no other tenant's folder and not the server root. The folder is chosen by the token, not the request.
+  Each tenant has quotas (per minute, bytes per hour checked before sending, in flight) and its own audit log.
+  Tenants get 403 on server-wide routes. The tenants file stores token digests and is refused when others can write
+  it.
+- **Why it is secure now:** NIST AC-3 / AC-4 / AC-6 (enforced per-token information flow, least privilege), SC-5
+  (resource sharing bounded per tenant), AU-2 / AU-9 (per-tenant audit trail), IA-5 (no plaintext tokens stored;
+  constant-time digest match over all principals).
+- **Verification:** the end-to-end test runs 3 stores and 4 tokens over loopback. It checks:
+  - every token sees only its own passages, focal context and partitions;
+  - an admin tenant token gets 403 on all 4 server-wide routes;
+  - the 1 KiB byte quota gives 429 while the other tenant is unaffected;
+  - each tenant's audit log has only its own lines.
+
+  Unit tests cover 15 hostile or mistaken files (overlap, `..`, server root, duplicate digests, server token reuse,
+  unknown keys, out-of-range quotas, group-writable file) and quota windows. A CLI process test covers
+  `serve-tenants`. Local CI: tests, clippy `-D warnings`, cargo-audit, gitleaks.
+
 ## 2026-12-20 — Mutation fuzzing of every untrusted file format in CI
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-20, CWE-125, CWE-400, CWE-835, CWE-345 (none filed)
