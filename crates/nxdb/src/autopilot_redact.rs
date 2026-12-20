@@ -5,8 +5,10 @@
 //          `avoid_random` physics) and `UNXDB-9` (PII & Secret Redaction
 //          Compactor for safe `share.lessons` / public benchmark export).
 // Security Controls:
-//   - CWE-200 / CWE-532: strips emails, bearer tokens, PEM key headers, and
-//     IPv4 addresses before sharing lessons or exporting diagnostic text.
+//   - CWE-200 / CWE-532 / CWE-522: strips PEM private keys, Authorization values,
+//     every secret `lessons::text::scrub` knows (token prefixes, secret-named
+//     pairs, link credentials, high-entropy runs), JWTs, emails, IPv4 and IPv6
+//     before sharing lessons or exporting diagnostic text.
 //   - CWE-400: enforces RAM ceiling strictly during tier promotion.
 // Dependencies: `serde`.
 // =============================================================================
@@ -90,10 +92,32 @@ pub fn plan_tier_autopilot(
     out
 }
 
+/// True for a JSON Web Token shape: `eyJ` + three base64url parts (CWE-522: JWTs are bearer credentials).
+fn is_jwt(w: &str) -> bool {
+    let parts: Vec<&str> = w.split('.').collect();
+    w.starts_with("eyJ")
+        && parts.len() == 3
+        && parts[..2].iter().all(|p| p.len() >= 8)
+        && parts
+            .iter()
+            .all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'='))
+}
+
 /// Redacts common PII & secret tokens before exporting lessons or public telemetry (`UNXDB-9`).
 ///
+/// Returns the redacted text and how many items were redacted.
+///
 /// # Security
-/// Strips emails, `Bearer ...` tokens, PEM private-key blocks, and IPv4 literals (CWE-200 / CWE-532).
+/// CWE-200 / CWE-532 / CWE-522. Redacts, line by line:
+/// - PEM private-key blocks (the block only; text after `-----END` is kept);
+/// - the whole value after an `Authorization:` / `Proxy-Authorization:` header name, whatever the scheme;
+/// - everything `lessons::text::scrub` removes (the word after `Bearer` / `Basic`, secret-named `key=value` pairs,
+///   `user:pass@` in links, known token prefixes such as `sk-`, `ghp_`, `github_pat_`, `AKIA`, `AIza`, `hf_`,
+///   `glpat-`, `xoxb-`, and long high-entropy runs), so the two redactors cannot drift apart;
+/// - JSON Web Tokens, e-mail addresses, IPv4 and IPv6 literals (with or without brackets / port).
+///
+/// Best effort: an unknown token format can still pass. Audit 2026-12-19 found the old version missed IPv6, `sk-` /
+/// AWS / GitHub tokens, non-Bearer `Authorization` values and JWTs; tests below cover each.
 pub fn redact_for_export(input: &str) -> (String, usize) {
     let mut redactions = 0usize;
     let mut out_lines = Vec::new();
@@ -101,7 +125,7 @@ pub fn redact_for_export(input: &str) -> (String, usize) {
 
     for line in input.lines() {
         if line.contains("-----BEGIN") && line.contains("PRIVATE KEY-----") {
-            in_pem = true;
+            in_pem = !(line.contains("-----END") && line.rfind("-----END") > line.find("-----BEGIN"));
             redactions += 1;
             out_lines.push("[REDACTED_PRIVATE_KEY]".to_string());
             continue;
@@ -112,34 +136,48 @@ pub fn redact_for_export(input: &str) -> (String, usize) {
             }
             continue;
         }
+        // SECURITY: any Authorization header value is a credential, whatever its scheme (CWE-522). The text before
+        // the header name is still redacted below; everything after it is dropped.
+        let lower = line.to_ascii_lowercase();
+        let (body, auth_tail) = match lower.find("authorization:") {
+            Some(i) if !line[i + "authorization:".len()..].trim().is_empty() => {
+                redactions += 1;
+                (&line[..i + "authorization:".len()], Some("[REDACTED_TOKEN]"))
+            }
+            _ => (line, None),
+        };
+        // SECURITY: one secret list for the whole crate: reuse the lesson scrubber (CWE-532).
+        let scrubbed = crate::lessons::text::scrub(body);
+        redactions += scrubbed.matches("<redacted").count();
 
         let mut tokens: Vec<String> = Vec::new();
-        let mut prev_bearer = false;
-        for raw_tok in line.split_whitespace() {
-            if prev_bearer {
+        for raw_tok in scrubbed.split_whitespace() {
+            let clean = raw_tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')' | '<' | '>'));
+            let unbracketed = clean.trim_start_matches('[').split(']').next().unwrap_or("");
+            let is_email = clean.contains('@')
+                && clean.contains('.')
+                && !clean.starts_with('@')
+                && !clean.ends_with('@')
+                && !clean.contains("://");
+            let is_ipv4 = clean.parse::<std::net::Ipv4Addr>().is_ok()
+                || clean.parse::<std::net::SocketAddrV4>().is_ok();
+            let is_ipv6 = unbracketed.contains(':')
+                && (unbracketed.parse::<std::net::Ipv6Addr>().is_ok()
+                    || clean.parse::<std::net::SocketAddrV6>().is_ok());
+            if is_jwt(clean) {
                 tokens.push("[REDACTED_TOKEN]".into());
                 redactions += 1;
-                prev_bearer = false;
-                continue;
-            }
-            if raw_tok.eq_ignore_ascii_case("bearer") {
-                tokens.push(raw_tok.to_string());
-                prev_bearer = true;
-                continue;
-            }
-            let clean = raw_tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')' | '<' | '>'));
-            let is_email = clean.contains('@') && clean.contains('.') && !clean.starts_with('@') && !clean.ends_with('@');
-            let is_ipv4 = clean.parse::<std::net::Ipv4Addr>().is_ok();
-            if is_email {
+            } else if is_email {
                 tokens.push("[REDACTED_EMAIL]".into());
                 redactions += 1;
-            } else if is_ipv4 {
+            } else if is_ipv4 || is_ipv6 {
                 tokens.push("[REDACTED_IP]".into());
                 redactions += 1;
             } else {
                 tokens.push(raw_tok.to_string());
             }
         }
+        tokens.extend(auth_tail.map(String::from));
         out_lines.push(tokens.join(" "));
     }
     (out_lines.join("\n"), redactions)
@@ -171,5 +209,40 @@ mod tests {
         assert!(!clean.contains("10.0.0.42"));
         assert!(!clean.contains("secret123"));
         assert!(clean.contains("[REDACTED_PRIVATE_KEY]"));
+        assert!(clean.ends_with("ok"));
+    }
+
+    #[test]
+    fn redaction_covers_audit_misses() {
+        // Fake test values only (none is a real credential).
+        let jwt = concat!("eyJhbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiJ0ZXN0In0", ".", "c2lnbmF0dXJlX3Rlc3Q");
+        let sample = format!(
+            "peer fe80::1 and [2001:db8::7]:8443 and 10.1.2.3:22\n\
+             Authorization: Token abcdef0123456789\n\
+             Proxy-Authorization: Basic dXNlcjpwYXNz\n\
+             key sk-{a} gh ghp_{b} aws {c} jwt {jwt}\n\
+             db postgres://bob:hunter2@db.example.org/x\n\
+             plain text stays, version 1.2.3 stays",
+            a = "TESTONLY0123456789abcdef",
+            b = "TESTONLY0123456789abcdefABCDEF01",
+            c = "AKIATESTONLY01234567",
+        );
+        let (clean, n) = redact_for_export(&sample);
+        for leaked in [
+            "fe80::1",
+            "2001:db8::7",
+            "10.1.2.3",
+            "abcdef0123456789",
+            "dXNlcjpwYXNz",
+            "TESTONLY0123456789abcdef",
+            "AKIATESTONLY01234567",
+            "eyJhbGciOiJIUzI1NiJ9",
+            "hunter2",
+        ] {
+            assert!(!clean.contains(leaked), "{leaked} leaked: {clean}");
+        }
+        assert!(n >= 9, "{n}: {clean}");
+        assert!(clean.contains("db.example.org"), "{clean}");
+        assert!(clean.ends_with("plain text stays, version 1.2.3 stays"), "{clean}");
     }
 }

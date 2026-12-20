@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (export redaction catches more secrets)
+
+### Fixed
+- `autopilot_redact::redact_for_export` (UNXDB-9) missed IPv6 addresses, `sk-` / AWS / GitHub tokens,
+  `Authorization` values with schemes other than Bearer, and JWTs (audit 2026-12-19). It now reuses the lesson
+  scrubber `lessons::text::scrub` (one secret list for the crate) and adds JWT, IPv6 and Authorization rules; text
+  after a PEM block is kept. Test `redaction_covers_audit_misses`.
+
 ## 2026-12-20 (hash-chained serve audit log)
 
 ### Changed

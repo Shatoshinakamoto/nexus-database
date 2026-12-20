@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-20 — Export redaction: wider secret and PII coverage
+- **Type:** patch
+- **CVE / CWE / advisory:** CWE-200, CWE-522, CWE-532 (none filed)
+- **Severity:** low today (the function has no caller yet), would be medium once an export path uses it
+- **Affected:** `crates/nxdb/src/autopilot_redact.rs` (`redact_for_export`)
+- **What changed:** reuses `lessons::text::scrub` (token prefixes, secret-named pairs, link credentials,
+  high-entropy runs, Bearer / Basic) and adds any `Authorization:` / `Proxy-Authorization:` value, JWTs and IPv6
+  (bare, bracketed, with port) on top of the old e-mail / IPv4 / PEM rules.
+- **Why it is secure now:** the misses named by the audit are redacted, and one shared secret list keeps the lesson
+  store and the export redactor from drifting (NIST SI-12, AU-3 privacy). Still best effort for unknown formats.
+- **Verification:** `cargo test -p nxdb --lib -- autopilot_redact` (4 passed; the new test feeds fake values of
+  every missed kind and checks none survives while ordinary text and host names do); gitleaks on the file: no leaks.
+
 ## 2026-12-20 — Serve audit log: hash chain and fail-closed writes
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-117, CWE-778 (insufficient logging), CWE-390 (error ignored) (none filed)
