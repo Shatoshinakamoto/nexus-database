@@ -10,6 +10,8 @@ use super::*;
 use crate::model::{import_gguf, Model};
 use std::io::Write;
 
+// The benchmark measures unix page-cache cold reads (mmap + posix_fadvise); it has no Windows equivalent.
+#[cfg(unix)]
 mod bench;
 
 /// Deterministic content: byte `pos` of the tensor with `seed` (SplitMix64 on the 8-byte word index).

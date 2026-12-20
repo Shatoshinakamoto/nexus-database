@@ -5,6 +5,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ## 2026-12-20 (NXDB-PC-18 findings)
 
 ### Fixed
+- `cargo test -p nxdb --lib` compiles on Windows again: the NXDB-61 lookup benchmark module (mmap + posix_fadvise)
+  is unix-only (PC run 2026-12-20 nxdb-lib-windows, E0433). Checked with `cargo check --tests --target
+  x86_64-pc-windows-gnu` (mingw).
 - Store journals (`edits.journal`, research journal) are created owner-only: mode 0600 on Unix, one owner ACE on
   Windows before any byte is written (they inherited the folder ACL on the PC). Older journals are replaced at the
   next fold or compaction.
