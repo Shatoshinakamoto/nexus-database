@@ -1,5 +1,23 @@
 # Security log
 
+## 2026-12-20 — Release SBOM, signed build provenance, reproducible binaries
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-494, CWE-829 (none filed)
+- **Severity:** none (supply-chain transparency; no defect)
+- **Affected:** `.github/workflows/release.yml`, `docs/commands/ci.md`
+- **What changed:** each release binary now ships with:
+  - a CycloneDX SBOM;
+  - a Sigstore-signed SLSA v1 provenance attestation, made with the upload job's OIDC identity (only that job has
+    `id-token` / `attestations` write);
+  - a build with the pinned toolchain and reproducible flags.
+- **Why it is secure now:** a user can check that a binary came from this repository's workflow at a given commit
+  (`gh attestation verify`), what crates it contains, and rebuild it bit for bit. This applies NIST SP 800-218 PS.2 /
+  PS.3, SP 800-161 and SLSA build L2. It is not L3: the hosted runner is not an isolated builder.
+- **Verification:** two local release builds in different folders gave the same SHA-256 (`63049fc7...`), with no
+  build paths in the binary. The SBOM was byte-identical across runs. cargo-cyclonedx 0.5.10 had no OSV advisories
+  on 2026-12-20. The workflow YAML parses. The attestation step only runs on a tag push, so it is not yet observed
+  on GitHub.
+
 ## 2026-12-20 — Per-tenant isolation and quotas for `nxdb serve`
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-639, CWE-770, CWE-400, CWE-256, CWE-732, CWE-208 (none filed)

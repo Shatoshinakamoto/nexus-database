@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (release SBOM, provenance, reproducible build)
+
+### Added
+- `release.yml`: CycloneDX 1.5 SBOM per binary (`cargo-cyclonedx` 0.5.10), GitHub build-provenance attestations
+  (SLSA provenance v1, Sigstore) for every binary and SBOM, pinned toolchain 1.97.0, reproducible flags (path remap,
+  `SOURCE_DATE_EPOCH`, one codegen unit). Local check: two build folders gave byte-identical binaries. Audit
+  2026-12-19 item 21. Docs: `docs/commands/ci.md` "Release".
+
 ## 2026-12-20 (multi-tenant nxdb serve)
 
 ### Added

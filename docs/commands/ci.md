@@ -76,6 +76,54 @@ CARGO_TARGET_DIR=/tmp/wincheck-nxdb cargo check --locked -p nxdb --lib --tests -
 - `.gitleaksignore` lists reviewed false positives, each with the reason (see that file); add an entry only after
   confirming the value is not a real credential.
 
+## Release (`.github/workflows/release.yml`)
+
+Runs on a `v*` tag (or by hand). For each of the four targets it:
+
+1. builds `nxdb` with the pinned toolchain (1.97.0, the one the gates ran on) and `--locked`, using reproducible
+   flags:
+   - `RUSTFLAGS=--remap-path-prefix=<workspace>=/build --remap-path-prefix=<cargo home>=/cargo`;
+   - `SOURCE_DATE_EPOCH` = the tagged commit's time;
+   - `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`, `CARGO_INCREMENTAL=0`;
+2. writes a CycloneDX 1.5 SBOM of that binary's dependency graph with `cargo-cyclonedx` 0.5.10
+   (`--describe binaries --target <triple>`).
+
+The upload job then:
+
+1. signs GitHub build-provenance attestations (SLSA provenance v1, Sigstore, through the job's OIDC identity: no
+   stored signing key) for every binary and SBOM;
+2. uploads them with `SHA256SUMS.txt`.
+
+| Flag / variable | Purpose | Security note |
+|---|---|---|
+| `--locked` | build exactly `Cargo.lock` | the audited dependency set (SLSA, NIST SP 800-161) |
+| `--remap-path-prefix A=B` | replaces build-machine paths in panics and debug info | no runner paths or user names in the binary; needed for byte-identical rebuilds |
+| `SOURCE_DATE_EPOCH` | fixed time for tools that embed one (the SBOM timestamp) | reproducible output |
+| `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` | one codegen unit | deterministic code layout |
+| `cargo cyclonedx -f json --spec-version 1.5 --describe binaries --target T --target-in-filename -q` | SBOM per binary for one target | lists the crates and versions that are in the shipped file ([tool docs](https://github.com/CycloneDX/cyclonedx-rust-cargo)) |
+| `permissions: id-token: write, attestations: write` | upload job only | lets that job alone request a Sigstore certificate for the repository's workflow identity |
+
+Check a downloaded release:
+
+```sh
+gh attestation verify nxdb-linux-x86_64 --repo <owner>/nexus-database   # provenance: built by this repo's workflow
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+Reproduce locally. Build in two different folders with the same flags and compare:
+
+```sh
+RUSTFLAGS="--remap-path-prefix=$PWD=/build --remap-path-prefix=$HOME/.cargo=/cargo" SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct) \
+  CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --locked --release -p nxdb --bin nxdb
+sha256sum target/release/nxdb
+```
+
+Checked 2026-12-20 on Linux x86_64: `/tmp/repro-a` and `/tmp/repro-b` gave the same SHA-256 (`63049fc7...9374058`, 0 build paths in the binary). The SBOM was byte-identical across runs.
+
+Not done:
+- the Windows SignPath job is still a placeholder, since code signing is parked by the owner;
+- no SLSA build L3: the builder is the hosted runner, not an isolated reusable workflow.
+
 ## Not gated yet
 `cargo fmt --check`: 239 files on `main` are not rustfmt-clean, and formatting all of them at once would collide with
 every open branch. Format only the files you change (`rustfmt --edition 2021 <file>`).

@@ -21,7 +21,7 @@
 | [features/snapshot-sharing.md](features/snapshot-sharing.md) | Read-only snapshots, remote range mirrors, pulls and the snapshot endpoint |
 | [commands/nxdb-snapshot.md](commands/nxdb-snapshot.md) | `nxdb snapshot` subcommands and flags |
 | [commands/nxdb-branch.md](commands/nxdb-branch.md) | `nxdb branch` subcommands and flags (UNXDB-1) |
-| [commands/ci.md](commands/ci.md) | CI gates (tests, clippy, RustSec audit, gitleaks) and how to run them locally |
+| [commands/ci.md](commands/ci.md) | CI gates (tests, clippy, RustSec audit, gitleaks) and how to run them locally (also the release: SBOM, signed provenance, reproducible build) |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |
 | [research/nxdb27-decision-primitives.md](research/nxdb27-decision-primitives.md) | NXDB-27 decision primitives: accuracy, calibration and speed vs generation (ARC-Easy, BoolQ) |
