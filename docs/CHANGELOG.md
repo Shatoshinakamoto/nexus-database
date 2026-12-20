@@ -2,6 +2,12 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-51 PC recheck)
+
+### Verified
+- NXDB-51 desktop convert to and from an NXDB model folder passed the PC recheck at nexus-engine c3710bd1a
+  (no `.convert-staging` left, chat on the `.nxdbm` name answers, `.nxdbm` -> `.nexus` works). Plan row updated.
+
 ## 2026-12-20 (NXDB-PC-22 Windows store-writer jail fix)
 
 ### Fixed
