@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-20 — Knowledge branch repositories verify every commit they read (UNXDB-1)
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-345, CWE-22, CWE-362, CWE-367, CWE-400, CWE-59 (none filed)
+- **Severity:** none (new feature; no CVSS)
+- **Affected:** `crates/nxdb/src/knowledge_branch.rs`, `nxdb branch` in `src/bin/nxdb.rs`, `Store::doc_digests`
+- **What changed:** commits are content-addressed and re-hashed on every read (an edited file is refused); names,
+  keys and ids are allow-listed before they become paths; reads capped through `take`; refs change under an exclusive
+  lock with compare-and-swap; temp-file + sync + rename writes; 0700/0600 on Unix; a store snapshot refuses a
+  partition that fails its check.
+- **Why it is secure now:** NIST SI-7 / CWE-345, CWE-22, CWE-362, CWE-367/400, NIST AC-3/AC-6.
+- **Verification:** `cargo test -p nxdb --lib knowledge_branch` 5/5 (tamper, hostile names, lock, conflicts);
+  `cargo test -p nxdb --test branch_cli` 1/1; clippy `-D warnings` clean.
+
 ## 2026-12-20 — CI supply-chain, secret and zero-warning gates; release token narrowed
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-829, CWE-494, CWE-532, CWE-540 (none filed)

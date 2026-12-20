@@ -123,6 +123,8 @@ pub mod formats;
 pub mod gguf;
 pub mod growth_caps;
 pub mod guards;
+/// UNXDB-1: persistent Git-for-Knowledge branches over document catalogs (`nxdb branch`, three-way merge).
+pub mod knowledge_branch;
 pub mod knowledge;
 /// NXDB-55: experience memory (lessons from tool and test failures; catdb LRN parity).
 pub mod lessons;

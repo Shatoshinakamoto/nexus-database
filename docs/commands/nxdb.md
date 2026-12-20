@@ -10,6 +10,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | Command | Arguments / flags | Type | Default | Allowed | What it does |
 |---|---|---|---|---|---|
 | `detect <path>` | path | path | required | existing path | Prints `{profile, fs_traits}`: the DeviceProfile (class, typical figures, filesystem type) of the drive holding `path` and that filesystem's traits. Linux reads /sys; Windows asks the volume's physical disk with query-only IOCTLs (device `pd<N>`, class from the bus type and seek penalty) |
+| `branch <sub> <repo> ...` | see [nxdb-branch.md](nxdb-branch.md) | | | init, list, verify, create, delete, commit, snapshot, diff, merge, log | Persistent knowledge branches over document catalogs with three-way merge (UNXDB-1) |
 | `probe <file>` | file | path | required | existing file >= 4 KiB | Bounded read probe, prints `{profile, probe}` |
 | | `--max-mb N` | int | 256 | clamped 1..16,384 | Sequential bytes cap (MiB) |
 | | `--max-reads N` | int | 512 | clamped 1..100,000 | Random 4 KiB reads cap |

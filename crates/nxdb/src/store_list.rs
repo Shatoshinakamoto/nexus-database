@@ -166,6 +166,37 @@ impl Store {
             partitions_unreadable: unreadable,
         })
     }
+
+    /// UNXDB-1: the store's whole catalog as `"<topic>#<id>"` -> lowercase hex SHA-256 of the document text, for
+    /// `nxdb branch snapshot`.
+    ///
+    /// Errors: a partition that fails its check (fail closed: a snapshot with documents silently missing would read
+    /// as deletes when merged), or more than `max_docs` documents.
+    ///
+    /// Security: only partitions whose Merkle root is the committed one are read (NIST SI-7); bounded by `max_docs`
+    /// (CWE-400).
+    pub fn doc_digests(&self, max_docs: usize) -> Result<std::collections::BTreeMap<String, String>, String> {
+        use sha2::{Digest, Sha256};
+        let mut out = std::collections::BTreeMap::new();
+        for (l, parts) in self.index.by_leaf.iter().enumerate() {
+            for p in parts {
+                let Some((docs, _, _)) = self.read_docs(*p) else {
+                    return Err(format!("partition {} failed its check", self.index.partitions[*p].name));
+                };
+                for (id, text, _) in docs {
+                    if out.len() >= max_docs {
+                        return Err(format!("the store holds more than {max_docs} documents"));
+                    }
+                    let d: String = Sha256::digest(text.as_bytes())
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    out.insert(format!("{}#{id}", self.index.leaves[l]), d);
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]

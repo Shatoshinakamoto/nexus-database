@@ -51,6 +51,12 @@ const USAGE: &str = "usage:
   nxdb plan <placement-input.json>
   nxdb bound --model <deepseek-v3|twil-8b|file.json> --machine <low-end-laptop|desktop-5900x|gpu-24gb|file.json>
              [--bpp BYTES_PER_PARAM] [--hit 0..1] [--tokens N] [--tokens-per-pass 1..64]
+  nxdb branch init|list|verify <repo>
+  nxdb branch create <repo> <name> [--from BRANCH] | delete <repo> <name>
+  nxdb branch commit <repo> <branch> [--put KEY FILE ...] [--delete KEY ...] [-m MSG]
+  nxdb branch snapshot <repo> <branch> <store> [-m MSG]
+  nxdb branch diff <repo> <base> <head> | log <repo> <branch|commit> [--limit N]
+  nxdb branch merge <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
   nxdb guards check <guards.json>
   nxdb guards eval <guards.json> <guard-input.json> [--verdict FILE]
   nxdb pack <new.nxdbp> --seg KIND NAME FILE [--seg KIND NAME FILE ...] [--chunk-kb 64..65536]
@@ -2915,6 +2921,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             _ => Err(usage("replica needs catalog, sync or pull-packs")),
         },
+        Some("branch") => branch_cmd(args),
         Some("lessons") => match args.get(1).map(String::as_str) {
             // NXDB-55: the LRN-parity experience memory of a store (catdb `nexus-catdb lesson ...` equivalents).
             Some(sub @ ("record-failure" | "record-fix" | "verify" | "lookup" | "list" | "stats" | "compact"
@@ -3363,6 +3370,135 @@ fn main() -> ExitCode {
 ///
 /// Security: tool names, error and fix text are untrusted; `nxdb::lessons` length-caps them, scrubs secrets before
 /// storage (CWE-532) and checks labels against allow-lists (CWE-20). Errors are fixed codes (CWE-209).
+/// `nxdb branch init|list|create|delete|commit|snapshot|diff|merge|log|verify REPO ...` (UNXDB-1): persistent
+/// Git-for-Knowledge branches over document catalogs (src/knowledge_branch.rs). Prints JSON.
+///
+/// Security: names, keys and ids are allow-listed by the library before they touch a path (CWE-22); `--put` files
+/// are hashed as a stream (no size-check-then-read, CWE-367) and their contents are never printed; a store snapshot
+/// reads only verified partitions.
+fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
+    use nxdb::knowledge_branch::{self as kb, Repo, Strategy};
+    use std::collections::{BTreeMap, BTreeSet};
+    let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
+    let rt = |m: String| (1u8, m);
+    let sub = args.get(1).map(String::as_str);
+    let repo = args
+        .get(2)
+        .map(Path::new)
+        .ok_or_else(|| usage("branch needs a subcommand and a repository folder"))?;
+    let arg = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or_else(|| usage(what));
+    let msg = flag(args, "-m").unwrap_or("");
+    // Streams a file through SHA-256 (any size; nothing kept in memory).
+    let hash_file = |p: &str| -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let mut f = std::fs::File::open(p).map_err(|_| format!("cannot read {p}"))?;
+        let mut h = Sha256::new();
+        std::io::copy(&mut f, &mut h).map_err(|_| format!("cannot read {p}"))?;
+        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    };
+    match sub {
+        Some("init") => {
+            let r = Repo::init(repo).map_err(rt)?;
+            print(&serde_json::json!({"main": r.head("main").map_err(rt)?})).map_err(rt)
+        }
+        Some("list") => {
+            let r = Repo::open(repo).map_err(rt)?;
+            let mut out = BTreeMap::new();
+            for b in r.branches().map_err(rt)? {
+                let h = r.head(&b).map_err(rt)?;
+                out.insert(b, h);
+            }
+            print(&out).map_err(rt)
+        }
+        Some("create") => {
+            let name = arg(3, "branch create needs REPO NAME [--from BRANCH]")?;
+            let r = Repo::open(repo).map_err(rt)?;
+            let at = r
+                .create_branch(name, flag(args, "--from").unwrap_or("main"))
+                .map_err(rt)?;
+            print(&serde_json::json!({"branch": name, "head": at})).map_err(rt)
+        }
+        Some("delete") => {
+            let name = arg(3, "branch delete needs REPO NAME")?;
+            Repo::open(repo).map_err(rt)?.delete_branch(name).map_err(rt)?;
+            print(&serde_json::json!({"deleted": name})).map_err(rt)
+        }
+        Some("commit") => {
+            // `--put KEY FILE` (repeatable): the document's digest is the SHA-256 of FILE; `--delete KEY` (repeatable).
+            let name = arg(3, "branch commit needs REPO BRANCH --put KEY FILE | --delete KEY")?;
+            let mut puts = BTreeMap::new();
+            let mut i = 4;
+            while i < args.len() {
+                if args[i] == "--put" {
+                    let (k, f) = match (args.get(i + 1), args.get(i + 2)) {
+                        (Some(k), Some(f)) => (k, f),
+                        _ => return Err(usage("--put needs KEY FILE")),
+                    };
+                    puts.insert(k.clone(), hash_file(f).map_err(rt)?);
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            let dels: BTreeSet<String> = flags_all(args, "--delete").into_iter().map(String::from).collect();
+            let r = Repo::open(repo).map_err(rt)?;
+            let id = r.commit_changes(name, &puts, &dels, msg).map_err(rt)?;
+            print(&serde_json::json!({"branch": name, "head": id})).map_err(rt)
+        }
+        Some("snapshot") => {
+            // The whole catalog of a routed store becomes one commit on BRANCH ("<topic>#<id>" -> text digest).
+            let name = arg(3, "branch snapshot needs REPO BRANCH STORE")?;
+            let sdir = arg(4, "branch snapshot needs REPO BRANCH STORE")?;
+            let st = store::Store::open_with(
+                Path::new(sdir),
+                store::DEFAULT_SKETCH_RAM_MB,
+                sliced::SlicedUse::OneShot,
+            )
+            .map_err(rt)?;
+            let docs = st.doc_digests(kb::MAX_DOCS).map_err(rt)?;
+            let n = docs.len();
+            let r = Repo::open(repo).map_err(rt)?;
+            let m = if msg.is_empty() { "store snapshot" } else { msg };
+            let id = r.commit_catalog(name, docs, m).map_err(rt)?;
+            print(&serde_json::json!({"branch": name, "head": id, "documents": n})).map_err(rt)
+        }
+        Some("diff") => {
+            let a = arg(3, "branch diff needs REPO BASE HEAD")?;
+            let b = arg(4, "branch diff needs REPO BASE HEAD")?;
+            print(&Repo::open(repo).map_err(rt)?.diff(a, b).map_err(rt)?).map_err(rt)
+        }
+        Some("merge") => {
+            let src = arg(3, "branch merge needs REPO FROM INTO [--strategy fail|ours|theirs]")?;
+            let dst = arg(4, "branch merge needs REPO FROM INTO [--strategy fail|ours|theirs]")?;
+            let strategy = match flag(args, "--strategy") {
+                None | Some("fail") => Strategy::Fail,
+                Some("ours") => Strategy::Ours,
+                Some("theirs") => Strategy::Theirs,
+                Some(_) => return Err(usage("--strategy must be fail, ours or theirs")),
+            };
+            let rep = Repo::open(repo)
+                .map_err(rt)?
+                .merge(src, dst, strategy, msg)
+                .map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            if rep.outcome == "conflicts" {
+                // Exit 1: the merge was refused; nothing was written.
+                return Err((1, format!("{} conflicting keys; nothing merged", rep.conflicts.len())));
+            }
+            Ok(())
+        }
+        Some("log") => {
+            let rev = arg(3, "branch log needs REPO BRANCH|COMMIT [--limit N]")?;
+            let limit = num::<usize>(args, "--limit").map_err(|e| usage(&e))?.unwrap_or(20);
+            print(&Repo::open(repo).map_err(rt)?.log(rev, limit).map_err(rt)?).map_err(rt)
+        }
+        Some("verify") => print(&Repo::open(repo).map_err(rt)?.verify().map_err(rt)?).map_err(rt),
+        _ => Err(usage(
+            "branch needs init, list, create, delete, commit, snapshot, diff, merge, log or verify",
+        )),
+    }
+}
+
 fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
     use nxdb::lessons::{LessonLimits, Lessons};
     let dir = args.get(2).map(Path::new).ok_or("lessons: missing <store-dir>")?;

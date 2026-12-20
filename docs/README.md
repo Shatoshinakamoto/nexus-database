@@ -3,6 +3,7 @@
 | Page | What it covers |
 |---|---|
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
+| [features/knowledge-branches.md](features/knowledge-branches.md) | Persistent knowledge branches: zero-copy branch, store snapshot, diff, three-way merge (UNXDB-1) |
 | [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40) |
 | [research/nxdb64b-https-cost.md](research/nxdb64b-https-cost.md) | NXDB-64b: TLS 1.3 costs about 0.4 ms per request; query 3.3-3.6 ms over HTTPS vs 117.6 ms for the old server |
 | [research/nxdb55-lessons-vs-catdb.md](research/nxdb55-lessons-vs-catdb.md) | NXDB-55: experience memory vs catdb's lessons on 300 error shapes: 1.5-5.1x faster per call, same 300/300 lookups, 17 % more bytes |
@@ -19,6 +20,7 @@
 | [research/nxdb57-sharing.md](research/nxdb57-sharing.md) | NXDB-57: snapshot sharing: 300/300 contexts identical in every mode; range mirror first answer 68 vs 1,072 ms for a pull with 16 % of the bytes; context route 7 % of the bytes |
 | [features/snapshot-sharing.md](features/snapshot-sharing.md) | Read-only snapshots, remote range mirrors, pulls and the snapshot endpoint |
 | [commands/nxdb-snapshot.md](commands/nxdb-snapshot.md) | `nxdb snapshot` subcommands and flags |
+| [commands/nxdb-branch.md](commands/nxdb-branch.md) | `nxdb branch` subcommands and flags (UNXDB-1) |
 | [commands/ci.md](commands/ci.md) | CI gates (tests, clippy, RustSec audit, gitleaks) and how to run them locally |
 | [research/nxdb-physics-bounds.md](research/nxdb-physics-bounds.md) | Per-token lower bounds for 671B MoE and TwIL-8B on laptop, desktop and GPU |
 | [research/twil-8b.md](research/twil-8b.md) | TwIL-8B facts, licence, verified hash, conversion and parity results |

@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (UNXDB-1 knowledge branches)
+
+### Added
+- `nxdb branch` (`knowledge_branch.rs`): persistent, content-addressed commits over document catalogs, zero-copy
+  branches, store snapshots, diff, log, verify, and a real three-way merge (merge base, conflicts refused or resolved
+  by `--strategy ours|theirs`). Replaces the in-memory `branch_proof::CatalogBranchStore` for real use (the audit's
+  STUB rows "Zero-Copy Catalog Branching" and "Three-Way Verified Catalog Merge"). `Store::doc_digests`.
+  Tests: 5 unit + `tests/branch_cli.rs` (real store build, teach, snapshot, diff, merge, conflict refused).
+
 ## 2026-12-20 (CI gates: clippy, RustSec audit, secret scan)
 
 ### Added

@@ -1,0 +1,78 @@
+# Knowledge branches (`nxdb branch`, UNXDB-1)
+
+## Overview
+Git-style branches over a document catalog: snapshot what a store holds, try changes on a branch (speculative facts,
+new learned pages), compare branches, and merge back only when the changes are wanted. Replaces the in-memory demo
+in `branch_proof.rs` (audit 2026-12-19: "Zero-Copy Catalog Branching" and "Three-Way Verified Catalog Merge" were
+STUB). Code: `crates/nxdb/src/knowledge_branch.rs`; command: [commands/nxdb-branch.md](../commands/nxdb-branch.md).
+
+## How it works
+A repository is a folder:
+
+| Path | Holds |
+|---|---|
+| `commits/<id>.json` | one immutable commit: `parents` (0, 1 or 2), `docs` (document key -> SHA-256 of its text), `message`, `unix_ms`; `<id>` is the SHA-256 of the file's exact bytes |
+| `refs/<branch>` | the commit id the branch points at |
+| `lock` | present while a writer changes refs |
+
+```mermaid
+graph LR
+  R[root] --> A[snapshot of store] --> B[main: operator note]
+  A --> C[learned: snapshot after teach]
+  B --> M[merge commit, parents B and C]
+  C --> M
+```
+
+- **Zero copy:** creating a branch writes one ref file; no commit, catalog or document is copied.
+- **Snapshot:** `snapshot` reads every verified partition of a routed store and commits its catalog
+  (`"<topic>#<doc id>"` -> text digest). A partition that fails its check refuses the snapshot.
+- **Three-way merge:** the merge base is the common ancestor nearest to both heads. Per key: a side that did not
+  change it takes the other side's version (including a delete); identical changes are kept; different changes are
+  conflicts. With `--strategy fail` (default) a conflict refuses the merge and writes nothing; `ours` / `theirs`
+  resolve it. A fast-forward moves the ref; merging an ancestor reports `up_to_date`.
+- **Ancestry proof:** a commit id hashes its parents' ids, so one id pins the whole history; `verify` re-checks it.
+
+## How it is secure
+| Threat | Control | Standard |
+|---|---|---|
+| Edited commit file | every read hashes the file and compares with its name; mismatch refuses the read, `verify` fails | NIST SI-7, CWE-345 |
+| Path traversal through names | branches `[A-Za-z0-9._-]{1,64}` not starting with `.`; ids 64 lowercase hex; keys 1..256 bytes, no control characters | CWE-22, CWE-20, CWE-117 |
+| Huge or growing files | reads capped through `take(cap+1)` (256 MiB commits, 128 B refs); at most 1,000,000 keys and 100,000-commit walks | CWE-400, CWE-367 |
+| Two writers racing | `lock` file created exclusively; refs move only if they still hold the commit read (compare-and-swap) | CWE-362 |
+| Torn writes | temp file, `sync_all`, rename, folder sync | CWE-662 |
+| Link planted at the repository path | `init` refuses an existing path; `open` refuses links for the folder and its subfolders | CWE-59 |
+| Other local users | folders 0700, files 0600 (Unix) | NIST AC-3, AC-6 |
+
+## How to use it
+```bash
+nxdb branch init repo
+nxdb branch snapshot repo main ./store -m "before learning"
+nxdb branch create repo learned
+nxdb store teach ./store --leaf rust/systems/nvme --file new.txt
+nxdb branch snapshot repo learned ./store
+nxdb branch diff repo main learned
+nxdb branch merge repo learned main          # exit 1 and nothing written on conflicts
+nxdb branch merge repo learned main --strategy theirs
+nxdb branch log repo main --limit 5
+nxdb branch verify repo
+```
+
+## Dependencies
+No new crate: `serde`/`serde_json` (pinned in Cargo.lock) for commit files, `sha2 =0.10.9` for ids. RustSec audit of
+the lock file clean on 2026-12-20 (`cargo audit --deny warnings`).
+
+## Limitations & known risks
+- A branch records which documents (by digest) a catalog holds; it does not store the texts and does not change a
+  store. Merging a branch does not teach or forget anything in a store yet (TODO: `apply` a merged catalog to a store).
+- The lock is a plain file: a crashed writer leaves it behind; remove `lock` after checking no writer runs.
+- Commits are not signed; integrity is against accidental or local edits, not against someone who can rewrite the
+  whole folder. Sign a head id with `nxdb sign` when it leaves the machine.
+
+## Troubleshooting
+| Message | Fix |
+|---|---|
+| `another writer holds the branch repository lock` | wait, or remove `<repo>/lock` if no `nxdb branch` runs |
+| `commit … does not match its hash` | the file was changed; restore it from a copy (`verify` lists the first bad one) |
+| `branch … changed while this command ran` | run the command again |
+| `partition … failed its check` on snapshot | run `nxdb store verify` on the store first |
+| `nothing changed` | the commit would not change the catalog |
