@@ -2,6 +2,12 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-PC-22 PC recheck)
+
+### Verified
+- NXDB-52b Windows store-writer jail passed on the PC after the e3951e5 fix: jail tests 2/2, desktop Teach /
+  Remember / Forget on a store on A:, journal ACL holds only the owner and the store-writer AppContainer SID.
+
 ## 2026-12-20 (NXDB-51 PC recheck)
 
 ### Verified
