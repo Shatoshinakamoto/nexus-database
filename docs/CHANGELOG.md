@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (fuzz harness for untrusted bytes)
+
+### Added
+- `tests/fuzz_untrusted_bytes.rs`: seeded mutation fuzzing (bit flips, overwrites, truncation, extension, spliced and
+  deleted spans) of partition files, store router/edits/journal files, body journals and checkpoints, signature and
+  rotation JSON, and branch commits. Runs in CI (1,500 / 400 / 300 / 1,500 cases); `NXDB_FUZZ_ITERS` for long runs.
+  20,000 cases per format: no panic; every accepted partition served its original bytes. Audit 2026-12-19 item 9.
+
 ## 2026-12-20 (POST /v1/snapshot/query focal context)
 
 ### Added

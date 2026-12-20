@@ -33,6 +33,17 @@ Full flag lists: [cargo test](https://doc.rust-lang.org/cargo/commands/cargo-tes
 Dangerous flags never used here: `cargo audit --ignore` without a reviewed reason, `gitleaks --exit-code 0`
 (would hide findings), `clippy -A` on whole lint groups.
 
+## Fuzzing untrusted bytes
+`tests/fuzz_untrusted_bytes.rs` runs inside the `test` gate with a fixed seed: mutated partition files (NXDBPRT1),
+store files (router, edits, edit journal), embodied body journals and checkpoints, signature and key-rotation JSON and
+knowledge-branch commits must never panic, and an accepted partition must serve only its original bytes. Longer runs:
+
+```bash
+NXDB_FUZZ_ITERS=20000 NXDB_FUZZ_SEED=42 cargo test --locked -p nxdb --test fuzz_untrusted_bytes -- --nocapture
+```
+A failure names the iteration and seeds to replay. 20,000 iterations per format took 70 s on 4 cloud cores
+(2026-12-20, no failures).
+
 ## Toolchain
 CI pins Rust 1.97.0 (`toolchain:` in each job). The runner's moving `stable` (1.100.1 on 2026-12-20) added clippy
 lints that failed unchanged code. Run the gates locally with the same version (`rustup toolchain install 1.97.0`,

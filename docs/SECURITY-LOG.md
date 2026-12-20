@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-20 — Mutation fuzzing of every untrusted file format in CI
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-20, CWE-125, CWE-400, CWE-835, CWE-345 (none filed)
+- **Severity:** none (test coverage; no defect found)
+- **Affected:** `crates/nxdb/tests/fuzz_untrusted_bytes.rs` (new); exercises `partition.rs`, `store*.rs`, `body*.rs`,
+  `sign.rs`, `key_rotation.rs`, `knowledge_branch.rs`
+- **What changed:** a seeded, dependency-free mutation fuzzer now runs in the CI test gate. Properties: no panic on any
+  mutated file; a partition that passes `verify_all` serves exactly its original segment bytes; a changed branch
+  commit never reads back.
+- **Why it is secure now:** NIST SA-11(8) dynamic analysis / SI-10 input validation are exercised on every push, not
+  only by hand-written cases.
+- **Verification:** 20,000 cases per format, 0 panics, 0 changed bytes served (70 s); in CI 3,700 cases in ~1.4 s.
+  Observation: about 24 % of partition mutations land in unused padding or after the last segment and are accepted;
+  the bytes served were checked equal to the originals in every such case.
+
 ## 2026-12-20 — CLI input caps enforced on the read, not a prior size check
 - **Type:** patch
 - **CVE / CWE / advisory:** CWE-367, CWE-400 (none filed)
