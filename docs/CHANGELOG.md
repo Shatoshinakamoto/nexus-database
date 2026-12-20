@@ -2,6 +2,17 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (NXDB-PC-22 Windows store-writer jail fix)
+
+### Fixed
+- Windows: a store write run inside the desktop's AppContainer jail (NXDB-52b) failed with `edit_refused`: the
+  owner-only ACL put on the new `edits.journal` named only the user, so the jailed writer lost access to its own
+  temp file and the rename was denied. `winacl.rs` now also keeps this process's own AppContainer SID when (and
+  only when) it runs in one; outside a jail the ACL is unchanged. This copy now differs from the engine copies.
+- A journal write or publish that fails now removes its `.edits.journal.tmp-*` file (test
+  `a_failed_publish_removes_its_temp_file`). `edit.lock` (lock file) and `*.nxdbp.next` (cleared or rolled forward
+  by the next edit under the lock) stay by design.
+
 ## 2026-12-20 (PC-NXDB-43-1 findings)
 
 ### Fixed

@@ -1,7 +1,11 @@
 //! Owner-only file permissions on Windows (CWE-732, NIST SP 800-53 AC-3 / AC-6, SC-12).
 //!
 //! COPY of nexus-engine `crates/nexus-embodb/src/winacl.rs` (also copied in nexus-catdb and nexus-sitelearn); keep
-//! the copies in step. Used here by sign.rs for the partition signing key (NXDB-10b).
+//! the copies in step. Used here by sign.rs for the partition signing key (NXDB-10b) and by every owner-only store
+//! and body file. DIFFERS from the engine copies since 2026-12-20 (NXDB-PC-22): when this process runs inside an
+//! AppContainer (the desktop's Windows store-writer jail, NXDB-52b), the owner-only DACL also names that
+//! AppContainer's SID, else the jailed writer locks itself out of the file it just made (a rename or reopen
+//! needs both the user check and the AppContainer check to pass).
 //!
 //! Purpose: on Unix the signing key is created with mode 0600. Windows has no mode bits, so a new file
 //! inherits its folder's ACL (on the owner's PC that included `Authenticated Users: Modify` and
@@ -18,6 +22,9 @@
 //!   folder from adding them back. Administrators and SYSTEM keep their privilege-based access
 //!   (take ownership / backup), which no DACL can remove.
 //! - Every buffer from the OS is freed exactly once (`LocalFree`, `CloseHandle`).
+//! - NXDB-PC-22: the only extra ACE is this token's own AppContainer SID (`TokenAppContainerSid`), present only
+//!   when the process already runs in that container. It adds no account: an AppContainer process also needs the
+//!   user ACE, and a normal process (no AppContainer) gets the one-ACE DACL exactly as before (NIST AC-6).
 //!
 //! Dependencies: `windows-sys` =0.61.2 (already pinned in Cargo.lock for tokio, mio and nexus-runtime;
 //! Microsoft-maintained raw bindings, no code of its own runs).
@@ -31,12 +38,13 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_ALL, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE, SET_ACCESS,
-    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
+    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_IS_USER, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, IsWellKnownSid, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid, ACL,
-    DACL_SECURITY_INFORMATION, NO_INHERITANCE, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
-    PSECURITY_DESCRIPTOR, PSID, SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY, TOKEN_USER,
+    EqualSid, GetTokenInformation, IsWellKnownSid, TokenAppContainerSid, TokenUser, WinBuiltinAdministratorsSid,
+    WinLocalSystemSid, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE, OWNER_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    TOKEN_APPCONTAINER_INFORMATION, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -50,10 +58,11 @@ impl Drop for Token {
     }
 }
 
-/// Returns the bytes of this process's `TOKEN_USER` (the SID lives inside the same buffer).
+/// Returns the bytes of this process's token information of class `class` (`TokenUser` or `TokenAppContainerSid`;
+/// the SID lives inside the same buffer).
 ///
-/// The buffer is a `Vec<u64>` so it is 8-byte aligned, as `TOKEN_USER` needs.
-fn token_user() -> io::Result<Vec<u64>> {
+/// The buffer is a `Vec<u64>` so it is 8-byte aligned, as `TOKEN_USER` and `TOKEN_APPCONTAINER_INFORMATION` need.
+fn token_info(class: i32) -> io::Result<Vec<u64>> {
     let mut h: HANDLE = null_mut();
     // SAFETY: GetCurrentProcess returns a pseudo-handle; the out pointer is valid.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut h) } == 0 {
@@ -63,18 +72,37 @@ fn token_user() -> io::Result<Vec<u64>> {
     let mut need: u32 = 0;
     // First call only asks for the size (it fails with ERROR_INSUFFICIENT_BUFFER by design).
     // SAFETY: null buffer with length 0 is the documented size query.
-    unsafe { GetTokenInformation(tok.0, TokenUser, null_mut(), 0, &mut need) };
-    // SECURITY: bound the size the OS asks for; a TOKEN_USER is well under 1 KiB (CWE-789).
+    unsafe { GetTokenInformation(tok.0, class, null_mut(), 0, &mut need) };
+    // SECURITY: bound the size the OS asks for; both structures plus their SID are well under 1 KiB (CWE-789).
     if need == 0 || need > 4096 {
         return Err(io::Error::other("token size"));
     }
     let mut buf = vec![0u64; (need as usize).div_ceil(8)];
-    // SAFETY: the buffer holds at least `need` bytes and is aligned for TOKEN_USER.
-    let ok = unsafe { GetTokenInformation(tok.0, TokenUser, buf.as_mut_ptr() as *mut c_void, need, &mut need) };
+    // SAFETY: the buffer holds at least `need` bytes and is aligned for the structure.
+    let ok = unsafe { GetTokenInformation(tok.0, class, buf.as_mut_ptr() as *mut c_void, need, &mut need) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(buf)
+}
+
+/// Returns the bytes of this process's `TOKEN_USER`.
+fn token_user() -> io::Result<Vec<u64>> {
+    token_info(TokenUser)
+}
+
+/// Returns the bytes of this process's `TOKEN_APPCONTAINER_INFORMATION` when it runs inside an AppContainer, else
+/// `None` (a normal token answers with a NULL SID). An error asking is treated as "no AppContainer": the DACL then
+/// holds the user ACE only, which is the stricter result (fail closed, CWE-732).
+fn token_app_container() -> Option<Vec<u64>> {
+    let buf = token_info(TokenAppContainerSid).ok()?;
+    // SAFETY: `buf` was filled by GetTokenInformation(TokenAppContainerSid) and is aligned for the structure.
+    let sid = unsafe { (*(buf.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION)).TokenAppContainer };
+    if sid.is_null() {
+        None
+    } else {
+        Some(buf)
+    }
 }
 
 /// Replaces the DACL of `path` with one ACE: full control for the current user, nothing inherited.
@@ -137,22 +165,31 @@ fn restrict(path: &Path, inheritance: u32) -> io::Result<()> {
     // SAFETY: `buf` was filled by GetTokenInformation(TokenUser) and is aligned; the SID pointer it holds
     // points inside `buf`, which outlives every use below.
     let sid = unsafe { (*(buf.as_ptr() as *const TOKEN_USER)).User.Sid };
-    let ea = EXPLICIT_ACCESS_W {
+    let entry = |trustee: PSID, kind| EXPLICIT_ACCESS_W {
         grfAccessPermissions: GENERIC_ALL,
-        // SECURITY: SET_ACCESS + a NULL old ACL = the new DACL holds this one entry only.
+        // SECURITY: SET_ACCESS + a NULL old ACL = the new DACL holds only the entries passed below.
         grfAccessMode: SET_ACCESS,
         grfInheritance: inheritance,
         Trustee: TRUSTEE_W {
             pMultipleTrustee: null_mut(),
             MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
             TrusteeForm: TRUSTEE_IS_SID,
-            TrusteeType: TRUSTEE_IS_USER,
-            ptstrName: sid as *mut u16,
+            TrusteeType: kind,
+            ptstrName: trustee as *mut u16,
         },
     };
+    let mut entries = vec![entry(sid, TRUSTEE_IS_USER)];
+    // SECURITY (NXDB-PC-22): inside an AppContainer, also keep this process's own container SID, so the jailed
+    // writer can still rename / reopen the file it just restricted. Never any other SID (NIST AC-6, CWE-732).
+    let container = token_app_container();
+    if let Some(c) = &container {
+        // SAFETY: as in `token_app_container`; the SID points inside `c`, which outlives every use below.
+        let csid = unsafe { (*(c.as_ptr() as *const TOKEN_APPCONTAINER_INFORMATION)).TokenAppContainer };
+        entries.push(entry(csid, TRUSTEE_IS_UNKNOWN));
+    }
     let mut acl: *mut ACL = null_mut();
-    // SAFETY: one valid entry, no old ACL; `acl` is freed with LocalFree below.
-    let rc = unsafe { SetEntriesInAclW(1, &ea, null(), &mut acl) };
+    // SAFETY: `entries` holds 1 or 2 valid entries, no old ACL; `acl` is freed with LocalFree below.
+    let rc = unsafe { SetEntriesInAclW(entries.len() as u32, entries.as_ptr(), null(), &mut acl) };
     if rc != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(rc as i32));
     }

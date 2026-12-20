@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-20 — Owner-only ACL keeps the jailed writer's AppContainer SID (NXDB-PC-22)
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-732 (permissions), CWE-459 (leftover temp file)
+- **Severity:** no CVSS (availability bug in a new jail, no exposure); KEV n/a
+- **Affected:** `crates/nxdb/src/winacl.rs`, `crates/nxdb/src/store_journal.rs` (Windows store writes in the
+  NXDB-52b AppContainer)
+- **What changed:** `restrict_to_owner` / `restrict_dir_to_owner` add a second ACE for this token's own
+  AppContainer SID (`TokenAppContainerSid`) when the process runs in an AppContainer; a normal process still gets the
+  single user ACE. A failed journal write or rename removes its temp file.
+- **Why it is secure now:** no account is added: an AppContainer process must pass both the user check and the
+  container check, and the container is the per-store jail itself (NIST AC-6). Taught text no longer lingers in a
+  temp file after a refused edit.
+- **Verification:** `cargo test -p nxdb` (lib 454 pass, all integration tests pass), Windows cross-check
+  `cargo check -p nxdb --lib --tests --target x86_64-pc-windows-gnu` clean; behaviour on Windows = PC recheck of
+  NXDB-PC-22.
+
 ## 2026-12-20 — Receipt-log witness and revocation mirror (NXDB-58.46/47)
 - **Type:** hardening (new routes, off unless a master key is pinned)
 - **CVE / CWE / advisory:** none; designed against CWE-345, CWE-347, CWE-294, CWE-400, CWE-636; NIST AU-9/AU-10/SI-7

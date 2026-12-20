@@ -481,10 +481,27 @@ impl Journal {
 }
 
 /// A new file written whole: temp file in the same folder, synced, then renamed over `path` (folder synced on Unix).
+///
+/// NXDB-PC-22: a write or publish that fails removes its temp file (Drop), so a refused edit leaves no
+/// `.edits.journal.tmp-*` with taught text behind (CWE-459).
 struct NewFile {
     tmp: std::path::PathBuf,
     dest: std::path::PathBuf,
-    f: File,
+    /// `None` once `publish` took the handle.
+    f: Option<File>,
+    /// Set after the rename: the temp path no longer exists and must not be removed.
+    published: bool,
+}
+
+impl Drop for NewFile {
+    fn drop(&mut self) {
+        if !self.published {
+            // SECURITY: close the handle first (Windows cannot delete an open file), then remove the leftover temp
+            // file; an error here only means it is already gone (CWE-459).
+            self.f.take();
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
 }
 
 impl NewFile {
@@ -514,21 +531,28 @@ impl NewFile {
         Ok(NewFile {
             tmp,
             dest: dest.to_path_buf(),
-            f,
+            f: Some(f),
+            published: false,
         })
     }
 
     fn write(&mut self, b: &[u8]) -> Result<(), String> {
-        self.f
-            .write_all(b)
-            .map_err(|_| format!("cannot write {}", name_of(&self.dest)))
+        let name = name_of(&self.dest);
+        match self.f.as_mut() {
+            Some(f) => f.write_all(b).map_err(|_| format!("cannot write {name}")),
+            None => Err(format!("cannot write {name}")),
+        }
     }
 
-    fn publish(self) -> Result<(), String> {
-        let err = |_| format!("cannot write {}", name_of(&self.dest));
-        self.f.sync_all().map_err(err)?;
-        drop(self.f);
+    fn publish(mut self) -> Result<(), String> {
+        let name = name_of(&self.dest);
+        let err = |_| format!("cannot write {name}");
+        let f = self.f.take().ok_or_else(|| format!("cannot write {name}"))?;
+        f.sync_all().map_err(err)?;
+        drop(f);
+        // On failure `self` drops here and its Drop removes the temp file.
         std::fs::rename(&self.tmp, &self.dest).map_err(err)?;
+        self.published = true;
         #[cfg(unix)]
         if let Some(d) = self.dest.parent() {
             File::open(d).and_then(|d| d.sync_all()).map_err(err)?;
@@ -752,6 +776,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// NXDB-PC-22: a publish that cannot rename leaves no temp file with journal bytes behind (CWE-459).
+    #[test]
+    fn a_failed_publish_removes_its_temp_file() {
+        let d = tmp("leftover");
+        let dest = d.join("edits.journal");
+        // A non-empty folder at the destination makes the rename fail on every OS.
+        std::fs::create_dir_all(dest.join("x")).unwrap();
+        let mut w = NewFile::create(&dest).unwrap();
+        w.write(b"taught text").unwrap();
+        assert!(w.publish().is_err());
+        let left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("edits.journal")], "{left:?}");
+        // A dropped, never-published file is removed too.
+        let other = d.join("other.journal");
+        let mut w = NewFile::create(&other).unwrap();
+        w.write(b"x").unwrap();
+        drop(w);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn base(g: u64) -> Base {
