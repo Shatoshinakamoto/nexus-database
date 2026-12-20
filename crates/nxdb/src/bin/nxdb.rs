@@ -234,26 +234,45 @@ fn kind_of(k: &str) -> Option<SegmentKind> {
     serde_json::from_value(serde_json::Value::String(k.to_string())).ok()
 }
 
-/// Reads a JSON file with a size cap. SECURITY: cap before reading (CWE-400).
-/// Reads a small untrusted JSON file (a done spec or a proof): at most 1 MiB, checked before reading (CWE-400),
+/// Reads a small untrusted JSON file (a done spec or a proof): at most 1 MiB, capped on the read (CWE-400, CWE-367),
 /// then parsed. Errors are usage errors that name only `what`, never the file's content (CWE-209).
 fn read_small_json(p: &str, what: &str) -> Result<serde_json::Value, (u8, String)> {
-    let len = std::fs::metadata(p)
-        .map_err(|_| (1u8, format!("cannot read {p}")))?
-        .len();
-    if len > 1 << 20 {
-        return Err((2u8, format!("{what} must be at most 1 MiB\n{USAGE}")));
-    }
-    let text = std::fs::read_to_string(p).map_err(|_| (1u8, format!("cannot read {p}")))?;
+    let bytes = match read_capped_bytes(p, 1 << 20) {
+        Ok(b) => b,
+        Err(CapErr::TooBig) => return Err((2u8, format!("{what} must be at most 1 MiB\n{USAGE}"))),
+        Err(CapErr::Io) => return Err((1u8, format!("cannot read {p}"))),
+    };
+    let text = String::from_utf8(bytes).map_err(|_| (1u8, format!("{what} is not JSON")))?;
     serde_json::from_str(&text).map_err(|_| (1u8, format!("{what} is not JSON")))
 }
 
-fn read_json_file(p: &str) -> Result<String, String> {
-    let meta = std::fs::metadata(p).map_err(|_| format!("cannot read {p}"))?;
-    if meta.len() > MAX_JSON {
-        return Err(format!("{p} is larger than 64 MiB"));
+/// Why a capped read failed.
+enum CapErr {
+    Io,
+    TooBig,
+}
+
+/// Reads at most `cap` bytes of file `p`; a longer file is `TooBig`.
+///
+/// Security: the cap is enforced on the bytes read from the open handle (`take(cap + 1)`), not on a prior
+/// `metadata().len()`, so a file that grows between a size check and the read cannot bypass it (CWE-367, CWE-400).
+fn read_capped_bytes(p: &str, cap: u64) -> Result<Vec<u8>, CapErr> {
+    use std::io::Read;
+    let f = std::fs::File::open(p).map_err(|_| CapErr::Io)?;
+    let mut buf = Vec::new();
+    f.take(cap + 1).read_to_end(&mut buf).map_err(|_| CapErr::Io)?;
+    if buf.len() as u64 > cap {
+        return Err(CapErr::TooBig);
     }
-    std::fs::read_to_string(p).map_err(|_| format!("cannot read {p}"))
+    Ok(buf)
+}
+
+fn read_json_file(p: &str) -> Result<String, String> {
+    match read_capped_bytes(p, MAX_JSON) {
+        Ok(b) => String::from_utf8(b).map_err(|_| format!("cannot read {p}")),
+        Err(CapErr::TooBig) => Err(format!("{p} is larger than 64 MiB")),
+        Err(CapErr::Io) => Err(format!("cannot read {p}")),
+    }
 }
 
 /// Returns every value that follows `--name` (the flag may repeat).
@@ -2976,11 +2995,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let val_arg = args.get(4).ok_or_else(|| usage("engram put needs <value-or-@file>"))?;
                 let key = engram_nvme_table::parse_engram_key(key_raw).map_err(|e| usage(&e))?;
                 let payload = if let Some(fp) = val_arg.strip_prefix('@') {
-                    let meta = std::fs::metadata(fp).map_err(|_| rt("cannot read engram payload file".into()))?;
-                    if meta.len() > engram_nvme_table::MAX_PAYLOAD_BYTES as u64 {
-                        return Err(usage("engram payload file exceeds 16 MiB cap"));
+                    // SECURITY: cap enforced on the read itself (CWE-367, CWE-400).
+                    match read_capped_bytes(fp, engram_nvme_table::MAX_PAYLOAD_BYTES as u64) {
+                        Ok(b) => b,
+                        Err(CapErr::TooBig) => return Err(usage("engram payload file exceeds 16 MiB cap")),
+                        Err(CapErr::Io) => return Err(rt("cannot read engram payload file".into())),
                     }
-                    std::fs::read(fp).map_err(|_| rt("cannot read engram payload file".into()))?
                 } else {
                     val_arg.as_bytes().to_vec()
                 };

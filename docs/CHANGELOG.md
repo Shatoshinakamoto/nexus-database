@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (CLI capped reads)
+
+### Fixed
+- `nxdb` CLI JSON inputs (64 MiB / 1 MiB caps) and `engram put @file` (16 MiB) enforced their caps with a
+  `metadata().len()` check before reading; the cap now applies to the bytes read (audit 2026-12-19 TOCTOU list; the
+  library cases in that list were already fixed).
+
 ## 2026-12-20 (signing-key rotation)
 
 ### Added

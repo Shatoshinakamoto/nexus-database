@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-20 — CLI input caps enforced on the read, not a prior size check
+- **Type:** patch
+- **CVE / CWE / advisory:** CWE-367, CWE-400 (none filed)
+- **Severity:** low (local operator input; a file growing during the read could exceed a memory cap); no CVSS scored
+- **Affected:** `crates/nxdb/src/bin/nxdb.rs` (`read_json_file`, `read_small_json`, `engram put @file`)
+- **What changed:** one helper `read_capped_bytes` reads through `take(cap + 1)` and refuses anything longer.
+- **Why it is secure now:** the cap bounds the bytes actually read from the open handle (CWE-367 / CWE-400).
+- **Verification:** `cargo test -p nxdb --tests --examples` 571 passed (incl. `fullstack_cli_persistence` engram
+  @file path); clippy `-D warnings` clean.
+
 ## 2026-12-20 — Signing-key rotation with dual-signed statements and retired keys
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-345, CWE-347, CWE-732, CWE-367 (none filed)
