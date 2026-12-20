@@ -30,8 +30,11 @@
 //   - All-or-nothing filling: one refused handle refuses the whole template.
 //   - The use log records field name, target, time and outcome; never a value (CWE-532).
 //   - Errors are fixed codes (CWE-209). Model-supplied names and targets are allow-list validated (CWE-20).
-//   - TODO(security): values are plain `String`s in memory while in use; a zeroizing buffer and an OS keyring for
-//     the key file are follow-ups (as in embodb).
+//   - Key sealing (audit 2026-12-19 item 12): on Windows the key file is DPAPI-sealed to the user
+//     (`nxdb-vault.key.dpapi`, crate::keyseal; an older clear key file is sealed and removed on first open); on Linux
+//     a systemd credential (`$CREDENTIALS_DIRECTORY/nxdb-vault.key`, TPM-sealed with `systemd-creds --with-key=tpm2`)
+//     is used before any key file. Elsewhere the clear owner-only file remains (accepted risk, SECURITY-LOG).
+//   - TODO(security): values are plain `String`s in memory while in use; a zeroizing buffer is a follow-up.
 // Dependencies: ring (AEAD, CSPRNG; pinned in Cargo.toml), serde, serde_json; crate::body, crate::body_records,
 //          crate::winacl (Windows owner-only ACLs).
 // =============================================================================
@@ -54,8 +57,14 @@ pub const KIND_RATE: &str = "vault_rate";
 pub const KIND_USE: &str = "vault_use";
 /// Records kind of the fill id counter.
 pub const KIND_META: &str = "vault_meta";
-/// Key file name inside the key folder.
+/// Key file name inside the key folder (clear 32 bytes, owner-only; Unix and macOS).
 pub const VAULT_KEY_FILE: &str = "nxdb-vault.key";
+/// DPAPI-sealed key file name inside the key folder (Windows).
+pub const VAULT_KEY_SEALED_FILE: &str = "nxdb-vault.key.dpapi";
+/// Name of the systemd credential that carries the key (`LoadCredentialEncrypted=nxdb-vault.key:...`).
+pub const VAULT_KEY_CREDENTIAL: &str = "nxdb-vault.key";
+/// `keyseal` purpose of the vault key.
+const SEAL_PURPOSE: &str = "body-vault-key";
 /// Largest value, in bytes (as embodb).
 pub const MAX_VALUE: usize = 4096;
 /// Most handles one template may hold (as embodb).
@@ -197,34 +206,130 @@ pub fn handles(template: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Loads the vault key from `dir`, creating the folder and a fresh 256-bit key on first use (owner-only).
-/// `body_dir` is the body the key protects: a key folder inside it is refused, so a copied body never carries
-/// its own key.
+/// Loads the vault key, creating the folder and a fresh 256-bit key on first use.
+///
+/// Where the key comes from, first match wins:
+/// 1. the systemd credential `$CREDENTIALS_DIRECTORY/nxdb-vault.key` (32 bytes) when the process runs as a
+///    service with `LoadCredentialEncrypted=` (TPM-sealed by `systemd-creds encrypt --with-key=tpm2`);
+/// 2. `dir/nxdb-vault.key.dpapi` (Windows: DPAPI-sealed to the user);
+/// 3. `dir/nxdb-vault.key` (clear, owner-only). On Windows it is sealed into the `.dpapi` file and removed;
+/// 4. a new key: on Windows only the sealed file is written, elsewhere the owner-only clear file.
+///
+/// `body_dir` is the body the key protects: a key folder (or credential folder) inside it is refused, so a copied
+/// body never carries its own key.
 ///
 /// # Errors
-/// `io`, `bad_key` (wrong length or type, or on Windows owned by another account), `entropy`, `key_in_body`.
+/// `io`, `bad_key` (wrong length or type, a sealed file that does not open for this user, or on Windows a file
+/// owned by another account), `entropy`, `key_in_body`.
 pub fn load_or_create_key(dir: &Path, body_dir: &Path) -> Result<[u8; 32], String> {
+    let cred = std::env::var_os("CREDENTIALS_DIRECTORY").map(std::path::PathBuf::from);
+    load_or_create_key_from(dir, body_dir, cred.as_deref())
+}
+
+/// Reads a regular file of at most `cap` bytes without following a link (CWE-59, CWE-400).
+fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    let m = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("io".into()),
+    };
+    if !m.file_type().is_file() || m.len() > cap {
+        return Err("bad_key".into());
+    }
+    #[cfg(windows)]
+    {
+        // SECURITY: a key file planted by another account is refused (CWE-283).
+        if !crate::winacl::owned_by_current_user(path).map_err(|_| "io".to_string())? {
+            return Err("bad_key".into());
+        }
+        crate::winacl::restrict_to_owner(path).map_err(|_| "io".to_string())?;
+    }
+    use std::io::Read;
+    let mut b = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(cap + 1).read_to_end(&mut b))
+        .map_err(|_| "io".to_string())?;
+    if b.len() as u64 > cap {
+        return Err("bad_key".into());
+    }
+    Ok(Some(b))
+}
+
+/// Writes a new owner-only file (create-new: never replaces an existing one) and syncs it.
+fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // SECURITY: owner-only key (CWE-732).
+        o.mode(0o600);
+    }
+    use std::io::Write;
+    let mut f = o.open(path).map_err(|_| "io".to_string())?;
+    #[cfg(windows)]
+    if crate::winacl::restrict_to_owner(path).is_err() {
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return Err("io".into());
+    }
+    if f.write_all(bytes).and_then(|_| f.sync_all()).is_err() {
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return Err("io".into());
+    }
+    Ok(())
+}
+
+/// Seals `key` into `sealed` (Windows), checking the blob opens again before it counts as written.
+fn write_sealed(sealed: &Path, key: &[u8; 32]) -> Result<(), String> {
+    let blob = crate::keyseal::seal(key, SEAL_PURPOSE).ok_or_else(|| "io".to_string())?;
+    if crate::keyseal::unseal(&blob, SEAL_PURPOSE).as_deref() != Some(&key[..]) {
+        return Err("io".into());
+    }
+    write_new_private(sealed, &blob)
+}
+
+/// `load_or_create_key` with the credential folder given (None = no systemd credential).
+pub fn load_or_create_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<[u8; 32], String> {
     // SECURITY: the key never lives in the folder it protects (NIST SC-12, SC-28).
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     if abs(dir).starts_with(abs(body_dir)) {
         return Err("key_in_body".into());
     }
-    let path = dir.join(VAULT_KEY_FILE);
-    if let Ok(m) = std::fs::symlink_metadata(&path) {
-        // SECURITY: a regular 32-byte file only; never follow a link (CWE-59).
-        if !m.file_type().is_file() || m.len() != 32 {
-            return Err("bad_key".into());
+    // 1. systemd credential (decrypted by systemd into a private, per-service folder; TPM-bound when sealed so).
+    if let Some(c) = cred_dir {
+        if abs(c).starts_with(abs(body_dir)) {
+            return Err("key_in_body".into());
         }
-        #[cfg(windows)]
-        {
-            if !crate::winacl::owned_by_current_user(&path).map_err(|_| "io".to_string())? {
-                return Err("bad_key".into());
-            }
-            crate::winacl::restrict_to_owner(&path).map_err(|_| "io".to_string())?;
+        if let Some(b) = read_regular(&c.join(VAULT_KEY_CREDENTIAL), 32)? {
+            return b.try_into().map_err(|_| "bad_key".to_string());
         }
-        let b = std::fs::read(&path).map_err(|_| "io".to_string())?;
-        return b.try_into().map_err(|_| "bad_key".to_string());
     }
+    let sealed = dir.join(VAULT_KEY_SEALED_FILE);
+    let path = dir.join(VAULT_KEY_FILE);
+    // 2. sealed key (only Windows writes one; elsewhere it cannot be opened and is refused, never ignored).
+    if let Some(blob) = read_regular(&sealed, crate::keyseal::MAX_SEALED_BYTES as u64)? {
+        let k = crate::keyseal::unseal(&blob, SEAL_PURPOSE).ok_or_else(|| "bad_key".to_string())?;
+        let key: [u8; 32] = k.try_into().map_err(|_| "bad_key".to_string())?;
+        // A clear copy left by an interrupted migration is removed once the sealed one is known to open.
+        if crate::keyseal::available() && path.exists() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Ok(key);
+    }
+    // 3. clear key file (as written before sealing existed, and on platforms without sealing).
+    if let Some(b) = read_regular(&path, 32)? {
+        let key: [u8; 32] = b.try_into().map_err(|_| "bad_key".to_string())?;
+        if crate::keyseal::available() {
+            // SECURITY: migrate to the sealed form, then remove the clear key (CWE-312). The clear file is only
+            // removed after the sealed one is on disk and opens, so a crash leaves at least one usable key.
+            write_sealed(&sealed, &key)?;
+            std::fs::remove_file(&path).map_err(|_| "io".to_string())?;
+        }
+        return Ok(key);
+    }
+    // 4. new key.
     let made_dir = !dir.exists();
     std::fs::create_dir_all(dir).map_err(|_| "io".to_string())?;
     #[cfg(windows)]
@@ -236,24 +341,12 @@ pub fn load_or_create_key(dir: &Path, body_dir: &Path) -> Result<[u8; 32], Strin
     let mut key = [0u8; 32];
     // SECURITY: OS CSPRNG (CWE-338).
     SystemRandom::new().fill(&mut key).map_err(|_| "entropy".to_string())?;
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // SECURITY: owner-only key (CWE-732).
-        o.mode(0o600);
+    if crate::keyseal::available() {
+        // SECURITY: on Windows the key is never written in clear (NIST SC-28).
+        write_sealed(&sealed, &key)?;
+    } else {
+        write_new_private(&path, &key)?;
     }
-    use std::io::Write;
-    let mut f = o.open(&path).map_err(|_| "io".to_string())?;
-    #[cfg(windows)]
-    if crate::winacl::restrict_to_owner(&path).is_err() {
-        drop(f);
-        let _ = std::fs::remove_file(&path);
-        return Err("io".into());
-    }
-    f.write_all(&key).map_err(|_| "io".to_string())?;
-    f.sync_all().map_err(|_| "io".to_string())?;
     Ok(key)
 }
 
@@ -628,6 +721,66 @@ mod tests {
 
     /// nexus-embodb's EMB-17 flow on a body: blind fill, policies, all-or-nothing, rate cap, leak scan, use log,
     /// and no plain value in any body file.
+    #[test]
+    fn key_sources_credential_sealed_and_clear() {
+        let t = tmp("keysrc");
+        let body_dir = t.0.join("body");
+        let keys = t.0.join("keys");
+        // New key: sealed only where the OS can seal, else the owner-only clear file.
+        let k1 = load_or_create_key_from(&keys, &body_dir, None).unwrap();
+        assert_eq!(keys.join(VAULT_KEY_SEALED_FILE).exists(), crate::keyseal::available());
+        assert_eq!(keys.join(VAULT_KEY_FILE).exists(), !crate::keyseal::available());
+        assert_eq!(load_or_create_key_from(&keys, &body_dir, None).unwrap(), k1);
+        #[cfg(unix)]
+        if !crate::keyseal::available() {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(keys.join(VAULT_KEY_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "clear key must be owner-only");
+        }
+        // A systemd credential wins over the key folder; a folder without the credential falls through.
+        let cred = t.0.join("creds");
+        std::fs::create_dir_all(&cred).unwrap();
+        assert_eq!(load_or_create_key_from(&keys, &body_dir, Some(&cred)).unwrap(), k1);
+        std::fs::write(cred.join(VAULT_KEY_CREDENTIAL), [9u8; 32]).unwrap();
+        assert_eq!(
+            load_or_create_key_from(&keys, &body_dir, Some(&cred)).unwrap(),
+            [9u8; 32]
+        );
+        // Wrong length credential, or a credential folder inside the body: refused, not skipped.
+        std::fs::write(cred.join(VAULT_KEY_CREDENTIAL), [9u8; 31]).unwrap();
+        assert_eq!(
+            load_or_create_key_from(&keys, &body_dir, Some(&cred)).unwrap_err(),
+            "bad_key"
+        );
+        assert_eq!(
+            load_or_create_key_from(&keys, &body_dir, Some(&body_dir.join("c"))).unwrap_err(),
+            "key_in_body"
+        );
+        // A sealed file that does not open for this user (or on a platform without sealing) is refused.
+        let other = t.0.join("other-keys");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join(VAULT_KEY_SEALED_FILE), b"not a sealed blob").unwrap();
+        assert_eq!(load_or_create_key_from(&other, &body_dir, None).unwrap_err(), "bad_key");
+        // Migration: a clear key from before sealing keeps working (and is sealed + removed where possible).
+        let old = t.0.join("old-keys");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(VAULT_KEY_FILE), [5u8; 32]).unwrap();
+        assert_eq!(load_or_create_key_from(&old, &body_dir, None).unwrap(), [5u8; 32]);
+        assert_eq!(old.join(VAULT_KEY_FILE).exists(), !crate::keyseal::available());
+        assert_eq!(load_or_create_key_from(&old, &body_dir, None).unwrap(), [5u8; 32]);
+        #[cfg(unix)]
+        {
+            // A link is never followed (CWE-59).
+            let ln = t.0.join("link-keys");
+            std::fs::create_dir_all(&ln).unwrap();
+            std::os::unix::fs::symlink(keys.join(VAULT_KEY_FILE), ln.join(VAULT_KEY_FILE)).unwrap();
+            assert_eq!(load_or_create_key_from(&ln, &body_dir, None).unwrap_err(), "bad_key");
+        }
+    }
+
     #[test]
     fn emb17_blind_fill_policies_and_no_plain_value_on_disk() {
         let t = tmp("flow");

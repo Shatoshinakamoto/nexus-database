@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-20 (vault key sealing)
+
+### Added
+- `keyseal.rs` (Windows DPAPI, user scope, purpose-bound) and new vault key sources in
+  `body_vault::load_or_create_key`. First comes a systemd credential `$CREDENTIALS_DIRECTORY/nxdb-vault.key`
+  (TPM-sealed with `systemd-creds --with-key=tpm2`), then `nxdb-vault.key.dpapi` on Windows, then the old clear
+  file. Windows writes new keys sealed only, and seals and removes an existing clear key on first open. Audit
+  2026-12-19 item 12. PC check NXDB-PC-24.
+
 ## 2026-12-20 (release SBOM, provenance, reproducible build)
 
 ### Added

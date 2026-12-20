@@ -194,6 +194,8 @@ pub mod tools;
 pub mod wear;
 #[cfg(windows)]
 mod winacl;
+/// Audit 2026-12-19 item 12: OS sealing of small secrets (Windows DPAPI) for the body vault key.
+pub mod keyseal;
 /// Windows physical-disk detection for storage::detect_class (NXDB-PC-8 findings).
 #[cfg(windows)]
 pub mod windisk;

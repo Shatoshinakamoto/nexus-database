@@ -110,7 +110,7 @@
 | [features/body-prospective.md](features/body-prospective.md) | Prospective memory (NXDB-58.19): signed, rate-limited triggers that add ledger tasks |
 | [features/body-receipts.md](features/body-receipts.md) | Signed action receipts and RFC 6962 daily digests (NXDB-58.23), byte-equal to embodb |
 | [features/body-effector.md](features/body-effector.md) | Effector ladder (NXDB-58.24): cheapest rung that works, cli to pixels |
-| [features/body-vault.md](features/body-vault.md) | Fact vault (NXDB-58.17): AES-256-GCM fields, blind form filling with handles, policies, leak scan |
+| [features/body-vault.md](features/body-vault.md) | Fact vault (NXDB-58.17): AES-256-GCM fields, blind form filling with handles, policies, leak scan; key sealed with DPAPI (Windows) or a TPM-sealed systemd credential |
 | [features/body-affordance.md](features/body-affordance.md) | Affordance manual (NXDB-58.20): observed control effects and reversibility predictions |
 | [features/body-doctwin.md](features/body-doctwin.md) | Document twin (NXDB-58.25): CSV / JSON / INI / Markdown units as handles, hash-checked replace, exact undo |
 | [features/body-voice.md](features/body-voice.md) | Voice bank and singing score (NXDB-58.7): signed speaker consent re-checked on every use, YIN range, score fit |

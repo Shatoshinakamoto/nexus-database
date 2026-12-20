@@ -1,5 +1,22 @@
 # Security log
 
+## 2026-12-20 — Body vault key sealed to the OS user (DPAPI) or the TPM (systemd credential)
+- **Type:** hardening (+ accepted risk)
+- **CVE / CWE / advisory:** CWE-312, CWE-522, CWE-59, CWE-226 (none filed)
+- **Severity:** none (no defect; reduces the impact of a copied key folder)
+- **Affected:** `crates/nxdb/src/keyseal.rs` (new), `body_vault.rs` (`load_or_create_key[_from]`), `Cargo.toml`
+  (windows-sys feature `Win32_Security_Cryptography`; same pinned version, no new crate)
+- **What changed:**
+  - Windows: vault keys are DPAPI-sealed and never written in clear. Existing clear keys are migrated: sealed,
+    re-opened to check, and only then removed. The OS plaintext buffer is zeroed before it is freed.
+  - Linux services: a TPM-sealed systemd credential is read first.
+  - A sealed file that does not open, or a bad credential, is an error, never a silent new key.
+- **Why it is secure now:** a copied key folder no longer decrypts the vault on another Windows account or machine,
+  and a Linux service's key can be bound to the TPM. This applies NIST SC-12 / SC-28.
+- **Accepted risk:** Linux and macOS without a credential keep the 0600 clear key file (as before).
+- **Verification:** body_vault and keyseal tests run on Linux (4 tests); the Windows cross-check
+  (`--target x86_64-pc-windows-gnu`) compiles clean. The Windows DPAPI run itself is PC check NXDB-PC-24 (open).
+
 ## 2026-12-20 — Release SBOM, signed build provenance, reproducible binaries
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-494, CWE-829 (none filed)

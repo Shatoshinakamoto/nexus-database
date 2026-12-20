@@ -19,7 +19,15 @@ Code: `crates/nxdb/src/body_vault.rs`. Records (kind, key -> value):
 * `vault_use` `{fill id:020}` -> one fill's log: time, target and (name, outcome) per handle, no values
 * `vault_meta` `ids` -> next fill id
 
-The 256-bit key is a separate owner-only file `nxdb-vault.key` in a key folder outside the body (`load_or_create_key` refuses a folder inside the body).
+The 256-bit key lives outside the body (`load_or_create_key` refuses a key folder or credential folder inside the
+body). It is found in this order, first match wins (audit 2026-12-19 item 12, `crates/nxdb/src/keyseal.rs`):
+
+| Source | Platform | Protection |
+|---|---|---|
+| `$CREDENTIALS_DIRECTORY/nxdb-vault.key` (32 bytes) | Linux service under systemd | `systemd-creds encrypt --with-key=tpm2` seals it to the machine's TPM (or `host+tpm2`); systemd decrypts it into the service's private credential folder at start |
+| `<key dir>/nxdb-vault.key.dpapi` | Windows | DPAPI, user scope, purpose-bound entropy: opens only for the same user on the same machine (TPM-backed where Windows protects DPAPI master keys with it) |
+| `<key dir>/nxdb-vault.key` (clear, 32 bytes) | Linux / macOS without a credential | owner-only file (0600). On Windows an existing clear file is sealed into the `.dpapi` file and then removed on the first open |
+| new key | all | Windows writes only the sealed file; elsewhere the owner-only clear file |
 
 Every change goes through `Body::stores_change`: the module reads the current records, decides, and returns the sets
 it wants; the body checks them and writes them as one journal record under the writer lock (all or none).
@@ -36,6 +44,7 @@ flowchart LR
 
 * Encryption (FIPS 197, SP 800-38D; CWE-311, CWE-312): AES-256-GCM via `ring`, a fresh random 96-bit nonce per write, the field name as associated data (a ciphertext moved to another field fails). Journal and checkpoint hold ciphertext only; a test scans every body file for the plain value.
 * Key handling (NIST SC-12, SC-28; CWE-59, CWE-732, CWE-338): CSPRNG key, owner-only file (0600 / owner-only ACL), links and foreign-owned key files refused, never inside the body folder.
+* Key sealing (NIST SC-28, CWE-312, CWE-522): Windows never writes the key in clear; a sealed file that does not open for this user, a wrong-length credential or a credential folder inside the body is an error (`bad_key` / `key_in_body`), never a silent fallback to a new key. A clear key is removed only after its sealed copy is on disk and opens.
 * Deny by default (NIST AC-3, AC-6; CWE-862, CWE-770): allow-listed targets (`site:*.example.com` never matches `example.com` or `evilexample.com`), `ask_first` needs the person's approval, per-field daily cap.
 * All or nothing: one refused handle refuses the whole template; malformed handles (also a bare `vault:`) fail closed.
 * Logging without values (CWE-532, NIST AU-2): name, target, time, outcome.
@@ -46,6 +55,22 @@ values are decoded fail-closed; errors are short fixed codes (CWE-209); the jour
 checked (NIST SI-7).
 
 ## 4. How to use it
+
+TPM-sealed key for a Linux service (systemd 250 or later):
+
+```sh
+# Make a key once (or reuse an existing nxdb-vault.key), then seal it to this machine's TPM.
+head -c 32 /dev/urandom > /run/nxdb-vault.key.raw
+systemd-creds encrypt --with-key=tpm2 --name=nxdb-vault.key /run/nxdb-vault.key.raw /etc/credstore.encrypted/nxdb-vault.key
+shred -u /run/nxdb-vault.key.raw
+# In the service unit:
+#   [Service]
+#   LoadCredentialEncrypted=nxdb-vault.key
+# The service then finds the key at $CREDENTIALS_DIRECTORY/nxdb-vault.key; no key file is written.
+```
+
+To move an existing clear key into a credential, encrypt that file instead of a new one. Otherwise every sealed
+value written with the old key is unreadable.
 
 ```rust
 use nxdb::{body::Body, body_vault::{load_or_create_key, Policy, Vault}};
@@ -66,7 +91,11 @@ ring (AES-256-GCM, SystemRandom), serde, serde_json: pinned nxdb dependencies; `
 
 ## 6. Limitations and known risks
 
-* Values are plain `String`s in memory while in use (TODO(security): zeroizing buffer, OS keyring for the key file; as embodb).
+* Values are plain `String`s in memory while in use (TODO(security): zeroizing buffer; as embodb).
+* Linux and macOS without a systemd credential still keep a clear owner-only key file (accepted risk; anyone who can
+  read the user's files can read it). macOS Keychain is not used.
+* A DPAPI-sealed key cannot move to another Windows account or machine. Back up the vault's values, not the key file.
+  A Windows password reset done by an administrator (not a change by the user) can make DPAPI blobs unreadable.
 * `forget` removes the field; its ciphertext stays in journal history until `forget_exact` (forget + `Body::trim`).
 * The daily cap counts successful uses kept in `vault_rate`; a clock that jumps backwards can undercount (pruning keeps the last 24 hours of the newest write).
 * `leak_scan` finds values of 4 bytes or more, case-insensitively; it cannot see paraphrases.
@@ -77,9 +106,9 @@ ring (AES-256-GCM, SystemRandom), serde, serde_json: pinned nxdb dependencies; `
 * `needs_approval`: an `ask_first` field without the person's approval.
 * `rate_limited`: the daily cap is used up.
 * `crypto`: wrong key, or a tampered or moved ciphertext.
-* `key_in_body`, `bad_key`: the key folder is inside the body, or the key file is not a regular 32-byte file of this user.
+* `key_in_body`, `bad_key`: the key or credential folder is inside the body; or the key file is not a regular 32-byte file of this user; or `nxdb-vault.key.dpapi` does not open for this user (another account or machine, or a damaged file); or a credential is not 32 bytes.
 
 ## 8. Test evidence
 
-`cargo test -p nxdb --offline --lib body_vault` (2 tests: blind fill with policies, all-or-nothing, rate cap and day roll, leak scan, use log, forget, no plain value in any body file; handle parsing, policy checks, wrong key and moved ciphertext); embodb's tests for the module are ported as Rust
+`cargo test -p nxdb --offline --lib body_vault keyseal` (4 tests; `key_sources_credential_sealed_and_clear`: credential first, fall-through, wrong-length and in-body credential refused, unopenable sealed file refused, clear-key migration, links refused; `keyseal` round trip / other purpose / tampered blob / oversized blob on Windows; Windows run is PC check NXDB-PC-24. Earlier 2 tests: blind fill with policies, all-or-nothing, rate cap and day roll, leak scan, use log, forget, no plain value in any body file; handle parsing, policy checks, wrong key and moved ciphertext); embodb's tests for the module are ported as Rust
 tests with the same inputs and answers. nexus-database keeps evidence in docs/research (no HistoryTest folder).
