@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 — PC-NXDB-41-1 passed on the PC
+
+### Changed
+- Plan row NXDB-41: SD 2.1 from NXDB partitions is byte-identical on the owner's PC as well (8-draw repeat control clean, 2 cases identical). The earlier PC failures were caused by faulty memory, not NXDB.
+
 ## 2026-12-21 (lookup tests on Windows)
 
 ### Fixed
