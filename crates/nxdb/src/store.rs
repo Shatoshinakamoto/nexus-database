@@ -72,6 +72,9 @@ mod research;
 // NXDB-56: hot / warm / archive tiers with use-based moves, sealed archives, detach and verified re-attach.
 #[path = "store_tiers.rs"]
 pub mod tiers;
+// Audit 2026-12-19 item 22: opt-in query-time word variants (plural / singular, -ing / -ed).
+#[path = "store_variants.rs"]
+pub mod variants;
 pub(crate) use edit::edits_in_force;
 // NXDB-38: research cache and document import.
 pub use import::{
@@ -996,6 +999,9 @@ pub struct QueryReport {
     /// Modelled read time of the selection on the store's drive class (for comparison with the benchmark).
     pub modelled_read_ms: f64,
     pub matches: Vec<Match>,
+    /// Audit 2026-12-19 item 22: the re-phrasing that answered when `path` is `variant` (`query_with_variants`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     /// Selected partitions that could not be read or failed their chunk check (shard names, at most 64). Their
     /// content is never used; a non-empty list means the answer may be missing documents (repair or rebuild them).
     pub partitions_unreadable: Vec<String>,
@@ -1551,6 +1557,7 @@ impl Store {
             read_ms: t1.elapsed().as_secs_f64() * 1e3,
             modelled_read_ms: sel.iter().map(|(p, _)| cost(*p)).sum::<f64>() * 1e3,
             matches: acc.matches,
+            variant: None,
             // SECURITY: damaged partitions are reported, not hidden (fail visible, NIST SI-7 (5)).
             partitions_unreadable: acc
                 .unreadable

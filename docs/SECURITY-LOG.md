@@ -1,5 +1,19 @@
 # Security log
 
+## 2026-12-21 — Query-time word variants: bounded and fail-closed
+- **Type:** hardening (new feature with its controls)
+- **CVE / CWE / advisory:** CWE-400, CWE-770 (none filed); no new dependencies
+- **Severity:** none known
+- **Affected:** `crates/nxdb/src/store_variants.rs`, `store.rs` (`QueryReport.variant`), `bin/nxdb.rs`
+  (`store query --variants`)
+- **What changed:** variant queries are capped (8 query words, 6 forms per word, at most 32 extra queries, CLI
+  range-checked 0..32); a variant query with a router error or unreadable partitions is never used; a plain
+  report with a router error is returned unchanged. Off by default.
+- **Why it is secure now:** extra work per request is bounded (NIST SC-5, CWE-400); unverified data never reaches
+  the answer (NIST SI-7).
+- **Verification:** `store::variants` unit test, `tests/store_variants.rs` (found only with variants, cap clamped),
+  local CI, Windows cross-check.
+
 ## 2026-12-21 — Per-chunk zstd compression (new dependency, decoder input checks)
 - **Type:** hardening (new feature with its controls) + accepted risk
 - **CVE / CWE / advisory:** CWE-409 (decompression bomb), CWE-345, CWE-20; no advisories for zstd 0.14.5,

@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 (query-time word variants, opt-in)
+
+### Added
+- `Store::query_with_variants` (module `store::variants`, `store_variants.rs`) and `nxdb store query --variants N`
+  (0..32, default 0): a query with no exact match is retried with common English inflections of its words that the
+  router knows; report path `variant`, field `variant`. Inflected queries found 50 -> 185 (seed 61) and 46 -> 179
+  (seed 62) of 200; exact queries unchanged (`docs/research/nxdb-word-variants.md`,
+  `scripts/bench/nxdb_word_variants.py`, `tests/store_variants.rs`). Audit 2026-12-19 item 22.
+
 ## 2026-12-21 (per-chunk zstd compression, opt-in)
 
 ### Added

@@ -2594,7 +2594,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut st = store::Store::open_with(Path::new(d), ram, mode).map_err(rt)?;
                     st.set_cache_mb(cache_mb);
                     let read_topics = args.iter().any(|a| a == "--read-topics");
-                    let r = st.query(q, max_sketch, k, limit, read_topics);
+                    // Audit 2026-12-19 item 22: `--variants N` (0..32, default 0 = off) retries a query with no exact
+                    // match in up to N inflected phrasings the store knows.
+                    let variants = bounded("--variants", 0, 0, store::variants::MAX_VARIANTS as u64)? as usize;
+                    let r = st.query_with_variants(q, max_sketch, k, limit, read_topics, variants);
                     // NXDB-38i: a router word table failure is an error, never an empty answer (fail closed).
                     if let Some(e) = &r.router_error {
                         return Err(rt(e.clone()));
