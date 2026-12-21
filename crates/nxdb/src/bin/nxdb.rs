@@ -1443,6 +1443,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             cfg.max_sketch = n("--max-sketch", cfg.max_sketch)?;
             cfg.sketch_stop = n("--sketch-stop", cfg.sketch_stop)?;
             cfg.span_reads = n("--span-reads", cfg.span_reads)?;
+            if let Some(v) = flag(args, "--min-overlap") {
+                cfg.min_overlap = v.parse().map_err(|_| usage("--min-overlap must be a number 0..=1"))?;
+            }
             cfg.scoring = match flag(args, "--scoring") {
                 None | Some("bm25") => compose::Scoring::Bm25,
                 Some("read-order") => compose::Scoring::ReadOrder,

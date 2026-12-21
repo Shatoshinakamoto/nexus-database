@@ -1,5 +1,16 @@
 # Security log
 
+## 2026-12-21 — Compose relevance floor (less unrelated text in prompts)
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-400, CWE-20; OWASP LLM01 (less unrelated retrieved text) (none filed)
+- **Severity:** low
+- **Affected:** `crates/nxdb/src/compose.rs` (`min_overlap`, `dropped_irrelevant`), `bin/nxdb.rs` (`--min-overlap`)
+- **What changed:** optional floor on shared content words for non-exact documents; range-checked 0..=1 (NaN
+  refused) in `ComposeCfg::validate`.
+- **Why it is secure now:** off-topic prompts carry far less store text (fewer tokens to process, less room for
+  injected text) (NIST SC-5); bad values fail closed (CWE-20).
+- **Verification:** `compose::tests::relevance_floor_drops_unrelated_documents_only`, study script, local CI.
+
 ## 2026-12-21 — Branch apply: content-addressed, preflighted store changes
 - **Type:** hardening (new feature with its controls)
 - **CVE / CWE / advisory:** CWE-345, CWE-20, CWE-400 (none filed); no new dependencies

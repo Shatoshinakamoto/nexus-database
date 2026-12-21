@@ -6,6 +6,7 @@
 | [`roadmap/OMASHEET-CONCEPTS.md`](./roadmap/OMASHEET-CONCEPTS.md) | Omasheet concepts plan (OMS, 2026-12-21): this repo's rows; full plan and `.nxs` format in nexus-engine. |
 | [features/knowledge-branches.md](features/knowledge-branches.md) | Persistent knowledge branches: zero-copy branch, store snapshot, diff, three-way merge (UNXDB-1) |
 | [features/network-server.md](features/network-server.md) | `nxdb serve` over HTTPS (TLS 1.3), tokens, limits, audit log, verified partition fetch, `NxdbClient`, signed body pack commons (NXDB-64 / 64b, NXDB-58.40), isolated tenants with quotas (`--tenants`) |
+| [research/nxdb-relevance-floor.md](research/nxdb-relevance-floor.md) | `compose --min-overlap`: 0.5 keeps every on-topic hit, off-topic context 974 -> 159 tokens (PC-20 finding); runtime chat default |
 | [research/nxdb-word-variants.md](research/nxdb-word-variants.md) | Opt-in query-time word variants (`store query --variants N`): inflected queries found 50 -> 185 / 46 -> 179 of 200, exact queries unchanged, ~40 ms more only on non-exact queries |
 | [research/nxdb-chunk-compression.md](research/nxdb-chunk-compression.md) | Per-chunk zstd: document text 87 % smaller, f16 weights 24 %, Q8 weights ~1 %; real-docs store 43 % smaller, same 300/300 answers, same query time |
 | [research/nxdb-verified-map-bench.md](research/nxdb-verified-map-bench.md) | Zero-copy verified memory map: warm verified reads at unchecked-mmap speed, 9-210x the verified chunk cache, each chunk hashed once |

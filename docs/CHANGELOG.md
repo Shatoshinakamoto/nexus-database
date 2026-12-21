@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 (compose relevance floor)
+
+### Added
+- `ComposeCfg::min_overlap` and `nxdb compose --min-overlap F` (0 = off): documents that do not hold the question
+  as written must share at least this share of its content words; report field `dropped_irrelevant`. PC check
+  NXDB-PC-20 finding (off-topic chat got unrelated store passages). 0.5: same on-topic hits, off-topic context
+  974 -> 159 tokens (`docs/research/nxdb-relevance-floor.md`, `scripts/bench/nxdb_relevance_floor.py`). The
+  nexus-engine chat hook passes 0.5 by default.
+
 ## 2026-12-21 — NXDB-41-2/41-3 passed in the cloud
 
 ### Changed

@@ -147,6 +147,12 @@ pub struct ComposeCfg {
     /// rarest run of words (`router::Index::spans`) as written; 0 turns the run search off (0..=64).
     #[serde(default = "default_span_reads")]
     pub span_reads: usize,
+    /// Relevance floor (PC check NXDB-PC-20, 2026-12-21: a bound store added unrelated passages to "What is the
+    /// capital of France?", 11.8 s to the first token on CPU). A document that does not hold the question as
+    /// written is kept only if it holds at least this share of the question's content words (and at least one).
+    /// 0 = off (default); 0.0..=1.0.
+    #[serde(default)]
+    pub min_overlap: f64,
 }
 
 /// Default of `ComposeCfg::span_reads` (also for settings saved before NXDB-38c).
@@ -176,6 +182,7 @@ impl Default for ComposeCfg {
             // phrase often repeats in other documents); p50 unchanged at 3.2 ms, p95 6.8 -> 14 ms.
             sketch_stop: 16,
             span_reads: DEFAULT_SPAN_READS,
+            min_overlap: 0.0,
         }
     }
 }
@@ -203,6 +210,10 @@ impl ComposeCfg {
         }
         if self.span_reads > MAX_SPAN_READS {
             return Err("span-reads must be 0..=64".into());
+        }
+        // SECURITY: range-checked (CWE-20); NaN fails the range test.
+        if !(0.0..=1.0).contains(&self.min_overlap) {
+            return Err("min-overlap must be 0..=1".into());
         }
         Ok(())
     }
@@ -249,6 +260,9 @@ pub struct Composed {
     pub docs_scored: usize,
     pub dropped_duplicates: usize,
     pub dropped_budget: usize,
+    /// Documents left out by the relevance floor (`min_overlap`).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub dropped_irrelevant: usize,
     pub route_ms: f64,
     pub compose_ms: f64,
 }
@@ -764,7 +778,28 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
     let (mut remaining, mut dups, mut over) = (cfg.budget_tokens, 0usize, 0usize);
     let mut seen_exact: HashSet<[u8; 32]> = HashSet::new();
     let mut kept_shingles: Vec<HashSet<u64>> = Vec::new();
-    for (s, c) in ranked.iter().take(cfg.max_chunks.saturating_mul(4)) {
+    // Relevance floor: content words a non-exact document must share with the question (0 = no floor).
+    let need = if cfg.min_overlap > 0.0 && !terms.is_empty() {
+        ((cfg.min_overlap * terms.len() as f64).ceil() as usize).max(1)
+    } else {
+        0
+    };
+    let mut irrelevant = 0usize;
+    let ranked: Vec<&(f64, &Cand)> = ranked
+        .iter()
+        .filter(|(_, c)| {
+            let keep = need == 0 || c.exact || terms.iter().filter(|t| c.toks.iter().any(|x| x == *t)).count() >= need;
+            if !keep {
+                irrelevant += 1;
+            }
+            keep
+        })
+        .collect();
+    for (s, c) in ranked
+        .iter()
+        .map(|r| (&r.0, &r.1))
+        .take(cfg.max_chunks.saturating_mul(4))
+    {
         if chunks.len() >= cfg.max_chunks || remaining < MIN_CHUNK_TOKENS {
             break;
         }
@@ -839,6 +874,7 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
         docs_scored: cands.len(),
         dropped_duplicates: dups,
         dropped_budget: over,
+        dropped_irrelevant: irrelevant,
         route_ms,
         compose_ms: t0.elapsed().as_secs_f64() * 1e3,
     })
@@ -1116,6 +1152,47 @@ mod tests {
         crate::store::build(&d.join("corpus.jsonl"), &d.join("store"), 4).unwrap();
         let st = Store::open(&d.join("store"), 64).unwrap();
         (d, st)
+    }
+
+    #[test]
+    fn relevance_floor_drops_unrelated_documents_only() {
+        let (d, st) = small_store("floor");
+        let off = ComposeCfg {
+            k: 4,
+            span_reads: 0,
+            ..Default::default()
+        };
+        let on = ComposeCfg {
+            min_overlap: 0.5,
+            ..off.clone()
+        };
+        // Off-topic: the topic path fills the context with whatever it read; the floor leaves it empty.
+        let q = "What is the capital of France?";
+        assert!(!compose(&st, q, &off).unwrap().chunks.is_empty());
+        let c = compose(&st, q, &on).unwrap();
+        assert!(c.chunks.is_empty() && c.dropped_irrelevant > 0, "{c:?}");
+        // On-topic, not as written: the documents sharing enough words stay.
+        let c = compose(&st, "which fruit do bakers put in pies", &on).unwrap();
+        assert!(c.chunks.iter().any(|ch| ch.doc == 12), "{c:?}");
+        // Exact documents are never dropped, even when the floor is 1.
+        let all = ComposeCfg {
+            min_overlap: 1.0,
+            ..off.clone()
+        };
+        assert!(compose(&st, "sweet fruit", &all)
+            .unwrap()
+            .chunks
+            .iter()
+            .any(|ch| ch.exact));
+        // SECURITY: out-of-range or NaN floors are refused (CWE-20).
+        for bad in [-0.1, 1.01, f64::NAN] {
+            let cfg = ComposeCfg {
+                min_overlap: bad,
+                ..off.clone()
+            };
+            assert!(compose(&st, q, &cfg).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
