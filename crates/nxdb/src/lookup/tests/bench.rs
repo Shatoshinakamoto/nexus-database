@@ -230,6 +230,28 @@ fn bench_lookup() {
                 all.push(r);
                 std::hint::black_box(sink);
             }
+            // ---- lookup.rs with map_rows (the verified map behind the normal Lookup API)
+            {
+                sys::drop_cache(&rows_file);
+                let rss0 = sys::rss();
+                let mapped = LookupConfig {
+                    map_rows: true,
+                    ..cfg(0, 0, 1)
+                };
+                let lk = Lookup::open(&m, &dir, &Placement::default(), mapped).unwrap();
+                let cold = single(&seq, |r| {
+                    std::hint::black_box(lk.read_row(tname, r).unwrap());
+                });
+                let warm = single(&seq, |r| {
+                    std::hint::black_box(lk.read_row(tname, r).unwrap());
+                });
+                let s = lk.stats();
+                let r = json!({"shape": shape, "row_bytes": rb, "workload": wl, "calls": calls, "path": "lookup_mapped",
+                    "cold": cold, "warm": warm, "rss_delta_bytes": sys::rss().saturating_sub(rss0),
+                    "bytes_read": s.bytes_verified});
+                println!("{r}");
+                all.push(r);
+            }
             // ---- existing uncached RowTable (verifies a chunk per read)
             sys::drop_cache(&rows_file);
             let mut rt = m.row_table(tname).unwrap();

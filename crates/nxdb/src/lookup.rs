@@ -406,6 +406,8 @@ struct Table {
     row_bytes: u64,
     seg_len: u64,
     chunk_bytes: u64,
+    /// Present when `LookupConfig::map_rows` is on.
+    map: Option<crate::partition_map::VerifiedMap>,
 }
 
 /// Where partitions live. `None` = the model folder itself.
@@ -427,6 +429,11 @@ pub struct LookupConfig {
     pub row_cache_bytes: usize,
     /// Threads that verify chunks of one batch (1..=`MAX_THREADS`).
     pub threads: usize,
+    /// Serve row tables from a read-only memory map (`partition_map::VerifiedMap`): each chunk is hashed once on
+    /// first touch, later reads copy straight from the page cache (no chunk cache). Default off.
+    /// SECURITY-WARNING (accepted risk, docs/features/partitions.md section 6): a map shows later changes to the
+    /// file, so turn this on only for row partitions in folders no other principal can write.
+    pub map_rows: bool,
 }
 
 impl Default for LookupConfig {
@@ -435,6 +442,7 @@ impl Default for LookupConfig {
             chunk_cache_bytes: 64 << 20,
             row_cache_bytes: 0,
             threads: 1,
+            map_rows: false,
         }
     }
 }
@@ -565,7 +573,20 @@ impl Lookup {
             if seg_len != t.bytes || chunk_bytes == 0 {
                 return Err(format!("{}: stored size differs from the schema", t.name));
             }
+            // The map is opened from the same path the pool verified (manifest, model hash, sizes) just above.
+            let map = if cfg.map_rows {
+                let vm = crate::partition_map::VerifiedMap::open(&rows_base.join(&t.part))
+                    .map_err(|e| format!("{}: cannot map rows: {e}", t.name))?;
+                // SECURITY: the mapped manifest must describe the same segment size the pool checked (CWE-345).
+                if vm.segment_len(&t.role) != Some(seg_len) {
+                    return Err(format!("{}: mapped rows differ from the checked partition", t.name));
+                }
+                Some(vm)
+            } else {
+                None
+            };
             tables.push(Table {
+                map,
                 id: tables.len() as u64,
                 name: t.name.clone(),
                 pool,
@@ -611,11 +632,21 @@ impl Lookup {
 
     /// Totals since open.
     pub fn stats(&self) -> LookupStats {
+        // Mapped tables verify chunks inside the map; count them here so the totals stay comparable.
+        let (mc, mb) = self
+            .tables
+            .iter()
+            .filter_map(|t| {
+                t.map
+                    .as_ref()
+                    .map(|m| (m.verified_chunks(), m.verified_chunks() * t.chunk_bytes))
+            })
+            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         LookupStats {
             rows_returned: self.rows_returned.load(Ordering::Relaxed),
             bytes_returned: self.bytes_returned.load(Ordering::Relaxed),
-            chunks_verified: self.chunks_verified.load(Ordering::Relaxed),
-            bytes_verified: self.bytes_verified.load(Ordering::Relaxed),
+            chunks_verified: self.chunks_verified.load(Ordering::Relaxed) + mc,
+            bytes_verified: self.bytes_verified.load(Ordering::Relaxed) + mb,
             expert_reads: self.expert_reads.load(Ordering::Relaxed),
             expert_bytes: self.expert_bytes.load(Ordering::Relaxed),
             chunk_cache: self.chunks.stats(),
@@ -689,6 +720,16 @@ impl Lookup {
     pub fn read_row(&self, table: &str, row: u64) -> Res<Vec<u8>> {
         let t = self.table(table)?;
         let (off, first, last) = Self::span(t, row)?;
+        if let Some(m) = &t.map {
+            // SECURITY: `slice` returns bytes only after every chunk they lie in matched its hash (NIST SI-7).
+            let out = m
+                .slice(&t.segment, off, t.row_bytes)
+                .map_err(|e| format!("chunk does not verify: {e}"))?
+                .to_vec();
+            self.rows_returned.fetch_add(1, Ordering::Relaxed);
+            self.bytes_returned.fetch_add(t.row_bytes, Ordering::Relaxed);
+            return Ok(out);
+        }
         if let Some(rc) = &self.rows_cache {
             if let Some(v) = rc.get(Self::row_key(t, row)) {
                 self.rows_returned.fetch_add(1, Ordering::Relaxed);
@@ -797,6 +838,27 @@ impl Lookup {
             rows: rows.len() as u64,
             ..BatchReport::default()
         };
+        if let Some(m) = &t.map {
+            let c0 = m.verified_chunks();
+            for (i, &r) in rows.iter().enumerate() {
+                let (off, _, _) = Self::span(t, r)?;
+                // SECURITY: verified slice, as in read_row (NIST SI-7).
+                let b = m
+                    .slice(&t.segment, off, t.row_bytes)
+                    .map_err(|e| format!("chunk does not verify: {e}"))?;
+                data[i * rb..(i + 1) * rb].copy_from_slice(b);
+            }
+            rep.chunks_verified = m.verified_chunks() - c0;
+            rep.bytes_verified = rep.chunks_verified * t.chunk_bytes;
+            rep.micros = t0.elapsed().as_micros() as u64;
+            self.rows_returned.fetch_add(rows.len() as u64, Ordering::Relaxed);
+            self.bytes_returned.fetch_add(total, Ordering::Relaxed);
+            return Ok(RowBatch {
+                row_bytes: t.row_bytes,
+                data,
+                report: rep,
+            });
+        }
         let v0 = (
             self.chunks_verified.load(Ordering::Relaxed),
             self.bytes_verified.load(Ordering::Relaxed),

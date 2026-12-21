@@ -241,6 +241,11 @@ impl VerifiedMap {
         Ok(&self.map.bytes()[a..a + len as usize])
     }
 
+    /// Length of segment `name`, if the partition has it.
+    pub fn segment_len(&self, name: &str) -> Option<u64> {
+        self.seg(name).ok().map(|s| s.length)
+    }
+
     /// Re-hashes every chunk verified so far and returns how many there were; a mismatch clears that chunk's bit and
     /// is reported (detects a file changed after it was verified, see the file header).
     pub fn recheck(&self) -> Result<u64> {

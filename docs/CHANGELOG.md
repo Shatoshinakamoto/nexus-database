@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 (lookup rows from the verified map)
+
+### Added
+- `LookupConfig::map_rows` (default off): `Lookup::read_row` / `read_rows` serve row tables from
+  `partition_map::VerifiedMap`. Warm reads 6-75x the 64 MiB verified chunk cache, each chunk hashed once
+  (`docs/research/nxdb-verified-map-bench.md`, bench path `lookup_mapped`). For owner-only folders.
+
 ## 2026-12-21 (catdb bridge manifests checked against their store)
 
 ### Added

@@ -57,7 +57,7 @@ partition roots in model.nxdbp and compare. Formal compliance is not claimed.
 let model = Model::open(&dir)?;
 let place = Placement { rows_dir: Some("/mnt/bigdrive/m1".into()), layers_dir: None };
 let lk = Arc::new(Lookup::open(&model, &dir, &place,
-    LookupConfig { chunk_cache_bytes: 256 << 20, row_cache_bytes: 16 << 20, threads: 4 })?);
+    LookupConfig { chunk_cache_bytes: 256 << 20, row_cache_bytes: 16 << 20, threads: 4, map_rows: false })?);
 let rows = lk.read_rows("per_layer_token_embd.weight", &token_ids)?;   // rows.row(i)
 let pf = Prefetcher::new(lk.clone(), 4);
 pf.submit("per_layer_token_embd.weight", &next_layer_keys)?;           // while this layer computes
@@ -68,12 +68,22 @@ Size the chunk cache to the touched working set (the whole table if it is small)
 working set gives no gain. Benchmark: `cargo test -p nxdb --release --lib lookup::tests::bench -- --ignored --nocapture`.
 No CLI command was added.
 
+Mapped rows (2026-12-21, opt-in): `LookupConfig { map_rows: true, ..Default::default() }` serves row tables from
+`partition_map::VerifiedMap` instead of the chunk cache. Each 64 KiB chunk is hashed once on first touch; later reads
+copy from the page cache. Warm single-row reads: 6-75x the chunk64 cache, every byte still checked
+([research](../research/nxdb-verified-map-bench.md)). Only for model folders no other account can write (section 6).
+Experts still use the verified chunk reads.
+
 ## 5. Dependencies
 
 None new (std, `model.rs`, `partition.rs`, sha2 through partition). One-line visibility change: `model::valid_part`
 is `pub(crate)`. CVE status: no third-party code added, nothing to look up (2026-12-14).
 
 ## 6. Limitations & known risks
+
+- `map_rows` (accepted risk): a memory map shows later changes to the file, so a chunk changed by another process
+  after it was verified is not caught, and a truncated file ends the process (SIGBUS / access violation). Keep it
+  off for shared, removable or network folders; `partition_map::VerifiedMap::recheck` re-hashes verified chunks.
 
 - Rows smaller than 64 KiB cost a whole chunk to verify: read amplification 3-25x against mmap in the measured shapes; RAM is the cache
   plus the OS page cache. Use only where integrity matters or where batch/prefetch help.

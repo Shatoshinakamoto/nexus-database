@@ -132,6 +132,7 @@ fn cfg(chunk: usize, row: usize, threads: usize) -> LookupConfig {
         chunk_cache_bytes: chunk,
         row_cache_bytes: row,
         threads,
+        map_rows: false,
     }
 }
 
@@ -406,4 +407,45 @@ fn concurrent_readers_get_identical_bytes() {
     for h in hs {
         h.join().unwrap();
     }
+}
+
+#[test]
+fn mapped_rows_equal_cached_rows_and_refuse_tampering() {
+    let (dir, m) = fixture("mapped");
+    let mapped = LookupConfig {
+        map_rows: true,
+        ..cfg(0, 0, 1)
+    };
+    let lk = Lookup::open(&m, &dir, &Placement::default(), mapped).unwrap();
+    for r in [0u64, 9, VOCAB - 1] {
+        assert_eq!(
+            lk.read_row("token_embd.weight", r).unwrap(),
+            synth_range(SEED_ROWS, r * ROW_B, ROW_B as usize)
+        );
+    }
+    let b = lk.read_rows("token_embd.weight", &[3, 3, 1]).unwrap();
+    assert_eq!(
+        b.row(0).unwrap(),
+        &synth_range(SEED_ROWS, 3 * ROW_B, ROW_B as usize)[..]
+    );
+    assert_eq!(b.row(1).unwrap(), b.row(0).unwrap());
+    assert_eq!(b.row(2).unwrap(), &synth_range(SEED_ROWS, ROW_B, ROW_B as usize)[..]);
+    assert!(lk.stats().chunks_verified > 0);
+    assert!(lk.read_row("token_embd.weight", VOCAB).is_err());
+    drop(lk);
+    // A flipped byte inside the rows segment is refused through the map.
+    let p = dir.join("rows.nxdbp");
+    let seg_off = crate::partition::PartitionReader::open(&p)
+        .unwrap()
+        .segment("token_embd.weight")
+        .unwrap()
+        .offset;
+    let mut bytes = std::fs::read(&p).unwrap();
+    bytes[seg_off as usize + 5] ^= 0x40;
+    std::fs::write(&p, &bytes).unwrap();
+    let lk = Lookup::open(&m, &dir, &Placement::default(), mapped).unwrap();
+    assert!(lk
+        .read_row("token_embd.weight", 0)
+        .unwrap_err()
+        .contains("does not verify"));
 }
