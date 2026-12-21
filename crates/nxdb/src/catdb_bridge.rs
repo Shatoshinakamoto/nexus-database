@@ -11,8 +11,12 @@
 //! - CWE-22 (Path Traversal): partition filenames in `parts/` are strictly matched
 //!   against `p` + 6 ASCII digits + `.nxdbp`; paths with `..` are rejected.
 //! - NIST SI-7 / CWE-345 (Data Authenticity): every partition is read through
-//!   `PartitionReader` (Merkle root + per-chunk SHA-256 verified), and persisted
-//!   `.dbrt` JSON manifests verify `manifest_sha256` on load.
+//!   `PartitionReader` (Merkle root + per-chunk SHA-256 verified). A persisted
+//!   `.dbrt` manifest's `manifest_sha256` is an UNKEYED digest: it catches accidental
+//!   corruption only, since anyone who edits the file can recompute it (audit
+//!   2026-12-19). Authenticity comes from `verify_against_store` (`catdb-bridge query
+//!   --store DIR`): every entry must name a verified partition root of that store and
+//!   carry a prefix of that partition's document text.
 //! - CWE-400 (Resource Bounds): snippet export enforces strict max-entry (`100,000`)
 //!   and byte caps (`64 MiB`).
 
@@ -294,6 +298,40 @@ impl DbrtBridgeManifest {
     }
 }
 
+impl DbrtBridgeManifest {
+    /// Checks this manifest against the NXDB store it claims to bridge: every entry must name the Merkle root of a
+    /// partition of `store_dir` (each partition chunk-verified on read), its document key must exist there, and its
+    /// snippet must be a prefix of that document's text in the same category. Returns the number of entries checked.
+    ///
+    /// # Errors
+    /// The store cannot be read or verified, or an entry has no match (the first one is named by key).
+    ///
+    /// # Security
+    /// Replaces trust in the unkeyed `manifest_sha256` with the store's own verified bytes (NIST SI-7, CWE-345).
+    pub fn verify_against_store(&self, store_dir: &Path) -> Result<usize, String> {
+        let truth = bridge_nxdb_store_dir(store_dir, 65_536)?;
+        let mut known: BTreeMap<(&str, &str), (&str, &str)> = BTreeMap::new();
+        for e in truth.categories.values().flatten() {
+            known.insert((e.nxdb_partition_sha256.as_str(), e.doc_key.as_str()), (e.category.as_str(), e.snippet.as_str()));
+        }
+        let mut n = 0usize;
+        for (cat, entries) in &self.categories {
+            for e in entries {
+                let ok = &e.category == cat
+                    && known
+                        .get(&(e.nxdb_partition_sha256.as_str(), e.doc_key.as_str()))
+                        .is_some_and(|(c, text)| *c == cat && text.starts_with(e.snippet.as_str()));
+                if !ok {
+                    // SECURITY: the key is store-derived text; Debug-quote it so it cannot inject lines (CWE-117).
+                    return Err(format!("bridge entry {:?} does not match the store (CWE-345)", e.doc_key));
+                }
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
 /// Query the bridged `.dbrt` view by category prefix + keyword.
 pub fn query_catdb_bridge<'a>(
     manifest: &'a DbrtBridgeManifest,
@@ -375,6 +413,14 @@ mod tests {
         bridged.save_atomic(&out_manifest).unwrap();
 
         let reloaded = DbrtBridgeManifest::load_from_path(&out_manifest).unwrap();
+        // Checked against the store itself: equal manifest passes; an edited snippet with a recomputed digest (which
+        // the unkeyed digest cannot catch) is refused.
+        assert!(reloaded.verify_against_store(&base).unwrap() > 0);
+        let mut forged = reloaded.clone();
+        let first = forged.categories.values_mut().next().unwrap().first_mut().unwrap();
+        first.snippet = "forged text".into();
+        forged.manifest_sha256 = compute_manifest_digest(&forged.source_nxdb_id, &forged.categories);
+        assert!(forged.verify_against_store(&base).unwrap_err().contains("does not match"));
         let hits = query_catdb_bridge(&reloaded, "systems/", "northpole");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].doc_key, "doc-102");

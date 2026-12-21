@@ -2,6 +2,13 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 (catdb bridge manifests checked against their store)
+
+### Added
+- `DbrtBridgeManifest::verify_against_store` and `nxdb catdb-bridge query --store DIR`: every entry must match a
+  verified partition of that store (root, document key, snippet prefix). The manifest's `manifest_sha256` is now
+  documented as an unkeyed corruption check, not tamper-proofing (audit 2026-12-19 finding).
+
 ## 2026-12-20 (topic guards: audit log, child-safety lock, expiry, whole words)
 
 ### Changed

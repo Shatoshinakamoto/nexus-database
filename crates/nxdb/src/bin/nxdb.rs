@@ -197,7 +197,7 @@ const USAGE: &str = "usage:
   nxdb engram get <store.nxengm> <key-hex-or-u64>
   nxdb engram inspect <store.nxengm>
   nxdb catdb-bridge export <store-dir> <out-manifest.json> [--max-snippet 64..65536]
-  nxdb catdb-bridge query <manifest.json> [--prefix CAT] [--keyword KW]
+  nxdb catdb-bridge query <manifest.json> [--prefix CAT] [--keyword KW] [--store DIR]   (--store: check every entry against that verified store)
   nxdb bandwidth-plan <required-gb> [--devices devices.json]
   nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]
   nxdb topic-guard define <guards.json> <topic-id> <kw1,kw2,...> [--disabled]
@@ -3232,6 +3232,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let prefix = flag(args, "--prefix").unwrap_or("");
                 let keyword = flag(args, "--keyword").unwrap_or("");
                 let manifest = catdb_bridge::DbrtBridgeManifest::load_from_path(manifest_path).map_err(rt)?;
+                // SECURITY: the manifest digest is unkeyed (corruption check only); with --store every entry is
+                // checked against that store's verified partitions before any hit is shown (CWE-345).
+                if let Some(store) = flag(args, "--store") {
+                    manifest.verify_against_store(Path::new(store)).map_err(rt)?;
+                }
                 let hits = catdb_bridge::query_catdb_bridge(&manifest, prefix, keyword);
                 print(&hits).map_err(rt)
             }

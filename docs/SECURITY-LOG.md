@@ -1,5 +1,17 @@
 # Security log
 
+## 2026-12-21 — catdb bridge: authenticity from the store, not an unkeyed digest
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-345, CWE-1068 (claim did not match the control) (none filed)
+- **Severity:** low (bridge manifests are local files; an edited one could show forged snippets)
+- **Affected:** `crates/nxdb/src/catdb_bridge.rs`, `bin/nxdb.rs` (`catdb-bridge query --store`)
+- **What changed:** new check of every manifest entry against the store's chunk-verified partitions; the module
+  header no longer calls the plain SHA-256 manifest digest an authenticity control.
+- **Why it is secure now:** with `--store`, a forged snippet with a recomputed digest is refused (NIST SI-7).
+  Without `--store` only accidental corruption is caught, as now documented.
+- **Verification:** `cargo test -p nxdb --lib -- catdb_bridge` (2 passed: the real manifest passes, an edited
+  snippet with a recomputed digest is refused); local CI.
+
 ## 2026-12-20 — Topic guards: change log, child-safety lock, expiry
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-778 (insufficient logging), CWE-284, CWE-185 (incorrect regular matching) (none filed)
