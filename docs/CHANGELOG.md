@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 — NXDB-41: SD 2.1 from partitions pixel-identical
+
+### Changed
+- Plan row NXDB-41: the real SD 2.1-base check (PC-NXDB-41-1) passed in the cloud with 0 differing bytes in 2 cases (nexus-engine run 2026-12-21_003903Z_runtime-nxdb41-sd-real_0b721be). The video model (41-2) and latent-cache resume (41-3) checks are still open.
+
 ## 2026-12-21 (query-time word variants, opt-in)
 
 ### Added
