@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 - Plan: omasheet concepts (OMS)
+### Added
+- [roadmap/OMASHEET-CONCEPTS.md](roadmap/OMASHEET-CONCEPTS.md): this repo's rows of the omasheet concepts plan (ideas from omasheet, MIT, no code copied); full
+  plan in nexus-engine `docs/roadmap/OMASHEET-CONCEPTS-PLAN.md`, shared `.nxs` format OMS-X1.
+
 ## 2026-12-21 — PC-NXDB-41-1 passed on the PC
 
 ### Changed
