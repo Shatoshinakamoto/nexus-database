@@ -2,6 +2,12 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 (lookup tests on Windows)
+
+### Fixed
+- `lookup` unit tests: the temp folder name held the debug text of an `Instant`, whose `:` Windows refuses (os error
+  267, 10 of 11 tests failed in PC check NXDB-PC-25). Names now use process id, a counter and wall-clock nanos.
+
 ## 2026-12-21 — NXDB-41: SD 2.1 from partitions pixel-identical
 
 ### Changed

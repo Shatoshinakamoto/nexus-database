@@ -87,8 +87,15 @@ pub(super) fn write_gguf(path: &Path, tensors: &[T]) {
 }
 
 pub(super) fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("nxdb-lookup-{tag}-{}-{:?}", std::process::id(), Instant::now()));
-    let d = PathBuf::from(format!("{}", d.display()).replace(['(', ')', ' '], "_"));
+    // NXDB-PC-25 (Windows): the old name held `{:?}` of an Instant, whose ':' is not allowed in a Windows file
+    // name (os error 267). Process id + a per-process counter + wall-clock nanos are unique and portable.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let d = std::env::temp_dir().join(format!("nxdb-lookup-{tag}-{}-{n}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
