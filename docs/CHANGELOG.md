@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 — NXDB-41-2/41-3 passed in the cloud
+
+### Changed
+- Plan row NXDB-41: video from NXDB partitions is frame-identical, and resuming from an NXDB latent cache is byte-identical at 32 % of the recompute time (nexus-engine run 2026-12-21_100658Z_runtime-nxdb41-video-resume_d3b3a20).
+
 ## 2026-12-21 - Plan: omasheet concepts (OMS)
 ### Added
 - [roadmap/OMASHEET-CONCEPTS.md](roadmap/OMASHEET-CONCEPTS.md): this repo's rows of the omasheet concepts plan (ideas from omasheet, MIT, no code copied); full
