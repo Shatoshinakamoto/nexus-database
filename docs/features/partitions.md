@@ -52,6 +52,15 @@ Segment attributes record the ggml type, dims, GGUF offset and the tensor's exac
 record `source_format=gguf`, `source_len`, `source_sha256`, `gguf.alignment` and `architecture`. Export joins the
 segments in order while verifying every chunk and hashing the output, and keeps the result only if the hash matches.
 
+Per-chunk compression (audit 2026-12-19 item 14, opt-in): `PartitionWriter::set_codec(Some(Codec::Zstd(level)))`
+compresses each chunk of the segments added next. The segment gets the attribute `codec=zstd` (inside the segment
+leaf, so it is covered by the partition root) and a `frames` list: one `{n, z, h}` per chunk (stored bytes, zstd or
+raw, SHA-256 of the stored bytes with domain tag 0x04). `chunks` and `root` stay the hashes of the UNCOMPRESSED bytes,
+so `read_range` / `copy_segment` return exactly what a raw segment returns. A read checks the frame hash, decodes with
+the exact chunk length as the ceiling, then checks the chunk hash. Compressed segments cannot be memory-mapped
+(`VerifiedMap` refuses them) or read lazily (`lazy_segment` refuses). Measured gains: document text 87 %, f16 weights
+24 %, Q8 weights 1-2 % (not worth it) ([research](../research/nxdb-chunk-compression.md)).
+
 ## 3. How it is secure
 
 Threat model: a partition or GGUF file can come from a download or a peer (STRIDE: tampering, denial of service);
@@ -81,6 +90,13 @@ files: [files/nxdb-partition-signature.md](../files/nxdb-partition-signature.md)
 | Signed root compared with the root recomputed from the manifest, before and after the full chunk check | a signature moved onto other content | CWE-354 |
 | Signing time more than 5 minutes ahead refused | back-dating tricks with far-future times | NIST AU-8 |
 | Key file `nxdb-signing.key`: PKCS#8, created with `create_new`, mode 0600 (Unix) or owner-only ACL (Windows); symlinks, files over 4 KiB and (Windows) keys owned by another account refused; the private key is never printed | key theft or key swap by another local account | CWE-59, CWE-522, CWE-732, NIST SC-12 |
+
+Compressed segments (CWE-409, NIST SI-7): the stored frame's SHA-256 is checked before the decoder sees it; the
+decoder may write at most the chunk's length and must write exactly that; the result must match the chunk hash. The
+manifest check refuses a codec other than `zstd`, frames without a codec or a codec without frames, a raw frame whose
+size differs from its chunk, a zstd frame larger than the chunk plus a small margin, and frames that run past the end
+of the file. `codec` is reserved: callers cannot set it as an attribute. zstd is built without its legacy decoders.
+Old nxdb builds refuse compressed manifests (unknown `frames` field) instead of misreading them.
 
 Not covered yet: key revocation lists and expiry (remove a key from the trust list to stop trusting it), and
 signatures inside the partition file itself (the detached file keeps the partition format unchanged and allows
@@ -127,6 +143,8 @@ on Windows only, `windows-sys =0.61.2` for the owner-only key ACL. OSV checks on
 them or for the crates they pull in (`untrusted 0.9.0`, `getrandom 0.2.17`, build-time `cc 1.14.0`, full list in
 SECURITY-LOG). Neither
 `ring` nor `sha2` is a FIPS 140-3 validated module; a FIPS deployment would swap in a validated provider.
+Compression: `zstd =0.14.5` (default features off), pulling `zstd-safe 8.4.0` and `zstd-sys 2.2.0+zstd.1.6.0` (C
+library built by `cc`). OSV and cargo-audit on 2026-12-21: no advisories.
 
 ## 6. Limitations and known risks
 
@@ -139,6 +157,9 @@ SECURITY-LOG). Neither
 - On filesystems without hard links (FAT, exFAT, some network shares) publishing falls back to check + rename, which
   has a small race window.
 - The GGUF parser accepts versions 2 and 3 only. Unknown ggml types are copied but their size is not checked.
+- Compression (accepted risk): the zstd decoder is C code that sees frame bytes after only a hash check, and anyone
+  who can rewrite the manifest can choose those bytes. zstd's decoder is built for untrusted input and fuzzed
+  continuously upstream; legacy-format decoders are compiled out. Compression is off unless a writer asks for it.
 - `VerifiedMap` (accepted risk): a memory map shows later changes to the file. A chunk changed by another process
   after it was verified is only caught by `recheck()`, and a file truncated under the map ends the process (SIGBUS
   on Unix, access violation on Windows). Partitions are never edited in place by NXDB, so use it only on the

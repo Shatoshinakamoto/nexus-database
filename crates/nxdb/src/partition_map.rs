@@ -140,6 +140,8 @@ struct Seg {
     name: String,
     offset: u64,
     length: u64,
+    /// Stored through a codec: never sliced.
+    compressed: bool,
     /// Decoded chunk hashes (decoded once, compared as bytes).
     hashes: Vec<[u8; 32]>,
     /// Bit i set = chunk i matched its hash.
@@ -182,6 +184,7 @@ impl VerifiedMap {
                 name: s.name.clone(),
                 offset: s.offset,
                 length: s.length,
+                compressed: s.is_compressed(),
                 hashes,
                 verified: (0..words).map(|_| AtomicU64::new(0)).collect(),
             });
@@ -198,6 +201,15 @@ impl VerifiedMap {
             .iter()
             .find(|s| s.name == name)
             .ok_or_else(|| invalid("no such segment"))
+            // SECURITY: a compressed segment's file bytes are frames, not the chunks the hashes describe; it is read
+            // only through PartitionReader (decode + verify), never sliced from the map.
+            .and_then(|s| {
+                if s.compressed {
+                    Err(invalid("compressed segments cannot be mapped"))
+                } else {
+                    Ok(s)
+                }
+            })
     }
 
     /// Checks chunk `ci` of `s` if it has not matched yet.

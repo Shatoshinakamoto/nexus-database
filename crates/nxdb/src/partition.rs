@@ -46,6 +46,16 @@ pub const ALIGN: u64 = 4096;
 pub const SEGMENT_ALIGN_ATTR: &str = "segment_align";
 /// Smallest segment alignment a partition may name.
 pub const MIN_SEGMENT_ALIGN: u64 = 64;
+/// Audit 2026-12-19 item 14: segment attribute naming the per-chunk codec (`zstd`). It is part of the segment leaf,
+/// so a codec cannot be added or stripped without changing the partition root.
+pub const CODEC_ATTR: &str = "codec";
+/// The one codec readers accept.
+pub const CODEC_ZSTD: &str = "zstd";
+/// Largest stored frame for a chunk: the chunk plus zstd's worst-case expansion margin (frames that do not shrink
+/// are stored raw, so a valid writer never comes near it).
+fn max_frame(chunk: u64) -> u64 {
+    chunk + chunk / 128 + 1024
+}
 /// Largest manifest accepted. SECURITY: bounds JSON parsing work and memory (CWE-400).
 pub const MAX_MANIFEST_BYTES: u64 = 64 << 20;
 /// Most segments in one partition. SECURITY: CWE-400.
@@ -106,6 +116,54 @@ pub struct SegmentEntry {
     /// Free-form attributes (tensor type, shape, source offsets), bounded.
     #[serde(default)]
     pub attrs: BTreeMap<String, String>,
+    /// Audit 2026-12-19 item 14: one stored frame per chunk when the segment has a [`CODEC_ATTR`]; empty otherwise
+    /// (and then not written, so uncompressed manifests are byte-identical to before). Old readers refuse a manifest
+    /// with this field (`deny_unknown_fields`): they fail closed instead of misreading compressed bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<Frame>,
+}
+
+/// One stored chunk of a compressed segment. `chunks` still hold the hashes of the UNCOMPRESSED chunks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Frame {
+    /// Stored bytes.
+    pub n: u64,
+    /// True = zstd frame; false = the raw chunk (compression did not save an eighth).
+    pub z: bool,
+    /// SHA-256(0x04 || stored bytes), hex: checked BEFORE the bytes reach the decoder.
+    pub h: String,
+}
+
+impl SegmentEntry {
+    /// Bytes the segment occupies in the file (its length, or the sum of its frames when compressed).
+    pub fn stored_len(&self) -> u64 {
+        if self.frames.is_empty() {
+            self.length
+        } else {
+            self.frames.iter().map(|f| f.n).sum()
+        }
+    }
+
+    /// True when the segment's chunks are stored through a codec (read them only via `PartitionReader`).
+    pub fn is_compressed(&self) -> bool {
+        self.attrs.contains_key(CODEC_ATTR)
+    }
+}
+
+/// Hash of one stored frame: SHA-256(0x04 || bytes) (its own domain tag, never equal to a chunk leaf).
+fn frame_hash(bytes: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update([4u8]);
+    h.update(bytes);
+    h.finalize().into()
+}
+
+/// Per-chunk compression for [`PartitionWriter::set_codec`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    /// zstd at this level (1..=19).
+    Zstd(i32),
 }
 
 /// The partition manifest stored after the fixed header.
@@ -352,6 +410,8 @@ pub struct PartitionWriter {
     /// the manifest space asked for (to place the first segment again after a smaller alignment).
     align: u64,
     manifest_reserve: u64,
+    /// Codec for the following segments (None = stored raw, the default).
+    codec: Option<Codec>,
 }
 
 impl PartitionWriter {
@@ -402,6 +462,7 @@ impl PartitionWriter {
             replace: false,
             align: ALIGN,
             manifest_reserve,
+            codec: None,
         })
     }
 
@@ -421,6 +482,22 @@ impl PartitionWriter {
             align_up_to(HEADER_BYTES + self.manifest_reserve, align).ok_or_else(|| invalid("reserve overflow"))?;
         self.pos = self.reserve;
         self.attrs.insert(SEGMENT_ALIGN_ATTR.to_string(), align.to_string());
+        Ok(())
+    }
+
+    /// Audit 2026-12-19 item 14: compresses each chunk of the segments added after this call (None = raw). A chunk
+    /// whose frame would not save an eighth is stored raw. Chunk hashes, segment roots and reads stay those of the
+    /// uncompressed bytes; the segment gets the [`CODEC_ATTR`] attribute.
+    ///
+    /// # Errors
+    /// A zstd level outside 1..=19.
+    pub fn set_codec(&mut self, codec: Option<Codec>) -> Result<()> {
+        if let Some(Codec::Zstd(l)) = codec {
+            if !(1..=19).contains(&l) {
+                return Err(invalid("zstd level must be 1..=19"));
+            }
+        }
+        self.codec = codec;
         Ok(())
     }
 
@@ -450,20 +527,49 @@ impl PartitionWriter {
         if self.segments.iter().any(|s| s.name == name) {
             return Err(invalid("duplicate segment name"));
         }
+        // SECURITY: the codec attribute is the writer's to set, never the caller's (a forged one would make readers
+        // look for frames that are not there).
+        if attrs.contains_key(CODEC_ATTR) {
+            return Err(invalid("segment attribute 'codec' is reserved"));
+        }
+        let mut attrs = attrs;
+        if self.codec.is_some() {
+            attrs.insert(CODEC_ATTR.to_string(), CODEC_ZSTD.to_string());
+        }
         let offset = align_up_to(self.pos, self.align).ok_or_else(|| invalid("offset overflow"))?;
         self.file.seek(SeekFrom::Start(offset))?;
         let mut chunks = Vec::new();
         let mut leaves = Vec::new();
+        let mut frames = Vec::new();
+        let mut stored = 0u64;
         let mut left = length;
         let mut buf = vec![0u8; self.chunk_bytes as usize];
         while left > 0 {
             let n = left.min(self.chunk_bytes) as usize;
             src.read_exact(&mut buf[..n])?;
-            self.file.write_all(&buf[..n])?;
-            let h = leaf_hash(&buf[..n]);
+            let raw = &buf[..n];
+            match self.codec {
+                None => self.file.write_all(raw)?,
+                Some(Codec::Zstd(level)) => {
+                    let z = zstd::bulk::compress(raw, level).map_err(|_| invalid("zstd compression failed"))?;
+                    // Keep the frame only when it saves at least an eighth of the chunk.
+                    let (bytes, is_z): (&[u8], bool) = if z.len() * 8 < n * 7 { (&z, true) } else { (raw, false) };
+                    self.file.write_all(bytes)?;
+                    stored += bytes.len() as u64;
+                    frames.push(Frame {
+                        n: bytes.len() as u64,
+                        z: is_z,
+                        h: hex(&frame_hash(bytes)),
+                    });
+                }
+            }
+            let h = leaf_hash(raw);
             leaves.push(h);
             chunks.push(hex(&h));
             left -= n as u64;
+        }
+        if self.codec.is_none() {
+            stored = length;
         }
         let root = merkle_root(&leaves);
         self.segments.push(SegmentEntry {
@@ -474,8 +580,9 @@ impl PartitionWriter {
             chunks,
             root: hex(&root),
             attrs,
+            frames,
         });
-        self.pos = offset.checked_add(length).ok_or_else(|| invalid("length overflow"))?;
+        self.pos = offset.checked_add(stored).ok_or_else(|| invalid("length overflow"))?;
         Ok(())
     }
 
@@ -598,6 +705,8 @@ pub struct PartitionReader {
     file: std::sync::Arc<File>,
     file_len: u64,
     manifest: Manifest,
+    /// Per segment: file offset of each stored frame (empty for raw segments).
+    frame_at: Vec<Vec<u64>>,
 }
 
 /// Bytes read at once from the start of a partition when it is opened: the header and, for a small manifest, the
@@ -656,10 +765,26 @@ impl PartitionReader {
         let json = &buf[HEADER_BYTES as usize..end];
         let manifest: Manifest = serde_json::from_slice(json).map_err(|_| invalid("manifest is not valid JSON"))?;
         check_manifest(&manifest, HEADER_BYTES + mlen, file_len)?;
+        let frame_at = manifest
+            .segments
+            .iter()
+            .map(|s| {
+                let mut at = s.offset;
+                s.frames
+                    .iter()
+                    .map(|f| {
+                        let a = at;
+                        at += f.n; // in bounds: check_manifest summed them against the file length
+                        a
+                    })
+                    .collect()
+            })
+            .collect();
         Ok(Self {
             file: std::sync::Arc::new(file),
             file_len,
             manifest,
+            frame_at,
         })
     }
 
@@ -680,6 +805,45 @@ impl PartitionReader {
             .iter()
             .position(|s| s.name == name)
             .ok_or_else(|| invalid("no such segment"))
+    }
+
+    /// Chunk `ci` of compressed segment `si`, decoded and verified.
+    ///
+    /// SECURITY (NIST SI-7, CWE-345, CWE-409): the stored frame's hash is checked before the decoder sees it; the
+    /// decoder may produce at most the chunk's exact length, and the output must equal it; the decoded chunk must
+    /// then match its leaf hash, the same check as for raw chunks. Nothing is returned on any failure.
+    fn frame_chunk(&self, si: usize, ci: u64) -> Result<Vec<u8>> {
+        let seg = &self.manifest.segments[si];
+        let fr = &seg.frames[ci as usize];
+        let cb = self.manifest.chunk_bytes;
+        let raw_len = cb.min(seg.length - ci * cb) as usize;
+        let mut stored = vec![0u8; fr.n as usize];
+        let mut f = &*self.file;
+        f.seek(SeekFrom::Start(self.frame_at[si][ci as usize]))?;
+        f.read_exact(&mut stored)?;
+        if hex(&frame_hash(&stored)) != fr.h {
+            return Err(PartitionError::Integrity(format!(
+                "segment frame {ci} does not match its hash"
+            )));
+        }
+        let raw = if fr.z {
+            let d = zstd::bulk::decompress(&stored, raw_len)
+                .map_err(|_| PartitionError::Integrity(format!("segment frame {ci} does not decode")))?;
+            if d.len() != raw_len {
+                return Err(PartitionError::Integrity(format!(
+                    "segment frame {ci} decodes to the wrong size"
+                )));
+            }
+            d
+        } else {
+            stored
+        };
+        if hex(&leaf_hash(&raw)) != seg.chunks[ci as usize] {
+            return Err(PartitionError::Integrity(format!(
+                "segment chunk {ci} does not match its hash"
+            )));
+        }
+        Ok(raw)
     }
 
     /// Reads `len` bytes at `offset` inside segment `name`, verifying every chunk the range touches.
@@ -703,6 +867,16 @@ impl PartitionReader {
         }
         let first = offset / cb;
         let last = (end - 1) / cb;
+        if self.manifest.segments[si].is_compressed() {
+            for ci in first..=last {
+                let raw = self.frame_chunk(si, ci)?;
+                let c_start = ci * cb;
+                let from = offset.max(c_start) - c_start;
+                let to = end.min(c_start + raw.len() as u64) - c_start;
+                out.extend_from_slice(&raw[from as usize..to as usize]);
+            }
+            return Ok(out);
+        }
         // NXDB-36: a long range is read in one call and its chunks are checked on several threads (same checks,
         // same result; opening a store reads ~10-20 MiB router / sketch segments this way).
         if last - first + 1 >= PAR_MIN_CHUNKS {
@@ -781,6 +955,15 @@ impl PartitionReader {
     /// Streams a whole segment to `out`, verifying every chunk. Returns the bytes written.
     pub fn copy_segment(&mut self, name: &str, out: &mut dyn Write) -> Result<u64> {
         let si = self.segment_index(name)?;
+        if self.manifest.segments[si].is_compressed() {
+            let mut done = 0u64;
+            for ci in 0..self.manifest.segments[si].chunks.len() as u64 {
+                let raw = self.frame_chunk(si, ci)?;
+                out.write_all(&raw)?;
+                done += raw.len() as u64;
+            }
+            return Ok(done);
+        }
         let seg = &self.manifest.segments[si];
         let cb = self.manifest.chunk_bytes;
         let mut buf = vec![0u8; cb as usize];
@@ -823,6 +1006,9 @@ impl PartitionReader {
     /// Errors: no such segment, or a platform without positional reads.
     pub(crate) fn lazy_segment(&self, name: &str) -> Result<LazySegment> {
         let seg = self.segment(name).ok_or_else(|| invalid("no such segment"))?;
+        if seg.is_compressed() {
+            return Err(invalid("compressed segments are read through read_range, not lazily"));
+        }
         if !cfg!(any(unix, windows)) {
             return Err(invalid("lazy segment reads are not supported on this platform"));
         }
@@ -1009,15 +1195,40 @@ fn check_manifest(m: &Manifest, header_end: u64, file_len: u64) -> Result<()> {
         if !valid_attrs(&s.attrs) {
             return Err(invalid("segment attributes out of bounds"));
         }
+        // Audit 2026-12-19 item 14: a compressed segment names the one codec, has one frame per chunk, and every
+        // frame is in bounds (raw frames exactly the chunk; zstd frames 1..=max_frame); a raw one has no frames.
+        let want_chunks = s.length.div_ceil(m.chunk_bytes);
+        match s.attrs.get(CODEC_ATTR).map(String::as_str) {
+            None if s.frames.is_empty() => {}
+            Some(CODEC_ZSTD) if s.frames.len() as u64 == want_chunks => {
+                for (i, f) in s.frames.iter().enumerate() {
+                    let raw = m.chunk_bytes.min(s.length - i as u64 * m.chunk_bytes);
+                    let ok = if f.z {
+                        f.n >= 1 && f.n <= max_frame(m.chunk_bytes)
+                    } else {
+                        f.n == raw
+                    };
+                    if !ok || unhex32(&f.h).is_none() {
+                        return Err(invalid("compressed frame out of bounds"));
+                    }
+                }
+            }
+            _ => return Err(invalid("segment codec or frames not allowed")),
+        }
+        let stored = s
+            .frames
+            .iter()
+            .try_fold(0u64, |a, f| a.checked_add(f.n))
+            .ok_or_else(|| invalid("segment overflow"))?;
+        let stored = if s.frames.is_empty() { s.length } else { stored };
         let end = s
             .offset
-            .checked_add(s.length)
+            .checked_add(stored)
             .ok_or_else(|| invalid("segment overflow"))?;
         if s.offset % align != 0 || s.offset < prev_end || end > file_len {
             return Err(invalid("segment layout out of bounds or overlapping"));
         }
         prev_end = end;
-        let want_chunks = s.length.div_ceil(m.chunk_bytes);
         if s.chunks.len() as u64 != want_chunks {
             return Err(invalid("chunk count does not match the segment length"));
         }
@@ -1392,5 +1603,147 @@ mod tests {
         let mut cat = a.to_vec();
         cat.extend_from_slice(&b);
         assert_ne!(merkle_root(&[a, b]), leaf_hash(&cat));
+    }
+
+    /// Audit 2026-12-19 item 14: compressed segments read back byte-identical, keep the raw chunk hashes and roots,
+    /// mix zstd and raw frames, and refuse every kind of tampering before or after the decoder.
+    #[test]
+    fn compressed_segments_round_trip_and_refuse_tampering() {
+        let d = tmpdir("codec");
+        // Text-like data (compresses) then pseudo-random data (stays raw), 5 chunks in all.
+        let mut data: Vec<u8> = (0..150_000u32)
+            .map(|i| b"the quick brown fox "[(i % 20) as usize])
+            .collect();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..170_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            data.push(x as u8);
+        }
+        let write = |name: &str, codec: Option<Codec>| -> PathBuf {
+            let p = d.join(name);
+            let mut w = PartitionWriter::create(&p, MIN_CHUNK, 1 << 16).unwrap();
+            w.set_codec(codec).unwrap();
+            w.add_segment(
+                "docs/jsonl",
+                SegmentKind::Table,
+                BTreeMap::new(),
+                &mut &data[..],
+                data.len() as u64,
+            )
+            .unwrap();
+            w.finish().unwrap();
+            p
+        };
+        let raw_p = write("raw.nxdbp", None);
+        let z_p = write("z.nxdbp", Some(Codec::Zstd(3)));
+        let raw = PartitionReader::open(&raw_p).unwrap();
+        let mut z = PartitionReader::open(&z_p).unwrap();
+        let (rs, zs) = (
+            raw.segment("docs/jsonl").unwrap().clone(),
+            z.segment("docs/jsonl").unwrap().clone(),
+        );
+        // Same chunk hashes and segment root; the codec attribute changes the partition root.
+        assert_eq!(
+            (rs.chunks.clone(), rs.root.clone()),
+            (zs.chunks.clone(), zs.root.clone())
+        );
+        assert!(rs.frames.is_empty() && zs.is_compressed() && zs.frames.len() == 5);
+        assert!(zs.frames[0].z && !zs.frames[4].z, "{:?}", zs.frames);
+        assert!(std::fs::metadata(&z_p).unwrap().len() < std::fs::metadata(&raw_p).unwrap().len());
+        // A raw manifest has no frames key at all (byte-identical to the format before codecs).
+        assert!(!serde_json::to_string(raw.manifest()).unwrap().contains("frames"));
+        // Reads: whole, straddling, tail.
+        let mut all = Vec::new();
+        z.copy_segment("docs/jsonl", &mut all).unwrap();
+        assert_eq!(all, data);
+        for (o, l) in [
+            (0u64, 10u64),
+            (65_530, 20),
+            (140_000, 90_000),
+            (data.len() as u64 - 7, 7),
+        ] {
+            assert_eq!(
+                z.read_range("docs/jsonl", o, l, 1 << 20).unwrap(),
+                data[o as usize..(o + l) as usize]
+            );
+        }
+        assert_eq!(z.verify_all().unwrap().1, data.len() as u64);
+        assert!(z.lazy_segment("docs/jsonl").is_err());
+        assert!(crate::partition_map::VerifiedMap::open(&z_p)
+            .unwrap()
+            .slice("docs/jsonl", 0, 1)
+            .is_err());
+        // Tamper: one byte inside the first (zstd) frame -> frame hash refused before decoding.
+        let mut b = std::fs::read(&z_p).unwrap();
+        b[zs.offset as usize + 3] ^= 1;
+        std::fs::write(d.join("t1.nxdbp"), &b).unwrap();
+        let mut t1 = PartitionReader::open(&d.join("t1.nxdbp")).unwrap();
+        assert!(matches!(
+            t1.read_range("docs/jsonl", 0, 1, 10),
+            Err(PartitionError::Integrity(_))
+        ));
+        assert!(t1.verify_all().is_err());
+        // The codec attribute is reserved for the writer.
+        let mut w = PartitionWriter::create(&d.join("bad.nxdbp"), MIN_CHUNK, 4096).unwrap();
+        let mut a = BTreeMap::new();
+        a.insert(CODEC_ATTR.to_string(), CODEC_ZSTD.to_string());
+        assert!(w.add_segment("x", SegmentKind::Table, a, &mut &b"abc"[..], 3).is_err());
+        assert!(w.set_codec(Some(Codec::Zstd(0))).is_err() && w.set_codec(Some(Codec::Zstd(20))).is_err());
+    }
+
+    /// A manifest whose frames disagree with the codec attribute or the bounds is refused at open.
+    #[test]
+    fn compressed_manifest_rules_are_checked_at_open() {
+        let base = SegmentEntry {
+            name: "s".into(),
+            kind: SegmentKind::Table,
+            offset: 4096,
+            length: 100,
+            chunks: vec![hex(&leaf_hash(&[0u8; 100]))],
+            root: String::new(),
+            attrs: BTreeMap::new(),
+            frames: Vec::new(),
+        };
+        let mk = |e: &SegmentEntry| {
+            let mut e = e.clone();
+            let l = unhex32(&e.chunks[0]).unwrap();
+            e.root = hex(&merkle_root(&[l]));
+            let leaf = segment_leaf(&e, &merkle_root(&[l]));
+            Manifest {
+                format: FORMAT.into(),
+                chunk_bytes: MIN_CHUNK,
+                root: hex(&partition_root(&[leaf], MIN_CHUNK, &BTreeMap::new())),
+                segments: vec![e],
+                attrs: BTreeMap::new(),
+            }
+        };
+        assert!(check_manifest(&mk(&base), 100, 1 << 20).is_ok());
+        let fr = |n: u64, z: bool| Frame {
+            n,
+            z,
+            h: "0".repeat(64),
+        };
+        let mut zattr = base.clone();
+        zattr.attrs.insert(CODEC_ATTR.into(), CODEC_ZSTD.into());
+        // codec without frames; frames without codec; unknown codec; raw frame of the wrong size; oversized frame.
+        let mut c1 = zattr.clone();
+        c1.frames.clear();
+        let mut c2 = base.clone();
+        c2.frames = vec![fr(100, false)];
+        let mut c3 = zattr.clone();
+        c3.attrs.insert(CODEC_ATTR.into(), "lz77".into());
+        c3.frames = vec![fr(10, true)];
+        let mut c4 = zattr.clone();
+        c4.frames = vec![fr(99, false)];
+        let mut c5 = zattr.clone();
+        c5.frames = vec![fr(max_frame(MIN_CHUNK) + 1, true)];
+        for (i, e) in [c1, c2, c3, c4, c5].iter().enumerate() {
+            assert!(check_manifest(&mk(e), 100, 1 << 20).is_err(), "case {i}");
+        }
+        let mut ok = zattr.clone();
+        ok.frames = vec![fr(40, true)];
+        assert!(check_manifest(&mk(&ok), 100, 1 << 20).is_ok());
     }
 }

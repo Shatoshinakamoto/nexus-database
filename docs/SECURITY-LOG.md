@@ -1,5 +1,25 @@
 # Security log
 
+## 2026-12-21 — Per-chunk zstd compression (new dependency, decoder input checks)
+- **Type:** hardening (new feature with its controls) + accepted risk
+- **CVE / CWE / advisory:** CWE-409 (decompression bomb), CWE-345, CWE-20; no advisories for zstd 0.14.5,
+  zstd-safe 8.4.0, zstd-sys 2.2.0+zstd.1.6.0 (OSV query and cargo-audit, 2026-12-21)
+- **Severity:** none known
+- **Affected:** `partition.rs` (`Codec`, `Frame`, `set_codec`, `frame_chunk`, manifest checks), `partition_map.rs`
+  (refuses compressed segments), `store.rs` / `store_edit.rs` (`docs_codec`), `bin/nxdb.rs` (`store build
+  --compress`), `Cargo.toml` (`zstd`, default features off)
+- **What changed:** frames are hash-checked before decoding; decode output is capped at, and must equal, the chunk
+  length; decoded chunks must match the existing chunk hashes; the manifest rules bound every frame; `codec` is a
+  writer-only attribute covered by the partition root; unknown router `docs_codec` refuses the store open.
+- **Why it is secure now:** no unverified decoded byte is ever returned (NIST SI-7); a frame cannot expand beyond its
+  chunk (CWE-409); old readers fail closed on the new manifest field. Accepted risk: the C decoder parses frame
+  bytes whose hash is in a manifest an attacker with write access could rewrite; legacy decoders compiled out,
+  feature off by default.
+- **Verification:** `partition::tests::compressed_segments_round_trip_and_refuse_tampering`,
+  `compressed_manifest_rules_are_checked_at_open`, `tests/store_compress.rs` (raw vs compressed stores: same answers
+  through build, teach, forget, compact; new partitions stay compressed; bad `--compress` values refused); local
+  CI; Windows cross-check (zstd C build with mingw).
+
 ## 2026-12-21 — catdb bridge: authenticity from the store, not an unkeyed digest
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-345, CWE-1068 (claim did not match the control) (none filed)

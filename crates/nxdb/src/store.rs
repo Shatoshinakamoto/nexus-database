@@ -220,6 +220,47 @@ pub(crate) fn is_part_file(name: &str) -> bool {
 /// Memory: documents are grouped per shard in RAM before writing (about the corpus size; the corpus is capped at
 /// 4 GiB by router.rs). Errors are one line without file contents.
 pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport, String> {
+    build_with_codec(corpus, out, sketch_bits, None)
+}
+
+/// Router attribute naming the codec of every partition's `docs/jsonl` segment (`zstd:<level>`); absent = raw.
+pub const DOCS_CODEC_ATTR: &str = "docs_codec";
+
+/// Parses a [`DOCS_CODEC_ATTR`] / `--compress` value: `zstd` (level 3) or `zstd:<1..=19>`.
+///
+/// # Errors
+/// Anything else (fail closed: a store whose codec this build does not know is not opened).
+pub fn parse_docs_codec(v: &str) -> Result<crate::partition::Codec, String> {
+    let level = match v.strip_prefix("zstd") {
+        Some("") => 3,
+        Some(rest) => rest
+            .strip_prefix(':')
+            .and_then(|l| l.parse::<i32>().ok())
+            .filter(|l| (1..=19).contains(l))
+            .ok_or("compression must be zstd or zstd:1..19")?,
+        None => return Err("compression must be zstd or zstd:1..19".into()),
+    };
+    Ok(crate::partition::Codec::Zstd(level))
+}
+
+fn docs_codec_text(c: crate::partition::Codec) -> String {
+    match c {
+        crate::partition::Codec::Zstd(l) => format!("zstd:{l}"),
+    }
+}
+
+/// [`build`] with the documents of every partition stored per-chunk compressed (audit 2026-12-19 item 14). The
+/// choice is recorded in the router, so teach / forget / compact keep writing the same way. Answers do not change:
+/// chunk hashes and reads are those of the uncompressed text.
+///
+/// # Errors
+/// As [`build`].
+pub fn build_with_codec(
+    corpus: &Path,
+    out: &Path,
+    sketch_bits: u32,
+    docs_codec: Option<crate::partition::Codec>,
+) -> Result<BuildReport, String> {
     let t0 = Instant::now();
     // SECURITY: create_dir (not create_dir_all) fails when `out` exists, so an existing folder is never written
     // into (CWE-367).
@@ -276,7 +317,7 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
     let mut records = Vec::with_capacity(n);
     for (i, (shard, (leaf, jsonl, grams, doc_ids, hashes))) in shards.into_iter().enumerate() {
         let path = parts_dir.join(part_file(i));
-        let (root, bloom, _) = write_part(&path, &shard, &leaf, &jsonl, &grams, &hashes, sketch_bits)?;
+        let (root, bloom, _) = write_part(&path, &shard, &leaf, &jsonl, &grams, &hashes, sketch_bits, docs_codec)?;
         written += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         ids.extend(doc_ids.into_iter().map(|d| (d, i as u32)));
         records.push(PartRecord {
@@ -299,6 +340,7 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
         sketch_bits,
         &records,
         None,
+        docs_codec,
     )?;
     written += std::fs::metadata(&rpath).map(|m| m.len()).unwrap_or(0);
     // NXDB-35: the document id index teach / forget use (a duplicate id refuses the build).
@@ -317,6 +359,7 @@ pub fn build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport,
 /// documents (`hashes`: [`HASH_RECORD`]-byte records in line order, see [`push_hash`]). Used by `build` and by teach /
 /// forget (NXDB-35), so the same documents always give the same bytes and the same Merkle root. Returns the root,
 /// the sketch and (NXDB-38j) where the sketch is in the file with its SHA-256.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_part(
     path: &Path,
     shard: &str,
@@ -325,6 +368,7 @@ pub(crate) fn write_part(
     grams: &[Vec<u8>],
     hashes: &[u8],
     sketch_bits: u32,
+    docs_codec: Option<crate::partition::Codec>,
 ) -> Result<(String, router::Bloom, edit::SketchRef), String> {
     write_part_sketched(
         path,
@@ -335,6 +379,7 @@ pub(crate) fn write_part(
         grams.len() as u64,
         hashes,
         sketch_bits,
+        docs_codec,
     )
 }
 
@@ -351,6 +396,7 @@ pub(crate) fn write_part_sketched(
     items: u64,
     hashes: &[u8],
     sketch_bits: u32,
+    docs_codec: Option<crate::partition::Codec>,
 ) -> Result<(String, router::Bloom, edit::SketchRef), String> {
     let sketch = bloom.to_bytes();
     let reserve =
@@ -358,6 +404,8 @@ pub(crate) fn write_part_sketched(
     let mut w = PartitionWriter::create(path, CHUNK, reserve).map_err(|e| e.to_string())?;
     w.set_attr("shard", shard);
     w.set_attr("leaf", leaf);
+    // Only the document text is compressed: sketches and hash records are random-looking bytes that do not shrink.
+    w.set_codec(docs_codec).map_err(|e| e.to_string())?;
     w.add_segment(
         "docs/jsonl",
         SegmentKind::Table,
@@ -366,6 +414,7 @@ pub(crate) fn write_part_sketched(
         jsonl.len() as u64,
     )
     .map_err(|e| e.to_string())?;
+    w.set_codec(None).map_err(|e| e.to_string())?;
     let mut sattrs = BTreeMap::new();
     sattrs.insert("scheme".to_string(), SKETCH_SCHEME.to_string());
     sattrs.insert("bits_per_item".to_string(), sketch_bits.to_string());
@@ -516,6 +565,7 @@ struct RouterLeaves {
 /// Writes a v2 router file at `path` (a new file; the caller publishes it): `router/leaves`, `router/word-index`,
 /// `router/words`, and since NXDB-38i `router/word-sums`, 64 KiB chunks. Returns its Merkle root. Used by `build`
 /// and `compact` (NXDB-36). `table` must be resident (writers never hold a lazy one).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_router(
     path: &Path,
     leaves: &[String],
@@ -524,6 +574,7 @@ pub(crate) fn write_router(
     sketch_bits: u32,
     parts: &[PartRecord],
     edits_generation: Option<u64>,
+    docs_codec: Option<crate::partition::Codec>,
 ) -> Result<String, String> {
     let lj = serde_json::to_vec(&RouterLeaves {
         format: ROUTER_FORMAT.into(),
@@ -556,6 +607,9 @@ pub(crate) fn write_router(
     w.set_attr("router_format", ROUTER_FORMAT);
     w.set_attr("sketch_bits", &sketch_bits.to_string());
     w.set_attr("partitions", &parts.len().to_string());
+    if let Some(c) = docs_codec {
+        w.set_attr(DOCS_CODEC_ATTR, &docs_codec_text(c));
+    }
     if let Some(g) = edits_generation.filter(|g| *g > 0) {
         w.set_attr("edits_generation", &g.to_string());
     }
@@ -876,6 +930,8 @@ pub struct Store {
     /// document id index (loaded on the first teach / forget).
     router_root: String,
     sketch_bits: u32,
+    /// Codec of `docs/jsonl` in every partition this store writes (router attribute `docs_codec`; None = raw).
+    docs_codec: Option<crate::partition::Codec>,
     edits: Option<edit::Edits>,
     ids: Option<edit::IdIndex>,
     /// Router attribute `edits_generation`: the last edits generation folded in by `compact` (0 = never).
@@ -987,6 +1043,12 @@ impl Store {
             .and_then(|b| b.parse().ok())
             .filter(|b| (1..=32).contains(b))
             .unwrap_or(router::DEFAULT_SKETCH_BITS);
+        // SECURITY: an unknown codec name refuses the open (fail closed) instead of writing raw partitions into a
+        // store that says it is compressed, or the other way round.
+        let docs_codec = match rr.manifest().attrs.get(DOCS_CODEC_ATTR) {
+            None => None,
+            Some(v) => Some(parse_docs_codec(v).map_err(|_| "store has an unknown docs_codec".to_string())?),
+        };
         let folded = rr
             .manifest()
             .attrs
@@ -1329,6 +1391,7 @@ impl Store {
             sliced,
             router_root,
             sketch_bits,
+            docs_codec,
             edits,
             ids: None,
             edits_folded: folded.unwrap_or(0),

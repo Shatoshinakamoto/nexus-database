@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 (per-chunk zstd compression, opt-in)
+
+### Added
+- `PartitionWriter::set_codec` / `partition::Codec::Zstd(level)`: per-chunk compressed segments (attribute `codec`,
+  `frames` list; chunk hashes and roots stay those of the raw bytes). `nxdb store build --compress zstd[:L]` and
+  `store::build_with_codec` store document text compressed; the router records `docs_codec` so later writes keep it.
+  Real-docs store 43 % smaller, same answers, same query time (`docs/research/nxdb-chunk-compression.md`,
+  `examples/store_compress_bench.rs`). Audit 2026-12-19 item 14. New dependency `zstd =0.14.5`.
+
 ## 2026-12-21 (lookup rows from the verified map)
 
 ### Added

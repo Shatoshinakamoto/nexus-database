@@ -2573,7 +2573,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     // DBpedia (183 MB -> 227 MB); 1.6x leaves room, and the charge is settled to the real size.
                     let n = file_len(Path::new(c));
                     let charge = wear_begin(args, Path::new(o), n.saturating_mul(8) / 5 + (16 << 20))?;
-                    let rep = store::build(Path::new(c), Path::new(o), bits).map_err(rt)?;
+                    // Audit 2026-12-19 item 14: `--compress zstd[:LEVEL]` stores document text per-chunk compressed.
+                    let codec = match flag(args, "--compress") {
+                        None => None,
+                        Some(v) => Some(store::parse_docs_codec(v).map_err(|e| usage(&e))?),
+                    };
+                    let rep = store::build_with_codec(Path::new(c), Path::new(o), bits, codec).map_err(rt)?;
                     wear_end(charge, store_bytes(Path::new(o)));
                     print(&rep).map_err(rt)
                 }

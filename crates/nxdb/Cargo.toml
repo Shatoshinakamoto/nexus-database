@@ -37,6 +37,12 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
 ring = "=0.17.14"
+# Audit 2026-12-19 item 14 (2026-12-21): opt-in per-chunk compression of partition segments (PartitionWriter::set_codec).
+# zstd 0.14.5 (latest stable, BSD-3-Clause) binds the reference C library (vendored, built by cc). Default features
+# OFF: no `legacy` decoders for pre-1.0 zstd formats (old code, never written by NXDB) and no dictionary builder, so
+# the smallest decoder surface faces untrusted frames, and every frame's SHA-256 is checked before it is decoded.
+# Measured gain (docs/research/nxdb-chunk-compression.md): document segments 87 % smaller, f16 weights 24 %.
+zstd = { version = "=0.14.5", default-features = false }
 # NXDB-64b (2026-12-19): TLS 1.3 for `nxdb serve` / `NxdbClient` (owner decision O-1: own API over HTTPS). Same pin as
 # nexus-engine's lockfile; default features off so only the `ring` provider (already a dependency above) is built, no
 # aws-lc C build. TLS 1.2 is not compiled in (no `tls12` feature): the server and client speak TLS 1.3 only (NIST

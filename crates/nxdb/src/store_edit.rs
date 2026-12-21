@@ -2081,7 +2081,7 @@ impl Store {
         let path = self.dir.join("parts").join(name);
         clear_next(&path)?;
         let (grams, hashes) = grams_and_hashes(jsonl)?;
-        write_part(&next_of(&path), shard, leaf, jsonl, &grams, &hashes, self.sketch_bits)
+        write_part(&next_of(&path), shard, leaf, jsonl, &grams, &hashes, self.sketch_bits, self.docs_codec)
     }
 
     /// NXDB-38b: `write_next` for an append: `old` is the partition's sketch before the append with its item count,
@@ -2127,6 +2127,7 @@ impl Store {
             total,
             &hashes,
             self.sketch_bits,
+            self.docs_codec,
         )
     }
 
@@ -2951,6 +2952,7 @@ pub fn compact(dir: &Path, reslice: bool) -> Result<CompactReport, String> {
         st.sketch_bits,
         &records,
         Some(generation),
+        st.docs_codec,
     )?;
     log_append(dir, "compact", generation, None, None, None, &new_root, None, 0)?;
     publish_next(&rpath)?; // commit
@@ -4321,7 +4323,7 @@ mod tests {
             let mut w = PartitionReader::open(&path).unwrap();
             let shard = w.manifest().attrs["shard"].clone();
             let leaf = w.manifest().attrs["leaf"].clone();
-            let (rebuilt, _, _) = write_part(&check, &shard, &leaf, &jsonl, &grams, &hashes, 4).unwrap();
+            let (rebuilt, _, _) = write_part(&check, &shard, &leaf, &jsonl, &grams, &hashes, 4, None).unwrap();
             assert_eq!(rebuilt, root, "{name}");
             let h = read_hashes(&mut w, jsonl.len() as u64).unwrap().unwrap();
             assert_eq!(h.1.len(), jsonl.iter().filter(|c| **c == b'\n').count());
