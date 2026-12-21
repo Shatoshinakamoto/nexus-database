@@ -126,6 +126,8 @@ pub mod growth_caps;
 pub mod guards;
 /// UNXDB-1: persistent Git-for-Knowledge branches over document catalogs (`nxdb branch`, three-way merge).
 pub mod knowledge_branch;
+/// Applies a knowledge-branch catalog to a routed store (UNXDB-1 follow-up).
+pub mod branch_apply;
 /// Signing-key rotation statements and retired keys for signed partitions (audit 2026-12-19).
 pub mod key_rotation;
 pub mod knowledge;

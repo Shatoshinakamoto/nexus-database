@@ -15,6 +15,7 @@ nxdb branch commit   <repo> <branch> [--put KEY FILE ...] [--delete KEY ...] [-m
 nxdb branch snapshot <repo> <branch> <store> [-m MSG]
 nxdb branch diff     <repo> <base> <head>
 nxdb branch merge    <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
+nxdb branch apply    <repo> <branch|commit> <store> [--from STORE ...] [--dry-run]
 nxdb branch log      <repo> <branch|commit> [--limit N]
 ```
 
@@ -30,12 +31,15 @@ nxdb branch log      <repo> <branch|commit> [--limit N]
 | `snapshot` | the store's whole catalog becomes the branch's catalog (one commit) | commit + ref |
 | `diff` | `{added, modified, removed}` from base to head (names or commit ids) | no |
 | `merge` | three-way merge of `<from>` into `<into>` | commit + ref, or nothing on conflicts |
+| `apply` | makes `<store>` hold exactly the catalog (keys `<topic>#<id>`): forgets documents not in it, teaches new or changed ones with their id; texts the store lacks come from `--from` stores, found by digest and re-hashed. Refused before any write if a text is missing, a key is bad, an id repeats or a topic would get the same text twice. Prints `{added, modified, removed, dry_run, matches}`; exit 1 if the store does not match afterwards (run again to finish) | the store (through its own edit path), or nothing with `--dry-run` |
 | `log` | first-parent history, newest first | no |
 
 ## Flags
 | Flag | Type | Default | Allowed | Meaning / security note |
 |---|---|---|---|---|
 | `--from` | branch | `main` | existing branch | start point of `create` |
+| `--from STORE` (apply) | path, repeatable | none | at most 16 store folders | stores read (verified partitions only) for texts the target lacks; never written |
+| `--dry-run` (apply) | switch | off | | print the plan, write nothing |
 | `--put KEY FILE` | key, path | none | key 1..256 bytes, no control chars | sets KEY to the SHA-256 of FILE (streamed; contents never printed) |
 | `--delete KEY` | key | none | a key on the branch | removes the key; an absent key is an error |
 | `-m` | text | `""` | at most 1,024 bytes, no control chars except newline | commit message |
@@ -53,4 +57,7 @@ nxdb branch diff kb main exp
 nxdb branch snapshot kb main ./store && nxdb store teach ./store --leaf a/b/c --file page.txt
 nxdb branch create kb learned && nxdb branch snapshot kb learned ./store
 nxdb branch merge kb learned main --strategy ours -m "keep reviewed versions"
+# Apply the merged main catalog to a second store, taking new texts from the learning store
+nxdb branch apply kb main ./prod-store --from ./store --dry-run
+nxdb branch apply kb main ./prod-store --from ./store
 ```

@@ -41,6 +41,7 @@ graph LR
 | Two writers racing | `lock` file created exclusively; refs move only if they still hold the commit read (compare-and-swap) | CWE-362 |
 | Torn writes | temp file, `sync_all`, rename, folder sync | CWE-662 |
 | Link planted at the repository path | `init` refuses an existing path; `open` refuses links for the folder and its subfolders | CWE-59 |
+| Apply with a forged or missing text | every taught text is found by its digest and re-hashed; preflight refuses missing texts, bad keys, repeated ids before any write; sources read only from verified partitions; result re-checked from a fresh open | NIST SI-7, CWE-345, CWE-20 |
 | Other local users | folders 0700, files 0600 (Unix); owner-only inherited ACL (Windows) | NIST AC-3, AC-6 |
 
 ## How to use it
@@ -53,6 +54,7 @@ nxdb branch snapshot repo learned ./store
 nxdb branch diff repo main learned
 nxdb branch merge repo learned main          # exit 1 and nothing written on conflicts
 nxdb branch merge repo learned main --strategy theirs
+nxdb branch apply repo main ./other-store --from ./store   # make another store match main
 nxdb branch log repo main --limit 5
 nxdb branch verify repo
 ```
@@ -62,8 +64,11 @@ No new crate: `serde`/`serde_json` (pinned in Cargo.lock) for commit files, `sha
 the lock file clean on 2026-12-20 (`cargo audit --deny warnings`).
 
 ## Limitations & known risks
-- A branch records which documents (by digest) a catalog holds; it does not store the texts and does not change a
-  store. Merging a branch does not teach or forget anything in a store yet (TODO: `apply` a merged catalog to a store).
+- A branch records which documents (by digest) a catalog holds; it does not store the texts. `nxdb branch apply`
+  (2026-12-21, `branch_apply.rs`) changes a store to match a catalog, taking texts from the store itself and
+  `--from` stores by digest; a text that is in none of them refuses the apply. An apply is many edits, not one
+  transaction: if it stops midway (crash, edit error) the store is partial and the report's `matches` is false;
+  running it again finishes it. Document sources (citations) are not carried over by an apply.
 - The lock is a plain file: a crashed writer leaves it behind; remove `lock` after checking no writer runs.
 - Commits are not signed; integrity is against accidental or local edits, not against someone who can rewrite the
   whole folder. Sign a head id with `nxdb sign` when it leaves the machine.

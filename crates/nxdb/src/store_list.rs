@@ -197,6 +197,48 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Texts of this store whose SHA-256 (lowercase hex) is in `want`, keyed by digest (branch apply: the content
+    /// of a catalog entry is found by its digest, so a text can come from any store that holds it).
+    ///
+    /// Errors: a partition that fails its check, or more than `max_docs` documents scanned.
+    ///
+    /// Security: only verified partitions are read (NIST SI-7); every returned text was hashed here, so it matches
+    /// its key by construction (CWE-345); bounded by `max_docs` (CWE-400).
+    pub fn texts_for_digests(
+        &self,
+        want: &std::collections::BTreeSet<String>,
+        max_docs: usize,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        use sha2::{Digest, Sha256};
+        let mut out = std::collections::BTreeMap::new();
+        if want.is_empty() {
+            return Ok(out);
+        }
+        let mut seen = 0usize;
+        for p in 0..self.index.partitions.len() {
+            let Some((docs, _, _)) = self.read_docs(p) else {
+                return Err(format!("partition {} failed its check", self.index.partitions[p].name));
+            };
+            for (_, text, _) in docs {
+                seen += 1;
+                if seen > max_docs {
+                    return Err(format!("the store holds more than {max_docs} documents"));
+                }
+                let d: String = Sha256::digest(text.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                if want.contains(&d) {
+                    out.entry(d).or_insert(text);
+                }
+            }
+            if out.len() == want.len() {
+                break;
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]

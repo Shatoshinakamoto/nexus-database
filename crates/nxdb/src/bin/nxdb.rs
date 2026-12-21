@@ -57,6 +57,7 @@ const USAGE: &str = "usage:
   nxdb branch snapshot <repo> <branch> <store> [-m MSG]
   nxdb branch diff <repo> <base> <head> | log <repo> <branch|commit> [--limit N]
   nxdb branch merge <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
+  nxdb branch apply <repo> <branch|commit> <store> [--from STORE ...] [--dry-run]
   nxdb serve <store_dir> [--addr IP:PORT] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
              [--packs] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
   nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
@@ -3605,7 +3606,7 @@ fn main() -> ExitCode {
 ///
 /// Security: tool names, error and fix text are untrusted; `nxdb::lessons` length-caps them, scrubs secrets before
 /// storage (CWE-532) and checks labels against allow-lists (CWE-20). Errors are fixed codes (CWE-209).
-/// `nxdb branch init|list|create|delete|commit|snapshot|diff|merge|log|verify REPO ...` (UNXDB-1): persistent
+/// `nxdb branch init|list|create|delete|commit|snapshot|diff|merge|apply|log|verify REPO ...` (UNXDB-1): persistent
 /// Git-for-Knowledge branches over document catalogs (src/knowledge_branch.rs). Prints JSON.
 ///
 /// Security: names, keys and ids are allow-listed by the library before they touch a path (CWE-22); `--put` files
@@ -3728,8 +3729,32 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
             print(&Repo::open(repo).map_err(rt)?.log(rev, limit).map_err(rt)?).map_err(rt)
         }
         Some("verify") => print(&Repo::open(repo).map_err(rt)?.verify().map_err(rt)?).map_err(rt),
+        Some("apply") => {
+            // The store becomes exactly the catalog of BRANCH|COMMIT (branch_apply.rs): texts it lacks come from the
+            // `--from` stores, found by digest; refused before any write if one is missing.
+            let rev = arg(3, "branch apply needs REPO BRANCH|COMMIT STORE [--from STORE ...] [--dry-run]")?;
+            let sdir = arg(4, "branch apply needs REPO BRANCH|COMMIT STORE [--from STORE ...] [--dry-run]")?;
+            let froms: Vec<&Path> = args
+                .windows(2)
+                .filter(|w| w[0] == "--from")
+                .map(|w| Path::new(w[1].as_str()))
+                .collect();
+            // SECURITY: a bounded number of source stores (CWE-400).
+            if froms.len() > 16 {
+                return Err(usage("at most 16 --from stores"));
+            }
+            let r = Repo::open(repo).map_err(rt)?;
+            let docs = r.commit(&r.resolve(rev).map_err(rt)?).map_err(rt)?.docs;
+            let dry = args.iter().any(|a| a == "--dry-run");
+            let rep = nxdb::branch_apply::apply_catalog(Path::new(sdir), &docs, &froms, dry).map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            if !dry && !rep.matches {
+                return Err((1, "the store does not match the catalog after the apply; run it again".into()));
+            }
+            Ok(())
+        }
         _ => Err(usage(
-            "branch needs init, list, create, delete, commit, snapshot, diff, merge, log or verify",
+            "branch needs init, list, create, delete, commit, snapshot, diff, merge, apply, log or verify",
         )),
     }
 }

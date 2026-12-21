@@ -7,6 +7,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - [roadmap/OMASHEET-CONCEPTS.md](roadmap/OMASHEET-CONCEPTS.md): this repo's rows of the omasheet concepts plan (ideas from omasheet, MIT, no code copied); full
   plan in nexus-engine `docs/roadmap/OMASHEET-CONCEPTS-PLAN.md`, shared `.nxs` format OMS-X1.
 
+## 2026-12-21 (apply a knowledge-branch catalog to a store)
+
+### Added
+- `nxdb branch apply <repo> <branch|commit> <store> [--from STORE ...] [--dry-run]` and
+  `nxdb::branch_apply::apply_catalog`: a merged branch now changes a real store (forget / teach with the catalog's
+  ids), texts found by digest in the store or source stores; `Store::texts_for_digests`. Tests in
+  `branch_apply.rs` (merge -> apply -> query finds the new document; refusals before any write). Closes the UNXDB-1
+  "merge does not apply to a store" TODO.
+
 ## 2026-12-21 — PC-NXDB-41-1 passed on the PC
 
 ### Changed

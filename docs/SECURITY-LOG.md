@@ -1,5 +1,19 @@
 # Security log
 
+## 2026-12-21 — Branch apply: content-addressed, preflighted store changes
+- **Type:** hardening (new feature with its controls)
+- **CVE / CWE / advisory:** CWE-345, CWE-20, CWE-400 (none filed); no new dependencies
+- **Severity:** none known
+- **Affected:** `crates/nxdb/src/branch_apply.rs` (new), `store_list.rs` (`texts_for_digests`), `bin/nxdb.rs`
+  (`branch apply`)
+- **What changed:** an apply plans against the store's verified catalog, finds every text it will teach by SHA-256
+  in verified partitions of the target or `--from` stores, and refuses before any write on a missing text, a bad
+  key, a repeated id or a repeated text in one topic; edits go through the store's own locked edit path; the result
+  is re-read from a fresh open and compared (`matches`, exit 1 if not). Caps: 100,000 edits, 16 source stores.
+- **Why it is secure now:** a commit file edited to name a forged text cannot get it into the store unless a
+  verified store already holds that exact text (NIST SI-7); partial applies are reported, not hidden (NIST AU-6).
+- **Verification:** `branch_apply::tests` (3), CLI round trip, local CI, Windows cross-check.
+
 ## 2026-12-21 — Query-time word variants: bounded and fail-closed
 - **Type:** hardening (new feature with its controls)
 - **CVE / CWE / advisory:** CWE-400, CWE-770 (none filed); no new dependencies
