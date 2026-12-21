@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-21 — Relevance floor applies to exact documents
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-400; OWASP LLM01 (less unrelated retrieved text)
+- **Severity:** low; no CVSS
+- **Affected:** `crates/nxdb/src/compose.rs` (`compose`, floor filter)
+- **What changed:** documents found by a run of question words no longer skip the `min_overlap` floor.
+- **Why it is secure now:** fewer unrelated, possibly hostile passages reach the model per turn and prompt time is
+  bounded better (NIST SC-5, SI-10).
+- **Verification:** `cargo test --lib -- compose::tests` 12 passed; study script seeds 61/62 (no hit lost).
+
 ## 2026-12-21 — Compose relevance floor (less unrelated text in prompts)
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-400, CWE-20; OWASP LLM01 (less unrelated retrieved text) (none filed)

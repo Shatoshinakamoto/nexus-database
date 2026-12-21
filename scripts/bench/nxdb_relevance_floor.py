@@ -10,6 +10,8 @@ Method:
   2. On-topic questions: for a random document, three of its content words (5+ letters) in random order inside a
      question template, so no document holds the question as written (the topic path, where the floor applies).
      Hit = that document is among the composed sources.
+  2b. Phrase questions (added for NXDB-PC-26): four consecutive words of a random document (two of them 5+
+     letters) quoted in a question, so the run search finds the document as written. Hit as in 2.
   3. Off-topic questions: general-knowledge questions (below). Measured: share with no context, mean tokens.
 Inputs: --corpus JSONL ({id, l1, l2, l3, shard, text}), --nxdb binary, --work empty folder (created).
 Outputs: one JSON line per floor on stdout.
@@ -46,6 +48,8 @@ OFF_TOPIC = [
     "When was the Eiffel Tower built?", "What does DNA stand for?", "How many strings does a violin have?",
     "What is the capital of Kenya?", "Who is the author of the Odyssey?", "How do you make a paper airplane?",
     "What is the deepest point in the ocean?",
+    # NXDB-PC-26 (2026-12-21): the two questions that still got semver.org passages on the PC.
+    "How long should I boil an egg for a soft yolk?", "Name three rivers.",
 ]
 TEMPLATES = [
     "What does the documentation say about {} {} and {}?",
@@ -96,6 +100,20 @@ def main():
         qid = f"on{len(qs)}"
         qs.append({"id": qid, "question": q})
         target[qid] = f"#{d['id']}"
+    phrases = 0
+    while phrases < a.n // 2:
+        d = random.choice(docs)
+        ws = re.findall(r"[A-Za-z]+", d["text"])
+        if len(ws) < 8:
+            continue
+        i = random.randrange(len(ws) - 4)
+        run4 = ws[i:i + 4]
+        if sum(len(w) >= 5 for w in run4) < 2:
+            continue
+        qid = f"ph{phrases}"
+        qs.append({"id": qid, "question": 'What does "{}" mean here?'.format(" ".join(run4))})
+        target[qid] = f"#{d['id']}"
+        phrases += 1
     for i, q in enumerate(OFF_TOPIC):
         qs.append({"id": f"off{i}", "question": q})
     qfile = os.path.join(a.work, "q.jsonl")
@@ -107,10 +125,13 @@ def main():
         on = [r[q["id"]] for q in qs if q["id"].startswith("on")]
         off = [r[q["id"]] for q in qs if q["id"].startswith("off")]
         hits = sum(any(s.endswith(target[x["id"]]) for s in x.get("sources", [])) for x in on)
+        ph = [r[q["id"]] for q in qs if q["id"].startswith("ph")]
+        ph_hits = sum(any(s.endswith(target[x["id"]]) for s in x.get("sources", [])) for x in ph)
         print(json.dumps({
             "seed": a.seed, "min_overlap": floor, "docs": len(docs),
             "on_topic_hits": f"{hits}/{len(on)}",
             "on_topic_mean_tokens": round(statistics.mean(x.get("tokens", 0) for x in on)),
+            "phrase_hits": f"{ph_hits}/{len(ph)}",
             "off_topic_empty": f"{sum(not x.get('sources') for x in off)}/{len(off)}",
             "off_topic_mean_tokens": round(statistics.mean(x.get("tokens", 0) for x in off)),
             "off_topic_paths": dict(sorted({p: sum(x.get("path") == p for x in off) for p in

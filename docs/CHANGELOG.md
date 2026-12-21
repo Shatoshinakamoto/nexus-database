@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-21 - Relevance floor also checks exact documents (NXDB-PC-26)
+
+### Fixed
+- `compose --min-overlap`: a document found by a one-word run ("long" in "How long should I boil an egg?") counted
+  as exact and skipped the floor, so off-topic questions still got passages on the PC (2 of 4). The floor now
+  applies to every document; one holding the question as written always passes. Study
+  (`docs/research/nxdb-relevance-floor.md`): same on-topic and phrase hits, off-topic empty 31 -> 50 of 62, off-topic
+  context 164 -> 55 estimated tokens. Test `relevance_floor_drops_unrelated_documents_only` covers the one-word run.
+
 ## 2026-12-21 (compose relevance floor)
 
 ### Added

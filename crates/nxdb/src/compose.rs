@@ -148,9 +148,11 @@ pub struct ComposeCfg {
     #[serde(default = "default_span_reads")]
     pub span_reads: usize,
     /// Relevance floor (PC check NXDB-PC-20, 2026-12-21: a bound store added unrelated passages to "What is the
-    /// capital of France?", 11.8 s to the first token on CPU). A document that does not hold the question as
-    /// written is kept only if it holds at least this share of the question's content words (and at least one).
-    /// 0 = off (default); 0.0..=1.0.
+    /// capital of France?", 11.8 s to the first token on CPU). A document is kept only if it holds at least this
+    /// share of the question's content words (and at least one). Since NXDB-PC-26 (2026-12-21) this applies to
+    /// exact documents too: the run search may find a run of one common word ("long" in "How long should I boil an
+    /// egg?"), and such a document was kept as exact. A document holding the question as written holds all of its
+    /// content words and always passes. 0 = off (default); 0.0..=1.0.
     #[serde(default)]
     pub min_overlap: f64,
 }
@@ -788,7 +790,8 @@ pub fn compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, Str
     let ranked: Vec<&(f64, &Cand)> = ranked
         .iter()
         .filter(|(_, c)| {
-            let keep = need == 0 || c.exact || terms.iter().filter(|t| c.toks.iter().any(|x| x == *t)).count() >= need;
+            // NXDB-PC-26: exact documents are checked too; one holding the whole question passes by itself.
+            let keep = need == 0 || terms.iter().filter(|t| c.toks.iter().any(|x| x == *t)).count() >= need;
             if !keep {
                 irrelevant += 1;
             }
@@ -1174,7 +1177,7 @@ mod tests {
         // On-topic, not as written: the documents sharing enough words stay.
         let c = compose(&st, "which fruit do bakers put in pies", &on).unwrap();
         assert!(c.chunks.iter().any(|ch| ch.doc == 12), "{c:?}");
-        // Exact documents are never dropped, even when the floor is 1.
+        // A document holding the question as written passes even a floor of 1.
         let all = ComposeCfg {
             min_overlap: 1.0,
             ..off.clone()
@@ -1184,6 +1187,24 @@ mod tests {
             .chunks
             .iter()
             .any(|ch| ch.exact));
+        // NXDB-PC-26: a run of one word found as written ("fish") no longer keeps an unrelated document.
+        let runs = ComposeCfg {
+            k: 4,
+            ..Default::default()
+        };
+        let q2 = "Do fish swim in a cold lake?";
+        let c = compose(&st, q2, &runs).unwrap();
+        assert!(c.chunks.iter().any(|ch| ch.doc == 13 && ch.exact), "{c:?}");
+        let c = compose(
+            &st,
+            q2,
+            &ComposeCfg {
+                min_overlap: 0.5,
+                ..runs.clone()
+            },
+        )
+        .unwrap();
+        assert!(c.chunks.is_empty() && c.dropped_irrelevant > 0, "{c:?}");
         // SECURITY: out-of-range or NaN floors are refused (CWE-20).
         for bad in [-0.1, 1.01, f64::NAN] {
             let cfg = ComposeCfg {
