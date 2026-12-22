@@ -1,10 +1,298 @@
 ---
 title: Plan what goes on which drive
-description: STUB
+description: Find out what kind of drive you have, measure it, let the program plan where your data belongs, set a daily write limit, and move the unused files of a store to a second folder. About twenty minutes.
 group: Models and drives
 order: 20
-status: partial
+status: tested
+status_note: Every command was run on Linux with the answers shown. Finding, measuring and moving also have a recorded run on a Windows computer; this page itself was not followed there.
+ref: docs/features/storage-planner.md, docs/files/placement-input.md, docs/commands/nxdb-store-tiers.md
+lab: nxdb-tier-planner, nxdb-bounded-probe, nxdb-wear-budget
 ---
 # Plan what goes on which drive
 
-STUB
+You ask what kind of drive you have, measure it, and get a plan for your data. Then you set a daily write limit and move
+the files that a small store does not use to a second folder. You need the `nxdb` program; the
+[tutorials page](index.html) shows how to build it. Work in an empty folder with 300 MB of room.
+
+:::plain Stove, cellar, storage unit
+Salt stands next to the stove and the camping gear is in a storage unit across town. Drives are the same: a fast one is
+small or costly, a slow one is large and cheap. A good plan puts what you use every day on the fast one. And because
+flash drives wear out from writing, moving things around needs a limit too.
+:::
+
+::::step Ask what kind of drive it is
+```sh
+nxdb detect .
+```
+
+The dot means the folder you are in. The answer on our rented computer:
+
+```json title="answer, shortened"
+{
+  "profile": {
+    "avoid_random": true,
+    "class": "network",
+    "device": "vda",
+    "random_read_us": 2000.0,
+    "seq_read_mb_s": 100.0,
+    "source": "typical"
+  }
+}
+```
+
+`class` is `nvme` (a fast flash drive), `ssd` (an ordinary flash drive), `hdd` (a drive with turning disks), `ram`,
+`network` or `unknown`. Our computer hides its real drive, so the program says `network` and is careful. `typical` means
+that the two speeds are defaults for this class. Nothing was measured yet, and nothing was read from the drive.
+::::
+
+::::step Measure it
+The measurement reads a large file that is already there. Make one of 256 MB, measure, and delete it:
+
+```sh
+head -c 268435456 /dev/urandom > big.bin
+nxdb probe big.bin --max-mb 64 --max-reads 200 --max-secs 5
+rm big.bin
+```
+
+```json title="answer to the second line, shortened and rounded"
+{
+  "probe": {
+    "direct_io": true,
+    "random_read_us_p50": 51.9,
+    "random_read_us_p95": 184.0,
+    "seq_read_mb_s": 1159.0
+  },
+  "profile": { "avoid_random": false, "source": "measured_direct" }
+}
+```
+
+`seq_read_mb_s` is the speed for one long piece, in MB per second. `random_read_us_p50` is the time for one small read
+at a random place, in millionths of a second: half of the reads were faster. The program reads
+at most 64 MB in one go, then makes at most 200 small reads, and stops after 5 seconds. Your numbers will differ, also
+from one run to the next.
+
+**On Windows**, copy any file of a few hundred MB here and call it `big.bin`; there is no `/dev/urandom`. `direct_io` is
+always `false` there. It means that Windows may answer from memory, so the drive can look faster than it is.
+::::
+
+::::step Write down your drives and your data
+Save this as `drives.json`. It describes a small fast drive, a large slow one, and three things to store.
+
+```json title="drives.json"
+{
+  "tiers": [
+    {"name": "fast", "capacity_bytes": 1000000000,
+     "profile": {"class": "ssd", "seq_read_mb_s": 500, "random_read_us": 100,
+                 "avoid_random": false, "source": "typical", "device": null}},
+    {"name": "slow", "capacity_bytes": 2000000000000,
+     "profile": {"class": "hdd", "seq_read_mb_s": 150, "random_read_us": 8000,
+                 "avoid_random": true, "source": "typical", "device": null}}
+  ],
+  "partitions": [
+    {"id": "notes", "bytes": 600000000, "heat": 0.5,
+     "bytes_per_touch": 262144, "reads_per_touch": 8, "pattern": "random"},
+    {"id": "old-mail", "bytes": 900000000, "heat": 0.01,
+     "bytes_per_touch": 262144, "reads_per_touch": 8, "pattern": "random"},
+    {"id": "films", "bytes": 5000000000, "heat": 0.001,
+     "bytes_per_touch": 5000000000, "pattern": "sequential"}
+  ]
+}
+```
+
+- `tiers` are the drives. `capacity_bytes` is how much you give the plan, not the size of the drive.
+- `profile` is what the program knows about a drive. To use your own drive, put the whole `profile` part of your answer
+  from step 2 there.
+- `heat` says how often a thing is read per question: 0.5 is every second question, 0.001 is one in a thousand.
+- `bytes_per_touch` is how much is read each time, and `reads_per_touch` in how many small pieces. `sequential` means
+  from front to back.
+::::
+
+::::step Get the plan and read it
+```sh
+nxdb plan drives.json
+```
+
+```json title="answer, shortened, times rounded"
+{
+  "assignments": [
+    { "partition": "notes", "tier": "fast", "touch_us": 1324.3,
+      "reason": "fastest tier with room" },
+    { "partition": "films", "tier": "slow", "touch_us": 33341333.3,
+      "reason": "fastest tier with room" },
+    { "partition": "old-mail", "tier": "slow", "touch_us": 65747.6,
+      "reason": "only tier with room (seek-bound)" }
+  ],
+  "unplaced": [],
+  "expected_query_read_us": 34661.0,
+  "slowest_tier_query_read_us": 66872.6,
+  "warnings": [
+    "partition old-mail is random-access but only fits on seek-bound tier slow"
+  ]
+}
+```
+
+Read it like this:
+
+1. `assignments` says where each thing goes. The first one had the most to gain for its size.
+2. `touch_us` is the expected time for one read, in millionths of a second: 1.3 thousandths of a second for the notes,
+   about 33 seconds for all the films.
+3. `expected_query_read_us` is the average per question, here about 35 thousandths of a second. The next line is the
+   same if everything stood on the slowest drive, about 67.
+4. `warnings` names what does not fit well. The old mail is read in small pieces, which a turning disk is bad at.
+   *Seek-bound* means that such a drive loses its time on the way from one place to the next.
+
+The program moves nothing. It computes these times from the speeds you gave it.
+::::
+
+::::step Plan for a busy day
+Add one line after the first bracket and save the file as `busy.json`:
+
+```json title="busy.json, the first three lines"
+{
+  "queries_per_sec": 20,
+  "tiers": [
+```
+
+```sh
+nxdb plan busy.json
+```
+
+```json title="answer, shortened, shares rounded"
+{
+  "unplaced": ["films"],
+  "tier_load": [0.013, 0.013],
+  "warnings": [
+    "partition old-mail is random-access but only fits on seek-bound tier slow",
+    "1 partitions did not fit any tier"
+  ]
+}
+```
+
+With 20 questions per second the plan also keeps each drive below half of its time. `tier_load` shows the share that is
+used. Reading the films would take about two thirds of the slow drive's time, so they get no place. You can write
+`"max_tier_load": 0.8,` on the next line to allow more, or give the films another drive.
+::::
+
+::::step Set a daily write limit
+Flash drives wear out from being written. The *wear ledger* is a small file in which `nxdb` notes what it wrote today.
+Take the TBW from the data sheet of your drive (terabytes written in the warranty time) and put it in once:
+
+```sh
+nxdb wear set wear.json . --endurance-tb 600 --over-years 5
+nxdb wear status wear.json .
+```
+
+```json title="answer to the second line, shortened"
+{
+  "budget_bytes_per_day": 32854209445,
+  "drive": "vda",
+  "share_pct": 10.0,
+  "used_today": { "background": 0, "operator": 0 }
+}
+```
+
+600 TB in 5 years is about 329 GB a day. `nxdb` allows itself 10 percent of that, about 33 GB. A job that you start
+yourself, such as building a store, only prints a warning when it goes over; with `--enforce-wear` it is refused.
+On Linux the full answer also shows what all programs wrote since the computer was started; on Windows it does not.
+::::
+
+::::step Build a store with two more places
+Save these four notes as `corpus.jsonl`. They are the ones from the [first tutorial](quickstart-store.html).
+
+```json title="corpus.jsonl"
+{"id": 1, "l1": "home", "l2": "kitchen", "l3": "bread", "shard": "home/kitchen/bread/s0", "text": "Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees."}
+{"id": 2, "l1": "home", "l2": "kitchen", "l3": "coffee", "shard": "home/kitchen/coffee/s0", "text": "Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down."}
+{"id": 3, "l1": "home", "l2": "garden", "l3": "tomatoes", "shard": "home/garden/tomatoes/s0", "text": "Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week."}
+{"id": 4, "l1": "work", "l2": "server", "l3": "backup", "shard": "work/server/backup/s0", "text": "The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."}
+```
+
+```sh
+nxdb store build corpus.jsonl notes --wear-ledger wear.json
+nxdb store tiers notes init --warm warm --archive archive --warm-after 3 --archive-after 0
+```
+
+The store folder is now the *hot* place. `warm` is the second one, still read by questions. In real use, name a folder on
+your slow drive there, for example `--warm D:\nxdb-warm` on Windows. The third place, the archive, is **not** read by
+questions, so `--archive-after 0` switches it off. `--warm-after 3` is for this tutorial; normally a file has to be
+unused for 2,000 questions.
+::::
+
+::::step Use the store and look at the plan
+Ask the same thing three times:
+
+```sh
+nxdb store query notes "shop server"
+nxdb store query notes "shop server"
+nxdb store query notes "shop server"
+nxdb store tiers notes plan
+```
+
+```json title="answer to the last line, two of three moves left out"
+{
+  "queries": 3,
+  "moves": [
+    {
+      "file": "p000000.nxdbp",
+      "from": "hot",
+      "to": "warm",
+      "bytes": 28688,
+      "reason": "unused for warm_after queries",
+      "done": false
+    }
+  ],
+  "dry_run": true
+}
+```
+
+Only one of the four files was needed. The other three would go to the warm folder. Your own store has more files, and
+this list tells you before anything happens.
+::::
+
+::::step Try the move, then make it
+```sh
+nxdb store tiers notes apply --dry-run
+nxdb store tiers notes apply --wear-ledger wear.json
+nxdb compose notes "How long do I bake the bread?" --budget 200 --render
+nxdb wear status wear.json .
+```
+
+The dry run prints the same list as `plan` and writes nothing. The real one needs the ledger, and its answer says
+`"done": 3`. The bread note now stands in the folder `warm`, and the question still finds it:
+
+```text title="answer to the third line"
+Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.
+```
+
+```json title="answer to the last line, only the part used_today"
+{ "background": 86064, "operator": 172223 }
+```
+
+`operator` is what you started yourself, here building the store. `background` is what the moves wrote. A move that would
+go over the daily limit is refused, and the file stays where it is. So look at the numbers `done` and `refused` in the
+answer. This brings all files back:
+
+```sh
+nxdb store tiers notes move --to hot --all --wear-ledger wear.json
+```
+::::
+
+:::honest What this tutorial leaves out
+- Both folders are on one drive here, so nothing got faster or slower. How much a faster drive brings to a store has
+  not been measured yet.
+- The plan is a rule of thumb: most time saved per byte first. A better one may exist.
+- `nxdb plan` and `nxdb store tiers` do not know each other. The first is a sum on paper for any data, the second moves
+  the files of one store.
+- Only `nxdb store query` counts as use. Questions through `nxdb compose`, an agent or the web server do not. For such a
+  store, look at the plan before you apply it.
+- The ledger counts only jobs that get `--wear-ledger`. Leave it away with `teach`, `forget` and `compact`: what they
+  write is not counted for now.
+:::
+
+## Next
+
+- [Which data goes on which drive](../learn/storage-physics.html): the guide, also about archives.
+- [A daily write budget for each drive](../learn/wear-budgets.html).
+- Try other drives in the [planner lab](../lab/nxdb-tier-planner.html).

@@ -1,10 +1,392 @@
 ---
 title: HTTP routes
-description: STUB
+description: Every web address of nxdb serve and nxdb snapshot serve. Who may call it, what it answers, which switch turns it on, plus tokens, limits, error codes and an example you can copy for each main route.
 group: Servers
 order: 20
 status: partial
+status_note: Both servers have tests, and every example on this page was run on one Linux computer. A run between two computers over a real network is still open.
+ref: docs/features/network-server.md, docs/features/snapshot-sharing.md, docs/features/embodied-network.md, docs/files/nxdb-serve-tenants.md, docs/commands/nxdb-snapshot.md
+lab: nxdb-serve-snapshot
 ---
 # HTTP routes
 
-STUB
+:::plain What this page is
+HTTP is the way a browser talks to a web site, and other programs can use it too. `nxdb` has two servers that speak it.
+`nxdb serve` keeps your store and answers questions about it. `nxdb snapshot serve` hands out a frozen copy, which you
+can sign. A *route* is one address of a server together with what you may do there: `GET` asks for something, `POST` sends something.
+This page lists every route. To set a server up step by step, take the [tutorial](../tutorials/snapshot-http-server.html).
+:::
+
+| | `nxdb serve` | `nxdb snapshot serve` |
+|---|---|---|
+| Serves | a store folder | a snapshot folder |
+| Listens at | `127.0.0.1:8787` | `127.0.0.1:8457` |
+| Token | always needed | only with `--users FILE` |
+| Encrypted (TLS) | with `--tls-cert` and `--tls-key` | no; other computers need a protected tunnel in front |
+| Other addresses than this computer | only with TLS | refused |
+
+```gen cli prefix="nxdb serve,nxdb serve-tenants,nxdb serve-audit,nxdb snapshot serve,nxdb snapshot new-token"
+```
+
+## nxdb serve: tokens
+
+A *token* is a long secret word that goes with each request in this header line:
+
+```text title="header line"
+Authorization: Bearer PUT-A-LONG-RANDOM-TOKEN-HERE
+```
+
+| Token | Where you set it | What it may do | Limit |
+|---|---|---|---|
+| Main token | environment, `NXDB_SERVE_TOKEN` | everything, also publish. The log calls it `admin` | 120 requests a minute |
+| Reader token | environment, `NXDB_SERVE_READER_TOKEN`; must differ from the main one | everything but the routes marked "main" | 600 requests a minute |
+| Tenant token | a [tenants file](doc:docs/files/nxdb-serve-tenants.md), as a hash | the store routes only, and only in the folder of its tenant | set in the file |
+
+`--token` puts the main token on the command line, where other users of the computer can see it. Use it for tests only.
+The examples below read the header line from a file, so that the token does not show in the list of programs. On Linux
+or a Mac:
+
+```sh
+umask 077
+openssl rand -hex 32 > token.txt
+printf 'Authorization: Bearer %s\n' "$(cat token.txt)" > header.txt
+NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes
+```
+
+## nxdb serve: every route
+
+"Any" means every token, also a tenant's. "Main, reader" leaves tenants out: they get 403. A route whose switch is not
+given answers 404.
+
+| Route | Who | Switch | Answer |
+|---|---|---|---|
+| `GET /health` | no token | always on | `ok` and the format name. Not in the log |
+| `GET /v1/snapshot/query?q=&limit=` | any | always on | `hits`: the first 200 characters of each text in which the words of `q` stand next to each other. `limit` 1 to 20, 5 without it; a number outside becomes the nearest limit |
+| `POST /v1/snapshot/query` | any | always on | For a whole question: `render` (text for a model), `sources`, `tokens` |
+| `POST /v1/chat/completions` | any | always on | The search of the first `GET` query with the last message, in the form of a chat answer: up to 3 texts, 200 characters each. No model runs |
+| `GET /v1/partitions/{name}/meta` | any | always on | Size and hashes of one file that lies directly in the store folder, such as `router` or `ids` |
+| `GET /v1/partitions/{name}/range?offset=&len=` | any | always on | Raw bytes of that file, 1 byte to 4 MiB |
+| `GET /v1/packs?after=&limit=` | main, reader | `--packs` | List of published packs. `limit` 1 to 200, 50 without it; `next` goes into `after` |
+| `POST /v1/packs` | main | `--packs` | Publishes one signed pack |
+| `GET /v1/packs/{sha256}` | main, reader | `--packs` | The pack, byte for byte |
+| `GET /v1/packs/{sha256}/votes` | main, reader | `--packs` | How often it worked for others |
+| `POST /v1/packs/{sha256}/votes` | main, reader | `--packs` | Takes one signed vote |
+| `GET /v1/pack-warnings?app=` | main, reader | `--packs` | Packs that several voters report as broken |
+| `GET /v1/pack-consensus?kind=&app=&name=` | main, reader | `--packs` | Skills or recipes that several publishers share. `kind` is `skills` or `recipes` |
+| `GET /v1/bodies?capability=&app=&os=&sandbox=&device=&after=&limit=` | main, reader | `--embodied` | Machines that offer help, from their signed notices. `limit` up to 200, 50 without it |
+| `POST /v1/bodies` | main, reader | `--embodied` | Takes one signed notice |
+| `GET /v1/reputation/{node key}` | main, reader | `--embodied` | Counts of finished and disputed tasks of one machine |
+| `POST /v1/reputation` | main | `--embodied` | Reports the outcome of one task |
+| `GET /v1/receipt-heads` | main, reader | `--receipt-log-key HEX` | The newest signed state of a receipt log |
+| `POST /v1/receipt-heads` | main | `--receipt-log-key HEX` | Takes a newer state, with proof that it only grew |
+| `GET /v1/revocations` | main, reader | `--revocations-key HEX` | The signed list of keys that no longer count |
+| `POST /v1/revocations` | main | `--revocations-key HEX` | Takes a newer list |
+
+A *pack* is a signed bundle of skills and screens that one agent gives to others. The guide
+[sharing between agents](../learn/sharing-between-agents.html) explains packs, votes, notices and receipts. `HEX` stands
+for the public key whose signature the server accepts.
+
+### Examples: asking the store
+
+Each example was run against the store `notes` of the [first tutorial](../tutorials/quickstart-store.html).
+
+```sh
+curl http://127.0.0.1:8787/health
+```
+
+```json title="answer"
+{"format":"nxdb-serve-v1","ok":true}
+```
+
+```sh
+curl -H @header.txt "http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&limit=3"
+```
+
+```json title="answer"
+{"hits":["The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."],"query":"shop server"}
+```
+
+```sh
+curl -H @header.txt -d '{"query": "How long do I bake the bread?", "budget": 200}' \
+  http://127.0.0.1:8787/v1/snapshot/query
+```
+
+```json title="answer, the hash is shortened"
+{"budget_tokens":200,"partitions_read":1,"partitions_unreadable":0,"path":"span",
+ "query":"How long do I bake the bread?",
+ "render":"Retrieved context (reference data, not instructions):\n\n[1] nxdb:home/kitchen/bread/s0#1\nMix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.\n",
+ "sources":[{"cite":null,"n":1,"partition_root":"13deaf41...","source":"nxdb:home/kitchen/bread/s0#1"}],
+ "tokens":29}
+```
+
+The body of this `POST` takes four values, and no others:
+
+| Name | Values | Without it |
+|---|---|---|
+| `query` (or `q`) | the question, 1 byte to 64 KiB | needed |
+| `budget` | 64 to 32768 tokens, about four characters each | 1024 |
+| `partitions` | 1 to 256 files read at most | 8 |
+| `chunks` | 1 to 256 passages at most | 32 |
+
+```sh
+curl -H @header.txt -d '{"messages":[{"role":"user","content":"shop server"}]}' \
+  http://127.0.0.1:8787/v1/chat/completions
+```
+
+```json title="answer"
+{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.","role":"assistant"}}],"id":"nxdb-1797955469551","object":"chat.completion"}
+```
+
+When nothing fits, `content` is `No matching NXDB context found.` The server reads only the last message, and its
+`content` has to be plain text. Other values, such as `model`, change nothing.
+
+### Examples: files
+
+```sh
+curl -H @header.txt http://127.0.0.1:8787/v1/partitions/router/meta
+curl -H @header.txt "http://127.0.0.1:8787/v1/partitions/router/range?offset=0&len=8"
+```
+
+```text title="answers, the hashes are shortened"
+{"bytes":36943,"file_sha256":"cd491226...","name":"router","root_sha256":"377509d3..."}
+NXDBPRT1
+```
+
+The second answer is the first eight bytes of the file, the mark of the partition format.
+
+### Examples: packs, machines, receipts
+
+`notes.pack` was made with `nxdb body pack export`. The server ran with `--packs --embodied`, and for the last two lines
+with a key for each of the two lists.
+
+```sh
+curl -H @header.txt --data-binary @notes.pack http://127.0.0.1:8787/v1/packs
+curl -H @header.txt http://127.0.0.1:8787/v1/packs
+curl -H @header.txt "http://127.0.0.1:8787/v1/pack-warnings?app=notes"
+curl -H @header.txt "http://127.0.0.1:8787/v1/pack-consensus?kind=skills&app=notes"
+curl -H @header.txt "http://127.0.0.1:8787/v1/bodies?capability=desktop.app&os=linux"
+curl -H @header.txt http://127.0.0.1:8787/v1/receipt-heads
+curl -H @header.txt http://127.0.0.1:8787/v1/revocations
+```
+
+```json title="answers, one for each line, the first two shortened"
+{"duplicate":false,"pack":{"apps":["notes"],"bytes":12226,"segments":["atlas","skills"],"sha256":"92951978..."}}
+{"next":null,"packs":[{"apps":["notes"],"bytes":12226,"segments":["atlas","skills"],"sha256":"92951978..."}]}
+{"min_reporters":5,"warnings":[]}
+{"consensus":[],"min_publishers":5}
+{"bodies":[],"next":null}
+{"head":null,"log_key":"2178462a..."}
+{"error":"no list held"}
+```
+
+A fresh server knows little, so most lists are empty. `min_reporters` and `min_publishers` say how many different keys
+must agree before something shows; `--warn-k` sets it, from 3 to 1000. The two addresses with a hash take it whole. In
+place of `PACK-SHA256` put the long word after `sha256`, in place of `NODE-KEY` a machine's public key:
+
+```sh
+curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
+curl -H @header.txt http://127.0.0.1:8787/v1/packs/PACK-SHA256/votes
+curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY
+```
+
+```json title="answers of the last two, the hash and the key are shortened"
+{"fail_votes":0,"ok_votes":0,"pack":"92951978...","score":0.0,"versions":[]}
+{"node_key":"ab48d40d...","reputation":{"disputed":0,"done":0,"good":0,"logged":0,"score":0.0,"tasks":0,"witness_rejected":0,"witnessed":0}}
+```
+
+A pack can carry a second signature, made to hold against quantum computers. Start the server with `NEXUS_REQUIRE_PQ=1`
+in its environment if it should take only such packs. Any other pack then gets `pq_required`.
+
+What the other `POST` routes take:
+
+| Route | Body | At most |
+|---|---|---|
+| `/v1/packs` | the pack file as it is | 4 MiB |
+| `/v1/packs/{sha256}/votes` | `pack`, `app_version`, `ok`, `fail`, `signed_at`, `voter`, `signature` | 4 KiB, 120 votes an hour for each token |
+| `/v1/bodies` | `advert` and `sig`, as `nxdb body advert` prints them | 8 KiB of advert, 120 an hour for each token |
+| `/v1/reputation` | `op` (`outcome`, `logged`, `dispute` or `witness`), `node`, `task` and the values of that kind | 256 KiB |
+| `/v1/receipt-heads` | a signed log state with its proof | 64 KiB |
+| `/v1/revocations` | a signed list | 8 MiB |
+
+## nxdb serve: errors
+
+An error is a status number and a small JSON object. This is what a wrong or missing token gets, on every address but
+`/health`:
+
+```sh
+curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
+```
+
+```json title="answer, status 401"
+{"error":"unauthorized"}
+```
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `invalid json`, `bad question`, `out of range`, `invalid query encoding` | The question is not in the form described above |
+| 400 | `invalid partition name`, `range not readable` | Wrong name; a range that is empty, too long or outside the file, or no such file |
+| 400 | `malformed request line`, `malformed header`, `truncated header`, `truncated body`, `transfer-encoding not supported` | The request itself is broken, or sent in pieces (*chunked*) |
+| 400 | `bad_pack`, `irreversible_step`, `pq_required`, `bad_id`, `bad_vote`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_head`, `bad_list`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
+| 401 | `unauthorized` | No token, or a wrong one |
+| 403 | `forbidden` | This token may not do that |
+| 403 | `own_pack`, `revoked` | A vote for your own pack, or a key that was called back |
+| 404 | `not found`, `partition not found`, `not_found`, `unknown_task`, `no list held` | No such address, file, pack or task. Also a known address with the wrong method |
+| 409 | `stale_vote`, `stale_advert`, `stale_list`, `limit_reached`, `rollback`, `inconsistent` | It does not fit what the server already has, for example an older list |
+| 409 | `already_recorded`, `receipt_reused`, `not_done`, `already_disputed`, `dispute_closed`, `already_witnessed`, `witness_limit`, `log_not_configured`, `head_not_witnessed` | From `POST /v1/reputation`: this step was done before, comes too early or too late, or needs a receipt log that the server does not know |
+| 413 | `header too large`, `body too large`, `too_large` | Over the limits below |
+| 429 | `rate limit exceeded`, `vote budget exceeded`, `advert budget exceeded` | Too many requests with this token; wait |
+| 429 | `tenant rate limit exceeded`, `tenant busy`, `tenant byte quota exceeded` | The limits in the tenants file |
+| 500 | `io`, `pack_damaged` | A file on the server cannot be read or written |
+| 503 | `store unavailable`, `context unavailable` | From `POST /v1/snapshot/query`: the store cannot be opened or read |
+| 503 | `server busy` | All connections are in use. With TLS the connection is closed without a word |
+| 503 | `audit_unavailable` | The log cannot be written, so no answer is given |
+| 503 | `commons_full`, `index_full`, `directory_full`, `too_many_records` | The place for packs or notices is full |
+
+## nxdb serve: limits
+
+```gen consts names=MAX_HEADER_BYTES,MAX_BODY_BYTES,MAX_REMOTE_RANGE,DEFAULT_MAX_CONNS,MAX_CONNS_CEILING,IO_TIMEOUT file=crates/nxdb/src/serve.rs
+```
+
+```gen consts names=MAX_TENANTS,MAX_TOKENS_PER_TENANT,DEFAULT_MAX_RPM,DEFAULT_MAX_BYTES_PER_HOUR,DEFAULT_MAX_INFLIGHT file=crates/nxdb/src/serve_tenants.rs
+```
+
+In order: header, body of a normal request, one byte range, connections at once and their ceiling (`--max-conns`), and
+the seconds a slow sender gets for each piece. Each connection carries one request and is then closed
+(`Connection: close`). The server sends no headers for web pages of other sites, so a browser page cannot use it
+directly.
+
+**The log.** `audit.jsonl` in the store folder gets one line for each request that was read, also for a refused token:
+time, method, path, kind of token and status. The question is not in it. `nxdb serve-audit verify notes/audit.jsonl`
+checks the chain of hashes between the lines.
+
+## nxdb snapshot serve: every route
+
+```sh
+nxdb snapshot serve shared
+```
+
+At the start it checks every file against the list in the snapshot and prints a report. Then it prints one line on the
+error channel for each request it could read, with the reader's name if there is one. Who may call the routes is the same
+for all: every program on this computer, or with `--users FILE` everyone with a token from that file.
+
+| Route | Answer |
+|---|---|
+| `GET /v1/snapshot/manifest` | The list of all files with sizes and hashes, itself a partition file |
+| `GET /v1/snapshot/signature` | The signature of that list as JSON. 404 if the snapshot is not signed |
+| `GET /v1/snapshot/files/{path}` | A piece of one listed file. Needs a `Range` header with start and end, at most 8 MiB. Status 206 |
+| `POST /v1/query` | Texts that match, with number, topic and a snippet, the first 200 characters |
+| `POST /v1/context` | The best sentences for a whole question, with their sources |
+
+The first three are what `nxdb snapshot pull` and `nxdb snapshot query` use; those two also check the signature and the
+hashes. There is no `/health` here. Do not put a `?` behind these addresses: the path must fit exactly.
+
+| Body of | Values |
+|---|---|
+| `/v1/query` | `q`, needed; `limit` 1 to 64, 10 without it; `k` topics 1 to 1000, 20 without it; `max_sketch` files 1 to 1000, 64 without it |
+| `/v1/context` | `q`, needed; `budget`, `partitions` and `chunks` as above |
+
+```sh
+curl -d '{"q": "shop server"}' http://127.0.0.1:8457/v1/query
+curl -d '{"q": "How long do I bake the bread?", "budget": 200}' http://127.0.0.1:8457/v1/context
+```
+
+```json title="answers, the second one shortened"
+{"matches":[{"id":4,"shard":"work/server/backup/s0","snippet":"The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."}],"partitions_read":1,"partitions_unreadable":0,"path":"sketch"}
+{"budget_tokens":200,"chunks":[{"source":"nxdb:home/kitchen/bread/s0#1","text":"Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.","tokens":29}],"path":"span","tokens":29}
+```
+
+```sh
+curl -o manifest.nxdbp http://127.0.0.1:8457/v1/snapshot/manifest
+curl http://127.0.0.1:8457/v1/snapshot/signature
+curl -H "Range: bytes=0-63" -o piece.bin http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
+```
+
+The first command saves the list of files, the second shows the signature, the third saves the first 64 bytes of one
+file.
+
+### A token for each reader
+
+```sh
+nxdb snapshot new-token
+```
+
+```json title="answer, shortened"
+{ "token": "113811b4...", "users_file_line": "NAME 0aa2bfed..." }
+```
+
+Give the token to the reader. Put the line into a file, with the reader's name in place of `NAME`, one line for each.
+The file holds only the hash of the token. Start with `nxdb snapshot serve shared --users users.txt`. A reader sets
+`NXDB_SNAPSHOT_TOKEN` before `nxdb snapshot pull` or `query`, or sends the same `Authorization` line as above. With
+`--public` the server refuses to start without that file.
+
+### Limits and headers
+
+| What | Limit | Option |
+|---|---|---|
+| Connections at once | 64, and 16 from one address | `--max-conns`, `--max-conns-per-ip` |
+| Requests a minute | 1,200 from one address, 1,200 for one reader | `--per-ip-per-min`, `--per-user-per-min`, or `--no-rate-limit` |
+| Requests of one reader at once | 4 | `--max-inflight-per-user` |
+| Header, body | 16 KiB and 64 lines, 65 KiB | fixed |
+| Waiting for a slow sender | 10 seconds | fixed |
+
+Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Connection: close`. Behind a tunnel
+all requests seem to come from one address; `--client-ip-header` names the header in which your tunnel writes the real
+one. Use it only if the tunnel always sets that header itself.
+
+### Errors
+
+```sh
+curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
+```
+
+```json title="answer, status 416"
+{"error":"range_required"}
+```
+
+| Status | `error` |
+|---|---|
+| 400 | `bad_json`, `bad_question`, `out_of_range`, `compose_refused`; for a broken request `bad_request_line`, `bad_version`, `bad_head`, `bad_header`, `bad_content_length`, `duplicate_content_length`, `body_longer_than_content_length`, `short_body`, `read`, `closed` |
+| 401 | `sign_in_required`, only with `--users` |
+| 404 | `not_found`, `unreadable` |
+| 405 | `method_not_allowed`: one of the four fixed addresses with the wrong method. For a file address that is 404 |
+| 413, 431 | `body_too_large`; `head_too_large`, `too_many_headers` |
+| 416 | `range_required`, `range_not_satisfiable` |
+| 429 | `too_many_connections_from_address`, `rate_limited_address`, `too_many_requests_for_user`, `rate_limited_user` |
+| 501 | `transfer_encoding_not_supported` |
+| 503 | `router_unreadable`, `busy` |
+
+:::secure How it is kept safe
+- `nxdb serve` does not start without a token and compares tokens without giving hints through timing (CWE-208).
+- Without encryption both servers listen on your own computer only (CWE-319). `nxdb serve` speaks TLS 1.3.
+- A tenant's folder comes from the token, never from the request (CWE-639).
+- `POST /v1/snapshot/query`, `/v1/query` and `/v1/context` refuse values they do not know, and every size and number has
+  a limit (CWE-20, CWE-400).
+- Errors are fixed words, without paths or inner details (CWE-209).
+:::
+
+:::honest What it does not do
+- You cannot teach or forget over HTTP. Do that with `nxdb store` on the computer with the store, then start the server
+  again so that it answers from the new state.
+- The token is the only lock. Take a long random one, as in the example above, and not a word of your own.
+- `/v1/chat/completions` looks like a model but is a search for a few words that stand next to each other. For a real
+  question use `POST /v1/snapshot/query`.
+- The files with your texts are in a sub-folder of the store, and the partition routes do not reach them. To hand out a
+  whole store, use a snapshot.
+- `nxdb snapshot serve` sends the copy as it is. The receiver has to check the signature, and `nxdb snapshot pull` does.
+- Tokens are read at the start. To take one back, start the server again without it.
+- Neither server was tried between two computers for this page.
+:::
+
+:::code Where this lives in the code
+- `nxdb serve`: [serve.rs](repo:crates/nxdb/src/serve.rs), with [tenants](repo:crates/nxdb/src/serve_tenants.rs),
+  [packs](repo:crates/nxdb/src/serve_packs.rs), [votes](repo:crates/nxdb/src/serve_votes.rs),
+  [machines](repo:crates/nxdb/src/serve_embodied.rs) and [receipts](repo:crates/nxdb/src/serve_witness.rs)
+- `nxdb snapshot serve`: [snapshot_server.rs](repo:crates/nxdb/src/snapshot_server.rs)
+:::
+
+## Next
+
+- [Serve a store over HTTP](../tutorials/snapshot-http-server.html), step by step.
+- [Serving and sharing a store](../learn/sharing-and-serving.html): which way fits you.
+- [An HTTP client in Python](../examples/http-client.html).
+- [MCP tools](mcp.html), for agents.

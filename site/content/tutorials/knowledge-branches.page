@@ -1,10 +1,222 @@
 ---
 title: Try a change on a branch first
-description: STUB
+description: Change two copies of a store, compare them, merge one cleanly, solve one conflict and bring the result back to the real store. About fifteen minutes.
 group: Stores
 order: 20
-status: partial
+status: tested
+status_note: Every command on this page was run on Linux with the answers shown; nxdb branch has no recorded run on Windows.
+ref: docs/commands/nxdb-branch.md, docs/features/knowledge-branches.md
 ---
 # Try a change on a branch first
 
-STUB
+You make two copies of a small store, change each one, and record both changes as *branches*. Then you merge them, meet
+a conflict, decide it, and change the real store to match. You need the `nxdb` program; the
+[tutorials page](index.html) shows how to build it. Work in an empty folder.
+
+:::plain What is a branch?
+Two people correct a printed cookbook, each in their own copy. Later they lay both copies side by side and agree on one
+version. A branch is the list of what one copy holds. The program compares the lists, takes over what only one of them
+changed, and asks you where both changed the same recipe.
+:::
+
+::::step Build a store and start a history
+Save these four notes as `corpus.jsonl`. They are the ones from the [first tutorial](quickstart-store.html).
+
+```json title="corpus.jsonl"
+{"id": 1, "l1": "home", "l2": "kitchen", "l3": "bread", "shard": "home/kitchen/bread/s0", "text": "Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees."}
+{"id": 2, "l1": "home", "l2": "kitchen", "l3": "coffee", "shard": "home/kitchen/coffee/s0", "text": "Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down."}
+{"id": 3, "l1": "home", "l2": "garden", "l3": "tomatoes", "shard": "home/garden/tomatoes/s0", "text": "Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week."}
+{"id": 4, "l1": "work", "l2": "server", "l3": "backup", "shard": "work/server/backup/s0", "text": "The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."}
+```
+
+```sh
+nxdb store build corpus.jsonl notes
+nxdb branch init history
+nxdb branch snapshot history main notes -m "four notes"
+```
+
+```json title="answer to the last line, head shortened"
+{
+  "branch": "main",
+  "documents": 4,
+  "head": "ac90b925..."
+}
+```
+
+`history` is a new folder for the lists. `main` is the first branch; it is always there. `snapshot` wrote down what the
+store holds now. Such an entry is called a *commit*, and `head` is its name. Yours has another name, because the time is
+part of it.
+::::
+
+::::step Make two branches and two copies
+```sh
+nxdb branch create history try-oven
+nxdb branch create history new-oven
+cp -r notes trial
+cp -r notes trial-new
+```
+
+Both branches start where `main` is now. `create` writes one small file and copies no text. The two copies of the store
+are ordinary folder copies; you change those and leave `notes` alone.
+::::
+
+::::step Change the first copy
+The first copy learns about the old oven and drops the tomatoes. Then you record it on the branch `try-oven`.
+
+```sh
+echo "The old oven needs 45 minutes for the bread." | nxdb store teach trial --leaf home/kitchen/bread --file -
+nxdb store forget trial 3
+nxdb branch snapshot history try-oven trial -m "old oven, no tomatoes"
+```
+
+In the answer to the first line, `"id": 5` is the number of the new note. `forget` takes such a number; 3 is the note
+about tomatoes.
+::::
+
+::::step Change the second copy
+The second copy knows a new oven, and a tip for the coffee filter.
+
+```sh
+echo "The new oven needs 35 minutes for the bread." | nxdb store teach trial-new --leaf home/kitchen/bread --file -
+echo "Clean the coffee filter with vinegar once a month." | nxdb store teach trial-new --leaf home/kitchen/coffee --file -
+nxdb branch snapshot history new-oven trial-new -m "new oven, clean the filter"
+```
+
+The last answer says `"documents": 6`: the four old notes and two new ones. The oven note got the number 5 here too. Keep
+that in mind for the conflict.
+::::
+
+::::step Compare before you merge
+```sh
+nxdb branch diff history main try-oven
+nxdb branch diff history main new-oven
+```
+
+```json title="both answers, lists written on one line"
+{
+  "added": ["home/kitchen/bread#5"],
+  "modified": [],
+  "removed": ["home/garden/tomatoes#3"]
+}
+{
+  "added": ["home/kitchen/bread#5", "home/kitchen/coffee#6"],
+  "modified": [],
+  "removed": []
+}
+```
+
+Each name is the topic, then `#` and the number of the note. The answer shows names only, no texts.
+::::
+
+::::step Merge the first branch
+```sh
+nxdb branch merge history try-oven main
+```
+
+```json title="answer, two long names left out"
+{
+  "outcome": "fast_forward",
+  "taken": [
+    "home/garden/tomatoes#3",
+    "home/kitchen/bread#5"
+  ],
+  "conflicts": []
+}
+```
+
+This is a clean merge. `main` had not changed since the branch was made, so it simply moves to the newer commit. That is
+what `fast_forward` means. `taken` lists the names whose state came from the branch, here one new note and one removed.
+The store `notes` is still as it was: so far only the lists have changed.
+::::
+
+::::step Merge the second branch and decide the conflict
+```sh
+nxdb branch merge history new-oven main
+```
+
+```text title="answer, shortened"
+  "outcome": "conflicts",
+  "taken": [ "home/kitchen/coffee#6" ],
+  "conflicts": [ "home/kitchen/bread#5" ]
+nxdb: 1 conflicting keys; nothing merged
+```
+
+Both copies gave the number 5 to a new note about bread, and the two texts differ. The program cannot know which one is
+right, so it merged nothing, not even the coffee tip. You decide. The old oven is gone, so take the other branch:
+
+```sh
+nxdb branch merge history new-oven main --strategy theirs -m "keep the new oven"
+```
+
+Now the outcome is `merged`, and `taken` lists both the bread note and the coffee tip. `theirs` means the branch you name
+first, here `new-oven`. `ours` would keep what `main` has. The choice counts for every conflict of this merge, so read
+the list first.
+
+The note about the old oven will not reach the store now. To keep both notes, give one of them a number of its own when
+you teach it, for example with `--id 7`. Then there is no conflict. This is a good habit whenever two copies learn on
+their own, also in different topics, because a store holds each number only once.
+::::
+
+::::step Change the real store to match
+First look, then do it. `--from` names the store that holds the new texts, because the history has only their names and
+hashes. (A *hash* is a short number computed from a text; another text gives another one.)
+
+```sh
+nxdb branch apply history main notes --from trial-new --dry-run
+nxdb branch apply history main notes --from trial-new
+```
+
+```json title="answer to the second line"
+{
+  "added": [
+    "home/kitchen/bread#5",
+    "home/kitchen/coffee#6"
+  ],
+  "modified": [],
+  "removed": [
+    "home/garden/tomatoes#3"
+  ],
+  "dry_run": false,
+  "matches": true
+}
+```
+
+The dry run prints the same lists and writes nothing. `"matches": true` says that the store was compared with the list
+again afterwards and holds exactly that. Without `--from` the command stops before it writes, with
+`no source store holds the text of home/kitchen/bread#5`.
+::::
+
+::::step Ask the store, and look back
+```sh
+nxdb compose notes "How long does the new oven need for the bread?" --budget 200 --chunks 1 --render
+nxdb branch log history main
+nxdb branch verify history
+```
+
+```text title="answer to the first line"
+Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#5
+The new oven needs 35 minutes for the bread.
+```
+
+`log` lists the commits of `main`, newest first: the merge, the old oven, the four notes, and an empty first one that
+`init` made. `verify` reads every commit again and compares it with its name; here it counts 5 commits on 3 branches.
+When you are happy, you can delete the folders `trial` and `trial-new`.
+::::
+
+:::honest What this tutorial leaves out
+- A merge compares numbers, not meaning. Two notes that say the opposite under different numbers merge without a
+  conflict. Read the result, or ask the store.
+- A note is taken whole. Two changes inside one note are never combined.
+- `apply` removes everything from the store that is not on the branch, also a note you taught straight into `notes`
+  after the last `snapshot`. The dry run lists it under `removed` or `modified`.
+- The history cannot bring a text back. Keep a copy of a store until you are sure.
+- `echo ... |` and `cp -r` also exist in Windows PowerShell, but these commands were run on Linux only.
+:::
+
+## Next
+
+- [Branches for knowledge](../learn/knowledge-branches.html): the guide, with limits and a comparison with git.
+- [Ask questions with checked citations](notebook-citations.html).
+- [What one edit does to a store](../learn/edits-and-history.html).

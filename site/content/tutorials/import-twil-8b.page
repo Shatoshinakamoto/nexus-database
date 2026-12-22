@@ -1,10 +1,228 @@
 ---
 title: Take a model apart and put it back together
-description: STUB
+description: Unpack a small language model into one file per layer, look up the row of a single word, find a mix-up, and rebuild the model byte for byte. Then the figures for a model of 5.3 GB.
 group: Models and drives
 order: 10
-status: partial
+status: tested
+status_note: Every command was run on Linux with a public model of 1.2 MB; the figures for the large model come from recorded runs. nxdb does not run a model.
+ref: docs/features/model-schema.md, docs/files/nxdb-model.md, docs/research/twil-8b.md
 ---
 # Take a model apart and put it back together
 
-STUB
+You download a very small language model, take it apart into files, look inside, and put it back together. At the end the
+new file has the same fingerprint as the old one. You need the `nxdb` program; the [tutorials page](index.html) shows
+how to build it. Work in an empty folder with about 10 MB of room.
+
+:::plain What is inside a model file?
+A language model is a large set of number tables. In a model file they stand one after the other, like the contents of a
+moving van. Taking it apart means one labelled box for each room, and a note of what stood where. With that note the van
+can be loaded again exactly as it was. The numbers are copied, never changed.
+:::
+
+::::step Download the small model
+```sh
+curl -L -o stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
+sha256sum stories260K.gguf
+```
+
+```text title="answer to the second line"
+270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d  stories260K.gguf
+```
+
+That long number is the fingerprint of the file, computed with SHA-256. Compare it with yours: if one letter differs, you
+have another file. In Windows PowerShell write `curl.exe` in place of `curl`, and `Get-FileHash stories260K.gguf` in
+place of the second line; it prints the same number in capitals. GGUF is a common file format for language models.
+::::
+
+::::step Take it apart
+```sh
+nxdb model import stories260K.gguf stories
+```
+
+```json title="answer, shortened"
+{
+  "family": "llama",
+  "layers": 5,
+  "tensors": 48,
+  "layer_tensors": 45,
+  "global_tensors": 2,
+  "row_tables": 1,
+  "metadata_keys": 19,
+  "source_bytes": 1185376,
+  "source_sha256": "270cba1b...",
+  "partitions": 8
+}
+```
+
+A *tensor* is one table of numbers. A *layer* is one of the equal steps the model is built from; this one has five. The
+folder `stories` must not exist yet. It now holds eight files:
+
+| File | What is in it |
+|---|---|
+| `layers/l00000.nxdbp` to `layers/l00004.nxdbp` | The nine tables of each layer |
+| `globals.nxdbp` | The two tables that belong to no layer |
+| `rows.nxdbp` | The word table: one row of numbers for each piece of text the model knows |
+| `model.nxdbp` | The note: names, order, settings, the list of text pieces, and the gaps between the tables |
+::::
+
+::::step Look inside
+```sh
+nxdb model show stories
+```
+
+```json title="answer, shortened"
+{
+  "by_kind": [
+    { "bytes": 131328, "kind": "global", "tensors": 2 },
+    { "bytes": 908800, "kind": "layer", "tensors": 45 },
+    { "bytes": 131072, "kind": "rows", "tensors": 1 }
+  ],
+  "row_tables": [
+    { "name": "token_embd.weight", "row_bytes": 256, "rows": 512 }
+  ]
+}
+```
+
+So the word table is called `token_embd.weight` and has 512 rows. Add `--tensors` for a list of all tables, or
+`--metadata` for the settings.
+::::
+
+::::step Look up one word
+A model does not work with letters but with numbered pieces of text, called *tokens*. This writes the list into a file:
+
+```sh
+nxdb model vocab stories > pieces.json
+```
+
+Open `pieces.json` in a text editor. The pieces are counted from 0, and piece 0 stands on line 4, so the number is the
+line minus 4. Line 269 holds `▁the`: piece 265. The low bar stands for a space. Now read the row of that piece:
+
+```sh
+nxdb model row stories token_embd.weight 265
+```
+
+```json title="answer, shortened"
+{
+  "table": "token_embd.weight",
+  "rows": 512,
+  "row_bytes": 256,
+  "reads": [
+    { "row": 265, "bytes": 256, "sha256": "55e168c1..." }
+  ]
+}
+```
+
+The program read this row without loading the whole model, and checked the block it stands in. It prints the fingerprint
+of the row, never the numbers. Row 512 does not exist, because counting starts at 0; asking for it answers
+`row 512 is past the table's 512 rows`.
+::::
+
+::::step Check that nothing is missing
+```sh
+nxdb model verify stories
+```
+
+```json title="answer, time left out"
+{
+  "bytes": 1185376,
+  "sha256": "270cba1b...",
+  "matches_source": true
+}
+```
+
+The program puts the whole file together again, computes its fingerprint and compares it with the one it wrote down at
+the start. It does not write the file.
+::::
+
+::::step Mix up two boxes
+Make a copy of the folder and put layer 2 in the place of layer 1:
+
+```sh
+cp -r stories mixed
+cp stories/layers/l00002.nxdbp mixed/layers/l00001.nxdbp
+nxdb verify mixed/layers/l00001.nxdbp
+nxdb model verify mixed
+```
+
+```text title="answer to the last line"
+nxdb: rebuilt bytes do not match the source SHA-256
+```
+
+The third line still says `"ok": true`: the box itself is not damaged, it only stands in the wrong place. The last line
+finds the mix-up, because it checks the model as a whole.
+::::
+
+::::step Put it back together
+```sh
+nxdb model export stories copy.gguf
+sha256sum copy.gguf
+```
+
+```text title="answer to the second line"
+270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d  copy.gguf
+```
+
+The same number as in step 1: `copy.gguf` is the file you downloaded, byte for byte. `export` never writes over a file
+that is there. Run it twice and it says `destination exists; refusing to overwrite`.
+::::
+
+::::step The short way: one file
+If you only want the model sealed and checked, and no layers or rows, pack it into a single file:
+
+```sh
+nxdb gguf import stories260K.gguf one.nxdbp
+nxdb verify one.nxdbp
+nxdb gguf export one.nxdbp again.gguf
+```
+
+```json title="answer to the last line, shortened"
+{
+  "bytes": 1185376,
+  "sha256": "270cba1b...",
+  "matches_source": true
+}
+```
+
+You can [sign](sign-and-verify.html) `one.nxdbp`, or any single file in the folder `stories`.
+::::
+
+## The same with an 8-billion model
+
+TwIL-8B is a public model from Hugging Face. We used the file `TwIL-8B-Q4_K_M-verbose.gguf`, in which the numbers are
+already stored in a shorter, less exact form. The first five lines are the short way of the last step, on a rented Linux
+computer with four processor cores. The last line is the way of step 2, on a Windows computer:
+
+```gen measured head="Step|Result"
+Numbers in the model | 8,791,592,960 || 8,791,592,960 || docs/research/twil-8b.md
+Model file at the start | 5,347,917,248 bytes || 5,347,917,248 bytes || docs/research/twil-8b.md
+`nxdb gguf import` | 18.3 seconds; the new file is 0.015 % larger || 0.015 % ;; 18.3 s || docs/research/twil-8b.md
+`nxdb verify` | 10.8 seconds || `nxdb verify` 10.8 s || docs/research/twil-8b.md
+`nxdb gguf export` | 16.2 seconds; the fingerprint was the same as at the start || `nxdb gguf export` 16.2 s ;; SHA-256 of the rebuilt GGUF || docs/research/twil-8b.md
+Taken apart into a folder and checked, on Windows | 43 files; the fingerprint was the same; this note gives no time || imported/verified (`43` partitions, `matches_source: true`) || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+```
+
+You need room for three files of this size: the model, the packed file and the rebuilt one. Times for
+`nxdb model import` come from another model, one of 1.1 GB; you find them in the
+[guide](../learn/model-schema.html).
+
+:::warn Read the licence first
+Packing a model does not change its licence. TwIL-8B may be used for non-commercial research and education only, and
+whoever passes it on must add the licence. The [notes on this model](doc:docs/research/twil-8b.md) say more.
+:::
+
+:::honest What this tutorial leaves out
+- `nxdb` does not answer questions with a model. It stores the model and gives it back.
+- The folder of a small model is larger than the file, here 1.8 MB for 1.2 MB, because every file in it has a fixed
+  part. For large models that hardly counts.
+- `nxdb model` takes GGUF files only.
+- The steps of this page were not followed on Windows.
+- The fingerprint shows that you have the same file, not that the model is good or harmless.
+- Reading a checked row is slower than reading straight from the file. The guide has the measurements.
+- If an import is cut off, delete the unfinished folder and start again.
+:::
+
+## Next
+
+- [A model as records](../learn/model-schema.html): the guide to this page.
+- [New models from old ones, by reference](../learn/lineage.html).
+- [Plan what goes on which drive](storage-tier-plan.html).

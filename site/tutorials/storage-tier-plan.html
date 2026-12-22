@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plan what goes on which drive · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Find out what kind of drive you have, measure it, let the program plan where your data belongs, set a daily write limit, and move the unused files of a store to a second folder. About twenty minutes.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Plan what goes on which drive">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Find out what kind of drive you have, measure it, let the program plan where your data belongs, set a daily write limit, and move the unused files of a store to a second folder. About twenty minutes.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="tutorials" data-notoc>
+<body data-root="../" data-section="tutorials">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -40,15 +40,224 @@
 <p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Plan what goes on which drive</span></p>
 <article class="content prose">
 <h1 id="plan-what-goes-on-which-drive">Plan what goes on which drive</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command was run on Linux with the answers shown. Finding, measuring and moving also have a recorded run on a Windows computer; this page itself was not followed there.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-tier-planner.html">See it move: Placing partitions on drives under a load cap</a><a class="pill pill-lab" href="../lab/nxdb-bounded-probe.html">See it move: Read probe with caps on bytes, reads and time</a><a class="pill pill-lab" href="../lab/nxdb-wear-budget.html">See it move: Daily write budget for a drive</a><a class="pill" href="../reference/features/storage-planner.html">Full document: Storage-aware detection, probing and tier placement</a><a class="pill" href="../reference/files/placement-input.html">Full document: Placement input (nxdb plan JSON)</a><a class="pill" href="../reference/commands/nxdb-store-tiers.html">Full document: nxdb store tiers</a></p></div>
 
-<p>STUB</p>
+<p>You ask what kind of drive you have, measure it, and get a plan for your data. Then you set a daily write limit and move
+the files that a small store does not use to a second folder. You need the <code>nxdb</code> program; the
+<a href="index.html">tutorials page</a> shows how to build it. Work in an empty folder with 300 MB of room.</p>
+<aside class="callout plain"><p class="callout-title">Stove, cellar, storage unit</p><div class="callout-body">
+<p>Salt stands next to the stove and the camping gear is in a storage unit across town. Drives are the same: a fast one is
+small or costly, a slow one is large and cheap. A good plan puts what you use every day on the fast one. And because
+flash drives wear out from writing, moving things around needs a limit too.</p>
+</div></aside>
+<section class="step" id="step-1" data-step="1"><h3 class="step-title"><span class="step-num">1</span>Ask what kind of drive it is<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb detect .</code></pre></div>
+<p>The dot means the folder you are in. The answer on our rented computer:</p>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;class&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;network&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;device&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;vda&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;random_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2000.0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">100.0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>class</code> is <code>nvme</code> (a fast flash drive), <code>ssd</code> (an ordinary flash drive), <code>hdd</code> (a drive with turning disks), <code>ram</code>,
+<code>network</code> or <code>unknown</code>. Our computer hides its real drive, so the program says <code>network</code> and is careful. <code>typical</code> means
+that the two speeds are defaults for this class. Nothing was measured yet, and nothing was read from the drive.</p>
+</div></section>
+<section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Measure it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>The measurement reads a large file that is already there. Make one of 256 MB, measure, and delete it:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">head</span> -c 268435456 /dev/urandom &gt; big.bin
+nxdb probe big.bin --max-mb 64 --max-reads 200 --max-secs 5
+<span class="hljs-built_in">rm</span> big.bin</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the second line, shortened and rounded"><div class="code-title">answer to the second line, shortened and rounded</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;probe&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;direct_io&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;random_read_us_p50&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">51.9</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;random_read_us_p95&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">184.0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1159.0</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;measured_direct&quot;</span> <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>seq_read_mb_s</code> is the speed for one long piece, in MB per second. <code>random_read_us_p50</code> is the time for one small read
+at a random place, in millionths of a second: half of the reads were faster. The program reads
+at most 64 MB in one go, then makes at most 200 small reads, and stops after 5 seconds. Your numbers will differ, also
+from one run to the next.</p>
+<p><strong>On Windows</strong>, copy any file of a few hundred MB here and call it <code>big.bin</code>; there is no <code>/dev/urandom</code>. <code>direct_io</code> is
+always <code>false</code> there. It means that Windows may answer from memory, so the drive can look faster than it is.</p>
+</div></section>
+<section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Write down your drives and your data<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Save this as <code>drives.json</code>. It describes a small fast drive, a large slow one, and three things to store.</p>
+<div class="code" data-lang="json" data-title="drives.json"><div class="code-title">drives.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;tiers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;fast&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1000000000</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;class&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ssd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">500</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;random_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">100</span><span class="hljs-punctuation">,</span>
+                 <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;device&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;slow&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2000000000000</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;class&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;hdd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">150</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;random_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8000</span><span class="hljs-punctuation">,</span>
+                 <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;device&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partitions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">600000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;heat&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.5</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;bytes_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">262144</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reads_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;random&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;old-mail&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">900000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;heat&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.01</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;bytes_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">262144</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reads_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;random&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;films&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5000000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;heat&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.001</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;bytes_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5000000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sequential&quot;</span><span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<ul>
+<li><code>tiers</code> are the drives. <code>capacity_bytes</code> is how much you give the plan, not the size of the drive.</li>
+<li><code>profile</code> is what the program knows about a drive. To use your own drive, put the whole <code>profile</code> part of your answer
+from step 2 there.</li>
+<li><code>heat</code> says how often a thing is read per question: 0.5 is every second question, 0.001 is one in a thousand.</li>
+<li><code>bytes_per_touch</code> is how much is read each time, and <code>reads_per_touch</code> in how many small pieces. <code>sequential</code> means
+from front to back.</li>
+</ul>
+</div></section>
+<section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Get the plan and read it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb plan drives.json</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened, times rounded"><div class="code-title">answer, shortened, times rounded</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;assignments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;partition&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tier&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;fast&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;touch_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1324.3</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;fastest tier with room&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;partition&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;films&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tier&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;slow&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;touch_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">33341333.3</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;fastest tier with room&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;partition&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;old-mail&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tier&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;slow&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;touch_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">65747.6</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;only tier with room (seek-bound)&quot;</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;unplaced&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;expected_query_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">34661.0</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;slowest_tier_query_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">66872.6</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;warnings&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;partition old-mail is random-access but only fits on seek-bound tier slow&quot;</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Read it like this:</p>
+<ol>
+<li><code>assignments</code> says where each thing goes. The first one had the most to gain for its size.</li>
+<li><code>touch_us</code> is the expected time for one read, in millionths of a second: 1.3 thousandths of a second for the notes,
+about 33 seconds for all the films.</li>
+<li><code>expected_query_read_us</code> is the average per question, here about 35 thousandths of a second. The next line is the
+same if everything stood on the slowest drive, about 67.</li>
+<li><code>warnings</code> names what does not fit well. The old mail is read in small pieces, which a turning disk is bad at.
+<em>Seek-bound</em> means that such a drive loses its time on the way from one place to the next.</li>
+</ol>
+<p>The program moves nothing. It computes these times from the speeds you gave it.</p>
+</div></section>
+<section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Plan for a busy day<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Add one line after the first bracket and save the file as <code>busy.json</code>:</p>
+<div class="code" data-lang="json" data-title="busy.json, the first three lines"><div class="code-title">busy.json, the first three lines</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;queries_per_sec&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">20</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;tiers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb plan busy.json</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened, shares rounded"><div class="code-title">answer, shortened, shares rounded</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;unplaced&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;films&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;tier_load&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-number">0.013</span><span class="hljs-punctuation">,</span> <span class="hljs-number">0.013</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;warnings&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;partition old-mail is random-access but only fits on seek-bound tier slow&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-string">&quot;1 partitions did not fit any tier&quot;</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>With 20 questions per second the plan also keeps each drive below half of its time. <code>tier_load</code> shows the share that is
+used. Reading the films would take about two thirds of the slow drive's time, so they get no place. You can write
+<code>&quot;max_tier_load&quot;: 0.8,</code> on the next line to allow more, or give the films another drive.</p>
+</div></section>
+<section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Set a daily write limit<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Flash drives wear out from being written. The <em>wear ledger</em> is a small file in which <code>nxdb</code> notes what it wrote today.
+Take the TBW from the data sheet of your drive (terabytes written in the warranty time) and put it in once:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb wear <span class="hljs-built_in">set</span> wear.json . --endurance-tb 600 --over-years 5
+nxdb wear status wear.json .</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the second line, shortened"><div class="code-title">answer to the second line, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;budget_bytes_per_day&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">32854209445</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;drive&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;vda&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;share_pct&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10.0</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;used_today&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;background&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;operator&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span> <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>600 TB in 5 years is about 329 GB a day. <code>nxdb</code> allows itself 10 percent of that, about 33 GB. A job that you start
+yourself, such as building a store, only prints a warning when it goes over; with <code>--enforce-wear</code> it is refused.
+On Linux the full answer also shows what all programs wrote since the computer was started; on Windows it does not.</p>
+</div></section>
+<section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>Build a store with two more places<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Save these four notes as <code>corpus.jsonl</code>. They are the ones from the <a href="quickstart-store.html">first tutorial</a>.</p>
+<div class="code" data-lang="json" data-title="corpus.jsonl"><div class="code-title">corpus.jsonl</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/bread/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;coffee&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/coffee/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;garden&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tomatoes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/garden/tomatoes/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;server&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;backup&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes --wear-ledger wear.json
+nxdb store tiers notes init --warm warm --archive archive --warm-after 3 --archive-after 0</code></pre></div>
+<p>The store folder is now the <em>hot</em> place. <code>warm</code> is the second one, still read by questions. In real use, name a folder on
+your slow drive there, for example <code>--warm D:\nxdb-warm</code> on Windows. The third place, the archive, is <strong>not</strong> read by
+questions, so <code>--archive-after 0</code> switches it off. <code>--warm-after 3</code> is for this tutorial; normally a file has to be
+unused for 2,000 questions.</p>
+</div></section>
+<section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Use the store and look at the plan<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Ask the same thing three times:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
+nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
+nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
+nxdb store tiers notes plan</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last line, two of three moves left out"><div class="code-title">answer to the last line, two of three moves left out</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;queries&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;moves&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;file&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;p000000.nxdbp&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;from&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;hot&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;to&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;warm&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">28688</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;unused for warm_after queries&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;done&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
+    <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;dry_run&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Only one of the four files was needed. The other three would go to the warm folder. Your own store has more files, and
+this list tells you before anything happens.</p>
+</div></section>
+<section class="step" id="step-9" data-step="9"><h3 class="step-title"><span class="step-num">9</span>Try the move, then make it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes apply --dry-run
+nxdb store tiers notes apply --wear-ledger wear.json
+nxdb compose notes <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span> --budget 200 --render
+nxdb wear status wear.json .</code></pre></div>
+<p>The dry run prints the same list as <code>plan</code> and writes nothing. The real one needs the ledger, and its answer says
+<code>&quot;done&quot;: 3</code>. The bread note now stands in the folder <code>warm</code>, and the question still finds it:</p>
+<div class="code" data-lang="text" data-title="answer to the third line"><div class="code-title">answer to the third line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last line, only the part used_today"><div class="code-title">answer to the last line, only the part used_today</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;background&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">86064</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;operator&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">172223</span> <span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>operator</code> is what you started yourself, here building the store. <code>background</code> is what the moves wrote. A move that would
+go over the daily limit is refused, and the file stays where it is. So look at the numbers <code>done</code> and <code>refused</code> in the
+answer. This brings all files back:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes move --to hot --all --wear-ledger wear.json</code></pre></div>
+</div></section>
+<aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
+<ul>
+<li>Both folders are on one drive here, so nothing got faster or slower. How much a faster drive brings to a store has
+not been measured yet.</li>
+<li>The plan is a rule of thumb: most time saved per byte first. A better one may exist.</li>
+<li><code>nxdb plan</code> and <code>nxdb store tiers</code> do not know each other. The first is a sum on paper for any data, the second moves
+the files of one store.</li>
+<li>Only <code>nxdb store query</code> counts as use. Questions through <code>nxdb compose</code>, an agent or the web server do not. For such a
+store, look at the plan before you apply it.</li>
+<li>The ledger counts only jobs that get <code>--wear-ledger</code>. Leave it away with <code>teach</code>, <code>forget</code> and <code>compact</code>: what they
+write is not counted for now.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../learn/storage-physics.html">Which data goes on which drive</a>: the guide, also about archives.</li>
+<li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a>.</li>
+<li>Try other drives in the <a href="../lab/nxdb-tier-planner.html">planner lab</a>.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/storage-tier-plan.page"><code>site/content/tutorials/storage-tier-plan.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/import-twil-8b.html"><span>Previous</span>Take a model apart and put it back together</a><a class="pager-next" href="../tutorials/mcp-agent-memory.html"><span>Next</span>Give an agent your store as tools</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l3"><a href="#step-1">1. Ask what kind of drive it is</a></li><li class="toc-l3"><a href="#step-2">2. Measure it</a></li><li class="toc-l3"><a href="#step-3">3. Write down your drives and your data</a></li><li class="toc-l3"><a href="#step-4">4. Get the plan and read it</a></li><li class="toc-l3"><a href="#step-5">5. Plan for a busy day</a></li><li class="toc-l3"><a href="#step-6">6. Set a daily write limit</a></li><li class="toc-l3"><a href="#step-7">7. Build a store with two more places</a></li><li class="toc-l3"><a href="#step-8">8. Use the store and look at the plan</a></li><li class="toc-l3"><a href="#step-9">9. Try the move, then make it</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -56,7 +265,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

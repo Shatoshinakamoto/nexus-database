@@ -4,7 +4,7 @@ description: How nxdb takes a GGUF model file apart into tables and partition fi
 group: Models
 order: 10
 status: tested
-status_note: Every command here was run on Linux for this page with a 1.2 MB public test model; the larger figures come from the recorded studies, also on Linux. On Windows only nxdb model import has a recorded run. nxdb itself does not run a model.
+status_note: Every command here was run on Linux for this page with a 1.2 MB public test model; the larger figures come from the recorded studies, also on Linux. On Windows, importing a model and checking that it rebuilds have recorded runs. nxdb itself does not run a model.
 ref: docs/features/model-schema.md, docs/files/nxdb-model.md, docs/features/lookup-native.md, docs/features/convert.md
 lab: nxdb-moe-hit-placement
 tutorial: import-twil-8b
@@ -158,8 +158,8 @@ The same cache when the table is larger than it | no gain in speed || Working se
 - A folder shows only that it rebuilds the file it names. Whether that file is the model you think it is depends on
   where you got it, so [sign it](integrity-and-signatures.html) if the origin matters.
 - The tokenizer and the chat template sit inside the metadata record rather than in records of their own.
-- On Windows, the recorded runs cover `nxdb model import` only, for the merge test on
-  [the next page](lineage.html). The other commands here were not tried there.
+- On Windows, the recorded runs cover `nxdb model import` and the check that the rebuilt file is the same. The other
+  commands here were not tried there.
 :::
 
 :::code Where this lives in the code

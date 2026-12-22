@@ -1,5 +1,272 @@
 ---
 title: Benchmarks
-description: x
+description: Measured results of NEXUS Database, good and bad, each with its data, its computer and the script that repeats it.
+ref: docs/research/nxdb34-vs-catdb.md, docs/research/nxdb5-router-bench.md, docs/research/nxdb38c-plain-questions.md, docs/research/nxdb36-fast-open.md, docs/research/nxdb38e-commit-journal.md, docs/research/nxdb60-model-schema.md, docs/research/nxdb64b-https-cost.md
+lab: nxdb-branch-router, nxdb-fast-open-v2
 ---
 # Benchmarks
+
+:::plain How to read this page
+A *benchmark* is a test that gives a number. Every number in the tables below comes from a study in the repository, and
+the last column links to it. The site is not built when the words it was taken from are no longer in the study. We
+show the results that went badly in the same tables as the good ones.
+:::
+
+Results about the memory of an agent have [their own page](agent-memory.html).
+
+## The data and the computer
+
+Most tests on this page use the same texts and the same kind of computer.
+
+```gen measured head="What|Used in the tests"
+Texts | 240,942 short encyclopedia articles from the public data set DBPedia_Classes, sorted into 219 topics || 240,942 DBpedia abstracts, 219 topics in three levels || docs/research/nxdb34-vs-catdb.md
+Computer | A Linux computer in the cloud with 4 processor cores and 15 GiB of memory || cloud container, 4 vCPU, 15 GiB RAM || docs/research/nxdb34-vs-catdb.md
+Files | Already in memory when the test ran, so the speed of the drive is not part of the result || files in the OS page cache || docs/research/nxdb34-vs-catdb.md
+```
+
+The data set is public. The questions are ours: a script takes them from the texts, always the same ones for the same
+start number. [prepare_dbpedia.py](repo:scripts/bench/prepare_dbpedia.py) makes both, and
+[its page](doc:docs/commands/prepare-dbpedia.md) shows how to start it.
+
+Two words you need below. *Middle value*: half of the tries were faster, half were slower. *ms*: a thousandth of a
+second.
+
+## Against the older category database
+
+NEXUS Engine has an older database for texts in categories, built on SQLite. Both got the same texts and the same
+questions on the same computer: 2,000 times ten words in a row from a text, and 2,000 articles on the same topics that
+neither had seen. This was the first full comparison.
+
+```gen measured head="Question|Older database|NEXUS Database"
+Build the store | 2,106 s | 20.0 s || Build 240,942 documents | 2,106 s (114 docs/s) | 20.0 s || docs/research/nxdb34-vs-catdb.md
+Size on disk | 794 MB | 250 MB || Size on disk | 794 MB | 250 MB || docs/research/nxdb34-vs-catdb.md
+Find the text that ten words in a row come from | 54.9 % | 99.1 % || 54.9 % [52.7, 57.0] (k=12) ;; **99.1 %** [98.6, 99.4] || docs/research/nxdb34-vs-catdb.md
+The same, middle time | 77 ms | 3.4 ms || 77 / 144 ms (k=12) | 3.4 / 14.7 ms || docs/research/nxdb34-vs-catdb.md
+Give at least one text on the right topic | 73.4 % | 88.5 % || 73.4 % [71.4, 75.2] ;; **88.5 %** [87.0, 89.8] || docs/research/nxdb34-vs-catdb.md
+Share of the given texts that are on the topic | 73.4 % | 72.1 %, slightly less || Topic precision | 73.4 % | 72.1 % (default) || docs/research/nxdb34-vs-catdb.md
+Add one text, middle time | 7.9 ms | 5.4 ms || 7.9 / 15 / 22 ms ;; 5.4 / 8.0 / 12.6 ms || docs/research/nxdb34-vs-catdb.md
+Remove one text, middle time | 38 ms | 7.9 ms || 38 / 48 / 655 ms | 7.9 / 11.1 / 20 ms || docs/research/nxdb34-vs-catdb.md
+Start the program and ask one question | 0.10 s | 0.59 s, lost || **0.10 s** | 0.59 s || docs/research/nxdb34-vs-catdb.md
+```
+
+Three things to keep in mind:
+
+- The older database has no way to add many texts at once, so it learned them one by one. That is why its build takes
+  so long. During both builds another job used a part of the computer.
+- The router of NEXUS Database was tuned on questions from the same data. The older database ran with its normal
+  settings and one variant.
+- NEXUS Database keeps all texts in memory while it builds. The study gives the highest use.
+
+To repeat it, follow section 5 of [the study](doc:docs/research/nxdb34-vs-catdb.md). The counting is done by
+[nxdb34_score.py](repo:scripts/bench/nxdb34_score.py). You need a copy of NEXUS Engine for the other side.
+
+## Finding text: the words stand in it
+
+The *router* decides which files of a store are opened for a question. This test counts how often the right file is
+among them, and how many files have to be read out of 1,313. Each of the 2,000 questions is ten words in a row from a
+stored text.
+
+```gen measured head="Way to choose files|Right file chosen|Files read, on average"
+Read everything | 100 % | 1,313 || | all | 100 % | 1,313 | || docs/research/nxdb5-router-bench.md
+Rule of the older database: two topics when sure, else everything | 97.80 % | 796.6 || **97.80 %** | **796.6** || docs/research/nxdb5-router-bench.md
+Topics only, the best 20 | 92.30 % | 187.5 || flat top-20 | 92.30 % | 187.5 || docs/research/nxdb5-router-bench.md
+The router of `nxdb`: word pairs first, then topics | 100 % | 1.81 || **hybrid** | **100 %** | **1.81** || docs/research/nxdb5-router-bench.md
+The same with only four words | 97.40 % | 27.7 || hybrid | 97.40 % | 27.7 || docs/research/nxdb5-router-bench.md
+```
+
+`nxdb route-bench` repeats this table. Its reading times are calculated from typical drives, not measured, so we do not
+show them.
+
+The next test asks questions such as "Who is" and a name, and looks whether the text that names it is in the answer. At
+first this went badly. The program now also looks for the rarest run of words inside the question.
+
+```gen measured head="1,000 plain questions|Right text in the answer"
+NEXUS Database before the change | 10.2 % || Plain questions (1,000) | 10.2 % || docs/research/nxdb38c-plain-questions.md
+NEXUS Database now | 97.6 % || **97.6 %** [96.5, 98.4] || docs/research/nxdb38c-plain-questions.md
+The older category database | 41.2 % || 41.2 % [38.2, 44.3] || docs/research/nxdb38c-plain-questions.md
+A name in another order or misspelt | Not found || or a misspelling does not find || docs/research/nxdb38c-plain-questions.md
+```
+
+Script: [nxdb38c_plain.py](repo:scripts/bench/nxdb38c_plain.py).
+
+## Finding text: the words do not stand in it
+
+Here each question is an article the store has never seen. The subject is the same, the wording is new. Word pairs do
+not help now, so the router falls back to topics and many more files have to be read. No language model takes part;
+this is not a search by meaning.
+
+```gen measured head="Way to choose files|All files of the topic chosen|Files read, on average"
+Rule of the older database | 95.05 % | 447.3 || **95.05 %** | **447.3** || docs/research/nxdb5-router-bench.md
+Topics only, the best 20 | 95.90 % | 188.3 || flat top-20 | 95.90 % | 188.3 || docs/research/nxdb5-router-bench.md
+Walking down a tree of topics | 89.00 %, too low, not used | 75.3 || beam 1e-12 | 89.00 % | 75.3 || docs/research/nxdb5-router-bench.md
+The router of `nxdb` | 95.70 % | 187.9 || **hybrid** | **95.70 %** | **187.9** || docs/research/nxdb5-router-bench.md
+```
+
+`nxdb compose` does not read that many files. By topic it opens eight at most, unless you set `--partitions`. Its result
+for such questions is the topic row of the first comparison above.
+
+One changed word ending is a smaller difference. The option `--variants` of `nxdb store query` tries other endings, at
+the price of time. In this test each search has three words from a text, one of them in another form.
+
+```gen measured head="Search among 13,188 paragraphs of documentation|Text found|Middle time"
+Without `--variants` | 50 of 200 | 11.6 ms || 13,188 paragraphs ;; 200 samples per seed ;; one word inflected | 50 hits, 11.6 ms || docs/research/nxdb-word-variants.md
+With `--variants 8` | 185 of 200 | 53.9 ms || 185 hits, 53.9 ms || docs/research/nxdb-word-variants.md
+```
+
+The rules are for English only and do not know irregular words. Script:
+[nxdb_word_variants.py](repo:scripts/bench/nxdb_word_variants.py).
+
+And when the store holds nothing about the question? By default you still get the texts that fit best, even if they do
+not fit at all. The option `--min-overlap` of `nxdb compose` sets which share of the question's words a text must hold.
+
+```gen measured head="Questions to a store of 407 paragraphs about something else|Correctly answered with nothing"
+Default, no limit | 0 of 60 || 407 paragraphs ;; 0/60 | 974 || docs/research/nxdb-relevance-floor.md
+With `--min-overlap 0.5` | 50 of 62 || **50/62** || docs/research/nxdb-relevance-floor.md
+With `--min-overlap 0.67` | Loses about a third of the good answers || 0.67 loses a third || docs/research/nxdb-relevance-floor.md
+```
+
+Script: [nxdb_relevance_floor.py](repo:scripts/bench/nxdb_relevance_floor.py).
+
+## Opening time
+
+A command in a terminal starts the program, opens the store, answers and ends. The first version was slow at this. The
+table shows the middle time of one whole command on the store with all articles.
+
+```gen measured head="One question, program started anew|Middle time|Memory"
+NEXUS Database, first version | 586.7 ms | 191 MiB || 586.7 ms | 191 MiB || docs/research/nxdb36-fast-open.md
+Second version | 46.3 ms | 16 to 27 MiB || **46.3 ms** | 16 to 27 MiB || docs/research/nxdb36-fast-open.md
+The older category database | 104.0 ms | 9 to 10 MiB, less || 104.0 ms | 9 to 10 MiB || docs/research/nxdb36-fast-open.md
+```
+
+A later version reads only the words it needs from the router file. It was measured with other questions, so compare
+only inside this table:
+
+```gen measured head="Plain question, program started anew|Middle time"
+Before | 34.05 ms || fresh bench store, p50 | 34.05 || docs/research/nxdb38i-lazy-router.md
+After | 18.11 ms || **18.11** | 42.06 || docs/research/nxdb38i-lazy-router.md
+The older category database | 42.06 ms || **18.11** | 42.06 || docs/research/nxdb38i-lazy-router.md
+Store that learned 2,000 more pages | 25.76 ms, the older one 38.28 ms || **25.76** after one 38j edit folded it | 38.28 || docs/research/nxdb38j-lazy-edit-tables.md
+Goal: such a store as fast as a new one, within 2 ms | Not reached || (within 2 ms of fresh) is **not met** || docs/research/nxdb38j-lazy-edit-tables.md
+```
+
+Script for the first table: [nxdb36_oneshot.py](repo:scripts/bench/nxdb36_oneshot.py). The commands for the second
+stand at the end of its studies. The figures are for a computer that already has the files in memory. A first start after switching the computer on is slower, and was not measured.
+
+## Writing with one command
+
+Here each command starts the program, does one thing and ends. The documents and web pages in this test are made by a
+script. In the first round the older database was better at everything in this table:
+
+```gen measured head="First version|NEXUS Database|Older database"
+Remember a web page | 48 ms, 23 MiB | 12 ms, 12 MiB || 48 ms, 23 MiB | **12 ms, 12 MiB** || docs/research/nxdb38-research-import.md
+Look up a link | 7.8 ms | 3.8 ms || | 7.8 ms | **3.8 ms** || docs/research/nxdb38-research-import.md
+Import a Word file of 120 parts | 0.94 s | 0.59 s || | 0.94 s | **0.59 s** || docs/research/nxdb38-research-import.md
+Plain questions about an imported document | 0 of 40 | 40 of 40 || **0 / 40**, 0 / 40 | **40 / 40**, 40 / 40 || docs/research/nxdb38-research-import.md
+```
+
+Then the way changes are saved and questions are read was rebuilt. The same test again:
+
+```gen measured head="After the changes|NEXUS Database|Older database"
+Remember a web page | 11.0-11.3 ms | 11.9-12.2 ms || Research remember (ms) | 14.8 | **11.0-11.3** | 11.9-12.2 || docs/research/nxdb38e-commit-journal.md
+Look up a link | 2.6 ms | 3.6-3.7 ms || Research lookup (ms) | 2.7 | **2.6** | 3.6-3.7 || docs/research/nxdb38e-commit-journal.md
+Import a Word file of 120 parts | 0.058-0.059 s | 0.89-1.07 s || **0.058-0.059** | 0.89-1.07 || docs/research/nxdb38e-commit-journal.md
+Plain questions about an imported document | 40 of 40 | 40 of 40 || Handbook answers cited | 40 / 40 | 40 / 40 | 40 / 40 || docs/research/nxdb38e-commit-journal.md
+Questions about long web pages, answered with the page named | 60 of 60 | 8 of 60 || **60 / 60** | 8 / 60 || docs/research/nxdb38e-commit-journal.md
+```
+
+A store that has learned a lot gets slower at learning. The goal was a flat time, and it was not reached:
+
+```gen measured head="Pages learned before|NEXUS Database|Older database"
+250 | 10.4 ms | 20.7 ms || p50 (ms) | 10.4 | 12.0 | 12.9 | 14.3 | 14.7 ;; | catdb (ms) | 20.7 || docs/research/nxdb38g-flat-remember.md
+2,000 | 14.7 ms | 26.6 ms || p50 (ms) | 10.4 | 12.0 | 12.9 | 14.3 | 14.7 ;; 26.8 | 26.6 || docs/research/nxdb38g-flat-remember.md
+```
+
+Scripts: [nxdb38_bench.py](repo:scripts/bench/nxdb38_bench.py) and
+[nxdb38b_scale.py](repo:scripts/bench/nxdb38b_scale.py). They need NEXUS Engine for the older database and for the
+converter that reads Word and PDF files.
+
+## Models
+
+`nxdb` can take a language model file apart into checked records and put it back together. The test used a real model,
+`Qwen2.5-Coder-1.5B-Instruct`, while another job kept the computer busy.
+
+```gen measured head="Step|Result"
+Import a file of 1,117,320,768 bytes | 4.1 s with 42.7 MiB of memory || 1,117,320,768 bytes ;; 4.1 s, 42.7 MiB peak RSS || docs/research/nxdb60-model-schema.md
+Extra space for the hashes | 0.1 % || 0.1 % || docs/research/nxdb60-model-schema.md
+Rebuild it and compare with the original | 2.0 s, exactly the same bytes || 2.0 s (36 MiB RSS, nothing written) || docs/research/nxdb60-model-schema.md
+Read one row of a table, with the check | 56 millionths of a second || after the fix | 56 us || docs/research/nxdb60-model-schema.md
+The same row straight from the file, no check | Under 1 millionth, much faster || 0.5-0.9 us || docs/research/nxdb60-model-schema.md
+Does it make the model answer faster? | No || Nothing here makes inference faster yet || docs/research/nxdb60-model-schema.md
+```
+
+`nxdb model import`, `nxdb model verify` and `nxdb model row` repeat it with a model in the GGUF format. The
+[tutorial](../tutorials/import-twil-8b.html) does it step by step with a very small model and gives the figures for one
+of 5.3 GB.
+
+`nxdb lineage merge` can mix two or more models into a new one. We asked whether the mix is better than its best source,
+with easy problems of the public programming benchmark LiveCodeBench, version 6. The answers were made on a Windows PC.
+There is no sign of a gain over the better source. With so few problems the gap could also be chance.
+
+```gen measured head="Model with 1.5 billion parameters|Problems solved"
+The better source, trained to follow instructions | 14 of 40 || Instruct 14/40 || docs/research/nxdb49-build-from-existing.md
+The other source, without that training | 1 of 40 || base 1/40 || docs/research/nxdb49-build-from-existing.md
+Half and half mix | 10 of 40 || merged 10/40 || docs/research/nxdb49-build-from-existing.md
+```
+
+## The network server
+
+`nxdb serve` answers questions over HTTP. The test ran the server and the client on the same computer, so no real
+network is in these numbers. Each cell is the first of up to three runs.
+
+```gen measured head="Way to ask, one client|Middle time|Questions per second"
+Directly in the program, no server | 1.86 ms | 374 || 1.86 / 7.05, 374 || docs/research/nxdb64b-https-cost.md
+Server without encryption | 2.51 ms | 288 || 2.51 / 8.16, 288 || docs/research/nxdb64b-https-cost.md
+Server with encryption (TLS 1.3) | 3.61 ms | 206 || 3.61 / 10.29, 206 || docs/research/nxdb64b-https-cost.md
+The server before this work | 117.6 ms | 8.1, with wrong answers to all 100 questions || **117.6 / 165.1, 8.1** (100 queries) | | | **100 / 100** ;; are a correctness bug || docs/research/nxdb64b-https-cost.md
+```
+
+Repeat it with `cargo run --release --example serve_bench -- <store> <questions>`
+([source](repo:crates/nxdb/examples/serve_bench.rs)).
+
+Many agents can share one open store. A cache keeps files that were already read and checked. The first version of the
+cache made wide searches slower, so the rule for what it keeps was changed.
+
+```gen measured head="Four agents at once|Questions per second"
+Words from the text, no cache | 1,053 || 4 agents | 1,053 | 3,190 (3.0x) | 3,265 (3.1x) || docs/research/nxdb18-partition-cache.md
+The same with a cache of 64 MiB | 3,190 || 4 agents | 1,053 | 3,190 (3.0x) | 3,265 (3.1x) || docs/research/nxdb18-partition-cache.md
+New wording, no cache | 8.9 || 4 agents | 8.9 | 6.7 | 14.8 (1.7x) || docs/research/nxdb18-partition-cache.md
+The same, first version of the cache | 6.7, slower || 4 agents | 8.9 | 6.7 | 14.8 (1.7x) || docs/research/nxdb18-partition-cache.md
+The same, cache as it is now | 14.8 || 4 agents | 8.9 | 6.7 | 14.8 (1.7x) || docs/research/nxdb18-partition-cache.md
+```
+
+Script: [concurrency_grid.sh](repo:scripts/bench/concurrency_grid.sh), which calls `nxdb store concurrency`. The cache
+is off unless you set `--cache-mb`.
+
+A signed copy of a store can be read from another place. The [sharing guide](../learn/sharing-and-serving.html) has
+those numbers, also from one computer only.
+
+:::honest What was not measured
+- **Slow starts.** The files were in memory. How long a search takes on the hard drive or SSD of a PC when nothing is in
+  memory yet is an open check.
+- **A real network.** Server and client ran on one computer.
+- **Other programs.** The comparisons are with older programs of our own project. There is no run against a well-known
+  search program or a vector database.
+- **Search by meaning.** The router works with words. A public test set made for search engines, with questions and
+  answers judged by people, was not used.
+- **Other languages and texts.** The large tests use one set of English encyclopedia articles.
+- **Your computer.** Times on a shared cloud computer change from run to run. Compare numbers inside one table, not
+  between tables.
+:::
+
+## All studies
+
+Each study says what was asked, what was run and what was decided, also when the answer was "do not build this". In the
+titles, `catdb` is the older category database and `embodb` the older memory for agents.
+
+```gen docs dir=docs/research match=nxdb
+```
+
+## More results
+
+```gen pages section=benchmarks group="Results"
+```

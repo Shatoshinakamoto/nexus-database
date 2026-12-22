@@ -16,6 +16,12 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - The partition format page describes compressed segments (`frames`) and says how the segment kind is hashed
   ([files/nxdb-partition-format.md](files/nxdb-partition-format.md)).
 
+- 27 guides, 10 tutorials, 3 example programs ([files/site-example-programs.md](files/site-example-programs.md)), and new
+  pages for the command line, the HTTP and MCP servers, the Rust library, the measurements and the tests. Every command
+  on them was run with a real build, and a second reviewer checked each page against the code.
+- `docs/commands/nxdb.md` describes `convert`, `lineage`, `nxm`, `store stats`, `store passages`, `sweep-slices`, `engram`
+  and `bandwidth-plan`, and lists the environment variables.
+
 ### Removed
 - The example apps `guards-console` and `snapshot-explorer`. They called web routes that do not exist or a server that
   answers no page of another origin. Their addresses lead to the examples page.
@@ -23,6 +29,13 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Fixed
 - All diagrams of the reference pages are drawn. Before, 56 of them showed as raw text. The site check now refuses a
   diagram that could not be drawn. One diagram of [features/lineage.md](features/lineage.md) had unquoted labels.
+- `scripts/mcp/conformance_client.py` expected exactly six tools and failed since the server lists nine. It now asks for the
+  basic six and that every listed tool only reads ([commands/mcp-conformance-client.md](commands/mcp-conformance-client.md)).
+- Documents that no longer matched the code: key revocation in [features/partitions.md](features/partitions.md), the writing
+  store tools in [features/mcp-server.md](features/mcp-server.md), packs of replicas in
+  [features/network-server.md](features/network-server.md), the Windows run in
+  [features/storage-planner.md](features/storage-planner.md), and three comments in the source.
+- The error text for an unknown `nxdb store` command names `history` and `tiers` too.
 - The old address `/screenshots` led to a page that does not exist. It now leads to the Visual Lab.
 
 ### Security

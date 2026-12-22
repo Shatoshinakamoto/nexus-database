@@ -1,0 +1,31 @@
+# =============================================================================
+# File: site/examples/files/rust-library/Cargo.toml
+# Purpose: Build settings of a small example program that asks a NEXUS Database
+#          store through the `nxdb` library (example of the documentation site).
+# Security: publish = false, so the example cannot reach a package registry by
+#           mistake; overflow checks stay on in release builds (CWE-190).
+# Dependencies: only the `nxdb` library of this repository. It pins the exact
+#               versions of what it needs in crates/nxdb/Cargo.toml.
+# =============================================================================
+[package]
+name = "ask-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89" # the oldest compiler the library supports
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Empty on purpose. This folder lies inside another Cargo workspace, and this
+# table makes the example stand on its own. Remove it in a project of your own.
+[workspace]
+
+[dependencies]
+# In a project of your own, use the git repository with a fixed commit instead:
+# nxdb = { git = "https://github.com/Shatoshinakamoto/nexus-database", rev = "COMMIT" }
+nxdb = { path = "../../../../crates/nxdb" }
+
+[profile.release]
+# SECURITY: a number that grows too large stops the program instead of wrapping
+# around (CWE-190). NEXUS Database builds with this switch, but a dependency
+# takes its profile from the program that uses it, so it must stand here too.
+overflow-checks = true

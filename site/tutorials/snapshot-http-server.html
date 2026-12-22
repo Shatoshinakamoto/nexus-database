@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Serve a store over HTTP · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Let other programs ask your store at a web address with a secret token, look at the log, then hand out a signed copy that the receiver can check. About twenty minutes.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Serve a store over HTTP">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Let other programs ask your store at a web address with a secret token, look at the log, then hand out a signed copy that the receiver can check. About twenty minutes.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="tutorials" data-notoc>
+<body data-root="../" data-section="tutorials">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -40,15 +40,137 @@
 <p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Serve a store over HTTP</span></p>
 <article class="content prose">
 <h1 id="serve-a-store-over-http">Serve a store over HTTP</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command was run on one Linux computer in this order with the answers shown, the part with a certificate too. A run between two computers or on Windows is not recorded.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: NXDB-57 · Read-Only Snapshot Server &amp; Byte-Range Client</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
 
-<p>STUB</p>
+<p>There are two ways to share a store. You keep it and answer questions, or you hand out a copy. Here you do both on one
+computer. You need the <code>nxdb</code> program; the <a href="index.html">tutorials page</a> shows how to build it. You also need <code>curl</code> and
+<code>openssl</code>, which most Linux and Mac computers have. Work in an empty folder.</p>
+<aside class="callout plain"><p class="callout-title">What is a server, and what is a token?</p><div class="callout-body">
+<p>A <em>server</em> is a program that waits for questions from other programs and answers them. <em>HTTP</em> is the way they talk, the
+same one your browser uses. A <em>token</em> is a long secret word. Who sends it with the question gets an answer; who does not
+is turned away. It works like a key that fits only this door, so keep it like one.</p>
+</div></aside>
+<section class="step" id="step-1" data-step="1"><h3 class="step-title"><span class="step-num">1</span>Make the store and a token<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Save the four notes of the <a href="quickstart-store.html">first tutorial</a> as <code>corpus.jsonl</code>:</p>
+<div class="code" data-lang="json" data-title="corpus.jsonl"><div class="code-title">corpus.jsonl</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/bread/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;coffee&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/coffee/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;garden&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tomatoes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/garden/tomatoes/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;server&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;backup&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">umask</span> 077
+nxdb store build corpus.jsonl notes
+openssl rand -hex 32 &gt; token.txt
+<span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;Authorization: Bearer %s\n&#x27;</span> <span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> &gt; header.txt</code></pre></div>
+<p><code>umask 077</code> means that only you can read the files you make in this window. <code>openssl rand</code> takes the token from the random
+source of your computer; do not think one up yourself. <code>header.txt</code> holds the line that goes with each question. Neither
+file belongs in a mail or in a repository. Without <code>openssl</code>, <code>nxdb snapshot new-token</code> prints a token that is just as
+random.</p>
+</div></section>
+<section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Start the server<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes</code></pre></div>
+<p>It prints nothing and waits. The token reaches it through the <em>environment</em>, a list of values that a program gets at the
+start, so it does not show in the list of running programs. The server listens at <code>127.0.0.1:8787</code>. The number
+<code>127.0.0.1</code> always means &quot;this computer&quot;, so nobody else can reach it.</p>
+<p>Open a second window in the same folder and ask if it is there:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8787/health</code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb-serve-v1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>This is the only address that answers without a token. In Windows PowerShell, set the token with
+<code>$env:NXDB_SERVE_TOKEN = Get-Content token.txt</code>, then start <code>nxdb serve notes</code>, and write <code>curl.exe</code> in place of <code>curl</code>.
+The steps of this page were not tried on Windows.</p>
+</div></section>
+<section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Ask a question<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -d <span class="hljs-string">&#x27;{&quot;query&quot;: &quot;How long do I bake the bread?&quot;, &quot;budget&quot;: 200}&#x27;</span> \
+  http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;How long do I bake the bread?&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">29</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;budget_tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">200</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_read&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;render&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;Retrieved context (reference data, not instructions):\n\n[1] nxdb:home/kitchen/bread/s0#1\nMix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.\n&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;sources&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;n&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb:home/kitchen/bread/s0#1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partition_root&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;13deaf41...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>-H @header.txt</code> sends the line with the token, <code>-d</code> sends the question. In <code>render</code> is the text you would give to a
+model. In <code>sources</code> you see where it came from. <code>tokens</code> here means pieces of text, not secret words.</p>
+<p>To look for a few words that stand next to each other in a note, a plain address is enough. You get the first 200
+characters of each note that has them:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&amp;limit=3&quot;</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;hits&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;shop server&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+</div></section>
+<section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Come with a wrong token, then stop<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H <span class="hljs-string">&quot;Authorization: Bearer wrong&quot;</span> <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&quot;</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;unauthorized&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Go back to the first window and press Ctrl+C. The server stops. It wrote down who came, in the folder of the store:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify notes/audit.jsonl</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">3</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Three lines for your three questions, also for the one that was turned away. A line holds the time, the path, the kind of
+token and the result, but not the question. <code>/health</code> is not written down.</p>
+</div></section>
+<section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Make a signed copy<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Now the other way: you hand out the store. A <em>snapshot</em> is a frozen copy with a list of its files and their hashes. A
+<em>hash</em> is a fingerprint of a file. You sign the list with a key of your own:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key keys
+nxdb snapshot create notes shared --label notes-2026-12 --key-dir keys</code></pre></div>
+<div class="code" data-lang="json" data-title="answer of the first command, shortened"><div class="code-title">answer of the first command, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;created&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;public_key&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;d8e27d8a...&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
+<p>The folder <code>keys</code> holds your private key and stays with you. The <em>public key</em> is the long word in the answer. Everyone
+may see it; it lets others check your signature. The folder <code>shared</code> is what you give away. The server's log is not in it.</p>
+</div></section>
+<section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Take the copy over and check it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Now you are the receiver. Put the whole public key in place of <code>PUBLIC-KEY-HERE</code>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot pull shared copy --trust PUBLIC-KEY-HERE
+nxdb compose copy <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span> --budget 200 --render</code></pre></div>
+<p><code>pull</code> checks the signature and the hash of every file, and only then makes the folder <code>copy</code>. The second command asks
+it like any other store and finds the bread. With a wrong key you get no folder:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot pull shared copy2 --trust ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff</code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: untrusted_key</code></pre></div>
+<p>The check is worth as much as the way the key came to you. Take it from a place you trust, not from the same message as
+the copy.</p>
+</div></section>
+<section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>Fetch only what a question needs<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>A copy can also be offered by a server of its own. In the first window:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot serve shared</code></pre></div>
+<p>It checks every file, prints a short report and waits at <code>127.0.0.1:8457</code>. In the second window, with your public key
+again:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot query http://127.0.0.1:8457 cache <span class="hljs-string">&quot;shop server&quot;</span> --trust PUBLIC-KEY-HERE</code></pre></div>
+<div class="code" data-lang="json" data-title="from the answer"><div class="code-title">from the answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;fetched&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;files&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">28688</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;snippet&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span> <span class="hljs-punctuation">}</span> <span class="hljs-punctuation">]</span> <span class="hljs-punctuation">}</span> <span class="hljs-punctuation">}</span></code></pre></div>
+<p>After the two index files it fetched one of the four files with notes, the one it needed. What it has fetched stays in
+the folder <code>cache</code> for the next question. Stop this server with Ctrl+C, too. It asks for no token, so every program on
+this computer could read the copy. The <a href="../api/http.html">list of web addresses</a> shows how to give each reader a token.</p>
+</div></section>
+<section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Prepare it for another computer<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>As long as the server listens only at <code>127.0.0.1</code>, nothing leaves your computer. For another computer the talk has to be
+encrypted, so that nobody on the way can read it. That is <em>TLS</em>, the lock sign in a browser. <code>nxdb serve</code> refuses other
+addresses without it. TLS needs a certificate, a small file that says who the server is. For a try you can make one
+yourself:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+  -subj <span class="hljs-string">&quot;/CN=127.0.0.1&quot;</span> -addext <span class="hljs-string">&quot;subjectAltName=IP:127.0.0.1&quot;</span> \
+  -keyout key.pem -out cert.pem
+NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes --addr 127.0.0.1:18932 \
+  --tls-cert cert.pem --tls-key key.pem</code></pre></div>
+<p>And in the second window, now with <code>https</code> and the certificate:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl --cacert cert.pem -H @header.txt <span class="hljs-string">&quot;https://127.0.0.1:18932/v1/snapshot/query?q=shop+server&quot;</span></code></pre></div>
+<p>The answer is the same as before. For a real second computer three things change. In the certificate stands the name or
+address under which the others reach yours. After <code>--addr</code> stands your address in the network. And the others get
+<code>cert.pem</code>, but never <code>key.pem</code>. Stop the server with Ctrl+C when you are done.</p>
+</div></section>
+<aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
+<ul>
+<li>We ran both sides on one computer. The way over a real network was not tried for this page.</li>
+<li>Everyone with the token can ask about everything in the store. For groups that must not see each other's texts there
+is a <a href="../learn/sharing-and-serving.html">tenants file</a>.</li>
+<li>The token is the only lock on this door. Make it with a random generator, as in the first step, and do not pick a word
+yourself.</li>
+<li>After you teach or forget something, start <code>nxdb serve</code> again, so that it answers from the new state.</li>
+<li>A signed copy is not a secret copy: who has the folder can read it. And you cannot call it back.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li>The guide <a href="../learn/sharing-and-serving.html">serving and sharing a store</a> helps you choose a way.</li>
+<li><a href="../api/http.html">All HTTP routes</a> with limits and error codes.</li>
+<li><a href="../examples/http-client.html">An HTTP client in Python</a>.</li>
+<li><a href="sign-and-verify.html">What a signature proves</a>, step by step.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/snapshot-http-server.page"><code>site/content/tutorials/snapshot-http-server.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/safety-guards-api.html"><span>Previous</span>Set up safety guards</a><span></span></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l3"><a href="#step-1">1. Make the store and a token</a></li><li class="toc-l3"><a href="#step-2">2. Start the server</a></li><li class="toc-l3"><a href="#step-3">3. Ask a question</a></li><li class="toc-l3"><a href="#step-4">4. Come with a wrong token, then stop</a></li><li class="toc-l3"><a href="#step-5">5. Make a signed copy</a></li><li class="toc-l3"><a href="#step-6">6. Take the copy over and check it</a></li><li class="toc-l3"><a href="#step-7">7. Fetch only what a question needs</a></li><li class="toc-l3"><a href="#step-8">8. Prepare it for another computer</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -56,7 +178,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

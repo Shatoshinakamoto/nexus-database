@@ -1,10 +1,251 @@
 ---
 title: A task list and skills for an agent
-description: STUB
+description: Keep two tasks in a folder, let only one run hold a task at a time, close one with proof, and turn a click that worked three times into a skill. About fifteen minutes.
 group: Agents and servers
 order: 20
-status: partial
+status: tested
+status_note: Every command was run on Linux in this order with the answers shown. You type what an agent would do; no model and no real app took part. Not run on Windows.
+ref: docs/features/embodied-body.md, docs/features/body-done.md, docs/features/body-skills.md, docs/files/nxdb-embodied.md
 ---
 # A task list and skills for an agent
 
-STUB
+You play an agent that writes a bill and sends it. You keep its list, take a task, get refused when you say "done"
+without proof, and teach it one click. You need the `nxdb` program; the [tutorials page](index.html) shows how to build
+it. Work in an empty folder.
+
+:::plain What is a body folder?
+An agent is a program in which a language model does things for you. When its conversation ends, it forgets what it was
+doing. A *body folder* is its notebook: which tasks are open, who is working on what, which screens it has seen, which
+clicks worked. The next run opens the notebook and goes on.
+:::
+
+::::step Make the folder
+```sh
+nxdb body init my-agent
+```
+
+The answer lists what the folder holds: no tasks, no screens, no skills. `my-agent` is now a folder with a journal, in
+which every change becomes one more line, and a summary that makes opening fast.
+::::
+
+::::step Write down what "done" means
+Agents like to say "done". So write down first what must be shown when a bill counts as sent. Save this as
+`bill-rule.json`:
+
+```json title="bill-rule.json"
+{"task_type": "send-bill", "rules": [
+  {"kind": "file_hash_present", "expected_sha256": null},
+  {"kind": "custom_bool", "field": "mail_in_sent_folder"}
+]}
+```
+
+```sh
+nxdb body done register my-agent bill-rule.json
+```
+
+The answer repeats the rule. It asks for two things: the *hash* of a file, which is a fingerprint of its contents, and
+a "yes" to "is the mail in the folder of sent mails?". `null` means that any hash is fine; you could write down a
+certain one.
+::::
+
+::::step Add two tasks, one that waits
+```sh
+nxdb body task add my-agent "Write the bill"
+nxdb body task add my-agent "Send the bill" --done-type send-bill
+nxdb body task dep my-agent 2 1
+nxdb body task next my-agent
+```
+
+The tasks get the numbers 1 and 2. `--done-type` ties your rule to the second one. `dep` says that task 2 needs task 1.
+`next` lists what can be started now:
+
+```json title="answer of the last command, shortened"
+[ { "id": 1, "title": "Write the bill", "status": "pending", "attempts": 0, "max_attempts": 3 } ]
+```
+
+Task 2 is missing, because it still waits.
+::::
+
+::::step Take a task, and try it a second time
+```sh
+nxdb body task start my-agent 1
+```
+
+```json title="answer, the token is shortened"
+{
+  "task": 1,
+  "token": "c005434c...",
+  "until_ms": 1797956126081
+}
+```
+
+The *token* is a random word that says "this run holds the task". Yours is different and longer. Copy it, you need it to
+finish. `until_ms` is the time at which the hold ends, ten minutes from now. If the program dies before that, wait until
+then and run `nxdb body task recover my-agent`. It puts the task back on the list.
+
+Now be a second agent that wants the same task:
+
+```sh
+nxdb body task start my-agent 1
+```
+
+```text title="answer"
+nxdb: not_ready
+```
+
+It gets no token, so it cannot finish the task either. While the hold lasts, nobody else can take the task.
+::::
+
+::::step Finish the first task
+Make a stand-in for the bill, then close the task. Put your own token in place of `TOKEN`:
+
+```sh
+echo "This stands for the bill." > bill-12.pdf
+nxdb body task finish my-agent 1 --token TOKEN --ok --result "bill-12.pdf"
+nxdb body task next my-agent
+```
+
+Task 1 has the status `done`, and `next` now shows task 2. No rule was tied to the first task, so `--ok` was enough. If
+it had gone wrong, you would write `--fail`, and the task would go back to the list until its three attempts are used up.
+::::
+
+::::step Finish the second task, with proof
+Take it and say "done", as an agent would. `TOKEN` is now the new token:
+
+```sh
+nxdb body task start my-agent 2
+nxdb body task finish my-agent 2 --token TOKEN --ok
+```
+
+```text title="answer of the second command"
+nxdb: proof_required
+```
+
+So work out the hash of the bill. On a Mac the command is `shasum -a 256`, in Windows PowerShell `Get-FileHash`.
+
+```sh
+sha256sum bill-12.pdf
+```
+
+```text title="answer"
+a6a430d21e98ae708c36893e8c280f6813e77427743f3d602e6a833361cd7019  bill-12.pdf
+```
+
+Save the proof as `proof.json`, with your hash if it is a different one, and look at what is still missing:
+
+```json title="proof.json"
+{"file_sha256": "a6a430d21e98ae708c36893e8c280f6813e77427743f3d602e6a833361cd7019"}
+```
+
+```sh
+nxdb body done check my-agent send-bill proof.json
+```
+
+```json title="answer"
+{ "task_type": "send-bill", "passed": false,
+  "satisfied": [ "file_hash" ], "missing": [ "custom:mail_in_sent_folder" ] }
+```
+
+Finishing now would answer `criteria_unmet`. Add the second part and close the task:
+
+```json title="proof.json"
+{"file_sha256": "a6a430d21e98ae708c36893e8c280f6813e77427743f3d602e6a833361cd7019",
+ "checks": {"mail_in_sent_folder": true}}
+```
+
+```sh
+nxdb body task finish my-agent 2 --token TOKEN --ok --proof proof.json
+nxdb body task checklist my-agent
+```
+
+```text title="answer of the last command"
+✓ Write the bill
+✓ Send the bill
+```
+::::
+
+::::step Show it two screens
+A program that controls an app can read each window as a tree of buttons and menus. Here you write two such trees
+yourself. The first is a window with the button *File*, the second is the same window with the menu open:
+
+```json title="main.json"
+{"role": "window", "name": "Notes", "children": [{"role": "button", "name": "File"}]}
+```
+
+```json title="menu.json"
+{"role": "window", "name": "Notes", "children": [{"role": "menuitem", "name": "Print"}]}
+```
+
+```sh
+nxdb body observe my-agent --app notes --tree main.json
+nxdb body observe my-agent --app notes --tree menu.json
+```
+
+```json title="the two answers, shortened"
+{ "id": "ce3fbbbb1ccede9c9b98a301bbcd1bf3", "app": "notes", "seen": 1, "new": true }
+{ "id": "d2301854a03d3121351829e5534e2501", "app": "notes", "seen": 1, "new": true }
+```
+
+The `id` is worked out from the tree, so you get the same two. When the same screen comes back, it is known.
+::::
+
+::::step Make a skill out of three successes
+"On the first screen I clicked *File*, and the second screen came." Record that three times: run this command three
+times. It is one long line, split with `\` for a Linux or Mac shell; in PowerShell write it on one line without `\`.
+
+```sh
+nxdb body record my-agent --from ce3fbbbb1ccede9c9b98a301bbcd1bf3 \
+  --kind click --target button:File \
+  --to d2301854a03d3121351829e5534e2501 --ok
+```
+
+The answers are `[1, 0]`, `[2, 0]` and `[3, 0]`: how often it worked and how often it failed. Now ask for the skill:
+
+```sh
+nxdb body skill compile my-agent open-menu \
+  --from ce3fbbbb1ccede9c9b98a301bbcd1bf3 \
+  --goal d2301854a03d3121351829e5534e2501
+```
+
+```json title="answer, shortened"
+{ "name": "open-menu", "app": "notes",
+  "steps": [ { "action": { "kind": "click", "target": "button:File" } } ],
+  "ok": 0, "fail": 0, "reliability": 0.5 }
+```
+
+With one or two successes the answer is `nxdb: not_proven`. The skill was never run as a whole yet, so its own count
+starts at zero and its reliability in the middle, at 0.5.
+::::
+
+::::step Look at the notebook and check it
+```sh
+nxdb body status my-agent
+nxdb body verify my-agent
+```
+
+```json title="from the two answers"
+{ "tasks": { "pending": 0, "running": 0, "done": 2, "failed": 0, "blocked": 0 }, "skills": 1, "done_types": 1 }
+{ "records": 14, "checkpoint_matches": true, "torn_tail": false }
+```
+
+`verify` reads all 14 entries of the journal again. Each holds the hash of the one before, so a changed entry in the
+middle shows up. Refused attempts are not among the 14.
+::::
+
+:::honest What this tutorial leaves out
+- **The proof is what the agent says.** `nxdb` checks that a hash and a "yes" are there. It does not open the bill or
+  the mail program.
+- A real agent does not type these commands. It gets the folder as tools with
+  `nxdb mcp --body my-agent --allow-write`. While that server runs, it holds the folder, and commands that change the
+  same folder fail after a few seconds.
+- A skill is run over MCP only, one step at a time, and `nxdb` does not click. The program that controls the screen
+  does, and tells `nxdb` which screen came.
+- Two agents that share a list must reach the same folder on one computer.
+:::
+
+## Next
+
+- The guide [an agent's own memory](../learn/embodied-faculties.html) shows all parts of the folder.
+- The guide [tasks, skills and waiting times](../learn/agent-tasks-and-skills.html) goes deeper into this list.
+- [All MCP tools](../api/mcp.html) for an agent with a body folder.
+- [Set up safety guards](safety-guards-api.html).

@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Take a model apart and put it back together · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Unpack a small language model into one file per layer, look up the row of a single word, find a mix-up, and rebuild the model byte for byte. Then the figures for a model of 5.3 GB.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Take a model apart and put it back together">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Unpack a small language model into one file per layer, look up the row of a single word, find a mix-up, and rebuild the model byte for byte. Then the figures for a model of 5.3 GB.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="tutorials" data-notoc>
+<body data-root="../" data-section="tutorials">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -40,15 +40,175 @@
 <p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Take a model apart and put it back together</span></p>
 <article class="content prose">
 <h1 id="take-a-model-apart-and-put-it-back-together">Take a model apart and put it back together</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command was run on Linux with a public model of 1.2 MB; the figures for the large model come from recorded runs. nxdb does not run a model.</span></p><p class="meta-links"><a class="pill" href="../reference/features/model-schema.html">Full document: Native model schema: a model converted into keyed records</a><a class="pill" href="../reference/files/nxdb-model.html">Full document: Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp</a><a class="pill" href="../reference/research/twil-8b.html">Full document: TwIL-8B: facts, licence and conversion track (TWL rows)</a></p></div>
 
-<p>STUB</p>
+<p>You download a very small language model, take it apart into files, look inside, and put it back together. At the end the
+new file has the same fingerprint as the old one. You need the <code>nxdb</code> program; the <a href="index.html">tutorials page</a> shows
+how to build it. Work in an empty folder with about 10 MB of room.</p>
+<aside class="callout plain"><p class="callout-title">What is inside a model file?</p><div class="callout-body">
+<p>A language model is a large set of number tables. In a model file they stand one after the other, like the contents of a
+moving van. Taking it apart means one labelled box for each room, and a note of what stood where. With that note the van
+can be loaded again exactly as it was. The numbers are copied, never changed.</p>
+</div></aside>
+<section class="step" id="step-1" data-step="1"><h3 class="step-title"><span class="step-num">1</span>Download the small model<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -L -o stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
+<span class="hljs-built_in">sha256sum</span> stories260K.gguf</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the second line"><div class="code-title">answer to the second line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d  stories260K.gguf</code></pre></div>
+<p>That long number is the fingerprint of the file, computed with SHA-256. Compare it with yours: if one letter differs, you
+have another file. In Windows PowerShell write <code>curl.exe</code> in place of <code>curl</code>, and <code>Get-FileHash stories260K.gguf</code> in
+place of the second line; it prints the same number in capitals. GGUF is a common file format for language models.</p>
+</div></section>
+<section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Take it apart<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model import stories260K.gguf stories</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;family&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;llama&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;layers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">48</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;layer_tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">45</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;global_tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;row_tables&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;metadata_keys&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">19</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;source_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1185376</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;source_sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;270cba1b...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partitions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>A <em>tensor</em> is one table of numbers. A <em>layer</em> is one of the equal steps the model is built from; this one has five. The
+folder <code>stories</code> must not exist yet. It now holds eight files:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>What is in it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>layers/l00000.nxdbp</code> to <code>layers/l00004.nxdbp</code></td>
+<td>The nine tables of each layer</td>
+</tr>
+<tr>
+<td><code>globals.nxdbp</code></td>
+<td>The two tables that belong to no layer</td>
+</tr>
+<tr>
+<td><code>rows.nxdbp</code></td>
+<td>The word table: one row of numbers for each piece of text the model knows</td>
+</tr>
+<tr>
+<td><code>model.nxdbp</code></td>
+<td>The note: names, order, settings, the list of text pieces, and the gaps between the tables</td>
+</tr>
+</tbody>
+</table></div>
+</div></section>
+<section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Look inside<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model show stories</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;by_kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">131328</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;global&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">908800</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;layer&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">45</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">131072</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;rows&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;row_tables&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;token_embd.weight&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;row_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;rows&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">512</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>So the word table is called <code>token_embd.weight</code> and has 512 rows. Add <code>--tensors</code> for a list of all tables, or
+<code>--metadata</code> for the settings.</p>
+</div></section>
+<section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Look up one word<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>A model does not work with letters but with numbered pieces of text, called <em>tokens</em>. This writes the list into a file:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model vocab stories &gt; pieces.json</code></pre></div>
+<p>Open <code>pieces.json</code> in a text editor. The pieces are counted from 0, and piece 0 stands on line 4, so the number is the
+line minus 4. Line 269 holds <code>▁the</code>: piece 265. The low bar stands for a space. Now read the row of that piece:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model row stories token_embd.weight 265</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;table&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;token_embd.weight&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;rows&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">512</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;row_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;reads&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;row&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">265</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;55e168c1...&quot;</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The program read this row without loading the whole model, and checked the block it stands in. It prints the fingerprint
+of the row, never the numbers. Row 512 does not exist, because counting starts at 0; asking for it answers
+<code>row 512 is past the table's 512 rows</code>.</p>
+</div></section>
+<section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Check that nothing is missing<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model verify stories</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, time left out"><div class="code-title">answer, time left out</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1185376</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;270cba1b...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;matches_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The program puts the whole file together again, computes its fingerprint and compares it with the one it wrote down at
+the start. It does not write the file.</p>
+</div></section>
+<section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Mix up two boxes<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Make a copy of the folder and put layer 2 in the place of layer 1:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cp</span> -r stories mixed
+<span class="hljs-built_in">cp</span> stories/layers/l00002.nxdbp mixed/layers/l00001.nxdbp
+nxdb verify mixed/layers/l00001.nxdbp
+nxdb model verify mixed</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the last line"><div class="code-title">answer to the last line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: rebuilt bytes do not match the source SHA-256</code></pre></div>
+<p>The third line still says <code>&quot;ok&quot;: true</code>: the box itself is not damaged, it only stands in the wrong place. The last line
+finds the mix-up, because it checks the model as a whole.</p>
+</div></section>
+<section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>Put it back together<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model <span class="hljs-built_in">export</span> stories copy.gguf
+<span class="hljs-built_in">sha256sum</span> copy.gguf</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the second line"><div class="code-title">answer to the second line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d  copy.gguf</code></pre></div>
+<p>The same number as in step 1: <code>copy.gguf</code> is the file you downloaded, byte for byte. <code>export</code> never writes over a file
+that is there. Run it twice and it says <code>destination exists; refusing to overwrite</code>.</p>
+</div></section>
+<section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>The short way: one file<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>If you only want the model sealed and checked, and no layers or rows, pack it into a single file:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb gguf import stories260K.gguf one.nxdbp
+nxdb verify one.nxdbp
+nxdb gguf <span class="hljs-built_in">export</span> one.nxdbp again.gguf</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last line, shortened"><div class="code-title">answer to the last line, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1185376</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;270cba1b...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;matches_source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>You can <a href="sign-and-verify.html">sign</a> <code>one.nxdbp</code>, or any single file in the folder <code>stories</code>.</p>
+</div></section>
+<h2 id="the-same-with-an-8-billion-model">The same with an 8-billion model</h2>
+<p>TwIL-8B is a public model from Hugging Face. We used the file <code>TwIL-8B-Q4_K_M-verbose.gguf</code>, in which the numbers are
+already stored in a shorter, less exact form. The first five lines are the short way of the last step, on a rented Linux
+computer with four processor cores. The last line is the way of step 2, on a Windows computer:</p>
+<div class="table-wrap"><table><thead><tr><th>Step</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Numbers in the model</td><td>8,791,592,960</td><td><a href="../reference/research/twil-8b.html">research/twil-8b</a></td></tr><tr><td>Model file at the start</td><td>5,347,917,248 bytes</td><td><a href="../reference/research/twil-8b.html">research/twil-8b</a></td></tr><tr><td><code>nxdb gguf import</code></td><td>18.3 seconds; the new file is 0.015 % larger</td><td><a href="../reference/research/twil-8b.html">research/twil-8b</a></td></tr><tr><td><code>nxdb verify</code></td><td>10.8 seconds</td><td><a href="../reference/research/twil-8b.html">research/twil-8b</a></td></tr><tr><td><code>nxdb gguf export</code></td><td>16.2 seconds; the fingerprint was the same as at the start</td><td><a href="../reference/research/twil-8b.html">research/twil-8b</a></td></tr><tr><td>Taken apart into a folder and checked, on Windows</td><td>43 files; the fingerprint was the same; this note gives no time</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr></tbody></table></div>
+<p>You need room for three files of this size: the model, the packed file and the rebuilt one. Times for
+<code>nxdb model import</code> come from another model, one of 1.1 GB; you find them in the
+<a href="../learn/model-schema.html">guide</a>.</p>
+<aside class="callout warn"><p class="callout-title">Read the licence first</p><div class="callout-body">
+<p>Packing a model does not change its licence. TwIL-8B may be used for non-commercial research and education only, and
+whoever passes it on must add the licence. The <a href="../reference/research/twil-8b.html">notes on this model</a> say more.</p>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
+<ul>
+<li><code>nxdb</code> does not answer questions with a model. It stores the model and gives it back.</li>
+<li>The folder of a small model is larger than the file, here 1.8 MB for 1.2 MB, because every file in it has a fixed
+part. For large models that hardly counts.</li>
+<li><code>nxdb model</code> takes GGUF files only.</li>
+<li>The steps of this page were not followed on Windows.</li>
+<li>The fingerprint shows that you have the same file, not that the model is good or harmless.</li>
+<li>Reading a checked row is slower than reading straight from the file. The guide has the measurements.</li>
+<li>If an import is cut off, delete the unfinished folder and start again.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../learn/model-schema.html">A model as records</a>: the guide to this page.</li>
+<li><a href="../learn/lineage.html">New models from old ones, by reference</a>.</li>
+<li><a href="storage-tier-plan.html">Plan what goes on which drive</a>.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/import-twil-8b.page"><code>site/content/tutorials/import-twil-8b.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/sign-and-verify.html"><span>Previous</span>Sign a file and check it on another computer</a><a class="pager-next" href="../tutorials/storage-tier-plan.html"><span>Next</span>Plan what goes on which drive</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l3"><a href="#step-1">1. Download the small model</a></li><li class="toc-l3"><a href="#step-2">2. Take it apart</a></li><li class="toc-l3"><a href="#step-3">3. Look inside</a></li><li class="toc-l3"><a href="#step-4">4. Look up one word</a></li><li class="toc-l3"><a href="#step-5">5. Check that nothing is missing</a></li><li class="toc-l3"><a href="#step-6">6. Mix up two boxes</a></li><li class="toc-l3"><a href="#step-7">7. Put it back together</a></li><li class="toc-l3"><a href="#step-8">8. The short way: one file</a></li><li class="toc-l2"><a href="#the-same-with-an-8-billion-model">The same with an 8-billion model</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -56,7 +216,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

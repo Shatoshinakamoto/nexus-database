@@ -376,10 +376,6 @@ struct WearCharge {
     decision: wear::Decision,
 }
 
-/// With `--wear-ledger FILE`, charges `planned` bytes to the drive that will hold `out` before a job writes.
-///
-/// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
-/// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
 /// Maps a legacy Windows ledger key `vol-X` to the physical-disk key that letter is on now (`pd<N>`), for
 /// `Ledger::adopt_legacy`. Only a single ASCII letter is accepted before it becomes a path (CWE-20); off Windows
 /// there are no letters, so it answers None.
@@ -397,6 +393,10 @@ fn legacy_volume_disk(vol: &str) -> Option<String> {
     key.starts_with("pd").then_some(key)
 }
 
+/// With `--wear-ledger FILE`, charges `planned` bytes to the drive that will hold `out` before a job writes.
+///
+/// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
+/// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
 /// half-written temp file wore the drive too). Without the flag nothing is read or written.
 fn wear_begin(args: &[String], out: &Path, planned: u64) -> Result<Option<WearCharge>, (u8, String)> {
     let Some(ledger) = flag(args, "--wear-ledger") else {
@@ -3176,7 +3176,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 _ => Err(usage(
                     "store needs build, query, batch, concurrency, slice, slice-check, teach, forget, research-lookup, \
-                     research-remember, import, op, stats, passages, compact, index-ids, log or edit-bench",
+                     research-remember, import, op, stats, passages, compact, index-ids, log, history, tiers or edit-bench",
                 )),
             }
         }

@@ -47,6 +47,18 @@ import anyio
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+# The tools that every `nxdb mcp --store ... --partitions ...` has offered since the first version. More may be listed.
+BASIC_TOOLS = frozenset(
+    {
+        "nxdb_store_list",
+        "nxdb_store_query",
+        "nxdb_partition_ls",
+        "nxdb_partition_verify",
+        "nxdb_guards_list",
+        "nxdb_bound",
+    }
+)
+
 
 def _check(report: list[dict[str, Any]], name: str, ok: bool, **details: Any) -> None:
     """Record one named check with its verdict and small, non-sensitive details."""
@@ -96,7 +108,10 @@ async def run(args: argparse.Namespace) -> list[dict[str, Any]]:
             read_only = all(
                 t.annotations is not None and t.annotations.read_only_hint is True for t in tools.tools
             )
-            _check(report, "tools/list", len(names) == 6 and read_only, tools=names, all_read_only=read_only)
+            # The server gains tools over time, so the check asks for the basic set and not for a fixed count.
+            # SECURITY: without a write switch every listed tool must say that it only reads (NIST AC-6).
+            missing = sorted(BASIC_TOOLS.difference(names))
+            _check(report, "tools/list", not missing and read_only, tools=names, missing=missing, all_read_only=read_only)
 
             res = await session.call_tool("nxdb_store_list", {})
             body = _text_json(res)

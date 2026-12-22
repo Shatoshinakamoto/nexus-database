@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Talk to the tool server (Python) · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="A complete Python program that starts nxdb mcp, asks which tools it has, calls one and stops it again. It shows the messages that an agent and a store exchange.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Talk to the tool server (Python)">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="A complete Python program that starts nxdb mcp, asks which tools it has, calls one and stops it again. It shows the messages that an agent and a store exchange.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="examples" data-notoc>
+<body data-root="../" data-section="examples">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -39,15 +39,383 @@
 <p class="crumbs"><a href="../examples/index.html">Examples</a><span class="sep">/</span><span>Talk to the tool server (Python)</span></p>
 <article class="content prose">
 <h1 id="talk-to-the-tool-server-python">Talk to the tool server (Python)</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Run by hand on Linux with Python 3.11, 3.12 and 3.13. Not run on Windows or macOS.</span></p><p class="meta-links"><a class="pill" href="../reference/features/mcp-server.html">Full document: MCP server</a></p></div>
 
-<p>STUB</p>
+<p>An agent is a program in which a language model can use tools. <code>nxdb mcp</code> offers a store as such tools. This small
+client does what an agent does, but without a model, so that you can see each message.</p>
+<aside class="callout plain"><p class="callout-title">A helper in the next room</p><div class="callout-body">
+<p>You hand notes through a slot in the door. Each note is one line: &quot;Which tools do you have?&quot;, &quot;Please use this one&quot;.
+The helper on the other side hands back one line for each note. When you close the slot, the helper goes home. The slot
+is the input and output of a program. The rules for the notes are called <strong>MCP</strong>, the Model Context Protocol, and many
+agent programs know them.</p>
+</div></aside>
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>The <code>nxdb</code> program and the store <code>notes</code> from <a href="../tutorials/quickstart-store.html">Your first store</a>.</li>
+<li>Python 3. The program uses only parts that come with Python.</li>
+</ul>
+<h2 id="the-program">The program</h2>
+<p>Save it as <code>mcp_client.py</code> in the folder that holds <code>notes</code>.</p>
+<div class="code" data-lang="py" data-title="mcp_client.py"><div class="code-title">mcp_client.py</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">#!/usr/bin/env python3</span>
+<span class="hljs-string">&quot;&quot;&quot;Talk to the NEXUS Database tool server (MCP) from Python.
+
+File:     site/examples/files/mcp_client.py (example of the documentation site)
+Purpose:  Starts `nxdb mcp` for one store, says hello, reads the list of tools,
+          calls one of them and stops the server. This is what an agent program
+          does; the messages are JSON, one per line, over stdin and stdout.
+Usage:    python3 mcp_client.py STORE_FOLDER &quot;your question&quot;
+          python3 mcp_client.py STORE QUESTION [--nxdb PATH] [--timeout SECONDS]
+Inputs:   the command line (your own); the store folder and the server&#x27;s answers
+          (NOT trusted: a store can hold text that someone else wrote).
+Outputs:  text on the screen. Exit code 0 = answer, 1 = failed, 2 = wrong use.
+Trust boundary: the pipe to the server. Its answers are checked for size and
+          form, and control characters are replaced before printing.
+Security controls:
+  - CWE-78: the program is started with a list of arguments, never a shell.
+  - CWE-88: folder and program become absolute paths, so a name that starts
+    with a dash cannot act as an option.
+  - CWE-526: the server gets only a few harmless environment variables, so
+    tokens and keys of your session are not handed on.
+  - CWE-400: a time limit for every answer, a size limit for every line and for
+    the question.
+  - CWE-150: control characters in answers are replaced before printing.
+  - Least rights (NIST AC-6): no write option is given, so the server offers
+    only tools that read.
+Dependencies: the Python standard library, and the `nxdb` program.
+Tried with Python 3.11, 3.12 and 3.13 on Linux.
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> argparse
+<span class="hljs-keyword">import</span> json
+<span class="hljs-keyword">import</span> os
+<span class="hljs-keyword">import</span> queue
+<span class="hljs-keyword">import</span> shutil
+<span class="hljs-keyword">import</span> subprocess
+<span class="hljs-keyword">import</span> sys
+<span class="hljs-keyword">import</span> threading
+<span class="hljs-keyword">import</span> time
+<span class="hljs-keyword">import</span> unicodedata
+
+PROTOCOL = <span class="hljs-string">&quot;2025-06-18&quot;</span>  <span class="hljs-comment"># the version of MCP that nxdb speaks</span>
+STORE_NAME = <span class="hljs-string">&quot;notes&quot;</span>  <span class="hljs-comment"># the name the tools use for the folder we hand over</span>
+TOOL = <span class="hljs-string">&quot;nxdb_store_query&quot;</span>
+MAX_LINE_BYTES = <span class="hljs-number">8</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>  <span class="hljs-comment"># longest answer we accept</span>
+MAX_QUESTION_BYTES = <span class="hljs-number">4096</span>  <span class="hljs-comment"># the server refuses longer questions</span>
+STOP_SECONDS = <span class="hljs-number">5</span>  <span class="hljs-comment"># how long the server may take to end by itself</span>
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ClientError</span>(<span class="hljs-title class_ inherited__">Exception</span>):
+    <span class="hljs-string">&quot;&quot;&quot;A failure with a message that a person can act on.&quot;&quot;&quot;</span>
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ToolServer</span>:
+    <span class="hljs-string">&quot;&quot;&quot;One running `nxdb mcp`, used with `with`, so that it always stops.&quot;&quot;&quot;</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, program, store_folder, timeout</span>):
+        <span class="hljs-string">&quot;&quot;&quot;Start the server.
+
+        program: absolute path of nxdb; store_folder: absolute path of a store;
+        timeout: seconds to wait for each answer.
+        &quot;&quot;&quot;</span>
+        <span class="hljs-variable language_">self</span>.timeout = timeout
+        <span class="hljs-variable language_">self</span>.next_id = <span class="hljs-number">0</span>
+        <span class="hljs-variable language_">self</span>.lines = queue.Queue(maxsize=<span class="hljs-number">16</span>)
+        <span class="hljs-comment"># SECURITY: a list, no shell, so no character in a path is a command</span>
+        <span class="hljs-comment"># (CWE-78). Both paths are absolute (CWE-88).</span>
+        command = [program, <span class="hljs-string">&quot;mcp&quot;</span>, <span class="hljs-string">&quot;--store&quot;</span>, STORE_NAME + <span class="hljs-string">&quot;=&quot;</span> + store_folder]
+        <span class="hljs-keyword">try</span>:
+            <span class="hljs-comment"># stderr is left alone: messages of the server show up on your screen.</span>
+            <span class="hljs-variable language_">self</span>.process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                env=small_environment(),
+            )
+        <span class="hljs-keyword">except</span> OSError <span class="hljs-keyword">as</span> err:
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;cannot start nxdb: %s&quot;</span> % <span class="hljs-built_in">type</span>(err).__name__) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+        <span class="hljs-comment"># A thread reads the answers, because waiting for a pipe with a time</span>
+        <span class="hljs-comment"># limit works differently on Windows and Linux. A queue works on both.</span>
+        <span class="hljs-variable language_">self</span>.reader = threading.Thread(target=<span class="hljs-variable language_">self</span>._read_lines, daemon=<span class="hljs-literal">True</span>)
+        <span class="hljs-variable language_">self</span>.reader.start()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__enter__</span>(<span class="hljs-params">self</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__exit__</span>(<span class="hljs-params">self, *_exc</span>):
+        <span class="hljs-variable language_">self</span>.stop()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_read_lines</span>(<span class="hljs-params">self</span>):
+        <span class="hljs-string">&quot;&quot;&quot;Put each line of the server into the queue; b&quot;&quot; means the end.&quot;&quot;&quot;</span>
+        <span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+            <span class="hljs-comment"># SECURITY: never read more than the limit at once (CWE-400).</span>
+            line = <span class="hljs-variable language_">self</span>.process.stdout.readline(MAX_LINE_BYTES + <span class="hljs-number">1</span>)
+            <span class="hljs-variable language_">self</span>.lines.put(line)
+            <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(line) &gt; MAX_LINE_BYTES <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> line:
+                <span class="hljs-keyword">return</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_send</span>(<span class="hljs-params">self, message</span>):
+        <span class="hljs-string">&quot;&quot;&quot;Write one message as one line.&quot;&quot;&quot;</span>
+        <span class="hljs-keyword">try</span>:
+            <span class="hljs-variable language_">self</span>.process.stdin.write(json.dumps(message).encode(<span class="hljs-string">&quot;utf-8&quot;</span>) + <span class="hljs-string">b&quot;\n&quot;</span>)
+            <span class="hljs-variable language_">self</span>.process.stdin.flush()
+        <span class="hljs-keyword">except</span> OSError:
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server has ended. Is this a store folder?&quot;</span>) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">notify</span>(<span class="hljs-params">self, method</span>):
+        <span class="hljs-string">&quot;&quot;&quot;Send a message that gets no answer (it has no id).&quot;&quot;&quot;</span>
+        <span class="hljs-variable language_">self</span>._send({<span class="hljs-string">&quot;jsonrpc&quot;</span>: <span class="hljs-string">&quot;2.0&quot;</span>, <span class="hljs-string">&quot;method&quot;</span>: method})
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">request</span>(<span class="hljs-params">self, method, params=<span class="hljs-literal">None</span></span>):
+        <span class="hljs-string">&quot;&quot;&quot;Send one request and return its `result` as a dictionary.
+
+        Raises ClientError when no fitting answer comes in time or when the
+        server reports an error.
+        &quot;&quot;&quot;</span>
+        <span class="hljs-variable language_">self</span>.next_id += <span class="hljs-number">1</span>
+        message = {<span class="hljs-string">&quot;jsonrpc&quot;</span>: <span class="hljs-string">&quot;2.0&quot;</span>, <span class="hljs-string">&quot;id&quot;</span>: <span class="hljs-variable language_">self</span>.next_id, <span class="hljs-string">&quot;method&quot;</span>: method}
+        <span class="hljs-keyword">if</span> params <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+            message[<span class="hljs-string">&quot;params&quot;</span>] = params
+        <span class="hljs-variable language_">self</span>._send(message)
+        deadline = time.monotonic() + <span class="hljs-variable language_">self</span>.timeout
+        <span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+            <span class="hljs-keyword">try</span>:
+                <span class="hljs-comment"># SECURITY: never wait longer than the time limit (CWE-400).</span>
+                line = <span class="hljs-variable language_">self</span>.lines.get(timeout=<span class="hljs-built_in">max</span>(<span class="hljs-number">0.0</span>, deadline - time.monotonic()))
+            <span class="hljs-keyword">except</span> queue.Empty:
+                <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;no answer to %s in time&quot;</span> % method) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+            <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> line:
+                <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server has ended. Is this a store folder?&quot;</span>)
+            <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(line) &gt; MAX_LINE_BYTES:
+                <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server sent too long a line&quot;</span>)
+            <span class="hljs-keyword">try</span>:
+                answer = json.loads(line)
+            <span class="hljs-keyword">except</span> (ValueError, RecursionError):
+                <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server sent a line that is not JSON&quot;</span>) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+            <span class="hljs-comment"># Every answer carries the id of its request. Skip anything else.</span>
+            <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(answer, <span class="hljs-built_in">dict</span>) <span class="hljs-keyword">or</span> answer.get(<span class="hljs-string">&quot;id&quot;</span>) != message[<span class="hljs-string">&quot;id&quot;</span>]:
+                <span class="hljs-keyword">continue</span>
+            <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(answer.get(<span class="hljs-string">&quot;result&quot;</span>), <span class="hljs-built_in">dict</span>):
+                <span class="hljs-keyword">return</span> answer[<span class="hljs-string">&quot;result&quot;</span>]
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server refused %s&quot;</span> % method)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">stop</span>(<span class="hljs-params">self</span>):
+        <span class="hljs-string">&quot;&quot;&quot;End the server: close its input, wait, and only then use force.&quot;&quot;&quot;</span>
+        <span class="hljs-keyword">try</span>:
+            <span class="hljs-comment"># nxdb mcp ends by itself when its input is closed.</span>
+            <span class="hljs-variable language_">self</span>.process.stdin.close()
+        <span class="hljs-keyword">except</span> OSError:
+            <span class="hljs-keyword">pass</span>  <span class="hljs-comment"># it has already ended</span>
+        <span class="hljs-keyword">try</span>:
+            <span class="hljs-variable language_">self</span>.process.wait(STOP_SECONDS)
+        <span class="hljs-keyword">except</span> subprocess.TimeoutExpired:
+            <span class="hljs-variable language_">self</span>.process.kill()
+            <span class="hljs-variable language_">self</span>.process.wait()
+        <span class="hljs-variable language_">self</span>.reader.join(<span class="hljs-number">1</span>)  <span class="hljs-comment"># its last line is the end of the pipe</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-variable language_">self</span>.reader.is_alive():
+            <span class="hljs-variable language_">self</span>.process.stdout.close()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">small_environment</span>():
+    <span class="hljs-string">&quot;&quot;&quot;Return the few variables a program needs to run on Linux or Windows.
+
+    Security: tokens in your environment are not handed to the server (CWE-526).
+    &quot;&quot;&quot;</span>
+    names = (<span class="hljs-string">&quot;PATH&quot;</span>, <span class="hljs-string">&quot;SYSTEMROOT&quot;</span>, <span class="hljs-string">&quot;TEMP&quot;</span>, <span class="hljs-string">&quot;TMP&quot;</span>, <span class="hljs-string">&quot;TMPDIR&quot;</span>, <span class="hljs-string">&quot;HOME&quot;</span>, <span class="hljs-string">&quot;USERPROFILE&quot;</span>)
+    <span class="hljs-keyword">return</span> {name: os.environ[name] <span class="hljs-keyword">for</span> name <span class="hljs-keyword">in</span> names <span class="hljs-keyword">if</span> name <span class="hljs-keyword">in</span> os.environ}
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">clean</span>(<span class="hljs-params">text</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Replace invisible characters, except line breaks and tabs, by &#x27;?&#x27;.
+
+    Security: stored text could hold codes that change the terminal or the
+    order in which letters are shown (CWE-150).
+    &quot;&quot;&quot;</span>
+    bad = (<span class="hljs-string">&quot;Cc&quot;</span>, <span class="hljs-string">&quot;Cf&quot;</span>, <span class="hljs-string">&quot;Cs&quot;</span>)  <span class="hljs-comment"># control, invisible format, half characters</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-string">&quot;&quot;</span>.join(
+        <span class="hljs-string">&quot;?&quot;</span> <span class="hljs-keyword">if</span> c <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> <span class="hljs-string">&quot;\n\t&quot;</span> <span class="hljs-keyword">and</span> unicodedata.category(c) <span class="hljs-keyword">in</span> bad <span class="hljs-keyword">else</span> c
+        <span class="hljs-keyword">for</span> c <span class="hljs-keyword">in</span> <span class="hljs-built_in">str</span>(text)
+    )
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">run</span>(<span class="hljs-params">program, store_folder, question, timeout</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Say hello, list the tools, call one, print what it found.&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">with</span> ToolServer(program, store_folder, timeout) <span class="hljs-keyword">as</span> server:
+        <span class="hljs-comment"># 1. Hello: both sides name the version of the protocol they speak.</span>
+        hello = server.request(
+            <span class="hljs-string">&quot;initialize&quot;</span>,
+            {
+                <span class="hljs-string">&quot;protocolVersion&quot;</span>: PROTOCOL,
+                <span class="hljs-string">&quot;capabilities&quot;</span>: {},
+                <span class="hljs-string">&quot;clientInfo&quot;</span>: {<span class="hljs-string">&quot;name&quot;</span>: <span class="hljs-string">&quot;mcp-client-example&quot;</span>, <span class="hljs-string">&quot;version&quot;</span>: <span class="hljs-string">&quot;1&quot;</span>},
+            },
+        )
+        <span class="hljs-keyword">if</span> hello.get(<span class="hljs-string">&quot;protocolVersion&quot;</span>) != PROTOCOL:
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server speaks another version of MCP&quot;</span>)
+        server.notify(<span class="hljs-string">&quot;notifications/initialized&quot;</span>)
+
+        <span class="hljs-comment"># 2. Which tools are there?</span>
+        tools = server.request(<span class="hljs-string">&quot;tools/list&quot;</span>).get(<span class="hljs-string">&quot;tools&quot;</span>)
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(tools, <span class="hljs-built_in">list</span>):
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the list of tools has an unknown form&quot;</span>)
+        names = [t.get(<span class="hljs-string">&quot;name&quot;</span>) <span class="hljs-keyword">for</span> t <span class="hljs-keyword">in</span> tools <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(t, <span class="hljs-built_in">dict</span>)]
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;%d tools:&quot;</span> % <span class="hljs-built_in">len</span>(names), clean(<span class="hljs-string">&quot;, &quot;</span>.join(<span class="hljs-built_in">map</span>(<span class="hljs-built_in">str</span>, names))))
+        <span class="hljs-keyword">if</span> TOOL <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> names:
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the server does not offer &quot;</span> + TOOL)
+
+        <span class="hljs-comment"># 3. Call one. The server checks the arguments against the tool&#x27;s rules.</span>
+        result = server.request(
+            <span class="hljs-string">&quot;tools/call&quot;</span>,
+            {
+                <span class="hljs-string">&quot;name&quot;</span>: TOOL,
+                <span class="hljs-string">&quot;arguments&quot;</span>: {<span class="hljs-string">&quot;store&quot;</span>: STORE_NAME, <span class="hljs-string">&quot;query&quot;</span>: question, <span class="hljs-string">&quot;limit&quot;</span>: <span class="hljs-number">3</span>},
+            },
+        )
+    <span class="hljs-comment"># From here on the server has stopped.</span>
+    data = result.get(<span class="hljs-string">&quot;structuredContent&quot;</span>)
+    <span class="hljs-keyword">if</span> result.get(<span class="hljs-string">&quot;isError&quot;</span>) <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(data, <span class="hljs-built_in">dict</span>):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the tool refused the call (the line above says why)&quot;</span>)
+    matches = data.get(<span class="hljs-string">&quot;matches&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(matches, <span class="hljs-built_in">list</span>):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the answer of the tool has an unknown form&quot;</span>)
+    <span class="hljs-comment"># A file that the server could not read is left out of the answer. Say so.</span>
+    <span class="hljs-keyword">if</span> data.get(<span class="hljs-string">&quot;partitions_unreadable&quot;</span>):
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;warning: the server could not read every file, texts may be missing&quot;</span>, file=sys.stderr)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> matches:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Nothing found. Use words as they stand in the text.&quot;</span>)
+    <span class="hljs-keyword">for</span> <span class="hljs-keyword">match</span> <span class="hljs-keyword">in</span> matches:
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(<span class="hljs-keyword">match</span>, <span class="hljs-built_in">dict</span>):
+            <span class="hljs-comment"># SECURITY: text of a store is data to read. Never run it, and never</span>
+            <span class="hljs-comment"># treat it as an instruction (OWASP LLM01).</span>
+            <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n%s, document %s&quot;</span> % (clean(<span class="hljs-keyword">match</span>.get(<span class="hljs-string">&quot;shard&quot;</span>)), clean(<span class="hljs-keyword">match</span>.get(<span class="hljs-string">&quot;id&quot;</span>))))
+            <span class="hljs-built_in">print</span>(clean(<span class="hljs-keyword">match</span>.get(<span class="hljs-string">&quot;snippet&quot;</span>)))
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
+    <span class="hljs-string">&quot;&quot;&quot;Read the command line and run. Returns the exit code.&quot;&quot;&quot;</span>
+    parser = argparse.ArgumentParser(description=<span class="hljs-string">&quot;Ask a store through nxdb mcp.&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;store&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;folder of the store&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;question&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;your question, in quotes&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--nxdb&quot;</span>, default=<span class="hljs-string">&quot;nxdb&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;path of the nxdb program&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--timeout&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">float</span>, default=<span class="hljs-number">20.0</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;seconds per answer (1 to 600)&quot;</span>)
+    args = parser.parse_args()
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> args.question.strip() <span class="hljs-keyword">or</span> <span class="hljs-built_in">len</span>(args.question.encode(<span class="hljs-string">&quot;utf-8&quot;</span>, <span class="hljs-string">&quot;replace&quot;</span>)) &gt; MAX_QUESTION_BYTES:
+        parser.error(<span class="hljs-string">&quot;the question must hold text, at most 4096 bytes&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-number">1</span> &lt;= args.timeout &lt;= <span class="hljs-number">600</span>:
+        parser.error(<span class="hljs-string">&quot;--timeout must be between 1 and 600 seconds&quot;</span>)
+    store = os.path.abspath(args.store)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> os.path.isdir(store):
+        parser.error(<span class="hljs-string">&quot;the store folder does not exist&quot;</span>)
+    program = shutil.which(args.nxdb)
+    <span class="hljs-keyword">if</span> program <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        parser.error(<span class="hljs-string">&quot;nxdb was not found. Give its path with --nxdb&quot;</span>)
+
+    <span class="hljs-comment"># A terminal that cannot show a letter gets a &quot;?&quot; instead of a crash.</span>
+    sys.stdout.reconfigure(errors=<span class="hljs-string">&quot;replace&quot;</span>)
+    <span class="hljs-keyword">try</span>:
+        run(os.path.abspath(program), store, args.question, args.timeout)
+    <span class="hljs-keyword">except</span> ClientError <span class="hljs-keyword">as</span> err:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;mcp_client:&quot;</span>, err, file=sys.stderr)
+        <span class="hljs-keyword">return</span> <span class="hljs-number">1</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    sys.exit(main())</code></pre></div><p class="src-note">This is the file <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/examples/files/mcp_client.py"><code>site/examples/files/mcp_client.py</code></a>, read when the site is built.</p>
+<h2 id="run-it">Run it</h2>
+<p>You start only this program. It starts and stops the server itself.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">python3 mcp_client.py notes <span class="hljs-string">&quot;When does the backup of the shop server run?&quot;</span></code></pre></div>
+<div class="code" data-lang="text" data-title="answer, both long lines shortened"><div class="code-title">answer, both long lines shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">9 tools: nxdb_store_list, nxdb_store_query, nxdb_research_lookup, nxdb_store_stats, ...
+
+work/server/backup/s0, document 4
+The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test ...</code></pre></div>
+<p>If <code>nxdb</code> is not in a folder that your terminal searches, add its path: <code>--nxdb /path/to/nxdb</code>.</p>
+<p>A folder that is not a store gives two lines, the first from the server and the second from the client:</p>
+<div class="code" data-lang="text" data-title="answer for a wrong folder"><div class="code-title">answer for a wrong folder</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: i/o error: entity not found
+mcp_client: the server has ended. Is this a store folder?</code></pre></div>
+<h2 id="the-messages">The messages</h2>
+<p>Every message is one line of JSON. You can type them yourself: start <code>nxdb mcp --store notes=notes</code> and paste the
+first line. On Linux and Mac, Ctrl+D ends it.</p>
+<div class="code" data-lang="json" data-title="sent"><div class="code-title">sent</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;jsonrpc&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2.0&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;method&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;initialize&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;params&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;protocolVersion&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2025-06-18&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;capabilities&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;clientInfo&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;x&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;1&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="json" data-title="received"><div class="code-title">received</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;jsonrpc&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2.0&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;result&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;capabilities&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;tools&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;protocolVersion&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2025-06-18&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;serverInfo&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;0.1.0&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Method</th>
+<th>What comes back</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>initialize</code></td>
+<td>The version of the protocol and the name of the server</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>notifications/initialized</code></td>
+<td>Nothing. It has no <code>id</code>, so nobody waits for an answer</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>tools/list</code></td>
+<td>Every tool with a description and the arguments it takes</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>tools/call</code></td>
+<td>The result, once as text and once as JSON in <code>structuredContent</code></td>
+</tr>
+</tbody>
+</table></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp.rs#L60"><code>PROTOCOL</code></a></td><td><code>"2025-06-18"</code></td><td>MCP protocol version spoken (same as nexus-engine's MCP servers).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp.rs#L62"><code>MAX_LINE_BYTES</code></a></td><td><code>4 &lt;&lt; 20</code></td><td>Largest message line read.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp.rs#L64"><code>MAX_QUERY</code></a></td><td><code>4096</code></td><td>Largest query text.</td></tr></tbody></table></div>
+<h2 id="how-it-works">How it works</h2>
+<ol>
+<li><strong>Starting.</strong> The program is started with a list of arguments. <code>--store notes=FOLDER</code> gives the store a short name.
+The tools know only this name, never the folder.</li>
+<li><strong>Waiting with a limit.</strong> A second thread reads the lines and puts them into a queue. The main part takes them out and
+gives up after 20 seconds, or after <code>--timeout</code>.</li>
+<li><strong>Matching.</strong> Every answer carries the <code>id</code> of its request. Lines that belong to nothing are skipped.</li>
+<li><strong>Stopping.</strong> The client closes the input. The server sees the end and stops by itself. If it does not do so within
+5 seconds, the client ends it by force. We tried that with a program that never stops.</li>
+</ol>
+<p>If the server could not read one of its files, a warning says so, because texts may be missing then.</p>
+<p>The tool <code>nxdb_store_query</code> finds texts that hold your words in the same order. For a plain question it looks for the
+rarest group of neighbouring words, here <code>the backup of the shop server</code>. It returns the first 200 characters of each text.</p>
+<aside class="callout secure"><p class="callout-title">What protects you here</p><div class="callout-body">
+<ul>
+<li>No shell is involved, so no character in a folder name can become a command (CWE-78). Folder and program are made
+absolute paths, so none of them can pass as an option (CWE-88).</li>
+<li>The server gets a short list of harmless variables. Tokens and keys in your environment are not handed on (CWE-526).</li>
+<li>Time and size are limited for every answer, and the size for the question (CWE-400). Control characters are replaced
+before printing (CWE-150).</li>
+<li>Without <code>--allow-store-write</code> the server does not even list the tools that change a store. This client does not
+give that option.</li>
+<li>Text from a store can come from anyone. The client prints it and does nothing else with it. If you hand it to a model,
+mark it as data.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>It speaks only the part of MCP that is shown here. For a real agent, use a finished MCP library or an agent program,
+and give it the command <code>nxdb mcp --store notes=/path/to/notes</code>.</li>
+<li>The order of the words matters. The question <code>tomatoes frost</code> finds nothing, although the note says &quot;Plant tomatoes
+after the last frost&quot;. Over HTTP, <a href="http-client.html">the other client</a> gets text that was ranked and shortened. None of
+the tools that this client gets does that.</li>
+<li>A refused call gives only a short code such as <code>bad_arguments</code>. The reason in detail is not sent.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../tutorials/mcp-agent-memory.html">Give an agent your store as tools</a>, step by step.</li>
+<li><a href="../api/mcp.html">All tools</a> with their descriptions.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/examples/mcp-client.page"><code>site/content/examples/mcp-client.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../examples/http-client.html"><span>Previous</span>Ask a store over HTTP (Python)</a><a class="pager-next" href="../examples/rust-library.html"><span>Next</span>Use the library from Rust</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-need">What you need</a></li><li class="toc-l2"><a href="#the-program">The program</a></li><li class="toc-l2"><a href="#run-it">Run it</a></li><li class="toc-l2"><a href="#the-messages">The messages</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -55,7 +423,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

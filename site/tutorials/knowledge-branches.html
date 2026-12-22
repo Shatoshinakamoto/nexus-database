@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Try a change on a branch first · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Change two copies of a store, compare them, merge one cleanly, solve one conflict and bring the result back to the real store. About fifteen minutes.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Try a change on a branch first">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Change two copies of a store, compare them, merge one cleanly, solve one conflict and bring the result back to the real store. About fifteen minutes.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="tutorials" data-notoc>
+<body data-root="../" data-section="tutorials">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -40,15 +40,159 @@
 <p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Try a change on a branch first</span></p>
 <article class="content prose">
 <h1 id="try-a-change-on-a-branch-first">Try a change on a branch first</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command on this page was run on Linux with the answers shown; nxdb branch has no recorded run on Windows.</span></p><p class="meta-links"><a class="pill" href="../reference/commands/nxdb-branch.html">Full document: nxdb branch</a><a class="pill" href="../reference/features/knowledge-branches.html">Full document: Knowledge branches (nxdb branch, UNXDB-1)</a></p></div>
 
-<p>STUB</p>
+<p>You make two copies of a small store, change each one, and record both changes as <em>branches</em>. Then you merge them, meet
+a conflict, decide it, and change the real store to match. You need the <code>nxdb</code> program; the
+<a href="index.html">tutorials page</a> shows how to build it. Work in an empty folder.</p>
+<aside class="callout plain"><p class="callout-title">What is a branch?</p><div class="callout-body">
+<p>Two people correct a printed cookbook, each in their own copy. Later they lay both copies side by side and agree on one
+version. A branch is the list of what one copy holds. The program compares the lists, takes over what only one of them
+changed, and asks you where both changed the same recipe.</p>
+</div></aside>
+<section class="step" id="step-1" data-step="1"><h3 class="step-title"><span class="step-num">1</span>Build a store and start a history<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Save these four notes as <code>corpus.jsonl</code>. They are the ones from the <a href="quickstart-store.html">first tutorial</a>.</p>
+<div class="code" data-lang="json" data-title="corpus.jsonl"><div class="code-title">corpus.jsonl</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/bread/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;coffee&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/coffee/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;garden&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tomatoes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/garden/tomatoes/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;server&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;backup&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
+nxdb branch init <span class="hljs-built_in">history</span>
+nxdb branch snapshot <span class="hljs-built_in">history</span> main notes -m <span class="hljs-string">&quot;four notes&quot;</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last line, head shortened"><div class="code-title">answer to the last line, head shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;branch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;main&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;documents&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ac90b925...&quot;</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>history</code> is a new folder for the lists. <code>main</code> is the first branch; it is always there. <code>snapshot</code> wrote down what the
+store holds now. Such an entry is called a <em>commit</em>, and <code>head</code> is its name. Yours has another name, because the time is
+part of it.</p>
+</div></section>
+<section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Make two branches and two copies<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch create <span class="hljs-built_in">history</span> try-oven
+nxdb branch create <span class="hljs-built_in">history</span> new-oven
+<span class="hljs-built_in">cp</span> -r notes trial
+<span class="hljs-built_in">cp</span> -r notes trial-new</code></pre></div>
+<p>Both branches start where <code>main</code> is now. <code>create</code> writes one small file and copies no text. The two copies of the store
+are ordinary folder copies; you change those and leave <code>notes</code> alone.</p>
+</div></section>
+<section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Change the first copy<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>The first copy learns about the old oven and drops the tomatoes. Then you record it on the branch <code>try-oven</code>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;The old oven needs 45 minutes for the bread.&quot;</span> | nxdb store teach trial --leaf home/kitchen/bread --file -
+nxdb store forget trial 3
+nxdb branch snapshot <span class="hljs-built_in">history</span> try-oven trial -m <span class="hljs-string">&quot;old oven, no tomatoes&quot;</span></code></pre></div>
+<p>In the answer to the first line, <code>&quot;id&quot;: 5</code> is the number of the new note. <code>forget</code> takes such a number; 3 is the note
+about tomatoes.</p>
+</div></section>
+<section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Change the second copy<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>The second copy knows a new oven, and a tip for the coffee filter.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;The new oven needs 35 minutes for the bread.&quot;</span> | nxdb store teach trial-new --leaf home/kitchen/bread --file -
+<span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;Clean the coffee filter with vinegar once a month.&quot;</span> | nxdb store teach trial-new --leaf home/kitchen/coffee --file -
+nxdb branch snapshot <span class="hljs-built_in">history</span> new-oven trial-new -m <span class="hljs-string">&quot;new oven, clean the filter&quot;</span></code></pre></div>
+<p>The last answer says <code>&quot;documents&quot;: 6</code>: the four old notes and two new ones. The oven note got the number 5 here too. Keep
+that in mind for the conflict.</p>
+</div></section>
+<section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Compare before you merge<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch diff <span class="hljs-built_in">history</span> main try-oven
+nxdb branch diff <span class="hljs-built_in">history</span> main new-oven</code></pre></div>
+<div class="code" data-lang="json" data-title="both answers, lists written on one line"><div class="code-title">both answers, lists written on one line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;home/kitchen/bread#5&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;modified&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;removed&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;home/garden/tomatoes#3&quot;</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;home/kitchen/bread#5&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;home/kitchen/coffee#6&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;modified&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;removed&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Each name is the topic, then <code>#</code> and the number of the note. The answer shows names only, no texts.</p>
+</div></section>
+<section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Merge the first branch<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch merge <span class="hljs-built_in">history</span> try-oven main</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, two long names left out"><div class="code-title">answer, two long names left out</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;outcome&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;fast_forward&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;taken&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;home/garden/tomatoes#3&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-string">&quot;home/kitchen/bread#5&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;conflicts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>This is a clean merge. <code>main</code> had not changed since the branch was made, so it simply moves to the newer commit. That is
+what <code>fast_forward</code> means. <code>taken</code> lists the names whose state came from the branch, here one new note and one removed.
+The store <code>notes</code> is still as it was: so far only the lists have changed.</p>
+</div></section>
+<section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>Merge the second branch and decide the conflict<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch merge <span class="hljs-built_in">history</span> new-oven main</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">  "outcome": "conflicts",
+  "taken": [ "home/kitchen/coffee#6" ],
+  "conflicts": [ "home/kitchen/bread#5" ]
+nxdb: 1 conflicting keys; nothing merged</code></pre></div>
+<p>Both copies gave the number 5 to a new note about bread, and the two texts differ. The program cannot know which one is
+right, so it merged nothing, not even the coffee tip. You decide. The old oven is gone, so take the other branch:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch merge <span class="hljs-built_in">history</span> new-oven main --strategy theirs -m <span class="hljs-string">&quot;keep the new oven&quot;</span></code></pre></div>
+<p>Now the outcome is <code>merged</code>, and <code>taken</code> lists both the bread note and the coffee tip. <code>theirs</code> means the branch you name
+first, here <code>new-oven</code>. <code>ours</code> would keep what <code>main</code> has. The choice counts for every conflict of this merge, so read
+the list first.</p>
+<p>The note about the old oven will not reach the store now. To keep both notes, give one of them a number of its own when
+you teach it, for example with <code>--id 7</code>. Then there is no conflict. This is a good habit whenever two copies learn on
+their own, also in different topics, because a store holds each number only once.</p>
+</div></section>
+<section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Change the real store to match<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>First look, then do it. <code>--from</code> names the store that holds the new texts, because the history has only their names and
+hashes. (A <em>hash</em> is a short number computed from a text; another text gives another one.)</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch apply <span class="hljs-built_in">history</span> main notes --from trial-new --dry-run
+nxdb branch apply <span class="hljs-built_in">history</span> main notes --from trial-new</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the second line"><div class="code-title">answer to the second line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;home/kitchen/bread#5&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-string">&quot;home/kitchen/coffee#6&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;modified&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;removed&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;home/garden/tomatoes#3&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;dry_run&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The dry run prints the same lists and writes nothing. <code>&quot;matches&quot;: true</code> says that the store was compared with the list
+again afterwards and holds exactly that. Without <code>--from</code> the command stops before it writes, with
+<code>no source store holds the text of home/kitchen/bread#5</code>.</p>
+</div></section>
+<section class="step" id="step-9" data-step="9"><h3 class="step-title"><span class="step-num">9</span>Ask the store, and look back<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb compose notes <span class="hljs-string">&quot;How long does the new oven need for the bread?&quot;</span> --budget 200 --chunks 1 --render
+nxdb branch <span class="hljs-built_in">log</span> <span class="hljs-built_in">history</span> main
+nxdb branch verify <span class="hljs-built_in">history</span></code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the first line"><div class="code-title">answer to the first line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#5
+The new oven needs 35 minutes for the bread.</code></pre></div>
+<p><code>log</code> lists the commits of <code>main</code>, newest first: the merge, the old oven, the four notes, and an empty first one that
+<code>init</code> made. <code>verify</code> reads every commit again and compares it with its name; here it counts 5 commits on 3 branches.
+When you are happy, you can delete the folders <code>trial</code> and <code>trial-new</code>.</p>
+</div></section>
+<aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
+<ul>
+<li>A merge compares numbers, not meaning. Two notes that say the opposite under different numbers merge without a
+conflict. Read the result, or ask the store.</li>
+<li>A note is taken whole. Two changes inside one note are never combined.</li>
+<li><code>apply</code> removes everything from the store that is not on the branch, also a note you taught straight into <code>notes</code>
+after the last <code>snapshot</code>. The dry run lists it under <code>removed</code> or <code>modified</code>.</li>
+<li>The history cannot bring a text back. Keep a copy of a store until you are sure.</li>
+<li><code>echo ... |</code> and <code>cp -r</code> also exist in Windows PowerShell, but these commands were run on Linux only.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../learn/knowledge-branches.html">Branches for knowledge</a>: the guide, with limits and a comparison with git.</li>
+<li><a href="notebook-citations.html">Ask questions with checked citations</a>.</li>
+<li><a href="../learn/edits-and-history.html">What one edit does to a store</a>.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/knowledge-branches.page"><code>site/content/tutorials/knowledge-branches.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/quickstart-store.html"><span>Previous</span>Your first store</a><a class="pager-next" href="../tutorials/notebook-citations.html"><span>Next</span>Ask questions with checked citations</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l3"><a href="#step-1">1. Build a store and start a history</a></li><li class="toc-l3"><a href="#step-2">2. Make two branches and two copies</a></li><li class="toc-l3"><a href="#step-3">3. Change the first copy</a></li><li class="toc-l3"><a href="#step-4">4. Change the second copy</a></li><li class="toc-l3"><a href="#step-5">5. Compare before you merge</a></li><li class="toc-l3"><a href="#step-6">6. Merge the first branch</a></li><li class="toc-l3"><a href="#step-7">7. Merge the second branch and decide the conflict</a></li><li class="toc-l3"><a href="#step-8">8. Change the real store to match</a></li><li class="toc-l3"><a href="#step-9">9. Ask the store, and look back</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -56,7 +200,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

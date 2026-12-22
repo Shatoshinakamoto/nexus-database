@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ask questions with checked citations · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Import a document, get a prompt for a model, and let the program decide which sentences of the answer may name a source. You play the model. About ten minutes.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Ask questions with checked citations">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Import a document, get a prompt for a model, and let the program decide which sentences of the answer may name a source. You play the model. About ten minutes.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="tutorials" data-notoc>
+<body data-root="../" data-section="tutorials">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -40,15 +40,137 @@
 <p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Ask questions with checked citations</span></p>
 <article class="content prose">
 <h1 id="ask-questions-with-checked-citations">Ask questions with checked citations</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Every command was run on Linux with the answers shown. The program calls no model; here the answer is written by hand.</span></p><p class="meta-links"><a class="pill" href="../reference/commands/nxdb-notebook.html">Full document: nxdb notebook</a><a class="pill" href="../reference/features/notebook-and-roles.html">Full document: Notebook and specialist roles</a></p></div>
 
-<p>STUB</p>
+<p>You put a short handbook into a store, ask a question about it, write an answer with one mistake and one invention, and
+see which sentences get a source. You need the <code>nxdb</code> program; the <a href="index.html">tutorials page</a> shows how to build it.
+Work in an empty folder.</p>
+<aside class="callout plain"><p class="callout-title">Why check a citation?</p><div class="callout-body">
+<p>Language models write footnotes as easily as they write anything else, and a footnote can be wrong. Think of a teacher
+who takes the book, looks up each sentence of an essay and strikes out the footnotes that do not fit. In this tutorial
+the program is the teacher. It throws away the source marks of the model and sets its own.</p>
+</div></aside>
+<section class="step" id="step-1" data-step="1"><h3 class="step-title"><span class="step-num">1</span>Build a store<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Save these four notes as <code>corpus.jsonl</code>. They are the ones from the <a href="quickstart-store.html">first tutorial</a>.</p>
+<div class="code" data-lang="json" data-title="corpus.jsonl"><div class="code-title">corpus.jsonl</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/bread/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;coffee&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/coffee/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;garden&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tomatoes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/garden/tomatoes/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l1&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l2&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;server&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;l3&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;backup&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes</code></pre></div>
+</div></section>
+<section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Import a document<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Save this as <code>washing-machine.md</code>. Lines that start with <code>#</code> are headings; the format is called Markdown.</p>
+<div class="code" data-lang="md" data-title="washing-machine.md"><div class="code-title">washing-machine.md</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-section"># Washing machine handbook</span>
+
+<span class="hljs-section">## First use</span>
+Take out the four transport bolts at the back. Run one wash at 60 degrees without clothes.
+
+<span class="hljs-section">## Error codes</span>
+Code E18 means that the water does not drain. Clean the filter behind the small door at the front. Code E17 means that no water comes in. Open the tap and check the hose.
+
+<span class="hljs-section">## Care</span>
+Clean the filter every three months. Leave the door open after a wash, so that the drum can dry.</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store import notes washing-machine.md --leaf home/laundry</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/laundry&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;washing-machine.md&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;doc_ids&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-number">5</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;new&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;parts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The whole handbook fits into one passage, number 5. A longer document is cut into several.</p>
+</div></section>
+<section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Get the question ready for a model<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook prompt notes <span class="hljs-string">&quot;What does code E18 mean and what should I do?&quot;</span> --doc washing-machine.md &gt; prompt.json</code></pre></div>
+<p><code>--doc</code> names the document that may be used. Open <code>prompt.json</code> in a text editor. The part called <code>prompt</code> is the text
+for the model. Here <code>...</code> stands for the handbook:</p>
+<div class="code" data-lang="text" data-title="the part called prompt, shortened, with real line breaks and the first line wrapped"><div class="code-title">the part called prompt, shortened, with real line breaks and the first line wrapped</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Answer the question using ONLY the passages below. Write 1 to 3 short sentences. End every sentence
+with the passage label it comes from, like [S1]. If the passages do not contain the answer, reply
+exactly: Not in the sources.
+
+PASSAGES:
+[S1] (washing-machine.md)
+...
+
+QUESTION: What does code E18 mean and what should I do?
+ANSWER:</code></pre></div>
+<p><code>S1</code> is the name of the first passage. With longer or more documents you see up to six.</p>
+</div></section>
+<section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Write the answer yourself<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Normally a model does this part. <code>nxdb</code> does not call one: you copy the text called <code>prompt</code> from <code>prompt.json</code>, where
+<code>\n</code> stands for a new line, paste it into the chat window of a model you use, and save its reply as <code>answer.txt</code>. If the
+model runs on someone else's computer, the passages leave yours.</p>
+<p>For this tutorial you are the model. This answer has two right sentences, one with a wrong number and one invention.
+Save it with a text editor:</p>
+<div class="code" data-lang="text" data-title="answer.txt"><div class="code-title">answer.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Code E18 means that the water does not drain. [S1]
+Clean the filter behind the small door at the front. [S1]
+Then run one wash at 90 degrees. [S1]
+A new pump costs 120 euros. [S1]</code></pre></div>
+<p>The file must be plain text in UTF-8, the usual form. If the next step stops with <code>text is not UTF-8</code>, your program saved
+it in another form. Writing it with <code>&gt;</code> in Windows PowerShell 5 does that.</p>
+</div></section>
+<section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Check it<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Use the same question and the same document as before. The program looks for the passages again itself.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook check notes <span class="hljs-string">&quot;What does code E18 mean and what should I do?&quot;</span> --doc washing-machine.md --answer-file answer.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, only the part called markdown, with real line breaks"><div class="code-title">answer, only the part called markdown, with real line breaks</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Code E18 means that the water does not drain. [S1]
+Clean the filter behind the small door at the front. [S1]
+Then run one wash at 90 degrees. _(not found in your sources)_
+A new pump costs 120 euros. _(not found in your sources)_
+
+Sources:
+- [S1] washing-machine.md (home/laundry, passage 5)</code></pre></div>
+<p>Every sentence came with the mark <code>[S1]</code>, and the program removed all four. It then set its own. The handbook says 60
+degrees, so the third sentence has no source. It knows nothing about a pump. Both stay in the answer, so you can see what
+the model claimed. For programs there is also a list called <code>sentences</code>, with <code>cite</code> and <code>passage_id</code> for each one.</p>
+</div></section>
+<section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Open the passage<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>The source line says <code>passage 5</code>. This shows what is really written there:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook passage notes 5</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, text shortened"><div class="code-title">answer, text shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partition_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;de1bcfc2...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;washing-machine.md&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;... Code E18 means that the water does not drain. ...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/laundry&quot;</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>partition_root</code> is a hash of the file that holds the passage, a short number computed from its content.</p>
+</div></section>
+<section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>See what the check cannot see<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Now a mistake without digits. The handbook says every three months. Save this second answer:</p>
+<div class="code" data-lang="text" data-title="answer2.txt"><div class="code-title">answer2.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Clean the filter every six months. [S1]</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook check notes <span class="hljs-string">&quot;How often should I clean the filter?&quot;</span> --doc washing-machine.md --answer-file answer2.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, only the first line of markdown"><div class="code-title">answer, only the first line of markdown</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Clean the filter every six months. [S1]</code></pre></div>
+<p>It gets a source although it is wrong. The check compares words. It looks for numbers written in digits. Of the other
+words it leaves out small ones like &quot;the&quot; and those of your question, and at least 60 % of the rest must be in the
+passage. Here &quot;every&quot; and &quot;months&quot; are there, &quot;six&quot; is not, and two out of three are enough. So a source tells you where
+to look. It does not say that the sentence is true. Open the passage when it matters.</p>
+</div></section>
+<section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Ask something the document does not know<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook prompt notes <span class="hljs-string">&quot;How long is the guarantee?&quot;</span> --doc washing-machine.md</code></pre></div>
+<p>The answer says <code>&quot;refused&quot;: true</code>, and <code>shown</code> is an empty list. The document has none of the words that count in this
+question, so there is nothing to give to a model.</p>
+</div></section>
+<aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
+<ul>
+<li>No model took part here, and none in the recorded studies.</li>
+<li>The check knows words, not truth. A source is no proof that a number or a &quot;not&quot; is right.</li>
+<li>A true sentence in very different words is marked as not found.</li>
+<li>If the handbook is wrong, the cited answer is wrong too.</li>
+<li><code>nxdb mcp</code> and <code>nxdb serve</code>, the ways in for agents and other programs, do not offer the notebook.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a>: the guide, with the rules, limits and measurements.</li>
+<li><a href="../learn/research-cache.html">Import longer documents and other formats</a>.</li>
+<li><a href="sign-and-verify.html">Sign a file and check it on another computer</a>.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/notebook-citations.page"><code>site/content/tutorials/notebook-citations.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/knowledge-branches.html"><span>Previous</span>Try a change on a branch first</a><a class="pager-next" href="../tutorials/sign-and-verify.html"><span>Next</span>Sign a file and check it on another computer</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l3"><a href="#step-1">1. Build a store</a></li><li class="toc-l3"><a href="#step-2">2. Import a document</a></li><li class="toc-l3"><a href="#step-3">3. Get the question ready for a model</a></li><li class="toc-l3"><a href="#step-4">4. Write the answer yourself</a></li><li class="toc-l3"><a href="#step-5">5. Check it</a></li><li class="toc-l3"><a href="#step-6">6. Open the passage</a></li><li class="toc-l3"><a href="#step-7">7. See what the check cannot see</a></li><li class="toc-l3"><a href="#step-8">8. Ask something the document does not know</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -56,7 +178,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

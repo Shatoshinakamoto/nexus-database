@@ -5,13 +5,14 @@
 `nxdb mcp` lets any MCP client (Claude Code, the NEXUS CLI, P2P-AI-IDE, NEXUS Desktop, or any other agent that
 speaks the [Model Context Protocol](https://modelcontextprotocol.io)) use NXDB as a tool. An agent can search a routed
 store, describe and verify partition files and their signatures, list the safety guards, and compute the physics
-bound for a model on a machine. Every store tool is **read-only**: nothing an agent sends can write, delete or run
-anything. Since NXDB-58.4 the server also offers the **embodied body tools** (screen atlas, task ledger, code graph)
+bound for a model on a machine. By default every store tool is **read-only**: nothing an agent sends can write or delete.
+Four tools that change a store (`nxdb_teach`, `nxdb_forget`, `nxdb_research_remember`, `nxdb_import`) exist only when the
+operator starts the server with `--allow-store-write`. Since NXDB-58.4 the server also offers the **embodied body tools** (screen atlas, task ledger, code graph)
 when the operator names a body folder or a code root; their write tools exist only with `--allow-write`
 (see [Body tools](#body-tools-nxdb-584)).
 
-It is layer 6 of the [architecture plan](../roadmap/NXDB-ARCHITECTURE-PLAN.md) (row NXDB-19). Write tools
-(`teach`, `forget`, guard toggles) are not part of this server; they need an owner-only path and come with NXDB-9b.
+It is layer 6 of the [architecture plan](../roadmap/NXDB-ARCHITECTURE-PLAN.md) (row NXDB-19). Switching
+guards on and off is not part of this server; it stays with the command line.
 
 ## 2. How it works
 
@@ -274,8 +275,9 @@ see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2
 ## 6. Limitations and known risks
 
 - stdio only. There is no HTTP transport, so there is no network exposure, and no remote clients either.
-- Store tools are read-only. `teach`, `forget` and guard toggles need an owner-only path (NXDB-9b) and are not
-  offered. Body write tools exist only with `--allow-write`; give the narrowest code root that covers the task.
+- Store tools are read-only unless the server is started with `--allow-store-write`; then an agent can add and remove
+  texts, at most `--max-writes` times (1000) per session, and nobody is asked first. Guard toggles are not offered. Body
+  write tools exist only with `--allow-write`; give the narrowest code root that covers the task.
 - A read-only body server does not return expired leases to pending (it cannot write): a step whose lease expired
   shows again after a writer's `task_next` or `nxdb body task recover`.
 - A writing body server holds the body's lock for its whole life: stop it before using `nxdb body ...` write
@@ -308,12 +310,13 @@ see [mcp-conformance-client](../commands/mcp-conformance-client.md). OSV check 2
   of the folder, `no_trusted_keys`, signature check).
 - Process test (`crates/nxdb/tests/mcp_stdio.rs`): spawns `nxdb mcp`, sends seven messages over real pipes, checks six
   in-order replies, the traversal refusal, the `-32601`, and exactly one audit line holding only fixed strings.
-  Since NXDB-38 both tests expect seven tools; `tools_work_and_refuse_bad_input` also checks `nxdb_research_lookup`
+  Since NXDB-38 both tests also expect `nxdb_research_lookup`; `tools_work_and_refuse_bad_input` also checks `nxdb_research_lookup`
   (a normalised `missing` answer, no file written, `bad_url` for a `file:` link and for a link with credentials).
 - Independent client, 2026-12-12: the official MCP Python SDK 2.3.0 drove `nxdb mcp` on the 1,313-partition DBpedia
   store: **11/11 checks passed** (initialize, tools/list with six read-only tools, the count before NXDB-38, store list, a store query through
   the sketch path reading 17 partitions in 29 ms with 3 matches, five refusals, chunk verify, alive after refusals).
-  Raw report: [data/nxdb19/conformance-official-sdk.json](../research/data/nxdb19/conformance-official-sdk.json).
+  Again on 2026-12-22 with SDK 2.3.0 and a store of four texts, now with nine read-only tools listed: 11/11 checks passed.
+  Raw report of the first run: [data/nxdb19/conformance-official-sdk.json](../research/data/nxdb19/conformance-official-sdk.json).
   The first run of this check failed: `nxdb_store_list` returned a JSON array as `structuredContent`, which the SDK
   rightly rejects (the spec requires an object). Fixed before the first commit; a unit test now checks that every
   result is an object.
