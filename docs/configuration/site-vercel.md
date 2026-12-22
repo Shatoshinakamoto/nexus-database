@@ -12,8 +12,8 @@ committed in this repository, so Vercel runs no build step and installs nothing.
 |---|---|
 | Where | `site/vercel.json`. The project setting **Root Directory** is `site`, so this is the project's `vercel.json`. |
 | Format | JSON, checked against the schema named in `$schema`. No comments. |
-| Precedence | A key in this file wins over the same setting in the Vercel dashboard. Settings that are not in the file (Root Directory, the connected repository, the production branch `main`) live in the dashboard. |
-| Reload | Merge the change to `main`. The next deployment uses it. Nothing is reloaded in place. |
+| Precedence | A key in this file wins over the same setting in the Vercel dashboard. Settings that are not in the file (Root Directory, the connected repository, the production branch, which must be `site-live`) live in the dashboard. |
+| Reload | Merge the change to `main`. The [`site-live` workflow](site-live-workflow.md) then moves the branch `site-live` to that commit and Vercel deploys it. Nothing is reloaded in place. |
 | Local preview | A local preview serves the files in `site/` and does not apply `redirects`. The header rules below are tested by `node site/tools/check.mjs`. |
 | Secrets | None. The file must never hold a token, a key or a private host name. |
 
@@ -24,28 +24,30 @@ committed in this repository, so Vercel runs no build step and installs nothing.
 | `$schema` | string | none | `https://openapi.vercel.sh/vercel.json` | no | Lets editors check the file. | None. |
 | `cleanUrls` | boolean | `false` | `false` | no | `false` keeps the `.html` in page addresses, which is what every link on the site uses. | None. |
 | `trailingSlash` | boolean | not set | `true` | no | Folder addresses end in `/`, so relative links inside a folder resolve the same way everywhere. | None. |
-| `git.deploymentEnabled` | object of branch pattern to boolean | every branch `true` | `{"**": false, "main": true, "site-preview/**": true}` | no | Which branches Vercel deploys. Patterns use minimatch; a branch is deployed when any matching pattern is `true`. Here: only `main` (production) and branches named `site-preview/...` (previews on request). | Fewer public preview copies of unfinished pages (CWE-200), and work branches cannot use up the daily deployment allowance (CWE-400, NIST SC-5). Recommended: keep `"**": false`. |
-| `ignoreCommand` | string (shell command) | none: every push is built | see below | no | Runs before a deployment, inside `site/`. Exit code 0 skips the deployment, any other code lets it go ahead. | The command only reads Git objects. It takes no input from a page or a visitor. Keep it free of network calls and of anything that writes. |
+| `git.deploymentEnabled` | object of branch pattern to boolean | every branch `true` | `{"**": false, "site-live": true, "site-preview/**": true}` | no | Which branches Vercel deploys. Patterns use minimatch; a branch is deployed when any matching pattern is `true`. Here: only `site-live` (production; a workflow moves it when `site/` changed on `main`) and branches named `site-preview/...` (previews on request). A push to `main` itself makes no deployment. | Fewer public preview copies of unfinished pages (CWE-200), and pushes that do not touch the site cannot use up the daily deployment allowance (CWE-400, NIST SC-5). Recommended: keep `"**": false` and keep `main` out of the list. |
 | `redirects` | array | none | see the table below | no | Old addresses that still have links on the web are sent to the page that replaced them. | Every destination is a fixed path on this site, so none can be used to send a visitor elsewhere (CWE-601). Keep destinations relative. |
 | `headers` | array | none | see the table below | yes for this site | Response headers per path pattern. | These are the site's main browser-side controls. `check.mjs` fails when the policy is weakened. |
 
-### `ignoreCommand`
+### Why `main` is not deployed directly
 
-```sh
-if [ -n "$VERCEL_GIT_PREVIOUS_SHA" ] && git cat-file -e "$VERCEL_GIT_PREVIOUS_SHA^{commit}" 2>/dev/null; then git diff --quiet "$VERCEL_GIT_PREVIOUS_SHA" HEAD -- .; else exit 1; fi
-```
+Vercel makes one deployment for every push to a branch it watches, and its Hobby plan allows 100 deployments a day
+for the whole account ([limits](https://vercel.com/docs/limits)). A deployment that a build rule skips still counts:
+Vercel's page on the Ignored Build Step says canceled builds "will still count towards your deployment quotas"
+([project settings](https://vercel.com/docs/project-configuration/project-settings)).
 
-In words: if Vercel knows the commit of the last successful deployment of this branch (`VERCEL_GIT_PREVIOUS_SHA`)
-and that commit is in the clone, compare `site/` between that commit and the new one. No difference means exit 0
-and the deployment is skipped. A difference, an unknown commit or a missing variable means exit 1 and the site is
-deployed. The command fails open on purpose: when it cannot tell, the site is deployed, so a real change is never
-held back. Vercel clones only the last 10 commits; a push that is further ahead than that is deployed.
+On 2026-12-22 the allowance ran out and Vercel refused new deployments of all four NEXUS sites. Counted at 12:10 UTC
+that day, the four repositories had 134 first-parent commits on `main` in the 24 hours before (engine 33, database
+24, P2P network 63, IDE 14), and 3 of them changed a file under `site/`. A rule that runs inside a deployment cannot
+help, because the deployment already counts when the rule runs. The deployment must not be created at all. That is
+what `git.deploymentEnabled` does, and it knows only branch names. Hence the branch `site-live`: the
+[`site-live` workflow](site-live-workflow.md) moves it only when a push to `main` changed something under `site/`,
+and it is the only branch Vercel deploys to production.
 
-Why it exists: on 2026-12-22 the four NEXUS site projects made 76 deployments in 24 hours (counted from the Vercel
-deployment lists), most of them for commits that changed nothing under `site/` or for work branches. The Hobby plan
-allows 100 a day for the whole account, and when it is used up a real site fix cannot be published until the next
-day. Vercel documents the limit; whether a skipped deployment counts toward it is not documented, so
-`git.deploymentEnabled` (which stops the deployment from being created at all) is the main control.
+An earlier version of this file, from the same day, deployed `main` and used the key `ignoreCommand` to skip pushes
+without site changes. The key was removed because skipped deployments count.
+
+The Vercel project setting **Production Branch** must be `site-live` (project Settings, Environments, Production,
+Branch Tracking). While it is still `main`, a deployment of `site-live` is a preview and has to be promoted by hand.
 
 ### `redirects`
 
@@ -90,8 +92,7 @@ The comments are for this page only; remove them in a real file.
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": false,            // keep .html in addresses
   "trailingSlash": true,         // folder addresses end in /
-  "git": { "deploymentEnabled": { "**": false, "main": true, "site-preview/**": true } }, // deploy main and asked-for previews only
-  "ignoreCommand": "<the command above>",   // skip a deployment when site/ did not change
+  "git": { "deploymentEnabled": { "**": false, "site-live": true, "site-preview/**": true } }, // deploy site-live and asked-for previews only
   "redirects": [ { "source": "/old(\\.html)?", "destination": "/new/", "permanent": false } ],
   "headers": [ { "source": "/(.*)", "headers": [
     { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'" }
@@ -104,7 +105,7 @@ The comments are for this page only; remove them in a real file.
 1. Edit `site/vercel.json` on a branch.
 2. Run `node site/tools/check.mjs`. It fails if the Content-Security-Policy allows inline or remote script or style.
 3. To see a preview before merging, push the branch under the name `site-preview/<topic>`.
-4. Merge to `main`, then open the site and run `node site/tools/check-ecosystem.mjs --site database --live`
+4. Merge to `main`, wait for the `site-live` workflow and the deployment, then open the site and run `node site/tools/check-ecosystem.mjs --site database --live`
    ([command page](../commands/site-check-ecosystem.md)).
 
 The owner approves changes to this file. Loosening a header is a security change and needs an entry in
@@ -114,8 +115,9 @@ The owner approves changes to this file. Loosening a header is a security change
 
 | Symptom | Cause and fix |
 |---|---|
-| A push to `main` made no deployment | Nothing under `site/` changed since the last successful deployment. This is intended. |
-| A work branch has no preview | Only `main` and `site-preview/...` branches are deployed. Rename the branch or merge. |
+| A push to `main` made no deployment | Intended when nothing under `site/` changed. If `site/` did change, open the run of the `site-live` workflow in the repository's Actions tab; see [site-live-workflow.md](site-live-workflow.md). |
+| A work branch has no preview | Only `site-live` and `site-preview/...` branches are deployed. Push the work under the name `site-preview/<topic>`. |
+| `site-live` moved but the site still shows the old pages | The project's Production Branch is not `site-live`, so the new deployment is a preview. Set the Production Branch, or promote that deployment. |
 | Vercel answers "more than 100 deployments" (code `api-deployments-free-per-day`) | The account's daily allowance is used up. Wait for the 24-hour window to move on; do not retry in a loop. |
 | Every address answers "not found" | Check that the project's Root Directory is `site`. |
 

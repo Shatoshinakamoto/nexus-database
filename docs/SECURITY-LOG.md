@@ -1,5 +1,16 @@
 # Security log
 
+## 2026-12-22 — Public site: deployments only for site changes (branch `site-live`), new workflow with a write token
+- **Type:** hardening
+- **CVE / CWE / advisory:** none. CWE-400 (deployment allowance used up by unrelated pushes), CWE-829 and CWE-78 (what may run with a write token), CWE-20 and CWE-22 (shape of the two inputs), CWE-345 (no rewrite of the published branch).
+- **Severity:** not scored. Availability only: on 2026-12-22 Vercel refused new deployments of the site ("Deployment rate limited"), so a fix could not have been published. Nothing was exposed.
+- **Affected:** `site/vercel.json`, `.github/workflows/site-live.yml` (new), `site/tools/site-live.test.mjs` (new), `docs/configuration/site-vercel.md`, `docs/configuration/site-live-workflow.md` (new). No new third-party dependency and no action is used, so no CVE lookup was needed; the `gh` command comes with GitHub's runner image.
+- **What changed:** Vercel no longer deploys `main`. A workflow moves the branch `site-live` forward to a commit of `main` only when that push changed a file under `site/`, and Vercel deploys that branch. `ignoreCommand` is removed.
+- **Why it is secure now:** a deployment is created only for a site change, so other work cannot use up the allowance (NIST SC-5). The workflow grants nothing at the top level and `contents: write` to one job (NIST AC-6); it has no checkout and no third-party action, so no repository or outside code runs with the token (SLSA, NIST SP 800-161); its two inputs come from GitHub, are passed through `env` and are pattern-checked; the branch update is refused unless it is a fast-forward (NIST CM-3).
+- **Correction:** the entry of the same day ("fewer deployments") listed as an accepted risk that it was not documented whether a skipped deployment counts toward the limit. It is documented by Vercel and it counts. That is why the first rule was not enough.
+- **Accepted risk:** the workflow token can write repository contents for the length of one short job. The Vercel project's Production Branch is a dashboard setting outside the repository; until it is `site-live`, new deployments are previews.
+- **Verification:** `node --test site/tools/site-live.test.mjs` (8 pass, 0 fail), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems). The workflow itself first runs when this change reaches `main`.
+
 ## 2026-12-22 — Public site: one validated list of sister sites, a public allow-list for repository links, fewer deployments
 - **Type:** hardening and patch
 - **CVE / CWE / advisory:** none. CWE-200 (links to non-public repositories), CWE-601 and CWE-918 (hosts on a fixed allow-list; the live check follows no redirect), CWE-183 (allow-list instead of deny-list), CWE-20 (strict manifest validation), CWE-79 (values escaped on output), CWE-400 (deployment allowance, request caps).
