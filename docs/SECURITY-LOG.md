@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-22 — A guessed stand-in control can never press an irreversible action (ENW-34)
+- **Type:** hardening (new feature)
+- **CVE / CWE / advisory:** none. OWASP LLM06 (excessive agency), CWE-20, CWE-400.
+- **Severity:** not scored.
+- **Affected:** `crates/nxdb/src/body_resolve.rs` (new), `body.rs` (`skill_resolve`), `mcp_body.rs` (`skill_resolve`).
+- **What changed:** when a skill step's control is missing, the body may pick a similarly named control. It answers
+  `stop` when the missing step or the best candidate names an irreversible action (the ENW-12 verb list shared with
+  P2P-AI), `ask_model` below similarity 0.6 or without a 0.15 lead over the runner-up, and only matches the same
+  role. Input capped at 512 selectors of 256 bytes without control characters. The pick changes only the in-memory
+  run, never the journaled skill or its digest; the MCP tool needs `--allow-write`.
+- **Why it is secure now:** a wrong guess cannot send, pay or delete; an unsure guess is never pressed (NIST SI-10);
+  the screen check after every step still ends a run that went somewhere else.
+- **Verification:** `cargo test -p nxdb --lib` 500 pass; `tests/body_skills.rs` 9 / 9 (vector: 156 picked, 0 wrong,
+  1 stopped); `tests/mcp_body.rs` 4 / 4.
+
 ## 2026-12-22 — Free-disk floor enforced on Windows instead of refusing every growth
 - **Type:** patch
 - **CVE / CWE / advisory:** none (CWE-636, CWE-158, CWE-400 considered)

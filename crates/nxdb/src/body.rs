@@ -4178,6 +4178,29 @@ impl Body {
         Ok(RunStatus::Next(body_skills::step_of(run, r)))
     }
 
+    /// ENW-34: the current step's control is not on the screen. Tries the visible control with the most similar
+    /// name (same role, `body_resolve::MIN_RATIO`, clear lead `MIN_LEAD`) before the executor asks a model. On a
+    /// match the run's current step uses the new target (in memory only; the stored skill is unchanged) and the
+    /// updated step is returned with it. Irreversible steps or candidates answer `Stop` (a person decides).
+    ///
+    /// # Errors
+    /// `unknown_run`, `bad_control`, `too_many_controls`.
+    pub fn skill_resolve(
+        &mut self,
+        run: &str,
+        visible: &[String],
+    ) -> Result<(crate::body_resolve::Resolution, Option<NextStep>), String> {
+        let r = self.runs.0.get_mut(run).ok_or("unknown_run")?;
+        let action = r.skill.steps[r.index].action.clone();
+        let res = crate::body_resolve::resolve(&action.kind, &action.target, visible)?;
+        if let crate::body_resolve::Resolution::Matched { target, .. } = &res {
+            // SECURITY: only this in-memory run changes; the journaled skill and its digest stay as recorded.
+            r.skill.steps[r.index].action.target = target.clone();
+            return Ok((res, Some(body_skills::step_of(run, r))));
+        }
+        Ok((res, None))
+    }
+
     /// Abandons a run (counted as a failure).
     ///
     /// # Errors

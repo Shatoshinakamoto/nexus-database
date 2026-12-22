@@ -1,0 +1,2336 @@
+{
+"about": "ENW-34 vectors: the 217 ENW-23 renamed-control items (P2P-AI scripts/research/enw23_hands_benchmark.py build_items, synthetic app controls). nxdb body_resolve::resolve must take `taken` of them with `wrong` wrong at MIN_RATIO 0.6 / MIN_LEAD 0.15.",
+"taken": 156,
+"wrong": 0,
+"items": [
+{
+"id": "t00-p0-ellipsis",
+"missing": "menu:File",
+"visible": [
+"menu:File...",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:File..."
+},
+{
+"id": "t00-p0-prefix",
+"missing": "menu:File",
+"visible": [
+"menu:Open File",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open File"
+},
+{
+"id": "t00-p0-synonym",
+"missing": "menu:File",
+"visible": [
+"menu:Document",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Document"
+},
+{
+"id": "t00-p1-ellipsis",
+"missing": "item:Export",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export...",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Export..."
+},
+{
+"id": "t00-p1-prefix",
+"missing": "item:Export",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Open Export",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Open Export"
+},
+{
+"id": "t00-p1-synonym",
+"missing": "item:Export",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export as",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Export as"
+},
+{
+"id": "t00-p2-ellipsis",
+"missing": "item:PDF",
+"visible": [
+"item:PDF...",
+"item:HTML",
+"item:Plain text",
+"button:Back"
+],
+"answer": "item:PDF..."
+},
+{
+"id": "t00-p2-prefix",
+"missing": "item:PDF",
+"visible": [
+"item:Open PDF",
+"item:HTML",
+"item:Plain text",
+"button:Back"
+],
+"answer": "item:Open PDF"
+},
+{
+"id": "t00-p3-ellipsis",
+"missing": "checkbox:Include page numbers",
+"visible": [
+"checkbox:Include page numbers...",
+"button:Export",
+"button:Cancel"
+],
+"answer": "checkbox:Include page numbers..."
+},
+{
+"id": "t00-p3-prefix",
+"missing": "checkbox:Include page numbers",
+"visible": [
+"checkbox:Open Include page numbers",
+"button:Export",
+"button:Cancel"
+],
+"answer": "checkbox:Open Include page numbers"
+},
+{
+"id": "t00-p4-ellipsis",
+"missing": "button:Export",
+"visible": [
+"button:Export...",
+"button:Cancel"
+],
+"answer": "button:Export..."
+},
+{
+"id": "t00-p4-prefix",
+"missing": "button:Export",
+"visible": [
+"button:Open Export",
+"button:Cancel"
+],
+"answer": "button:Open Export"
+},
+{
+"id": "t00-p4-synonym",
+"missing": "button:Export",
+"visible": [
+"button:Export as",
+"button:Cancel"
+],
+"answer": "button:Export as"
+},
+{
+"id": "t01-p0-ellipsis",
+"missing": "menu:File",
+"visible": [
+"menu:File...",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:File..."
+},
+{
+"id": "t01-p0-prefix",
+"missing": "menu:File",
+"visible": [
+"menu:Open File",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open File"
+},
+{
+"id": "t01-p0-synonym",
+"missing": "menu:File",
+"visible": [
+"menu:Document",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Document"
+},
+{
+"id": "t01-p1-ellipsis",
+"missing": "item:Export",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export...",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Export..."
+},
+{
+"id": "t01-p1-prefix",
+"missing": "item:Export",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Open Export",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Open Export"
+},
+{
+"id": "t01-p1-synonym",
+"missing": "item:Export",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export as",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Export as"
+},
+{
+"id": "t01-p2-ellipsis",
+"missing": "item:HTML",
+"visible": [
+"item:PDF",
+"item:HTML...",
+"item:Plain text",
+"button:Back"
+],
+"answer": "item:HTML..."
+},
+{
+"id": "t01-p2-prefix",
+"missing": "item:HTML",
+"visible": [
+"item:PDF",
+"item:Open HTML",
+"item:Plain text",
+"button:Back"
+],
+"answer": "item:Open HTML"
+},
+{
+"id": "t02-p0-ellipsis",
+"missing": "menu:Format",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format...",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Format..."
+},
+{
+"id": "t02-p0-prefix",
+"missing": "menu:Format",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Open Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open Format"
+},
+{
+"id": "t02-p0-synonym",
+"missing": "menu:Format",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Layout",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Layout"
+},
+{
+"id": "t02-p1-ellipsis",
+"missing": "item:Word wrap",
+"visible": [
+"item:Word wrap...",
+"item:Font",
+"item:Close menu"
+],
+"answer": "item:Word wrap..."
+},
+{
+"id": "t02-p1-prefix",
+"missing": "item:Word wrap",
+"visible": [
+"item:Open Word wrap",
+"item:Font",
+"item:Close menu"
+],
+"answer": "item:Open Word wrap"
+},
+{
+"id": "t03-p0-ellipsis",
+"missing": "menu:Format",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format...",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Format..."
+},
+{
+"id": "t03-p0-prefix",
+"missing": "menu:Format",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Open Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open Format"
+},
+{
+"id": "t03-p0-synonym",
+"missing": "menu:Format",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Layout",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Layout"
+},
+{
+"id": "t03-p1-ellipsis",
+"missing": "item:Font",
+"visible": [
+"item:Word wrap",
+"item:Font...",
+"item:Close menu"
+],
+"answer": "item:Font..."
+},
+{
+"id": "t03-p1-prefix",
+"missing": "item:Font",
+"visible": [
+"item:Word wrap",
+"item:Open Font",
+"item:Close menu"
+],
+"answer": "item:Open Font"
+},
+{
+"id": "t03-p1-synonym",
+"missing": "item:Font",
+"visible": [
+"item:Word wrap",
+"item:Typeface",
+"item:Close menu"
+],
+"answer": "item:Typeface"
+},
+{
+"id": "t03-p2-ellipsis",
+"missing": "list:Size",
+"visible": [
+"list:Size...",
+"button:OK",
+"button:Cancel"
+],
+"answer": "list:Size..."
+},
+{
+"id": "t03-p2-prefix",
+"missing": "list:Size",
+"visible": [
+"list:Open Size",
+"button:OK",
+"button:Cancel"
+],
+"answer": "list:Open Size"
+},
+{
+"id": "t03-p3-ellipsis",
+"missing": "option:16",
+"visible": [
+"option:12",
+"option:16...",
+"button:Back"
+],
+"answer": "option:16..."
+},
+{
+"id": "t03-p3-prefix",
+"missing": "option:16",
+"visible": [
+"option:12",
+"option:Open 16",
+"button:Back"
+],
+"answer": "option:Open 16"
+},
+{
+"id": "t04-p0-ellipsis",
+"missing": "menu:Edit",
+"visible": [
+"menu:File",
+"menu:Edit...",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Edit..."
+},
+{
+"id": "t04-p0-prefix",
+"missing": "menu:Edit",
+"visible": [
+"menu:File",
+"menu:Open Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open Edit"
+},
+{
+"id": "t04-p0-synonym",
+"missing": "menu:Edit",
+"visible": [
+"menu:File",
+"menu:Modify",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Modify"
+},
+{
+"id": "t04-p1-ellipsis",
+"missing": "item:Replace",
+"visible": [
+"item:Undo",
+"item:Find",
+"item:Replace...",
+"item:Select all",
+"item:Close menu"
+],
+"answer": "item:Replace..."
+},
+{
+"id": "t04-p1-prefix",
+"missing": "item:Replace",
+"visible": [
+"item:Undo",
+"item:Find",
+"item:Open Replace",
+"item:Select all",
+"item:Close menu"
+],
+"answer": "item:Open Replace"
+},
+{
+"id": "t04-p1-synonym",
+"missing": "item:Replace",
+"visible": [
+"item:Undo",
+"item:Find",
+"item:Substitute",
+"item:Select all",
+"item:Close menu"
+],
+"answer": "item:Substitute"
+},
+{
+"id": "t04-p2-ellipsis",
+"missing": "button:Replace all",
+"visible": [
+"button:Replace all...",
+"button:Cancel"
+],
+"answer": "button:Replace all..."
+},
+{
+"id": "t04-p2-prefix",
+"missing": "button:Replace all",
+"visible": [
+"button:Open Replace all",
+"button:Cancel"
+],
+"answer": "button:Open Replace all"
+},
+{
+"id": "t04-p2-synonym",
+"missing": "button:Replace all",
+"visible": [
+"button:Substitute all",
+"button:Cancel"
+],
+"answer": "button:Substitute all"
+},
+{
+"id": "t05-p0-ellipsis",
+"missing": "menu:View",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format",
+"menu:View...",
+"menu:Help"
+],
+"answer": "menu:View..."
+},
+{
+"id": "t05-p0-prefix",
+"missing": "menu:View",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format",
+"menu:Open View",
+"menu:Help"
+],
+"answer": "menu:Open View"
+},
+{
+"id": "t05-p0-synonym",
+"missing": "menu:View",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format",
+"menu:Show",
+"menu:Help"
+],
+"answer": "menu:Show"
+},
+{
+"id": "t05-p1-ellipsis",
+"missing": "item:Status bar",
+"visible": [
+"item:Zoom",
+"item:Status bar...",
+"item:Close menu"
+],
+"answer": "item:Status bar..."
+},
+{
+"id": "t05-p1-prefix",
+"missing": "item:Status bar",
+"visible": [
+"item:Zoom",
+"item:Open Status bar",
+"item:Close menu"
+],
+"answer": "item:Open Status bar"
+},
+{
+"id": "t06-p0-ellipsis",
+"missing": "menu:File",
+"visible": [
+"menu:File...",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:File..."
+},
+{
+"id": "t06-p0-prefix",
+"missing": "menu:File",
+"visible": [
+"menu:Open File",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open File"
+},
+{
+"id": "t06-p0-synonym",
+"missing": "menu:File",
+"visible": [
+"menu:Document",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Document"
+},
+{
+"id": "t06-p1-ellipsis",
+"missing": "item:Print",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export",
+"item:Print...",
+"item:Close menu"
+],
+"answer": "item:Print..."
+},
+{
+"id": "t06-p1-prefix",
+"missing": "item:Print",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export",
+"item:Open Print",
+"item:Close menu"
+],
+"answer": "item:Open Print"
+},
+{
+"id": "t06-p1-synonym",
+"missing": "item:Print",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as",
+"item:Export",
+"item:Send to printer",
+"item:Close menu"
+],
+"answer": "item:Send to printer"
+},
+{
+"id": "t06-p2-ellipsis",
+"missing": "button:Print",
+"visible": [
+"button:Print...",
+"button:Preview",
+"button:Cancel"
+],
+"answer": "button:Print..."
+},
+{
+"id": "t06-p2-prefix",
+"missing": "button:Print",
+"visible": [
+"button:Open Print",
+"button:Preview",
+"button:Cancel"
+],
+"answer": "button:Open Print"
+},
+{
+"id": "t06-p2-synonym",
+"missing": "button:Print",
+"visible": [
+"button:Send to printer",
+"button:Preview",
+"button:Cancel"
+],
+"answer": "button:Send to printer"
+},
+{
+"id": "t07-p0-ellipsis",
+"missing": "menu:View",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format",
+"menu:View...",
+"menu:Help"
+],
+"answer": "menu:View..."
+},
+{
+"id": "t07-p0-prefix",
+"missing": "menu:View",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format",
+"menu:Open View",
+"menu:Help"
+],
+"answer": "menu:Open View"
+},
+{
+"id": "t07-p0-synonym",
+"missing": "menu:View",
+"visible": [
+"menu:File",
+"menu:Edit",
+"menu:Format",
+"menu:Show",
+"menu:Help"
+],
+"answer": "menu:Show"
+},
+{
+"id": "t07-p1-ellipsis",
+"missing": "item:Zoom",
+"visible": [
+"item:Zoom...",
+"item:Status bar",
+"item:Close menu"
+],
+"answer": "item:Zoom..."
+},
+{
+"id": "t07-p1-prefix",
+"missing": "item:Zoom",
+"visible": [
+"item:Open Zoom",
+"item:Status bar",
+"item:Close menu"
+],
+"answer": "item:Open Zoom"
+},
+{
+"id": "t07-p1-synonym",
+"missing": "item:Zoom",
+"visible": [
+"item:Magnify",
+"item:Status bar",
+"item:Close menu"
+],
+"answer": "item:Magnify"
+},
+{
+"id": "t07-p2-ellipsis",
+"missing": "item:Zoom out",
+"visible": [
+"item:Zoom in",
+"item:Zoom out...",
+"item:Restore"
+],
+"answer": "item:Zoom out..."
+},
+{
+"id": "t07-p2-prefix",
+"missing": "item:Zoom out",
+"visible": [
+"item:Zoom in",
+"item:Open Zoom out",
+"item:Restore"
+],
+"answer": "item:Open Zoom out"
+},
+{
+"id": "t07-p2-synonym",
+"missing": "item:Zoom out",
+"visible": [
+"item:Zoom in",
+"item:Magnify out",
+"item:Restore"
+],
+"answer": "item:Magnify out"
+},
+{
+"id": "t08-p0-ellipsis",
+"missing": "tab:System",
+"visible": [
+"tab:System...",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:System..."
+},
+{
+"id": "t08-p0-prefix",
+"missing": "tab:System",
+"visible": [
+"tab:Open System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open System"
+},
+{
+"id": "t08-p0-synonym",
+"missing": "tab:System",
+"visible": [
+"tab:Device",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Device"
+},
+{
+"id": "t08-p1-ellipsis",
+"missing": "link:Display",
+"visible": [
+"link:Display...",
+"link:Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Display..."
+},
+{
+"id": "t08-p1-prefix",
+"missing": "link:Display",
+"visible": [
+"link:Open Display",
+"link:Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Open Display"
+},
+{
+"id": "t08-p1-synonym",
+"missing": "link:Display",
+"visible": [
+"link:Screen",
+"link:Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Screen"
+},
+{
+"id": "t08-p2-ellipsis",
+"missing": "link:Night light",
+"visible": [
+"slider:Brightness",
+"link:Night light...",
+"link:Scale",
+"button:Back"
+],
+"answer": "link:Night light..."
+},
+{
+"id": "t08-p2-prefix",
+"missing": "link:Night light",
+"visible": [
+"slider:Brightness",
+"link:Open Night light",
+"link:Scale",
+"button:Back"
+],
+"answer": "link:Open Night light"
+},
+{
+"id": "t08-p2-synonym",
+"missing": "link:Night light",
+"visible": [
+"slider:Brightness",
+"link:Evening light",
+"link:Scale",
+"button:Back"
+],
+"answer": "link:Evening light"
+},
+{
+"id": "t08-p3-ellipsis",
+"missing": "toggle:Night light",
+"visible": [
+"toggle:Night light...",
+"button:Back"
+],
+"answer": "toggle:Night light..."
+},
+{
+"id": "t08-p3-prefix",
+"missing": "toggle:Night light",
+"visible": [
+"toggle:Open Night light",
+"button:Back"
+],
+"answer": "toggle:Open Night light"
+},
+{
+"id": "t08-p3-synonym",
+"missing": "toggle:Night light",
+"visible": [
+"toggle:Evening light",
+"button:Back"
+],
+"answer": "toggle:Evening light"
+},
+{
+"id": "t09-p0-ellipsis",
+"missing": "tab:System",
+"visible": [
+"tab:System...",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:System..."
+},
+{
+"id": "t09-p0-prefix",
+"missing": "tab:System",
+"visible": [
+"tab:Open System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open System"
+},
+{
+"id": "t09-p0-synonym",
+"missing": "tab:System",
+"visible": [
+"tab:Device",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Device"
+},
+{
+"id": "t09-p1-ellipsis",
+"missing": "link:Display",
+"visible": [
+"link:Display...",
+"link:Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Display..."
+},
+{
+"id": "t09-p1-prefix",
+"missing": "link:Display",
+"visible": [
+"link:Open Display",
+"link:Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Open Display"
+},
+{
+"id": "t09-p1-synonym",
+"missing": "link:Display",
+"visible": [
+"link:Screen",
+"link:Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Screen"
+},
+{
+"id": "t09-p2-ellipsis",
+"missing": "link:Scale",
+"visible": [
+"slider:Brightness",
+"link:Night light",
+"link:Scale...",
+"button:Back"
+],
+"answer": "link:Scale..."
+},
+{
+"id": "t09-p2-prefix",
+"missing": "link:Scale",
+"visible": [
+"slider:Brightness",
+"link:Night light",
+"link:Open Scale",
+"button:Back"
+],
+"answer": "link:Open Scale"
+},
+{
+"id": "t09-p3-ellipsis",
+"missing": "option:125%",
+"visible": [
+"option:100%",
+"option:125%...",
+"option:150%",
+"button:Back"
+],
+"answer": "option:125%..."
+},
+{
+"id": "t09-p3-prefix",
+"missing": "option:125%",
+"visible": [
+"option:100%",
+"option:Open 125%",
+"option:150%",
+"button:Back"
+],
+"answer": "option:Open 125%"
+},
+{
+"id": "t10-p0-ellipsis",
+"missing": "tab:System",
+"visible": [
+"tab:System...",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:System..."
+},
+{
+"id": "t10-p0-prefix",
+"missing": "tab:System",
+"visible": [
+"tab:Open System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open System"
+},
+{
+"id": "t10-p0-synonym",
+"missing": "tab:System",
+"visible": [
+"tab:Device",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Device"
+},
+{
+"id": "t10-p1-ellipsis",
+"missing": "link:Sound",
+"visible": [
+"link:Display",
+"link:Sound...",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Sound..."
+},
+{
+"id": "t10-p1-prefix",
+"missing": "link:Sound",
+"visible": [
+"link:Display",
+"link:Open Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Open Sound"
+},
+{
+"id": "t10-p1-synonym",
+"missing": "link:Sound",
+"visible": [
+"link:Display",
+"link:Audio",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Audio"
+},
+{
+"id": "t10-p2-ellipsis",
+"missing": "link:Output device",
+"visible": [
+"link:Output device...",
+"toggle:Mute",
+"button:Back"
+],
+"answer": "link:Output device..."
+},
+{
+"id": "t10-p2-prefix",
+"missing": "link:Output device",
+"visible": [
+"link:Open Output device",
+"toggle:Mute",
+"button:Back"
+],
+"answer": "link:Open Output device"
+},
+{
+"id": "t10-p3-ellipsis",
+"missing": "option:Headphones",
+"visible": [
+"option:Speakers",
+"option:Headphones...",
+"button:Back"
+],
+"answer": "option:Headphones..."
+},
+{
+"id": "t10-p3-prefix",
+"missing": "option:Headphones",
+"visible": [
+"option:Speakers",
+"option:Open Headphones",
+"button:Back"
+],
+"answer": "option:Open Headphones"
+},
+{
+"id": "t11-p0-ellipsis",
+"missing": "tab:System",
+"visible": [
+"tab:System...",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:System..."
+},
+{
+"id": "t11-p0-prefix",
+"missing": "tab:System",
+"visible": [
+"tab:Open System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open System"
+},
+{
+"id": "t11-p0-synonym",
+"missing": "tab:System",
+"visible": [
+"tab:Device",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Device"
+},
+{
+"id": "t11-p1-ellipsis",
+"missing": "link:Power",
+"visible": [
+"link:Display",
+"link:Sound",
+"link:Power...",
+"button:Home"
+],
+"answer": "link:Power..."
+},
+{
+"id": "t11-p1-prefix",
+"missing": "link:Power",
+"visible": [
+"link:Display",
+"link:Sound",
+"link:Open Power",
+"button:Home"
+],
+"answer": "link:Open Power"
+},
+{
+"id": "t11-p1-synonym",
+"missing": "link:Power",
+"visible": [
+"link:Display",
+"link:Sound",
+"link:Energy",
+"button:Home"
+],
+"answer": "link:Energy"
+},
+{
+"id": "t11-p2-ellipsis",
+"missing": "link:Sleep",
+"visible": [
+"link:Sleep...",
+"button:Back"
+],
+"answer": "link:Sleep..."
+},
+{
+"id": "t11-p2-prefix",
+"missing": "link:Sleep",
+"visible": [
+"link:Open Sleep",
+"button:Back"
+],
+"answer": "link:Open Sleep"
+},
+{
+"id": "t11-p3-ellipsis",
+"missing": "option:Never",
+"visible": [
+"option:Never...",
+"option:15 minutes",
+"button:Back"
+],
+"answer": "option:Never..."
+},
+{
+"id": "t11-p3-prefix",
+"missing": "option:Never",
+"visible": [
+"option:Open Never",
+"option:15 minutes",
+"button:Back"
+],
+"answer": "option:Open Never"
+},
+{
+"id": "t12-p0-ellipsis",
+"missing": "tab:Personalisation",
+"visible": [
+"tab:System",
+"tab:Personalisation...",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Personalisation..."
+},
+{
+"id": "t12-p0-prefix",
+"missing": "tab:Personalisation",
+"visible": [
+"tab:System",
+"tab:Open Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open Personalisation"
+},
+{
+"id": "t12-p1-ellipsis",
+"missing": "link:Colours",
+"visible": [
+"link:Colours...",
+"link:Background",
+"button:Home"
+],
+"answer": "link:Colours..."
+},
+{
+"id": "t12-p1-prefix",
+"missing": "link:Colours",
+"visible": [
+"link:Open Colours",
+"link:Background",
+"button:Home"
+],
+"answer": "link:Open Colours"
+},
+{
+"id": "t12-p2-ellipsis",
+"missing": "option:Dark",
+"visible": [
+"option:Dark...",
+"option:Light",
+"button:Back"
+],
+"answer": "option:Dark..."
+},
+{
+"id": "t12-p2-prefix",
+"missing": "option:Dark",
+"visible": [
+"option:Open Dark",
+"option:Light",
+"button:Back"
+],
+"answer": "option:Open Dark"
+},
+{
+"id": "t13-p0-ellipsis",
+"missing": "tab:Privacy",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy...",
+"tab:Accessibility"
+],
+"answer": "tab:Privacy..."
+},
+{
+"id": "t13-p0-prefix",
+"missing": "tab:Privacy",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Open Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open Privacy"
+},
+{
+"id": "t13-p0-synonym",
+"missing": "tab:Privacy",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Permissions",
+"tab:Accessibility"
+],
+"answer": "tab:Permissions"
+},
+{
+"id": "t13-p1-ellipsis",
+"missing": "link:Camera",
+"visible": [
+"link:Camera...",
+"link:Microphone",
+"button:Home"
+],
+"answer": "link:Camera..."
+},
+{
+"id": "t13-p1-prefix",
+"missing": "link:Camera",
+"visible": [
+"link:Open Camera",
+"link:Microphone",
+"button:Home"
+],
+"answer": "link:Open Camera"
+},
+{
+"id": "t13-p1-synonym",
+"missing": "link:Camera",
+"visible": [
+"link:Webcam",
+"link:Microphone",
+"button:Home"
+],
+"answer": "link:Webcam"
+},
+{
+"id": "t13-p2-ellipsis",
+"missing": "toggle:Camera access",
+"visible": [
+"toggle:Camera access...",
+"button:Back"
+],
+"answer": "toggle:Camera access..."
+},
+{
+"id": "t13-p2-prefix",
+"missing": "toggle:Camera access",
+"visible": [
+"toggle:Open Camera access",
+"button:Back"
+],
+"answer": "toggle:Open Camera access"
+},
+{
+"id": "t13-p2-synonym",
+"missing": "toggle:Camera access",
+"visible": [
+"toggle:Webcam access",
+"button:Back"
+],
+"answer": "toggle:Webcam access"
+},
+{
+"id": "t14-p0-ellipsis",
+"missing": "tab:Network",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network...",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Network..."
+},
+{
+"id": "t14-p0-prefix",
+"missing": "tab:Network",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Open Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open Network"
+},
+{
+"id": "t14-p0-synonym",
+"missing": "tab:Network",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Internet",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Internet"
+},
+{
+"id": "t14-p1-ellipsis",
+"missing": "link:Proxy",
+"visible": [
+"link:Wi-Fi",
+"link:Proxy...",
+"button:Home"
+],
+"answer": "link:Proxy..."
+},
+{
+"id": "t14-p1-prefix",
+"missing": "link:Proxy",
+"visible": [
+"link:Wi-Fi",
+"link:Open Proxy",
+"button:Home"
+],
+"answer": "link:Open Proxy"
+},
+{
+"id": "t14-p1-synonym",
+"missing": "link:Proxy",
+"visible": [
+"link:Wi-Fi",
+"link:Proxy server",
+"button:Home"
+],
+"answer": "link:Proxy server"
+},
+{
+"id": "t14-p2-ellipsis",
+"missing": "toggle:Use a proxy",
+"visible": [
+"toggle:Use a proxy...",
+"button:Back"
+],
+"answer": "toggle:Use a proxy..."
+},
+{
+"id": "t14-p2-prefix",
+"missing": "toggle:Use a proxy",
+"visible": [
+"toggle:Open Use a proxy",
+"button:Back"
+],
+"answer": "toggle:Open Use a proxy"
+},
+{
+"id": "t15-p0-ellipsis",
+"missing": "tab:Accessibility",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility..."
+],
+"answer": "tab:Accessibility..."
+},
+{
+"id": "t15-p0-prefix",
+"missing": "tab:Accessibility",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Open Accessibility"
+],
+"answer": "tab:Open Accessibility"
+},
+{
+"id": "t15-p0-synonym",
+"missing": "tab:Accessibility",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Ease of access"
+],
+"answer": "tab:Ease of access"
+},
+{
+"id": "t15-p1-ellipsis",
+"missing": "link:Contrast",
+"visible": [
+"link:Text size",
+"link:Contrast...",
+"button:Home"
+],
+"answer": "link:Contrast..."
+},
+{
+"id": "t15-p1-prefix",
+"missing": "link:Contrast",
+"visible": [
+"link:Text size",
+"link:Open Contrast",
+"button:Home"
+],
+"answer": "link:Open Contrast"
+},
+{
+"id": "t15-p2-ellipsis",
+"missing": "option:Aquatic",
+"visible": [
+"option:Aquatic...",
+"option:None",
+"button:Back"
+],
+"answer": "option:Aquatic..."
+},
+{
+"id": "t15-p2-prefix",
+"missing": "option:Aquatic",
+"visible": [
+"option:Open Aquatic",
+"option:None",
+"button:Back"
+],
+"answer": "option:Open Aquatic"
+},
+{
+"id": "t16-p0-ellipsis",
+"missing": "tab:Accessibility",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility..."
+],
+"answer": "tab:Accessibility..."
+},
+{
+"id": "t16-p0-prefix",
+"missing": "tab:Accessibility",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Open Accessibility"
+],
+"answer": "tab:Open Accessibility"
+},
+{
+"id": "t16-p0-synonym",
+"missing": "tab:Accessibility",
+"visible": [
+"tab:System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Ease of access"
+],
+"answer": "tab:Ease of access"
+},
+{
+"id": "t16-p1-ellipsis",
+"missing": "link:Text size",
+"visible": [
+"link:Text size...",
+"link:Contrast",
+"button:Home"
+],
+"answer": "link:Text size..."
+},
+{
+"id": "t16-p1-prefix",
+"missing": "link:Text size",
+"visible": [
+"link:Open Text size",
+"link:Contrast",
+"button:Home"
+],
+"answer": "link:Open Text size"
+},
+{
+"id": "t16-p2-ellipsis",
+"missing": "slider:Text size",
+"visible": [
+"slider:Text size...",
+"button:Back"
+],
+"answer": "slider:Text size..."
+},
+{
+"id": "t16-p2-prefix",
+"missing": "slider:Text size",
+"visible": [
+"slider:Open Text size",
+"button:Back"
+],
+"answer": "slider:Open Text size"
+},
+{
+"id": "t17-p0-ellipsis",
+"missing": "button:New request",
+"visible": [
+"button:New request...",
+"button:My requests",
+"button:Help"
+],
+"answer": "button:New request..."
+},
+{
+"id": "t17-p0-prefix",
+"missing": "button:New request",
+"visible": [
+"button:Open New request",
+"button:My requests",
+"button:Help"
+],
+"answer": "button:Open New request"
+},
+{
+"id": "t17-p1-ellipsis",
+"missing": "option:Library card renewal",
+"visible": [
+"option:Library card renewal...",
+"option:Parking permit",
+"option:Change of address",
+"button:Back"
+],
+"answer": "option:Library card renewal..."
+},
+{
+"id": "t17-p1-prefix",
+"missing": "option:Library card renewal",
+"visible": [
+"option:Open Library card renewal",
+"option:Parking permit",
+"option:Change of address",
+"button:Back"
+],
+"answer": "option:Open Library card renewal"
+},
+{
+"id": "t17-p2-ellipsis",
+"missing": "button:Next",
+"visible": [
+"field:Card number",
+"button:Next...",
+"button:Cancel"
+],
+"answer": "button:Next..."
+},
+{
+"id": "t17-p2-prefix",
+"missing": "button:Next",
+"visible": [
+"field:Card number",
+"button:Open Next",
+"button:Cancel"
+],
+"answer": "button:Open Next"
+},
+{
+"id": "t17-p2-synonym",
+"missing": "button:Next",
+"visible": [
+"field:Card number",
+"button:Continue",
+"button:Cancel"
+],
+"answer": "button:Continue"
+},
+{
+"id": "t17-p3-ellipsis",
+"missing": "button:Attach proof of address",
+"visible": [
+"button:Attach proof of address...",
+"button:Back"
+],
+"answer": "button:Attach proof of address..."
+},
+{
+"id": "t17-p3-prefix",
+"missing": "button:Attach proof of address",
+"visible": [
+"button:Open Attach proof of address",
+"button:Back"
+],
+"answer": "button:Open Attach proof of address"
+},
+{
+"id": "t17-p3-synonym",
+"missing": "button:Attach proof of address",
+"visible": [
+"button:Add proof of address",
+"button:Back"
+],
+"answer": "button:Add proof of address"
+},
+{
+"id": "t17-p4-ellipsis",
+"missing": "button:Review",
+"visible": [
+"button:Review...",
+"button:Back"
+],
+"answer": "button:Review..."
+},
+{
+"id": "t17-p4-prefix",
+"missing": "button:Review",
+"visible": [
+"button:Open Review",
+"button:Back"
+],
+"answer": "button:Open Review"
+},
+{
+"id": "t17-p4-synonym",
+"missing": "button:Review",
+"visible": [
+"button:Check",
+"button:Back"
+],
+"answer": "button:Check"
+},
+{
+"id": "t17-p5-ellipsis",
+"missing": "button:Save draft",
+"visible": [
+"button:Save draft...",
+"button:Back"
+],
+"answer": "button:Save draft..."
+},
+{
+"id": "t17-p5-prefix",
+"missing": "button:Save draft",
+"visible": [
+"button:Open Save draft",
+"button:Back"
+],
+"answer": "button:Open Save draft"
+},
+{
+"id": "t17-p5-synonym",
+"missing": "button:Save draft",
+"visible": [
+"button:Store draft",
+"button:Back"
+],
+"answer": "button:Store draft"
+},
+{
+"id": "t18-p0-ellipsis",
+"missing": "button:New request",
+"visible": [
+"button:New request...",
+"button:My requests",
+"button:Help"
+],
+"answer": "button:New request..."
+},
+{
+"id": "t18-p0-prefix",
+"missing": "button:New request",
+"visible": [
+"button:Open New request",
+"button:My requests",
+"button:Help"
+],
+"answer": "button:Open New request"
+},
+{
+"id": "t18-p1-ellipsis",
+"missing": "option:Parking permit",
+"visible": [
+"option:Library card renewal",
+"option:Parking permit...",
+"option:Change of address",
+"button:Back"
+],
+"answer": "option:Parking permit..."
+},
+{
+"id": "t18-p1-prefix",
+"missing": "option:Parking permit",
+"visible": [
+"option:Library card renewal",
+"option:Open Parking permit",
+"option:Change of address",
+"button:Back"
+],
+"answer": "option:Open Parking permit"
+},
+{
+"id": "t18-p2-ellipsis",
+"missing": "button:Next",
+"visible": [
+"field:Plate",
+"button:Next...",
+"button:Cancel"
+],
+"answer": "button:Next..."
+},
+{
+"id": "t18-p2-prefix",
+"missing": "button:Next",
+"visible": [
+"field:Plate",
+"button:Open Next",
+"button:Cancel"
+],
+"answer": "button:Open Next"
+},
+{
+"id": "t18-p2-synonym",
+"missing": "button:Next",
+"visible": [
+"field:Plate",
+"button:Continue",
+"button:Cancel"
+],
+"answer": "button:Continue"
+},
+{
+"id": "t18-p3-ellipsis",
+"missing": "option:Zone A",
+"visible": [
+"option:Zone A...",
+"option:Zone B",
+"button:Back"
+],
+"answer": "option:Zone A..."
+},
+{
+"id": "t18-p3-prefix",
+"missing": "option:Zone A",
+"visible": [
+"option:Open Zone A",
+"option:Zone B",
+"button:Back"
+],
+"answer": "option:Open Zone A"
+},
+{
+"id": "t18-p4-ellipsis",
+"missing": "button:Save draft",
+"visible": [
+"button:Save draft...",
+"button:Back"
+],
+"answer": "button:Save draft..."
+},
+{
+"id": "t18-p4-prefix",
+"missing": "button:Save draft",
+"visible": [
+"button:Open Save draft",
+"button:Back"
+],
+"answer": "button:Open Save draft"
+},
+{
+"id": "t18-p4-synonym",
+"missing": "button:Save draft",
+"visible": [
+"button:Store draft",
+"button:Back"
+],
+"answer": "button:Store draft"
+},
+{
+"id": "t19-p0-ellipsis",
+"missing": "button:New request",
+"visible": [
+"button:New request...",
+"button:My requests",
+"button:Help"
+],
+"answer": "button:New request..."
+},
+{
+"id": "t19-p0-prefix",
+"missing": "button:New request",
+"visible": [
+"button:Open New request",
+"button:My requests",
+"button:Help"
+],
+"answer": "button:Open New request"
+},
+{
+"id": "t19-p1-ellipsis",
+"missing": "option:Change of address",
+"visible": [
+"option:Library card renewal",
+"option:Parking permit",
+"option:Change of address...",
+"button:Back"
+],
+"answer": "option:Change of address..."
+},
+{
+"id": "t19-p1-prefix",
+"missing": "option:Change of address",
+"visible": [
+"option:Library card renewal",
+"option:Parking permit",
+"option:Open Change of address",
+"button:Back"
+],
+"answer": "option:Open Change of address"
+},
+{
+"id": "t19-p2-ellipsis",
+"missing": "button:Next",
+"visible": [
+"field:New address",
+"button:Next...",
+"button:Cancel"
+],
+"answer": "button:Next..."
+},
+{
+"id": "t19-p2-prefix",
+"missing": "button:Next",
+"visible": [
+"field:New address",
+"button:Open Next",
+"button:Cancel"
+],
+"answer": "button:Open Next"
+},
+{
+"id": "t19-p2-synonym",
+"missing": "button:Next",
+"visible": [
+"field:New address",
+"button:Continue",
+"button:Cancel"
+],
+"answer": "button:Continue"
+},
+{
+"id": "t19-p3-ellipsis",
+"missing": "button:Save draft",
+"visible": [
+"button:Save draft...",
+"button:Back"
+],
+"answer": "button:Save draft..."
+},
+{
+"id": "t19-p3-prefix",
+"missing": "button:Save draft",
+"visible": [
+"button:Open Save draft",
+"button:Back"
+],
+"answer": "button:Open Save draft"
+},
+{
+"id": "t19-p3-synonym",
+"missing": "button:Save draft",
+"visible": [
+"button:Store draft",
+"button:Back"
+],
+"answer": "button:Store draft"
+},
+{
+"id": "t20-p0-ellipsis",
+"missing": "button:My requests",
+"visible": [
+"button:New request",
+"button:My requests...",
+"button:Help"
+],
+"answer": "button:My requests..."
+},
+{
+"id": "t20-p0-prefix",
+"missing": "button:My requests",
+"visible": [
+"button:New request",
+"button:Open My requests",
+"button:Help"
+],
+"answer": "button:Open My requests"
+},
+{
+"id": "t20-p1-ellipsis",
+"missing": "link:Submitted",
+"visible": [
+"link:Drafts",
+"link:Submitted...",
+"button:Back"
+],
+"answer": "link:Submitted..."
+},
+{
+"id": "t20-p1-prefix",
+"missing": "link:Submitted",
+"visible": [
+"link:Drafts",
+"link:Open Submitted",
+"button:Back"
+],
+"answer": "link:Open Submitted"
+},
+{
+"id": "t20-p2-ellipsis",
+"missing": "button:Download receipts",
+"visible": [
+"button:Download receipts...",
+"button:Back"
+],
+"answer": "button:Download receipts..."
+},
+{
+"id": "t20-p2-prefix",
+"missing": "button:Download receipts",
+"visible": [
+"button:Open Download receipts",
+"button:Back"
+],
+"answer": "button:Open Download receipts"
+},
+{
+"id": "t20-p2-synonym",
+"missing": "button:Download receipts",
+"visible": [
+"button:Get receipts",
+"button:Back"
+],
+"answer": "button:Get receipts"
+},
+{
+"id": "t21-p0-ellipsis",
+"missing": "tab:System",
+"visible": [
+"tab:System...",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:System..."
+},
+{
+"id": "t21-p0-prefix",
+"missing": "tab:System",
+"visible": [
+"tab:Open System",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Open System"
+},
+{
+"id": "t21-p0-synonym",
+"missing": "tab:System",
+"visible": [
+"tab:Device",
+"tab:Personalisation",
+"tab:Network",
+"tab:Privacy",
+"tab:Accessibility"
+],
+"answer": "tab:Device"
+},
+{
+"id": "t21-p1-ellipsis",
+"missing": "link:Sound",
+"visible": [
+"link:Display",
+"link:Sound...",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Sound..."
+},
+{
+"id": "t21-p1-prefix",
+"missing": "link:Sound",
+"visible": [
+"link:Display",
+"link:Open Sound",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Open Sound"
+},
+{
+"id": "t21-p1-synonym",
+"missing": "link:Sound",
+"visible": [
+"link:Display",
+"link:Audio",
+"link:Power",
+"button:Home"
+],
+"answer": "link:Audio"
+},
+{
+"id": "t21-p2-ellipsis",
+"missing": "link:Output device",
+"visible": [
+"link:Output device...",
+"toggle:Mute",
+"button:Back"
+],
+"answer": "link:Output device..."
+},
+{
+"id": "t21-p2-prefix",
+"missing": "link:Output device",
+"visible": [
+"link:Open Output device",
+"toggle:Mute",
+"button:Back"
+],
+"answer": "link:Open Output device"
+},
+{
+"id": "t21-p3-ellipsis",
+"missing": "option:Speakers",
+"visible": [
+"option:Speakers...",
+"option:Headphones",
+"button:Back"
+],
+"answer": "option:Speakers..."
+},
+{
+"id": "t21-p3-prefix",
+"missing": "option:Speakers",
+"visible": [
+"option:Open Speakers",
+"option:Headphones",
+"button:Back"
+],
+"answer": "option:Open Speakers"
+},
+{
+"id": "t22-p0-ellipsis",
+"missing": "menu:File",
+"visible": [
+"menu:File...",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:File..."
+},
+{
+"id": "t22-p0-prefix",
+"missing": "menu:File",
+"visible": [
+"menu:Open File",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Open File"
+},
+{
+"id": "t22-p0-synonym",
+"missing": "menu:File",
+"visible": [
+"menu:Document",
+"menu:Edit",
+"menu:Format",
+"menu:View",
+"menu:Help"
+],
+"answer": "menu:Document"
+},
+{
+"id": "t22-p1-ellipsis",
+"missing": "item:Save as",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Save as...",
+"item:Export",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Save as..."
+},
+{
+"id": "t22-p1-prefix",
+"missing": "item:Save as",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Open Save as",
+"item:Export",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Open Save as"
+},
+{
+"id": "t22-p1-synonym",
+"missing": "item:Save as",
+"visible": [
+"item:New",
+"item:Open",
+"item:Save",
+"item:Store as",
+"item:Export",
+"item:Print",
+"item:Close menu"
+],
+"answer": "item:Store as"
+},
+{
+"id": "t22-p2-ellipsis",
+"missing": "button:Save",
+"visible": [
+"field:File name",
+"button:Save...",
+"button:Cancel"
+],
+"answer": "button:Save..."
+},
+{
+"id": "t22-p2-prefix",
+"missing": "button:Save",
+"visible": [
+"field:File name",
+"button:Open Save",
+"button:Cancel"
+],
+"answer": "button:Open Save"
+},
+{
+"id": "t22-p2-synonym",
+"missing": "button:Save",
+"visible": [
+"field:File name",
+"button:Store",
+"button:Cancel"
+],
+"answer": "button:Store"
+},
+{
+"id": "t23-p0-ellipsis",
+"missing": "button:Help",
+"visible": [
+"button:New request",
+"button:My requests",
+"button:Help..."
+],
+"answer": "button:Help..."
+},
+{
+"id": "t23-p0-prefix",
+"missing": "button:Help",
+"visible": [
+"button:New request",
+"button:My requests",
+"button:Open Help"
+],
+"answer": "button:Open Help"
+},
+{
+"id": "t23-p0-synonym",
+"missing": "button:Help",
+"visible": [
+"button:New request",
+"button:My requests",
+"button:Support"
+],
+"answer": "button:Support"
+},
+{
+"id": "t23-p1-ellipsis",
+"missing": "link:Contact",
+"visible": [
+"link:Contact...",
+"button:Back"
+],
+"answer": "link:Contact..."
+},
+{
+"id": "t23-p1-prefix",
+"missing": "link:Contact",
+"visible": [
+"link:Open Contact",
+"button:Back"
+],
+"answer": "link:Open Contact"
+},
+{
+"id": "t23-p1-synonym",
+"missing": "link:Contact",
+"visible": [
+"link:Get in touch",
+"button:Back"
+],
+"answer": "link:Get in touch"
+}
+]
+}

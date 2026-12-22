@@ -387,6 +387,10 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
         d("skill_observe", true, "skills",
           "Report the screen state seen after the current skill action: returns the next action, done, or diverged with a fresh route.",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "observed": state}), &["run", "observed"])),
+        d("skill_resolve", true, "skills",
+          "The current skill action's control is not on the screen (renamed by an update). Give the visible controls; returns a stand-in with the most similar name when it is clearly ahead (the run continues with it), ask_model with the best candidates when unsure, or stop for irreversible actions (send, pay, delete: ask the person). Try this before asking a model (ENW-34).",
+          schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                        "visible": {"type": "array", "maxItems": 512, "items": {"type": "string", "maxLength": 256}}}), &["run", "visible"])),
         d("skill_abort", true, "skills", "Abandon a skill run (counted as a failure).",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}), &["run"])),
         // NXDB-58.10 (EMB-10): competence.
@@ -1052,6 +1056,19 @@ impl BodyTools {
                     .map_err(fail)?;
                 Ok(json!(st))
             }
+            "skill_resolve" => {
+                let mut vis = Vec::new();
+                for v in args.get("visible").and_then(Value::as_array).ok_or(McpError("bad_argument"))? {
+                    vis.push(v.as_str().ok_or(McpError("bad_argument"))?.to_string());
+                }
+                let (res, next) = body
+                    .ok_or(McpError("not_configured"))?
+                    .skill_resolve(req_s("run")?, &vis)
+                    .map_err(fail)?;
+                let mut out = json!(res);
+                out["next"] = json!(next);
+                Ok(out)
+            }
             "skill_abort" => {
                 body.ok_or(McpError("not_configured"))?
                     .skill_abort(req_s("run")?)
@@ -1518,6 +1535,7 @@ mod tests {
                 "skill_compile",
                 "skill_begin",
                 "skill_observe",
+                "skill_resolve",
                 "skill_abort",
                 "competence_assess",
                 "competence_report",

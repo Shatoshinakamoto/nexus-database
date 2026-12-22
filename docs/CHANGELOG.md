@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — ENW-34: closest name first when a skill step's control is missing
+
+### Added
+- `crates/nxdb/src/body_resolve.rs` + `Body::skill_resolve` + MCP tool `skill_resolve`: a replayed skill step whose
+  control was renamed tries the visible control with the most similar name (same role, ratio >= 0.6, lead >= 0.15)
+  before a model is asked; irreversible steps or candidates stop for a person. 156 of 217 ENW-23 items picked with 0
+  wrong (shared vector `tests/data/enw34-resolve-vectors.json`). Docs: features/body-skills.md, features/mcp-server.md.
+
 ## 2026-12-22 — NXDB-58.W2, W3, W5, W13: network records of embodied bodies
 
 ### Added
