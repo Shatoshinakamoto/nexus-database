@@ -1,5 +1,18 @@
 # Security log
 
+## 2026-12-22 — Skill intent tags are allow-listed and signed (ENW-29)
+- **Type:** hardening (new optional field)
+- **CVE / CWE / advisory:** none. CWE-20 (intent from a fixed 14-word menu with no pay, send, publish, delete or
+  credential word), CWE-345 (the tag is inside the skill export's SHA-256 and the pack's signed segments).
+- **Severity:** not scored.
+- **Affected:** `crates/nxdb/src/body_skills.rs`, `body.rs`, `mcp_body.rs`, `bin/nxdb.rs`.
+- **What changed:** skills may carry an intent word; it is checked on compile, import, every journal replay and
+  checkpoint load; untagged skills, exports and packs are unchanged.
+- **Why it is secure now:** a peer cannot relabel a skill without breaking its digest; an off-menu word is refused
+  (`bad_intent`), so a tag can never claim an irreversible intent (ENW-12).
+- **Verification:** `cargo test -p nxdb` all suites pass; `tests/body_pack.rs` `enw29_intent_tag_in_packs` (import,
+  byte-identical re-export, tampered tag `digest_mismatch`, `pay` refused, `Body::verify`).
+
 ## 2026-12-22 — A guessed stand-in control can never press an irreversible action (ENW-34)
 - **Type:** hardening (new feature)
 - **CVE / CWE / advisory:** none. OWASP LLM06 (excessive agency), CWE-20, CWE-400.

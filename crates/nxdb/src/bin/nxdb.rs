@@ -123,7 +123,7 @@ const USAGE: &str = "usage:
   nxdb body task recover <body-dir> [--now MOMENT]
   nxdb body task list|checklist <body-dir>
   nxdb body skill list <body-dir> [--app APP]
-  nxdb body skill compile <body-dir> <name> --from ID --goal ID [--min-successes 1..1000]
+  nxdb body skill compile <body-dir> <name> --from ID --goal ID [--min-successes 1..1000] [--intent WORD]
   nxdb body skill suggest <body-dir> --app APP [--min-successes 1..1000]
   nxdb body skill export <body-dir> <name>
   nxdb body skill import <body-dir> <export.json> [--peer]
@@ -2072,7 +2072,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let goal = flag(args, "--goal").ok_or_else(|| usage("body skill compile needs --goal"))?;
                     let min = bounded("--min-successes", 3, 1, 1000)?;
                     let mut b = Body::open_rw(d).map_err(rt)?;
-                    print(&b.skill_compile(name, from, goal, min).map_err(rt)?).map_err(rt)
+                    // ENW-29: optional intent word from the remote-hands menu (checked by the body).
+                    let intent = flag(args, "--intent");
+                    print(&b.skill_compile_tagged(name, from, goal, min, intent).map_err(rt)?).map_err(rt)
                 }
                 Some("skill suggest") => {
                     let app = flag(args, "--app").ok_or_else(|| usage("body skill suggest needs --app"))?;

@@ -378,7 +378,8 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
         d("skill_compile", true, "skills",
           "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times).",
           schema(json!({"name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, "from": state, "goal": state,
-                        "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["name", "from", "goal"])),
+                        "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000},
+                        "intent": {"type": "string", "enum": crate::body_skills::SKILL_INTENTS}}), &["name", "from", "goal"])),
         d("skill_begin", true, "skills",
           "Start a skill from the current screen state; returns the first action (and text to type, from args). Report the screen after each action with skill_observe. Replay step by step in the executor; do not paste whole skills into a prompt (small models skip ahead: ENW-10).",
           schema(json!({"name": {"type": "string", "maxLength": 64}, "current": state,
@@ -1029,14 +1030,15 @@ impl BodyTools {
             "skill_compile" => {
                 let k = body
                     .ok_or(McpError("not_configured"))?
-                    .skill_compile(
+                    .skill_compile_tagged(
                         req_s("name")?,
                         req_s("from")?,
                         req_s("goal")?,
                         u("min_successes").unwrap_or(3),
+                        args.get("intent").and_then(Value::as_str),
                     )
                     .map_err(fail)?;
-                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params}))
+                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params, "intent": k.intent}))
             }
             "skill_begin" => {
                 let mut map = std::collections::BTreeMap::new();

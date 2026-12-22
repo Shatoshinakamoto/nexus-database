@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — ENW-29: optional intent tag per skill (packs)
+
+### Added
+- `body_skills::SKILL_INTENTS` / `check_intent`, `SkillRec.intent`, `Skill.intent`, `Op::SkillAdd.intent` (all
+  optional), `Body::skill_compile_tagged`, MCP `skill_compile` `intent`, CLI `body skill compile --intent`. Exports and
+  packs carry the tag inside the skill digest only when present; untagged ones are byte-identical to before. Shared
+  vector `crates/nxdb/tests/data/enw29-intent-pack-vectors.json` (test `enw29_intent_tag_in_packs`). Docs:
+  features/body-skills.md, files/nxdb-embodied.md.
+
 ## 2026-12-22 — ENW-27: shared reputation vector for the P2P-AI gateway
 
 ### Added

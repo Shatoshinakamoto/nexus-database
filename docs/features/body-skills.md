@@ -45,6 +45,15 @@ flowchart LR
 * **Observe** (`skill_observe`): the expected screen -> the next step (or `done` at the goal, counted as a success);
   another screen -> `diverged` with `expected`, `observed` and `replan` (a fresh route to the goal, or `null`),
   counted as a failure. **Abort** (`skill_abort`) ends a run as a failure.
+* **Intent tag** (ENW-29, 2026-12-22): `skill_compile` (MCP `intent`, CLI `--intent`, Rust
+  `Body::skill_compile_tagged`) can tag a skill with what it does, one word of the P2P-AI remote-hands intent menu
+  (`navigate, read, click, type_handle, select, scroll, edit_document, create_file, move_file, rename_file, print,
+  capture, move_robot, wait`; no pay, send, publish, delete or credential intent). The export carries `intent` inside
+  the digested content only when present, so untagged exports and packs keep their bytes and digests, and a peer
+  cannot add or change a tag without `digest_mismatch`. Imports keep the tag; a word off the menu is `bad_intent`.
+  Lets the network decide from signed data that a pack's skill closes a published gap (ENW-29 gap bounties). Shared
+  vector `tests/data/enw29-intent-pack-vectors.json`. An existing skill gets a tag only by forgetting and compiling it
+  again.
 * **Resolve** (`skill_resolve`, ENW-34, 2026-12-22): the current step's control is not on the screen (an app update
   renamed it). The agent sends the visible control selectors; the body picks the one whose name is most similar
   (same role only; difflib-style ratio of the lower-cased names of the last selector element) when the ratio is at

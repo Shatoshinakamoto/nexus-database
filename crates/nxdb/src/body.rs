@@ -339,6 +339,9 @@ pub enum Op {
         params: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         peer: bool,
+        /// ENW-29 intent tag; absent in older records (their bytes and hashes are unchanged).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intent: Option<String>,
     },
     /// A whole run of a skill ended: reached its goal (`ok`) or diverged / was aborted.
     SkillCount { name: String, ok: bool },
@@ -935,6 +938,7 @@ fn skills_op(s: &mut Skills, op: &Op, t: u64, atlas: Option<&Atlas>) -> Result<(
             steps,
             params,
             peer,
+            intent,
         } => {
             let r = SkillRec {
                 app: app.clone(),
@@ -947,6 +951,7 @@ fn skills_op(s: &mut Skills, op: &Op, t: u64, atlas: Option<&Atlas>) -> Result<(
                 created_ms: t,
                 updated_ms: t,
                 peer: *peer,
+                intent: intent.clone(),
             };
             s.apply_add(name, r, atlas, t)
         }
@@ -4047,11 +4052,30 @@ impl Body {
     /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
     /// `not_proven`, `unknown_state`, `read_only`, journal errors.
     pub fn skill_compile(&mut self, name: &str, from: &str, goal: &str, min_successes: u64) -> Result<Skill, String> {
-        let r = self
+        self.skill_compile_tagged(name, from, goal, min_successes, None)
+    }
+
+    /// [`Body::skill_compile`] with an ENW-29 intent tag (one of `body_skills::SKILL_INTENTS`) saying what the
+    /// skill does; exports and packs carry it inside the signed content.
+    ///
+    /// # Errors
+    /// As [`Body::skill_compile`], and `bad_intent`.
+    pub fn skill_compile_tagged(
+        &mut self,
+        name: &str,
+        from: &str,
+        goal: &str,
+        min_successes: u64,
+        intent: Option<&str>,
+    ) -> Result<Skill, String> {
+        // SECURITY: allow-listed intent words only (CWE-20); checked again on every replay (check_shape).
+        crate::body_skills::check_intent(intent)?;
+        let mut r = self
             .fac
             .0
             .skills()?
             .compile(self.fac.0.atlas()?, name, from, goal, min_successes)?;
+        r.intent = intent.map(str::to_string);
         self.skill_add(name, r, false)?;
         self.fac.0.skills()?.get(name).ok_or_else(|| "unknown_skill".into())
     }
@@ -4066,6 +4090,7 @@ impl Body {
             steps: r.steps,
             params: r.params,
             peer,
+            intent: r.intent,
         };
         self.commit(&op, self.next_t())
     }
@@ -6712,6 +6737,7 @@ mod tests {
                 steps: vec![],
                 params: vec![],
                 peer: true,
+                intent: None,
             },
             Op::SkillCount {
                 name: "n".into(),

@@ -1,0 +1,102 @@
+{
+  "about": "ENW-29 vectors: a pack (envelope v1) with skill `save-as` tagged intent `create_file` and skill `open-save` untagged, written by nexus-database crates/nxdb/tests/body_pack.rs. The intent is one word of the remote-hands menu (embodiedscope.Intents) and sits inside the skill export's digest only when present. `tampered` is the tagged export with another intent: digest_mismatch.",
+  "exports": {
+    "open-save": {
+      "sha256": "41a5b4069d55c6ea3e3c50a441af29e6ebd3d31b6c674702682e7fe2e3f26683",
+      "skill": {
+        "app": "ed",
+        "goal_state": "fd74196038cf6e55cef8ce1396462f3d",
+        "kind": "nexus-embodb-skill-v1",
+        "name": "open-save",
+        "params": [],
+        "start_state": "ab3131c7070365172bbcd464b1dc0e5e",
+        "steps": [
+          {
+            "action": {
+              "kind": "click",
+              "target": "button:File"
+            },
+            "expect_from": "ab3131c7070365172bbcd464b1dc0e5e",
+            "expect_to": "6e4dd0de8740e0bfd8d2c4f045e27bf4",
+            "param": null
+          },
+          {
+            "action": {
+              "kind": "click",
+              "target": "button:Save As"
+            },
+            "expect_from": "6e4dd0de8740e0bfd8d2c4f045e27bf4",
+            "expect_to": "fd74196038cf6e55cef8ce1396462f3d",
+            "param": null
+          }
+        ]
+      }
+    },
+    "save-as": {
+      "sha256": "c5ccc64d7a35df7d27c13559b5e5c20892e612a8a9f3847b95074aa9d133b22c",
+      "skill": {
+        "app": "ed",
+        "goal_state": "9352285940463391ce47475c2d6f5207",
+        "intent": "create_file",
+        "kind": "nexus-embodb-skill-v1",
+        "name": "save-as",
+        "params": [
+          "text_1"
+        ],
+        "start_state": "ab3131c7070365172bbcd464b1dc0e5e",
+        "steps": [
+          {
+            "action": {
+              "kind": "click",
+              "target": "button:File"
+            },
+            "expect_from": "ab3131c7070365172bbcd464b1dc0e5e",
+            "expect_to": "6e4dd0de8740e0bfd8d2c4f045e27bf4",
+            "param": null
+          },
+          {
+            "action": {
+              "kind": "click",
+              "target": "button:Save As"
+            },
+            "expect_from": "6e4dd0de8740e0bfd8d2c4f045e27bf4",
+            "expect_to": "fd74196038cf6e55cef8ce1396462f3d",
+            "param": null
+          },
+          {
+            "action": {
+              "kind": "type",
+              "target": "edit:Name"
+            },
+            "expect_from": "fd74196038cf6e55cef8ce1396462f3d",
+            "expect_to": "e5d8c1f089077b144bef18ceea1b6b51",
+            "param": "text_1"
+          },
+          {
+            "action": {
+              "kind": "key",
+              "target": "enter"
+            },
+            "expect_from": "e5d8c1f089077b144bef18ceea1b6b51",
+            "expect_to": "9352285940463391ce47475c2d6f5207",
+            "param": null
+          }
+        ]
+      }
+    }
+  },
+  "intents": {
+    "open-save": null,
+    "save-as": "create_file"
+  },
+  "pack": {
+    "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"ed\"],\"segments\":[{\"name\":\"atlas\",\"bytes\":1055,\"sha256\":\"cb7298b39ad8b47d21aeb67fb43cec6acf48fa8caef45b3acdcc00f219b3c0b3\"},{\"name\":\"skills\",\"bytes\":1536,\"sha256\":\"bd26cf9689977aa180b1eab9be8006648c5579690a29909f0f76bd7b08b68b63\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"474cbc209af21960a240e214045fc888da1a8cb1c4464eb0fc3d72e0247091f8\"}",
+    "public_key": "06d0ee606f318333f9bb1f36b35c99057942e7b83eeffd868de92f80d3f2cfa8",
+    "segments": {
+      "atlas": "{\"states\":[{\"id\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":3,\"label\":null},{\"id\":\"9352285940463391ce47475c2d6f5207\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":1,\"label\":null},{\"id\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":2,\"label\":null},{\"id\":\"e5d8c1f089077b144bef18ceea1b6b51\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":3,\"label\":null},{\"id\":\"fd74196038cf6e55cef8ce1396462f3d\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":2,\"label\":null}],\"edges\":[{\"from\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"action\":\"click|button:Save As\",\"to\":\"fd74196038cf6e55cef8ce1396462f3d\",\"ok\":4,\"fail\":0},{\"from\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"action\":\"click|button:File\",\"to\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"ok\":4,\"fail\":0},{\"from\":\"e5d8c1f089077b144bef18ceea1b6b51\",\"action\":\"key|enter\",\"to\":\"9352285940463391ce47475c2d6f5207\",\"ok\":4,\"fail\":0},{\"from\":\"fd74196038cf6e55cef8ce1396462f3d\",\"action\":\"type|edit:Name\",\"to\":\"e5d8c1f089077b144bef18ceea1b6b51\",\"ok\":4,\"fail\":0}]}",
+      "skills": "{\"skills\":[{\"sha256\":\"41a5b4069d55c6ea3e3c50a441af29e6ebd3d31b6c674702682e7fe2e3f26683\",\"skill\":{\"app\":\"ed\",\"goal_state\":\"fd74196038cf6e55cef8ce1396462f3d\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"open-save\",\"params\":[],\"start_state\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"button:File\"},\"expect_from\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"expect_to\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save As\"},\"expect_from\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"expect_to\":\"fd74196038cf6e55cef8ce1396462f3d\",\"param\":null}]}},{\"sha256\":\"c5ccc64d7a35df7d27c13559b5e5c20892e612a8a9f3847b95074aa9d133b22c\",\"skill\":{\"app\":\"ed\",\"goal_state\":\"9352285940463391ce47475c2d6f5207\",\"intent\":\"create_file\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"params\":[\"text_1\"],\"start_state\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"button:File\"},\"expect_from\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"expect_to\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save As\"},\"expect_from\":\"6e4dd0de8740e0bfd8d2c4f045e27bf4\",\"expect_to\":\"fd74196038cf6e55cef8ce1396462f3d\",\"param\":null},{\"action\":{\"kind\":\"type\",\"target\":\"edit:Name\"},\"expect_from\":\"fd74196038cf6e55cef8ce1396462f3d\",\"expect_to\":\"e5d8c1f089077b144bef18ceea1b6b51\",\"param\":\"text_1\"},{\"action\":{\"kind\":\"key\",\"target\":\"enter\"},\"expect_from\":\"e5d8c1f089077b144bef18ceea1b6b51\",\"expect_to\":\"9352285940463391ce47475c2d6f5207\",\"param\":null}]}}]}"
+    },
+    "signature": "5d43ec5ca019c661748d2b873cf8418bdd8be83230a68d1e5cfbb543f82fbcd70df16c54cf24f56dc55bb2eaddb4609d4b0446b57d98ef285eefbff6ad268508"
+  },
+  "publisher": "06d0ee606f318333f9bb1f36b35c99057942e7b83eeffd868de92f80d3f2cfa8"
+}
