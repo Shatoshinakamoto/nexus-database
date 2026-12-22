@@ -2,6 +2,21 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-47/49: `nxdb lineage` CLI and soft-metadata merges
+
+### Added
+- `nxdb lineage merge|grow|export|show` (crates/nxdb/src/bin/nxdb.rs): build by reference, rebuild to a verified GGUF,
+  show the record; growth caps as flags. Docs: features/lineage.md.
+- `lineage::merge_linear_with` + `MergeOptions { soft_metadata }`: same-parent sources may differ in
+  `tokenizer.chat_template` and `<arch>.context_length` only; recorded in the new optional lineage field
+  `metadata_from_first` (absent when empty, so older records read unchanged). Unit test
+  `soft_metadata_allows_only_template_and_context_length`.
+
+### Measured
+- NXDB-47 logits pass in the cloud (nexus-engine 7aa884add): see the plan row.
+- Qwen2.5 Coder 0.5B Instruct vs Qwen2.5 0.5B Instruct: weight cosine 0.52, refused by the kinship check (not a
+  same-parent pair for merging); Qwen2.5 0.5B base vs Instruct: 0.9975.
+
 ## 2026-12-22 — NXDB-58.W12: irreversible skill steps refused at pack import and on the commons server
 
 ### Added

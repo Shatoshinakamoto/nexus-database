@@ -76,6 +76,11 @@ const USAGE: &str = "usage:
   nxdb gguf info <model.gguf> [--tensors]
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
+  nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata] [caps]
+  nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ... [caps]
+  nxdb lineage export <dir> <new.gguf> --source DIR ...
+  nxdb lineage show <dir> --source DIR ...
+    caps: [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb model import <model.gguf> <new-model-dir> [--wear-ledger FILE]
   nxdb model export <model-dir> <new.gguf> [--wear-ledger FILE]
   nxdb model verify <model-dir>
@@ -1261,6 +1266,81 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             }
             _ => Err(usage("convert needs detect, import, export or tensor")),
         },
+        Some("lineage") => {
+            // NXDB-47 / NXDB-49: build a model from other model folders by reference (depth grow, linear merge),
+            // rebuild it as one GGUF, or show its lineage record. Paths are operator input; every source folder is
+            // untrusted and root-checked by the lineage module (NIST SI-7); growth caps apply (CWE-400).
+            let dest = args
+                .get(2)
+                .map(Path::new)
+                .ok_or_else(|| usage("lineage needs a subcommand and a model folder"))?;
+            let sources: Vec<&Path> = flags_all(args, "--source").into_iter().map(Path::new).collect();
+            if sources.len() > 8 {
+                return Err(usage("at most 8 --source folders"));
+            }
+            let caps = nxdb::growth_caps::GrowthCaps {
+                max_parameters: num::<u64>(args, "--max-parameters").map_err(|e| usage(&e))?,
+                max_storage_bytes: num::<u64>(args, "--max-storage-bytes").map_err(|e| usage(&e))?,
+                min_free_disk_bytes: num::<u64>(args, "--min-free-bytes")
+                    .map_err(|e| usage(&e))?
+                    .unwrap_or(nxdb::growth_caps::GrowthCaps::default().min_free_disk_bytes),
+            };
+            let lim = nxdb::lineage::Limits {
+                caps: &caps,
+                existing_bytes: 0,
+                free_override: None,
+            };
+            match args.get(1).map(String::as_str) {
+                Some("merge") => {
+                    let mut weights = Vec::new();
+                    for w in flags_all(args, "--weight") {
+                        weights.push(w.parse::<f64>().map_err(|_| usage("--weight must be a number"))?);
+                    }
+                    let opts = nxdb::lineage::MergeOptions {
+                        soft_metadata: args.iter().any(|a| a == "--soft-metadata"),
+                    };
+                    let rep = nxdb::lineage::merge_linear_with(&sources, &weights, dest, &lim, &opts).map_err(rt)?;
+                    print(&rep).map_err(rt)
+                }
+                Some("grow") => {
+                    // `--seg SOURCE:FROM:TO` (repeatable, output order): layers [FROM, TO) of source SOURCE.
+                    let mut segs = Vec::new();
+                    for s in flags_all(args, "--seg") {
+                        let p: Vec<&str> = s.split(':').collect();
+                        let n = |i: usize| p.get(i).and_then(|x| x.parse::<u32>().ok());
+                        match (p.len(), n(0), n(1), n(2)) {
+                            (3, Some(a), Some(f), Some(t)) => segs.push(nxdb::lineage::DepthSeg {
+                                source: a as usize,
+                                from: f,
+                                to: t,
+                            }),
+                            _ => return Err(usage("--seg needs SOURCE:FROM:TO")),
+                        }
+                    }
+                    let rep = nxdb::lineage::grow_depth(&sources, &segs, dest, &lim).map_err(rt)?;
+                    print(&rep).map_err(rt)
+                }
+                Some("export") => {
+                    let out = args
+                        .get(3)
+                        .map(Path::new)
+                        .ok_or_else(|| usage("lineage export needs a new GGUF path"))?;
+                    let (m, _) = nxdb::lineage::open_composed(dest, &sources).map_err(rt)?;
+                    let rep = m.export_gguf(out).map_err(rt)?;
+                    // SECURITY: the rebuild must be the bytes the build recorded (NIST SI-7).
+                    if rep.bytes != m.schema.source.bytes || rep.sha256 != m.schema.source.sha256 {
+                        let _ = std::fs::remove_file(out);
+                        return Err(rt("the rebuilt GGUF differs from the recorded SHA-256".into()));
+                    }
+                    print(&rep).map_err(rt)
+                }
+                Some("show") => {
+                    let (_, l) = nxdb::lineage::open_composed(dest, &sources).map_err(rt)?;
+                    print(&l).map_err(rt)
+                }
+                _ => Err(usage("lineage needs merge, grow, export or show")),
+            }
+        }
         Some("model") => {
             // NXDB-60a: native model schema. A GGUF is converted into keyed records (schema, metadata, one partition
             // per block, per-expert segments, row tables) and rebuilt byte for byte. Paths are operator input; the

@@ -133,6 +133,21 @@ pub struct Lineage {
     pub shared: Vec<SharedPart>,
     pub written: Vec<String>,
     pub parameters: u64,
+    /// Merge with [`MergeOptions::soft_metadata`]: the non-`general.*` metadata keys whose values differed between
+    /// the sources; the output carries source 0's values. Empty (and absent from the record) otherwise, so records
+    /// written before 2026-12-22 read unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metadata_from_first: Vec<String>,
+}
+
+/// Options of [`merge_linear_with`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MergeOptions {
+    /// Lets the sources differ in "soft" metadata only: `tokenizer.chat_template` and `<arch>.context_length`
+    /// (`general.*` may always differ). Everything that changes how the weights are read (shapes, types, vocabulary,
+    /// merges, rope, norms, heads) must still be equal. Off by default. Real same-parent pairs need it: Qwen2.5 0.5B
+    /// Instruct and Qwen2.5 Coder 0.5B Instruct differ only in their chat template and context length.
+    pub soft_metadata: bool,
 }
 
 /// Caps and the numbers a growth step is checked with.
@@ -361,6 +376,40 @@ fn open_sources(paths: &[&Path]) -> Result<Vec<Model>, String> {
 fn same_metadata(a: &[Kv], b: &[Kv]) -> bool {
     let keep = |k: &&Kv| !k.key.starts_with("general.") || k.key == "general.architecture";
     a.iter().filter(keep).eq(b.iter().filter(keep))
+}
+
+/// Keys a soft-metadata merge lets differ (besides `general.*`): the chat template and the context length.
+fn soft_key(key: &str, arch: &str) -> bool {
+    key == "tokenizer.chat_template"
+        || key.strip_prefix(arch).and_then(|r| r.strip_prefix('.')) == Some("context_length")
+}
+
+/// The non-`general.*` keys whose values differ between `a` and `b` (sorted), or an error naming the first key that
+/// a soft merge may not take from source 0.
+///
+/// # Security
+/// Allow-list (CWE-20): only the chat template and the context length may differ; a vocabulary, merge table, rope
+/// or shape key that differs is refused, because the blended weights would be read with the wrong tokenizer or
+/// geometry (CWE-682). A key present in one source only counts as different.
+fn soft_metadata_diff(a: &[Kv], b: &[Kv], arch: &str) -> Result<Vec<String>, String> {
+    let ma: BTreeMap<&str, &Kv> = a.iter().map(|k| (k.key.as_str(), k)).collect();
+    let mb: BTreeMap<&str, &Kv> = b.iter().map(|k| (k.key.as_str(), k)).collect();
+    let keys: BTreeSet<&str> = ma.keys().chain(mb.keys()).copied().collect();
+    let mut out = Vec::new();
+    for k in keys {
+        if k.starts_with("general.") && k != "general.architecture" {
+            continue;
+        }
+        if ma.get(k) != mb.get(k) {
+            if !soft_key(k, arch) {
+                return Err(format!(
+                    "sources differ in metadata key {k}: only the chat template and context length may differ"
+                ));
+            }
+            out.push(k.to_string());
+        }
+    }
+    Ok(out)
 }
 
 fn dequant_rows(m: &Model, t: &TensorRec) -> Option<Vec<f64>> {
@@ -754,6 +803,7 @@ pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limit
             shared,
             written: vec![MODEL_FILE.into()],
             parameters,
+            metadata_from_first: Vec::new(),
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
@@ -776,6 +826,24 @@ pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limit
 /// # Security
 /// Caps checked before any write; the new folder is removed on failure; every source chunk read is verified.
 pub fn merge_linear(sources: &[&Path], weights: &[f64], dest: &Path, lim: &Limits) -> Result<BuildReport, String> {
+    merge_linear_with(sources, weights, dest, lim, &MergeOptions::default())
+}
+
+/// [`merge_linear`] with options: `soft_metadata` lets same-parent sources differ in chat template and context
+/// length (source 0's values are kept, and the differing keys are recorded in the lineage).
+///
+/// # Errors
+/// As [`merge_linear`]; with `soft_metadata`, a differing key outside the allow-list names the key.
+///
+/// # Security
+/// As [`merge_linear`]; the soft allow-list is two keys (CWE-20), recorded in the lineage for audit (NIST AU-3).
+pub fn merge_linear_with(
+    sources: &[&Path],
+    weights: &[f64],
+    dest: &Path,
+    lim: &Limits,
+    opts: &MergeOptions,
+) -> Result<BuildReport, String> {
     let ms = open_sources(sources)?;
     if ms.len() < 2 || weights.len() != ms.len() {
         return Err("a merge needs 2 to 8 sources and one weight each".into());
@@ -813,9 +881,17 @@ pub fn merge_linear(sources: &[&Path], weights: &[f64], dest: &Path, lim: &Limit
                     &b.part,
                 )
             })
-            && same_metadata(&m.metadata, &base.metadata);
+            && (opts.soft_metadata || same_metadata(&m.metadata, &base.metadata));
         if !same {
             return Err("sources differ in shape or metadata: a linear merge needs the same architecture".into());
+        }
+    }
+    // SECURITY: with soft metadata, only the allow-listed keys may differ; they are recorded (CWE-20, NIST AU-3).
+    let mut soft: BTreeSet<String> = BTreeSet::new();
+    if opts.soft_metadata {
+        let arch = base.schema.family.clone().unwrap_or_default();
+        for m in &ms[1..] {
+            soft.extend(soft_metadata_diff(&base.metadata, &m.metadata, &arch)?);
         }
     }
     let kin = kinship_all(&ms)?;
@@ -898,6 +974,7 @@ pub fn merge_linear(sources: &[&Path], weights: &[f64], dest: &Path, lim: &Limit
             shared,
             written,
             parameters,
+            metadata_from_first: soft.iter().cloned().collect(),
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
@@ -1507,5 +1584,53 @@ mod tests {
         // Existing folder never overwritten.
         assert!(grow_depth(&[&b], &seg, &d.join("g"), &open_lim(&caps)).is_err());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn soft_metadata_allows_only_template_and_context_length() {
+        let kv = |k: &str, v: serde_json::Value| Kv {
+            key: k.into(),
+            ty: 8,
+            v,
+        };
+        let a = vec![
+            kv("general.architecture", "qwen2".into()),
+            kv("general.name", "a".into()),
+            kv("qwen2.context_length", 8192.into()),
+            kv("tokenizer.chat_template", "A".into()),
+            kv("tokenizer.ggml.merges", "m".into()),
+        ];
+        let mut b = a.clone();
+        b[1].v = "b".into();
+        b[2].v = 32768.into();
+        b[3].v = "B".into();
+        assert_eq!(
+            soft_metadata_diff(&a, &b, "qwen2").unwrap(),
+            vec![
+                "qwen2.context_length".to_string(),
+                "tokenizer.chat_template".to_string()
+            ]
+        );
+        // A tokenizer, architecture or missing key is never soft.
+        let mut c = a.clone();
+        c[4].v = "other".into();
+        assert!(soft_metadata_diff(&a, &c, "qwen2")
+            .unwrap_err()
+            .contains("tokenizer.ggml.merges"));
+        let mut c = a.clone();
+        c[0].v = "llama".into();
+        assert!(soft_metadata_diff(&a, &c, "qwen2").is_err());
+        assert!(soft_metadata_diff(&a, &a[..4], "qwen2").is_err());
+        // A look-alike key of another architecture is not soft.
+        let mut c = a.clone();
+        c.push(kv("llama.context_length", 1.into()));
+        assert!(soft_metadata_diff(&a, &c, "qwen2").is_err());
+        assert!(soft_key("qwen2.context_length", "qwen2") && !soft_key("qwen2x.context_length", "qwen2"));
+        // Old records (no field) still read.
+        let old = r#"{"format":"f","method":"merge_linear","sources":[],"weights":[],"segments":[],"kinship":[],
+            "output_model_root":"r","shared":[],"written":[],"parameters":0}"#;
+        let l: Lineage = serde_json::from_str(old).unwrap();
+        assert!(l.metadata_from_first.is_empty());
+        assert!(!serde_json::to_string(&l).unwrap().contains("metadata_from_first"));
     }
 }

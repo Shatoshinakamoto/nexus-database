@@ -1,5 +1,19 @@
 # Security log
 
+## 2026-12-22 — Soft-metadata merge allow-list and `nxdb lineage` CLI
+- **Type:** hardening
+- **CVE / CWE / advisory:** none (CWE-20, CWE-682, CWE-345, CWE-400 considered)
+- **Severity:** none known; opt-in feature
+- **Affected:** crates/nxdb/src/lineage.rs (`merge_linear_with`, `soft_metadata_diff`), crates/nxdb/src/bin/nxdb.rs
+- **What changed:** a merge may now accept sources that differ in metadata, but only in two allow-listed keys (chat
+  template, `<arch>.context_length`), only when the operator passes `--soft-metadata`, and the keys are recorded in
+  the lineage; tokenizer, rope and shape keys still refuse. The CLI export refuses a rebuild that differs from the
+  recorded SHA-256; growth caps and the free-disk floor are flags with the safe defaults.
+- **Why it is secure now:** allow-list over deny-list (CWE-20): blended weights are never read with another model's
+  tokenizer or geometry (CWE-682); audit trail in the lineage record (NIST AU-3); integrity on export (NIST SI-7).
+- **Verification:** `cargo test --lib -p nxdb lineage` 7/7 (new test with malicious look-alike keys); real merge of
+  Qwen2.5 0.5B base + Instruct F16 (kinship 0.9975) and export equal to the recorded SHA-256.
+
 ## 2026-12-22 — Shared skills may not pay, send, publish, delete or touch credentials (NXDB-58.W12)
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-20, CWE-636 (fail closed); OWASP LLM06 (excessive agency)

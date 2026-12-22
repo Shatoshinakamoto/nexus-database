@@ -58,7 +58,34 @@ select_generation(store, "medicine", 1)?;                        // rollback; de
 let bytes = read_generation(store, "medicine", 1, &trusted_keys, cap)?;  // engine reload: verified + signed first
 distil_answer(store, "a/b/c", question, answer, &teacher, &guards, &caps, &wear, None)?;
 ```
-There is no CLI flag yet (not requested; the lead may add one line to `nxdb`).
+`merge_linear_with(.., &MergeOptions { soft_metadata: true })` lets same-parent sources differ in two allow-listed
+metadata keys only, `tokenizer.chat_template` and `<arch>.context_length` (source 0's values are kept and the keys
+are listed in the lineage field `metadata_from_first`); any other differing key (vocabulary, merges, rope, shapes) is
+still refused with its name. `general.*` keys may always differ.
+
+### CLI (2026-12-22)
+
+```
+nxdb lineage merge <new-dir> --source DIR --weight W [--source DIR --weight W ...] [--soft-metadata] [caps]
+nxdb lineage grow <new-dir> --source DIR [...] --seg SOURCE:FROM:TO [--seg ...] [caps]
+nxdb lineage export <dir> <new.gguf> --source DIR [...]     # rebuild; refused unless it equals the recorded SHA-256
+nxdb lineage show <dir> --source DIR [...]                  # the lineage record, after the root checks
+caps: --max-parameters N, --max-storage-bytes N, --min-free-bytes N (default 10 GiB)
+```
+
+| Flag | Type | Default | Meaning / security |
+|---|---|---|---|
+| `--source DIR` | path, 1..8 | none | source model folders in lineage order; each is root-checked (NIST SI-7) |
+| `--weight W` | f64 > 0 | none | one per source (merge); normalised to sum 1 |
+| `--seg S:F:T` | u32 triple | none | grow: layers [F, T) of source S, in output order |
+| `--soft-metadata` | switch | off | merge only: allow chat template / context length to differ (allow-list, CWE-20) |
+| `--max-parameters`, `--max-storage-bytes` | u64 | no cap | the owner's growth caps (CWE-400) |
+| `--min-free-bytes` | u64 | 10 GiB | free-disk floor; lowering it risks filling the disk |
+
+Exit codes: 0 ok, 1 refusal or error (message on stderr, no paths of other users), 2 usage.
+
+Example (NXDB-49-1): `nxdb lineage merge m --source instruct --weight 0.5 --source base --weight 0.5`, then
+`nxdb lineage export m m.gguf --source instruct --source base`.
 
 ## 5. Dependencies
 
