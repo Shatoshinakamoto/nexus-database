@@ -685,13 +685,24 @@ impl Server {
         let store = s("store").unwrap_or("");
         // SECURITY: the store name is one of the operator's allow-listed names (schema enum, checked again here).
         let mut st = self.store(store)?;
-        if self
-            .writes
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < self.max_writes).then_some(n + 1)
-            })
-            .is_err()
-        {
+        // SECURITY (CWE-400, CWE-770): take one write from the session's budget atomically, before anything is
+        // read or changed; a spent budget refuses. A plain compare-exchange loop: `fetch_update` is deprecated on
+        // newer toolchains and its replacement is newer than this workspace's minimum Rust (1.89).
+        let mut n = self.writes.load(Ordering::SeqCst);
+        let took = loop {
+            if n >= self.max_writes {
+                break false;
+            }
+            // `n < max_writes`, so `n + 1` cannot overflow (CWE-190).
+            match self
+                .writes
+                .compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => break true,
+                Err(now) => n = now,
+            }
+        };
+        if !took {
             audit_write(tool, store, None, Some("write_budget_spent"));
             return Err(McpError("write_budget_spent"));
         }

@@ -33,6 +33,14 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Removed
 - The hand-written project lists on the home page, the credits page and in the footer.
+## 2026-12-22 — MCP write budget without a deprecated call
+
+### Changed
+- `mcp.rs` takes a write from the session's `--max-writes` budget with a compare-exchange loop instead of
+  `AtomicU64::fetch_update`, which newer Rust toolchains report as deprecated (warning seen in nexus-engine's CI;
+  not reproduced on the local 1.97 toolchain). Same behaviour: atomic, refuses at the cap (`write_budget_spent`),
+  builds without the warning on the workspace's minimum Rust (1.89) and on newer ones. Tests: `tests/mcp_stdio.rs`.
+
 ## 2026-12-22 — NXDB-58.W7 / ENW-30: accessibility counts per screen state in the atlas
 
 ### Added
