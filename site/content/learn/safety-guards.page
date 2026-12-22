@@ -1,13 +1,10 @@
 ---
-title: safety-guards
-description: stub safety-guards
+title: Safety guards outside the model
+description: STUB
 group: Safety
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# safety-guards
+# Safety guards outside the model
 
-:::plain
-stub
-:::
+STUB

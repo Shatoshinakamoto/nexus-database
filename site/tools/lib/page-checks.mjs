@@ -119,6 +119,8 @@ export function checkPages({ siteDir, repoDir, only = '' }) {
       for (const m of html.matchAll(/(?:href|src)="([^"#?]+)[^"]*"/g)) {
         if (/^(https?:|mailto:)/.test(m[1])) continue;
         const url = join(p.url, '..', m[1]);
+        // A new diagram is drawn by the next build; check.mjs then looks for the picture itself.
+        if (/^diagrams\/[0-9a-f]{16}-(light|dark)\.svg$/.test(url)) continue;
         if (url.startsWith('reference/') ? [...docs.values(), 'reference/index.html'].includes(url) : byUrl.has(url) || existsSync(join(siteDir, url))) continue;
         problems.push({ file: p.file, msg: `link to a page that does not exist: ${m[1]}` });
       }

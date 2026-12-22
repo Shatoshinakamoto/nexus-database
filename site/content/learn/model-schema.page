@@ -1,13 +1,10 @@
 ---
-title: model-schema
-description: stub model-schema
+title: A model as records
+description: STUB
 group: Models
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# model-schema
+# A model as records
 
-:::plain
-stub
-:::
+STUB

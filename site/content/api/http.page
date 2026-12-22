@@ -1,13 +1,10 @@
 ---
-title: http
-description: stub http
+title: HTTP routes
+description: STUB
 group: Servers
-order: 2
+order: 20
 status: partial
-status_note: stub
 ---
-# http
+# HTTP routes
 
-:::plain
-stub
-:::
+STUB

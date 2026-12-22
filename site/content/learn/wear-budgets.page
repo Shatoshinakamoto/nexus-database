@@ -1,13 +1,10 @@
 ---
-title: wear-budgets
-description: stub wear-budgets
+title: A daily write budget for each drive
+description: STUB
 group: Files, drives and wear
-order: 2
+order: 30
 status: partial
-status_note: stub
 ---
-# wear-budgets
+# A daily write budget for each drive
 
-:::plain
-stub
-:::
+STUB

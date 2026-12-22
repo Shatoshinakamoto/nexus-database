@@ -1,13 +1,10 @@
 ---
-title: partition-reader
-description: stub partition-reader
+title: Partition reader
+description: STUB
 group: In the browser
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# partition-reader
+# Partition reader
 
-:::plain
-stub
-:::
+STUB

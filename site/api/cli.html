@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cli · NEXUS Database</title>
-<meta name="description" content="stub cli">
+<title>Commands · NEXUS Database</title>
+<meta name="description" content="STUB">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="cli">
-<meta property="og:description" content="stub cli">
+<meta property="og:title" content="Commands">
+<meta property="og:description" content="STUB">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -32,47 +32,21 @@
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
 <nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API <span class="count">1</span></summary><ul><li><a href="../api/index.html">Overview</a></li></ul></details>
-<details class="side-group" open><summary>Command line <span class="count">1</span></summary><ul><li><a href="../api/cli.html" aria-current="page">cli</a></li></ul></details>
-<details class="side-group" open><summary>Servers <span class="count">2</span></summary><ul><li><a href="../api/mcp.html">mcp</a></li><li><a href="../api/http.html">http</a></li></ul></details>
-<details class="side-group" open><summary>Library <span class="count">1</span></summary><ul><li><a href="../api/rust-crate.html">rust-crate</a></li></ul></details></nav>
+<details class="side-group" open><summary>Command line <span class="count">1</span></summary><ul><li><a href="../api/cli.html" aria-current="page">Commands</a></li></ul></details>
+<details class="side-group" open><summary>Servers <span class="count">2</span></summary><ul><li><a href="../api/mcp.html">MCP tools</a></li><li><a href="../api/http.html">HTTP routes</a></li></ul></details>
+<details class="side-group" open><summary>Library <span class="count">1</span></summary><ul><li><a href="../api/rust-crate.html">Rust library</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>cli</span></p>
+<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>Commands</span></p>
 <article class="content prose">
-<h1 id="cli">cli</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">stub</span></p></div>
+<h1 id="commands">Commands</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
 
-<aside class="callout plain"><p class="callout-title">In plain English</p><div class="callout-body">
-<p>stub</p>
-</div></aside>
-<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build &lt;corpus.jsonl&gt; &lt;new-store-dir&gt; [--sketch-bits 1..32]
-nxdb store query &lt;store-dir&gt; &lt;text&gt; [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
-nxdb store batch &lt;store-dir&gt; &lt;known-queries.jsonl&gt; [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
-nxdb store concurrency &lt;store-dir&gt; &lt;queries.jsonl&gt; [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
-nxdb store slice &lt;store-dir&gt; [--max-groups 1..64]
-nxdb store slice-check &lt;store-dir&gt; &lt;queries.jsonl&gt; [--limit-queries N]
-nxdb store teach &lt;store-dir&gt; --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--wear-ledger FILE]
-nxdb store forget &lt;store-dir&gt; &lt;id&gt; [--wear-ledger FILE]
-nxdb store research-lookup &lt;store-dir&gt; &lt;link&gt; [--no-count]
-nxdb store research-remember &lt;store-dir&gt; &lt;link&gt; --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--wear-ledger FILE]
-nxdb store import &lt;store-dir&gt; &lt;document | - (Markdown on stdin, needs --name)&gt; --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--wear-ledger FILE]
-nxdb store op &lt;store-dir&gt; [--write]   (one JSON request on stdin, one nxdb-op-v1 JSON answer on stdout)
-nxdb store stats &lt;store-dir&gt;
-nxdb store passages &lt;store-dir&gt; [--topic TOPIC] [--limit 1..200] [--offset 0..1000000]
-nxdb store compact &lt;store-dir&gt; [--no-slice] [--wear-ledger FILE]
-nxdb store index-ids &lt;store-dir&gt;
-nxdb store log &lt;store-dir&gt; [--last N]
-nxdb store history &lt;store-dir&gt; [--at YYYY-MM-DDTHH:MM:SSZ | --at MILLISECONDS]
-nxdb store edit-bench &lt;store-dir-copy&gt; &lt;corpus.jsonl&gt; [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
---sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk |
-               one-shot (as auto, but sliced rows are read per query, not loaded: default of compose, store query,
-               teach, forget, research-remember and import)</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
-<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp.rs#L64"><code>MAX_QUERY</code></a></td><td><code>4096</code></td><td>Largest query text.</td></tr></tbody></table></div>
-<div class="table-wrap"><table><thead><tr><th>What</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Build</td><td><strong>20.0 s</strong></td><td><a href="../reference/research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb</a></td></tr></tbody></table></div>
+<p>STUB</p>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/api/cli.page"><code>site/content/api/cli.page</code></a>.</p>
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/index.html"><span>Previous</span>Commands and API</a><a class="pager-next" href="../api/mcp.html"><span>Next</span>mcp</a></nav>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/index.html"><span>Previous</span>Commands and API</a><a class="pager-next" href="../api/mcp.html"><span>Next</span>MCP tools</a></nav>
 </main>
 
 </div>

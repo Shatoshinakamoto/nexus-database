@@ -1,23 +1,10 @@
 ---
-title: cli
-description: stub cli
+title: Commands
+description: STUB
 group: Command line
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# cli
+# Commands
 
-:::plain
-stub
-:::
-
-```gen cli prefix="nxdb store"
-```
-
-```gen consts names=MAX_QUERY file=crates/nxdb/src/mcp.rs
-```
-
-```gen measured head="What|Result"
-Build | **20.0 s** || 20.0 s || docs/research/nxdb34-vs-catdb.md
-```
+STUB

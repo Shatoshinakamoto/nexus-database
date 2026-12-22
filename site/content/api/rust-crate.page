@@ -1,13 +1,10 @@
 ---
-title: rust-crate
-description: stub rust-crate
+title: Rust library
+description: STUB
 group: Library
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# rust-crate
+# Rust library
 
-:::plain
-stub
-:::
+STUB

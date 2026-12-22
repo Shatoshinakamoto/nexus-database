@@ -285,26 +285,53 @@
   <url><loc>https://nexus-database-docs.vercel.app/learn/architecture.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/branch-router.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/focal-composer.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/tool-routing.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/escalation.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/research-cache.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/notebook-and-roles.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/storage-physics.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/partition-files.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/wear-budgets.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/edits-and-history.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/knowledge-branches.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/sharing-and-serving.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/integrity-and-signatures.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/safety-guards.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/safeguard-reports.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/model-schema.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/lineage.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/speed-limits.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/image-stores.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/embodied-faculties.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/agent-tasks-and-skills.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/agent-safety.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/code-graph.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/experience-memory.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/sharing-between-agents.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/credits.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/tutorials/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/tutorials/quickstart-store.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/tutorials/import-a-model.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/knowledge-branches.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/notebook-citations.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/sign-and-verify.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/import-twil-8b.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/storage-tier-plan.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/tutorials/mcp-agent-memory.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/embodied-body-ledger.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/safety-guards-api.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/tutorials/snapshot-http-server.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/examples/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/examples/partition-reader.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/examples/http-client.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/examples/mcp-client.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/examples/rust-library.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/api/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/api/cli.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/api/mcp.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/api/http.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/api/rust-crate.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/benchmarks/index.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/benchmarks/agent-memory.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/test-history/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/roadmap/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/examples/apps/guards-console/index.html</loc></url>

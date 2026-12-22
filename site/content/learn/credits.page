@@ -1,16 +1,60 @@
 ---
-title: credits
-description: stub credits
+title: Credits and licences
+description: Under which licences NEXUS Database is published, which open source packages it is built with, and whose research it rests on.
 group: Project
-order: 1
-status: partial
-status_note: stub
+order: 10
+nav: Credits
 ---
-# credits
+# Credits and licences
 
-:::plain
-stub
-:::
+NEXUS Database is open source. You may use it under the [MIT licence](repo:LICENSE-MIT) or the
+[Apache licence 2.0](repo:LICENSE-APACHE), whichever suits you better.
+
+The repository holds no model weights. A model that you convert keeps its own licence. The model TwIL-8B, used in some
+of the studies, is under a licence that does not allow commercial use.
+
+## Packages in the program
+
+The program is written in Rust. These are the packages it names directly, with the exact versions of
+[Cargo.toml](repo:crates/nxdb/Cargo.toml). They bring further packages with them;
+[Cargo.lock](repo:Cargo.lock) lists every one.
+
+| Package | Version | Licence | Used for |
+|---|---|---|---|
+| [serde](https://github.com/serde-rs/serde) and [serde_json](https://github.com/serde-rs/json) | 1.0.230, 1.0.157 | MIT or Apache-2.0 | Reading and writing JSON |
+| [sha2](https://github.com/RustCrypto/hashes) | 0.10.9 | MIT or Apache-2.0 | Hashes of blocks and files |
+| [ring](https://github.com/briansmith/ring) | 0.17.14 | Apache-2.0 and ISC | Signatures, random numbers, encryption |
+| [rustls](https://github.com/rustls/rustls) | 0.23.46 | Apache-2.0, ISC or MIT | Encrypted connections (TLS 1.3) of the web server |
+| [aws-lc-rs](https://github.com/aws/aws-lc-rs) | 1.20.0 | ISC and (Apache-2.0 or ISC) | Signatures of a kind meant to withstand quantum computers |
+| [zstd](https://github.com/gyscos/zstd-rs) | 0.14.5 | BSD-3-Clause | Optional compression of blocks |
+| [libc](https://github.com/rust-lang/libc), [windows-sys](https://github.com/microsoft/windows-rs) | 0.2.191, 0.61.2 | MIT or Apache-2.0 | Calls to the operating system |
+| [rcgen](https://github.com/rustls/rcgen) | 0.14.12 | MIT or Apache-2.0 | Test certificates; not part of the program |
+
+## Packages of this website
+
+[markdown-it](https://github.com/markdown-it/markdown-it) and
+[markdown-it-container](https://github.com/markdown-it/markdown-it-container) (MIT) turn the text into pages,
+[highlight.js](https://github.com/highlightjs/highlight.js) (BSD-3-Clause) colours the code,
+[KaTeX](https://github.com/KaTeX/KaTeX) (MIT) sets the formulas and [Mermaid](https://github.com/mermaid-js/mermaid)
+(MIT) draws the diagrams. They run when the site is built. Your browser loads only the KaTeX style sheet and fonts.
+
+## Research it rests on
+
+The [plan](doc:docs/roadmap/NXDB-ARCHITECTURE-PLAN.md) names the work each part builds on. The main ones:
+
+| Work | Where it shows |
+|---|---|
+| Robertson and others: BM25 | How the composer ranks documents |
+| Aggarwal and Vitter 1988: external-memory model | Counting block reads when choosing what to read first |
+| Williams and others 2009: roofline model | The [speed limits](speed-limits.html) |
+| Khandelwal and others: kNN-LM; Borgeaud and others: RETRO | The idea of keeping knowledge outside the weights of a model |
+| Shazeer and others 2017: mixture of experts; Alizadeh and others 2023: LLM in a flash | Placing parts of a model on different drives |
+| Berges and others 2024: memory layers | Reading tables of a model by key |
+
+The test texts are [DBpedia classes](https://huggingface.co/datasets/DeveloperOats/DBPedia_Classes), prepared by a
+script in the repository.
+
+## The NEXUS projects
 
 ```gen credits
 ```

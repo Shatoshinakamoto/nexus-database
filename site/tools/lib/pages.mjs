@@ -203,7 +203,8 @@ export function makePageRenderer(ctx) {
     }
     for (const src of list(m.ref)) {
       if (!ctx.docs.has(src)) throw new Error(`${page.file}: ref is not a published document: ${src}`);
-      pill(ctx.docs.get(src), `Full document: ${esc(ctx.docTitle(src))}`);
+      // Plan row ids at the end of a document's title say nothing to a reader of the guide.
+      pill(ctx.docs.get(src), `Full document: ${esc(ctx.docTitle(src).replace(/\s*\([^()]{0,160}\b(?:NXDB|TWL)-[^()]{0,160}\)\s*$/, ''))}`);
     }
     if (!m.status && !links.length) return '';
     const note = m.status_note ? ` <span class="meta-note">${inline.render(m.status_note, { ...resolvers(page) }).replace(/^<p>|<\/p>\s*$/g, '')}</span>` : '';

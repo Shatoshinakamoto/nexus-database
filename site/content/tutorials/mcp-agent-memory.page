@@ -1,13 +1,10 @@
 ---
-title: mcp-agent-memory
-description: stub mcp-agent-memory
+title: Give an agent your store as tools
+description: STUB
 group: Agents and servers
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# mcp-agent-memory
+# Give an agent your store as tools
 
-:::plain
-stub
-:::
+STUB

@@ -1,13 +1,10 @@
 ---
-title: http-client
-description: stub http-client
+title: Ask a store over HTTP (Python)
+description: STUB
 group: Programs
-order: 1
+order: 10
 status: partial
-status_note: stub
 ---
-# http-client
+# Ask a store over HTTP (Python)
 
-:::plain
-stub
-:::
+STUB

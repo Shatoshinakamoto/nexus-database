@@ -1,13 +1,128 @@
 ---
-title: quickstart-store
-description: stub quickstart-store
+title: Your first store
+description: Build a store from four short notes, ask it a question, teach it something new, read its history and check its files. About ten minutes.
 group: Stores
-order: 1
-status: partial
-status_note: stub
+order: 10
+ref: docs/files/nxdb-store-layout.md, docs/features/store-edits.md
+lab: nxdb-focal-composer
+kicker: Stores, about 10 minutes
 ---
-# quickstart-store
+# Your first store
 
-:::plain
-stub
+You build a small store from four notes, ask it a question, teach it a fifth note and check that nobody changed the
+files. You need the `nxdb` program; the [tutorials page](index.html) shows how to build it.
+
+:::plain What is a store?
+A store is a folder with your texts in it, packed so that a question reads only the part it needs. It is not a copy
+that you edit by hand: you change it with `nxdb store teach` and `nxdb store forget`.
 :::
+
+::::step Write down four notes
+Make an empty folder and save this as `corpus.jsonl`. Each line is one document.
+
+```json title="corpus.jsonl"
+{"id": 1, "l1": "home", "l2": "kitchen", "l3": "bread", "shard": "home/kitchen/bread/s0", "text": "Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees."}
+{"id": 2, "l1": "home", "l2": "kitchen", "l3": "coffee", "shard": "home/kitchen/coffee/s0", "text": "Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down."}
+{"id": 3, "l1": "home", "l2": "garden", "l3": "tomatoes", "shard": "home/garden/tomatoes/s0", "text": "Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week."}
+{"id": 4, "l1": "work", "l2": "server", "l3": "backup", "shard": "work/server/backup/s0", "text": "The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."}
+```
+
+`l1`, `l2` and `l3` are the topic, from wide to narrow. `shard` says which file the document goes to: the topic, a
+slash and a short name. Documents with the same `shard` share a file.
+::::
+
+::::step Build the store
+```sh
+nxdb store build corpus.jsonl notes
+```
+
+```json title="answer"
+{
+  "partitions": 4,
+  "topics": 4,
+  "documents": 4,
+  "sketch_bits": 4,
+  "bytes_written": 172223,
+  "seconds": 0.009975876
+}
+```
+
+The folder `notes` must not exist yet; the program never writes into a folder that is already there. It now holds
+`router.nxdbp`, `ids.nxdbp` and the four files in `parts/`. Four notes take 172 kB because every file has room for its
+list of hashes; with thousands of notes this hardly counts.
+::::
+
+::::step Ask a question
+```sh
+nxdb compose notes "How long do I bake the bread?" --budget 200 --render
+```
+
+```text title="answer"
+Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.
+```
+
+`--budget 200` allows about 200 tokens, which is about 800 characters. The three dots stand for a sentence that was
+left out because it shares no word with the question. `nxdb` writes no answer of its own: you give this text to a
+model, or read it yourself.
+
+Leave `--render` away and you get JSON with more detail, for example that one partition was read, and its hash.
+::::
+
+::::step Teach it something new
+```sh
+echo "The old oven needs 45 minutes for the bread." | nxdb store teach notes --leaf home/kitchen/bread --file - --source my-note
+```
+
+`--leaf` is the topic. `--file -` reads the text from the line before it. `--source` is a name that is shown with the
+text later. Now ask again:
+
+```sh
+nxdb compose notes "How long does the old oven need for the bread?" --budget 200 --render
+```
+
+```text title="answer, first two of five"
+[1] my-note (nxdb:home/kitchen/bread/s0#5)
+The old oven needs 45 minutes for the bread.
+
+[2] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.
+```
+
+The new note comes first. This time the program also lists the other notes, one sentence each, because there was room
+in the budget. A small store shows more than you need; lower `--budget` or set `--chunks 2` to get less.
+::::
+
+::::step Look at the history
+```sh
+nxdb store log notes --last 3
+```
+
+The answer lists what was taught or forgotten, when, and in which file. Each entry holds the hash of the entry before
+it, so a changed or missing entry shows: `"chain_ok": true` means that the list is whole.
+::::
+
+::::step Check a file
+```sh
+nxdb verify notes/parts/p000001.nxdbp
+```
+
+The program reads every block again and compares it with its hash. If a single bit changed, it says so and ends with
+an error. The hash shows that the file is unchanged, not who made it. To show that as well, see
+[sign and verify](sign-and-verify.html).
+::::
+
+:::honest What this tutorial leaves out
+- The router needs words to go by. A question that shares no word with a note does not find it. There is no search by
+  meaning in this path.
+- `teach` takes one note at a time. To import many files, see the
+  [document import guide](../learn/research-cache.html).
+:::
+
+## Next
+
+- [How it works](../learn/architecture.html), on one page.
+- [Give an agent these notes](mcp-agent-memory.html) as tools.
+- [Change a store safely with branches](knowledge-branches.html).
