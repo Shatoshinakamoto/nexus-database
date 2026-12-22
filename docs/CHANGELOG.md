@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-49 is measured on the PC in full
+
+### Added
+- The last PC result (49-3, Qwen2.5-1.5B) in
+  [research/nxdb49-build-from-existing.md](research/nxdb49-build-from-existing.md): a model that the store grows from an
+  existing one is far ahead of a start from random numbers after the same short training (loss 2.43 against 11.15) and
+  close to its source, but not better (2.24). Plan row NXDB-49 carries the three results.
+
 ## 2026-12-22 — Records from other computers are tested like a stranger wrote them, and seven faults are fixed (NXDB-92)
 
 ### Fixed
@@ -38,6 +46,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   route has worked on this machine.
 - Packs already in a commons are not checked again. Pull them into a new store with `nxdb replica pull-packs` to keep
   only those that pass today's rules.
+
 ## 2026-12-22 — A browser check for the documentation site
 
 ### Added
