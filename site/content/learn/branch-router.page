@@ -1,0 +1,135 @@
+---
+title: How a question finds its files
+description: Before anything is read, a router works out which few files of a store can hold the words of your question. How it does that, and when it misses.
+group: Finding and choosing text
+order: 10
+status: tested
+status_note: Tested and measured on Linux, on one set of encyclopedia texts. The large run was not repeated on Windows.
+ref: docs/features/router.md, docs/features/sliced-sketch.md, docs/research/nxdb5-router-bench.md
+lab: nxdb-branch-router, nxdb-partition-sketches, nxdb-sliced-sketches
+tutorial: quickstart-store
+---
+# How a question finds its files
+
+:::plain The idea
+Picture a cupboard with a thousand folders. On the front of each folder sticks a small card that says which words
+stand next to each other inside. You do not open a thousand folders: you look at the cards and open the one or two
+that fit. The cards are short, so sometimes you open a folder for nothing. When no card fits, you go to the shelf
+that sounds right, for example "kitchen". The *router* does this with the files of a store.
+:::
+
+## Try it
+
+The examples use the store `notes` of the [first tutorial](../tutorials/quickstart-store.html), freshly built: four
+short notes in four files.
+
+```sh
+nxdb store query notes "first Monday of the month"
+```
+
+```json title="answer, shortened"
+{
+  "path": "sketch",
+  "order": ["work/server/backup/s0"],
+  "partitions_selected": 1,
+  "partitions_read": 1,
+  "matches": [{"id": 4, "shard": "work/server/backup/s0"}]
+}
+```
+
+One of the four files was opened. `path` tells which way the router took. `nxdb compose` uses the same router and also
+[picks the sentences](focal-composer.html).
+
+## The three ways
+
+```mermaid alt="The question's word pairs are compared with the sketch of each file. If 1 to 64 files fit, they are read. Otherwise the router chooses the 20 most likely topics. If the whole question is not found as written, it looks for the rarest run of words."
+flowchart TD
+  Q["Question"] --> S["Sketches: which files may hold every word pair?"]
+  S -->|"1 to 64 files"| R["Read these files"]
+  S -->|"none, or too many"| T["Topics: the 20 most likely"]
+  R -->|"not there as written"| P["Rarest run of the question's words"]
+  T --> P
+```
+
+1. **Sketches.** A store cuts your texts into files called *partitions*. For each one it keeps a *sketch*, a Bloom
+   filter: a small pattern of bits that remembers pairs of neighbouring words, such as "first monday". Capitals and
+   punctuation do not count. A sketch can say "maybe" by mistake, but never "no" when the pair is there. If 1 to 64
+   files may hold every pair of the question, the router takes those.
+2. **Topics.** Otherwise it compares single words. For each topic it counted how often each word occurs, and from that
+   it works out which topics fit the question best. This is called naive Bayes. It takes the best 20.
+3. **The rarest run.** A question like "When should I plant tomatoes?" stands in no text word for word. So the program
+   also looks for the rarest piece of it, here "plant tomatoes". `path` then says `span`.
+
+`nxdb store query` lists the files of the topic way but opens them only with `--read-topics`. `nxdb compose` looks for
+the rarest run first, and opens the best topic files when it finds none.
+
+Chosen files are read in order of chance divided by reading time, so a likely, small file comes first.
+
+## When memory is short
+
+Sketches normally sit in memory. For a store with very many files you can make one extra file:
+
+```sh
+nxdb store slice notes
+```
+
+This writes `sketch-sliced.nxdbp`. It holds the same sketches turned on their side, so that one question reads only a
+few rows from the drive. The router then chooses the same files without loading every sketch.
+
+| Part | State | How to use it |
+|---|---|---|
+| Sketches and topics | On in every store | Nothing to do. `--sketch-bits` at `nxdb store build` sets their size |
+| Memory limit for sketches | 1,024 MiB | `--sketch-ram-mb N`. Over the limit and without the extra file, only topics and rare words are left |
+| Sliced sketches | Off until you make the file | `nxdb store slice <store>`, then used by itself |
+| Trying other word forms | Off | `--variants 8` at `nxdb store query`; English endings only |
+
+```gen consts names=DEFAULT_SKETCH_BITS file=crates/nxdb/src/router.rs
+```
+
+## What was measured
+
+The store held 240,942 encyclopedia texts in 1,313 files. "Found" means that the router chose the right file or topic;
+in the third row, that the text itself was found.
+
+```gen measured head="Question|Found|Files chosen, on average"
+Ten words copied from a text | 100 % | 1.81 of 1,313 || | **hybrid** | **100 %** | **1.81** | || docs/research/nxdb5-router-bench.md
+Four words copied from a text | 97.40 % | 27.7 || | hybrid | 97.40 % | 27.7 | || docs/research/nxdb5-router-bench.md
+The same, really read, without opening topic files | 86.95 % | 7.8 || | short, 4 words, warm | 2,000 | 86.95 % ;; topics 199 | 7.8 | || docs/research/nxdb5-router-bench.md
+A text on a known topic, in new words | 95.70 % | 187.9 || | **hybrid** | **95.70 %** | **187.9** | || docs/research/nxdb5-router-bench.md
+The same new texts, one topic only | 76.00 % | 9.3 || | flat top-1 | 76.00 % | 9.3 | || docs/research/nxdb5-router-bench.md
+```
+
+So copied words are cheap to find and new wording is not: there the router chooses many files. The new texts were about
+70 words long, not short questions. A fourth way, walking down the tree of topics, missed more, so no store command
+uses it.
+
+:::secure How it is kept safe
+- Every block is compared with its hash before use, and the router file lists the expected hash of each partition. A
+  changed or swapped file is left out and named under `partitions_unreadable` (CWE-345, NIST SI-7).
+- If a row of the sliced sketch fails its check, no file is ruled out by it.
+- Building sets limits on the input: 4 GiB, a million lines, 64 KiB for one line (CWE-400). Topic names may hold only
+  letters, digits, `_` and `/` (CWE-20).
+- A hash shows that a file is unchanged, not who made it. For that, [sign it](integrity-and-signatures.html).
+:::
+
+:::honest What it does not find
+- **It does not know meaning.** "how do I brew a hot drink" shares no telling word with the coffee note. The router
+  put the tomatoes first and found nothing.
+- **Other forms of a word are other words.** The note says "shoots". `nxdb store query notes "shoot"` finds nothing;
+  with `--variants 8` it finds the note.
+- **A one-word question has no word pairs.** In a small store every file is then opened.
+- **Common words are weak.** If more than 64 files fit, the router falls back to topics and can miss the text.
+- The figures come from one English collection. Yours will differ.
+:::
+
+:::code Where this lives in the code
+- Sketches, topics and the choice between them: [router.rs](repo:crates/nxdb/src/router.rs)
+- Reading the chosen files: [store.rs](repo:crates/nxdb/src/store.rs)
+- The sliced file: [sliced.rs](repo:crates/nxdb/src/sliced.rs)
+- Study: [router benchmark](doc:docs/research/nxdb5-router-bench.md)
+:::
+
+## Next
+
+Read [how the right sentences are chosen](focal-composer.html), or move the sketches around in the
+[router lab](../lab/nxdb-branch-router.html).

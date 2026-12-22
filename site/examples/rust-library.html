@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Use the library from Rust · NEXUS Database</title>
+<meta name="description" content="A small Rust program that opens a store, asks it a question and prints the text with its sources. No server and no second program run.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Use the library from Rust">
+<meta property="og:description" content="A small Rust program that opens a store, asks it a question and prints the text with its sources. No server and no second program run.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="examples">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html" aria-current="true">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Examples <span class="count">1</span></summary><ul><li><a href="../examples/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>In the browser <span class="count">1</span></summary><ul><li><a href="../examples/partition-reader.html">Partition reader</a></li></ul></details>
+<details class="side-group" open><summary>Programs <span class="count">3</span></summary><ul><li><a href="../examples/http-client.html">Ask a store over HTTP (Python)</a></li><li><a href="../examples/mcp-client.html">Talk to the tool server (Python)</a></li><li><a href="../examples/rust-library.html" aria-current="page">Use the library from Rust</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../examples/index.html">Examples</a><span class="sep">/</span><span>Use the library from Rust</span></p>
+<article class="content prose">
+<h1 id="use-the-library-from-rust">Use the library from Rust</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Built and run on Linux with Rust 1.97. Not tried on Windows or macOS, and not built with the oldest allowed compiler.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-focal-composer.html">See it move: Fitting ranked documents into a token budget</a><a class="pill" href="../reference/features/composer.html">Full document: Focal context composer</a><a class="pill" href="../reference/files/nxdb-store-layout.html">Full document: Routed store folder layout</a><a class="pill" href="../reference/features/partitions.html">Full document: Partition files, signatures and GGUF split/join</a></p></div>
+
+<p>The <code>nxdb</code> command is built on a <strong>library</strong>: a collection of functions that other programs can use. This program uses
+that library directly. It is written in Rust, the language of NEXUS Database itself.</p>
+<aside class="callout plain"><p class="callout-title">Taking the engine home</p><div class="callout-body">
+<p>With the command you call a taxi: you say where to go, and someone else drives. With the library you put the same engine
+into your own car. You have more to do, and you decide everything. Inside turns the same engine, so the answers are the
+same too.</p>
+</div></aside>
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>The store <code>notes</code> from <a href="../tutorials/quickstart-store.html">Your first store</a>, as it is after the second step there. If
+you went on and taught it a fifth note, that note and more pieces show up below as well.</li>
+<li>Rust 1.89 or newer, with its build tool <code>cargo</code>.</li>
+<li>A C compiler such as <code>gcc</code> or <code>clang</code>, because a few parts of the library are written in C.</li>
+<li>A copy of the repository, as on the <a href="../tutorials/index.html">tutorials page</a>. The program is already in it, in the
+folder <code>site/examples/files/rust-library</code>.</li>
+</ul>
+<h2 id="the-program">The program</h2>
+<p>It has two files. <code>Cargo.toml</code> says what the program is called and what it needs. Here it is without the comment at
+its top; the <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/examples/files/rust-library/Cargo.toml" rel="noopener noreferrer" class="src-link">whole file</a> is in the repository:</p>
+<div class="code" data-lang="toml" data-title="Cargo.toml"><div class="code-title">Cargo.toml</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-section">[package]</span>
+<span class="hljs-attr">name</span> = <span class="hljs-string">&quot;ask-store&quot;</span>
+<span class="hljs-attr">version</span> = <span class="hljs-string">&quot;0.1.0&quot;</span>
+<span class="hljs-attr">edition</span> = <span class="hljs-string">&quot;2021&quot;</span>
+<span class="hljs-attr">rust-version</span> = <span class="hljs-string">&quot;1.89&quot;</span> <span class="hljs-comment"># the oldest compiler the library supports</span>
+<span class="hljs-attr">license</span> = <span class="hljs-string">&quot;MIT OR Apache-2.0&quot;</span>
+<span class="hljs-attr">publish</span> = <span class="hljs-literal">false</span>
+
+<span class="hljs-comment"># Empty on purpose. This folder lies inside another Cargo workspace, and this</span>
+<span class="hljs-comment"># table makes the example stand on its own. Remove it in a project of your own.</span>
+<span class="hljs-section">[workspace]</span>
+
+<span class="hljs-section">[dependencies]</span>
+<span class="hljs-comment"># In a project of your own, use the git repository with a fixed commit instead:</span>
+<span class="hljs-comment"># nxdb = { git = &quot;https://github.com/Shatoshinakamoto/nexus-database&quot;, rev = &quot;COMMIT&quot; }</span>
+<span class="hljs-attr">nxdb</span> = { path = <span class="hljs-string">&quot;../../../../crates/nxdb&quot;</span> }
+
+<span class="hljs-section">[profile.release]</span>
+<span class="hljs-comment"># SECURITY: a number that grows too large stops the program instead of wrapping</span>
+<span class="hljs-comment"># around (CWE-190). NEXUS Database builds with this switch, but a dependency</span>
+<span class="hljs-comment"># takes its profile from the program that uses it, so it must stand here too.</span>
+<span class="hljs-attr">overflow-checks</span> = <span class="hljs-literal">true</span></code></pre></div>
+<p><code>src/main.rs</code> is the program:</p>
+<div class="code" data-lang="rs" data-title="main.rs"><div class="code-title">main.rs</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">//! Ask a NEXUS Database store from Rust.</span>
+<span class="hljs-comment">//!</span>
+<span class="hljs-comment">//! File:    site/examples/files/rust-library/src/main.rs (example of the documentation site)</span>
+<span class="hljs-comment">//! Purpose: Opens a store that exists, asks one question and prints the text that was found, with</span>
+<span class="hljs-comment">//!          the source of each piece. It does what `nxdb compose` does, inside your own program.</span>
+<span class="hljs-comment">//! Usage:   ask-store STORE_FOLDER &quot;your question&quot;</span>
+<span class="hljs-comment">//! Inputs:  the command line (your own); the store folder (NOT trusted: it can hold text and</span>
+<span class="hljs-comment">//!          files that someone else made).</span>
+<span class="hljs-comment">//! Outputs: text on the screen. Exit code 0 = answer, 1 = failed, 2 = wrong use.</span>
+<span class="hljs-comment">//! Trust boundary: the files of the store. The library compares every block with its hash before</span>
+<span class="hljs-comment">//!          any text is used, and refuses a block that does not fit (CWE-345, NIST SI-7).</span>
+<span class="hljs-comment">//! Security controls:</span>
+<span class="hljs-comment">//!   - CWE-20 / CWE-400: the library checks the settings and the length of the question; the</span>
+<span class="hljs-comment">//!     budget limits how much text comes back.</span>
+<span class="hljs-comment">//!   - CWE-150: text and source names are cleaned of control characters before printing.</span>
+<span class="hljs-comment">//!   - OWASP LLM01: `render` marks the text as data and breaks up markers of chat templates.</span>
+<span class="hljs-comment">//!   - No network and no `unsafe` code in this program.</span>
+<span class="hljs-comment">//! Dependencies: the `nxdb` library and the Rust standard library.</span>
+
+<span class="hljs-comment">// SECURITY: the compiler refuses `unsafe` code in this file (memory safety, CWE-119).</span>
+<span class="hljs-meta">#![forbid(unsafe_code)]</span>
+
+<span class="hljs-keyword">use</span> nxdb::compose::{compose, neutralise, render, ComposeCfg};
+<span class="hljs-keyword">use</span> nxdb::store::{Store, DEFAULT_SKETCH_RAM_MB};
+<span class="hljs-keyword">use</span> std::path::Path;
+<span class="hljs-keyword">use</span> std::process::ExitCode;
+
+<span class="hljs-comment">/// Opens the store in `folder`, asks `question` and prints the answer.</span>
+<span class="hljs-comment">///</span>
+<span class="hljs-comment">/// Errors: one line of text when the folder is not a store, a file of the store is damaged, or</span>
+<span class="hljs-comment">/// the question is too long.</span>
+<span class="hljs-keyword">fn</span> <span class="hljs-title function_">ask</span>(folder: &amp;Path, question: &amp;<span class="hljs-type">str</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;(), <span class="hljs-type">String</span>&gt; {
+    <span class="hljs-comment">// Opening reads the router file and the sketches, not your texts. Keep the opened store when</span>
+    <span class="hljs-comment">// you have more than one question.</span>
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">store</span> = Store::<span class="hljs-title function_ invoke__">open</span>(folder, DEFAULT_SKETCH_RAM_MB)?;
+
+    <span class="hljs-comment">// Everything that is not named here keeps its default. A token is about four characters.</span>
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">settings</span> = ComposeCfg {
+        budget_tokens: <span class="hljs-number">200</span>,
+        max_chunks: <span class="hljs-number">4</span>,
+        ..ComposeCfg::<span class="hljs-title function_ invoke__">default</span>()
+    };
+    <span class="hljs-comment">// SECURITY: `compose` checks the settings and the question before it reads (CWE-20, CWE-400).</span>
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">answer</span> = <span class="hljs-title function_ invoke__">compose</span>(&amp;store, question, &amp;settings)?;
+
+    <span class="hljs-comment">// `render` gives the text in a form you can hand to a model.</span>
+    <span class="hljs-built_in">println!</span>(<span class="hljs-string">&quot;{}&quot;</span>, <span class="hljs-title function_ invoke__">render</span>(&amp;answer));
+
+    <span class="hljs-comment">// The same pieces one by one, for a program that wants to show or check the sources.</span>
+    <span class="hljs-keyword">for</span> <span class="hljs-variable">piece</span> <span class="hljs-keyword">in</span> &amp;answer.chunks {
+        <span class="hljs-comment">// SECURITY: topic and source names can come from someone else, so they are cleaned (CWE-150).</span>
+        <span class="hljs-keyword">let</span> <span class="hljs-variable">name</span> = piece.cite.<span class="hljs-title function_ invoke__">as_deref</span>().<span class="hljs-title function_ invoke__">unwrap_or</span>(<span class="hljs-string">&quot;no name given&quot;</span>);
+        <span class="hljs-built_in">println!</span>(<span class="hljs-string">&quot;source: {} ({})&quot;</span>, <span class="hljs-title function_ invoke__">neutralise</span>(&amp;piece.source), <span class="hljs-title function_ invoke__">neutralise</span>(name));
+        <span class="hljs-built_in">println!</span>(
+            <span class="hljs-string">&quot;  about {} tokens, root hash of its file {}&quot;</span>,
+            piece.tokens, piece.partition_root
+        );
+    }
+    <span class="hljs-comment">// A damaged file is left out, not shown. Say so, because the answer may lack something.</span>
+    <span class="hljs-keyword">if</span> answer.partitions_unreadable &gt; <span class="hljs-number">0</span> {
+        <span class="hljs-built_in">eprintln!</span>(
+            <span class="hljs-string">&quot;warning: {} file(s) of the store could not be read&quot;</span>,
+            answer.partitions_unreadable
+        );
+    }
+    <span class="hljs-title function_ invoke__">Ok</span>(())
+}
+
+<span class="hljs-comment">/// Reads the command line and turns the outcome into an exit code.</span>
+<span class="hljs-keyword">fn</span> <span class="hljs-title function_">main</span>() <span class="hljs-punctuation">-&gt;</span> ExitCode {
+    <span class="hljs-comment">// `args_os` takes any folder name, also one that is not valid Unicode.</span>
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">args</span>: <span class="hljs-type">Vec</span>&lt;std::ffi::OsString&gt; = std::env::<span class="hljs-title function_ invoke__">args_os</span>().<span class="hljs-title function_ invoke__">skip</span>(<span class="hljs-number">1</span>).<span class="hljs-title function_ invoke__">collect</span>();
+    <span class="hljs-keyword">let</span> [folder, question] = args.<span class="hljs-title function_ invoke__">as_slice</span>() <span class="hljs-keyword">else</span> {
+        <span class="hljs-built_in">eprintln!</span>(<span class="hljs-string">&quot;usage: ask-store STORE_FOLDER \&quot;your question\&quot;&quot;</span>);
+        <span class="hljs-keyword">return</span> ExitCode::<span class="hljs-title function_ invoke__">from</span>(<span class="hljs-number">2</span>);
+    };
+    <span class="hljs-keyword">let</span> <span class="hljs-variable">Some</span>(question) = question.<span class="hljs-title function_ invoke__">to_str</span>() <span class="hljs-keyword">else</span> {
+        <span class="hljs-built_in">eprintln!</span>(<span class="hljs-string">&quot;ask-store: the question is not valid text&quot;</span>);
+        <span class="hljs-keyword">return</span> ExitCode::<span class="hljs-title function_ invoke__">from</span>(<span class="hljs-number">2</span>);
+    };
+    <span class="hljs-keyword">match</span> <span class="hljs-title function_ invoke__">ask</span>(Path::<span class="hljs-title function_ invoke__">new</span>(folder), question) {
+        <span class="hljs-title function_ invoke__">Ok</span>(()) =&gt; ExitCode::SUCCESS,
+        <span class="hljs-title function_ invoke__">Err</span>(reason) =&gt; {
+            <span class="hljs-comment">// SECURITY: a reason can name a file of the store, so it is cleaned as well (CWE-150).</span>
+            <span class="hljs-built_in">eprintln!</span>(<span class="hljs-string">&quot;ask-store: {}&quot;</span>, <span class="hljs-title function_ invoke__">neutralise</span>(&amp;reason));
+            ExitCode::<span class="hljs-title function_ invoke__">from</span>(<span class="hljs-number">1</span>)
+        }
+    }
+}</code></pre></div><p class="src-note">This is the file <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/examples/files/rust-library/src/main.rs"><code>site/examples/files/rust-library/src/main.rs</code></a>, read when the site is built.</p>
+<h2 id="run-it">Run it</h2>
+<p>Go to the folder of the program in your copy of the repository. After the two dashes come the folder of your store and
+the question:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cd</span> site/examples/files/rust-library
+cargo run --release -- /path/to/notes <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span></code></pre></div>
+<p>The first time, <code>cargo</code> fetches and builds everything the library needs. That takes some minutes. After that it starts at
+once. This is the answer, without the lines that <code>cargo</code> prints first:</p>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.
+
+source: nxdb:home/kitchen/bread/s0#1 (no name given)
+  about 29 tokens, root hash of its file 13deaf4177763b90804026a0cca2a7425df0f3322de58eb7576d23b916344092</code></pre></div>
+<p>The <em>root hash</em> is a fingerprint of the whole file. <code>nxdb verify notes/parts/p000001.nxdbp</code> prints the same one after
+<code>root</code>. &quot;No name given&quot; stands there because the four notes were put in without a source. A text that you add with
+<code>nxdb store teach --source my-note</code> shows <code>my-note</code> instead.</p>
+<p><code>cargo</code> makes a folder <code>target</code> and a file <code>Cargo.lock</code> next to the program. You can delete both.</p>
+<h2 id="in-a-project-of-your-own">In a project of your own</h2>
+<p>The library is not on crates.io, the public shelf for Rust libraries. So you name the repository, and one fixed state of
+it. Every state has a long number, the <em>commit</em>. This prints the newest one:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">git ls-remote https://github.com/Shatoshinakamoto/nexus-database HEAD</code></pre></div>
+<p>Put that number in place of <code>COMMIT</code>:</p>
+<div class="code" data-lang="toml" data-title="Cargo.toml of your project"><div class="code-title">Cargo.toml of your project</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-section">[dependencies]</span>
+<span class="hljs-attr">nxdb</span> = { git = <span class="hljs-string">&quot;https://github.com/Shatoshinakamoto/nexus-database&quot;</span>, rev = <span class="hljs-string">&quot;COMMIT&quot;</span> }
+
+<span class="hljs-section">[profile.release]</span>
+<span class="hljs-attr">overflow-checks</span> = <span class="hljs-literal">true</span></code></pre></div>
+<ul>
+<li><strong>Why a fixed commit?</strong> Without <code>rev</code>, <code>cargo</code> takes the newest state whenever it has no lock file, and functions can
+change between two states.</li>
+<li><strong>Why <code>overflow-checks</code>?</strong> With it, a number that grows too large stops the program instead of starting again at zero.
+NEXUS Database is built that way. The library follows the settings of <em>your</em> program, so you have to set it yourself.</li>
+<li><strong>Keep your <code>Cargo.lock</code>.</strong> It records the exact version of every part. Put it under version control and build with
+<code>cargo build --release --locked</code>. The example here has none on purpose: the repository has its own, which is the one
+that gets checked, and a second copy would go out of date without anyone noticing.</li>
+<li><strong>Remove the empty <code>[workspace]</code> table</strong> if you copy our <code>Cargo.toml</code>.</li>
+</ul>
+<h2 id="how-it-works">How it works</h2>
+<ol>
+<li><code>Store::open</code> reads the router file and the <em>sketches</em>, small bit patterns that tell which file can hold which words.
+Your texts stay on the drive. The second value is the most memory, in MB, that the sketches may take.</li>
+<li><code>ComposeCfg</code> holds the settings. The program changes two of them and keeps the rest.</li>
+<li><code>compose</code> picks the files, checks every block it reads against its hash, ranks the texts and shortens them. No
+language model runs.</li>
+<li><code>render</code> turns the result into text that you can hand to a model. The first line says that it is data.</li>
+<li><code>answer.chunks</code> holds the same pieces one by one, with the text, the source, the name and the root hash.</li>
+</ol>
+<p>Open the store once and ask as often as you like. Several threads of your program can share one opened store.</p>
+<h2 id="when-something-is-wrong">When something is wrong</h2>
+<p>Each line is from a real run. On an error the program ends with exit code 1, on wrong use with 2.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What we did</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Left out the question</td>
+<td><code>usage: ask-store STORE_FOLDER &quot;your question&quot;</code></td>
+</tr>
+<tr>
+<td>Named a folder that does not exist, or an empty one</td>
+<td><code>ask-store: i/o error: entity not found</code></td>
+</tr>
+<tr>
+<td>Asked a question of 80,000 characters</td>
+<td><code>ask-store: question must be at most 64 KiB without NUL</code></td>
+</tr>
+<tr>
+<td>Changed one bit in the file with the bread note</td>
+<td><code>warning: 1 file(s) of the store could not be read</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>In the last case the program still answers, with exit code 0, from the files that are whole. The bread note is missing
+from that answer. A program that must not miss anything should treat <code>partitions_unreadable</code> above zero as an error.</p>
+<aside class="callout secure"><p class="callout-title">What protects you here</p><div class="callout-body">
+<ul>
+<li>Every block of a store file is compared with its hash before its text is used. A block that does not fit is refused
+(CWE-345).</li>
+<li>The library checks the settings and the length of the question before it reads anything (CWE-20, CWE-400).</li>
+<li><code>neutralise</code> takes control characters out of names and messages, so a stored text cannot take over your terminal
+(CWE-150). It also breaks up common marks with which chat models separate speakers. <code>render</code> does the same with the
+texts. Invisible characters that turn the direction of writing around stay in.</li>
+<li><code>#![forbid(unsafe_code)]</code> makes the compiler refuse code without memory checks in this program (CWE-119). It does not
+reach into the library. The <a href="../api/rust-crate.html">library page</a> says where the library has such code.</li>
+<li>The program opens no network connection.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>Hashes show damage. They do not show who made the store: someone who rewrites a file can write new hashes too. For that
+there are <a href="../learn/integrity-and-signatures.html">signatures</a>.</li>
+<li>Marking text as data helps a model, but no mark can stop a model from following a sentence it reads.</li>
+<li>An answer is not proof that something fits. With only four notes, a question about <code>zebra quantum</code> brings back the first
+sentence of each note.</li>
+<li>An opened store does not notice when another program teaches or forgets. Until you open it again, the texts of the
+changed file are missing from its answers.</li>
+<li>We checked that <code>cargo</code> finds the library through the <code>git</code> line and fetches it. We built and ran the program with the
+library from the same folder tree.</li>
+<li>The library is young. <a href="../api/rust-crate.html">What is stable and what is not</a> is on its own page.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../api/rust-crate.html">Rust library</a>: every part of it, with the functions you need most.</li>
+<li><a href="../learn/focal-composer.html">How the right sentences are chosen</a>.</li>
+<li><a href="http-client.html">Ask a store over HTTP</a>, if your program is not written in Rust.</li>
+</ul>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/examples/rust-library.page"><code>site/content/examples/rust-library.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../examples/mcp-client.html"><span>Previous</span>Talk to the tool server (Python)</a><span></span></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-need">What you need</a></li><li class="toc-l2"><a href="#the-program">The program</a></li><li class="toc-l2"><a href="#run-it">Run it</a></li><li class="toc-l2"><a href="#in-a-project-of-your-own">In a project of your own</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#when-something-is-wrong">When something is wrong</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

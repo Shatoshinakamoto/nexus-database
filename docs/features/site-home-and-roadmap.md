@@ -73,7 +73,8 @@ node --test site/tools/roadmap.test.mjs
 
 ## 5. Dependencies
 
-Node.js standard library only. Nothing was added, so there was no package to look up.
+`roadmap.mjs` and `home.mjs` use only the Node.js standard library. The builder that calls them needs the packages in
+[configuration/site-tools-package.md](../configuration/site-tools-package.md).
 
 ## 6. Limitations and known risks
 

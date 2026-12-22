@@ -1,7 +1,8 @@
 # `nxdb-partition-v1` file format
 
 **What it is:** the on-disk format of an NXDB partition (row NXDB-10). **Where:** any path, usual extension
-`.nxdbp`. **Read by:** `nxdb::partition::PartitionReader` (`nxdb ls`, `verify`, `cat`, `gguf export`). **Written
+`.nxdbp`. **Read by:** `nxdb::partition::PartitionReader` (`nxdb ls`, `verify`, `cat`, `gguf export`) and, in
+a web page, `site/examples/apps/partition-reader/nxdbp.js`. **Written
 by:** `PartitionWriter` (`nxdb pack`, `gguf import`). Feature page: [features/partitions.md](../features/partitions.md).
 
 ## Layout
@@ -38,13 +39,26 @@ Segment entry:
 | `chunks` | array of hex | exactly `ceil(length / chunk_bytes)` entries | SHA-256 leaf of each chunk |
 | `root` | hex | must equal the tree root of `chunks` | segment root |
 | `attrs` | object | same rules as partition `attrs` | segment attributes |
+| `frames` | array of objects | only with the attribute `codec=zstd`, then one per chunk; absent otherwise | stored form of each chunk, below |
+
+A compressed segment (`codec=zstd`, written by `nxdb store build --compress zstd`) stores its chunks one after another
+from `offset`. `length`, `chunks` and `root` still describe the uncompressed bytes. Each entry of `frames`:
+
+| Key | Type | Rule | Meaning |
+|---|---|---|---|
+| `n` | integer | raw chunk: exactly the chunk's length; zstd: 1..=`chunk_bytes + chunk_bytes / 128 + 1024` | stored bytes |
+| `z` | boolean | | `true` = zstd frame, `false` = the raw chunk (compression did not help) |
+| `h` | hex | 64 lower-case hex | `SHA-256(0x04 || stored bytes)`, checked before the decoder runs |
+
+The partition root covers `chunks`, `length` and `codec`, but not `frames`. A reader that cannot decode zstd can
+compare the stored bytes with `h`, and must not call that a full check.
 
 ## Hashes
 
 - chunk leaf = `SHA-256(0x00 || chunk bytes)` (the last chunk may be short)
 - node = `SHA-256(0x01 || left || right)`; an odd node at any level is carried up unchanged; root of no leaves =
   `SHA-256(0x01)`
-- segment leaf = `SHA-256(0x02 || kind word || 0x00 || name || 0x00 || length (u64 LE) || segment root || attrs JSON)`
+- segment leaf = `SHA-256(0x02 || kind as JSON (the word with its quotes) || 0x00 || name || 0x00 || length (u64 LE) || segment root || attrs JSON)`
 - partition root = `SHA-256(0x03 || tree root of segment leaves || chunk_bytes (u64 LE) || partition attrs JSON)`
 
 "attrs JSON" is `serde_json` output of a key-sorted map (for example `{"a":"1","b":"2"}`).

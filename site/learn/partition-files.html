@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Partition files and the memory cache · NEXUS Database</title>
+<meta name="description" content="What is inside a .nxdbp file, how to make, list, read and check one, when compression helps, and how several questions can share files that are already in memory.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Partition files and the memory cache">
+<meta property="og:description" content="What is inside a .nxdbp file, how to make, list, read and check one, when compression helps, and how several questions can share files that are already in memory.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html" aria-current="page">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Partition files and the memory cache</span></p>
+<article class="content prose">
+<h1 id="partition-files-and-the-memory-cache">Partition files and the memory cache</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The file format, compression and the cache have tests and recorded studies on Linux; format and compression tests also passed on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/sign-and-verify.html">Follow along: Sign a file and check it on another computer</a><a class="pill" href="../reference/features/partitions.html">Full document: Partition files, signatures and GGUF split/join</a><a class="pill" href="../reference/files/nxdb-partition-format.html">Full document: nxdb-partition-v1 file format</a><a class="pill" href="../reference/features/partition-cache.html">Full document: Shared partition cache</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">A parcel with a packing list</p><div class="callout-body">
+<p>Picture a parcel. On top lies a packing list with everything inside, and next to each item stands a fingerprint of that
+item. At the bottom of the list is one fingerprint of the list itself. If someone swaps an item, its fingerprint no
+longer fits. If someone changes the list, the last one no longer fits. A partition file, ending in <code>.nxdbp</code>, is packed in
+the same way, and the program looks at the fingerprints whenever it takes something out.</p>
+</div></aside>
+<h2 id="make-one-and-look-inside">Make one and look inside</h2>
+<p>You need two files of your own. Ours were a picture, <code>photo.jpg</code>, of 200,000 bytes, and this line in <code>bread.txt</code>:</p>
+<div class="code" data-lang="text" data-title="bread.txt"><div class="code-title">bread.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb pack recipes.nxdbp --seg table notes/bread bread.txt --seg extent photos/loaf photo.jpg --chunk-kb 64
+nxdb <span class="hljs-built_in">ls</span> recipes.nxdbp</code></pre></div>
+<p>Each <code>--seg</code> adds one part, called a <em>segment</em>: first its kind, then a name, then the file. <code>nxdb ls</code> prints the
+packing list:</p>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;chunk_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">65536</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;file_len&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">273728</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f503c864...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;notes/bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;table&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;length&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">71</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;chunk_count&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;offset&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">69632</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;photos/loaf&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;extent&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;length&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">200000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;chunk_count&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;offset&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">73728</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Take a part out again, whole or only a piece:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb <span class="hljs-built_in">cat</span> recipes.nxdbp notes/bread
+nxdb <span class="hljs-built_in">cat</span> recipes.nxdbp notes/bread --offset 4 --len 14</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the second line"><div class="code-title">answer to the second line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">500 g of flour</code></pre></div>
+<p>With <code>--out FILE</code> the part goes to a new file and not to the screen. To check everything at once:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, root shortened"><div class="code-title">answer, root shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">200071</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f503c864...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>We changed one character of the text inside the file and asked again. Both <code>nxdb verify</code> and <code>nxdb cat</code> refused:</p>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: segment chunk 0 does not match its hash</code></pre></div>
+<h2 id="what-is-in-the-file">What is in the file</h2>
+<figure class="diagram"><a class="only-dark" href="../diagrams/5385f94a51362358-dark.svg" title="Open the diagram at full size"><img src="../diagrams/5385f94a51362358-dark.svg" alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file." loading="lazy"></a><a class="only-light" href="../diagrams/5385f94a51362358-light.svg" title="Open the diagram at full size"><img src="../diagrams/5385f94a51362358-light.svg" alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file." loading="lazy"></a></figure>
+<ul>
+<li><strong>Header.</strong> 24 bytes: the letters <code>NXDBPRT1</code>, a version number and the length of the list.</li>
+<li><strong>List</strong> (the <em>manifest</em>). Text in JSON form: the name, kind, size and place of each segment and the hash of each
+block.</li>
+<li><strong>Segments.</strong> The content, cut into blocks of equal size. Each segment starts at a multiple of 4,096 bytes, which suits
+drives and memory. Some room is also kept free for the list. That is why small files take more room than their text.</li>
+<li><strong>Hashes.</strong> A <em>hash</em> is a short number computed from data; other data gives another number. The program uses SHA-256.
+The hashes of the blocks give one hash per segment, and those give one for the file: the <em>root</em>. Two files with the
+same root hold the same segments.</li>
+</ul>
+<p>The kinds are <code>extent</code> (plain bytes), <code>table</code>, <code>postings</code>, <code>vectors</code>, <code>graph</code>, <code>spatial</code>, <code>cache</code>, <code>tool</code> and <code>meta</code>.
+They tell a reader what to expect.</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs#L71"><code>DEFAULT_CHUNK</code></a></td><td><code>1 &lt;&lt; 20</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs#L69"><code>MIN_CHUNK</code></a></td><td><code>64 &lt;&lt; 10</code></td><td>Allowed chunk sizes: powers of two from 64 KiB to 64 MiB. Default 1 MiB.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs#L70"><code>MAX_CHUNK</code></a></td><td><code>64 &lt;&lt; 20</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs#L62"><code>MAX_SEGMENTS</code></a></td><td><code>65_536</code></td><td>Most segments in one partition. SECURITY: CWE-400.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs#L60"><code>MAX_MANIFEST_BYTES</code></a></td><td><code>64 &lt;&lt; 20</code></td><td>Largest manifest accepted. SECURITY: bounds JSON parsing work and memory (CWE-400).</td></tr></tbody></table></div>
+<p>A store is a folder of such files. Look into one from the <a href="../tutorials/quickstart-store.html">first tutorial</a>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb <span class="hljs-built_in">cat</span> notes/parts/p000002.nxdbp docs/jsonl</code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">2</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down.&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<h2 id="make-the-files-smaller">Make the files smaller</h2>
+<p>Compression is off by default. Switch it on when you build a store:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl small --compress zstd</code></pre></div>
+<p>The text is then packed with zstd, a common compression method. A block that would not get at least an eighth smaller is
+kept as it is. Hashes are taken from the text before it is packed, so a check works the same way. Later changes keep the
+choice. <code>nxdb pack</code> has no such option.</p>
+<div class="table-wrap"><table><thead><tr><th>13,188 paragraphs of documentation</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Size of the store</td><td>19.36 MB became 10.95 MB</td><td><a href="../reference/research/nxdb-chunk-compression.html">research/nxdb-chunk-compression</a></td></tr><tr><td>Same answers as the store without compression</td><td>300 of 300</td><td><a href="../reference/research/nxdb-chunk-compression.html">research/nxdb-chunk-compression</a></td></tr><tr><td>Middle time for a question after emptying the memory</td><td>53.5 ms, without compression 52.3 ms</td><td><a href="../reference/research/nxdb-chunk-compression.html">research/nxdb-chunk-compression</a></td></tr><tr><td>A language model with 8-bit numbers</td><td>no use: 98.2 % of the size was left</td><td><a href="../reference/research/nxdb-chunk-compression.html">research/nxdb-chunk-compression</a></td></tr></tbody></table></div>
+<p>For the four notes of the tutorial nothing is saved: both stores take 172,223 bytes, because the segments still start at
+multiples of 4,096. An <code>nxdb</code> from before compression cannot read a compressed store.</p>
+<h2 id="keep-parsed-files-in-memory">Keep parsed files in memory</h2>
+<p>When many questions need the same files, the program can keep files that it has already checked and taken apart. This
+cache is off by default. Give it a size in MiB:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span> --cache-mb 64</code></pre></div>
+<p>One single question gains nothing; the cache starts empty with each start of the program. It helps in a program that keeps
+running, such as the <a href="../api/mcp.html">tool server for agents</a> with <code>--cache-mb</code>, or your own Rust program. It serves the
+word search: <code>nxdb store query</code>, and the tool <code>nxdb_store_query</code> of the tool server. <code>nxdb compose</code> reads its files
+without it. If several questions want the same file at the same moment, one reads it and the others wait. When the cache
+is full, a new file is kept only if it is asked for more often than the one it would push out.</p>
+<div class="table-wrap"><table><thead><tr><th>4 agents asking 240,942 texts</th><th>Questions per second</th><th>Study</th></tr></thead><tbody><tr><td>Exact words, no cache</td><td>1,053</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Exact words, 64 MiB cache</td><td>3,190</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Broad topics, no cache</td><td>8.9</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Broad topics, 64 MiB cache</td><td>14.8</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr><tr><td>Broad topics, 64 MiB, first version of the cache</td><td>6.7, slower than no cache; the rule for a full cache fixed it</td><td><a href="../reference/research/nxdb18-partition-cache.html">research/nxdb18-partition-cache</a></td></tr></tbody></table></div>
+<p>These runs used a Linux computer with 4 cores, and the files were already in memory. The gain is saved computing, not a
+faster drive.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pack, list, read, check</td>
+<td>always there</td>
+<td><code>nxdb pack</code>, <code>nxdb ls</code>, <code>nxdb cat</code>, <code>nxdb verify</code></td>
+</tr>
+<tr>
+<td>Checking blocks when reading</td>
+<td>always on</td>
+<td>nothing to do</td>
+</tr>
+<tr>
+<td>Compression of text in a store</td>
+<td>off</td>
+<td><code>--compress zstd</code> when building</td>
+</tr>
+<tr>
+<td>Cache of parsed files, for word search</td>
+<td>off</td>
+<td><code>--cache-mb</code> with <code>nxdb store query</code>, <code>nxdb store batch</code> and <code>nxdb mcp</code></td>
+</tr>
+<tr>
+<td>Reading through a memory map</td>
+<td>library code, no command</td>
+<td><code>VerifiedMap</code> in Rust</td>
+</tr>
+</tbody>
+</table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>The reader sets limits for the list, the names and the sizes before it takes memory (CWE-400).</li>
+<li>A block is compared with its hash before it is handed out (NIST SI-7).</li>
+<li>A new file is written under another name, synced to the drive and only then given its real name. <code>nxdb pack</code> and
+<code>nxdb cat --out</code> refuse a name that is already taken.</li>
+<li>Only checked files enter the cache, and nobody can change them there.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
+new hashes. For that you need <a href="integrity-and-signatures.html">a signature</a>.</li>
+<li>The check covers the list and every block. The empty space between segments is never read and not checked.</li>
+<li><code>nxdb cat</code> checks block by block. If a later block is damaged, it ends with an error, but the good ones before it were
+already written. With <code>--out</code>, delete that unfinished file.</li>
+<li>Nothing is encrypted. Anyone who can open the file can read it.</li>
+<li>The cache counts the text it holds, not every byte of memory around it. <code>nxdb serve</code> has no such option.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>File format, writer and reader: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs" rel="noopener noreferrer" class="src-link">partition.rs</a>, described byte by byte in
+<a href="../reference/files/nxdb-partition-format.html">the format document</a></li>
+<li>Cache: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/cache.rs" rel="noopener noreferrer" class="src-link">cache.rs</a></li>
+<li>Memory map with checks: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition_map.rs" rel="noopener noreferrer" class="src-link">partition_map.rs</a></li>
+<li>Compression of a store: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store.rs" rel="noopener noreferrer" class="src-link">store.rs</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p><a href="../tutorials/sign-and-verify.html">Sign a file</a> so others can see that it came from you, or read
+<a href="storage-physics.html">which file belongs on which drive</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/partition-files.page"><code>site/content/learn/partition-files.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/storage-physics.html"><span>Previous</span>Which data goes on which drive</a><a class="pager-next" href="../learn/wear-budgets.html"><span>Next</span>A daily write budget for each drive</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-one-and-look-inside">Make one and look inside</a></li><li class="toc-l2"><a href="#what-is-in-the-file">What is in the file</a></li><li class="toc-l2"><a href="#make-the-files-smaller">Make the files smaller</a></li><li class="toc-l2"><a href="#keep-parsed-files-in-memory">Keep parsed files in memory</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

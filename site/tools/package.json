@@ -1,0 +1,20 @@
+{
+  "name": "nexus-database-site-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Build-time tools for the NEXUS Database documentation site. Nothing here is shipped to the browser.",
+  "type": "module",
+  "license": "(MIT OR Apache-2.0)",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node check.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "highlight.js": "11.12.0",
+    "katex": "0.19.1",
+    "markdown-it": "15.0.3",
+    "markdown-it-container": "4.0.0",
+    "mermaid": "12.4.0"
+  }
+}

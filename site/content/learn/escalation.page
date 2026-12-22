@@ -1,0 +1,131 @@
+---
+title: When to ask a larger model
+description: Small models are fast but often too sure of themselves. This part turns their certainty into an honest number and says when one question should go to a larger model, once.
+group: Finding and choosing text
+order: 40
+status: partial
+status_note: The rule and the commands work and have tests. It was measured with one small model on Linux, and no other part of this program uses the rule by itself.
+ref: docs/features/escalation.md, docs/files/nxdb-temperatures.md
+lab: nxdb-escalation-policy, nxdb-decision-primitives
+---
+# When to ask a larger model
+
+:::plain The idea
+A young doctor sees a patient and says: "I am 95 % sure." You look at his last twenty cases and see that he was right
+in fifteen of them. So his "95 %" really means 75 %. With that in mind you make a rule: below 90 % he asks the senior
+doctor, but only one time for each patient. If the senior doctor is not sure either, the file is marked "uncertain" and
+nobody goes round in circles.
+:::
+
+## What you need
+
+A small model chooses between options, for example "spam" or "not spam", and gives a chance for each one. That is a
+*decision*. `nxdb` does not run the model. It reads a file with one decision on each line. The `decide` command of the
+separate program `nexus-runtime` writes such files, and so can a script of your own.
+
+```json title="one decision (one line in the file)"
+{"id":"mail-1","answer":0,"result":{"kind":"choice","probs":[0.95,0.05],"logprobs":[-0.0513,-2.9957],"chosen":0,"total_ms":1}}
+```
+
+`probs` are the chances and must add up to 1. `logprobs` are their natural logarithms. `answer` is the right option, if
+you know it. `kind` is `choice`, `score` or `yes_no`.
+
+## Try it
+
+This makes twenty practice decisions. The model says 95 % each time and is wrong in every fourth one. The lines are
+written for the Bash shell; the Windows command prompt does not know them.
+
+```sh
+for i in $(seq 1 20); do
+  if [ $((i % 4)) -eq 0 ]; then right=1; else right=0; fi
+  echo "{\"id\":\"mail-$i\",\"answer\":$right,\"result\":{\"kind\":\"choice\",\"probs\":[0.95,0.05],\"logprobs\":[-0.0513,-2.9957],\"chosen\":0,\"total_ms\":1}}"
+done > practice.jsonl
+nxdb escalate fit practice.jsonl --model small-model --temps temps.json
+```
+
+The answer names a *temperature* of about 2.68. That is the number by which the program divides the logarithms so that
+the certainty fits the facts. Above 1 means: this model is too sure of itself. It is stored in `temps.json`, for this
+model and this kind of decision.
+
+Now two new mails, one with 95 % and one with 99.9 %:
+
+```sh
+cat > new.jsonl <<'END'
+{"id":"mail-21","result":{"kind":"choice","probs":[0.95,0.05],"logprobs":[-0.0513,-2.9957],"chosen":0,"total_ms":1}}
+{"id":"mail-22","result":{"kind":"choice","probs":[0.999,0.001],"logprobs":[-0.001,-6.9078],"chosen":0,"total_ms":1}}
+END
+nxdb escalate decide new.jsonl --model small-model --temps temps.json --threshold 0.9
+```
+
+```json title="answer, shortened and rounded"
+{"decisions": [
+  {"id": "mail-21", "chosen": 0, "confidence": 0.75, "step": "escalate"},
+  {"id": "mail-22", "chosen": 0, "confidence": 0.93, "step": "accept"}
+]}
+```
+
+The model's 95 % has become 75 %, so mail 21 should go to a larger model.
+
+## The rule
+
+| Step | When |
+|---|---|
+| `accept` | The corrected certainty reaches `--threshold` |
+| `escalate` | It does not, and this is the first try |
+| `uncertain` | It does not, and this was the second try (`--attempt 1`) |
+
+There are two more commands:
+
+- `nxdb decide-eval practice.jsonl` reports how often the model was right, how far its certainty was off, and how long
+  it took.
+- `nxdb escalate eval practice.jsonl` learns the temperature from the first half of the file and tests thresholds from
+  0.5 to 0.9 on the second half. Use it with your own decisions before you pick a threshold.
+
+```gen consts names=MIN_FIT_ROWS file=crates/nxdb/src/escalate.rs
+```
+
+## What was measured
+
+One small model with half a billion parameters answered 400 test questions. Half served to find the temperatures. The
+other half, 200 answers of which 65 were wrong, was the test.
+
+```gen measured head="Question|Result"
+Of the least certain 10 % of answers, how many were wrong? | 65.0 %; picking at random would give 32.5 % || | 10 % | 65.0 % | 65.0 % | ;; 32.5 % || docs/research/nxdb7-escalation.md
+Does the temperature help to choose which answers to pass on? | No, the difference is noise || A temperature does not choose better whom to escalate || docs/research/nxdb7-escalation.md
+Threshold 0.9 without a temperature: how many accepted answers were right? | 86.3 %, with 127 of 200 passed on || | 0.9 | 127 / 43.3 % / **86.3 %** | || docs/research/nxdb7-escalation.md
+Threshold 0.9 with a temperature | 90.5 %, with 179 of 200 passed on || 179 / 35.2 % / **90.5 %** || docs/research/nxdb7-escalation.md
+```
+
+In this study a temperature made "90 %" mean about 90 %, but only 21 answers were left to count, so that figure is
+rough. It does not make the model better, and an honest 90 % sends most questions of a very small model to the larger
+one.
+
+:::secure How it is kept safe
+- For a model or kind without a stored temperature, `nxdb escalate decide` writes `error` in place of a step for that
+  decision. The command itself still ends normally, so let your program look for `error`. `--raw` uses the model's own
+  number, and only when you ask for it.
+- With `--attempt 1` the answer is never `escalate`, so a request cannot go round in circles (CWE-835). The program does
+  not remember requests: your own program must give `--attempt 1` for the second answer.
+- `temps.json` is written to a new file first and then renamed (CWE-367). On Linux only you can read it. Temperatures
+  outside 0.05 to 20 are refused.
+:::
+
+:::honest What it does not do
+- **It does not call the larger model.** It prints `escalate`; your program has to act on it.
+- **It was not measured whether the larger model then gives the right answer.** The study only shows that the unsure
+  answers are more often wrong.
+- A temperature belongs to one model, one kind of decision and one way of asking. Fit it again when any of these change.
+- Twenty practice answers are the minimum and give a rough number. Take a few hundred.
+- It works for choices, scores and yes or no, not for free text.
+:::
+
+:::code Where this lives in the code
+- The rule and the stored temperatures: [escalate.rs](repo:crates/nxdb/src/escalate.rs)
+- Reading decisions and finding a temperature: [decision.rs](repo:crates/nxdb/src/decision.rs)
+- Study: [escalation](doc:docs/research/nxdb7-escalation.md)
+:::
+
+## Next
+
+Try thresholds in the [escalation lab](../lab/nxdb-escalation-policy.html), or read how
+[answers get checked citations](notebook-and-roles.html).

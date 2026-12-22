@@ -74,8 +74,9 @@ std, serde =1.0.230, serde_json =1.0.157 (see SECURITY-LOG for the check).
   (`IOCTL_STORAGE_QUERY_PROPERTY`; NVMe bus = `nvme`, seek penalty = `hdd`, none = `ssd`, SD/MMC/virtual =
   `unknown`), its size (`IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`) and the volume's file system; UNC shares are `network`.
   Devices are opened with no access rights (query only), so no administrator is needed and nothing is read from or
-  written to the disk. The device name is `pd<N>` (`pd0_1` for a volume spanning disks). The Windows code is
-  compiled and type-checked in the cloud only; its first real run is PC check NXDB-PC-1 (rerun of NXDB-PC-8).
+  written to the disk. The device name is `pd<N>` (`pd0_1` for a volume spanning disks). The Windows code had its
+  first real run on 2026-12-12 and passed (row NXDB-PC-1 in the
+  [architecture plan](../roadmap/NXDB-ARCHITECTURE-PLAN.md)); each change to it is only compiled in the cloud.
   Other platforms return `unknown`.
 * A probe on a file smaller than RAM without O_DIRECT measures the page cache. Use a file larger than RAM or a
   filesystem with O_DIRECT.

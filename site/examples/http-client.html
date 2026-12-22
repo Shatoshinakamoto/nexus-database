@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask a store over HTTP (Python) · NEXUS Database</title>
+<meta name="description" content="A complete Python program that sends a question to nxdb serve and prints the text it gets back, with its sources. It needs nothing but Python itself.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Ask a store over HTTP (Python)">
+<meta property="og:description" content="A complete Python program that sends a question to nxdb serve and prints the text it gets back, with its sources. It needs nothing but Python itself.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="examples">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html" aria-current="true">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Examples <span class="count">1</span></summary><ul><li><a href="../examples/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>In the browser <span class="count">1</span></summary><ul><li><a href="../examples/partition-reader.html">Partition reader</a></li></ul></details>
+<details class="side-group" open><summary>Programs <span class="count">3</span></summary><ul><li><a href="../examples/http-client.html" aria-current="page">Ask a store over HTTP (Python)</a></li><li><a href="../examples/mcp-client.html">Talk to the tool server (Python)</a></li><li><a href="../examples/rust-library.html">Use the library from Rust</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../examples/index.html">Examples</a><span class="sep">/</span><span>Ask a store over HTTP (Python)</span></p>
+<article class="content prose">
+<h1 id="ask-a-store-over-http-python">Ask a store over HTTP (Python)</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Run by hand on Linux with Python 3.11, 3.12 and 3.13, over plain HTTP and over https. Not run on Windows or macOS, and never between two computers.</span></p><p class="meta-links"><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a></p></div>
+
+<p>This program asks a store that <code>nxdb serve</code> holds open. Copy it, change it, build your own on top of it.</p>
+<aside class="callout plain"><p class="callout-title">Like phoning a library</p><div class="callout-body">
+<p>The store stays with the server, like the books of a library. Your program phones and asks a question. The person at the
+desk first wants to hear a secret word, the <strong>token</strong>, then reads out the lines that fit and says which book they are
+from. Your program never touches the books.</p>
+</div></aside>
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>The <code>nxdb</code> program and the store <code>notes</code> from <a href="../tutorials/quickstart-store.html">Your first store</a>, as it is after
+the second step there. If you went on and taught it a fifth note, that note and more pieces show up below as well.</li>
+<li>Python 3. The program uses only parts that come with Python.</li>
+</ul>
+<h2 id="the-program">The program</h2>
+<p>Save it as <code>http_client.py</code> in the folder that holds <code>notes</code>.</p>
+<div class="code" data-lang="py" data-title="http_client.py"><div class="code-title">http_client.py</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">#!/usr/bin/env python3</span>
+<span class="hljs-string">&quot;&quot;&quot;Ask a NEXUS Database store over HTTP.
+
+File:     site/examples/files/http_client.py (example of the documentation site)
+Purpose:  Sends one question to `nxdb serve` and prints the text it found, with
+          the source of each piece. Copy it and change it.
+Usage:    python3 http_client.py &quot;How long do I bake the bread?&quot;
+          python3 http_client.py QUESTION [--url URL] [--ca CERT.pem]
+                                 [--budget TOKENS] [--timeout SECONDS]
+Inputs:   the command line (your own), the token in the environment variable
+          NXDB_SERVE_TOKEN (secret), the server&#x27;s answer (NOT trusted).
+Outputs:  text on the screen. Exit code 0 = answer, 1 = failed, 2 = wrong use.
+Trust boundary: the network. The answer is checked for size, form and control
+          characters before any of it is shown.
+Security controls:
+  - CWE-214 / CWE-798: the token comes from the environment, never from the
+    command line, and is never printed.
+  - CWE-319: plain HTTP only to 127.0.0.1; every other address needs https.
+  - CWE-295: certificates are always checked; there is no switch to turn it off.
+  - CWE-113: a token or address with line breaks or odd characters is refused.
+  - CWE-400: one time limit for the whole exchange, also when the server sends a
+    single byte now and then, and a limit for the size of the answer.
+  - CWE-150: control characters in the answer are replaced before printing.
+  - CWE-601: redirects are not followed, so the token goes to one address only.
+  - CWE-636: when the server could not read a file of its store, this is said.
+Dependencies: the Python standard library, nothing to install.
+Tried with Python 3.11, 3.12 and 3.13 on Linux.
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> argparse
+<span class="hljs-keyword">import</span> http.client
+<span class="hljs-keyword">import</span> json
+<span class="hljs-keyword">import</span> os
+<span class="hljs-keyword">import</span> queue
+<span class="hljs-keyword">import</span> re
+<span class="hljs-keyword">import</span> ssl
+<span class="hljs-keyword">import</span> sys
+<span class="hljs-keyword">import</span> threading
+<span class="hljs-keyword">import</span> unicodedata
+<span class="hljs-keyword">from</span> urllib.parse <span class="hljs-keyword">import</span> urlsplit
+
+ROUTE = <span class="hljs-string">&quot;/v1/snapshot/query&quot;</span>
+MAX_ANSWER_BYTES = <span class="hljs-number">2</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>  <span class="hljs-comment"># ordinary answers are far smaller</span>
+MAX_QUESTION_BYTES = <span class="hljs-number">64</span> * <span class="hljs-number">1024</span>  <span class="hljs-comment"># the server refuses longer questions</span>
+
+<span class="hljs-comment"># What a status of the server means for the person who runs this program.</span>
+MESSAGES = {
+    <span class="hljs-number">400</span>: <span class="hljs-string">&quot;the server did not accept the question or the budget (64 to 32768)&quot;</span>,
+    <span class="hljs-number">401</span>: <span class="hljs-string">&quot;wrong token. Is NXDB_SERVE_TOKEN the same in both windows?&quot;</span>,
+    <span class="hljs-number">404</span>: <span class="hljs-string">&quot;this server has no such address. Is it really nxdb serve?&quot;</span>,
+    <span class="hljs-number">429</span>: <span class="hljs-string">&quot;too many questions in one minute. Wait a little&quot;</span>,
+    <span class="hljs-number">503</span>: <span class="hljs-string">&quot;the server is busy or cannot read its store&quot;</span>,
+}
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ClientError</span>(<span class="hljs-title class_ inherited__">Exception</span>):
+    <span class="hljs-string">&quot;&quot;&quot;A failure with a message that a person can act on.&quot;&quot;&quot;</span>
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">read_token</span>():
+    <span class="hljs-string">&quot;&quot;&quot;Return the token from the environment.
+
+    Raises ClientError when it is missing or cannot be sent in a header.
+    Security: the message never holds the token itself (CWE-532).
+    &quot;&quot;&quot;</span>
+    token = os.environ.get(<span class="hljs-string">&quot;NXDB_SERVE_TOKEN&quot;</span>, <span class="hljs-string">&quot;&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> token:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;set NXDB_SERVE_TOKEN to the token of the server&quot;</span>)
+    <span class="hljs-comment"># SECURITY: visible ASCII only, so it cannot add a header line (CWE-113).</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(token) &gt; <span class="hljs-number">4096</span> <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">all</span>(<span class="hljs-string">&quot;!&quot;</span> &lt;= c &lt;= <span class="hljs-string">&quot;~&quot;</span> <span class="hljs-keyword">for</span> c <span class="hljs-keyword">in</span> token):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the token may hold only visible ASCII characters&quot;</span>)
+    <span class="hljs-keyword">return</span> token
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">parse_url</span>(<span class="hljs-params">url</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Split an address into (use_tls, host, port).
+
+    Raises ClientError for everything but https://HOST[:PORT] and
+    http://127.0.0.1[:PORT].
+    &quot;&quot;&quot;</span>
+    <span class="hljs-keyword">try</span>:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    <span class="hljs-keyword">except</span> ValueError:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the address is not valid&quot;</span>) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">if</span> parts.scheme <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> (<span class="hljs-string">&quot;http&quot;</span>, <span class="hljs-string">&quot;https&quot;</span>) <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> host:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the address must start with http:// or https://&quot;</span>)
+    <span class="hljs-comment"># A name or password in the address would end up in logs; a path is fixed.</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-string">&quot;@&quot;</span> <span class="hljs-keyword">in</span> parts.netloc <span class="hljs-keyword">or</span> parts.path <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> (<span class="hljs-string">&quot;&quot;</span>, <span class="hljs-string">&quot;/&quot;</span>) <span class="hljs-keyword">or</span> parts.query <span class="hljs-keyword">or</span> parts.fragment:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;give only the server, such as http://127.0.0.1:8787&quot;</span>)
+    <span class="hljs-comment"># SECURITY: names and numbers only, no spaces or odd characters (CWE-20).</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> re.fullmatch(<span class="hljs-string">r&quot;[A-Za-z0-9.:-]+&quot;</span>, host):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the address is not valid&quot;</span>)
+    <span class="hljs-comment"># SECURITY: plain HTTP never leaves this computer (CWE-319). The number is</span>
+    <span class="hljs-comment"># compared, not the name &quot;localhost&quot;, because a name can point elsewhere.</span>
+    <span class="hljs-keyword">if</span> parts.scheme == <span class="hljs-string">&quot;http&quot;</span> <span class="hljs-keyword">and</span> host != <span class="hljs-string">&quot;127.0.0.1&quot;</span>:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;plain http is only for 127.0.0.1; use https&quot;</span>)
+    <span class="hljs-keyword">return</span> parts.scheme == <span class="hljs-string">&quot;https&quot;</span>, host, port
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">in_time</span>(<span class="hljs-params">seconds, work</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Run work() in a second thread and wait for it at most `seconds`.
+
+    Returns what work() returns and raises what it raises. When the time is
+    over it raises TimeoutError.
+    Security: the limit of a connection counts for each single wait only, so a
+    server that sends one byte now and then would never reach it. This limit
+    counts for everything together: finding the server, connecting, the
+    certificate and the whole answer (CWE-400).
+    &quot;&quot;&quot;</span>
+    outcome = queue.Queue()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">run</span>():
+        <span class="hljs-keyword">try</span>:
+            outcome.put((work(), <span class="hljs-literal">None</span>))
+        <span class="hljs-keyword">except</span> Exception <span class="hljs-keyword">as</span> err:  <span class="hljs-comment"># handed on to the caller, not hidden</span>
+            outcome.put((<span class="hljs-literal">None</span>, err))
+
+    <span class="hljs-comment"># A daemon thread cannot keep the program alive after we gave up on it.</span>
+    threading.Thread(target=run, daemon=<span class="hljs-literal">True</span>).start()
+    <span class="hljs-keyword">try</span>:
+        result, err = outcome.get(timeout=seconds)
+    <span class="hljs-keyword">except</span> queue.Empty:
+        <span class="hljs-keyword">raise</span> TimeoutError <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">if</span> err <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+        <span class="hljs-keyword">raise</span> err
+    <span class="hljs-keyword">return</span> result
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">read_limited</span>(<span class="hljs-params">response</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Read the body piece by piece, with a limit for its size.&quot;&quot;&quot;</span>
+    pieces, size = [], <span class="hljs-number">0</span>
+    <span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+        piece = response.read1(<span class="hljs-number">64</span> * <span class="hljs-number">1024</span>)
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> piece:
+            <span class="hljs-keyword">return</span> <span class="hljs-string">b&quot;&quot;</span>.join(pieces)
+        size += <span class="hljs-built_in">len</span>(piece)
+        <span class="hljs-comment"># SECURITY: stop before a huge answer fills the memory (CWE-400).</span>
+        <span class="hljs-keyword">if</span> size &gt; MAX_ANSWER_BYTES:
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the answer is too large&quot;</span>)
+        pieces.append(piece)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">ask</span>(<span class="hljs-params">url, token, question, budget, timeout, ca_file=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-string">&quot;&quot;&quot;Send one question and return the checked answer as a dictionary.
+
+    url: address of the server; token: its token; question: text; budget: how
+    much text may come back, in tokens; timeout: seconds; ca_file: certificate
+    file to trust when the server uses one that you made yourself.
+    Raises ClientError with a clear message when anything goes wrong.
+    &quot;&quot;&quot;</span>
+    use_tls, host, port = parse_url(url)
+    <span class="hljs-keyword">if</span> use_tls:
+        <span class="hljs-keyword">try</span>:
+            <span class="hljs-comment"># SECURITY: checks the certificate and the name (CWE-295).</span>
+            context = ssl.create_default_context(cafile=ca_file)
+        <span class="hljs-keyword">except</span> OSError:
+            <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;cannot read the certificate file of --ca&quot;</span>) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+        <span class="hljs-comment"># nxdb serve speaks TLS 1.3 only, so nothing older is needed.</span>
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        conn = http.client.HTTPSConnection(
+            host, port <span class="hljs-keyword">or</span> <span class="hljs-number">443</span>, timeout=timeout, context=context
+        )
+    <span class="hljs-keyword">else</span>:
+        conn = http.client.HTTPConnection(host, port <span class="hljs-keyword">or</span> <span class="hljs-number">80</span>, timeout=timeout)
+
+    body = json.dumps({<span class="hljs-string">&quot;query&quot;</span>: question, <span class="hljs-string">&quot;budget&quot;</span>: budget}).encode(<span class="hljs-string">&quot;utf-8&quot;</span>)
+    headers = {
+        <span class="hljs-string">&quot;Authorization&quot;</span>: <span class="hljs-string">&quot;Bearer &quot;</span> + token,
+        <span class="hljs-string">&quot;Content-Type&quot;</span>: <span class="hljs-string">&quot;application/json&quot;</span>,
+    }
+    where = <span class="hljs-string">&quot;%s port %d&quot;</span> % (host, conn.port)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">exchange</span>():
+        <span class="hljs-string">&quot;&quot;&quot;Send the question and return (status, body).&quot;&quot;&quot;</span>
+        <span class="hljs-keyword">try</span>:
+            <span class="hljs-comment"># SECURITY: http.client follows no redirect and uses no proxy (CWE-601).</span>
+            conn.request(<span class="hljs-string">&quot;POST&quot;</span>, ROUTE, body, headers)
+            response = conn.getresponse()
+            <span class="hljs-keyword">return</span> response.status, read_limited(response)
+        <span class="hljs-keyword">finally</span>:
+            conn.close()
+
+    <span class="hljs-keyword">try</span>:
+        status, raw = in_time(timeout, exchange)
+    <span class="hljs-keyword">except</span> ConnectionRefusedError:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;nobody answers at %s. Is nxdb serve running?&quot;</span> % where) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">except</span> ssl.SSLCertVerificationError <span class="hljs-keyword">as</span> err:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;certificate not accepted: %s&quot;</span> % err.verify_message) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">except</span> TimeoutError:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;no full answer from %s in time&quot;</span> % where) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">except</span> (OSError, UnicodeError, http.client.HTTPException) <span class="hljs-keyword">as</span> err:
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;talking to %s failed: %s&quot;</span> % (where, <span class="hljs-built_in">type</span>(err).__name__)) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+
+    <span class="hljs-keyword">if</span> status != <span class="hljs-number">200</span>:
+        meaning = MESSAGES.get(status, <span class="hljs-string">&quot;unexpected answer&quot;</span>)
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;%s (status %d)&quot;</span> % (meaning, status))
+    <span class="hljs-keyword">return</span> check_answer(raw)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">check_answer</span>(<span class="hljs-params">raw</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Return the answer when it has the form we expect, else ClientError.
+
+    Security: the answer is data from the network. Its form is checked before
+    use, so a wrong server gives a message and not a crash (CWE-20).
+    &quot;&quot;&quot;</span>
+    <span class="hljs-keyword">try</span>:
+        answer = json.loads(raw.decode(<span class="hljs-string">&quot;utf-8&quot;</span>))
+    <span class="hljs-keyword">except</span> (ValueError, RecursionError):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the answer is not JSON&quot;</span>) <span class="hljs-keyword">from</span> <span class="hljs-literal">None</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(answer, <span class="hljs-built_in">dict</span>) <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(answer.get(<span class="hljs-string">&quot;render&quot;</span>), <span class="hljs-built_in">str</span>):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the answer has a form this program does not know&quot;</span>)
+    sources = answer.get(<span class="hljs-string">&quot;sources&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(sources, <span class="hljs-built_in">list</span>) <span class="hljs-keyword">or</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">all</span>(<span class="hljs-built_in">isinstance</span>(s, <span class="hljs-built_in">dict</span>) <span class="hljs-keyword">for</span> s <span class="hljs-keyword">in</span> sources):
+        <span class="hljs-keyword">raise</span> ClientError(<span class="hljs-string">&quot;the answer has a form this program does not know&quot;</span>)
+    <span class="hljs-keyword">return</span> answer
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">clean</span>(<span class="hljs-params">text</span>):
+    <span class="hljs-string">&quot;&quot;&quot;Replace invisible characters, except line breaks and tabs, by &#x27;?&#x27;.
+
+    Security: stored text could hold codes that change the terminal or the
+    order in which letters are shown (CWE-150).
+    &quot;&quot;&quot;</span>
+    bad = (<span class="hljs-string">&quot;Cc&quot;</span>, <span class="hljs-string">&quot;Cf&quot;</span>, <span class="hljs-string">&quot;Cs&quot;</span>)  <span class="hljs-comment"># control, invisible format, half characters</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-string">&quot;&quot;</span>.join(
+        <span class="hljs-string">&quot;?&quot;</span> <span class="hljs-keyword">if</span> c <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> <span class="hljs-string">&quot;\n\t&quot;</span> <span class="hljs-keyword">and</span> unicodedata.category(c) <span class="hljs-keyword">in</span> bad <span class="hljs-keyword">else</span> c
+        <span class="hljs-keyword">for</span> c <span class="hljs-keyword">in</span> <span class="hljs-built_in">str</span>(text)
+    )
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
+    <span class="hljs-string">&quot;&quot;&quot;Read the command line, ask, print. Returns the exit code.&quot;&quot;&quot;</span>
+    parser = argparse.ArgumentParser(description=<span class="hljs-string">&quot;Ask a store served by nxdb serve.&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;question&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;your question, in quotes&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--url&quot;</span>, default=<span class="hljs-string">&quot;http://127.0.0.1:8787&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;address of the server&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--ca&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;certificate file (PEM) to trust for https&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--budget&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">int</span>, default=<span class="hljs-number">400</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;most tokens to get back&quot;</span>)
+    parser.add_argument(<span class="hljs-string">&quot;--timeout&quot;</span>, <span class="hljs-built_in">type</span>=<span class="hljs-built_in">float</span>, default=<span class="hljs-number">10.0</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&quot;seconds to wait (1 to 120)&quot;</span>)
+    args = parser.parse_args()
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> args.question.strip() <span class="hljs-keyword">or</span> <span class="hljs-built_in">len</span>(args.question.encode(<span class="hljs-string">&quot;utf-8&quot;</span>, <span class="hljs-string">&quot;replace&quot;</span>)) &gt; MAX_QUESTION_BYTES:
+        parser.error(<span class="hljs-string">&quot;the question must hold text, at most 64 KiB&quot;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-number">1</span> &lt;= args.timeout &lt;= <span class="hljs-number">120</span>:
+        parser.error(<span class="hljs-string">&quot;--timeout must be between 1 and 120 seconds&quot;</span>)
+
+    <span class="hljs-comment"># A terminal that cannot show a letter gets a &quot;?&quot; instead of a crash.</span>
+    sys.stdout.reconfigure(errors=<span class="hljs-string">&quot;replace&quot;</span>)
+    <span class="hljs-keyword">try</span>:
+        answer = ask(args.url, read_token(), args.question, args.budget, args.timeout, args.ca)
+    <span class="hljs-keyword">except</span> ClientError <span class="hljs-keyword">as</span> err:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;http_client:&quot;</span>, err, file=sys.stderr)
+        <span class="hljs-keyword">return</span> <span class="hljs-number">1</span>
+    <span class="hljs-comment"># A file that the server could not read is left out of the answer. Say so.</span>
+    <span class="hljs-keyword">if</span> answer.get(<span class="hljs-string">&quot;partitions_unreadable&quot;</span>):
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;warning: the server could not read every file, texts may be missing&quot;</span>, file=sys.stderr)
+    <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> answer[<span class="hljs-string">&quot;sources&quot;</span>]:
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;No text came back for this question.&quot;</span>)
+        <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>
+    <span class="hljs-built_in">print</span>(clean(answer[<span class="hljs-string">&quot;render&quot;</span>]))
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Where each piece came from, with the root hash of its file:&quot;</span>)
+    <span class="hljs-keyword">for</span> source <span class="hljs-keyword">in</span> answer[<span class="hljs-string">&quot;sources&quot;</span>]:
+        name, root = clean(source.get(<span class="hljs-string">&quot;source&quot;</span>)), clean(source.get(<span class="hljs-string">&quot;partition_root&quot;</span>))
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;  [%s] %s  %s...&quot;</span> % (clean(source.get(<span class="hljs-string">&quot;n&quot;</span>)), name, root[:<span class="hljs-number">16</span>]))
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    sys.exit(main())</code></pre></div><p class="src-note">This is the file <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/examples/files/http_client.py"><code>site/examples/files/http_client.py</code></a>, read when the site is built.</p>
+<h2 id="run-it">Run it</h2>
+<p>Make a long random token first. This prints a new one each time. Put yours in place of the capital letters below.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">python3 -c <span class="hljs-string">&quot;import secrets; print(secrets.token_urlsafe(32))&quot;</span></code></pre></div>
+<p>Start the server in the folder that holds <code>notes</code>. It prints nothing and runs until you press Ctrl+C.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+nxdb serve notes</code></pre></div>
+<p>If it ends at once with <code>Address already in use</code>, another program has this port. Then add <code>--addr 127.0.0.1:8788</code> here
+and <code>--url http://127.0.0.1:8788</code> below.</p>
+<p>Open a second window and ask. Both windows need the same token:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+python3 http_client.py <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span></code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.
+
+Where each piece came from, with the root hash of its file:
+  [1] nxdb:home/kitchen/bread/s0#1  13deaf4177763b90...</code></pre></div>
+<p>The <em>root hash</em> is a fingerprint of the whole file. On the computer with the store, <code>nxdb verify notes/parts/p000001.nxdbp</code> prints the same number after <code>root</code>, so you can check which file was read.</p>
+<p>In Windows PowerShell, the line with <code>export</code> is written <code>$env:NXDB_SERVE_TOKEN = &quot;PUT-A-LONG-RANDOM-TOKEN-HERE&quot;</code>.</p>
+<h2 id="when-something-is-wrong">When something is wrong</h2>
+<p>Each of these messages is from a real run. Before each one the program puts its name, <code>http_client:</code>, and it ends with
+exit code 1.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What we did</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stopped the server</td>
+<td><code>nobody answers at 127.0.0.1 port 8787. Is nxdb serve running?</code></td>
+</tr>
+<tr>
+<td>Used another token</td>
+<td><code>wrong token. Is NXDB_SERVE_TOKEN the same in both windows? (status 401)</code></td>
+</tr>
+<tr>
+<td>Asked <code>nxdb snapshot serve</code>, a different server</td>
+<td><code>this server has no such address. Is it really nxdb serve? (status 404)</code></td>
+</tr>
+<tr>
+<td>Gave <code>--budget 10</code></td>
+<td><code>the server did not accept the question or the budget (64 to 32768) (status 400)</code></td>
+</tr>
+<tr>
+<td>Gave <code>--url http://localhost:8787</code></td>
+<td><code>plain http is only for 127.0.0.1; use https</code></td>
+</tr>
+<tr>
+<td>Gave <code>--url &quot;https://my server&quot;</code>, with a space</td>
+<td><code>the address is not valid</code></td>
+</tr>
+<tr>
+<td>Asked a test server that sends one byte every half second</td>
+<td><code>no full answer from 127.0.0.1 port 19202 in time</code></td>
+</tr>
+<tr>
+<td>Asked a test server that sends 3 MB</td>
+<td><code>the answer is too large</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="over-https">Over https</h2>
+<p>The server speaks without encryption only inside one computer. For every other address it needs a certificate, and this
+program needs <code>https</code>. The last step of <a href="../tutorials/snapshot-http-server.html">Serve a store</a> shows how to make the
+two files <code>cert.pem</code> and <code>key.pem</code> yourself. The program trusts such a certificate only when you name its file:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve notes --addr 127.0.0.1:18932 --tls-cert cert.pem --tls-key key.pem
+python3 http_client.py <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span> --url https://127.0.0.1:18932 --ca cert.pem</code></pre></div>
+<p>The answer is the same as above. Without <code>--ca</code> the program refuses: <code>certificate not accepted: self-signed certificate</code>.
+Make the certificate for the name or number that stands in the address, here <code>127.0.0.1</code>.</p>
+<h2 id="how-it-works">How it works</h2>
+<ol>
+<li><strong>It sends one request</strong>, <code>POST /v1/snapshot/query</code>, with your question and a <em>budget</em>: how much text may come back,
+counted in tokens of about four characters. The <a href="../api/http.html">list of routes</a> shows the others.</li>
+<li><strong>The server does the searching.</strong> It picks the files, checks every block it reads and shortens the texts. No language
+model runs there.</li>
+<li><strong>It waits with a limit.</strong> Connecting and reading together may take 10 seconds, or what you give with <code>--timeout</code>. It
+takes at most 2 MB.</li>
+<li><strong>It checks the form</strong> of the answer before it uses any of it, and prints the text. If the server could not read one
+of its files, a warning says so, because texts may be missing then.</li>
+</ol>
+<p>To give the text to a model, take the value of <code>render</code>. Its first line says that what follows is data to read and not
+instructions to follow.</p>
+<aside class="callout secure"><p class="callout-title">What protects you here</p><div class="callout-body">
+<ul>
+<li>The token comes from the environment, not from the command line, where other users of the computer could see it
+(CWE-214). The program never prints it.</li>
+<li>Plain HTTP goes to <code>127.0.0.1</code> only, so the token crosses no network unprotected (CWE-319).</li>
+<li>With <code>https</code>, the certificate and the name are always checked, and only TLS 1.3 is used (CWE-295).</li>
+<li>Redirects are not followed, so the token goes to the address you gave and to no other (CWE-601).</li>
+<li>Limits for time and size, and a check of the form, protect the program from a broken server (CWE-400, CWE-20).</li>
+<li>Control characters in the answer become question marks, so a stored text cannot take over your terminal (CWE-150).</li>
+<li>Give a program that only asks its own weaker token: set <code>NXDB_SERVE_READER_TOKEN</code> to a second value when you start the
+server, and use that value here. With it a program can ask, but it cannot put packs of skills on the server.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>An answer is not proof that something fits. The four notes are so few that a question about <code>zebra quantum</code> also
+brought back text: the first sentence of each note. Read what you get.</li>
+<li>Every question opens a new connection. That is simple, and slow when you have thousands of questions.</li>
+<li>It cannot teach or forget. <code>nxdb serve</code> has no address for that.</li>
+<li>It does not try again by itself. The server allows 120 questions a minute with the main token and 600 with the reader
+token, and answers with status 429 above that.</li>
+<li>After <code>nxdb store teach</code> or <code>forget</code>, run <code>nxdb store compact notes</code> or start the server again, so that it answers from
+the new state.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../tutorials/snapshot-http-server.html">Serve a store</a>, step by step.</li>
+<li><a href="../api/http.html">All web addresses</a> of the server.</li>
+<li><a href="mcp-client.html">Talk to the tool server</a>, the same idea for agents and without a network.</li>
+</ul>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/examples/http-client.page"><code>site/content/examples/http-client.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../examples/partition-reader.html"><span>Previous</span>Partition reader</a><a class="pager-next" href="../examples/mcp-client.html"><span>Next</span>Talk to the tool server (Python)</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-need">What you need</a></li><li class="toc-l2"><a href="#the-program">The program</a></li><li class="toc-l2"><a href="#run-it">Run it</a></li><li class="toc-l2"><a href="#when-something-is-wrong">When something is wrong</a></li><li class="toc-l2"><a href="#over-https">Over https</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+---
+title: Branches for knowledge
+description: Record what a store holds, try changes on a copy, compare the two and bring back only what you want. It works like branches in git, but for the texts of a store.
+group: History, branches and sharing
+order: 20
+status: tested
+status_note: The commands and the merge rules have tests and were run on Linux for this page; no run on Windows is recorded for them.
+ref: docs/features/knowledge-branches.md, docs/commands/nxdb-branch.md
+tutorial: knowledge-branches
+---
+# Branches for knowledge
+
+:::plain Two copies of a cookbook
+Two friends start with the same cookbook. One tries out new recipes, the other keeps cooking from the old one. After a
+month they lay both books side by side. Recipes that only one of them changed are easy: take the new version. If both
+changed the same recipe in different ways, they have to talk. A branch is one of these two books, and the list of
+differences is made for you.
+:::
+
+## Try it
+
+Make a new folder and copy `corpus.jsonl` with the four notes from the
+[first tutorial](../tutorials/quickstart-store.html) into it. Build a fresh store, make a place for the history and
+record what the store holds now:
+
+```sh
+nxdb store build corpus.jsonl notes
+nxdb branch init history
+nxdb branch snapshot history main notes -m "four notes"
+nxdb branch create history try-oven
+```
+
+`history` is a new folder. `main` is the first branch, and `snapshot` writes one *commit* on it: a dated list of every
+document in the store. `create` starts a second branch at the same commit. That copies no documents.
+
+Now copy the store folder, change the copy, and record it on the new branch:
+
+```sh
+cp -r notes trial
+echo "The old oven needs 45 minutes for the bread." | nxdb store teach trial --leaf home/kitchen/bread --file -
+nxdb store forget trial 3
+nxdb branch snapshot history try-oven trial -m "old oven, no tomatoes"
+nxdb branch diff history main try-oven
+```
+
+```json title="answer to the last line"
+{
+  "added": ["home/kitchen/bread#5"],
+  "modified": [],
+  "removed": ["home/garden/tomatoes#3"]
+}
+```
+
+Each name is the topic, then the number of the document. If you like the change, merge it and apply it to the real store:
+
+```sh
+nxdb branch merge history try-oven main
+nxdb branch apply history main notes --from trial --dry-run
+nxdb branch apply history main notes --from trial
+```
+
+The dry run prints the plan and writes nothing. The last line ends with `"matches": true`: the store `notes` now holds
+exactly what `main` says. It knows about the old oven, and the tomatoes are gone.
+
+## How it works
+
+```mermaid alt="The branch main starts with four notes. The branch try-oven starts at the same point and gets a new list. A merge brings the changes back to main, and apply changes the store so that it matches."
+flowchart LR
+  S["Store notes"] -- "snapshot" --> A["main: four notes"]
+  A -- "create" --> B["try-oven"]
+  T["Store trial"] -- "snapshot" --> B
+  B -- "merge" --> M["main: the merged list"]
+  M -- "apply" --> S2["Store notes, changed to match"]
+```
+
+- **A commit** is one small file. For each document it holds the name and the SHA-256 hash of its text, not the text. It
+  also names the commit before it. The name of the file is the hash of its own content, so one commit id stands for the
+  whole history behind it.
+- **A branch** is a file with one commit id in it.
+- **A merge** looks for the last commit that both branches share and compares both sides with it. If only one side
+  changed a document, that change is taken, also if it was removed. If both made the same change, it is kept once.
+- **A conflict** is a document that both sides changed in different ways. Then nothing is merged, and you see the names:
+
+```text title="answer, shortened"
+  "outcome": "conflicts",
+  "conflicts": [ "home/kitchen/bread#6" ]
+nxdb: 1 conflicting keys; nothing merged
+```
+
+You decide with `--strategy ours` (keep the side you merge into) or `--strategy theirs` (take the other side). It
+counts for every conflict of this merge, so read the list first. In our conflict the other branch was `new-oven`; the
+[tutorial](../tutorials/knowledge-branches.html) makes one step by step:
+
+```sh
+nxdb branch merge history new-oven main --strategy theirs -m "keep the new oven"
+```
+
+- **Apply** compares the store with the commit, forgets what should go and teaches what is missing. It finds the texts
+  by their hash, in the store itself or in the stores you name with `--from`. If one text is nowhere to be found, it
+  stops before it writes anything.
+
+## Like git, and not like git
+
+| | git | `nxdb branch` |
+|---|---|---|
+| A commit names its parents | yes | yes |
+| Making a branch copies nothing | yes | yes |
+| Three-way merge with a list of conflicts | yes | yes |
+| The history holds the content | yes | no, only names and hashes; the texts stay in the stores |
+| Two edits inside one document are combined | often | never; a document is taken whole |
+| You switch a folder to a branch | `git checkout` | `nxdb branch apply` changes a store to match |
+| Send a history to another computer | `git push` | no command; copy the folder |
+
+You can also record a single file, here `rule.md`, under a name of your choice, without a store:
+
+```sh
+nxdb branch commit history try-oven --put rules/receipts rule.md -m "draft rule"
+nxdb branch log history main
+nxdb branch verify history
+```
+
+`log` lists the commits of a branch, newest first. For a merge it shows the merge itself and goes on with the branch
+that was merged into. `verify` reads all commits again and compares each with its name. We changed one word in a commit
+to see it fail; the answer says that the commit `does not match its hash (changed on disk)`.
+
+A branch with names like `rules/receipts` cannot be applied to a store, because a store needs a topic and a number.
+
+```gen cli prefix="nxdb branch"
+```
+
+```gen consts names=MAX_DOCS,MAX_KEY,MAX_BRANCH,MAX_MESSAGE file=crates/nxdb/src/knowledge_branch.rs
+```
+
+:::secure How it is kept safe
+- Every commit is compared with its own name when it is read. A changed one is refused (CWE-345, NIST SI-7).
+- Branch names may hold letters, digits, dot, underscore and dash, so a name cannot point outside the folder (CWE-22).
+- One writer at a time. A branch moves only if it still stands where the command found it (CWE-362).
+- Only your own account can open the folder and its files (NIST AC-3).
+- `apply` checks each text against its hash, and compares the store with the commit again at the end.
+:::
+
+:::honest What it does not do
+- The history cannot bring back a text that no store holds any more. Keep the store you recorded, or a copy of it.
+- Two copies that learn on their own give their new texts the same numbers. Within one topic a merge then shows a
+  conflict; in two topics the merge passes and `apply` refuses with a line like `two catalog keys use id 7`. Choose
+  the numbers yourself with `--id` when you teach in two places.
+- `apply` makes the store match exactly: what is not on the branch is forgotten. Try `--dry-run` first.
+- `apply` makes many small edits, not one. If it is cut off, run it again; `"matches"` tells you when it is done.
+- The source label of a text (`--source`) is not carried over by `apply`.
+- Commits are not signed, and `nxdb sign` does not take them. Someone who can rewrite the whole folder can write a new history. Note the id of the last
+  commit in another place, so you can compare it.
+- A command that crashed can leave the file `lock` behind. Remove it when no other `nxdb branch` runs.
+:::
+
+:::code Where this lives in the code
+- Commits, branches, merge: [knowledge_branch.rs](repo:crates/nxdb/src/knowledge_branch.rs)
+- Changing a store to match: [branch_apply.rs](repo:crates/nxdb/src/branch_apply.rs)
+- Every option and exit code: [command page](doc:docs/commands/nxdb-branch.md)
+:::
+
+## Next
+
+Go through it with two stores and a conflict in the [branches tutorial](../tutorials/knowledge-branches.html), or read
+[how one edit works](edits-and-history.html).

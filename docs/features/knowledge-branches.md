@@ -71,7 +71,8 @@ the lock file clean on 2026-12-20 (`cargo audit --deny warnings`).
   running it again finishes it. Document sources (citations) are not carried over by an apply.
 - The lock is a plain file: a crashed writer leaves it behind; remove `lock` after checking no writer runs.
 - Commits are not signed; integrity is against accidental or local edits, not against someone who can rewrite the
-  whole folder. Sign a head id with `nxdb sign` when it leaves the machine.
+  whole folder. `nxdb sign` signs partition files (`.nxdbp`), not commit ids: to share a state with a signature, make a
+  snapshot of the applied store with `nxdb snapshot create --key-dir DIR`.
 
 ## Troubleshooting
 | Message | Fix |
@@ -79,5 +80,5 @@ the lock file clean on 2026-12-20 (`cargo audit --deny warnings`).
 | `another writer holds the branch repository lock` | wait, or remove `<repo>/lock` if no `nxdb branch` runs |
 | `commit … does not match its hash` | the file was changed; restore it from a copy (`verify` lists the first bad one) |
 | `branch … changed while this command ran` | run the command again |
-| `partition … failed its check` on snapshot | run `nxdb store verify` on the store first |
+| `partition … failed its check` on snapshot | run `nxdb verify <store>/parts/<file>` on the file that is named, and restore it from a copy |
 | `nothing changed` | the commit would not change the catalog |

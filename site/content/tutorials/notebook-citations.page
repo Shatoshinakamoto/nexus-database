@@ -1,0 +1,197 @@
+---
+title: Ask questions with checked citations
+description: Import a document, get a prompt for a model, and let the program decide which sentences of the answer may name a source. You play the model. About ten minutes.
+group: Stores
+order: 30
+status: partial
+status_note: Every command was run on Linux with the answers shown. The program calls no model; here the answer is written by hand.
+ref: docs/commands/nxdb-notebook.md, docs/features/notebook-and-roles.md
+---
+# Ask questions with checked citations
+
+You put a short handbook into a store, ask a question about it, write an answer with one mistake and one invention, and
+see which sentences get a source. You need the `nxdb` program; the [tutorials page](index.html) shows how to build it.
+Work in an empty folder.
+
+:::plain Why check a citation?
+Language models write footnotes as easily as they write anything else, and a footnote can be wrong. Think of a teacher
+who takes the book, looks up each sentence of an essay and strikes out the footnotes that do not fit. In this tutorial
+the program is the teacher. It throws away the source marks of the model and sets its own.
+:::
+
+::::step Build a store
+Save these four notes as `corpus.jsonl`. They are the ones from the [first tutorial](quickstart-store.html).
+
+```json title="corpus.jsonl"
+{"id": 1, "l1": "home", "l2": "kitchen", "l3": "bread", "shard": "home/kitchen/bread/s0", "text": "Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees."}
+{"id": 2, "l1": "home", "l2": "kitchen", "l3": "coffee", "shard": "home/kitchen/coffee/s0", "text": "Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down."}
+{"id": 3, "l1": "home", "l2": "garden", "l3": "tomatoes", "shard": "home/garden/tomatoes/s0", "text": "Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week."}
+{"id": 4, "l1": "work", "l2": "server", "l3": "backup", "shard": "work/server/backup/s0", "text": "The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."}
+```
+
+```sh
+nxdb store build corpus.jsonl notes
+```
+::::
+
+::::step Import a document
+Save this as `washing-machine.md`. Lines that start with `#` are headings; the format is called Markdown.
+
+```md title="washing-machine.md"
+# Washing machine handbook
+
+## First use
+Take out the four transport bolts at the back. Run one wash at 60 degrees without clothes.
+
+## Error codes
+Code E18 means that the water does not drain. Clean the filter behind the small door at the front. Code E17 means that no water comes in. Open the tap and check the hose.
+
+## Care
+Clean the filter every three months. Leave the door open after a wash, so that the drum can dry.
+```
+
+```sh
+nxdb store import notes washing-machine.md --leaf home/laundry
+```
+
+```json title="answer, shortened"
+{
+  "topic": "home/laundry",
+  "source": "washing-machine.md",
+  "doc_ids": [5],
+  "new": 1,
+  "parts": 1
+}
+```
+
+The whole handbook fits into one passage, number 5. A longer document is cut into several.
+::::
+
+::::step Get the question ready for a model
+```sh
+nxdb notebook prompt notes "What does code E18 mean and what should I do?" --doc washing-machine.md > prompt.json
+```
+
+`--doc` names the document that may be used. Open `prompt.json` in a text editor. The part called `prompt` is the text
+for the model. Here `...` stands for the handbook:
+
+```text title="the part called prompt, shortened, with real line breaks and the first line wrapped"
+Answer the question using ONLY the passages below. Write 1 to 3 short sentences. End every sentence
+with the passage label it comes from, like [S1]. If the passages do not contain the answer, reply
+exactly: Not in the sources.
+
+PASSAGES:
+[S1] (washing-machine.md)
+...
+
+QUESTION: What does code E18 mean and what should I do?
+ANSWER:
+```
+
+`S1` is the name of the first passage. With longer or more documents you see up to six.
+::::
+
+::::step Write the answer yourself
+Normally a model does this part. `nxdb` does not call one: you copy the text called `prompt` from `prompt.json`, where
+`\n` stands for a new line, paste it into the chat window of a model you use, and save its reply as `answer.txt`. If the
+model runs on someone else's computer, the passages leave yours.
+
+For this tutorial you are the model. This answer has two right sentences, one with a wrong number and one invention.
+Save it with a text editor:
+
+```text title="answer.txt"
+Code E18 means that the water does not drain. [S1]
+Clean the filter behind the small door at the front. [S1]
+Then run one wash at 90 degrees. [S1]
+A new pump costs 120 euros. [S1]
+```
+
+The file must be plain text in UTF-8, the usual form. If the next step stops with `text is not UTF-8`, your program saved
+it in another form. Writing it with `>` in Windows PowerShell 5 does that.
+::::
+
+::::step Check it
+Use the same question and the same document as before. The program looks for the passages again itself.
+
+```sh
+nxdb notebook check notes "What does code E18 mean and what should I do?" --doc washing-machine.md --answer-file answer.txt
+```
+
+```text title="answer, only the part called markdown, with real line breaks"
+Code E18 means that the water does not drain. [S1]
+Clean the filter behind the small door at the front. [S1]
+Then run one wash at 90 degrees. _(not found in your sources)_
+A new pump costs 120 euros. _(not found in your sources)_
+
+Sources:
+- [S1] washing-machine.md (home/laundry, passage 5)
+```
+
+Every sentence came with the mark `[S1]`, and the program removed all four. It then set its own. The handbook says 60
+degrees, so the third sentence has no source. It knows nothing about a pump. Both stay in the answer, so you can see what
+the model claimed. For programs there is also a list called `sentences`, with `cite` and `passage_id` for each one.
+::::
+
+::::step Open the passage
+The source line says `passage 5`. This shows what is really written there:
+
+```sh
+nxdb notebook passage notes 5
+```
+
+```json title="answer, text shortened"
+{
+  "id": 5,
+  "partition_root": "de1bcfc2...",
+  "source": "washing-machine.md",
+  "text": "... Code E18 means that the water does not drain. ...",
+  "topic": "home/laundry"
+}
+```
+
+`partition_root` is a hash of the file that holds the passage, a short number computed from its content.
+::::
+
+::::step See what the check cannot see
+Now a mistake without digits. The handbook says every three months. Save this second answer:
+
+```text title="answer2.txt"
+Clean the filter every six months. [S1]
+```
+
+```sh
+nxdb notebook check notes "How often should I clean the filter?" --doc washing-machine.md --answer-file answer2.txt
+```
+
+```text title="answer, only the first line of markdown"
+Clean the filter every six months. [S1]
+```
+
+It gets a source although it is wrong. The check compares words. It looks for numbers written in digits. Of the other
+words it leaves out small ones like "the" and those of your question, and at least 60 % of the rest must be in the
+passage. Here "every" and "months" are there, "six" is not, and two out of three are enough. So a source tells you where
+to look. It does not say that the sentence is true. Open the passage when it matters.
+::::
+
+::::step Ask something the document does not know
+```sh
+nxdb notebook prompt notes "How long is the guarantee?" --doc washing-machine.md
+```
+
+The answer says `"refused": true`, and `shown` is an empty list. The document has none of the words that count in this
+question, so there is nothing to give to a model.
+::::
+
+:::honest What this tutorial leaves out
+- No model took part here, and none in the recorded studies.
+- The check knows words, not truth. A source is no proof that a number or a "not" is right.
+- A true sentence in very different words is marked as not found.
+- If the handbook is wrong, the cited answer is wrong too.
+- `nxdb mcp` and `nxdb serve`, the ways in for agents and other programs, do not offer the notebook.
+:::
+
+## Next
+
+- [Answers with checked citations](../learn/notebook-and-roles.html): the guide, with the rules, limits and measurements.
+- [Import longer documents and other formats](../learn/research-cache.html).
+- [Sign a file and check it on another computer](sign-and-verify.html).

@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hybrid Word-Pair Router &amp; Bit-Sliced Sketches · NEXUS Database</title>
-<meta name="description" content="How NXDB routes queries across thousands of partitions in 4.9 ms using word-pair Bloom sketches and NVMe bit-sliced spill files.">
+<title>How a question finds its files · NEXUS Database</title>
+<meta name="description" content="Before anything is read, a router works out which few files of a store can hold the words of your question. How it does that, and when it misses.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Hybrid Word-Pair Router &amp; Bit-Sliced Sketches">
-<meta property="og:description" content="How NXDB routes queries across thousands of partitions in 4.9 ms using word-pair Bloom sketches and NVMe bit-sliced spill files.">
+<meta property="og:title" content="How a question finds its files">
+<meta property="og:description" content="Before anything is read, a router works out which few files of a store can hold the words of your question. How it does that, and when it misses.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,37 +31,138 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html" aria-current="page">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html" aria-current="page">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>How a question finds its files</span></p>
 <article class="content prose">
+<h1 id="how-a-question-finds-its-files">How a question finds its files</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Tested and measured on Linux, on one set of encyclopedia texts. The large run was not repeated on Windows.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-branch-router.html">See it move: Hybrid router: word-pair sketch first, topics second</a><a class="pill pill-lab" href="../lab/nxdb-partition-sketches.html">See it move: Word-pair sketches per partition and their RAM cap</a><a class="pill pill-lab" href="../lab/nxdb-sliced-sketches.html">See it move: Sliced sketch: filter rows read from disk when RAM is short</a><a class="pill" href="../tutorials/quickstart-store.html">Follow along: Your first store</a><a class="pill" href="../reference/features/router.html">Full document: Partition router</a><a class="pill" href="../reference/features/sliced-sketch.html">Full document: Sliced sketch: the sketch path when sketches pass the RAM cap</a><a class="pill" href="../reference/research/nxdb5-router-bench.html">Full document: NXDB-5: branching router benchmark (1,313 partitions)</a></p></div>
 
-<h1>Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</h1>
-<aside class="callout plain"><p class="callout-title">Like lightning finding the path of least resistance</p><div class="callout-body"><p>When a store has thousands of partitions, opening every file kills latency. NXDB gives each partition a compact word-pair Bloom sketch. When all sketches fit in RAM, routing takes microseconds; when a huge archive exceeds your RAM cap, NXDB transposes the sketches into a bit-sliced NVMe file so a query reads only the exact bit-planes for its query words in <strong>4.9 ms p50</strong>.</p></div></aside>
-<h2 id="why-word-pairs-beat-single-term-routing">Why Word-Pairs Beat Single-Term Routing</h2>
-<p>Single-word routers suffer high false-positive rates on common words. Hashing normalized adjacent and window word pairs dramatically sharpens selectivity while falling back cleanly to top-20 topic sketches on single-keyword queries (<code>NXDB-5</code>).</p>
-<h2 id="bit-sliced-nvme-layout-nxdb-5c-">Bit-Sliced NVMe Layout (<code>NXDB-5c</code>)</h2>
-<p>In standard row-major layout, checking <code>k = 4</code> Bloom bit positions across <code>P = 8,192</code> partitions touches <code>8,192</code> scattered locations. Transposing the matrix so bit position <code>b</code> across all partitions is contiguous turns routing into <code>k</code> tiny 1 KiB positional NVMe reads!</p>
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>Picture a cupboard with a thousand folders. On the front of each folder sticks a small card that says which words
+stand next to each other inside. You do not open a thousand folders: you look at the cards and open the one or two
+that fit. The cards are short, so sometimes you open a folder for nothing. When no card fits, you go to the shelf
+that sounds right, for example &quot;kitchen&quot;. The <em>router</em> does this with the files of a store.</p>
+</div></aside>
+<h2 id="try-it">Try it</h2>
+<p>The examples use the store <code>notes</code> of the <a href="../tutorials/quickstart-store.html">first tutorial</a>, freshly built: four
+short notes in four files.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store query notes <span class="hljs-string">&quot;first Monday of the month&quot;</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;path&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sketch&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;order&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partitions_selected&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partitions_read&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>One of the four files was opened. <code>path</code> tells which way the router took. <code>nxdb compose</code> uses the same router and also
+<a href="focal-composer.html">picks the sentences</a>.</p>
+<h2 id="the-three-ways">The three ways</h2>
+<figure class="diagram"><a class="only-dark" href="../diagrams/3d16deade97c9d6f-dark.svg" title="Open the diagram at full size"><img src="../diagrams/3d16deade97c9d6f-dark.svg" alt="The question&#39;s word pairs are compared with the sketch of each file. If 1 to 64 files fit, they are read. Otherwise the router chooses the 20 most likely topics. If the whole question is not found as written, it looks for the rarest run of words." loading="lazy"></a><a class="only-light" href="../diagrams/3d16deade97c9d6f-light.svg" title="Open the diagram at full size"><img src="../diagrams/3d16deade97c9d6f-light.svg" alt="The question&#39;s word pairs are compared with the sketch of each file. If 1 to 64 files fit, they are read. Otherwise the router chooses the 20 most likely topics. If the whole question is not found as written, it looks for the rarest run of words." loading="lazy"></a></figure>
+<ol>
+<li><strong>Sketches.</strong> A store cuts your texts into files called <em>partitions</em>. For each one it keeps a <em>sketch</em>, a Bloom
+filter: a small pattern of bits that remembers pairs of neighbouring words, such as &quot;first monday&quot;. Capitals and
+punctuation do not count. A sketch can say &quot;maybe&quot; by mistake, but never &quot;no&quot; when the pair is there. If 1 to 64
+files may hold every pair of the question, the router takes those.</li>
+<li><strong>Topics.</strong> Otherwise it compares single words. For each topic it counted how often each word occurs, and from that
+it works out which topics fit the question best. This is called naive Bayes. It takes the best 20.</li>
+<li><strong>The rarest run.</strong> A question like &quot;When should I plant tomatoes?&quot; stands in no text word for word. So the program
+also looks for the rarest piece of it, here &quot;plant tomatoes&quot;. <code>path</code> then says <code>span</code>.</li>
+</ol>
+<p><code>nxdb store query</code> lists the files of the topic way but opens them only with <code>--read-topics</code>. <code>nxdb compose</code> looks for
+the rarest run first, and opens the best topic files when it finds none.</p>
+<p>Chosen files are read in order of chance divided by reading time, so a likely, small file comes first.</p>
+<h2 id="when-memory-is-short">When memory is short</h2>
+<p>Sketches normally sit in memory. For a store with very many files you can make one extra file:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store slice notes</code></pre></div>
+<p>This writes <code>sketch-sliced.nxdbp</code>. It holds the same sketches turned on their side, so that one question reads only a
+few rows from the drive. The router then chooses the same files without loading every sketch.</p>
 <div class="table-wrap"><table>
-  <thead><tr><th>Metric (241k DBpedia Corpus)</th><th>Legacy <code>catdb</code></th><th><code>nxdb</code> Hybrid Router</th><th>Gain</th></tr></thead>
-  <tbody>
-    <tr><td>Build wall time</td><td>35 min</td><td><strong>20 s</strong></td><td><strong>105&times; faster</strong></td></tr>
-    <tr><td>On-disk store size</td><td>794 MB</td><td><strong>250 MB</strong></td><td><strong>3.2&times; smaller</strong></td></tr>
-    <tr><td>Known-item routing hit rate</td><td>54.9%</td><td><strong>99.1%</strong></td><td><strong>+44.2 pp</strong></td></tr>
-    <tr><td>Bit-sliced NVMe cold route p50</td><td>N/A</td><td><strong>4.9 ms</strong></td><td>Bounded RAM cap</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sketches and topics</td>
+<td>On in every store</td>
+<td>Nothing to do. <code>--sketch-bits</code> at <code>nxdb store build</code> sets their size</td>
+</tr>
+<tr>
+<td>Memory limit for sketches</td>
+<td>1,024 MiB</td>
+<td><code>--sketch-ram-mb N</code>. Over the limit and without the extra file, only topics and rare words are left</td>
+</tr>
+<tr>
+<td>Sliced sketches</td>
+<td>Off until you make the file</td>
+<td><code>nxdb store slice &lt;store&gt;</code>, then used by itself</td>
+</tr>
+<tr>
+<td>Trying other word forms</td>
+<td>Off</td>
+<td><code>--variants 8</code> at <code>nxdb store query</code>; English endings only</td>
+</tr>
+</tbody>
 </table></div>
-<p>See <a href="../reference/features/router.html"><code>docs/features/router.md</code></a>, <a href="../reference/features/sliced-sketch.html"><code>docs/features/sliced-sketch.md</code></a>, and <a href="../lab/nxdb-sliced-sketches.html">Visual Lab: Bit-Sliced NVMe Sketch Spill</a>.</p>
-</article>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/router.rs#L49"><code>DEFAULT_SKETCH_BITS</code></a></td><td><code>4</code></td><td>Default sketch size: 4 bits per word pair (about 15 % false positives per pair, but a query tests several pairs). Measured on 1,313 DBpedia partitions (docs/research/nxdb5-router-bench.md): same recall as 10 bits, 1.8 instead of 1.78 partitions read per known-item query, 2.5x less RAM.</td></tr></tbody></table></div>
+<h2 id="what-was-measured">What was measured</h2>
+<p>The store held 240,942 encyclopedia texts in 1,313 files. &quot;Found&quot; means that the router chose the right file or topic;
+in the third row, that the text itself was found.</p>
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Found</th><th>Files chosen, on average</th><th>Study</th></tr></thead><tbody><tr><td>Ten words copied from a text</td><td>100 %</td><td>1.81 of 1,313</td><td><a href="../reference/research/nxdb5-router-bench.html">research/nxdb5-router-bench</a></td></tr><tr><td>Four words copied from a text</td><td>97.40 %</td><td>27.7</td><td><a href="../reference/research/nxdb5-router-bench.html">research/nxdb5-router-bench</a></td></tr><tr><td>The same, really read, without opening topic files</td><td>86.95 %</td><td>7.8</td><td><a href="../reference/research/nxdb5-router-bench.html">research/nxdb5-router-bench</a></td></tr><tr><td>A text on a known topic, in new words</td><td>95.70 %</td><td>187.9</td><td><a href="../reference/research/nxdb5-router-bench.html">research/nxdb5-router-bench</a></td></tr><tr><td>The same new texts, one topic only</td><td>76.00 %</td><td>9.3</td><td><a href="../reference/research/nxdb5-router-bench.html">research/nxdb5-router-bench</a></td></tr></tbody></table></div>
+<p>So copied words are cheap to find and new wording is not: there the router chooses many files. The new texts were about
+70 words long, not short questions. A fourth way, walking down the tree of topics, missed more, so no store command
+uses it.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Every block is compared with its hash before use, and the router file lists the expected hash of each partition. A
+changed or swapped file is left out and named under <code>partitions_unreadable</code> (CWE-345, NIST SI-7).</li>
+<li>If a row of the sliced sketch fails its check, no file is ruled out by it.</li>
+<li>Building sets limits on the input: 4 GiB, a million lines, 64 KiB for one line (CWE-400). Topic names may hold only
+letters, digits, <code>_</code> and <code>/</code> (CWE-20).</li>
+<li>A hash shows that a file is unchanged, not who made it. For that, <a href="integrity-and-signatures.html">sign it</a>.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not find</p><div class="callout-body">
+<ul>
+<li><strong>It does not know meaning.</strong> &quot;how do I brew a hot drink&quot; shares no telling word with the coffee note. The router
+put the tomatoes first and found nothing.</li>
+<li><strong>Other forms of a word are other words.</strong> The note says &quot;shoots&quot;. <code>nxdb store query notes &quot;shoot&quot;</code> finds nothing;
+with <code>--variants 8</code> it finds the note.</li>
+<li><strong>A one-word question has no word pairs.</strong> In a small store every file is then opened.</li>
+<li><strong>Common words are weak.</strong> If more than 64 files fit, the router falls back to topics and can miss the text.</li>
+<li>The figures come from one English collection. Yours will differ.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Sketches, topics and the choice between them: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/router.rs" rel="noopener noreferrer" class="src-link">router.rs</a></li>
+<li>Reading the chosen files: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store.rs" rel="noopener noreferrer" class="src-link">store.rs</a></li>
+<li>The sliced file: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sliced.rs" rel="noopener noreferrer" class="src-link">sliced.rs</a></li>
+<li>Study: <a href="../reference/research/nxdb5-router-bench.html">router benchmark</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Read <a href="focal-composer.html">how the right sentences are chosen</a>, or move the sketches around in the
+<a href="../lab/nxdb-branch-router.html">router lab</a>.</p>
 
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/storage-physics.html"><span>Previous</span>Storage Physics &amp; Strain-Guarded Tier Planner</a><a class="pager-next" href="../learn/focal-composer.html"><span>Next</span>Focal Context Composer &amp; Calibrated Escalation</a></nav>
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/branch-router.page"><code>site/content/learn/branch-router.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/architecture.html"><span>Previous</span>How NEXUS Database works</a><a class="pager-next" href="../learn/focal-composer.html"><span>Next</span>How the right sentences are chosen</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#why-word-pairs-beat-single-term-routing">Why Word-Pairs Beat Single-Term Routing</a></li><li class="toc-l2"><a href="#bit-sliced-nvme-layout-nxdb-5c-">Bit-Sliced NVMe Layout ( NXDB-5c )</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-it">Try it</a></li><li class="toc-l2"><a href="#the-three-ways">The three ways</a></li><li class="toc-l2"><a href="#when-memory-is-short">When memory is short</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -69,7 +170,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

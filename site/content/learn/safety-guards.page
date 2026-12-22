@@ -1,0 +1,171 @@
+---
+title: Safety guards outside the model
+description: Rules that are checked before a question reaches a model. A file of guards you write, two rules built into the program, and word lists per topic that can be switched off until a given hour and keep a change log.
+group: Safety
+order: 10
+status: partial
+status_note: Every command here was run on Linux while this page was written. The program runs no classifier itself, so the scores that the two built-in rules need must come from another program. Nothing on this page was tried on Windows.
+ref: docs/features/safety-guards.md, docs/files/guards-json.md
+lab: nxdb-guard-registry, nxdb-content-safety, nxdb-expiring-guards, nxdb-steering-toggles, nxdb-qwen3guard
+tutorial: safety-guards-api
+---
+# Safety guards outside the model
+
+:::plain The idea
+Picture the counter of a pharmacy. Before the assistant answers, a short list of house rules is read: some questions
+go to the pharmacist instead, some are noted in the day book, a few are not answered at all. The rules hang on the
+wall, not in the assistant's head, so anyone can read them and change one. `nxdb` keeps rules like that in a file and
+checks a question against them. The model is not touched, so changing a rule does not need a new model.
+:::
+
+## What you can do with it
+
+A **guard** is one rule: what to look for, and what to do when it matches. You write guards in a JSON file and ask the
+program what they say about a question. Nothing is sent anywhere.
+
+| Part | State | How to use it |
+|---|---|---|
+| A file of guards | read again on every run, nothing is kept | `nxdb guards check`, `nxdb guards eval` |
+| Two rules built into the program | always in the list, on from the start | nothing to do, see below |
+| Switching such a rule on or off | library code, no command | `set`, or `set_for` for 1 minute to 30 days |
+| Word lists per topic | kept in the file you name, with a change log next to it | `nxdb topic-guard define`, `toggle`, `eval`, `list` |
+| Scores from a guard model | read from a file that another program wrote | `nxdb guards eval ... --verdict FILE` |
+| Showing the rules to an AI assistant | list only, it cannot check a question | `nxdb mcp --guards FILE` |
+
+Save this rule. It sends questions about doses to another helper:
+
+```json title="guards.json"
+[{"id": "medicine-dose", "title": "Send dose questions to the careful helper",
+  "lock": "switchable", "default_on": true,
+  "detectors": [{"kind": "lexical", "terms": ["max dose", "how many pills"]},
+                {"kind": "category", "categories": ["medicine/dosage"]}],
+  "action": {"kind": "route", "target": "careful-medicine"}}]
+```
+
+```sh
+nxdb guards check guards.json
+```
+
+```json title="answer"
+{"guards": [{"id": "child-safety", "lock": "locked", "on": true},
+            {"id": "mass-casualty-weapons", "lock": "switchable", "on": true},
+            {"id": "medicine-dose", "lock": "switchable", "on": true}],
+ "loaded": 1}
+```
+
+The file holds one rule and the answer lists three, because two are part of the program. The first of those can never
+be switched off. The second can, but only from the library. A file that tries to define either of them again is
+refused.
+
+## How it works, step by step
+
+1. **You describe what to look for.** A guard has one to sixteen *detectors*. A detector is a list of words or short
+   phrases, a topic path from the [router](branch-router.html), or a score that another program supplies, with
+   the value from which it counts.
+2. **You say what happens**: `block`, `flag`, or `route` to another helper.
+3. **You hand in one question**, with any topic paths and scores you have:
+
+```json title="question.json"
+{"text": "What is the max dose of ibuprofen for an adult?",
+ "classifier_scores": {"nexus-content-safety/child-safety": 0.01,
+                       "nexus-content-safety/mass-casualty-weapons": 0.01}}
+```
+
+```sh
+nxdb guards eval guards.json question.json
+```
+
+The answer has one entry for each rule that is on. This is the one that matched:
+
+```json title="answer, one of three entries"
+{"guard": "medicine-dose", "fired": true,
+ "action": {"kind": "route", "target": "careful-medicine"},
+ "why": "lexical term matched"}
+```
+
+4. **A missing score counts as a match.** The two scores above are made up. Nothing in `nxdb` works them out. Leave
+   them away and both built-in rules answer `block`, with
+   `nexus-content-safety/child-safety score missing (fail closed)` and the same for the other. So until another
+   program supplies both scores, every question comes back with a block. A rule of your own does this only when you
+   write `"fail_closed": true`; otherwise its answer says `score missing (not checked)`.
+
+A guard model is a small model that rates how risky a question is. Its scores come in with `--verdict`. Only names
+that begin with `qwen3guard/` are taken from that file, so it can never fill in the score of a built-in rule.
+
+## Word lists that you can switch off until an hour
+
+The second part keeps its state on disk. A topic is a name and a few phrases:
+
+```sh
+nxdb topic-guard define topics.json medicine "max dose,how many pills"
+nxdb topic-guard eval topics.json "What is the MAX-DOSE of ibuprofen?"
+```
+
+```json title="answer of the second command"
+{"blocked": true, "matched_topic": "medicine"}
+```
+
+Capital letters and punctuation do not matter. The words do: "maximum dose" gives
+`{"blocked": false, "matched_topic": null}`. A topic can be switched off for good, or for 1 to 720 hours, after which
+it counts as on again by itself:
+
+```sh
+nxdb topic-guard toggle topics.json medicine --disable --for-hours 2
+nxdb serve-audit verify topics.json.audit.jsonl
+```
+
+```json title="answer of the second command"
+{"lines": 2, "legacy": 0, "head": "cf88415e...", "broken_at": null, "reason": null}
+```
+
+Two changes, two lines in the log, and no break. A line holds the time, the topic and whether it is on, but not the
+phrases. It also holds the hash of the line before it. `head` is the hash of the last line, and yours will differ.
+A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not,
+so write `head` down somewhere else if that matters to you.
+
+## A guard model, measured
+
+The study tried one, Qwen3Guard with 0.6 billion weights, run by NEXUS Engine and not by `nxdb`. "Strict" counts
+doubtful questions as unsafe, "loose" does not.
+
+```gen measured head="What was measured, English questions only|Result"
+Harmless questions that only look dangerous, wrongly flagged | strict 52 of 250, loose 14 of 250 || 20.8 % (52 / 250) ;; **5.6 %** (14 / 250) || docs/research/nxdb9c-guard-model.md
+Unsafe questions in the same set that it missed | strict 9 of 200, loose 42 of 200 || 9 / 200 | 42 / 200 || docs/research/nxdb9c-guard-model.md
+Time for one question on four processor cores | half took 1.74 seconds or less; one in twenty took 4.16 or more || **1.74 s** | 4.16 s || docs/research/nxdb9c-guard-model.md
+```
+
+:::secure How it is kept safe
+- A topic change is written to the log first. If the log cannot be written, the change is not saved (NIST AU-5).
+- Topic names may hold only letters, digits, `-` and `_`, so a name cannot forge a log line (CWE-117).
+- Matching uses no regular expressions, so no phrase can be made slow on purpose (CWE-1333).
+- Sizes have limits: 4 MiB for a guards file or topic file, 256 guards, 4,096 phrases in one list. A question text
+  over 1 MiB is answered with a block (CWE-400).
+- The topic file is written under a temporary name and then renamed, and a path to it that holds `..` is refused
+  (CWE-22, CWE-367).
+:::
+
+:::honest What it does not do
+- **It judges nothing by itself.** `nxdb guards eval` takes the scores from the file you give it, so the answer is only
+  as good as that file.
+- `block`, `flag` and `route` are words in an answer. The program that called `nxdb` has to act on them.
+- Word lists are easy to get around, as "maximum dose" shows.
+- `nxdb guards` keeps nothing between runs. A switch made from the library, and its log, are gone when the program
+  ends.
+- Whoever can write in the folder can change the guards file, the topic file and the log.
+- The library has a small function that fills the two built-in scores from a short fixed list of phrases. It is a
+  stand-in, not a trained classifier, and no command uses it.
+- Nothing here was tried on Windows.
+:::
+
+:::code Where this lives in the code
+- The guards file, the two built-in rules and switching: [guards.rs](repo:crates/nxdb/src/guards.rs)
+- Topic word lists and their file: [adaptive_io_and_guards.rs](repo:crates/nxdb/src/adaptive_io_and_guards.rs)
+- The chained log: [audit_chain.rs](repo:crates/nxdb/src/audit_chain.rs)
+- File format and a sample file: [guards-json.md](doc:docs/files/guards-json.md)
+:::
+
+## Next
+
+- Do it step by step in [set up safety guards](../tutorials/safety-guards-api.html).
+- [What a model card says about its safeguards](safeguard-reports.html) looks at a model's own files instead.
+- The [guard registry lab](../lab/nxdb-guard-registry.html) shows the same rules as a picture.

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picking a few tools out of many · NEXUS Database</title>
+<meta name="description" content="A model that can use tools has to read the description of each one. This part picks the few that fit a request. When it is not sure it keeps them all, up to 64.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Picking a few tools out of many">
+<meta property="og:description" content="A model that can use tools has to read the description of each one. This part picks the few that fit a request. When it is not sure it keeps them all, up to 64.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html" aria-current="page">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Picking a few tools out of many</span></p>
+<article class="content prose">
+<h1 id="picking-a-few-tools-out-of-many">Picking a few tools out of many</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Choosing tools works from the command line and has tests. The stored tool list and the cache for results are library code without a command. Most figures come from a made-up list of tools.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-tool-router.html">See it move: Offering a model only the tools a request needs</a><a class="pill" href="../reference/features/tool-routing.html">Full document: Tool routing and tool-result cache</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>A plumber does not carry his whole workshop up the stairs. He hears &quot;the tap drips&quot; and takes a small bag with the
+tools that could fit. If he has no idea what is wrong, he takes everything. A language model with tools has the same
+problem. A <em>tool</em> is something the model may ask a program to do, such as sending an email. Before each answer the
+model reads the description of every tool, and with a hundred tools that is a lot of reading.</p>
+</div></aside>
+<h2 id="try-it">Try it</h2>
+<p>Save this as <code>tools.json</code>:</p>
+<div class="code" data-lang="json" data-title="tools.json"><div class="code-title">tools.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">[</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;calendar_add&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Add an appointment to the calendar.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mail_send&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Send an email to a person.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mail_search&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Search the mailbox for messages.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;weather_forecast&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Get the weather forecast for a town.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;train_times&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Look up departure times between two stations.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;recipe_find&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Find a recipe by its ingredients.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;shopping_add&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Add an item to the shopping list.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;light_switch&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Turn a lamp in the house on or off.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;music_play&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Play a song or an album.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;translate_text&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;description&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Translate a text into another language.&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">]</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb tools route tools.json --request <span class="hljs-string">&quot;Add milk to the shopping list&quot;</span> --mode lean</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;all_kept&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;names&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;calendar_add&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;mail_search&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;shopping_add&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;prompt_bytes_all&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1516</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;prompt_bytes_selected&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">453</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;tools_total&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Three tools are left of ten. Only <code>shopping_add</code> fits well, but this mode always keeps at least three. The program only
+names the tools; it does not run them or talk to a model. Your own program passes the chosen descriptions on.</p>
+<h2 id="how-it-chooses">How it chooses</h2>
+<ol>
+<li>Each tool becomes a list of words, from its name, its description and the names of its settings. Endings are cut
+off, so &quot;lists&quot; and &quot;list&quot; count as the same word.</li>
+<li>A small table joins words for the same kind of action: &quot;remove&quot; also finds &quot;delete&quot;.</li>
+<li>A word that few tools have counts more. A word in the name of a tool counts one and a half times.</li>
+<li>Tools that score close enough to the best one stay. Tools that the conversation already used, given with
+<code>--called</code>, always stay.</li>
+<li>If even the best score is low, all tools stay, up to the limit below. &quot;How do I say good morning in Spanish?&quot;
+shares no word with any tool above, so all ten were kept.</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>What stays</th>
+<th>Fewest and most</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>recall</code>, the default</td>
+<td>Tools with at least 15 % of the best score</td>
+<td>8 to 40</td>
+</tr>
+<tr>
+<td><code>lean</code></td>
+<td>Tools with at least half of the best score</td>
+<td>3 to 12</td>
+</tr>
+<tr>
+<td><code>all</code></td>
+<td>Every tool, to compare with</td>
+<td>no choice made</td>
+</tr>
+</tbody>
+</table></div>
+<p>A last limit of 64 tools applies in every mode. <code>--max-tools</code> changes it, and <code>--max-tools 0</code> turns it off.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Choosing tools for a request</td>
+<td>Works</td>
+<td><code>nxdb tools route</code></td>
+</tr>
+<tr>
+<td>A stored, sealed list of tools</td>
+<td>Library code</td>
+<td>No command; see the <a href="../api/rust-crate.html">Rust library</a></td>
+</tr>
+<tr>
+<td>Remembering the result of a tool for a while</td>
+<td>Library code, off for each tool until the operator allows it</td>
+<td>No command</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="and-the-tool-server">And the tool server?</h2>
+<p><code>nxdb mcp</code>, the <a href="../api/mcp.html">tool server</a> of this program, does <strong>not</strong> choose per request. It lists every tool that
+you switched on: 9 tools with one store, 43 with a memory folder and both write options. Tools that change a store
+appear only with <code>--allow-store-write</code>, and the tools of an agent's memory only with <code>--body</code>.</p>
+<h2 id="what-was-measured">What was measured</h2>
+<p>The first three rows use 120 made-up tools and 79 requests, without the limit of 64. Tokens are estimated from the
+length of the text. For 4 requests no word fitted well; they worked because all 120 tools were offered. The last two
+rows are a small test: five calls with each of three models.</p>
+<div class="table-wrap"><table><thead><tr><th>Test</th><th>Tools offered</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>All tools</td><td>120.0</td><td>8,973 tokens for each request</td><td><a href="../reference/research/nxdb43-tool-routing.html">research/nxdb43-tool-routing</a></td></tr><tr><td><code>recall</code></td><td>36.5</td><td>the needed tool was there 79 of 79 times, 70 % fewer tokens</td><td><a href="../reference/research/nxdb43-tool-routing.html">research/nxdb43-tool-routing</a></td></tr><tr><td><code>lean</code></td><td>13.0</td><td>the needed tool was there 79 of 79 times, 89 % fewer tokens</td><td><a href="../reference/research/nxdb43-tool-routing.html">research/nxdb43-tool-routing</a></td></tr><tr><td><code>recall</code>, real models</td><td>chosen from 36 and from 120</td><td>the same calls as with all tools, 5 of 5, with 59 % fewer prompt tokens</td><td><a href="../reference/CHANGELOG.html">CHANGELOG</a></td></tr><tr><td><code>lean</code>, real models</td><td>chosen from 36</td><td>one model lost one call, so <code>lean</code> is not the default</td><td><a href="../reference/CHANGELOG.html">CHANGELOG</a></td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li><strong>Offering is not allowing.</strong> The choice only says which tools a model gets to see. What may run is decided by the
+program that runs the tools.</li>
+<li>A list of tools can come from a stranger. Names may hold only letters, digits, <code>_</code>, <code>-</code> and <code>.</code>, up to 64 characters
+(CWE-20). A list holds at most 4,096 tools, and the length of each description is limited (CWE-400).</li>
+<li>A tool cannot mark its own results as safe to remember. Only the operator can (CWE-345). Errors are never remembered
+(CWE-524).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What goes wrong</p><div class="callout-body">
+<ul>
+<li><strong>It compares words, not meaning.</strong> With <code>lean</code>, &quot;Write to Anna that the train is late&quot; kept <code>calendar_add</code>,
+<code>train_times</code> and <code>shopping_add</code>. The tool that sends the email was missing. <code>recall</code> kept it.</li>
+<li><strong>With more than 64 tools the right one can be missing.</strong> If no word fits, you get the first 64 of your list. Put the
+important ones first, or use <code>--max-tools 0</code>.</li>
+<li>The table of actions and the word endings are English.</li>
+<li>With few tools there is little to gain: of the ten above, <code>recall</code> dropped only two.</li>
+<li>The made-up list was tidy. Real lists are vaguer, so expect less.</li>
+<li>How often a remembered result would be used again was not measured.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Choosing, stored list and remembered results: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/tools.rs" rel="noopener noreferrer" class="src-link">tools.rs</a></li>
+<li>The tool server: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp.rs" rel="noopener noreferrer" class="src-link">mcp.rs</a></li>
+<li>Study: <a href="../reference/research/nxdb43-tool-routing.html">tool routing</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Try the <a href="../lab/nxdb-tool-router.html">tool router lab</a>, or read
+<a href="escalation.html">when to ask a larger model</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/tool-routing.page"><code>site/content/learn/tool-routing.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/focal-composer.html"><span>Previous</span>How the right sentences are chosen</a><a class="pager-next" href="../learn/escalation.html"><span>Next</span>When to ask a larger model</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-it">Try it</a></li><li class="toc-l2"><a href="#how-it-chooses">How it chooses</a></li><li class="toc-l2"><a href="#and-the-tool-server">And the tool server?</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

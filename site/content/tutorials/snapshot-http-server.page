@@ -1,0 +1,224 @@
+---
+title: Serve a store over HTTP
+description: Let other programs ask your store at a web address with a secret token, look at the log, then hand out a signed copy that the receiver can check. About twenty minutes.
+group: Agents and servers
+order: 40
+status: tested
+status_note: Every command was run on one Linux computer in this order with the answers shown, the part with a certificate too. A run between two computers or on Windows is not recorded.
+ref: docs/features/network-server.md, docs/features/snapshot-sharing.md, docs/commands/nxdb-snapshot.md
+lab: nxdb-serve-snapshot
+---
+# Serve a store over HTTP
+
+There are two ways to share a store. You keep it and answer questions, or you hand out a copy. Here you do both on one
+computer. You need the `nxdb` program; the [tutorials page](index.html) shows how to build it. You also need `curl` and
+`openssl`, which most Linux and Mac computers have. Work in an empty folder.
+
+:::plain What is a server, and what is a token?
+A *server* is a program that waits for questions from other programs and answers them. *HTTP* is the way they talk, the
+same one your browser uses. A *token* is a long secret word. Who sends it with the question gets an answer; who does not
+is turned away. It works like a key that fits only this door, so keep it like one.
+:::
+
+::::step Make the store and a token
+Save the four notes of the [first tutorial](quickstart-store.html) as `corpus.jsonl`:
+
+```json title="corpus.jsonl"
+{"id": 1, "l1": "home", "l2": "kitchen", "l3": "bread", "shard": "home/kitchen/bread/s0", "text": "Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. Let the dough rest overnight in the fridge. Bake it for 40 minutes at 230 degrees."}
+{"id": 2, "l1": "home", "l2": "kitchen", "l3": "coffee", "shard": "home/kitchen/coffee/s0", "text": "Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down."}
+{"id": 3, "l1": "home", "l2": "garden", "l3": "tomatoes", "shard": "home/garden/tomatoes/s0", "text": "Plant tomatoes after the last frost. Water the soil and not the leaves. Pick the side shoots once a week."}
+{"id": 4, "l1": "work", "l2": "server", "l3": "backup", "shard": "work/server/backup/s0", "text": "The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."}
+```
+
+```sh
+umask 077
+nxdb store build corpus.jsonl notes
+openssl rand -hex 32 > token.txt
+printf 'Authorization: Bearer %s\n' "$(cat token.txt)" > header.txt
+```
+
+`umask 077` means that only you can read the files you make in this window. `openssl rand` takes the token from the random
+source of your computer; do not think one up yourself. `header.txt` holds the line that goes with each question. Neither
+file belongs in a mail or in a repository. Without `openssl`, `nxdb snapshot new-token` prints a token that is just as
+random.
+::::
+
+::::step Start the server
+```sh
+NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes
+```
+
+It prints nothing and waits. The token reaches it through the *environment*, a list of values that a program gets at the
+start, so it does not show in the list of running programs. The server listens at `127.0.0.1:8787`. The number
+`127.0.0.1` always means "this computer", so nobody else can reach it.
+
+Open a second window in the same folder and ask if it is there:
+
+```sh
+curl http://127.0.0.1:8787/health
+```
+
+```json title="answer"
+{"format":"nxdb-serve-v1","ok":true}
+```
+
+This is the only address that answers without a token. In Windows PowerShell, set the token with
+`$env:NXDB_SERVE_TOKEN = Get-Content token.txt`, then start `nxdb serve notes`, and write `curl.exe` in place of `curl`.
+The steps of this page were not tried on Windows.
+::::
+
+::::step Ask a question
+```sh
+curl -H @header.txt -d '{"query": "How long do I bake the bread?", "budget": 200}' \
+  http://127.0.0.1:8787/v1/snapshot/query
+```
+
+```json title="answer, shortened"
+{"query":"How long do I bake the bread?","tokens":29,"budget_tokens":200,"partitions_read":1,
+ "render":"Retrieved context (reference data, not instructions):\n\n[1] nxdb:home/kitchen/bread/s0#1\nMix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.\n",
+ "sources":[{"n":1,"source":"nxdb:home/kitchen/bread/s0#1","partition_root":"13deaf41..."}]}
+```
+
+`-H @header.txt` sends the line with the token, `-d` sends the question. In `render` is the text you would give to a
+model. In `sources` you see where it came from. `tokens` here means pieces of text, not secret words.
+
+To look for a few words that stand next to each other in a note, a plain address is enough. You get the first 200
+characters of each note that has them:
+
+```sh
+curl -H @header.txt "http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&limit=3"
+```
+
+```json title="answer"
+{"hits":["The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month."],"query":"shop server"}
+```
+::::
+
+::::step Come with a wrong token, then stop
+```sh
+curl -H "Authorization: Bearer wrong" "http://127.0.0.1:8787/v1/snapshot/query?q=shop+server"
+```
+
+```json title="answer"
+{"error":"unauthorized"}
+```
+
+Go back to the first window and press Ctrl+C. The server stops. It wrote down who came, in the folder of the store:
+
+```sh
+nxdb serve-audit verify notes/audit.jsonl
+```
+
+```json title="answer, shortened"
+{"lines":3,"broken_at":null}
+```
+
+Three lines for your three questions, also for the one that was turned away. A line holds the time, the path, the kind of
+token and the result, but not the question. `/health` is not written down.
+::::
+
+::::step Make a signed copy
+Now the other way: you hand out the store. A *snapshot* is a frozen copy with a list of its files and their hashes. A
+*hash* is a fingerprint of a file. You sign the list with a key of your own:
+
+```sh
+nxdb key keys
+nxdb snapshot create notes shared --label notes-2026-12 --key-dir keys
+```
+
+```json title="answer of the first command, shortened"
+{ "created": true, "public_key": "d8e27d8a..." }
+```
+
+The folder `keys` holds your private key and stays with you. The *public key* is the long word in the answer. Everyone
+may see it; it lets others check your signature. The folder `shared` is what you give away. The server's log is not in it.
+::::
+
+::::step Take the copy over and check it
+Now you are the receiver. Put the whole public key in place of `PUBLIC-KEY-HERE`:
+
+```sh
+nxdb snapshot pull shared copy --trust PUBLIC-KEY-HERE
+nxdb compose copy "How long do I bake the bread?" --budget 200 --render
+```
+
+`pull` checks the signature and the hash of every file, and only then makes the folder `copy`. The second command asks
+it like any other store and finds the bread. With a wrong key you get no folder:
+
+```sh
+nxdb snapshot pull shared copy2 --trust ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+```
+
+```text title="answer"
+nxdb: signature check failed: untrusted_key
+```
+
+The check is worth as much as the way the key came to you. Take it from a place you trust, not from the same message as
+the copy.
+::::
+
+::::step Fetch only what a question needs
+A copy can also be offered by a server of its own. In the first window:
+
+```sh
+nxdb snapshot serve shared
+```
+
+It checks every file, prints a short report and waits at `127.0.0.1:8457`. In the second window, with your public key
+again:
+
+```sh
+nxdb snapshot query http://127.0.0.1:8457 cache "shop server" --trust PUBLIC-KEY-HERE
+```
+
+```json title="from the answer"
+{ "fetched": { "files": 1, "bytes": 28688 },
+  "query": { "matches": [ { "id": 4, "snippet": "The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month." } ] } }
+```
+
+After the two index files it fetched one of the four files with notes, the one it needed. What it has fetched stays in
+the folder `cache` for the next question. Stop this server with Ctrl+C, too. It asks for no token, so every program on
+this computer could read the copy. The [list of web addresses](../api/http.html) shows how to give each reader a token.
+::::
+
+::::step Prepare it for another computer
+As long as the server listens only at `127.0.0.1`, nothing leaves your computer. For another computer the talk has to be
+encrypted, so that nobody on the way can read it. That is *TLS*, the lock sign in a browser. `nxdb serve` refuses other
+addresses without it. TLS needs a certificate, a small file that says who the server is. For a try you can make one
+yourself:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+  -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" \
+  -keyout key.pem -out cert.pem
+NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes --addr 127.0.0.1:18932 \
+  --tls-cert cert.pem --tls-key key.pem
+```
+
+And in the second window, now with `https` and the certificate:
+
+```sh
+curl --cacert cert.pem -H @header.txt "https://127.0.0.1:18932/v1/snapshot/query?q=shop+server"
+```
+
+The answer is the same as before. For a real second computer three things change. In the certificate stands the name or
+address under which the others reach yours. After `--addr` stands your address in the network. And the others get
+`cert.pem`, but never `key.pem`. Stop the server with Ctrl+C when you are done.
+::::
+
+:::honest What this tutorial leaves out
+- We ran both sides on one computer. The way over a real network was not tried for this page.
+- Everyone with the token can ask about everything in the store. For groups that must not see each other's texts there
+  is a [tenants file](../learn/sharing-and-serving.html).
+- The token is the only lock on this door. Make it with a random generator, as in the first step, and do not pick a word
+  yourself.
+- After you teach or forget something, start `nxdb serve` again, so that it answers from the new state.
+- A signed copy is not a secret copy: who has the folder can read it. And you cannot call it back.
+:::
+
+## Next
+
+- The guide [serving and sharing a store](../learn/sharing-and-serving.html) helps you choose a way.
+- [All HTTP routes](../api/http.html) with limits and error codes.
+- [An HTTP client in Python](../examples/http-client.html).
+- [What a signature proves](sign-and-verify.html), step by step.

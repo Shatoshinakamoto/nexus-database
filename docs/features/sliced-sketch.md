@@ -100,7 +100,9 @@ No new dependency. Uses `sha2` =0.10.9 (already pinned; OSV clean 2026-12-12) th
   (or at least this file) on NVMe, or use `--max-groups 1` (28 rows per lookup).
 * Disk mode serialises the sketch pass of concurrent queries on one store (one reader behind a lock, ~2.5 ms each).
 * Build RAM is about twice the largest group; a sliced form over 4 GiB is refused.
-* Any store change makes the file stale; rebuild it with `nxdb store slice` (delete the old one first).
+* The file stays usable after `store teach` and `store forget`: the new filter of an edited partition overrides its old
+  rows. `store compact` folds the edits and rebuilds the file (unless `--no-slice` is given). Only a change made around
+  these commands, such as replaced partition files, makes it stale; then delete it and run `nxdb store slice`.
 * Different `k` values in one store (mixed `--sketch-bits`) form separate groups; this works but costs more rows.
 
 ## 7. Troubleshooting

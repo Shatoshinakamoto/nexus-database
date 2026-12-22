@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Answers with checked citations · NEXUS Database</title>
+<meta name="description" content="Let a model answer from documents you picked, while the program decides which sentences may carry a source. Also, how a task finds a specialist role.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Answers with checked citations">
+<meta property="og:description" content="Let a model answer from documents you picked, while the program decides which sentences may carry a source. Also, how a task finds a specialist role.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html" aria-current="page">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Answers with checked citations</span></p>
+<article class="content prose">
+<h1 id="answers-with-checked-citations">Answers with checked citations</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The commands work, have tests and were run on Linux. This program calls no model, and no real model took part in the studies.</span></p><p class="meta-links"><a class="pill" href="../tutorials/notebook-citations.html">Follow along: Ask questions with checked citations</a><a class="pill" href="../reference/features/notebook-and-roles.html">Full document: Notebook and specialist roles</a><a class="pill" href="../reference/commands/nxdb-notebook.html">Full document: nxdb notebook</a><a class="pill" href="../reference/commands/nxdb-roles.html">Full document: nxdb roles</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>A pupil hands in an essay with footnotes. A careful teacher takes the book, looks up each sentence and strikes out
+footnotes that do not fit. Language models are that pupil: they can invent a source as easily as a fact. Here the
+program is the teacher. It throws away the footnotes of the model and sets its own.</p>
+</div></aside>
+<h2 id="ask-answer-check">Ask, answer, check</h2>
+<p>This page uses the store <code>notes</code> with the file <code>boiler.md</code> from the <a href="research-cache.html">importing guide</a>.</p>
+<p><strong>1. Get the question ready.</strong> You pick the sources, by document name or by topic.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook prompt notes <span class="hljs-string">&quot;What does code E3 mean?&quot;</span> --doc boiler.md &gt; prompt.json</code></pre></div>
+<p><code>prompt.json</code> holds the text for the model under <code>prompt</code>, and the passages it may use, named <code>S1</code>, <code>S2</code> and so on.</p>
+<p><strong>2. Let a model answer.</strong> Give the text to a model of your choice and save its answer. Here you play the model, with
+one right sentence, one wrong number and one invention:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;Code E3 means that the water pressure is too low. [S1] Open the filling tap until the gauge shows 1.5 bar. [S1] A new boiler costs 900 euros. [S1]&quot;</span> &gt; answer.txt</code></pre></div>
+<p><strong>3. Check it.</strong></p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb notebook check notes <span class="hljs-string">&quot;What does code E3 mean?&quot;</span> --doc boiler.md --answer-file answer.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, only the part called markdown"><div class="code-title">answer, only the part called markdown</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Code E3 means that the water pressure is too low. [S1]
+Open the filling tap until the gauge shows 1.5 bar. _(not found in your sources)_
+A new boiler costs 900 euros. _(not found in your sources)_
+
+Sources:
+- [S1] boiler.md (home/heating, passage 5)</code></pre></div>
+<p>The handbook says 1.8 bar, so the second sentence lost its source. <code>nxdb notebook passage notes 5</code> opens the passage.</p>
+<h2 id="how-the-check-works">How the check works</h2>
+<ol>
+<li>The program finds the passages again in the store. It never takes them from the caller.</li>
+<li>It removes all marks such as <code>[S1]</code> that the model wrote, and cuts the answer into sentences.</li>
+<li>It compares each sentence with the shown passages. It looks for the numbers, quoted words and <code>code</code> words, and at
+least 60 % of the other telling words must be there. Words of your question do not count.</li>
+<li>A sentence without a source stays, with the note &quot;not found in your sources&quot;.</li>
+</ol>
+<p>So a source tells you where to look. It is not a proof that a number or a &quot;not&quot; is right: open the passage to see.</p>
+<p>The model sees only passages of the sources that you named: the six that share the most words with the question. A long
+one is shortened to 1,000 characters around the best sentence. If nothing fits, <code>refused</code> is <code>true</code> and you need no
+model.</p>
+<ul>
+<li><code>--overview</code> in place of the question asks for a short overview.</li>
+<li><code>--expect</code> with the <code>shown_digest</code> from step 1 refuses the check when the shown text has changed.</li>
+<li>Limits: 2,000 passages of your sources, the oldest first, and 4,000 characters of the answer. The rest is ignored.</li>
+</ul>
+<h2 id="roles-who-should-do-this">Roles: who should do this?</h2>
+<p>A <em>role</em> is a text file that describes a specialist. A folder with such files, sorted into sub-folders called
+divisions, is a <em>roster</em>. It needs at least two roles. File and folder names use small letters, digits and hyphens only.
+Save these two files:</p>
+<div class="code" data-lang="md" data-title="roster/garden/tree-surgeon.md"><div class="code-title">roster/garden/tree-surgeon.md</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">---
+name: Tree surgeon
+<span class="hljs-section">description: Advises on pruning fruit trees and removing dead branches.
+---</span>
+You advise on trees. Say when to prune apple, pear and plum trees.</code></pre></div>
+<div class="code" data-lang="md" data-title="roster/workshop/bicycle-mechanic.md"><div class="code-title">roster/workshop/bicycle-mechanic.md</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">---
+name: Bicycle mechanic
+<span class="hljs-section">description: Repairs bicycles, brakes, gears, chains and flat tyres.
+---</span>
+You repair bicycles. Explain each step and warn when brakes are not safe.</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb roles import roster rolestore
+nxdb roles pick rolestore <span class="hljs-string">&quot;When should I prune the apple tree?&quot;</span></code></pre></div>
+<p>The answer names the division <code>garden</code> and the role <code>tree-surgeon</code>. Up to five roles that share words with the task
+vote for their division; a better match counts more. <code>--mode tree</code> walks from division to role instead, and names a role
+even when nothing fits. The program only names a role.</p>
+<h2 id="what-was-measured">What was measured</h2>
+<div class="table-wrap"><table><thead><tr><th>Test</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Can a model read the asked fact in the passages shown? 88 questions</td><td>yes for 86; before a change it was 73</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Copied sentences that got their source, in 263 questions</td><td>261</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>The same made-up sentence added to each answer: times it got a source</td><td>0</td><td><a href="../reference/research/nxdb91-notebook-retrieval.html">research/nxdb91-notebook-retrieval</a></td></tr><tr><td>Tasks for which the right division was picked, 283 roles</td><td>123 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr><tr><td>The same with <code>--mode tree</code></td><td>88 of 184</td><td><a href="../reference/research/nxdb54-notebook-roles.html">research/nxdb54-notebook-roles</a></td></tr></tbody></table></div>
+<p>The sentences came from a script. The made-up one was always about giraffes on the moon, so this was an easy test; true
+sentences with one wrong word were not tried. One task in three went to the wrong division, so treat a pick as a
+suggestion.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>If a file that it has to read is damaged, there is no answer at all (NIST SI-7, CWE-345). With <code>--doc</code> that is every
+file of the store.</li>
+<li>The marks of chat programs inside passages are broken up. The check, not the model, decides about sources.</li>
+<li>A role file can ask for tools. Such requests are counted and never granted. Phrases from a short list, such as
+&quot;ignore previous instructions&quot;, are only reported, under <code>flagged</code>.</li>
+<li>Role texts are read from <code>.md</code> files only, and links to other places are not followed (CWE-59).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What the check cannot see</p><div class="callout-body">
+<ul>
+<li><strong>It compares words, not truth.</strong> &quot;Code E3 does <em>not</em> mean that the water pressure is too low&quot; also gets the source
+<code>[S1]</code>, and so does &quot;too high&quot;. When it matters, open the passage, above all for numbers.</li>
+<li>A true sentence in very different words, or about a part that was not shown, is marked &quot;not found&quot;.</li>
+<li>If your document is wrong, the cited answer is wrong too.</li>
+<li>A pick needs shared words. &quot;My bike makes a noise&quot; finds no role above, because the file says &quot;bicycle&quot;.</li>
+<li><code>nxdb mcp</code> and <code>nxdb serve</code> do not offer this; use the command line or the Rust library.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The notebook: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/notebook.rs" rel="noopener noreferrer" class="src-link">notebook.rs</a></li>
+<li>Roles: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/roles.rs" rel="noopener noreferrer" class="src-link">roles.rs</a></li>
+<li>Studies: <a href="../reference/research/nxdb91-notebook-retrieval.html">what the notebook shows</a>,
+<a href="../reference/research/nxdb54-notebook-roles.html">citations and roles</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Do it step by step in the <a href="../tutorials/notebook-citations.html">citations tutorial</a>, or read how
+<a href="integrity-and-signatures.html">a store proves that it is unchanged</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/notebook-and-roles.page"><code>site/content/learn/notebook-and-roles.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/research-cache.html"><span>Previous</span>Importing documents and keeping answers</a><a class="pager-next" href="../learn/storage-physics.html"><span>Next</span>Which data goes on which drive</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#ask-answer-check">Ask, answer, check</a></li><li class="toc-l2"><a href="#how-the-check-works">How the check works</a></li><li class="toc-l2"><a href="#roles-who-should-do-this">Roles: who should do this?</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

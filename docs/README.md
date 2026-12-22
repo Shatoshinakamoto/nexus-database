@@ -7,6 +7,12 @@
 | [configuration/site-vercel.md](configuration/site-vercel.md) | `site/vercel.json`: which branches deploy, when a deployment is skipped, redirects and every security header |
 | [configuration/site-live-workflow.md](configuration/site-live-workflow.md) | `.github/workflows/site-live.yml`: moves the branch Vercel deploys, only when `site/` changed on `main` |
 | [features/site-home-and-roadmap.md](features/site-home-and-roadmap.md) | Home and roadmap pages of the documentation site: read from the plan, the studies and the sources, with a build that stops when a figure loses its source |
+| [features/site-pages.md](features/site-pages.md) | Guides, tutorials, examples and API pages of the documentation site: text files that take commands, tools, constants and figures from the source |
+| [features/partition-reader-web.md](features/partition-reader-web.md) | Web page and JavaScript module that open a partition file, draw it and check its hashes in the browser |
+| [commands/site-check-pages.md](commands/site-check-pages.md) | `site/tools/check-pages.mjs`: checks a page's commands, links, figures and wording |
+| [files/site-example-programs.md](files/site-example-programs.md) | The Python and Rust programs a reader copies from the site: what they do, options, security |
+| [configuration/site-tools-package.md](configuration/site-tools-package.md) | `site/tools/package.json`: the pinned packages of the site builder and their check |
+| [configuration/site-vercelignore.md](configuration/site-vercelignore.md) | `site/.vercelignore`: what is not published, and why |
 | [features/site-visual-lab.md](features/site-visual-lab.md) | Visual Lab: labs that run a model taken from the code, with source links, an honest status and a checker |
 | [files/site-lab-specs.md](files/site-lab-specs.md) | `site/assets/lab/specs/<id>.js`: the lab spec format, every field and limit, and every lab that has a spec |
 | [commands/site-check-labs.md](commands/site-check-labs.md) | `site/tools/check-labs.mjs`: checks every lab's model, worked examples and cited source files |

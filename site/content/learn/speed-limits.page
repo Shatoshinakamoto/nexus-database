@@ -1,0 +1,183 @@
+---
+title: How fast a model can run at best
+description: Working out the fastest a model could possibly answer on a given machine, from bytes and bandwidth alone.
+group: Models
+order: 30
+status: tested
+status_note: Every command here was run with the real program in a Linux container. The answers are calculated from planning figures, not measured on a machine, and nothing here was tried on Windows.
+ref: docs/research/nxdb-physics-bounds.md, docs/features/tiers.md
+lab: nxdb-physics-bounds, nxdb-focal-vs-large
+tutorial: storage-tier-plan
+---
+
+# How fast a model can run at best
+
+:::plain In plain words
+Imagine someone who has to carry a stack of paper across a room before they can say a single word, and carry it again
+before the next word. It does not matter how clever they are or how the papers are filed. The words come out no faster
+than the carrying allows. A language model works in a similar way: for each piece of its answer it must read a certain
+number of bytes, and a computer can only move bytes so fast. This part of the program does that sum for you, before
+you download a model that could never be quick on your machine.
+:::
+
+Three words come back on this page. A **token** is a word or a piece of a word, the unit a model answers in.
+**Weights** are the numbers a model is made of. **Bandwidth** is how many bytes a second can be moved from one place
+to another.
+
+## What you can do with it
+
+Name a model and a machine, and get the fastest that model could possibly answer on it:
+
+```sh
+nxdb bound --model twil-8b --machine low-end-laptop
+```
+
+```json title="answer, shortened"
+{"model": "twil-8b", "machine": "low-end-laptop", "always_bytes": 4944375000.0,
+ "compute_s": 0.1172, "ram_read_s": 0.123609375, "storage_read_s": 0.0,
+ "best_case_s_per_token": 0.123609375, "best_case_tokens_per_s": 8.090001264062698,
+ "bound_by": "memory",
+ "notes": ["decode only, attention cost over long context ignored: this is a lower bound on time"]}
+```
+
+Eight tokens a second at best, and the thing in the way is memory speed, not the processor.
+
+| Part | State | How to use it |
+|---|---|---|
+| The speed limit for a model on a machine | works | `nxdb bound --model M --machine H` |
+| Two built-in models, three built-in machines | works | `deepseek-v3`, `twil-8b`; `low-end-laptop`, `desktop-5900x`, `gpu-24gb` |
+| Your own machine or model | works | a JSON file instead of the name |
+| Bytes stored per weight | 0.5625 (about 4.5 bits) unless you say otherwise | `--bpp 2.0` for 16-bit weights |
+| Tokens made in one pass over the weights | 1 unless you say otherwise | `--tokens-per-pass 1..64` |
+| Share of the experts already in memory | worked out from what fits | `--hit 0..1` with a figure you measured |
+| Time for a whole answer | works | `--tokens N` |
+| Which memory or drive to put data on | works | `nxdb bandwidth-plan <gigabytes>` |
+| The same sum for an AI assistant | works, built-in names only | tool `nxdb_bound` of `nxdb mcp` |
+| Finding out how fast your computer is | not part of this sum | `nxdb probe FILE` measures one drive's reading speed; the rest you supply |
+
+Some very large models are split into **experts**: groups of weights of which only a few are used for each token. One of
+those on the same laptop is a different story:
+
+```sh
+nxdb bound --model deepseek-v3 --machine low-end-laptop --tokens 32768
+```
+
+```json title="answer, shortened"
+{"best_case_seconds_for_tokens": 125111.5359264931, "tokens": 32768.0,
+ "bound": {"routed_bytes_per_token": 11475000000.0, "storage_read_s": 3.8181010719754975,
+   "best_case_tokens_per_s": 0.26191030073559496, "bound_by": "storage",
+   "expert_hit_rate": 0.0018036413135953718}}
+```
+
+About 11.5 GB of expert weights for every token, a quarter of a token a second, and 35 hours for a long answer.
+Splitting or indexing the files in another way does not change it: those bytes have to come from the drive. What
+does help is a faster drive, smaller weights, or having the needed experts in memory already. The last one can be
+tried with `--hit`:
+
+```sh
+nxdb bound --model deepseek-v3 --machine desktop-5900x --hit 0.9
+```
+
+If nine tenths of the experts were already in memory, the desktop could reach 2.29 tokens a second instead of 0.58.
+Nobody measured that 0.9; it is a "what if".
+
+### Your own machine
+
+Write its four figures into a small file. This one is an example, not a real laptop:
+
+```json title="my-laptop.json"
+{"name": "my-laptop", "model_ram_bytes": 8000000000, "mem_bw_gb_s": 25,
+ "storage_mb_s": 1200, "gflops": 100}
+```
+
+They are the memory you can give the model in bytes, the memory speed in GB a second, the drive speed in MB a second,
+and the billions of calculations a second the processor really reaches.
+
+```sh
+nxdb bound --model twil-8b --machine my-laptop.json
+```
+
+The answer is 5.06 tokens a second, held up by memory. A model file has five fields: `name`, `always_params`,
+`routed_active_params`, `routed_total_params` and `bytes_per_param`. With such a file the size per weight comes from
+the file, and `--bpp` is not used.
+
+## How it works, step by step
+
+1. The model description says how many weights every token needs, how many expert weights are used per token, and how
+   many expert weights there are in all. Times the bytes per weight, that gives bytes.
+2. Three times are worked out: calculating (two calculations per weight used), reading from memory, and reading from
+   the drive the expert weights that are not in memory.
+3. The answer is the longest of the three, as if all three ran at the same moment. The sum of the three is reported
+   too, as `no_overlap_s_per_token`.
+4. If the weights every token needs do not fit in memory, the rest is counted as read from the drive again for each
+   token. With `--bpp 2.0` the 8B model on the laptop gives `"bound_by": "does_not_fit"` and the note
+   `always-needed weights (17.6 GB) exceed model RAM (10.0 GB); 7.6 GB re-read from disk per token`.
+5. Several tokens per pass share the reading of the weights that every token needs, but not the calculating and not
+   the experts. With `--tokens-per-pass 8` the laptop reaches only 8.53 tokens a second: now the processor is the limit.
+
+`nxdb bandwidth-plan 12` answers a neighbouring question: where to keep 12 GB of data. It names the fastest place
+that is large enough. Without a list of your own it uses four made-up places, from a 20 GB graphics card to a 4 TB
+drive. Your own list goes in with `--devices`:
+
+```json title="my-drives.json"
+[{"id": "memory", "capacity_gb": 32, "bandwidth_gb_s": 25},
+ {"id": "ssd", "capacity_gb": 1000, "bandwidth_gb_s": 1.2}]
+```
+
+```sh
+nxdb bandwidth-plan 50 --devices my-drives.json
+```
+
+```text title="answer, the last line"
+"recommendation": "Place 50.00 GB working set on 'ssd' (1.2 GB/s, 41666.67 ms full-pass scan)."
+```
+
+## Worked examples from the study
+
+These are **calculated** with the same command, not measured. The laptop has 16 GB of memory, 10 GB of it for the
+model; the desktop has 64 GB, 48 GB of it for the model; the graphics card has 24 GB, 22 GB of it for the model.
+
+```gen measured head="Model and machine|Best case, calculated"
+A 671B model with experts, laptop | 0.26 tokens a second, held up by the drive; 2,085 minutes for 32,768 tokens || low-end-laptop | storage | 0.26 | 2,085 || docs/research/nxdb-physics-bounds.md
+The same model, desktop | 0.58 tokens a second, held up by the drive; 935 minutes || desktop-5900x | storage | 0.58 | 935 || docs/research/nxdb-physics-bounds.md
+The same, if 0.9 of the experts were in memory (assumed) | 2.29 tokens a second, held up by memory; 238 minutes || memory | 2.29 | 238 || docs/research/nxdb-physics-bounds.md
+The same model, graphics card | 2.26 tokens a second, held up by the link to the rest of the computer; 242 minutes || storage (PCIe) | 2.26 | 242 || docs/research/nxdb-physics-bounds.md
+An 8B model without experts, laptop | 8.09 tokens a second, held up by memory; 67.5 minutes || low-end-laptop | memory | 8.09 | 67.5 || docs/research/nxdb-physics-bounds.md
+The same 8B model, graphics card | 182 tokens a second, held up by memory; 3 minutes || gpu-24gb | memory | 182 | 3.0 || docs/research/nxdb-physics-bounds.md
+```
+
+:::secure How it is kept safe
+- Zero and negative sizes are refused, for example with `machine numbers must be finite and > 0`. A strange but
+  positive figure is accepted, and then the answer is strange too.
+- A model or machine file may be at most 64 MiB, a drive list 1 MiB with at most 1,024 entries. The limit is applied
+  while reading (CWE-400). A drive list whose path holds `..` is refused (CWE-22).
+- The two commands start no other program, use no network and write no file. They read the files you name and print
+  numbers.
+:::
+
+:::honest What it does not do
+- **These are limits, not predictions.** A real run is slower. Reading your question first, the growing cost of long
+  conversations and the overhead of real software are left out.
+- It does not look at your computer. The built-in machines are planning figures, and the study calls the laptop one
+  "not measured".
+- It does not read your model file either. A wrong description gives a confident wrong answer.
+- Without `--hit`, every expert is taken to be equally likely. Real models use some experts more than others, so the
+  true figure is usually better.
+- A graphics card is only a memory size and a few speeds here. Several cards, or a model shared between card and
+  processor, cannot be described.
+- When nothing on the list is large enough, `nxdb bandwidth-plan` answers `"selected_tier": null` and a fixed sentence
+  about splitting. It does not work out the split.
+- Nothing on this page was tried on Windows.
+:::
+
+:::code Where this lives in the code
+- The limit and the built-in models and machines: [feasibility.rs](repo:crates/nxdb/src/feasibility.rs)
+- Choosing a place by bandwidth: [bandwidth_aware_planner.rs](repo:crates/nxdb/src/bandwidth_aware_planner.rs)
+- The study with every row and how to repeat it: [nxdb-physics-bounds.md](doc:docs/research/nxdb-physics-bounds.md)
+:::
+
+## Next
+
+- Plan drives for a real store in [plan what goes on which drive](../tutorials/storage-tier-plan.html).
+- [A model as records](model-schema.html) explains where the bytes being read come from.
+- [Storage physics](storage-physics.html) covers the same thinking for reading a store rather than a model.

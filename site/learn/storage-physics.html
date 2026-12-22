@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Storage Physics &amp; Strain-Guarded Tier Planner · NEXUS Database</title>
-<meta name="description" content="Mathematical rooflines (nxdb bound), Windows physical disk detection (pdN), bounded latency probes, and strain-guarded tier placement.">
+<title>Which data goes on which drive · NEXUS Database</title>
+<meta name="description" content="Find out what kind of drive you have, measure how fast it really is, and get a plan that puts the most used data on the fastest drive. A store can also move files it no longer uses to a slower drive.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Storage Physics &amp; Strain-Guarded Tier Planner">
-<meta property="og:description" content="Mathematical rooflines (nxdb bound), Windows physical disk detection (pdN), bounded latency probes, and strain-guarded tier placement.">
+<meta property="og:title" content="Which data goes on which drive">
+<meta property="og:description" content="Find out what kind of drive you have, measure how fast it really is, and get a plan that puts the most used data on the fastest drive. A store can also move files it no longer uses to a slower drive.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,43 +31,180 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html" aria-current="page">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html" aria-current="page">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Storage Physics &amp; Strain-Guarded Tier Planner</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Which data goes on which drive</span></p>
 <article class="content prose">
+<h1 id="which-data-goes-on-which-drive">Which data goes on which drive</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Finding, measuring, planning and moving have tests and ran on Linux and on a Windows computer; how much speed the faster drive brings to a store was not shown, because the files were still in memory during that test.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-tier-planner.html">See it move: Placing partitions on drives under a load cap</a><a class="pill pill-lab" href="../lab/nxdb-bounded-probe.html">See it move: Read probe with caps on bytes, reads and time</a><a class="pill pill-lab" href="../lab/nxdb-write-probe.html">See it move: Write probe with fixed caps and automatic cleanup</a><a class="pill pill-lab" href="../lab/nxdb-detect-windisk.html">See it move: Finding the physical disk under a Windows path</a><a class="pill" href="../tutorials/storage-tier-plan.html">Follow along: Plan what goes on which drive</a><a class="pill" href="../reference/features/storage-planner.html">Full document: Storage-aware detection, probing and tier placement</a><a class="pill" href="../reference/features/tiers.html">Full document: Store tiers: hot, warm, archive</a><a class="pill" href="../reference/files/placement-input.html">Full document: Placement input (nxdb plan JSON)</a></p></div>
 
-<h1>Storage Physics &amp; Strain-Guarded Tier Planner</h1>
-<aside class="callout plain"><p class="callout-title">Physics, not wishful thinking</p><div class="callout-body"><p>Every decoded token must execute ~2 FLOPs per active parameter and move every active weight byte across memory or storage buses. Splitting files cannot make 11.5 GB of active experts free on a laptop — instead, <code>nxdb bound</code> computes the exact hardware roofline first, and <code>nxdb plan</code> places hot data in RAM/NVMe while banning random seeks on HDDs.</p></div></aside>
-<h2 id="1-roofline-lower-bound-nxdb-bound-">1. Roofline Lower Bound (<code>nxdb bound</code>)</h2>
-<div class="code" data-lang="text" data-title="Token Decode Lower Bound"><div class="code-title">Token Decode Lower Bound</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">t_token &gt;= max(
-  active_flops / peak_compute_flops_per_sec,
-  ram_active_bytes / ram_bandwidth_bytes_per_sec,
-  nvme_active_bytes / nvme_bandwidth_bytes_per_sec
-)</code></pre></div>
+<aside class="callout plain"><p class="callout-title">The kitchen, the cellar and the storage unit</p><div class="callout-body">
+<p>Salt stands next to the stove, because you need it every day. Jam for the winter stands in the cellar. The camping gear
+is in a storage unit across town. All three places work, but you would not want to drive across town for salt. Drives
+are the same: a fast one is small or costly, a slow one is large and cheap. These commands tell you which place is
+which and what belongs there.</p>
+</div></aside>
+<h2 id="ask-what-kind-of-drive-it-is">Ask what kind of drive it is</h2>
+<p><code>nxdb detect</code> names the kind of drive under a file or folder. It asks the operating system and reads none of your data.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb detect /dev/shm</code></pre></div>
+<p><code>/dev/shm</code> is a folder that Linux keeps in memory. On Windows, name any folder of yours. The answer, shortened:</p>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;fs_traits&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;note&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;RAM: lost on reboot; hot tier only&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;class&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ram&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The class is one of <code>ram</code>, <code>nvme</code> (a fast flash drive), <code>ssd</code> (an ordinary flash drive), <code>hdd</code> (a drive with turning
+disks), <code>network</code> or <code>unknown</code>. A rented computer often hides its real drive; the program then says <code>network</code> and
+plans with care. <code>&quot;source&quot;: &quot;typical&quot;</code> means that the speeds in the full answer are planning defaults for that class.
+Nothing was measured.</p>
+<h2 id="measure-it">Measure it</h2>
+<p><code>nxdb probe</code> reads a file that is already there and times it. Take one of a few hundred MB; we made one and called it
+<code>big.bin</code>. It never writes.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb probe big.bin --max-mb 64 --max-reads 200 --max-secs 5</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;probe&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;direct_io&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;random_read_us_p50&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">31.3</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;random_read_us_p95&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">84.1</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1671.8</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;measured_direct&quot;</span> <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>seq_read_mb_s</code> is the speed when reading one long piece. <code>random_read_us_p50</code> is the time for a small read at a random
+place, in millionths of a second: half of the reads were faster. Expect other numbers on each run, and slower ones while
+other programs use the drive. <code>direct_io</code> says that the reads went to the drive and not to a copy in memory. Linux can do
+that on most drives. On Windows it is always <code>false</code>, so a file that was read before can make the drive look too fast.
+Such numbers never remove the mark <code>avoid_random</code>, which keeps small random reads away from a drive.</p>
+<p><code>nxdb probe-write</code> writes a scratch file, times it and deletes it. It refuses a file name that already exists. Writing
+wears flash drives a little, so it is never run for you, and its size is capped:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb probe-write scratch.bin --max-mib 4 --appends 8</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/write_probe.rs#L30"><code>MAX_WRITE_PROBE_BYTES</code></a></td><td><code>64 &lt;&lt; 20</code></td><td>Most bytes the sequential pass may write.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/write_probe.rs#L32"><code>MAX_APPENDS</code></a></td><td><code>256</code></td><td>Most fsync'd appends.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/write_probe.rs#L34"><code>MAX_WRITE_PROBE_TIME</code></a></td><td><code>Duration::from_secs(60)</code></td><td>Longest wall-clock time allowed.</td></tr></tbody></table></div>
+<h2 id="get-a-plan">Get a plan</h2>
+<p><code>nxdb plan</code> reads a JSON file with your drives (called <em>tiers</em>) and your pieces of data, and prints where each piece
+should go. <code>heat</code> says how often a piece is read per question. This example has a small fast drive and a large slow one:</p>
+<div class="code" data-lang="json" data-title="home.json"><div class="code-title">home.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;tiers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ssd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1000000000</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;class&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ssd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">500</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;random_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">100</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;device&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;hdd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2000000000000</span><span class="hljs-punctuation">,</span>
+     <span class="hljs-attr">&quot;profile&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;class&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;hdd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;seq_read_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">150</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;random_read_us&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;avoid_random&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;device&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partitions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;recipes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">600000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;heat&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.5</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">262144</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reads_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;random&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;old-mail&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">900000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;heat&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.01</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">262144</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reads_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;random&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;photo-archive&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5000000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;heat&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.001</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes_per_touch&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5000000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;pattern&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;sequential&quot;</span><span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb plan home.json</code></pre></div>
 <div class="table-wrap"><table>
-  <thead><tr><th>Model</th><th>Laptop (10 GB, 40 GB/s RAM, 3 GB/s NVMe)</th><th>Desktop 5900X (48 GB, 45 GB/s, 6 GB/s NVMe)</th><th>24 GB GPU (900 GB/s VRAM, 25 GB/s PCIe)</th></tr></thead>
-  <tbody>
-    <tr><td><strong>DeepSeek-V3 671B</strong> (37B active MoE)</td><td>0.26 tok/s (storage-bound)</td><td>0.58 tok/s uniform &middot; <strong>2.36 tok/s</strong> at 85–90% RAM hit</td><td>2.3 tok/s (PCIe-bound)</td></tr>
-    <tr><td><strong>TwIL-8B Dense</strong> (8.8B)</td><td>8.1 tok/s (RAM-bound)</td><td><strong>9.10 tok/s</strong> theoretical (1.93 tok/s verbose Q4_K_M measured)</td><td><strong>182.0 tok/s</strong></td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Goes to</th>
+<th>Reason in the answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>recipes</td>
+<td>ssd</td>
+<td>fastest tier with room</td>
+</tr>
+<tr>
+<td>photo-archive</td>
+<td>hdd</td>
+<td>fastest tier with room</td>
+</tr>
+<tr>
+<td>old-mail</td>
+<td>hdd</td>
+<td>only tier with room (seek-bound)</td>
+</tr>
+</tbody>
 </table></div>
-<h2 id="2-shared-physical-disk-detection-nxdb-detect-">2. Shared Physical Disk Detection (<code>nxdb detect</code>)</h2>
-<p>On Windows, multiple drive letters (for example <code>A:</code> and <code>C:</code>) often live on partitions of the same physical NVMe drive (<code>pd1</code>), while an archive drive <code>D:</code> sits on a spinning HDD (<code>pd0</code>). <code>nxdb detect</code> queries unprivileged volume-extent ioctls so wear budgets and I/O concurrency caps are tracked per physical device <code>pdN</code>, never fooled by drive letters.</p>
-<h2 id="3-bounded-probe-amp-tier-placement-nxdb-probe-nxdb-plan-">3. Bounded Probe &amp; Tier Placement (<code>nxdb probe</code>, <code>nxdb plan</code>)</h2>
-<div class="code" data-lang="sh" data-title="Detect, Probe &amp; Plan"><div class="code-title">Detect, Probe &amp; Plan</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb detect A:\nexus-tests
-nxdb probe A:\nexus-tests\probe.bin
-nxdb plan placement-input.json</code></pre></div>
-<p>Explore the 3D simulations in <a href="../lab/nxdb-physics-bounds.html">Physics Bounds</a>, <a href="../lab/nxdb-detect-windisk.html">Windows Disk Detection</a>, and <a href="../lab/nxdb-tier-planner.html">Strain-Guarded Tier Planner</a>.</p>
-</article>
+<p>The answer also warns that <code>old-mail</code> is read in small random pieces but only fits on the drive that is bad at that. The
+planner takes the piece with the most time saved per byte first and gives it the fastest drive with room. That is a
+good rule of thumb, not a proof that no better plan exists.</p>
+<p><strong>The load cap.</strong> Write <code>&quot;queries_per_sec&quot;: 400,</code> as the first line inside the outer brackets, and the planner also plans
+at most half of each drive's time. Reading the whole photo archive again and again would need more than that, so
+<code>photo-archive</code> is then listed as <code>unplaced</code>. <code>&quot;max_tier_load&quot;</code> between 0.05 and 1.0 changes the half. Without
+<code>&quot;queries_per_sec&quot;</code> there is no load cap.</p>
+<h2 id="let-a-store-move-files-it-no-longer-uses">Let a store move files it no longer uses</h2>
+<p>A store can have three places: <em>hot</em> (its own folder), <em>warm</em> (a folder on a slower drive, still read by questions) and
+<em>archive</em> (sealed files that hold many partitions and are not read by questions). This is off until you set it up, and
+nothing moves by itself. <code>init</code> makes the two folders. We use the store <code>notes</code> from the
+<a href="../tutorials/quickstart-store.html">first tutorial</a>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes init --warm warm --archive archive --warm-after 3
+nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
+nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
+nxdb store query notes <span class="hljs-string">&quot;shop server&quot;</span>
+nxdb store tiers notes plan
+nxdb store tiers notes apply --wear-ledger wear.json
+nxdb store tiers notes status</code></pre></div>
+<p><code>nxdb store query</code> notes which files each question needed. With <code>--warm-after 3</code>, a file that three questions in a row
+did not need is planned for the warm folder; the normal value is 2,000 questions. After three questions <code>apply</code> moved
+three of four files, and the bread question from the first tutorial got the same answer as before. <code>apply</code> needs a
+<a href="wear-budgets.html">write ledger</a>, or <code>--dry-run</code> to only look. A warm file that is used three times again goes back to
+hot with the next <code>apply</code>.</p>
+<aside class="callout warn"><p class="callout-title">Archived text is not found</p><div class="callout-body">
+<p>Files that 20,000 questions did not need are planned for the archive. Questions do not read archives: their text is
+missing from answers until you bring the files back. Set <code>--archive-after 0</code> with <code>init</code> or <code>policy</code> to never archive.
+This brings everything back:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store tiers notes move --to hot --all --wear-ledger wear.json</code></pre></div>
+</div></aside>
+<div class="table-wrap"><table><thead><tr><th>Moving 60 files of a store</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Files moved from hot to warm</td><td>37 of 60, so the fast drive held 62 % fewer bytes</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr><tr><td>Answers before and after the move</td><td>40 of 40 the same</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr><tr><td>Middle time for one question from the command line</td><td>became slower, from 3.4 to 4.5 ms, because uses are counted</td><td><a href="../reference/research/nxdb56-tiers.html">research/nxdb56-tiers</a></td></tr></tbody></table></div>
+<p>This ran on one Linux computer with one drive, with folders playing the three places. It shows the space and the answers,
+not the speed of a slower drive.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Probes stop at limits for bytes, number of reads or writes, and time (CWE-400).</li>
+<li><code>nxdb probe-write</code> only creates a new file, never writes over one, and removes it also after an error (CWE-59).</li>
+<li>A move copies the file, checks every block and the hash over all of them, and only then removes the old one. A copy
+that does not fit its hash is refused.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><code>nxdb plan</code> moves nothing. It prints a plan, and its times are predictions.</li>
+<li>The write figures are for a short burst. A flash drive that is written for minutes can be much slower.</li>
+<li>Detection knows Linux and Windows. On other systems the class is <code>unknown</code>.</li>
+<li>Age is counted in questions, not in days, and only <code>nxdb store query</code> counts. Questions asked with <code>nxdb compose</code>, by
+an agent or through the web server do not. For a store used that way, look at the plan before you apply it.</li>
+<li>On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
+files were still in memory. A test with empty memory is open.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Drive classes and the read probe: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/storage.rs" rel="noopener noreferrer" class="src-link">storage.rs</a>, for Windows
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/windisk.rs" rel="noopener noreferrer" class="src-link">windisk.rs</a></li>
+<li>Write probe: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/write_probe.rs" rel="noopener noreferrer" class="src-link">write_probe.rs</a></li>
+<li>Planner: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/placement.rs" rel="noopener noreferrer" class="src-link">placement.rs</a>, with every field in
+<a href="../reference/files/placement-input.html">the input format</a></li>
+<li>Hot, warm and archive: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_tiers.rs" rel="noopener noreferrer" class="src-link">store_tiers.rs</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Make a plan for your own drives in the <a href="../tutorials/storage-tier-plan.html">tier tutorial</a>, try the
+<a href="../lab/nxdb-tier-planner.html">planner lab</a>, or read how the program <a href="wear-budgets.html">limits its writes</a>.</p>
 
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/architecture.html"><span>Previous</span>Architecture &amp; NXDBPRT1 Partitions</a><a class="pager-next" href="../learn/branch-router.html"><span>Next</span>Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></nav>
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/storage-physics.page"><code>site/content/learn/storage-physics.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/notebook-and-roles.html"><span>Previous</span>Answers with checked citations</a><a class="pager-next" href="../learn/partition-files.html"><span>Next</span>Partition files and the memory cache</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-roofline-lower-bound-nxdb-bound-">1. Roofline Lower Bound ( nxdb bound )</a></li><li class="toc-l2"><a href="#2-shared-physical-disk-detection-nxdb-detect-">2. Shared Physical Disk Detection ( nxdb detect )</a></li><li class="toc-l2"><a href="#3-bounded-probe-amp-tier-placement-nxdb-probe-nxdb-plan-">3. Bounded Probe &amp;amp; Tier Placement ( nxdb probe , nxdb plan )</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#ask-what-kind-of-drive-it-is">Ask what kind of drive it is</a></li><li class="toc-l2"><a href="#measure-it">Measure it</a></li><li class="toc-l2"><a href="#get-a-plan">Get a plan</a></li><li class="toc-l2"><a href="#let-a-store-move-files-it-no-longer-uses">Let a store move files it no longer uses</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -75,7 +212,7 @@ nxdb plan placement-input.json</code></pre></div>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

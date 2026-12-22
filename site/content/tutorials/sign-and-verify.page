@@ -1,0 +1,221 @@
+---
+title: Sign a file and check it on another computer
+description: Seal a file, sign it with your key, send both to a friend, and see what the friend's computer says when the file is changed, a stranger signs or a key is stolen. About fifteen minutes.
+group: Stores
+order: 40
+status: tested
+status_note: Every command was run on Linux with the answers shown. Two folders play the two computers; nothing was sent over a network.
+ref: docs/files/nxdb-partition-signature.md
+---
+# Sign a file and check it on another computer
+
+Two folders play two computers: `laptop` is yours, `friend` belongs to a friend. You seal a file and sign it, the friend
+checks it, and then you try to cheat. You need the `nxdb` program; the [tutorials page](index.html) shows how to build
+it. Work in an empty folder and stay in it: every command runs from there.
+
+:::plain Seal and handwriting
+An unbroken seal shows that nobody opened a jar since it was closed. It does not show who closed it. For that you look at
+the handwriting on the label, and it helps only if you know whose handwriting to expect. Here the seal is a *hash*, a
+short number computed from the content. The handwriting is a *signature*.
+:::
+
+::::step Make a file to send
+```sh
+mkdir laptop
+mkdir friend
+```
+
+Save this one line as `recipe.txt` in the folder `laptop`:
+
+```text title="laptop/recipe.txt"
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.
+```
+
+Then pack it:
+
+```sh
+nxdb pack laptop/recipe.nxdbp --seg extent recipe laptop/recipe.txt
+```
+
+```json title="answer, root shortened"
+{
+  "chunk_bytes": 1048576,
+  "root": "242cb5d1...",
+  "segments": 1
+}
+```
+
+`recipe.nxdbp` is a *partition file*: your text with a hash of every block and one hash over all of them, the `root`. For
+`--seg` you give a kind, a name and the file. `extent` stands for plain data of any sort. `nxdb sign` takes such
+files only, so other files have to be packed first. If your root is another one, your editor probably ends the line in
+another way; that does no harm here.
+::::
+
+::::step Make a key
+```sh
+nxdb key laptop/keys
+```
+
+```json title="answer, key shortened"
+{
+  "created": true,
+  "public_key": "c605f022..."
+}
+```
+
+Keys come in pairs. The *private* key signs. It is in the file `laptop/keys/nxdb-signing.key`, it is never shown, and it
+stays with you. The *public* key checks signatures. It has 64 letters and digits, yours are different, and everyone may
+know it. Run the command again whenever you need to see it; it does not make a second key.
+::::
+
+::::step Sign the file
+```sh
+nxdb verify laptop/recipe.nxdbp
+nxdb sign laptop/recipe.nxdbp --key-dir laptop/keys --label "bread recipe December 2026"
+```
+
+The first line makes sure that you sign an undamaged file. The second one writes `laptop/recipe.nxdbp.sig`, a small text
+file with the root, the time, the label, your public key and the signature. The partition file is not changed. A label
+may hold the letters a to z, large or small, digits, spaces and `._:-@/`, but no comma. If the `.sig` file is already
+there, the command stops with `exists`.
+::::
+
+::::step Send it, and send the key another way
+```sh
+cp laptop/recipe.nxdbp friend/recipe.nxdbp
+cp laptop/recipe.nxdbp.sig friend/recipe.nxdbp.sig
+```
+
+These two files may travel by mail, chat or memory stick. The public key is not a secret, but it needs care: if someone on
+the way can swap it for their own, their signature looks right to your friend. So:
+
+- Send the key by another way than the files, for example by phone, on paper or when you meet.
+- Compare all 64 letters and digits, not only the first few. Write the letters small, as they are printed.
+- Never send the folder `keys`.
+
+Now be the friend. On a real second computer the friend needs the `nxdb` program too; the
+[reader in the browser](../examples/partition-reader.html) opens such files, but it does not check signatures. Save your
+public key in the folder `friend`. The line with `#` is a note for later.
+
+```text title="friend/trusted.txt"
+# the friend with the bread, read out on the phone, December 2026
+PUBLIC-KEY-HERE
+```
+
+Put the 64 letters and digits from your step 2 in place of `PUBLIC-KEY-HERE`.
+::::
+
+::::step Check it on the other computer
+```sh
+nxdb verify friend/recipe.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt
+```
+
+```json title="answer, shortened"
+{
+  "ok": true,
+  "root": "242cb5d1...",
+  "segments": 1,
+  "signature": {
+    "label": "bread recipe December 2026",
+    "publisher": "c605f022...",
+    "signed_at_ms": 1797955180042
+  }
+}
+```
+
+Look for the part named `signature`. `publisher` is the public key that signed, and it is on your friend's list.
+`signed_at_ms` is the time in milliseconds since 1970. Now the friend can read the recipe:
+
+```sh
+nxdb cat friend/recipe.nxdbp recipe
+```
+::::
+
+::::step Change the file on the way
+First a clumsy change: 900 g of flour in place of 500 g, straight in the sealed file. This line needs `sed`, which Linux
+has. In Windows PowerShell, go on with the second part.
+
+```sh
+LC_ALL=C sed 's/500 g/900 g/' friend/recipe.nxdbp > friend/changed.nxdbp
+nxdb verify friend/changed.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt
+```
+
+```text title="answer"
+nxdb: integrity check failed: segment chunk 0 does not match its hash
+```
+
+A careful cheat packs a new file, so that all hashes fit again. Save this as `forged.txt` in the folder `friend`:
+
+```text title="friend/forged.txt"
+Mix 900 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.
+```
+
+```sh
+nxdb pack friend/forged.nxdbp --seg extent recipe friend/forged.txt
+nxdb verify friend/forged.nxdbp
+nxdb verify friend/forged.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt
+```
+
+The second line says `"ok": true`: the seal is unbroken, it is just another jar. The third one compares it with your
+signature and refuses it:
+
+```text title="answer to the third line"
+nxdb: signature check failed: root_mismatch
+```
+::::
+
+::::step Let a stranger sign
+The cheat has a key too, and signs the forged file. (`nxdb sign` makes a key when the folder has none.)
+
+```sh
+nxdb sign friend/forged.nxdbp --key-dir stranger --label "bread recipe December 2026"
+nxdb verify friend/forged.nxdbp --sig friend/forged.nxdbp.sig --trust-file friend/trusted.txt
+```
+
+```text title="answer to the second line"
+nxdb: signature check failed: untrusted_key
+```
+
+The signature itself is fine and the label is the same. But the key is not on the friend's list, and only that counts. If
+you see `untrusted_key` for a file from a real friend, look for a typing mistake in `trusted.txt`, and ask the friend.
+Do not simply add the key from the `.sig` file.
+::::
+
+::::step Stop trusting a key
+Your laptop is stolen, and the key file with it. You call your friend. The friend writes the same public key into a second
+file:
+
+```text title="friend/revoked.txt"
+# laptop stolen, told by phone in December 2026
+PUBLIC-KEY-HERE
+```
+
+```sh
+nxdb verify friend/recipe.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt --revoke-file friend/revoked.txt
+```
+
+```text title="answer"
+nxdb: signature check failed: revoked_key
+```
+
+A key on this list is refused, also if it is still in `trusted.txt`, and also for files you signed before the theft. That
+is on purpose: whoever has the key can write an earlier date. Make a new key in a new folder, delete the old `.sig` files, sign
+your files again, and tell your friend the new public key by phone.
+::::
+
+:::honest What this tutorial leaves out
+- A signature does not hide anything. Everyone who has the file can read it.
+- It shows which key signed, not that the recipe is good.
+- The private key has no password. Protect the folder, and keep a copy in a safe place.
+- The program asks nobody on the internet whether a key is still good. Your friend knows only what you tell them, and
+  has to name the second list in each check.
+- One signature belongs to one file. For a whole store, make a signed snapshot; the
+  [sharing guide](../learn/sharing-and-serving.html) shows how.
+:::
+
+## Next
+
+- [Seals and signatures](../learn/integrity-and-signatures.html): the guide, also with how to replace a key that was not
+  stolen.
+- [Serve a store over HTTP](snapshot-http-server.html).
+- [What is inside a partition file](../learn/partition-files.html).

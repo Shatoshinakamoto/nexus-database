@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TestHistory Verification Archive · NEXUS Database</title>
-<meta name="description" content="Complete verification ledger across Rust unit suites, Windows PC hardware checks, TwIL-8B parity, and DBpedia/embodied benchmarks.">
+<title>Tests · NEXUS Database</title>
+<meta name="description" content="How NEXUS Database is tested - the tests in the code, the checks on GitHub, files with random damage, a Windows PC, and what no test covers.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="TestHistory Verification Archive">
-<meta property="og:description" content="Complete verification ledger across Rust unit suites, Windows PC hardware checks, TwIL-8B parity, and DBpedia/embodied benchmarks.">
+<meta property="og:title" content="Tests">
+<meta property="og:description" content="How NEXUS Database is tested - the tests in the code, the checks on GitHub, files with random damage, a Windows PC, and what no test covers.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="test-history" data-notoc>
+<body data-root="../" data-section="test-history">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -31,42 +31,181 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Verification Archive <span class="count">1</span></summary><ul><li><a href="../test-history/index.html" aria-current="page">TestHistory Ledger</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tests <span class="count">1</span></summary><ul><li><a href="../test-history/index.html" aria-current="page">Overview</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><span>TestHistory</span></p>
+<p class="crumbs"><span>Tests</span></p>
 <article class="content prose">
+<h1 id="tests">Tests</h1>
+<div class="page-meta"><p class="meta-links"><a class="pill" href="../reference/commands/ci.html">Full document: CI gates (.github/workflows/ci.yml) and how to run them locally</a><a class="pill" href="../reference/SECURITY-LOG.html">Full document: Security log</a><a class="pill" href="../reference/CHANGELOG.html">Full document: Changelog</a><a class="pill" href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">Full document: NEXUS Database (NXDB): an LLM-oriented database architecture, plan and roadmap</a><a class="pill" href="../reference/commands/site-check-pages.html">Full document: site/tools/check-pages.mjs: check the hand-written pages</a></p></div>
 
-<h1>TestHistory &amp; Verification Ledger</h1>
-<p>Archived verification runs across Rust unit suites, single-PC hardware gates (<code>NXDB-PC-*</code>), model container parity checks, and cross-repo runtime integration.</p>
-
-<div class="stats">
-  <span class="stat"><b>278 / 278</b> Rust unit tests passing</span>
-  <span class="stat"><b>244</b> JSON benchmark artifacts</span>
-  <span class="stat"><b>43 / 43</b> TwIL-8B partitions bit-exact</span>
-  <span class="stat"><b>0.0</b> RX 7900 XT Vulkan max_abs_error</span>
-</div>
-
-<h2 id="recorded-verification-runs">Recorded Verification Runs</h2>
+<aside class="callout plain"><p class="callout-title">What a test is here</p><div class="callout-body">
+<p>A test is a small program that runs a part of <code>nxdb</code> and compares the result with what it must be. If one result
+differs, the test fails and says where. Tests find mistakes that somebody thought of. They do not prove that there are
+no others, so this page also says what is not tested.</p>
+</div></aside>
+<h2 id="the-tests-in-the-code">The tests in the code</h2>
+<p>The source code of this version holds 650 tests. You can count them yourself in the folder of the
+repository. The first line counts the tests that stand next to the code, the second those in the folder for whole
+parts. The third counts the tests among them that a normal run skips.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">grep -rhE <span class="hljs-string">&#x27;^\s*#\[test\]&#x27;</span> crates/nxdb/src | <span class="hljs-built_in">wc</span> -l
+grep -rhE <span class="hljs-string">&#x27;^\s*#\[test\]&#x27;</span> crates/nxdb/tests | <span class="hljs-built_in">wc</span> -l
+grep -rhE <span class="hljs-string">&#x27;^\s*#\[ignore&#x27;</span> crates/nxdb | <span class="hljs-built_in">wc</span> -l</code></pre></div>
+<div class="code" data-lang="text" data-title="answer on 22 December 2026"><div class="code-title">answer on 22 December 2026</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">510
+140
+3</code></pre></div>
+<ul>
+<li><strong>Tests next to the code</strong> check one function or one file format at a time, also with wrong and hostile input.</li>
+<li><strong>Tests in <a href="https://github.com/Shatoshinakamoto/nexus-database/tree/main/crates/nxdb/tests" rel="noopener noreferrer" class="src-link">crates/nxdb/tests</a></strong> check whole parts together. Many of them start the real
+<code>nxdb</code> program or a real server on this computer.</li>
+<li><strong>The three skipped ones</strong> only measure speed and size, with large files that they make themselves. You start them by
+hand.</li>
+</ul>
+<p>Some tests that show how we work:</p>
 <div class="table-wrap"><table>
-  <thead><tr><th>Date</th><th>Area / Gate</th><th>Command Executed</th><th>Verdict &amp; Key Evidence</th></tr></thead>
-  <tbody>
-    <tr><td>2026-12-17</td><td>Full Workspace Unit Suite</td><td><code>cargo test --manifest-path Cargo.toml --lib</code></td><td><strong>PASS</strong> &middot; <strong>278 passed, 0 failed</strong> (includes <code>NXDB-11</code> MoE placement, <code>NXDB-38k</code> learned open fail-closed, <code>NXDB-58.*</code> waves 1–4).</td></tr>
-    <tr><td>2026-12-17</td><td>TwIL-8B Native Import &amp; Verify (<code>NXDB-50 / 60</code>)</td><td><code>nxdb model import ... &amp;&amp; nxdb model verify ...</code></td><td><strong>PASS</strong> &middot; 5,347,917,248 B &rarr; 43 partitions, 363 tensors in 56.18 s; verified <code>matches_source: true</code> in 5.66 s.</td></tr>
-    <tr><td>2026-12-17</td><td>TwIL-8B CPU Inference (<code>NXDB-PC-5</code>)</td><td><code>nexus-runtime run TwIL-8B-Q4_K_M-verbose.gguf</code></td><td><strong>PASS</strong> &middot; Ryzen 9 5900X AVX2: <code>1.93 tok/s</code>, <code>ttft_ms=2914.37</code>.</td></tr>
-    <tr><td>2026-12-17</td><td>RX 7900 XT Vulkan Parity (<code>NXDB-PC-4</code>)</td><td><code>nexus-runtime gpu-test</code></td><td><strong>PASS</strong> &middot; Vulkan compute shaders verified with <code>max_abs_error: 0.0</code>.</td></tr>
-    <tr><td>2026-12-17</td><td>Runtime HTTP Guards &amp; Ops (<code>NXDB-9b / 52 / 53</code>)</td><td><code>cargo test -p nexus-runtime nxdb_routes</code></td><td><strong>PASS</strong> &middot; <code>/v1/nexus/nxdb/guards</code> returns <code>403 guard_locked</code> on <code>child_safety</code> disable; <code>/v1/nexus/nxdb/op</code> round-trip verified.</td></tr>
-    <tr><td>2026-12-16</td><td>Windows Physical Disk &amp; Probe (<code>NXDB-PC-1 / 6</code>)</td><td><code>nxdb detect &amp;&amp; nxdb probe</code></td><td><strong>PASS</strong> &middot; Mapped <code>A:</code>/<code>C:</code> &rarr; <code>pd1</code> (NVMe 997 &mu;s p50) and <code>D:</code> &rarr; <code>pd0</code> (HDD 13.8 ms p95, random reads blocked).</td></tr>
-    <tr><td>2026-12-15</td><td>Embodied Faculties Waves 1–4 (<code>NXDB-58.*</code>)</td><td><code>docs/research/data/nxdb58/*.json</code></td><td><strong>PASS</strong> &middot; 25 JSON comparative runs across trails, code graph, competence, skills, folds, small-sample waits, done-gates, and explain.</td></tr>
-    <tr><td>2026-12-14</td><td>241k DBpedia &amp; Chat Hook (<code>NXDB-34 / 39</code>)</td><td><code>docs/research/data/nxdb39/*.json</code></td><td><strong>PASS</strong> &middot; 20 s build, 99.1% known-item hit, 94/100 chat eval accuracy.</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/help_text.rs" rel="noopener noreferrer" class="src-link">help_text.rs</a></td>
+<td>The help text names every command and option that the program reads</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/store_compress.rs" rel="noopener noreferrer" class="src-link">store_compress.rs</a></td>
+<td>A compressed store gives the same answers as one that is not compressed</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/snapshot_share.rs" rel="noopener noreferrer" class="src-link">snapshot_share.rs</a></td>
+<td>A copy read over the network gives the same answers, and one changed byte is refused</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/mcp_stdio.rs" rel="noopener noreferrer" class="src-link">mcp_stdio.rs</a></td>
+<td>The tool server for agents answers like the protocol says, and refuses a file path that leads out of its folder</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/embodied_network.rs" rel="noopener noreferrer" class="src-link">embodied_network.rs</a></td>
+<td>The Rust code here gives the answers that stand in a file of examples. The Go gateway of P2P-AI has a copy of that file, so that both programs agree</td>
+</tr>
+</tbody>
 </table></div>
+<h2 id="files-with-random-damage">Files with random damage</h2>
+<p><code>nxdb</code> opens files that may come from someone else. <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/fuzz_untrusted_bytes.rs" rel="noopener noreferrer" class="src-link">One test</a> takes
+good files, damages them at random (flipped bits, cut ends, copied or missing pieces) and opens them. The program must
+never crash. If it still accepts a damaged partition file, every text it hands out must be the original one. The test
+covers partition files, the files of a store, the memory of an agent, signatures and branches.</p>
+<p>It runs with every test run, always with the same random numbers, so a failure can be repeated. For a longer run you
+set the number of tries and a start number:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">NXDB_FUZZ_ITERS=20000 NXDB_FUZZ_SEED=42 \
+  cargo <span class="hljs-built_in">test</span> --locked -p nxdb --<span class="hljs-built_in">test</span> fuzz_untrusted_bytes -- --nocapture</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>Files with random damage</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Short run, part of every test run</td><td>3,700 damaged files in about 1.4 s</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr><tr><td>Long run, 20,000 for each kind of file</td><td>No crash, no changed text handed out, 70 s</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr><tr><td>Damaged partition files that were still accepted</td><td>About 24 %. The texts in all of them were right</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr></tbody></table></div>
+<p>Those files were accepted because the damage sat in unused space between the parts or behind the last one. For the files
+of a store, the memory of an agent and signatures, this test only looks for a crash and does not compare answers. And
+the damage is simple and random: it does not steer towards unusual code the way special tools do.</p>
+<h2 id="the-checks-on-github">The checks on GitHub</h2>
+<p>GitHub runs <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/.github/workflows/ci.yml" rel="noopener noreferrer" class="src-link">four checks</a> on a fresh Linux computer for every proposed change and again
+when a change reaches the main version. The tools have fixed versions.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Fails when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>All tests in the code, and every example program is built</td>
+<td>One test fails or an example does not build</td>
+</tr>
+<tr>
+<td>Clippy, which reads the code and looks for typical mistakes</td>
+<td>It has any remark at all</td>
+</tr>
+<tr>
+<td><code>cargo audit</code>, which compares the packages <code>nxdb</code> uses with a public list of known security holes</td>
+<td>A package is on the list, was given up by its makers or was withdrawn</td>
+</tr>
+<tr>
+<td>gitleaks, which looks for passwords and keys in the files and in the whole history of the repository</td>
+<td>It finds something that a person has not marked as harmless, with a reason</td>
+</tr>
+</tbody>
+</table></div>
+<p>The <a href="https://github.com/Shatoshinakamoto/nexus-database/actions" rel="noopener noreferrer" class="ext">newest results</a> are public.</p>
+<p>What GitHub does not check:</p>
+<ul>
+<li>It does not run the tests on Windows or macOS. When a version is released, GitHub <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/.github/workflows/release.yml" rel="noopener noreferrer" class="src-link">builds the
+program</a> for both, but building is not testing.</li>
+<li>It does not check the layout of the code (<code>cargo fmt</code>), because not all files follow it yet.</li>
+<li>It does not run the checks of this website. We run them by hand.</li>
+</ul>
+<h2 id="checks-on-a-windows-pc">Checks on a Windows PC</h2>
+<p>Some things show up only on a real PC: Windows file permissions, several kinds of drives, a desktop window. These
+checks are done by hand on one Windows PC. The list with results is the table &quot;PC checks&quot; in the
+<a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">plan</a>, and what was repaired after them stands in the
+<a href="../reference/CHANGELOG.html">change log</a>. Some examples, also with what went wrong:</p>
+<div class="table-wrap"><table><thead><tr><th>Check on Windows</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Build the program and run its tests, 12 December</td><td>Passed, 81 tests; only the owner can read the key files</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr><tr><td>Learn from errors, tests and a real folder of old runs</td><td>Passed, 14 of 14. Two mistakes found and repaired the same day</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr><tr><td>Compressed stores and reading rows of a model</td><td>Passed in the end. In the first run 10 of 11 tests failed, because the test itself used a folder name that Windows does not allow</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr><tr><td>Move parts of a store between drives</td><td>Passed: 37 moves in 1.7 s, same answers, one flipped bit refused. How much slower the slow drive is could not be seen, because Windows still held the files in memory</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr><tr><td>Send a pack from the PC to a second computer</td><td>Half done: the tests pass, the second computer is missing</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr><tr><td>Encrypted server between two computers</td><td>Not run yet</td><td><a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">roadmap/NXDB-ARCHITECTURE-PLAN</a></td></tr></tbody></table></div>
+<p>The full set of tests is not run on Windows for each change. A check on the PC covers the parts that changed.</p>
+<h2 id="where-the-results-are-written">Where the results are written</h2>
+<p>This repository has no folder with the records of every test run. The two sister projects have one, called
+<code>HistoryTest</code>, and show it on their sites: <a href="https://nexus-engine-docs-sigma.vercel.app/test-history/" rel="noopener noreferrer" class="ext">NEXUS Engine</a>
+and <a href="https://p2p-ai-docs.vercel.app/test-history/" rel="noopener noreferrer" class="ext">P2P-AI</a>. Some of the PC checks above are recorded in the one of
+NEXUS Engine. Here you find results in four places:</p>
+<ul>
+<li>the <a href="../reference/SECURITY-LOG.html">security log</a>: each repair or added protection with a line &quot;Verification&quot; that says
+what was run,</li>
+<li>the <a href="../reference/CHANGELOG.html">change log</a>,</li>
+<li>the <a href="../benchmarks/index.html">studies</a>, with raw numbers in <a href="https://github.com/Shatoshinakamoto/nexus-database/tree/main/docs/research/data" rel="noopener noreferrer" class="src-link">docs/research/data</a>,</li>
+<li>the public results on GitHub, for the four checks.</li>
+</ul>
+<p>So for an older run you often have a sentence about the result, not the full output.</p>
+<h2 id="the-agent-tools-and-an-outside-client">The agent tools and an outside client</h2>
+<p>Our own tests of the tool server are written by the people who wrote the server. So it was also tried with the official
+Python package of the Model Context Protocol, on 12 December 2026.</p>
+<div class="table-wrap"><table><thead><tr><th>Try with the official client</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Start, list of tools, a search, five refusals and more</td><td>11 of 11 passed</td><td><a href="../reference/features/mcp-server.html">features/mcp-server</a></td></tr></tbody></table></div>
+<p>A first try had failed, because one tool answered in a shape that the protocol does not allow. That was repaired. The
+server had six tools then and has more now, and the try was not repeated with the new ones.
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/scripts/mcp/conformance_client.py" rel="noopener noreferrer" class="src-link">The script</a> was written for those six tools.</p>
+<h2 id="this-website">This website</h2>
+<p>The pages have checks too, because the old ones described commands that did not exist. A
+<a href="../reference/commands/site-check-pages.html">checker</a> refuses a page that names an unknown command or option, a dead link, or
+a measured number that is not in its study. Another one runs the <a href="../lab/index.html">labs</a> with worked examples; many
+older labs have none yet. Whether a sentence is true, somebody still has to compare with the code. No program does that.</p>
+<h2 id="run-the-tests-yourself">Run the tests yourself</h2>
+<p>You need <a href="https://rustup.rs" rel="noopener noreferrer" class="ext">Rust</a> and a C compiler. The checks on GitHub use Rust 1.97.0. The first
+build downloads the packages and takes a while.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">cargo <span class="hljs-built_in">test</span> --locked -p nxdb --tests --examples</code></pre></div>
+<p>One part only, and the check for typical mistakes:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">cargo <span class="hljs-built_in">test</span> --locked -p nxdb --<span class="hljs-built_in">test</span> help_text
+cargo clippy --locked -p nxdb --all-targets -- -D warnings</code></pre></div>
+<p>The checks of this website need <a href="https://nodejs.org" rel="noopener noreferrer" class="ext">Node.js</a>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cd</span> site/tools &amp;&amp; npm ci --ignore-scripts &amp;&amp; <span class="hljs-built_in">cd</span> ../..
+node site/tools/check-pages.mjs
+node site/tools/check-labs.mjs
+node --<span class="hljs-built_in">test</span> site/tools/*.test.mjs</code></pre></div>
+<p>The tests write to the folder for temporary files and use only this computer, 127.0.0.1. All commands with their
+options are on <a href="../reference/commands/ci.html">one page</a>.</p>
+<aside class="callout honest"><p class="callout-title">What is not tested</p><div class="callout-body">
+<ul>
+<li><strong>Windows for each change, macOS at all.</strong> See above. For macOS the program is only built.</li>
+<li><strong>Real networks.</strong> Server tests run on one computer. Nothing was measured between two.</li>
+<li><strong>Long use.</strong> No test runs for weeks. Some tests act out a stop in the middle of a write; none pulls the plug of a real
+computer.</li>
+<li><strong>An outside review.</strong> The repository holds no report by somebody from outside who examined the code for security.</li>
+<li><strong>How much is covered.</strong> We do not measure which part of the code the tests reach.</li>
+<li><strong>All known faults.</strong> Passing tests do not mean that there are none. If you find one, please report it on
+<a href="https://github.com/Shatoshinakamoto/nexus-database/issues" rel="noopener noreferrer" class="ext">GitHub</a>.</li>
+</ul>
+</div></aside>
 
 </article>
-
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/test-history/index.page"><code>site/content/test-history/index.page</code></a>.</p>
 
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#the-tests-in-the-code">The tests in the code</a></li><li class="toc-l2"><a href="#files-with-random-damage">Files with random damage</a></li><li class="toc-l2"><a href="#the-checks-on-github">The checks on GitHub</a></li><li class="toc-l2"><a href="#checks-on-a-windows-pc">Checks on a Windows PC</a></li><li class="toc-l2"><a href="#where-the-results-are-written">Where the results are written</a></li><li class="toc-l2"><a href="#the-agent-tools-and-an-outside-client">The agent tools and an outside client</a></li><li class="toc-l2"><a href="#this-website">This website</a></li><li class="toc-l2"><a href="#run-the-tests-yourself">Run the tests yourself</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -74,7 +213,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

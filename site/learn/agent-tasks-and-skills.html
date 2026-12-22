@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks, skills and waiting times · NEXUS Database</title>
+<meta name="description" content="How an agent&#39;s memory keeps a task list with proof, replays routes through an app that worked before, and learns how long to wait after a click.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Tasks, skills and waiting times">
+<meta property="og:description" content="How an agent&#39;s memory keeps a task list with proof, replays routes through an app that worked before, and learns how long to wait after a click.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html" aria-current="page">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Tasks, skills and waiting times</span></p>
+<article class="content prose">
+<h1 id="tasks-skills-and-waiting-times">Tasks, skills and waiting times</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. Promises for later are library code without a command. Nothing on this page was tried on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/embodied-body-ledger.html">Follow along: A task list and skills for an agent</a><a class="pill" href="../reference/features/body-done.html">Full document: Done criteria on the body</a><a class="pill" href="../reference/features/body-skills.html">Full document: Skills on the body</a><a class="pill" href="../reference/features/body-competence.html">Full document: Competence ledger on the body</a><a class="pill" href="../reference/features/body-trails.html">Full document: Associative trails on the body</a><a class="pill" href="../reference/features/body-waits.html">Full document: Learned settle waits on the body</a><a class="pill" href="../reference/features/body-prospective.html">Full document: Prospective memory (signed triggers)</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>A good new colleague keeps a list, ticks something off only when it is really finished, and notes &quot;in this program,
+click File first, then Print&quot;. After a week they also know that the mail program needs a moment after Send. An agent
+forgets all of this when its conversation ends. The <em>body folder</em> keeps these notes for it, in a form that can be
+counted and checked.</p>
+</div></aside>
+<p>The <a href="embodied-faculties.html">overview</a> explains the folder itself. The examples here use a new, empty body made with
+<code>nxdb body init my-agent</code>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Task list</td>
+<td>Ready</td>
+<td><code>nxdb body task</code>, and MCP tools for agents</td>
+</tr>
+<tr>
+<td>Proof before &quot;done&quot;</td>
+<td>Ready</td>
+<td><code>nxdb body done</code> sets the rules; over MCP an agent can only check</td>
+</tr>
+<tr>
+<td>Skills</td>
+<td>Ready</td>
+<td><code>nxdb body skill</code> makes them; an agent runs them over MCP, which needs <code>--allow-write</code></td>
+</tr>
+<tr>
+<td>Track record</td>
+<td>Ready</td>
+<td><code>nxdb body competence</code>, MCP</td>
+</tr>
+<tr>
+<td>Trails</td>
+<td>Ready</td>
+<td><code>nxdb body trail</code>, MCP</td>
+</tr>
+<tr>
+<td>Waiting times</td>
+<td>Ready</td>
+<td><code>nxdb body wait</code>, MCP</td>
+</tr>
+<tr>
+<td>Promises for later</td>
+<td>Rust library; MCP can list them with <code>--stores prospective</code></td>
+<td>No command</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="finished-means-proven">Finished means proven</h2>
+<p>Agents like to say &quot;done&quot;. For a kind of task that matters you can write down what must be shown first. Save this as
+<code>bill-rule.json</code>:</p>
+<div class="code" data-lang="json" data-title="json"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;task_type&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;send-bill&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;rules&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;file_hash_present&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;expected_sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;custom_bool&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;field&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mail_in_sent_folder&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body <span class="hljs-keyword">done</span> register my-agent bill-rule.json
+nxdb body task add my-agent <span class="hljs-string">&quot;Send the bill&quot;</span> --done-type send-bill
+nxdb body task start my-agent 1
+nxdb body task finish my-agent 1 --token TOKEN --ok</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: proof_required</code></pre></div>
+<p><code>TOKEN</code> stands for the <em>lease token</em> that <code>task start</code> prints: a random word that says &quot;this run holds the task&quot;. A
+finish needs it. The proof is a small file, here <code>proof.json</code>. It has the fingerprint (SHA-256) of the bill, but says
+nothing about the mail:</p>
+<div class="code" data-lang="json" data-title="json"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;file_sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body <span class="hljs-keyword">done</span> check my-agent send-bill proof.json</code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;task_type&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;send-bill&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;passed&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;satisfied&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;file_hash&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;missing&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;custom:mail_in_sent_folder&quot;</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Add <code>&quot;checks&quot;: {&quot;mail_in_sent_folder&quot;: true}</code> to the file, and this closes the task and keeps the proof in the journal:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body task finish my-agent 1 --token TOKEN --ok --proof proof.json</code></pre></div>
+<p>Other rules ask for a command that ended with code 0, a setting read back, a receipt, or the signed word of a second
+computer.</p>
+<p>A run that fails goes back to the list. After three failed tries, the default, the task counts as failed. If a program
+dies while it holds a task, the lease runs out, after 10 minutes from the command line and 30 minutes over MCP unless
+you say otherwise. Then <code>nxdb body task recover</code> puts the task back.</p>
+<h2 id="skills-routes-that-worked">Skills: routes that worked</h2>
+<p>A body keeps a map of screens. The agent reports each screen as a list of its controls, and reports what a click did.
+When every step has worked three times, a route can become a <em>skill</em>. Save two screens as <code>main.json</code> and <code>menu.json</code>:</p>
+<div class="code" data-lang="json" data-title="json"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;window&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Notes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;children&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;button&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;File&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="json" data-title="json"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;window&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Notes&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;children&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;menuitem&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Print&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body observe my-agent --app notes --tree main.json
+nxdb body observe my-agent --app notes --tree menu.json
+nxdb body record my-agent --from MAIN --kind click --target button:File --to MENU --ok
+nxdb body skill compile my-agent open-menu --from MAIN --goal MENU</code></pre></div>
+<p><code>MAIN</code> and <code>MENU</code> stand for the ids that <code>observe</code> prints. After one or two recorded clicks the last command answers
+<code>not_proven</code>. Run <code>record</code> three times and it prints the skill with its steps.</p>
+<p>An agent runs a skill over MCP, one step at a time. <code>skill_begin</code> gives the first click. The agent does it, looks at
+the screen and calls <code>skill_observe</code>. The answer is the next click, <code>done</code>, or <code>diverged</code> when a different screen
+came up, together with a new route if the map has one. Each whole run counts for or against the skill.</p>
+<h2 id="track-record-when-to-ask-a-person">Track record: when to ask a person</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body competence record my-agent tool:pdf-export --ok
+nxdb body competence assess my-agent tool:pdf-export</code></pre></div>
+<p>After one success the advice is <code>ask_person</code>. From the fourth in a row it is <code>act_with_checks</code>, and from the sixteenth
+it is <code>act</code>. One good try proves little, so the program uses a careful lower limit (the Wilson bound) instead of the
+plain share of successes. Old results count less; after 30 days half as much.</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_competence.rs#L33"><code>ACT_AT</code></a></td><td><code>0.8</code></td><td>Lower bound at or above which the advice is <code>act</code>.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_competence.rs#L35"><code>CHECKS_AT</code></a></td><td><code>0.5</code></td><td>Lower bound at or above which the advice is <code>act_with_checks</code> (below: <code>ask_person</code>).</td></tr></tbody></table></div>
+<h2 id="trails-what-belongs-together">Trails: what belongs together</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body trail <span class="hljs-built_in">touch</span> my-agent monday file:bill-12.pdf
+nxdb body trail <span class="hljs-built_in">touch</span> my-agent monday url:https://example.org/tax
+nxdb body trail recall my-agent file:bill-12.pdf</code></pre></div>
+<p>The last command names the tax page, because both were used in the session <code>monday</code>. Links get weaker with time: half
+as strong after 14 days. <code>nxdb body trail save</code> keeps a named list of steps.</p>
+<h2 id="waiting-times">Waiting times</h2>
+<p>After a click, an app needs a moment. Too short a wait and the agent clicks into nothing; too long and it is slow.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body <span class="hljs-built_in">wait</span> observe my-agent mail click:button:Send 180
+nxdb body <span class="hljs-built_in">wait</span> recommend my-agent mail click:button:Send</code></pre></div>
+<p>The advice is a time that covered about 95 of 100 earlier waits, plus 15 milliseconds. It uses the last 64 waits.
+Without any measurement it says 250. With few measurements it covers less: fed with 180, 210, 195, 640 and 205, it says
+225, so one slow case among five does not raise it.</p>
+<div class="table-wrap"><table><thead><tr><th>Simulated clicks</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Too early with the learned wait</td><td>29, 35 and 29 of 400</td><td><a href="../reference/research/nxdb58-waits.html">research/nxdb58-waits</a></td></tr><tr><td>Too early with a fixed 150 ms</td><td>190, 201 and 211 of 400</td><td><a href="../reference/research/nxdb58-waits.html">research/nxdb58-waits</a></td></tr><tr><td>Too early with a fixed 500 ms</td><td>none, but 200 seconds of waiting against 116 to 123 with the learned wait</td><td><a href="../reference/research/nxdb58-waits.html">research/nxdb58-waits</a></td></tr><tr><td>Too early with the learned wait, about 20 measurements for each button</td><td>13 percent</td><td><a href="../reference/research/nxdb58-waits.html">research/nxdb58-waits</a></td></tr><tr><td>The same with 4 measurements for each button, times that vary more</td><td>36 percent</td><td><a href="../reference/research/nxdb58-small-sample-waits.html">research/nxdb58-small-sample-waits</a></td></tr></tbody></table></div>
+<p>The first three lines are three runs of 400 clicks each. The <a href="../reference/research/nxdb58-small-sample-waits.html">second study</a>
+tried other formulas and found none that is better for every kind of app.</p>
+<h2 id="promises-for-later">Promises for later</h2>
+<p>&quot;When a new file arrives, make a task to read it&quot; is a <em>trigger</em>. The Rust library stores such triggers and checks
+their signature each time. A trigger that fires only adds a task to the list. The program does not watch for events:
+your own program must report each one.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>No MCP tool can add or change a proof rule (NIST AC-6, OWASP LLM06). A task with a rule cannot be closed as done
+without a proof that fits.</li>
+<li>Only a hash of the lease token is stored, so the files do not give it away.</li>
+<li>Skills hold no typed text. A step that types asks for the text each time.</li>
+<li>Triggers are signed with Ed25519, checked at every event and may fire at most once a second (CWE-347, CWE-770).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>The proof is what the agent reports. The program checks that the hash or the &quot;yes&quot; is there and fits. It does not
+open the mail program to look. A rule also covers only tasks that were added with its type.</li>
+<li>Advice such as <code>ask_person</code> stops nobody. The program around the model has to follow it.</li>
+<li>A skill may contain a click on a button named Send or Delete. Nothing on this page stops that. The
+<a href="agent-safety.html">safety guide</a> shows what can.</li>
+<li>A skill run is kept in memory. If the MCP server stops, the run is gone and starts again from the first screen.</li>
+<li>After an app update, screens can look new. Then the old skill does not start (<code>wrong_start</code>) and has to be learned
+again.</li>
+<li>The waiting test used made-up times for simulated buttons, not real apps.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Tasks and leases: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_ledger.rs" rel="noopener noreferrer" class="src-link">body_ledger.rs</a></li>
+<li>Proof rules: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_done.rs" rel="noopener noreferrer" class="src-link">body_done.rs</a></li>
+<li>Map of screens and skills: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_atlas.rs" rel="noopener noreferrer" class="src-link">body_atlas.rs</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_skills.rs" rel="noopener noreferrer" class="src-link">body_skills.rs</a></li>
+<li>Track record, trails, waiting times: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_competence.rs" rel="noopener noreferrer" class="src-link">body_competence.rs</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_trails.rs" rel="noopener noreferrer" class="src-link">body_trails.rs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_waits.rs" rel="noopener noreferrer" class="src-link">body_waits.rs</a></li>
+<li>Triggers: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_prospective.rs" rel="noopener noreferrer" class="src-link">body_prospective.rs</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Do it step by step in the <a href="../tutorials/embodied-body-ledger.html">task list tutorial</a>, or read how an agent can
+<a href="agent-safety.html">undo its work and keep secrets out of sight</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/agent-tasks-and-skills.page"><code>site/content/learn/agent-tasks-and-skills.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/embodied-faculties.html"><span>Previous</span>What an agent can remember</a><a class="pager-next" href="../learn/agent-safety.html"><span>Next</span>Undo, secrets and receipts for agents</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#finished-means-proven">Finished means proven</a></li><li class="toc-l2"><a href="#skills-routes-that-worked">Skills: routes that worked</a></li><li class="toc-l2"><a href="#track-record-when-to-ask-a-person">Track record: when to ask a person</a></li><li class="toc-l2"><a href="#trails-what-belongs-together">Trails: what belongs together</a></li><li class="toc-l2"><a href="#waiting-times">Waiting times</a></li><li class="toc-l2"><a href="#promises-for-later">Promises for later</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

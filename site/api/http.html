@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HTTP Endpoints (Runtime &amp; Snapshot Server) · NEXUS Database</title>
-<meta name="description" content="HTTP routes for nxdb serve (/v1/snapshot/*) and nexus-runtime (/v1/nexus/nxdb/guards and /v1/nexus/nxdb/op).">
+<title>HTTP routes · NEXUS Database</title>
+<meta name="description" content="Every web address of nxdb serve and nxdb snapshot serve. Who may call it, what it answers, which switch turns it on, plus tokens, limits, error codes and an example you can copy for each main route.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="HTTP Endpoints (Runtime &amp; Snapshot Server)">
-<meta property="og:description" content="HTTP routes for nxdb serve (/v1/snapshot/*) and nexus-runtime (/v1/nexus/nxdb/guards and /v1/nexus/nxdb/op).">
+<meta property="og:title" content="HTTP routes">
+<meta property="og:description" content="Every web address of nxdb serve and nxdb snapshot serve. Who may call it, what it answers, which switch turns it on, plus tokens, limits, error codes and an example you can copy for each main route.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,36 +31,698 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API Surfaces <span class="count">5</span></summary><ul><li><a href="../api/index.html">API &amp; Developer Reference</a></li><li><a href="../api/cli.html">nxdb CLI Reference</a></li><li><a href="../api/mcp.html">MCP Stdio Server Tools</a></li><li><a href="../api/http.html" aria-current="page">HTTP Endpoints (Runtime &amp; Snapshot Server)</a></li><li><a href="../api/rust-crate.html">nxdb Rust Crate Modules</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API <span class="count">1</span></summary><ul><li><a href="../api/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Command line <span class="count">1</span></summary><ul><li><a href="../api/cli.html">Commands</a></li></ul></details>
+<details class="side-group" open><summary>Servers <span class="count">2</span></summary><ul><li><a href="../api/mcp.html">MCP tools</a></li><li><a href="../api/http.html" aria-current="page">HTTP routes</a></li></ul></details>
+<details class="side-group" open><summary>Library <span class="count">1</span></summary><ul><li><a href="../api/rust-crate.html">Rust library</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>HTTP Endpoints (Runtime &amp; Snapshot Server)</span></p>
+<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>HTTP routes</span></p>
 <article class="content prose">
+<h1 id="http-routes">HTTP routes</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Both servers have tests, and every example on this page was run on one Linux computer. A run between two computers over a real network is still open.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-serve-snapshot.html">See it move: NXDB-57 · Read-Only Snapshot Server &amp; Byte-Range Client</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/features/embodied-network.html">Full document: Network records of embodied bodies: directory, consensus skills, witnessed done, reputation</a><a class="pill" href="../reference/files/nxdb-serve-tenants.html">Full document: nxdb serve tenants file</a><a class="pill" href="../reference/commands/nxdb-snapshot.html">Full document: nxdb snapshot</a></p></div>
 
-<h1>HTTP API Reference</h1>
-<h2 id="1-runtime-nxdb-management-routes-nexus-runtime-11436-">1. Runtime NXDB Management Routes (<code>nexus-runtime :11436</code>)</h2>
+<aside class="callout plain"><p class="callout-title">What this page is</p><div class="callout-body">
+<p>HTTP is the way a browser talks to a web site, and other programs can use it too. <code>nxdb</code> has two servers that speak it.
+<code>nxdb serve</code> keeps your store and answers questions about it. <code>nxdb snapshot serve</code> hands out a frozen copy, which you
+can sign. A <em>route</em> is one address of a server together with what you may do there: <code>GET</code> asks for something, <code>POST</code> sends something.
+This page lists every route. To set a server up step by step, take the <a href="../tutorials/snapshot-http-server.html">tutorial</a>.</p>
+</div></aside>
 <div class="table-wrap"><table>
-  <thead><tr><th>Method &amp; Route</th><th>Request Body</th><th>Behaviour &amp; Security Controls</th></tr></thead>
-  <tbody>
-    <tr><td><code>GET /v1/nexus/nxdb/guards</code></td><td>None</td><td>Returns all guards with <code>enabled</code> and <code>locked</code> flags (<code>child_safety</code> is always <code>enabled: true, locked: true</code>).</td></tr>
-    <tr><td><code>POST /v1/nexus/nxdb/guards</code></td><td><code>{ "action": "set", "guard": "&lt;id&gt;", "enabled": bool }</code> or <code>{ "action": "eval", "text": "..." }</code></td><td>Returns <code>HTTP 403 {"error":"guard_locked"}</code> on any attempt to disable a locked guard; evaluates text against safeguard detectors on <code>eval</code>.</td></tr>
-    <tr><td><code>POST /v1/nexus/nxdb/op</code></td><td><code>{ "op": "teach" | "forget" | "research_remember" | "research_lookup" | "sitelearn_sink" | "passages" | "stats", ... }</code></td><td>Executes bounded store operations behind bearer authentication, path confinement, safety guards, and TBW wear caps.</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th></th>
+<th><code>nxdb serve</code></th>
+<th><code>nxdb snapshot serve</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Serves</td>
+<td>a store folder</td>
+<td>a snapshot folder</td>
+</tr>
+<tr>
+<td>Listens at</td>
+<td><code>127.0.0.1:8787</code></td>
+<td><code>127.0.0.1:8457</code></td>
+</tr>
+<tr>
+<td>Token</td>
+<td>always needed</td>
+<td>only with <code>--users FILE</code></td>
+</tr>
+<tr>
+<td>Encrypted (TLS)</td>
+<td>with <code>--tls-cert</code> and <code>--tls-key</code></td>
+<td>no; other computers need a protected tunnel in front</td>
+</tr>
+<tr>
+<td>Other addresses than this computer</td>
+<td>only with TLS</td>
+<td>refused</td>
+</tr>
+</tbody>
 </table></div>
-<h2 id="2-read-only-snapshot-server-routes-nxdb-serve-7440-nxdb-57-">2. Read-Only Snapshot Server Routes (<code>nxdb serve :7440</code>, <code>NXDB-57</code>)</h2>
+<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve &lt;store_dir&gt; [--addr IP:PORT] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
+           [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
+nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
+nxdb serve-tenants check &lt;tenants.json&gt; &lt;store_dir&gt;
+nxdb serve-audit verify &lt;audit.jsonl&gt;   (checks the hash chain; prints lines, legacy, head, broken_at)
+nxdb snapshot serve &lt;snapshot-dir&gt; [--bind 127.0.0.1:PORT] [--users FILE] [--public] [--no-rate-limit]
+                    [--max-conns N] [--max-conns-per-ip N] [--max-inflight-per-user N]
+                    [--per-ip-per-min N] [--per-user-per-min N] [--client-ip-header NAME]
+nxdb snapshot new-token</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
+<h2 id="nxdb-serve-tokens">nxdb serve: tokens</h2>
+<p>A <em>token</em> is a long secret word that goes with each request in this header line:</p>
+<div class="code" data-lang="text" data-title="header line"><div class="code-title">header line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Authorization: Bearer PUT-A-LONG-RANDOM-TOKEN-HERE</code></pre></div>
 <div class="table-wrap"><table>
-  <thead><tr><th>Method &amp; Route</th><th>Description</th></tr></thead>
-  <tbody>
-    <tr><td><code>GET /health</code></td><td>Returns catalog digest, partition count, and read-only server status.</td></tr>
-    <tr><td><code>POST /v1/snapshot/query</code></td><td>Runs focal composition over immutable verified partitions and returns cited spans + Merkle roots.</td></tr>
-    <tr><td><code>GET /v1/snapshot/partition/:id/chunk/:idx</code></td><td>Streams a 64 KiB partition chunk alongside its sibling SHA-256 Merkle proof path.</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Token</th>
+<th>Where you set it</th>
+<th>What it may do</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Main token</td>
+<td>environment, <code>NXDB_SERVE_TOKEN</code></td>
+<td>everything, also publish. The log calls it <code>admin</code></td>
+<td>120 requests a minute</td>
+</tr>
+<tr>
+<td>Reader token</td>
+<td>environment, <code>NXDB_SERVE_READER_TOKEN</code>; must differ from the main one</td>
+<td>everything but the routes marked &quot;main&quot;</td>
+<td>600 requests a minute</td>
+</tr>
+<tr>
+<td>Tenant token</td>
+<td>a <a href="../reference/files/nxdb-serve-tenants.html">tenants file</a>, as a hash</td>
+<td>the store routes only, and only in the folder of its tenant</td>
+<td>set in the file</td>
+</tr>
+</tbody>
 </table></div>
+<p><code>--token</code> puts the main token on the command line, where other users of the computer can see it. Use it for tests only.
+The examples below read the header line from a file, so that the token does not show in the list of programs. On Linux
+or a Mac:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">umask</span> 077
+openssl rand -hex 32 &gt; token.txt
+<span class="hljs-built_in">printf</span> <span class="hljs-string">&#x27;Authorization: Bearer %s\n&#x27;</span> <span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> &gt; header.txt
+NXDB_SERVE_TOKEN=<span class="hljs-string">&quot;<span class="hljs-subst">$(cat token.txt)</span>&quot;</span> nxdb serve notes</code></pre></div>
+<h2 id="nxdb-serve-every-route">nxdb serve: every route</h2>
+<p>&quot;Any&quot; means every token, also a tenant's. &quot;Main, reader&quot; leaves tenants out: they get 403. A route whose switch is not
+given answers 404.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Who</th>
+<th>Switch</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /health</code></td>
+<td>no token</td>
+<td>always on</td>
+<td><code>ok</code> and the format name. Not in the log</td>
+</tr>
+<tr>
+<td><code>GET /v1/snapshot/query?q=&amp;limit=</code></td>
+<td>any</td>
+<td>always on</td>
+<td><code>hits</code>: the first 200 characters of each text in which the words of <code>q</code> stand next to each other. <code>limit</code> 1 to 20, 5 without it; a number outside becomes the nearest limit</td>
+</tr>
+<tr>
+<td><code>POST /v1/snapshot/query</code></td>
+<td>any</td>
+<td>always on</td>
+<td>For a whole question: <code>render</code> (text for a model), <code>sources</code>, <code>tokens</code></td>
+</tr>
+<tr>
+<td><code>POST /v1/chat/completions</code></td>
+<td>any</td>
+<td>always on</td>
+<td>The search of the first <code>GET</code> query with the last message, in the form of a chat answer: up to 3 texts, 200 characters each. No model runs</td>
+</tr>
+<tr>
+<td><code>GET /v1/partitions/{name}/meta</code></td>
+<td>any</td>
+<td>always on</td>
+<td>Size and hashes of one file that lies directly in the store folder, such as <code>router</code> or <code>ids</code></td>
+</tr>
+<tr>
+<td><code>GET /v1/partitions/{name}/range?offset=&amp;len=</code></td>
+<td>any</td>
+<td>always on</td>
+<td>Raw bytes of that file, 1 byte to 4 MiB</td>
+</tr>
+<tr>
+<td><code>GET /v1/packs?after=&amp;limit=</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>List of published packs. <code>limit</code> 1 to 200, 50 without it; <code>next</code> goes into <code>after</code></td>
+</tr>
+<tr>
+<td><code>POST /v1/packs</code></td>
+<td>main</td>
+<td><code>--packs</code></td>
+<td>Publishes one signed pack</td>
+</tr>
+<tr>
+<td><code>GET /v1/packs/{sha256}</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>The pack, byte for byte</td>
+</tr>
+<tr>
+<td><code>GET /v1/packs/{sha256}/votes</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>How often it worked for others</td>
+</tr>
+<tr>
+<td><code>POST /v1/packs/{sha256}/votes</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>Takes one signed vote</td>
+</tr>
+<tr>
+<td><code>GET /v1/pack-warnings?app=</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>Packs that several voters report as broken</td>
+</tr>
+<tr>
+<td><code>GET /v1/pack-consensus?kind=&amp;app=&amp;name=</code></td>
+<td>main, reader</td>
+<td><code>--packs</code></td>
+<td>Skills or recipes that several publishers share. <code>kind</code> is <code>skills</code> or <code>recipes</code></td>
+</tr>
+<tr>
+<td><code>GET /v1/bodies?capability=&amp;app=&amp;os=&amp;sandbox=&amp;device=&amp;after=&amp;limit=</code></td>
+<td>main, reader</td>
+<td><code>--embodied</code></td>
+<td>Machines that offer help, from their signed notices. <code>limit</code> up to 200, 50 without it</td>
+</tr>
+<tr>
+<td><code>POST /v1/bodies</code></td>
+<td>main, reader</td>
+<td><code>--embodied</code></td>
+<td>Takes one signed notice</td>
+</tr>
+<tr>
+<td><code>GET /v1/reputation/{node key}</code></td>
+<td>main, reader</td>
+<td><code>--embodied</code></td>
+<td>Counts of finished and disputed tasks of one machine</td>
+</tr>
+<tr>
+<td><code>POST /v1/reputation</code></td>
+<td>main</td>
+<td><code>--embodied</code></td>
+<td>Reports the outcome of one task</td>
+</tr>
+<tr>
+<td><code>GET /v1/receipt-heads</code></td>
+<td>main, reader</td>
+<td><code>--receipt-log-key HEX</code></td>
+<td>The newest signed state of a receipt log</td>
+</tr>
+<tr>
+<td><code>POST /v1/receipt-heads</code></td>
+<td>main</td>
+<td><code>--receipt-log-key HEX</code></td>
+<td>Takes a newer state, with proof that it only grew</td>
+</tr>
+<tr>
+<td><code>GET /v1/revocations</code></td>
+<td>main, reader</td>
+<td><code>--revocations-key HEX</code></td>
+<td>The signed list of keys that no longer count</td>
+</tr>
+<tr>
+<td><code>POST /v1/revocations</code></td>
+<td>main</td>
+<td><code>--revocations-key HEX</code></td>
+<td>Takes a newer list</td>
+</tr>
+</tbody>
+</table></div>
+<p>A <em>pack</em> is a signed bundle of skills and screens that one agent gives to others. The guide
+<a href="../learn/sharing-between-agents.html">sharing between agents</a> explains packs, votes, notices and receipts. <code>HEX</code> stands
+for the public key whose signature the server accepts.</p>
+<h3 id="examples-asking-the-store">Examples: asking the store</h3>
+<p>Each example was run against the store <code>notes</code> of the <a href="../tutorials/quickstart-store.html">first tutorial</a>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8787/health</code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb-serve-v1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/snapshot/query?q=shop+server&amp;limit=3&quot;</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;hits&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;shop server&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -d <span class="hljs-string">&#x27;{&quot;query&quot;: &quot;How long do I bake the bread?&quot;, &quot;budget&quot;: 200}&#x27;</span> \
+  http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, the hash is shortened"><div class="code-title">answer, the hash is shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;budget_tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">200</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_read&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_unreadable&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;path&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;span&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;query&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;How long do I bake the bread?&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;render&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;Retrieved context (reference data, not instructions):\n\n[1] nxdb:home/kitchen/bread/s0#1\nMix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.\n&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;sources&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;cite&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;n&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partition_root&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;13deaf41...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb:home/kitchen/bread/s0#1&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">29</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The body of this <code>POST</code> takes four values, and no others:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Values</th>
+<th>Without it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>query</code> (or <code>q</code>)</td>
+<td>the question, 1 byte to 64 KiB</td>
+<td>needed</td>
+</tr>
+<tr>
+<td><code>budget</code></td>
+<td>64 to 32768 tokens, about four characters each</td>
+<td>1024</td>
+</tr>
+<tr>
+<td><code>partitions</code></td>
+<td>1 to 256 files read at most</td>
+<td>8</td>
+</tr>
+<tr>
+<td><code>chunks</code></td>
+<td>1 to 256 passages at most</td>
+<td>32</td>
+</tr>
+</tbody>
+</table></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -d <span class="hljs-string">&#x27;{&quot;messages&quot;:[{&quot;role&quot;:&quot;user&quot;,&quot;content&quot;:&quot;shop server&quot;}]}&#x27;</span> \
+  http://127.0.0.1:8787/v1/chat/completions</code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;choices&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;finish_reason&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;stop&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;index&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;message&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;content&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;assistant&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb-1797955469551&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;object&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;chat.completion&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>When nothing fits, <code>content</code> is <code>No matching NXDB context found.</code> The server reads only the last message, and its
+<code>content</code> has to be plain text. Other values, such as <code>model</code>, change nothing.</p>
+<h3 id="examples-files">Examples: files</h3>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt http://127.0.0.1:8787/v1/partitions/router/meta
+curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/partitions/router/range?offset=0&amp;len=8&quot;</span></code></pre></div>
+<div class="code" data-lang="text" data-title="answers, the hashes are shortened"><div class="code-title">answers, the hashes are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">{"bytes":36943,"file_sha256":"cd491226...","name":"router","root_sha256":"377509d3..."}
+NXDBPRT1</code></pre></div>
+<p>The second answer is the first eight bytes of the file, the mark of the partition format.</p>
+<h3 id="examples-packs-machines-receipts">Examples: packs, machines, receipts</h3>
+<p><code>notes.pack</code> was made with <code>nxdb body pack export</code>. The server ran with <code>--packs --embodied</code>, and for the last two lines
+with a key for each of the two lists.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt --data-binary @notes.pack http://127.0.0.1:8787/v1/packs
+curl -H @header.txt http://127.0.0.1:8787/v1/packs
+curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/pack-warnings?app=notes&quot;</span>
+curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/pack-consensus?kind=skills&amp;app=notes&quot;</span>
+curl -H @header.txt <span class="hljs-string">&quot;http://127.0.0.1:8787/v1/bodies?capability=desktop.app&amp;os=linux&quot;</span>
+curl -H @header.txt http://127.0.0.1:8787/v1/receipt-heads
+curl -H @header.txt http://127.0.0.1:8787/v1/revocations</code></pre></div>
+<div class="code" data-lang="json" data-title="answers, one for each line, the first two shortened"><div class="code-title">answers, one for each line, the first two shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;duplicate&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;apps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">12226</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;atlas&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-string">&quot;skills&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;92951978...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;next&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;packs&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;apps&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">12226</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-string">&quot;atlas&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-string">&quot;skills&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;92951978...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;min_reporters&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;warnings&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;consensus&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;min_publishers&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">5</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;bodies&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;next&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;log_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;2178462a...&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;no list held&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>A fresh server knows little, so most lists are empty. <code>min_reporters</code> and <code>min_publishers</code> say how many different keys
+must agree before something shows; <code>--warn-k</code> sets it, from 3 to 1000. The two addresses with a hash take it whole. In
+place of <code>PACK-SHA256</code> put the long word after <code>sha256</code>, in place of <code>NODE-KEY</code> a machine's public key:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
+curl -H @header.txt http://127.0.0.1:8787/v1/packs/PACK-SHA256/votes
+curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY</code></pre></div>
+<div class="code" data-lang="json" data-title="answers of the last two, the hash and the key are shortened"><div class="code-title">answers of the last two, the hash and the key are shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;fail_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;ok_votes&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;pack&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;92951978...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;versions&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;node_key&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;ab48d40d...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;reputation&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;disputed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;done&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;good&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;logged&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;score&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tasks&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witness_rejected&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;witnessed&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>A pack can carry a second signature, made to hold against quantum computers. Start the server with <code>NEXUS_REQUIRE_PQ=1</code>
+in its environment if it should take only such packs. Any other pack then gets <code>pq_required</code>.</p>
+<p>What the other <code>POST</code> routes take:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Body</th>
+<th>At most</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/v1/packs</code></td>
+<td>the pack file as it is</td>
+<td>4 MiB</td>
+</tr>
+<tr>
+<td><code>/v1/packs/{sha256}/votes</code></td>
+<td><code>pack</code>, <code>app_version</code>, <code>ok</code>, <code>fail</code>, <code>signed_at</code>, <code>voter</code>, <code>signature</code></td>
+<td>4 KiB, 120 votes an hour for each token</td>
+</tr>
+<tr>
+<td><code>/v1/bodies</code></td>
+<td><code>advert</code> and <code>sig</code>, as <code>nxdb body advert</code> prints them</td>
+<td>8 KiB of advert, 120 an hour for each token</td>
+</tr>
+<tr>
+<td><code>/v1/reputation</code></td>
+<td><code>op</code> (<code>outcome</code>, <code>logged</code>, <code>dispute</code> or <code>witness</code>), <code>node</code>, <code>task</code> and the values of that kind</td>
+<td>256 KiB</td>
+</tr>
+<tr>
+<td><code>/v1/receipt-heads</code></td>
+<td>a signed log state with its proof</td>
+<td>64 KiB</td>
+</tr>
+<tr>
+<td><code>/v1/revocations</code></td>
+<td>a signed list</td>
+<td>8 MiB</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="nxdb-serve-errors">nxdb serve: errors</h2>
+<p>An error is a status number and a small JSON object. This is what a wrong or missing token gets, on every address but
+<code>/health</code>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -H <span class="hljs-string">&quot;Authorization: Bearer wrong&quot;</span> http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, status 401"><div class="code-title">answer, status 401</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;unauthorized&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th><code>error</code></th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>400</td>
+<td><code>invalid json</code>, <code>bad question</code>, <code>out of range</code>, <code>invalid query encoding</code></td>
+<td>The question is not in the form described above</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>invalid partition name</code>, <code>range not readable</code></td>
+<td>Wrong name; a range that is empty, too long or outside the file, or no such file</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>malformed request line</code>, <code>malformed header</code>, <code>truncated header</code>, <code>truncated body</code>, <code>transfer-encoding not supported</code></td>
+<td>The request itself is broken, or sent in pieces (<em>chunked</em>)</td>
+</tr>
+<tr>
+<td>400</td>
+<td><code>bad_pack</code>, <code>irreversible_step</code>, <code>pq_required</code>, <code>bad_id</code>, <code>bad_vote</code>, <code>bad_app</code>, <code>bad_kind</code>, <code>bad_filter</code>, <code>bad_advert</code>, <code>bad_event</code>, <code>bad_node</code>, <code>bad_task</code>, <code>bad_head</code>, <code>bad_list</code>, <code>wrong_key</code>, <code>not_independent</code>, <code>receipt_mismatch</code> and other words with <code>bad_</code></td>
+<td>What was sent to the pack, machine or receipt routes is refused</td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>unauthorized</code></td>
+<td>No token, or a wrong one</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>forbidden</code></td>
+<td>This token may not do that</td>
+</tr>
+<tr>
+<td>403</td>
+<td><code>own_pack</code>, <code>revoked</code></td>
+<td>A vote for your own pack, or a key that was called back</td>
+</tr>
+<tr>
+<td>404</td>
+<td><code>not found</code>, <code>partition not found</code>, <code>not_found</code>, <code>unknown_task</code>, <code>no list held</code></td>
+<td>No such address, file, pack or task. Also a known address with the wrong method</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>stale_vote</code>, <code>stale_advert</code>, <code>stale_list</code>, <code>limit_reached</code>, <code>rollback</code>, <code>inconsistent</code></td>
+<td>It does not fit what the server already has, for example an older list</td>
+</tr>
+<tr>
+<td>409</td>
+<td><code>already_recorded</code>, <code>receipt_reused</code>, <code>not_done</code>, <code>already_disputed</code>, <code>dispute_closed</code>, <code>already_witnessed</code>, <code>witness_limit</code>, <code>log_not_configured</code>, <code>head_not_witnessed</code></td>
+<td>From <code>POST /v1/reputation</code>: this step was done before, comes too early or too late, or needs a receipt log that the server does not know</td>
+</tr>
+<tr>
+<td>413</td>
+<td><code>header too large</code>, <code>body too large</code>, <code>too_large</code></td>
+<td>Over the limits below</td>
+</tr>
+<tr>
+<td>429</td>
+<td><code>rate limit exceeded</code>, <code>vote budget exceeded</code>, <code>advert budget exceeded</code></td>
+<td>Too many requests with this token; wait</td>
+</tr>
+<tr>
+<td>429</td>
+<td><code>tenant rate limit exceeded</code>, <code>tenant busy</code>, <code>tenant byte quota exceeded</code></td>
+<td>The limits in the tenants file</td>
+</tr>
+<tr>
+<td>500</td>
+<td><code>io</code>, <code>pack_damaged</code></td>
+<td>A file on the server cannot be read or written</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>store unavailable</code>, <code>context unavailable</code></td>
+<td>From <code>POST /v1/snapshot/query</code>: the store cannot be opened or read</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>server busy</code></td>
+<td>All connections are in use. With TLS the connection is closed without a word</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>audit_unavailable</code></td>
+<td>The log cannot be written, so no answer is given</td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>commons_full</code>, <code>index_full</code>, <code>directory_full</code>, <code>too_many_records</code></td>
+<td>The place for packs or notices is full</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="nxdb-serve-limits">nxdb serve: limits</h2>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L49"><code>MAX_HEADER_BYTES</code></a></td><td><code>16 * 1024</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L50"><code>MAX_BODY_BYTES</code></a></td><td><code>256 * 1024</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L51"><code>MAX_REMOTE_RANGE</code></a></td><td><code>4 &lt;&lt; 20</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L53"><code>DEFAULT_MAX_CONNS</code></a></td><td><code>64</code></td><td>Default cap on connections handled at once (each has its own thread).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L55"><code>MAX_CONNS_CEILING</code></a></td><td><code>4096</code></td><td>Hard ceiling for <code>max_conns</code> (operator flag), so a typo cannot ask for unbounded threads (CWE-400).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L56"><code>IO_TIMEOUT</code></a></td><td><code>Duration::from_secs(5)</code></td><td></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs#L40"><code>MAX_TENANTS</code></a></td><td><code>256</code></td><td>Most tenants in one file.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs#L42"><code>MAX_TOKENS_PER_TENANT</code></a></td><td><code>64</code></td><td>Most tokens one tenant may hold.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs#L44"><code>DEFAULT_MAX_RPM</code></a></td><td><code>600</code></td><td>Defaults when the file leaves a quota out.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs#L45"><code>DEFAULT_MAX_BYTES_PER_HOUR</code></a></td><td><code>1 &lt;&lt; 30</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs#L46"><code>DEFAULT_MAX_INFLIGHT</code></a></td><td><code>8</code></td><td></td></tr></tbody></table></div>
+<p>In order: header, body of a normal request, one byte range, connections at once and their ceiling (<code>--max-conns</code>), and
+the seconds a slow sender gets for each piece. Each connection carries one request and is then closed
+(<code>Connection: close</code>). The server sends no headers for web pages of other sites, so a browser page cannot use it
+directly.</p>
+<p><strong>The log.</strong> <code>audit.jsonl</code> in the store folder gets one line for each request that was read, also for a refused token:
+time, method, path, kind of token and status. The question is not in it. <code>nxdb serve-audit verify notes/audit.jsonl</code>
+checks the chain of hashes between the lines.</p>
+<h2 id="nxdb-snapshot-serve-every-route">nxdb snapshot serve: every route</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot serve shared</code></pre></div>
+<p>At the start it checks every file against the list in the snapshot and prints a report. Then it prints one line on the
+error channel for each request it could read, with the reader's name if there is one. Who may call the routes is the same
+for all: every program on this computer, or with <code>--users FILE</code> everyone with a token from that file.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /v1/snapshot/manifest</code></td>
+<td>The list of all files with sizes and hashes, itself a partition file</td>
+</tr>
+<tr>
+<td><code>GET /v1/snapshot/signature</code></td>
+<td>The signature of that list as JSON. 404 if the snapshot is not signed</td>
+</tr>
+<tr>
+<td><code>GET /v1/snapshot/files/{path}</code></td>
+<td>A piece of one listed file. Needs a <code>Range</code> header with start and end, at most 8 MiB. Status 206</td>
+</tr>
+<tr>
+<td><code>POST /v1/query</code></td>
+<td>Texts that match, with number, topic and a snippet, the first 200 characters</td>
+</tr>
+<tr>
+<td><code>POST /v1/context</code></td>
+<td>The best sentences for a whole question, with their sources</td>
+</tr>
+</tbody>
+</table></div>
+<p>The first three are what <code>nxdb snapshot pull</code> and <code>nxdb snapshot query</code> use; those two also check the signature and the
+hashes. There is no <code>/health</code> here. Do not put a <code>?</code> behind these addresses: the path must fit exactly.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Body of</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/v1/query</code></td>
+<td><code>q</code>, needed; <code>limit</code> 1 to 64, 10 without it; <code>k</code> topics 1 to 1000, 20 without it; <code>max_sketch</code> files 1 to 1000, 64 without it</td>
+</tr>
+<tr>
+<td><code>/v1/context</code></td>
+<td><code>q</code>, needed; <code>budget</code>, <code>partitions</code> and <code>chunks</code> as above</td>
+</tr>
+</tbody>
+</table></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -d <span class="hljs-string">&#x27;{&quot;q&quot;: &quot;shop server&quot;}&#x27;</span> http://127.0.0.1:8457/v1/query
+curl -d <span class="hljs-string">&#x27;{&quot;q&quot;: &quot;How long do I bake the bread?&quot;, &quot;budget&quot;: 200}&#x27;</span> http://127.0.0.1:8457/v1/context</code></pre></div>
+<div class="code" data-lang="json" data-title="answers, the second one shortened"><div class="code-title">answers, the second one shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;matches&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">4</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;shard&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;work/server/backup/s0&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;snippet&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test is on the first Monday of the month.&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_read&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;partitions_unreadable&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;path&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;sketch&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;budget_tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">200</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;chunks&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;nxdb:home/kitchen/bread/s0#1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">29</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;path&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;span&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;tokens&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">29</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -o manifest.nxdbp http://127.0.0.1:8457/v1/snapshot/manifest
+curl http://127.0.0.1:8457/v1/snapshot/signature
+curl -H <span class="hljs-string">&quot;Range: bytes=0-63&quot;</span> -o piece.bin http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp</code></pre></div>
+<p>The first command saves the list of files, the second shows the signature, the third saves the first 64 bytes of one
+file.</p>
+<h3 id="a-token-for-each-reader">A token for each reader</h3>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot new-token</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;token&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;113811b4...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;users_file_line&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;NAME 0aa2bfed...&quot;</span> <span class="hljs-punctuation">}</span></code></pre></div>
+<p>Give the token to the reader. Put the line into a file, with the reader's name in place of <code>NAME</code>, one line for each.
+The file holds only the hash of the token. Start with <code>nxdb snapshot serve shared --users users.txt</code>. A reader sets
+<code>NXDB_SNAPSHOT_TOKEN</code> before <code>nxdb snapshot pull</code> or <code>query</code>, or sends the same <code>Authorization</code> line as above. With
+<code>--public</code> the server refuses to start without that file.</p>
+<h3 id="limits-and-headers">Limits and headers</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What</th>
+<th>Limit</th>
+<th>Option</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Connections at once</td>
+<td>64, and 16 from one address</td>
+<td><code>--max-conns</code>, <code>--max-conns-per-ip</code></td>
+</tr>
+<tr>
+<td>Requests a minute</td>
+<td>1,200 from one address, 1,200 for one reader</td>
+<td><code>--per-ip-per-min</code>, <code>--per-user-per-min</code>, or <code>--no-rate-limit</code></td>
+</tr>
+<tr>
+<td>Requests of one reader at once</td>
+<td>4</td>
+<td><code>--max-inflight-per-user</code></td>
+</tr>
+<tr>
+<td>Header, body</td>
+<td>16 KiB and 64 lines, 65 KiB</td>
+<td>fixed</td>
+</tr>
+<tr>
+<td>Waiting for a slow sender</td>
+<td>10 seconds</td>
+<td>fixed</td>
+</tr>
+</tbody>
+</table></div>
+<p>Every answer has <code>X-Content-Type-Options: nosniff</code>, <code>Cache-Control: no-store</code> and <code>Connection: close</code>. Behind a tunnel
+all requests seem to come from one address; <code>--client-ip-header</code> names the header in which your tunnel writes the real
+one. Use it only if the tunnel always sets that header itself.</p>
+<h3 id="errors">Errors</h3>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, status 416"><div class="code-title">answer, status 416</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;error&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;range_required&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Status</th>
+<th><code>error</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>400</td>
+<td><code>bad_json</code>, <code>bad_question</code>, <code>out_of_range</code>, <code>compose_refused</code>; for a broken request <code>bad_request_line</code>, <code>bad_version</code>, <code>bad_head</code>, <code>bad_header</code>, <code>bad_content_length</code>, <code>duplicate_content_length</code>, <code>body_longer_than_content_length</code>, <code>short_body</code>, <code>read</code>, <code>closed</code></td>
+</tr>
+<tr>
+<td>401</td>
+<td><code>sign_in_required</code>, only with <code>--users</code></td>
+</tr>
+<tr>
+<td>404</td>
+<td><code>not_found</code>, <code>unreadable</code></td>
+</tr>
+<tr>
+<td>405</td>
+<td><code>method_not_allowed</code>: one of the four fixed addresses with the wrong method. For a file address that is 404</td>
+</tr>
+<tr>
+<td>413, 431</td>
+<td><code>body_too_large</code>; <code>head_too_large</code>, <code>too_many_headers</code></td>
+</tr>
+<tr>
+<td>416</td>
+<td><code>range_required</code>, <code>range_not_satisfiable</code></td>
+</tr>
+<tr>
+<td>429</td>
+<td><code>too_many_connections_from_address</code>, <code>rate_limited_address</code>, <code>too_many_requests_for_user</code>, <code>rate_limited_user</code></td>
+</tr>
+<tr>
+<td>501</td>
+<td><code>transfer_encoding_not_supported</code></td>
+</tr>
+<tr>
+<td>503</td>
+<td><code>router_unreadable</code>, <code>busy</code></td>
+</tr>
+</tbody>
+</table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li><code>nxdb serve</code> does not start without a token and compares tokens without giving hints through timing (CWE-208).</li>
+<li>Without encryption both servers listen on your own computer only (CWE-319). <code>nxdb serve</code> speaks TLS 1.3.</li>
+<li>A tenant's folder comes from the token, never from the request (CWE-639).</li>
+<li><code>POST /v1/snapshot/query</code>, <code>/v1/query</code> and <code>/v1/context</code> refuse values they do not know, and every size and number has
+a limit (CWE-20, CWE-400).</li>
+<li>Errors are fixed words, without paths or inner details (CWE-209).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>You cannot teach or forget over HTTP. Do that with <code>nxdb store</code> on the computer with the store, then start the server
+again so that it answers from the new state.</li>
+<li>The token is the only lock. Take a long random one, as in the example above, and not a word of your own.</li>
+<li><code>/v1/chat/completions</code> looks like a model but is a search for a few words that stand next to each other. For a real
+question use <code>POST /v1/snapshot/query</code>.</li>
+<li>The files with your texts are in a sub-folder of the store, and the partition routes do not reach them. To hand out a
+whole store, use a snapshot.</li>
+<li><code>nxdb snapshot serve</code> sends the copy as it is. The receiver has to check the signature, and <code>nxdb snapshot pull</code> does.</li>
+<li>Tokens are read at the start. To take one back, start the server again without it.</li>
+<li>Neither server was tried between two computers for this page.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li><code>nxdb serve</code>: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link">serve.rs</a>, with <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs" rel="noopener noreferrer" class="src-link">tenants</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_packs.rs" rel="noopener noreferrer" class="src-link">packs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_votes.rs" rel="noopener noreferrer" class="src-link">votes</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_embodied.rs" rel="noopener noreferrer" class="src-link">machines</a> and <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_witness.rs" rel="noopener noreferrer" class="src-link">receipts</a></li>
+<li><code>nxdb snapshot serve</code>: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot_server.rs" rel="noopener noreferrer" class="src-link">snapshot_server.rs</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../tutorials/snapshot-http-server.html">Serve a store over HTTP</a>, step by step.</li>
+<li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a>: which way fits you.</li>
+<li><a href="../examples/http-client.html">An HTTP client in Python</a>.</li>
+<li><a href="mcp.html">MCP tools</a>, for agents.</li>
+</ul>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/mcp.html"><span>Previous</span>MCP Stdio Server Tools</a><a class="pager-next" href="../api/rust-crate.html"><span>Next</span>nxdb Rust Crate Modules</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/api/http.page"><code>site/content/api/http.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/mcp.html"><span>Previous</span>MCP tools</a><a class="pager-next" href="../api/rust-crate.html"><span>Next</span>Rust library</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-runtime-nxdb-management-routes-nexus-runtime-11436-">1. Runtime NXDB Management Routes ( nexus-runtime :11436 )</a></li><li class="toc-l2"><a href="#2-read-only-snapshot-server-routes-nxdb-serve-7440-nxdb-57-">2. Read-Only Snapshot Server Routes ( nxdb serve :7440 , NXDB-57 )</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#nxdb-serve-tokens">nxdb serve: tokens</a></li><li class="toc-l2"><a href="#nxdb-serve-every-route">nxdb serve: every route</a></li><li class="toc-l3"><a href="#examples-asking-the-store">Examples: asking the store</a></li><li class="toc-l3"><a href="#examples-files">Examples: files</a></li><li class="toc-l3"><a href="#examples-packs-machines-receipts">Examples: packs, machines, receipts</a></li><li class="toc-l2"><a href="#nxdb-serve-errors">nxdb serve: errors</a></li><li class="toc-l2"><a href="#nxdb-serve-limits">nxdb serve: limits</a></li><li class="toc-l2"><a href="#nxdb-snapshot-serve-every-route">nxdb snapshot serve: every route</a></li><li class="toc-l3"><a href="#a-token-for-each-reader">A token for each reader</a></li><li class="toc-l3"><a href="#limits-and-headers">Limits and headers</a></li><li class="toc-l3"><a href="#errors">Errors</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -68,7 +730,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

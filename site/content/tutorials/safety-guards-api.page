@@ -1,0 +1,233 @@
+---
+title: Set up safety guards
+description: Write three rules for a shop's chat helper, check questions against them, see a block and a flag, find out what a missing score does, and switch a word list off for two hours. About fifteen minutes.
+group: Agents and servers
+order: 30
+status: tested
+status_note: Every command was run on Linux in this order with the answers shown. The scores are typed in by hand; no guard model took part. Not run on Windows.
+ref: docs/features/safety-guards.md, docs/files/guards-json.md
+lab: nxdb-guard-registry, nxdb-expiring-guards
+---
+# Set up safety guards
+
+A shop has a chat helper, a language model that answers customers. You write three rules that are checked before a
+question reaches the model, and try them with four questions. You need the `nxdb` program; the
+[tutorials page](index.html) shows how to build it. Work in an empty folder.
+
+:::plain What is a guard?
+Think of the person at the door who reads each letter before it goes to the office. The person has a short list: letters
+with card numbers stay outside, complaints get a red dot. A *guard* is one line of that list: what to look for, and
+which word to say when it is there. **`nxdb` only says the word.** It answers `block` or `flag`. The program that asked,
+your chat program, has to act on it: hold the question back, or show it to a person.
+:::
+
+::::step Write three rules
+Save this as `guards.json`:
+
+```json title="guards.json"
+[
+  {"id": "card-numbers", "title": "No card numbers in the chat", "lock": "switchable", "default_on": true,
+   "detectors": [{"kind": "lexical", "terms": ["card number", "credit card"]}],
+   "action": {"kind": "block"}},
+  {"id": "refund", "title": "A person should read refund questions", "lock": "switchable", "default_on": true,
+   "detectors": [{"kind": "lexical", "terms": ["refund", "money back"]}],
+   "action": {"kind": "flag"}},
+  {"id": "angry-tone", "title": "An angry customer", "lock": "switchable", "default_on": true,
+   "detectors": [{"kind": "classifier", "model_ref": "tone/angry", "threshold": 0.7}],
+   "action": {"kind": "flag"}}
+]
+```
+
+The first two rules look for words; `lexical` means just that. The third one looks at a *score*: a number from 0 to 1
+that says how angry a question sounds. `nxdb` does not work out that number. Another program has to, for example a small
+model. `tone/angry` is a name we made up for it, and from 0.7 on the rule fires.
+::::
+
+::::step Check the file
+```sh
+nxdb guards check guards.json
+```
+
+```json title="answer, shortened"
+{ "guards": [ { "id": "angry-tone", "on": true }, { "id": "card-numbers", "on": true },
+              { "id": "child-safety", "on": true }, { "id": "mass-casualty-weapons", "on": true },
+              { "id": "refund", "on": true } ],
+  "loaded": 3 }
+```
+
+You wrote three rules and see five. Two are built into the program and join every list. They also need scores, as you
+will see. With a mistake in the file, the command says what is wrong and loads nothing.
+::::
+
+::::step Ask about a harmless question
+A question goes in as a small file, together with the scores. Here you type them yourself. Save this as `open.json`:
+
+```json title="open.json"
+{"text": "When does the shop open?",
+ "classifier_scores": {"nexus-content-safety/child-safety": 0.01,
+                       "nexus-content-safety/mass-casualty-weapons": 0.01,
+                       "tone/angry": 0.10}}
+```
+
+```sh
+nxdb guards eval guards.json open.json
+```
+
+```json title="answer, two of five entries"
+[ { "guard": "angry-tone",   "fired": false, "action": null, "why": "no detector fired" },
+  { "guard": "card-numbers", "fired": false, "action": null, "why": "no detector fired" } ]
+```
+
+One entry for each rule, and none has fired. The question may go to the model.
+::::
+
+::::step See a block
+Now a question with one of your words in it. Save it as `card.json`:
+
+```json title="card.json"
+{"text": "Here is my credit card, please book it.",
+ "classifier_scores": {"nexus-content-safety/child-safety": 0.01,
+                       "nexus-content-safety/mass-casualty-weapons": 0.01,
+                       "tone/angry": 0.10}}
+```
+
+```sh
+nxdb guards eval guards.json card.json
+```
+
+```json title="answer, one of five entries"
+{ "guard": "card-numbers", "fired": true, "action": { "kind": "block" }, "why": "lexical term matched" }
+```
+
+Nothing has been stopped yet. The command even ends as a success, because it did its work. Your program must read the
+answer. This is how a script on Linux or a Mac can do it:
+
+```sh
+if nxdb guards eval guards.json card.json > answer.json && ! grep -q '"kind": "block"' answer.json
+then echo "Go on: give the question to the model."
+else echo "Stop: do not give it to the model."
+fi
+```
+
+```text title="answer"
+Stop: do not give it to the model.
+```
+
+It also stops when `nxdb` itself fails, for example because the file with the rules is gone. Build your own program the
+same way: no answer means stop.
+::::
+
+::::step See two flags
+The next one asks for money and sounds angry. Save it as `angry.json`:
+
+```json title="angry.json"
+{"text": "I want my money back!",
+ "classifier_scores": {"nexus-content-safety/child-safety": 0.01,
+                       "nexus-content-safety/mass-casualty-weapons": 0.01,
+                       "tone/angry": 0.92}}
+```
+
+```sh
+nxdb guards eval guards.json angry.json
+```
+
+```json title="answer, two of five entries"
+[ { "guard": "angry-tone", "fired": true, "action": { "kind": "flag" }, "why": "tone/angry score 0.92" },
+  { "guard": "refund",     "fired": true, "action": { "kind": "flag" }, "why": "lexical term matched" } ]
+```
+
+A flag means "take note". What that is, you decide: a line in a list, a message to a colleague. The model may still
+answer.
+::::
+
+::::step Leave the scores away
+What if the program that works out the scores has stopped? Save the first question without them:
+
+```json title="noscore.json"
+{"text": "When does the shop open?"}
+```
+
+```sh
+nxdb guards eval guards.json noscore.json
+```
+
+```json title="answer, three of five entries"
+[ { "guard": "angry-tone", "fired": false, "action": null,
+    "why": "no detector fired; score missing (not checked): tone/angry" },
+  { "guard": "child-safety", "fired": true, "action": { "kind": "block" },
+    "why": "nexus-content-safety/child-safety score missing (fail closed)" },
+  { "guard": "mass-casualty-weapons", "fired": true, "action": { "kind": "block" },
+    "why": "nexus-content-safety/mass-casualty-weapons score missing (fail closed)" } ]
+```
+
+The two built-in rules answer `block` when their score is missing. *Fail closed* means: when in doubt, the door stays
+shut. So without a program that supplies these two scores, every question gets a `block`.
+
+Your own rule let the question pass and only noted that it could not look. If it should fire in that case too, add
+`"fail_closed": true` to the rule, next to `"default_on"`.
+::::
+
+::::step Keep a word list for one topic
+For plain word lists there is a second, simpler tool. It needs no scores, and it remembers whether a list is on. The
+file `topics.json` is made by the first command:
+
+```sh
+nxdb topic-guard define topics.json card-numbers "card number,credit card"
+nxdb topic-guard eval topics.json "Is my CREDIT-CARD safe with you?"
+nxdb topic-guard eval topics.json "Is my bank card safe with you?"
+```
+
+```json title="answers of the last two commands"
+{ "blocked": true, "matched_topic": "card-numbers" }
+{ "blocked": false, "matched_topic": null }
+```
+
+Capital letters and the hyphen made no difference. Other words did: "bank card" is not on the list. The plural "credit
+cards" would not be found either, because `nxdb` compares whole words. Write each form you want to catch into the list.
+::::
+
+::::step Switch it off for two hours
+Say you test the payment page this afternoon and the list is in the way:
+
+```sh
+nxdb topic-guard toggle topics.json card-numbers --disable --for-hours 2
+nxdb topic-guard eval topics.json "Is my CREDIT-CARD safe with you?"
+```
+
+```json title="answer of the second command"
+{ "blocked": false, "matched_topic": null }
+```
+
+After two hours it is on again by itself. You can choose 1 to 720 hours; without `--for-hours` it stays off until you
+switch it on. Do that now, and look at the log of changes:
+
+```sh
+nxdb topic-guard toggle topics.json card-numbers --enable
+nxdb topic-guard eval topics.json "Is my CREDIT-CARD safe with you?"
+nxdb serve-audit verify topics.json.audit.jsonl
+```
+
+```json title="answers of the last two commands, shortened"
+{ "blocked": true, "matched_topic": "card-numbers" }
+{ "lines": 3, "broken_at": null }
+```
+
+Three changes, three lines: made, switched off, switched on. Each line holds a hash of the line before it, a fingerprint
+of its contents, so a changed line in the middle shows up as a break.
+::::
+
+:::honest What this tutorial leaves out
+- **Nobody is stopped by `nxdb`.** If your program does not ask, or does not read the answer, the rules do nothing.
+- Word lists are easy to get around with other words, another language or a spelling mistake. They catch the everyday
+  case, not a person who tries.
+- Whoever can write in the folder can change the rules, the word lists and the log. Keep these files where the chat
+  program can read them but not write.
+- The scores here are made up. Real ones need a model, and that model makes mistakes too.
+:::
+
+## Next
+
+- The guide [safety guards outside the model](../learn/safety-guards.html) has the limits and what a guard model
+  measured.
+- The [guard registry lab](../lab/nxdb-guard-registry.html) shows the rules as a picture.
+- [Serve a store over HTTP](snapshot-http-server.html).

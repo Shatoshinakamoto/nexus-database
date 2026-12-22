@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign a file and check it on another computer · NEXUS Database</title>
+<meta name="description" content="Seal a file, sign it with your key, send both to a friend, and see what the friend&#39;s computer says when the file is changed, a stranger signs or a key is stolen. About fifteen minutes.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Sign a file and check it on another computer">
+<meta property="og:description" content="Seal a file, sign it with your key, send both to a friend, and see what the friend&#39;s computer says when the file is changed, a stranger signs or a key is stolen. About fifteen minutes.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="tutorials">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html">Learn</a><a href="../tutorials/index.html" aria-current="true">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tutorials <span class="count">1</span></summary><ul><li><a href="../tutorials/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Stores <span class="count">4</span></summary><ul><li><a href="../tutorials/quickstart-store.html">Your first store</a></li><li><a href="../tutorials/knowledge-branches.html">Try a change on a branch first</a></li><li><a href="../tutorials/notebook-citations.html">Ask questions with checked citations</a></li><li><a href="../tutorials/sign-and-verify.html" aria-current="page">Sign a file and check it on another computer</a></li></ul></details>
+<details class="side-group" open><summary>Models and drives <span class="count">2</span></summary><ul><li><a href="../tutorials/import-twil-8b.html">Take a model apart and put it back together</a></li><li><a href="../tutorials/storage-tier-plan.html">Plan what goes on which drive</a></li></ul></details>
+<details class="side-group" open><summary>Agents and servers <span class="count">4</span></summary><ul><li><a href="../tutorials/mcp-agent-memory.html">Give an agent your store as tools</a></li><li><a href="../tutorials/embodied-body-ledger.html">A task list and skills for an agent</a></li><li><a href="../tutorials/safety-guards-api.html">Set up safety guards</a></li><li><a href="../tutorials/snapshot-http-server.html">Serve a store over HTTP</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../tutorials/index.html">Tutorials</a><span class="sep">/</span><span>Sign a file and check it on another computer</span></p>
+<article class="content prose">
+<h1 id="sign-a-file-and-check-it-on-another-computer">Sign a file and check it on another computer</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command was run on Linux with the answers shown. Two folders play the two computers; nothing was sent over a network.</span></p><p class="meta-links"><a class="pill" href="../reference/files/nxdb-partition-signature.html">Full document: Partition signature, key and trust files</a></p></div>
+
+<p>Two folders play two computers: <code>laptop</code> is yours, <code>friend</code> belongs to a friend. You seal a file and sign it, the friend
+checks it, and then you try to cheat. You need the <code>nxdb</code> program; the <a href="index.html">tutorials page</a> shows how to build
+it. Work in an empty folder and stay in it: every command runs from there.</p>
+<aside class="callout plain"><p class="callout-title">Seal and handwriting</p><div class="callout-body">
+<p>An unbroken seal shows that nobody opened a jar since it was closed. It does not show who closed it. For that you look at
+the handwriting on the label, and it helps only if you know whose handwriting to expect. Here the seal is a <em>hash</em>, a
+short number computed from the content. The handwriting is a <em>signature</em>.</p>
+</div></aside>
+<section class="step" id="step-1" data-step="1"><h3 class="step-title"><span class="step-num">1</span>Make a file to send<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">mkdir</span> laptop
+<span class="hljs-built_in">mkdir</span> friend</code></pre></div>
+<p>Save this one line as <code>recipe.txt</code> in the folder <code>laptop</code>:</p>
+<div class="code" data-lang="text" data-title="laptop/recipe.txt"><div class="code-title">laptop/recipe.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.</code></pre></div>
+<p>Then pack it:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb pack laptop/recipe.nxdbp --seg extent recipe laptop/recipe.txt</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, root shortened"><div class="code-title">answer, root shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;chunk_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1048576</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;242cb5d1...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>recipe.nxdbp</code> is a <em>partition file</em>: your text with a hash of every block and one hash over all of them, the <code>root</code>. For
+<code>--seg</code> you give a kind, a name and the file. <code>extent</code> stands for plain data of any sort. <code>nxdb sign</code> takes such
+files only, so other files have to be packed first. If your root is another one, your editor probably ends the line in
+another way; that does no harm here.</p>
+</div></section>
+<section class="step" id="step-2" data-step="2"><h3 class="step-title"><span class="step-num">2</span>Make a key<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key laptop/keys</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, key shortened"><div class="code-title">answer, key shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;created&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;public_key&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;c605f022...&quot;</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Keys come in pairs. The <em>private</em> key signs. It is in the file <code>laptop/keys/nxdb-signing.key</code>, it is never shown, and it
+stays with you. The <em>public</em> key checks signatures. It has 64 letters and digits, yours are different, and everyone may
+know it. Run the command again whenever you need to see it; it does not make a second key.</p>
+</div></section>
+<section class="step" id="step-3" data-step="3"><h3 class="step-title"><span class="step-num">3</span>Sign the file<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify laptop/recipe.nxdbp
+nxdb sign laptop/recipe.nxdbp --key-dir laptop/keys --label <span class="hljs-string">&quot;bread recipe December 2026&quot;</span></code></pre></div>
+<p>The first line makes sure that you sign an undamaged file. The second one writes <code>laptop/recipe.nxdbp.sig</code>, a small text
+file with the root, the time, the label, your public key and the signature. The partition file is not changed. A label
+may hold the letters a to z, large or small, digits, spaces and <code>._:-@/</code>, but no comma. If the <code>.sig</code> file is already
+there, the command stops with <code>exists</code>.</p>
+</div></section>
+<section class="step" id="step-4" data-step="4"><h3 class="step-title"><span class="step-num">4</span>Send it, and send the key another way<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cp</span> laptop/recipe.nxdbp friend/recipe.nxdbp
+<span class="hljs-built_in">cp</span> laptop/recipe.nxdbp.sig friend/recipe.nxdbp.sig</code></pre></div>
+<p>These two files may travel by mail, chat or memory stick. The public key is not a secret, but it needs care: if someone on
+the way can swap it for their own, their signature looks right to your friend. So:</p>
+<ul>
+<li>Send the key by another way than the files, for example by phone, on paper or when you meet.</li>
+<li>Compare all 64 letters and digits, not only the first few. Write the letters small, as they are printed.</li>
+<li>Never send the folder <code>keys</code>.</li>
+</ul>
+<p>Now be the friend. On a real second computer the friend needs the <code>nxdb</code> program too; the
+<a href="../examples/partition-reader.html">reader in the browser</a> opens such files, but it does not check signatures. Save your
+public key in the folder <code>friend</code>. The line with <code>#</code> is a note for later.</p>
+<div class="code" data-lang="text" data-title="friend/trusted.txt"><div class="code-title">friend/trusted.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"># the friend with the bread, read out on the phone, December 2026
+PUBLIC-KEY-HERE</code></pre></div>
+<p>Put the 64 letters and digits from your step 2 in place of <code>PUBLIC-KEY-HERE</code>.</p>
+</div></section>
+<section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Check it on the other computer<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify friend/recipe.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;242cb5d1...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;signature&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;label&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;bread recipe December 2026&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;c605f022...&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;signed_at_ms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1797955180042</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Look for the part named <code>signature</code>. <code>publisher</code> is the public key that signed, and it is on your friend's list.
+<code>signed_at_ms</code> is the time in milliseconds since 1970. Now the friend can read the recipe:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb <span class="hljs-built_in">cat</span> friend/recipe.nxdbp recipe</code></pre></div>
+</div></section>
+<section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Change the file on the way<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>First a clumsy change: 900 g of flour in place of 500 g, straight in the sealed file. This line needs <code>sed</code>, which Linux
+has. In Windows PowerShell, go on with the second part.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">LC_ALL=C sed <span class="hljs-string">&#x27;s/500 g/900 g/&#x27;</span> friend/recipe.nxdbp &gt; friend/changed.nxdbp
+nxdb verify friend/changed.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: integrity check failed: segment chunk 0 does not match its hash</code></pre></div>
+<p>A careful cheat packs a new file, so that all hashes fit again. Save this as <code>forged.txt</code> in the folder <code>friend</code>:</p>
+<div class="code" data-lang="text" data-title="friend/forged.txt"><div class="code-title">friend/forged.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">Mix 900 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb pack friend/forged.nxdbp --seg extent recipe friend/forged.txt
+nxdb verify friend/forged.nxdbp
+nxdb verify friend/forged.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt</code></pre></div>
+<p>The second line says <code>&quot;ok&quot;: true</code>: the seal is unbroken, it is just another jar. The third one compares it with your
+signature and refuses it:</p>
+<div class="code" data-lang="text" data-title="answer to the third line"><div class="code-title">answer to the third line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: root_mismatch</code></pre></div>
+</div></section>
+<section class="step" id="step-7" data-step="7"><h3 class="step-title"><span class="step-num">7</span>Let a stranger sign<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>The cheat has a key too, and signs the forged file. (<code>nxdb sign</code> makes a key when the folder has none.)</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb sign friend/forged.nxdbp --key-dir stranger --label <span class="hljs-string">&quot;bread recipe December 2026&quot;</span>
+nxdb verify friend/forged.nxdbp --sig friend/forged.nxdbp.sig --trust-file friend/trusted.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the second line"><div class="code-title">answer to the second line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: untrusted_key</code></pre></div>
+<p>The signature itself is fine and the label is the same. But the key is not on the friend's list, and only that counts. If
+you see <code>untrusted_key</code> for a file from a real friend, look for a typing mistake in <code>trusted.txt</code>, and ask the friend.
+Do not simply add the key from the <code>.sig</code> file.</p>
+</div></section>
+<section class="step" id="step-8" data-step="8"><h3 class="step-title"><span class="step-num">8</span>Stop trusting a key<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
+<p>Your laptop is stolen, and the key file with it. You call your friend. The friend writes the same public key into a second
+file:</p>
+<div class="code" data-lang="text" data-title="friend/revoked.txt"><div class="code-title">friend/revoked.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"># laptop stolen, told by phone in December 2026
+PUBLIC-KEY-HERE</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify friend/recipe.nxdbp --sig friend/recipe.nxdbp.sig --trust-file friend/trusted.txt --revoke-file friend/revoked.txt</code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: revoked_key</code></pre></div>
+<p>A key on this list is refused, also if it is still in <code>trusted.txt</code>, and also for files you signed before the theft. That
+is on purpose: whoever has the key can write an earlier date. Make a new key in a new folder, delete the old <code>.sig</code> files, sign
+your files again, and tell your friend the new public key by phone.</p>
+</div></section>
+<aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
+<ul>
+<li>A signature does not hide anything. Everyone who has the file can read it.</li>
+<li>It shows which key signed, not that the recipe is good.</li>
+<li>The private key has no password. Protect the folder, and keep a copy in a safe place.</li>
+<li>The program asks nobody on the internet whether a key is still good. Your friend knows only what you tell them, and
+has to name the second list in each check.</li>
+<li>One signature belongs to one file. For a whole store, make a signed snapshot; the
+<a href="../learn/sharing-and-serving.html">sharing guide</a> shows how.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a>: the guide, also with how to replace a key that was not
+stolen.</li>
+<li><a href="snapshot-http-server.html">Serve a store over HTTP</a>.</li>
+<li><a href="../learn/partition-files.html">What is inside a partition file</a>.</li>
+</ul>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/sign-and-verify.page"><code>site/content/tutorials/sign-and-verify.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../tutorials/notebook-citations.html"><span>Previous</span>Ask questions with checked citations</a><a class="pager-next" href="../tutorials/import-twil-8b.html"><span>Next</span>Take a model apart and put it back together</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l3"><a href="#step-1">1. Make a file to send</a></li><li class="toc-l3"><a href="#step-2">2. Make a key</a></li><li class="toc-l3"><a href="#step-3">3. Sign the file</a></li><li class="toc-l3"><a href="#step-4">4. Send it, and send the key another way</a></li><li class="toc-l3"><a href="#step-5">5. Check it on the other computer</a></li><li class="toc-l3"><a href="#step-6">6. Change the file on the way</a></li><li class="toc-l3"><a href="#step-7">7. Let a stranger sign</a></li><li class="toc-l3"><a href="#step-8">8. Stop trusting a key</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

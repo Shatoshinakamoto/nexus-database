@@ -1,0 +1,260 @@
+---
+title: Agent memory, measured
+description: The memory for agents compared with the older one of NEXUS Engine - trails, waits, done rules, explanations, code graph, saving, packs and consensus, with what lost.
+group: Results
+order: 20
+status: tested
+status_note: Measured on one shared cloud computer, mostly with made-up data. Nobody has measured it yet with an agent that works in real programs every day.
+ref: docs/research/nxdb58-body-wave1.md, docs/research/nxdb58-two-end-plan.md, docs/research/nxdb58-journal-bytes.md, docs/research/nxdb58-compact-checkpoints.md, docs/research/nxdb58-trails.md, docs/research/nxdb58-waits.md, docs/research/nxdb58-done.md, docs/research/nxdb58-explain.md, docs/research/nxdb58-code-graph.md, docs/research/nxdb58-write-p99.md, docs/research/nxdb58-packs.md, docs/research/nxdb58-network-records.md
+---
+# Agent memory, measured
+
+:::plain What was compared
+An agent is a program that uses other programs for you. NEXUS Database can keep its memory in a folder called a *body*:
+screens it saw, tasks, things that belong together, how long to wait. NEXUS Engine has an older memory for the same
+job, built on SQLite. Most tests on this page gave both the same work, compared their answers and timed them. The
+last two, consensus and the shared board, compare other things and say so.
+:::
+
+The [guide to the body](../learn/embodied-faculties.html) explains what each part is for. Here are only the results.
+
+## How the tests were done
+
+- **Computer:** a shared Linux computer in the cloud with four processor cores. Other jobs often ran at the same time.
+  Both programs had the same load, because their calls alternated.
+- **Data:** made by the test program from a start number. Most tests ran three times with three start numbers. Values
+  with slashes are these three runs; two numbers with a line between them are the lowest and the highest.
+- **Safe writing:** both programs had to have each change on the drive before the call counted as done.
+- **Units:** µs is a millionth of a second, ms is a thousandth. The *middle value* means that half of the calls were
+  faster. *The slowest 1 in 100* is the time that 99 of 100 calls stay under.
+
+The test program is [body_vs_embodb](repo:scripts/bench/body_vs_embodb/src/main.rs), and
+[its page](doc:docs/commands/body-vs-embodb.md) lists every option. To run it, you need a copy of NEXUS Engine next to
+this repository, because the older memory is built from there.
+
+## Screens, routes and tasks
+
+The body saw screens of a made-up program, noted which click leads where, and looked for the best way between two
+screens.
+
+```gen measured head="10,000 screens, middle values|NEXUS Database|Older memory"
+Routes that are the same in both | 2,000 of 2,000 | reference || 1,999 / 1,999 | 2,000 / 2,000 || docs/research/nxdb58-body-wave1.md
+Save a screen | 160 µs | 852 µs || 160 (2,984) | 852 (8,126) || docs/research/nxdb58-body-wave1.md
+Save what a click did | 163 µs | 1,681 µs || 163 (3,484) | 1,681 (8,465) || docs/research/nxdb58-body-wave1.md
+Add a task | 114 µs | 1,522 µs || 7,769 | 114 | 1,522 || docs/research/nxdb58-body-wave1.md
+Find a route, first version | 8,691 µs | 54,025 µs || 8,691 (13,927) | 54,025 (95,715) || docs/research/nxdb58-body-wave1.md
+Find a route, now | 85.1-90.5 µs | 55.6-59.2 ms || 90.5 / 138 / 208 | 59.2 ms ;; 86.5 / 125 / 170 | 55.6 ms ;; 85.1 / 127 / 178 | 56.2 ms || docs/research/nxdb58-two-end-plan.md
+```
+
+A smaller run, on a busier computer, gave a larger lead. It slowed the older memory more, so we show the calmer run.
+
+The size on disk is a loss. The body keeps every change it ever saw, so that you can ask how things were last week.
+The older memory keeps only the present state.
+
+```gen measured head="Folder on disk|NEXUS Database, with all history|Older memory"
+1,000 screens and their tasks, first version | 2.79 MB | 1.12 MB || 1k folder / journal | 2.79 / 2.03 MB | **2.14 / 1.38 MB** | 1.12 MB || docs/research/nxdb58-journal-bytes.md
+The same now | 2.14 MB | 1.12 MB || 1k folder / journal | 2.79 / 2.03 MB | **2.14 / 1.38 MB** | 1.12 MB || docs/research/nxdb58-journal-bytes.md
+10,000 screens and their tasks, first version | 18.1 MB | 6.78 MB || NXDB folder in all | 2.77 MB | 18.1 MB ;; 6.13 MB + 0.65 MB = 6.78 MB || docs/research/nxdb58-body-wave1.md
+```
+
+`nxdb body trim` drops the history when you do not want it. After that it depends on the kind of data. Some small bodies
+are smaller than the older memory, others are larger, the log of pictures about three times:
+
+```gen measured head="Small bodies after trim|NEXUS Database|Older memory"
+Pauses in a talk | 18.2 KB | 20.5 KB || | turn | 112 KB | 18.2 KB (0.89x embodb) ;; 20.5 KB || docs/research/nxdb58-compact-checkpoints.md
+Sound gestures | 41.3-42.1 KB | 28.7 KB, smaller || 41.3-42.1 KB (1.44-1.47x) ;; 28.7 KB || docs/research/nxdb58-compact-checkpoints.md
+A log of pictures seen, kept as short fingerprints | 1.36-1.39 MB | 418-434 KB, much smaller || 1.36-1.39 MB ;; 418-434 KB || docs/research/nxdb58-compact-checkpoints.md
+```
+
+## Trails: what was used together
+
+A *trail* links things an agent used one after the other, and the link fades with time. The test made 3,000 uses of 600
+things and then asked 500 times what belongs to one thing.
+
+```gen measured head="Trails, middle values|NEXUS Database|Older memory"
+Answers in the same order | 500 of 500 in each run | reference || 500/500 | 500/500 | 500/500 ;; 600 items over 30 topics ;; --trails 3000 || docs/research/nxdb58-trails.md
+Note one use | 137-159 µs | 12,711-15,123 µs || | p50 | 137-159 | 135-155 | 12,711-15,123 | || docs/research/nxdb58-trails.md
+Ask what belongs together | 5.6-6.3 µs | 17.5-19.4 µs || recall 5.6-6.3 vs 17.5-19.4 us || docs/research/nxdb58-trails.md
+Open the memory and ask once while another program has it open for writing, worst case, first version | 144 / 134 / 157 µs | 64 / 67 / 86 µs, better || 144 / 134 / 157 | **144** | 64 / 67 / 86 || docs/research/nxdb58-trails.md
+The same, now | 52 / 47 / 76 µs | 70 / 79 / 102 µs || **52 / 47 / 76** | **50 / 48 / 65** ;; 70 / 79 / 102, 73 / 104 / 97 || docs/research/nxdb58-trails.md
+End a session, first version | 109 / 114 / 109 µs | 3.0 / 2.9 / 2.9 µs, better || 109 / 114 / 109 | 3.0 / 2.9 / 2.9 || docs/research/nxdb58-trails.md
+End a session, now | 9.2 / 9.2 / 9.6 µs | 2.9-3.3 µs, still better || **9.2 / 9.2 / 9.6** ;; 120-130 | 2.9-3.3 || docs/research/nxdb58-trails.md
+```
+
+The older memory wins at the end of a session because it keeps open sessions in memory only: after a restart they are
+gone. The body writes the end down, now together with the next change. If the computer fails before that change, the
+session is still open afterwards.
+
+## Waits: how long until a program is ready
+
+After a click a program needs a moment. An agent that waits too short sees a half-finished screen (we call that a
+*flaky* step), one that waits too long is slow. The body learns the time for each kind of click. The test
+simulated 400 clicks on 10 kinds, half of them quick and half slow. No real program was involved.
+
+```gen measured head="400 simulated clicks|Too early|Time spent waiting"
+Learned waits | 29 / 35 / 29 | 116 / 118 / 123 s || 29 / 35 / 29 ;; 116 / 118 / 123 s ;; 400 episodes over 10 edges || docs/research/nxdb58-waits.md
+Always 150 ms | 190 / 201 / 211 | 60 s || 190 / 201 / 211 ;; 60 / 200 s || docs/research/nxdb58-waits.md
+Always 500 ms | 0 / 0 / 0 | 200 s || flaky steps, fixed 500 ms | 0 / 0 / 0 ;; 60 / 200 s || docs/research/nxdb58-waits.md
+```
+
+In this test the long fixed wait was never too early. Learning saves time against it, at the price of some early steps.
+With fewer clicks of each kind the learned wait is wrong more often. This is a larger run:
+
+```gen measured head="20,000 simulated clicks on 1,000 kinds|Too early|Time spent waiting"
+Learned waits | 2,640 / 2,667 / 2,651 | 5,879 / 5,850 / 5,821 s || 2,640 / 2,667 / 2,651 ;; 5,879 / 5,850 / 5,821 s || docs/research/nxdb58-waits.md
+Always 150 ms | 10,070 / 9,985 / 9,926 | 3,000 s || 10,070 / 9,985 / 9,926 ;; 3,000 / 10,000 s || docs/research/nxdb58-waits.md
+Always 500 ms | 0 / 0 / 0 | 10,000 s || flaky steps, fixed 500 ms | 0 / 0 / 0 | 0 / 0 / 0 ;; 3,000 / 10,000 s || docs/research/nxdb58-waits.md
+```
+
+Both memories use the same rule and give the same advice, so the body does not wait better. It only answers and writes
+faster:
+
+```gen measured head="Waits, middle values|NEXUS Database|Older memory"
+Ask how long to wait | 1.7-1.9 µs | 20.3-20.5 µs || recommend | 1.7-1.9 / 20.3-20.5 || docs/research/nxdb58-waits.md
+Note how long it took | 61-90 µs | 493-642 µs || 61-90 / 493-642 || docs/research/nxdb58-waits.md
+The same with 1,000 kinds, slowest 1 in 100, first version | 1,334-1,355 µs | 1,219-1,461 µs, about level || **1,334-1,355 / 1,219-1,461** || docs/research/nxdb58-waits.md
+```
+
+We also tried cleverer rules for the first few clicks. None was better for every kind of program, so none was built
+([study](doc:docs/research/nxdb58-small-sample-waits.md)). An earlier published figure for learned waits was wrong,
+because the random numbers of that test were poor. The [study](doc:docs/research/nxdb58-waits.md) explains it.
+
+## Done rules: finished only with proof
+
+A task can have a rule that says which proof it needs. The test program claimed "done" without a proof for every third
+task. The older memory keeps the rules apart from its list of tasks, so the list took these claims.
+
+```gen measured head="Done rules|NEXUS Database|Older memory"
+Claims without a proof, 1,000 in each run | all refused | all accepted, marked as done || **1,000 refused** | **1,000 closed as done, unverified** || docs/research/nxdb58-done.md
+Rule checks with the same answer | 5,000 of 5,000 | reference || 5,000 of 5,000 each || docs/research/nxdb58-done.md
+Finish with a good proof, middle value | 109-113 µs | 1,192-1,233 µs || 109-113 (2,847-3,015) | 1,192-1,233 (2,470-3,013) || docs/research/nxdb58-done.md
+The same, slowest 1 in 100, first version | 2,847-3,015 µs | 2,470-3,013 µs, about level || 109-113 (2,847-3,015) | 1,192-1,233 (2,470-3,013) || docs/research/nxdb58-done.md
+Space on disk after 3,000 tasks, now | 2.91-2.94 MB, with all history | 1.89 MB, smaller || N done criteria folder (3,000 tasks) ;; **2.91-2.94 MB** | 1.89 MB || docs/research/nxdb58-journal-bytes.md
+```
+
+The refusal holds for tasks that were added with a kind that has a rule. A task without one is closed when the agent says
+so. And a rule checks what the proof says. It cannot know whether the proof is honest. The
+[guide to tasks](../learn/agent-tasks-and-skills.html) shows how a second computer can confirm a result.
+
+## Explain: why a task went as it did
+
+`nxdb body explain` collects a task, its attempts and the rules that closed it. The test had a list of tasks and asked
+for some of them, picked at random.
+
+```gen measured head="Explain a task|NEXUS Database|Older memory"
+Reports with the same facts | 300 of 300 in each run | reference || 300 of 300 each || docs/research/nxdb58-explain.md
+Middle value | 7,566 / 7,605 / 7,588 µs | 19,221 / 19,316 / 19,279 µs || 7,566 / 7,605 / 7,588 | 19,221 / 19,316 / 19,279 || docs/research/nxdb58-explain.md
+Middle value, measured again a day later | 5.4-5.7 ms | 16.7-17.1 ms || explain p50 5.4-5.7 ms ;; embodb 16.7-17.1 ms this session || docs/research/nxdb58-explain.md
+The task as it was halfway through | 13,858-15,803 µs | not possible || 15,803 / 13,860 / 13,858 | (not possible) || docs/research/nxdb58-explain.md
+```
+
+The change between the two measurements helps with new tasks. Old tasks gained almost nothing. This was a separate test
+with a much longer history:
+
+```gen measured head="Explain, age of the task|Before|After"
+New, among the last 5 % | 25.8 ms | 0.98 ms || Recent (last 5 %) | 25.8 ms | 0.98 ms (26x) || docs/research/nxdb58-explain.md
+Old, among the first 5 % | 27.8 ms | 26.8 ms || Old (first 5 %) | 27.8 ms | 26.8 ms || docs/research/nxdb58-explain.md
+```
+
+## Code graph: an index of source code
+
+Both programs indexed a copy of NEXUS Engine's own source folder, so this data is real.
+
+```gen measured head="Index of the source code|NEXUS Database|Older memory"
+File outlines that are the same, 1,167 files | 1,167 of 1,167 | reference || 1,167 / 1,167 outlines || docs/research/nxdb58-code-graph.md
+Build the index | 1.45-1.46 s | 17.7-18.6 s || **1.45-1.46 s** | 17.7-18.6 s || docs/research/nxdb58-code-graph.md
+Size of the index | 24.2 MB | 45.2-50.0 MB || **24.2 MB** | 45.2-50.0 MB || docs/research/nxdb58-code-graph.md
+Open the index, first version, 1,155 files | 146,176 µs | 297 µs, far better || **146,176** | 297 ;; 1,155 Rust || docs/research/nxdb58-code-graph.md
+Open it and find a name, now | 343 / 343 / 326 µs | 436 / 537 / 435 µs || **343 / 343 / 326** | 436 / 537 / 435 || docs/research/nxdb58-code-graph.md
+Memory while the index is written anew in the background | 85.5 MB for a moment | not needed || Decode the whole index (what the background build holds) | 85.5 MB || docs/research/nxdb58-code-graph.md
+Read one function, slowest 1 in 100 | 565-579 µs | 522-539 µs, better || 55.6-59.8** (565-579) | 61.2-66.0 (522-539) || docs/research/nxdb58-code-graph.md
+```
+
+## Saving without long pauses
+
+The body writes changes to a list and now and then folds the list into one checked file. That fold was a pause you
+could notice in the slowest calls, and there the older memory was at first as good or better.
+
+```gen measured head="Slowest 1 in 100 writes|Before|After the change|Older memory"
+Note how well a kind of work went | 2,041-2,333 µs | 652-701 µs | 1,982-2,371 µs || **652-701** | 2,041-2,333 | 2,157-2,190 | 1,982-2,371 || docs/research/nxdb58-write-p99.md
+Note a wait | 1,472-1,551 µs | 565-642 µs | 1,204-1,403 µs || **565-642** | 1,472-1,551 | 1,476-1,502 | 1,204-1,403 || docs/research/nxdb58-write-p99.md
+Finish a task with proof | 3,036-3,110 µs | 970-1,291 µs | 2,140-2,769 µs || **970-1,291** | 3,036-3,110 | 2,820-3,087 | 2,140-2,769 || docs/research/nxdb58-write-p99.md
+```
+
+The price: the slowest 1 in 10 became about a third slower than before, for example when a wait is noted.
+
+```gen measured head="Slowest 1 in 10|Before|After the change|Older memory"
+Note a wait | 181-189 µs | 243-256 µs | 806-892 µs || 146-149 / 106-110 / 243-256 ;; 142-151 / 103-105 / 181-189 ;; 643-704 / 614-668 / 806-892 || docs/research/nxdb58-write-p99.md
+```
+
+## Packs: sharing what was learned
+
+A *pack* is a signed file with screens and skills that another computer can take in. Both programs read each other's
+packs.
+
+```gen measured head="A pack of about 2 MB|NEXUS Database|Older memory"
+Write a pack, three runs | 22.4 / 22.8 / 25.1 ms | 31.8 / 33.4 / 33.3 ms || 22.4 / 31.8 ;; 22.8 / 33.4 ;; 25.1 / 33.3 || docs/research/nxdb58-packs.md
+Take a pack in | 125-153 ms | 142-166 ms, about level || NXDB 125-153 ms against embodb 142-166 ms || docs/research/nxdb58-packs.md
+Routes planned after taking it in | the same 400 of 400 | reference || 400 / 310 / 400 ;; 400 random (from, goal) pairs || docs/research/nxdb58-packs.md
+```
+
+Script: [packs.rs](repo:scripts/bench/body_vs_embodb/src/bin/packs.rs).
+
+## Consensus: when many computers share a skill
+
+`nxdb serve --packs` can say whether enough computers published exactly the same list of steps for a skill. The older
+memory has no such rule. It was compared with the first rule of the P2P-AI gateway, which looked at each step alone.
+This is a simulation: a program made up 20,000 skills for each row and let some publishers make a mistake.
+
+```gen measured head="Publishers who make a mistake|First gateway rule: found, wrongly reported|Rule here: found, wrongly reported"
+None | 100 %, 0 | 100 %, 0 || | 0 % | 16,983 | 100 % / 0 | 100 % / 0 | || docs/research/nxdb58-network-records.md
+1 in 10 | 76.0 %, 441 | 100 %, 0 || 15,198 | 76.0 % / 441 | 100 % / 0 || docs/research/nxdb58-network-records.md
+1 in 4 | 50.4 %, 914 | 100 %, 0 || 11,925 | 50.4 % / 914 | 100 % / 0 || docs/research/nxdb58-network-records.md
+Half | 26.3 %, 1,005 | 100 %, 0 || 4,979 | 26.3 % / 1,005 | 100 % / 0 || docs/research/nxdb58-network-records.md
+```
+
+The full score in the last column follows from how the rule is defined. The harder question is whether the steps shown are
+the ones that most publishers meant. With half of them making mistakes, that was true for 93.5 % of the cases:
+
+```gen measured head="Shows the usual way, half of the publishers make a mistake|Share"
+First gateway rule | 21.5 % || 21.5 % / 93.5 % || docs/research/nxdb58-network-records.md
+Rule here | 93.5 % || 21.5 % / 93.5 % || docs/research/nxdb58-network-records.md
+```
+
+The gateway uses the whole-list rule now, too. A server has to read all packs once:
+
+```gen measured head="Server with 2,000 packs|Time"
+First answer after a start | 272-281 ms || first answer after a start | 272-281 ms (once) || docs/research/nxdb58-network-records.md
+One skill after that | 2.3-2.8 ms || one skill, index warm | 2.3-2.8 ms || docs/research/nxdb58-network-records.md
+```
+
+Script:
+[network.rs](repo:scripts/bench/body_vs_embodb/src/bin/network.rs).
+
+## An idea that did not help
+
+Several helpers with different roles, sharing one board, were meant to solve more programming tasks. With the same
+number of tries, asking one model several times solved more. With so few tasks part of that difference can be chance,
+but there was no sign that the board helps, so it was not built.
+
+```gen measured head="80 public programming tasks, small model|Solved"
+One answer | 11 || | greedy | 11 | || docs/research/nxdb58-blackboard-retest.md
+Four tries, keep the one that passes the example tests | 34 || best-of-4 sampling (shipped ACC-1) | 34 || docs/research/nxdb58-blackboard-retest.md
+Three roles on a board | 27 || board3: greedy + edge + algo + tester | 27 || docs/research/nxdb58-blackboard-retest.md
+```
+
+:::honest What these numbers do not say
+- The older memory is our own program. There is no comparison with other agent memories.
+- Except for the source code and the programming tasks, the data is made up. Real programs have other screens, other
+  waiting times and other mistakes.
+- Faster memory does not make an agent smarter. No test here shows that an agent finishes more real tasks.
+- The packs and the consensus rule were tested on one computer, without a network and without real publishers.
+- Times on a shared computer change from run to run. Compare inside a row, not between tables.
+:::
+
+## All studies of the agent memory
+
+In these titles, `embodb` or `nexus-embodb` is the older memory and `body` is the memory measured here.
+
+```gen docs dir=docs/research match=nxdb58-
+```

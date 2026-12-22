@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>API &amp; Developer Reference · NEXUS Database</title>
-<meta name="description" content="Complete developer reference for the nxdb CLI, JSON-RPC 2.0 MCP server, nxdb serve snapshot HTTP routes, nexus-runtime /v1/nexus/nxdb/* endpoints, and Rust crate.">
+<title>Commands and API · NEXUS Database</title>
+<meta name="description" content="The four ways to use NEXUS Database - the nxdb command, the MCP tool server for agents, the HTTP server for other programs, and the Rust library.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="API &amp; Developer Reference">
-<meta property="og:description" content="Complete developer reference for the nxdb CLI, JSON-RPC 2.0 MCP server, nxdb serve snapshot HTTP routes, nexus-runtime /v1/nexus/nxdb/* endpoints, and Rust crate.">
+<meta property="og:title" content="Commands and API">
+<meta property="og:description" content="The four ways to use NEXUS Database - the nxdb command, the MCP tool server for agents, the HTTP server for other programs, and the Rust library.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,23 +31,59 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API Surfaces <span class="count">5</span></summary><ul><li><a href="../api/index.html" aria-current="page">API &amp; Developer Reference</a></li><li><a href="../api/cli.html">nxdb CLI Reference</a></li><li><a href="../api/mcp.html">MCP Stdio Server Tools</a></li><li><a href="../api/http.html">HTTP Endpoints (Runtime &amp; Snapshot Server)</a></li><li><a href="../api/rust-crate.html">nxdb Rust Crate Modules</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API <span class="count">1</span></summary><ul><li><a href="../api/index.html" aria-current="page">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Command line <span class="count">1</span></summary><ul><li><a href="../api/cli.html">Commands</a></li></ul></details>
+<details class="side-group" open><summary>Servers <span class="count">2</span></summary><ul><li><a href="../api/mcp.html">MCP tools</a></li><li><a href="../api/http.html">HTTP routes</a></li></ul></details>
+<details class="side-group" open><summary>Library <span class="count">1</span></summary><ul><li><a href="../api/rust-crate.html">Rust library</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
 <p class="crumbs"><span>API</span></p>
 <article class="content prose">
+<h1 id="commands-and-api">Commands and API</h1>
 
-<h1>API &amp; Developer Reference</h1>
-<p>NEXUS Database exposes four clean, schema-validated surfaces with identical safety guard and wear-budget enforcement:</p>
-<div class="cards">
-  <a class="card" href="cli.html"><span class="card-kicker">Command Line</span><span class="card-title"><code>nxdb</code> CLI Reference</span><span class="card-text"><code>detect</code>, <code>probe</code>, <code>plan</code>, <code>bound</code>, <code>store</code>, <code>compose</code>, <code>explain</code>, <code>model</code>, <code>mcp</code>, and <code>serve</code>.</span></a>
-  <a class="card" href="mcp.html"><span class="card-kicker">JSON-RPC 2.0</span><span class="card-title">MCP Stdio Server</span><span class="card-text">Knowledge tools (<code>nxdb_*</code>) and embodied agent faculty tools (<code>body_*</code>) with read-only default gating.</span></a>
-  <a class="card" href="http.html"><span class="card-kicker">Loopback &amp; Runtime HTTP</span><span class="card-title">HTTP Endpoints</span><span class="card-text"><code>nxdb serve</code> snapshot &amp; Merkle byte-range API plus <code>nexus-runtime</code> <code>/v1/nexus/nxdb/guards</code> and <code>/op</code>.</span></a>
-  <a class="card" href="rust-crate.html"><span class="card-kicker">Library API</span><span class="card-title"><code>nxdb</code> Rust Crate</span><span class="card-text">Embed partitions, routers, focal composition, MoE expert placement, and embodied records directly in Rust.</span></a>
-</div>
+<p>There are four ways in. They all work on the same files, and the checks on those files are the same.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Way in</th>
+<th>For whom</th>
+<th>Starts with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="cli.html">Command line</a></td>
+<td>You, in a terminal or a script. 192 commands</td>
+<td><code>nxdb ...</code></td>
+</tr>
+<tr>
+<td><a href="mcp.html">MCP server</a></td>
+<td>An agent that speaks the Model Context Protocol. 13 tools for stores and 81 for an agent's own memory</td>
+<td><code>nxdb mcp --store notes=my-store</code></td>
+</tr>
+<tr>
+<td><a href="http.html">HTTP server</a></td>
+<td>Another program or another computer</td>
+<td><code>nxdb serve my-store</code></td>
+</tr>
+<tr>
+<td><a href="rust-crate.html">Rust library</a></td>
+<td>A Rust program that wants the functions directly</td>
+<td>the <code>nxdb</code> crate</td>
+</tr>
+</tbody>
+</table></div>
+<aside class="callout secure"><p class="callout-title">The defaults are the careful ones</p><div class="callout-body">
+<ul>
+<li>The MCP server can only read until you add <code>--allow-store-write</code> or <code>--allow-write</code>.</li>
+<li>The HTTP server refuses to start without a token, and listens on this computer unless you give another address.</li>
+<li>Every block that is read from a partition file is checked against its hash first.</li>
+</ul>
+</div></aside>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><span></span><a class="pager-next" href="../api/cli.html"><span>Next</span>nxdb CLI Reference</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/api/index.page"><code>site/content/api/index.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><span></span><a class="pager-next" href="../api/cli.html"><span>Next</span>Commands</a></nav>
 </main>
 
 </div>
@@ -57,7 +93,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

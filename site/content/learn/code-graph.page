@@ -1,0 +1,182 @@
+---
+title: A map of your code
+description: The program reads a folder of source files once and can then say where a function is, who uses it, and swap out just that function, with an undo.
+group: Memory for agents
+order: 40
+status: tested
+status_note: Finding, reading, replacing and undoing have tests and a study on Linux with more than a thousand files. The commands on this page were not tried on Windows.
+ref: docs/features/code-graph.md
+---
+# A map of your code
+
+:::plain The idea
+A new colleague who has to change one rule in a big program does not read every file. They ask: where is this rule
+written, and who relies on it? Then they change that one place. The code map answers these two questions for a person
+or an agent. It works like the index at the back of a book, with one addition: it also notes in which chapter each
+word is used.
+:::
+
+## Make a map and ask it
+
+To try it, make a folder `shop` with these two Python files:
+
+```python title="shop/prices.py"
+def with_tax(price):
+    return price * 1.2
+
+
+def total(prices):
+    result = 0
+    for p in prices:
+        result = result + with_tax(p)
+    return result
+```
+
+```python title="shop/bill.py"
+from prices import total, with_tax
+
+
+class Bill:
+    def __init__(self, prices):
+        self.prices = prices
+
+    def sum(self):
+        return total(self.prices)
+
+    def first(self):
+        return with_tax(self.prices[0])
+```
+
+```sh
+nxdb code index shop --index shop.nxdbp
+nxdb code find shop with_tax --index shop.nxdbp
+nxdb code callers shop with_tax --index shop.nxdbp
+```
+
+```json title="answer to the first command"
+{
+  "files": 2,
+  "symbols": 6,
+  "refs": 5,
+  "skipped": 0
+}
+```
+
+```json title="answer to the last command, shortened"
+[
+  { "path": "bill.py", "line": 1, "in_symbol": null, "text": "from prices import total, with_tax" },
+  { "path": "bill.py", "line": 12, "in_symbol": "Bill::first", "text": "return with_tax(self.prices[0])" },
+  { "path": "prices.py", "line": 8, "in_symbol": "total", "text": "result = result + with_tax(p)" }
+]
+```
+
+A *symbol* is anything with a name of its own: a function, a method, a class, a type. A *reference* is a line that
+uses such a name.
+
+| Question | Command |
+|---|---|
+| What is in this file? | `nxdb code outline shop bill.py --index shop.nxdbp` |
+| Where is this name defined? | `nxdb code find shop with_tax --index shop.nxdbp` |
+| Who uses it, and in which function? | `nxdb code callers shop with_tax --index shop.nxdbp` |
+| On which lines is it used? | `nxdb code refs shop total --index shop.nxdbp` |
+| Show me only that function | `nxdb code read shop prices.py:with_tax --index shop.nxdbp` |
+
+There is no separate command for "what breaks if I change this?". The callers are the first answer. For the next
+ring, ask for the callers of those callers.
+
+## How it works
+
+1. **Reading.** `index` walks through the folder. It knows Rust, Python, JavaScript, TypeScript and Go by the ending
+   of the file name. It leaves out hidden folders, links and usual build folders such as `target`, `node_modules`,
+   `dist`, `build` and `vendor`.
+2. **Finding names.** Comments and text in quotes are blanked out first. Then the program looks for lines that define
+   something, and finds the end of each piece by its brackets or, in Python, by its indentation.
+3. **Storing.** The map goes into the file you name with `--index`, a sealed [partition file](partition-files.html).
+   An answer reads only the few blocks it needs.
+4. **Addresses.** Each symbol has a *handle*, for example `bill.py:Bill::first`. It stays the same while the names
+   stay the same, also when lines move.
+
+```gen consts names=MAX_FILE_BYTES,MAX_FILES,MAX_REFS file=crates/nxdb/src/body_code.rs
+```
+
+## Keep it fresh
+
+The map is a photo, not a camera. If you rename a function in your editor, `find` still shows the old name. Two
+things bring it up to date: `nxdb code index` reads the whole folder again, and `read` or `replace` notices that a
+file has changed and reads that one file again. A change made through `nxdb code replace` is in the map at once.
+
+An answer can therefore be old, but an edit cannot hit the wrong text, as the next part shows.
+
+## Change one function, with an undo
+
+An edit needs a [body folder](embodied-faculties.html), because the file as it was before is kept there. Take the
+`sha256` that `read` printed; it is the fingerprint of the text you saw. Put the whole new function into `new.txt`. If
+your editor ends the file with a line break, you get one extra empty line after the function.
+
+```sh
+nxdb body init my-agent
+nxdb code replace shop prices.py:with_tax --sha SHA256 --text-file new.txt --body my-agent --index shop.nxdbp
+nxdb code edits my-agent
+nxdb code undo shop 1 --body my-agent --index shop.nxdbp
+```
+
+`replace` changes only that function and answers with the number of the edit. If the function was changed since you
+read it, nothing is written:
+
+```text title="answer to a replace with an old fingerprint"
+nxdb: changed_since
+```
+
+`undo` puts the file back exactly as it was. It refuses if someone has edited the file since. A body keeps 64 MiB of
+old files for this; when that is full, the oldest edits can no longer be undone.
+
+## For an agent
+
+```sh
+nxdb mcp --code-root shop
+nxdb mcp --code-root shop --body my-agent --allow-write
+```
+
+The first line gives an agent five tools that only read. The second adds replace and undo. The server reads the
+whole folder when it starts, so it begins with a fresh map.
+
+```gen measured head="On a folder with 1,155 to 1,167 source files|Result"
+Read the whole folder and write the map | 1.45 to 1.46 seconds || **1.45-1.46 s** ;; 1,167 indexed || docs/research/nxdb58-code-graph.md
+Size of the map | 24.2 MB || **24.2 MB** || docs/research/nxdb58-code-graph.md
+Open the map and find one name, in a new process | 326 to 343 millionths of a second || **343 / 343 / 326** || docs/research/nxdb58-code-graph.md
+Open the map and replace one function, in a new process | 10 to 17 thousandths of a second || **16.8 / 11.5 / 9.9** || docs/research/nxdb58-code-graph.md
+Slowest replacement in a program that keeps running | 57 to 68 thousandths of a second; the usual one took about 7 || **57.2 / 67.9 / 58.4** ;; **6.9-7.5 / 12.5-17.7** || docs/research/nxdb58-code-graph.md
+References kept | 200,000, the limit. The rest of the uses in that folder are not in the map || 200,000 (the reference cap) || docs/research/nxdb58-code-graph.md
+```
+
+The last line matters: in a folder of this size, a list of callers can be incomplete.
+
+:::secure How it is kept safe
+- Every path must stay inside the folder you name. `..`, full paths and links are refused (CWE-22, CWE-59).
+- A replacement needs the fingerprint of the text that was read, and the file is read again just before writing
+  (CWE-367).
+- The new file is written beside the old one and then takes its place, so a crash leaves no half file.
+- Agents cannot edit unless a person adds both `--body` and `--allow-write`.
+- The program only reads the source text. It never runs it.
+:::
+
+:::honest What a map without a compiler cannot see
+- It goes by names, not by meaning. If a Python file and a TypeScript file both have `with_tax`, their callers are
+  listed together.
+- Uses inside quotes are blanked out. That includes the braces of a Python f-string, so a call in there is missed.
+- Plain variables in Python, such as `RATE = 1.2`, are not symbols.
+- A function that is called through a name built at run time is not found.
+- It does not check that your new text is correct code. Run your tests after an edit.
+- `find` without `--index` has no map to look in and answers with an empty list.
+:::
+
+:::code Where this lives in the code
+- The map, edits and undo: [body_code.rs](repo:crates/nxdb/src/body_code.rs)
+- The scanners for each language: [codescan.rs](repo:crates/nxdb/src/codescan.rs)
+- The study: [code graph measurements](doc:docs/research/nxdb58-code-graph.md)
+:::
+
+## Next
+
+Read what else a [body folder keeps](embodied-faculties.html), or how an agent can
+[learn from failed tests](experience-memory.html).

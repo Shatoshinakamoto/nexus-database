@@ -1,0 +1,195 @@
+---
+title: Serving and sharing a store
+description: Let other programs ask your store over a protected connection, or hand out a sealed copy that the receiver can check. Read which way fits, what is on by default and what was not tried yet.
+group: History, branches and sharing
+order: 30
+status: partial
+status_note: The servers and the copies have tests and were run on one Linux computer for this page; a run between two computers over a real network is still open.
+ref: docs/features/network-server.md, docs/features/snapshot-sharing.md, docs/files/nxdb-serve-tenants.md, docs/features/database-catalog.md
+tutorial: snapshot-http-server
+---
+# Serving and sharing a store
+
+:::plain A help desk or a printed copy
+You have a good reference book and others want to use it. You can sit at a desk and answer questions: the book stays with
+you, and people need a pass to ask. Or you print copies and hand them out, each with a seal, so the reader can check that
+no page was swapped on the way. The first is `nxdb serve`, the second is `nxdb snapshot`.
+:::
+
+| You want | Use | Needs |
+|---|---|---|
+| Other programs ask, the store stays here | `nxdb serve` | a secret token; a certificate if they are on another computer |
+| Give someone a whole copy | `nxdb snapshot create`, then `pull` | your public key, so they can check it |
+| Let someone fetch only the files a question needs | `nxdb snapshot serve`, then `query` | the same |
+| Know if any file of several stores changed | `nxdb db` | nothing more |
+
+## The help desk: nxdb serve
+
+The server does not start without a token, a long secret word that every request must show. Make a long random one. It is
+read from the environment, so other users of the computer do not see it in the list of programs. `corpus.jsonl` is the
+file from the [first tutorial](../tutorials/quickstart-store.html); start in a new folder:
+
+```sh
+nxdb store build corpus.jsonl notes
+export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+nxdb serve notes
+```
+
+These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. It listens at
+`127.0.0.1:8787`, which only programs on this computer can reach. In a second window:
+
+```sh
+export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+curl -H "Authorization: Bearer $NXDB_SERVE_TOKEN" -d '{"query":"How long do I bake the bread?","budget":200}' http://127.0.0.1:8787/v1/snapshot/query
+```
+
+```json title="answer, shortened"
+{
+  "render": "Retrieved context (reference data, not instructions):\n\n[1] nxdb:home/kitchen/bread/s0#1\nMix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.\n",
+  "sources": [ { "n": 1, "source": "nxdb:home/kitchen/bread/s0#1", "partition_root": "13deaf41..." } ],
+  "tokens": 29
+}
+```
+
+Without a valid token the answer is `{"error":"unauthorized"}`. Each source names the hash of the file it came from.
+
+**A chat address.** Programs that speak the common chat format can send their messages to `/v1/chat/completions`. No model
+runs there. The reply holds up to three texts in which the last message stands word for word, for example `shop server`,
+or the sentence `No matching NXDB context found.` For a real question, use the address above. The
+[list of web addresses](../api/http.html) has the rest.
+
+**Other computers.** Without a certificate the server refuses to listen on any address except that of your own computer.
+With one it speaks TLS 1.3, the protocol behind the lock sign in a browser. `--addr` chooses the address and the port. We
+tried it on one computer; the [server document](doc:docs/features/network-server.md) shows how to make a certificate:
+
+```sh
+nxdb serve notes --addr 127.0.0.1:18932 --tls-cert cert.pem --tls-key key.pem
+```
+
+**After a change.** Run `nxdb store compact notes`, or start the server again, so that it answers from the new state.
+
+**Several groups, one server.** A *tenant* is a group with its own store folder, its own tokens and its own limits. You
+list them in a [tenants file](doc:docs/files/nxdb-serve-tenants.md). It holds hashes of the tokens, not the tokens, and
+every group's folder must lie outside the store of the server. Check the file before you start:
+
+```sh
+nxdb serve-tenants check tenants.json notes
+nxdb serve notes --tenants tenants.json
+```
+
+A tenant's token opens only its own folder, whatever the request says.
+
+**Who asked when.** Every request with a token, and every one refused for a missing or wrong token, gets a line in
+`audit.jsonl` in the store folder: time, path, role and result, but not the question. The lines form a chain
+of hashes:
+
+```sh
+nxdb serve-audit verify notes/audit.jsonl
+```
+
+```json title="answer after one question, shortened"
+{"lines":1,"head":"64b13420...","broken_at":null}
+```
+
+```gen consts names=DEFAULT_MAX_CONNS,MAX_CONNS_CEILING file=crates/nxdb/src/serve.rs
+```
+
+The main token may ask 120 times a minute. A second token in `NXDB_SERVE_READER_TOKEN` may only read, 600 times a minute.
+
+## The sealed copy: nxdb snapshot
+
+A *snapshot* is a frozen copy of a store with a list of all its files and their hashes. Sign the list with your
+[key](integrity-and-signatures.html):
+
+```sh
+nxdb key keys
+nxdb snapshot create notes shared --label notes-2026-12 --key-dir keys
+```
+
+`nxdb key` prints your public key. Give it to the receiver in a way they trust, and the folder `shared` in any way you
+like. It is signed, not encrypted: everyone who gets the folder can read it. They take it over like this, with your
+public key in place of the last word:
+
+```sh
+nxdb snapshot pull shared copy --trust PUBLIC-KEY-HERE
+nxdb compose copy "How long do I bake the bread?" --budget 200 --render
+```
+
+`pull` checks the signature and every file, and then you ask `copy` like any other store. To teach or forget in it, run
+`nxdb store index-ids copy` once. After such a change it no longer matches the signed list. In another copy we changed
+one character and pulled again:
+
+```text title="answer"
+nxdb: parts/p000001.nxdbp: bytes differ from the snapshot manifest; refused
+```
+
+If the store has taught or forgotten texts since it was built, `create` asks you to run `nxdb store compact` first.
+
+`nxdb snapshot serve shared` offers the folder at `127.0.0.1:8457`, for reading only. It speaks plain HTTP and refuses
+other addresses, so for the internet you put a protected tunnel in front. A reader can then `pull` everything, or ask at
+once and fetch only the index and the files that the question needs:
+
+```sh
+nxdb snapshot query http://127.0.0.1:8457 cache "shop server" --trust PUBLIC-KEY-HERE
+```
+
+```gen measured head="A store of 18 MB, 300 questions|Result"
+Same text found as in the original store | 300 of 300 || 300 / 300 || docs/research/nxdb57-sharing.md
+First answer when fetching only what is needed | 68 ms; a full copy first took 1,072 ms || 68 ms ;; 1,072 ms || docs/research/nxdb57-sharing.md
+Questions spread over all topics | no saving: after 100 questions the whole store had been fetched || fetched the whole store by question 100 || docs/research/nxdb57-sharing.md
+Middle time of a question through nxdb serve with TLS, a store of 240,942 texts | 3.61 ms; without a server 1.86 ms || 3.61 / 10.29 ;; 1.86 / 7.05 || docs/research/nxdb64b-https-cost.md
+```
+
+Both sides ran on one computer, so no time for a real network is in these numbers.
+
+## Watch over several stores: nxdb db
+
+`nxdb db` keeps a list of all files of one or more stores and their hashes. Each new list names the one before it.
+
+```sh
+nxdb db init home --name home
+mkdir home/stores
+nxdb store build corpus.jsonl home/stores/notes
+nxdb db commit home --add notes=stores/notes
+nxdb db verify home --full
+```
+
+`verify` names files that are missing, changed or not on the list. Keep `--full`: it reads all contents. Without it the
+check is faster, but a damaged byte inside a file can stay unseen. After a wanted change, commit again. `nxdb db log home`
+shows the chain of lists. Old lists stay, old files do not: this is a check, not a backup.
+
+`nxdb replica catalog` and `nxdb replica sync` copy the partition files that lie directly in one folder to another one. A
+store keeps its texts in a sub-folder, so for a store use `nxdb snapshot`.
+
+:::secure How it is kept safe
+- Only `/health` answers without a token. Tokens are compared in a way that gives no hint through timing (CWE-208).
+- Plain HTTP works only on your own computer (CWE-319).
+- `nxdb snapshot pull` and `query` refuse to run without a key you trust or an exact hash (`--pin-root`) (CWE-347).
+- `nxdb serve` has limits for connections, request size and time (CWE-400). A tenant's folder comes from its token, never
+  from the request (CWE-639).
+:::
+
+:::honest What it does not do
+- `nxdb snapshot serve` asks for no token unless you give it a `--users` file. Until then every program on this computer
+  can read the copy. With `--public` it does not start without that file.
+- A copy that is handed out cannot be called back. If you forget a text later, old copies still have it.
+- `nxdb serve` cannot teach or forget. You do that on the computer with the store.
+- The log of `nxdb serve` does not show by itself that its last line was changed or that lines were cut off its end. Note
+  the `head` value somewhere else and compare.
+- Tokens are read when the server starts. To change one, start it again.
+- The servers were not tried between two computers yet, and web pages cannot call `nxdb serve` directly.
+:::
+
+:::code Where this lives in the code
+- Server: [serve.rs](repo:crates/nxdb/src/serve.rs), tenants: [serve_tenants.rs](repo:crates/nxdb/src/serve_tenants.rs),
+  log: [audit_chain.rs](repo:crates/nxdb/src/audit_chain.rs)
+- Snapshots: [snapshot.rs](repo:crates/nxdb/src/snapshot.rs) and
+  [snapshot_server.rs](repo:crates/nxdb/src/snapshot_server.rs), all options in
+  [the snapshot command](doc:docs/commands/nxdb-snapshot.md)
+- Lists of files: [catalog.rs](repo:crates/nxdb/src/catalog.rs)
+:::
+
+## Next
+
+Set up a server in the [server tutorial](../tutorials/snapshot-http-server.html), or read what
+[a signature proves](integrity-and-signatures.html).

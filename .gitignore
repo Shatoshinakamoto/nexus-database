@@ -12,3 +12,7 @@
 *.nexus
 # Local probe scratch files written by `nxdb probe --scratch`.
 nxdb-probe-*.bin
+# Packages of the site builder (site/tools/package-lock.json pins them; install with `npm ci --ignore-scripts`).
+/site/tools/node_modules/
+# Marks the site builder leaves beside a diagram it could not draw.
+/site/diagrams/*.failed

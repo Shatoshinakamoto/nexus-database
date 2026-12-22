@@ -31,7 +31,7 @@ Bytes per parameter default 0.5625 (Q4_K, 4.5 bits). Use `--bpp 2.0` for bf16, `
 |---|---|---|---|---|
 | deepseek-v3 | low-end-laptop | storage | 0.26 | 2,085 |
 | deepseek-v3 | desktop-5900x | storage | 0.58 | 935 |
-| deepseek-v3 | desktop-5900x, measured hit 0.9 (assumed, to be measured in NXDB-PC-3) | memory | 2.29 | 238 |
+| deepseek-v3 | desktop-5900x, with an assumed hit rate of 0.9 (not measured; NXDB-PC-3) | memory | 2.29 | 238 |
 | deepseek-v3 | gpu-24gb | storage (PCIe) | 2.26 | 242 |
 | twil-8b | low-end-laptop | memory | 8.09 | 67.5 |
 | twil-8b | desktop-5900x | memory | 9.10 | 60.0 |

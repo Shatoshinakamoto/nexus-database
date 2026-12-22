@@ -72,7 +72,8 @@ const SKETCH_HEAD: u64 = 20;
 /// How a store uses its sliced sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlicedUse {
-    /// Only when the per-partition sketches are over the RAM cap: in RAM if the sliced rows fit the cap, else on disk.
+    /// A sliced file is used whenever the store has one: in RAM if its rows fit the cap, else on disk. Without a usable
+    /// file the per-partition sketches are loaded, up to the RAM cap.
     Auto,
     /// Never (over the cap the router uses topics only, as before NXDB-5c).
     Off,

@@ -1,0 +1,130 @@
+---
+title: Picking a few tools out of many
+description: A model that can use tools has to read the description of each one. This part picks the few that fit a request. When it is not sure it keeps them all, up to 64.
+group: Finding and choosing text
+order: 30
+status: partial
+status_note: Choosing tools works from the command line and has tests. The stored tool list and the cache for results are library code without a command. Most figures come from a made-up list of tools.
+ref: docs/features/tool-routing.md
+lab: nxdb-tool-router
+---
+# Picking a few tools out of many
+
+:::plain The idea
+A plumber does not carry his whole workshop up the stairs. He hears "the tap drips" and takes a small bag with the
+tools that could fit. If he has no idea what is wrong, he takes everything. A language model with tools has the same
+problem. A *tool* is something the model may ask a program to do, such as sending an email. Before each answer the
+model reads the description of every tool, and with a hundred tools that is a lot of reading.
+:::
+
+## Try it
+
+Save this as `tools.json`:
+
+```json title="tools.json"
+[
+  {"name": "calendar_add", "description": "Add an appointment to the calendar."},
+  {"name": "mail_send", "description": "Send an email to a person."},
+  {"name": "mail_search", "description": "Search the mailbox for messages."},
+  {"name": "weather_forecast", "description": "Get the weather forecast for a town."},
+  {"name": "train_times", "description": "Look up departure times between two stations."},
+  {"name": "recipe_find", "description": "Find a recipe by its ingredients."},
+  {"name": "shopping_add", "description": "Add an item to the shopping list."},
+  {"name": "light_switch", "description": "Turn a lamp in the house on or off."},
+  {"name": "music_play", "description": "Play a song or an album."},
+  {"name": "translate_text", "description": "Translate a text into another language."}
+]
+```
+
+```sh
+nxdb tools route tools.json --request "Add milk to the shopping list" --mode lean
+```
+
+```json title="answer, shortened"
+{
+  "all_kept": false,
+  "names": ["calendar_add", "mail_search", "shopping_add"],
+  "prompt_bytes_all": 1516,
+  "prompt_bytes_selected": 453,
+  "tools_total": 10
+}
+```
+
+Three tools are left of ten. Only `shopping_add` fits well, but this mode always keeps at least three. The program only
+names the tools; it does not run them or talk to a model. Your own program passes the chosen descriptions on.
+
+## How it chooses
+
+1. Each tool becomes a list of words, from its name, its description and the names of its settings. Endings are cut
+   off, so "lists" and "list" count as the same word.
+2. A small table joins words for the same kind of action: "remove" also finds "delete".
+3. A word that few tools have counts more. A word in the name of a tool counts one and a half times.
+4. Tools that score close enough to the best one stay. Tools that the conversation already used, given with
+   `--called`, always stay.
+5. If even the best score is low, all tools stay, up to the limit below. "How do I say good morning in Spanish?"
+   shares no word with any tool above, so all ten were kept.
+
+| Mode | What stays | Fewest and most |
+|---|---|---|
+| `recall`, the default | Tools with at least 15 % of the best score | 8 to 40 |
+| `lean` | Tools with at least half of the best score | 3 to 12 |
+| `all` | Every tool, to compare with | no choice made |
+
+A last limit of 64 tools applies in every mode. `--max-tools` changes it, and `--max-tools 0` turns it off.
+
+| Part | State | How to use it |
+|---|---|---|
+| Choosing tools for a request | Works | `nxdb tools route` |
+| A stored, sealed list of tools | Library code | No command; see the [Rust library](../api/rust-crate.html) |
+| Remembering the result of a tool for a while | Library code, off for each tool until the operator allows it | No command |
+
+## And the tool server?
+
+`nxdb mcp`, the [tool server](../api/mcp.html) of this program, does **not** choose per request. It lists every tool that
+you switched on: 9 tools with one store, 43 with a memory folder and both write options. Tools that change a store
+appear only with `--allow-store-write`, and the tools of an agent's memory only with `--body`.
+
+## What was measured
+
+The first three rows use 120 made-up tools and 79 requests, without the limit of 64. Tokens are estimated from the
+length of the text. For 4 requests no word fitted well; they worked because all 120 tools were offered. The last two
+rows are a small test: five calls with each of three models.
+
+```gen measured head="Test|Tools offered|Result"
+All tools | 120.0 | 8,973 tokens for each request || | all (baseline) | 79/79 | 120.0 | 8,973 | 79 | || docs/research/nxdb43-tool-routing.md
+`recall` | 36.5 | the needed tool was there 79 of 79 times, 70 % fewer tokens || | recall | 79/79 | 36.5 | 2,695 (-70 %) | 4 | || docs/research/nxdb43-tool-routing.md
+`lean` | 13.0 | the needed tool was there 79 of 79 times, 89 % fewer tokens || | lean | 79/79 | 13.0 | 997 (-89 %) | 4 | || docs/research/nxdb43-tool-routing.md
+`recall`, real models | chosen from 36 and from 120 | the same calls as with all tools, 5 of 5, with 59 % fewer prompt tokens || calls 5/5, same answers) at -59 % prompt tokens || docs/CHANGELOG.md
+`lean`, real models | chosen from 36 | one model lost one call, so `lean` is not the default || lean lost one coder-7B call at catalog 36 || docs/CHANGELOG.md
+```
+
+:::secure How it is kept safe
+- **Offering is not allowing.** The choice only says which tools a model gets to see. What may run is decided by the
+  program that runs the tools.
+- A list of tools can come from a stranger. Names may hold only letters, digits, `_`, `-` and `.`, up to 64 characters
+  (CWE-20). A list holds at most 4,096 tools, and the length of each description is limited (CWE-400).
+- A tool cannot mark its own results as safe to remember. Only the operator can (CWE-345). Errors are never remembered
+  (CWE-524).
+:::
+
+:::honest What goes wrong
+- **It compares words, not meaning.** With `lean`, "Write to Anna that the train is late" kept `calendar_add`,
+  `train_times` and `shopping_add`. The tool that sends the email was missing. `recall` kept it.
+- **With more than 64 tools the right one can be missing.** If no word fits, you get the first 64 of your list. Put the
+  important ones first, or use `--max-tools 0`.
+- The table of actions and the word endings are English.
+- With few tools there is little to gain: of the ten above, `recall` dropped only two.
+- The made-up list was tidy. Real lists are vaguer, so expect less.
+- How often a remembered result would be used again was not measured.
+:::
+
+:::code Where this lives in the code
+- Choosing, stored list and remembered results: [tools.rs](repo:crates/nxdb/src/tools.rs)
+- The tool server: [mcp.rs](repo:crates/nxdb/src/mcp.rs)
+- Study: [tool routing](doc:docs/research/nxdb43-tool-routing.md)
+:::
+
+## Next
+
+Try the [tool router lab](../lab/nxdb-tool-router.html), or read
+[when to ask a larger model](escalation.html).

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When to ask a larger model · NEXUS Database</title>
+<meta name="description" content="Small models are fast but often too sure of themselves. This part turns their certainty into an honest number and says when one question should go to a larger model, once.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="When to ask a larger model">
+<meta property="og:description" content="Small models are fast but often too sure of themselves. This part turns their certainty into an honest number and says when one question should go to a larger model, once.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html" aria-current="page">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>When to ask a larger model</span></p>
+<article class="content prose">
+<h1 id="when-to-ask-a-larger-model">When to ask a larger model</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The rule and the commands work and have tests. It was measured with one small model on Linux, and no other part of this program uses the rule by itself.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-escalation-policy.html">See it move: When a small model's answer goes to a larger model</a><a class="pill pill-lab" href="../lab/nxdb-decision-primitives.html">See it move: Checking whether a model's confidence can be trusted</a><a class="pill" href="../reference/features/escalation.html">Full document: Escalation policy and stored temperatures</a><a class="pill" href="../reference/files/nxdb-temperatures.html">Full document: Temperatures file</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>A young doctor sees a patient and says: &quot;I am 95 % sure.&quot; You look at his last twenty cases and see that he was right
+in fifteen of them. So his &quot;95 %&quot; really means 75 %. With that in mind you make a rule: below 90 % he asks the senior
+doctor, but only one time for each patient. If the senior doctor is not sure either, the file is marked &quot;uncertain&quot; and
+nobody goes round in circles.</p>
+</div></aside>
+<h2 id="what-you-need">What you need</h2>
+<p>A small model chooses between options, for example &quot;spam&quot; or &quot;not spam&quot;, and gives a chance for each one. That is a
+<em>decision</em>. <code>nxdb</code> does not run the model. It reads a file with one decision on each line. The <code>decide</code> command of the
+separate program <code>nexus-runtime</code> writes such files, and so can a script of your own.</p>
+<div class="code" data-lang="json" data-title="one decision (one line in the file)"><div class="code-title">one decision (one line in the file)</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;mail-1&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;answer&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;result&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;choice&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;probs&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-number">0.95</span><span class="hljs-punctuation">,</span><span class="hljs-number">0.05</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;logprobs&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-punctuation">[</span><span class="hljs-number">-0.0513</span><span class="hljs-punctuation">,</span><span class="hljs-number">-2.9957</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;chosen&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">0</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;total_ms&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>probs</code> are the chances and must add up to 1. <code>logprobs</code> are their natural logarithms. <code>answer</code> is the right option, if
+you know it. <code>kind</code> is <code>choice</code>, <code>score</code> or <code>yes_no</code>.</p>
+<h2 id="try-it">Try it</h2>
+<p>This makes twenty practice decisions. The model says 95 % each time and is wrong in every fourth one. The lines are
+written for the Bash shell; the Windows command prompt does not know them.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> $(<span class="hljs-built_in">seq</span> 1 20); <span class="hljs-keyword">do</span>
+  <span class="hljs-keyword">if</span> [ $((i % <span class="hljs-number">4</span>)) -eq 0 ]; <span class="hljs-keyword">then</span> right=1; <span class="hljs-keyword">else</span> right=0; <span class="hljs-keyword">fi</span>
+  <span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;{\&quot;id\&quot;:\&quot;mail-<span class="hljs-variable">$i</span>\&quot;,\&quot;answer\&quot;:<span class="hljs-variable">$right</span>,\&quot;result\&quot;:{\&quot;kind\&quot;:\&quot;choice\&quot;,\&quot;probs\&quot;:[0.95,0.05],\&quot;logprobs\&quot;:[-0.0513,-2.9957],\&quot;chosen\&quot;:0,\&quot;total_ms\&quot;:1}}&quot;</span>
+<span class="hljs-keyword">done</span> &gt; practice.jsonl
+nxdb escalate fit practice.jsonl --model small-model --temps temps.json</code></pre></div>
+<p>The answer names a <em>temperature</em> of about 2.68. That is the number by which the program divides the logarithms so that
+the certainty fits the facts. Above 1 means: this model is too sure of itself. It is stored in <code>temps.json</code>, for this
+model and this kind of decision.</p>
+<p>Now two new mails, one with 95 % and one with 99.9 %:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cat</span> &gt; new.jsonl &lt;&lt;<span class="hljs-string">&#x27;END&#x27;</span>
+{<span class="hljs-string">&quot;id&quot;</span>:<span class="hljs-string">&quot;mail-21&quot;</span>,<span class="hljs-string">&quot;result&quot;</span>:{<span class="hljs-string">&quot;kind&quot;</span>:<span class="hljs-string">&quot;choice&quot;</span>,<span class="hljs-string">&quot;probs&quot;</span>:[0.95,0.05],<span class="hljs-string">&quot;logprobs&quot;</span>:[-0.0513,-2.9957],<span class="hljs-string">&quot;chosen&quot;</span>:0,<span class="hljs-string">&quot;total_ms&quot;</span>:1}}
+{<span class="hljs-string">&quot;id&quot;</span>:<span class="hljs-string">&quot;mail-22&quot;</span>,<span class="hljs-string">&quot;result&quot;</span>:{<span class="hljs-string">&quot;kind&quot;</span>:<span class="hljs-string">&quot;choice&quot;</span>,<span class="hljs-string">&quot;probs&quot;</span>:[0.999,0.001],<span class="hljs-string">&quot;logprobs&quot;</span>:[-0.001,-6.9078],<span class="hljs-string">&quot;chosen&quot;</span>:0,<span class="hljs-string">&quot;total_ms&quot;</span>:1}}
+END
+nxdb escalate decide new.jsonl --model small-model --temps temps.json --threshold 0.9</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened and rounded"><div class="code-title">answer, shortened and rounded</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;decisions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mail-21&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;chosen&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;confidence&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.75</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;step&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;escalate&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mail-22&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;chosen&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;confidence&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.93</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;step&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;accept&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The model's 95 % has become 75 %, so mail 21 should go to a larger model.</p>
+<h2 id="the-rule">The rule</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>accept</code></td>
+<td>The corrected certainty reaches <code>--threshold</code></td>
+</tr>
+<tr>
+<td><code>escalate</code></td>
+<td>It does not, and this is the first try</td>
+</tr>
+<tr>
+<td><code>uncertain</code></td>
+<td>It does not, and this was the second try (<code>--attempt 1</code>)</td>
+</tr>
+</tbody>
+</table></div>
+<p>There are two more commands:</p>
+<ul>
+<li><code>nxdb decide-eval practice.jsonl</code> reports how often the model was right, how far its certainty was off, and how long
+it took.</li>
+<li><code>nxdb escalate eval practice.jsonl</code> learns the temperature from the first half of the file and tests thresholds from
+0.5 to 0.9 on the second half. Use it with your own decisions before you pick a threshold.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/escalate.rs#L42"><code>MIN_FIT_ROWS</code></a></td><td><code>20</code></td><td>Fewest answered decisions a temperature is fitted on.</td></tr></tbody></table></div>
+<h2 id="what-was-measured">What was measured</h2>
+<p>One small model with half a billion parameters answered 400 test questions. Half served to find the temperatures. The
+other half, 200 answers of which 65 were wrong, was the test.</p>
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Of the least certain 10 % of answers, how many were wrong?</td><td>65.0 %; picking at random would give 32.5 %</td><td><a href="../reference/research/nxdb7-escalation.html">research/nxdb7-escalation</a></td></tr><tr><td>Does the temperature help to choose which answers to pass on?</td><td>No, the difference is noise</td><td><a href="../reference/research/nxdb7-escalation.html">research/nxdb7-escalation</a></td></tr><tr><td>Threshold 0.9 without a temperature: how many accepted answers were right?</td><td>86.3 %, with 127 of 200 passed on</td><td><a href="../reference/research/nxdb7-escalation.html">research/nxdb7-escalation</a></td></tr><tr><td>Threshold 0.9 with a temperature</td><td>90.5 %, with 179 of 200 passed on</td><td><a href="../reference/research/nxdb7-escalation.html">research/nxdb7-escalation</a></td></tr></tbody></table></div>
+<p>In this study a temperature made &quot;90 %&quot; mean about 90 %, but only 21 answers were left to count, so that figure is
+rough. It does not make the model better, and an honest 90 % sends most questions of a very small model to the larger
+one.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>For a model or kind without a stored temperature, <code>nxdb escalate decide</code> writes <code>error</code> in place of a step for that
+decision. The command itself still ends normally, so let your program look for <code>error</code>. <code>--raw</code> uses the model's own
+number, and only when you ask for it.</li>
+<li>With <code>--attempt 1</code> the answer is never <code>escalate</code>, so a request cannot go round in circles (CWE-835). The program does
+not remember requests: your own program must give <code>--attempt 1</code> for the second answer.</li>
+<li><code>temps.json</code> is written to a new file first and then renamed (CWE-367). On Linux only you can read it. Temperatures
+outside 0.05 to 20 are refused.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>It does not call the larger model.</strong> It prints <code>escalate</code>; your program has to act on it.</li>
+<li><strong>It was not measured whether the larger model then gives the right answer.</strong> The study only shows that the unsure
+answers are more often wrong.</li>
+<li>A temperature belongs to one model, one kind of decision and one way of asking. Fit it again when any of these change.</li>
+<li>Twenty practice answers are the minimum and give a rough number. Take a few hundred.</li>
+<li>It works for choices, scores and yes or no, not for free text.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The rule and the stored temperatures: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/escalate.rs" rel="noopener noreferrer" class="src-link">escalate.rs</a></li>
+<li>Reading decisions and finding a temperature: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/decision.rs" rel="noopener noreferrer" class="src-link">decision.rs</a></li>
+<li>Study: <a href="../reference/research/nxdb7-escalation.html">escalation</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Try thresholds in the <a href="../lab/nxdb-escalation-policy.html">escalation lab</a>, or read how
+<a href="notebook-and-roles.html">answers get checked citations</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/escalation.page"><code>site/content/learn/escalation.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/tool-routing.html"><span>Previous</span>Picking a few tools out of many</a><a class="pager-next" href="../learn/research-cache.html"><span>Next</span>Importing documents and keeping answers</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-need">What you need</a></li><li class="toc-l2"><a href="#try-it">Try it</a></li><li class="toc-l2"><a href="#the-rule">The rule</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

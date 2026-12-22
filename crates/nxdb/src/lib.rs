@@ -37,10 +37,12 @@
 //            - imagegen:    adapters, latent / frame caches, diffusers folders (NXDB-41)
 //            - vision:      content-addressed images, encoder-output cache, image-embedding lookup (NXDB-42)
 // Trust boundaries: operator JSON and paths (CLI), prompt text (guards).
-// Security: each module documents its own controls; no network, no unsafe
-//           except the page-aligned probe buffer in storage.rs, the Win32
-//           ACL calls in winacl.rs and the query-only disk IOCTLs in
-//           windisk.rs (both Windows only; all documented).
+// Security: each module documents its own controls. Network connections are
+//           made in serve.rs, snapshot.rs and snapshot_server.rs only, and
+//           only when a caller asks for them. `unsafe` stands in storage.rs
+//           (page-aligned probe buffer), winacl.rs and windisk.rs
+//           (Win32 calls), growth_caps.rs, keyseal.rs, partition_map.rs and
+//           body_pack.rs.
 // Dependencies: serde, serde_json, sha2, ring; windows-sys on Windows (pinned in Cargo.toml).
 // =============================================================================
 

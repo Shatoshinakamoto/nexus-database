@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>nxdb Rust Crate Modules · NEXUS Database</title>
-<meta name="description" content="Public Rust modules inside crates/nxdb/src for embedding NEXUS Database in native applications.">
+<title>Rust library · NEXUS Database</title>
+<meta name="description" content="How to add the nxdb library to a Rust program, the functions most programs need, every public module in one sentence, and what may still change.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="nxdb Rust Crate Modules">
-<meta property="og:description" content="Public Rust modules inside crates/nxdb/src for embedding NEXUS Database in native applications.">
+<meta property="og:title" content="Rust library">
+<meta property="og:description" content="How to add the nxdb library to a Rust program, the functions most programs need, every public module in one sentence, and what may still change.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="api" data-notoc>
+<body data-root="../" data-section="api">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -31,32 +31,684 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API Surfaces <span class="count">5</span></summary><ul><li><a href="../api/index.html">API &amp; Developer Reference</a></li><li><a href="../api/cli.html">nxdb CLI Reference</a></li><li><a href="../api/mcp.html">MCP Stdio Server Tools</a></li><li><a href="../api/http.html">HTTP Endpoints (Runtime &amp; Snapshot Server)</a></li><li><a href="../api/rust-crate.html" aria-current="page">nxdb Rust Crate Modules</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API <span class="count">1</span></summary><ul><li><a href="../api/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Command line <span class="count">1</span></summary><ul><li><a href="../api/cli.html">Commands</a></li></ul></details>
+<details class="side-group" open><summary>Servers <span class="count">2</span></summary><ul><li><a href="../api/mcp.html">MCP tools</a></li><li><a href="../api/http.html">HTTP routes</a></li></ul></details>
+<details class="side-group" open><summary>Library <span class="count">1</span></summary><ul><li><a href="../api/rust-crate.html" aria-current="page">Rust library</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>nxdb Rust Crate Modules</span></p>
+<p class="crumbs"><a href="../api/index.html">API</a><span class="sep">/</span><span>Rust library</span></p>
 <article class="content prose">
+<h1 id="rust-library">Rust library</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The functions shown with their parameters were compiled and run on Linux with Rust 1.97. The library's own tests run on Linux with every change.</span></p><p class="meta-links"><a class="pill" href="../reference/features/partitions.html">Full document: Partition files, signatures and GGUF split/join</a><a class="pill" href="../reference/features/composer.html">Full document: Focal context composer</a><a class="pill" href="../reference/features/store-edits.html">Full document: Store edits: teach and forget one document</a></p></div>
 
-<h1><code>nxdb</code> Rust Crate Reference</h1>
-<p>Workspace crate path: <a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/tree/main/crates/nxdb"><code>crates/nxdb/</code></a> (<strong>278 unit tests passing</strong> via <code>cargo test --lib</code>).</p>
+<p>NEXUS Database is a library with a command on top. In Rust such a library is called a <em>crate</em>. This one is named <code>nxdb</code>,
+like the command. This page says how to add it, what is in it, and what can still change.</p>
+<aside class="callout plain"><p class="callout-title">A kitchen instead of a menu</p><div class="callout-body">
+<p>The command is a menu: you order a finished dish. The library is the kitchen behind it. You can cook every dish of the
+menu, and a few that are not on it. You also have to know which drawer to open. Most programs need only a handful of
+drawers; the long list further down is there for looking things up.</p>
+</div></aside>
+<h2 id="at-a-glance">At a glance</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th>Module</th><th>Key Types &amp; Functions</th></tr></thead>
-  <tbody>
-    <tr><td><code>nxdb::detect</code> / <code>probe</code> / <code>planner</code></td><td>Physical disk mapping (<code>pdN</code>), bounded latency percentile measurement, and strain-guarded tier assignment.</td></tr>
-    <tr><td><code>nxdb::partition</code> / <code>signature</code></td><td><code>NXDBPRT1</code> writer/reader, 64 KiB chunk SHA-256 Merkle verifier, and Ed25519 detached signatures.</td></tr>
-    <tr><td><code>nxdb::router</code> / <code>sliced_sketch</code></td><td>Word-pair Bloom sketch builder, bit-sliced NVMe transpose reader, and Count-Min hotness tracker.</td></tr>
-    <tr><td><code>nxdb::composer</code> / <code>escalation</code></td><td>Token-budgeted BM25 + span-bonus focal sentence composer and temperature-scaled escalation policy.</td></tr>
-    <tr><td><code>nxdb::store_edit</code> / <code>wear</code></td><td>1.4 ms append-only commit journal, lazy edit tables, learned warm open (<code>NXDB-38k</code>), and daily TBW wear ledger.</td></tr>
-    <tr><td><code>nxdb::guards</code></td><td>Immutable <code>child_safety</code> lock + configurable safeguard term &amp; linear token-hashed detectors.</td></tr>
-    <tr><td><code>nxdb::model_schema</code> / <code>placement</code></td><td>Aligned GGUF/safetensors partition container (<code>NXDB-60</code>) and <code>plan_moe_experts</code> frequency placement (<code>NXDB-11</code>).</td></tr>
-    <tr><td><code>nxdb::body_records</code></td><td>Waves 1–4 embodied AI memory records (trails, waits, competence, code graph, skills, done-gates).</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Question</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Version</td>
+<td>0.1.0, the first one. The numbered states so far are called alpha, which means early. See <a href="#what-is-stable">what may change</a></td>
+</tr>
+<tr>
+<td>Licence</td>
+<td>MIT or Apache 2.0, as you like</td>
+</tr>
+<tr>
+<td>Where to get it</td>
+<td>From the repository. It is not on crates.io, the public shelf for Rust libraries</td>
+</tr>
+<tr>
+<td>Rust version</td>
+<td>1.89 or newer. The automatic tests use 1.97.0</td>
+</tr>
+<tr>
+<td>Also needed</td>
+<td>A C compiler, for the parts that sign, encrypt and compress</td>
+</tr>
+<tr>
+<td>Optional parts</td>
+<td>None. You always get the whole library</td>
+</tr>
+<tr>
+<td>Other libraries it brings</td>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/Cargo.toml" rel="noopener noreferrer" class="src-link">Cargo.toml</a> names each one with an exact version and the reason</td>
+</tr>
+</tbody>
 </table></div>
+<h2 id="add-it-to-your-program">Add it to your program</h2>
+<p>Put this into the <code>Cargo.toml</code> of your project. <code>COMMIT</code> stands for the long number of one fixed state of the repository.
+<code>git ls-remote https://github.com/Shatoshinakamoto/nexus-database HEAD</code> prints the newest.</p>
+<div class="code" data-lang="toml" data-title="Cargo.toml"><div class="code-title">Cargo.toml</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-section">[dependencies]</span>
+<span class="hljs-attr">nxdb</span> = { git = <span class="hljs-string">&quot;https://github.com/Shatoshinakamoto/nexus-database&quot;</span>, rev = <span class="hljs-string">&quot;COMMIT&quot;</span> }
+
+<span class="hljs-section">[profile.release]</span>
+<span class="hljs-attr">overflow-checks</span> = <span class="hljs-literal">true</span></code></pre></div>
+<p>The last line makes a number that grows too large stop the program instead of starting again at zero. NEXUS Database is
+built that way, but a library follows the settings of the program that uses it. The
+<a href="../examples/rust-library.html">example program</a> explains each line and runs from start to end.</p>
+<h2 id="the-functions-most-programs-need">The functions most programs need</h2>
+<p>Nearly every function gives back a <code>Result</code>: either the answer or a reason in plain words. None of them is <code>async</code>. A
+call returns when the work is done, so an <code>async</code> program should call them on a thread of their own.</p>
+<h3 id="open-a-store-and-ask">Open a store and ask</h3>
+<div class="code" data-lang="rust" data-title="nxdb::store and nxdb::compose"><div class="code-title">nxdb::store and nxdb::compose</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">// The folder, and how many MB of memory the sketches may take (DEFAULT_SKETCH_RAM_MB = 1024).</span>
+Store::<span class="hljs-title function_ invoke__">open</span>(dir: &amp;Path, sketch_ram_mb: <span class="hljs-type">u64</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Store, <span class="hljs-type">String</span>&gt;
+
+<span class="hljs-comment">// Finds, ranks and shortens. The answer holds the pieces with their sources.</span>
+<span class="hljs-title function_ invoke__">compose</span>(store: &amp;Store, q: &amp;<span class="hljs-type">str</span>, cfg: &amp;ComposeCfg) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;Composed, <span class="hljs-type">String</span>&gt;
+
+<span class="hljs-comment">// The same answer as text for a model, with a first line that says it is data.</span>
+<span class="hljs-title function_ invoke__">render</span>(c: &amp;Composed) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">String</span></code></pre></div>
+<p>Several threads can share one opened <code>Store</code>. <code>ComposeCfg::default()</code> gives the settings of <code>nxdb compose</code>. These are the
+upper limits:</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/compose.rs#L37"><code>MAX_BUDGET_TOKENS</code></a></td><td><code>32_768</code></td><td>Largest token budget.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/compose.rs#L39"><code>MAX_PARTITIONS_READ</code></a></td><td><code>256</code></td><td>Most partitions one composition reads.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/compose.rs#L41"><code>MAX_CHUNKS</code></a></td><td><code>256</code></td><td>Most chunks in one context.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/compose.rs#L43"><code>MAX_QUESTION_BYTES</code></a></td><td><code>64 * 1024</code></td><td>Longest question.</td></tr></tbody></table></div>
+<p><code>Composed</code> also has <code>partitions_unreadable</code>. Above zero, a file was damaged or missing, and its texts are not in the
+answer.</p>
+<h3 id="find-exact-words">Find exact words</h3>
+<div class="code" data-lang="rust" data-title="nxdb::store"><div class="code-title">nxdb::store</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">// The documents that hold these words in this order, at most `limit` of them.</span>
+Store::<span class="hljs-title function_ invoke__">query</span>(&amp;<span class="hljs-keyword">self</span>, q: &amp;<span class="hljs-type">str</span>, max_sketch: <span class="hljs-type">usize</span>, k: <span class="hljs-type">usize</span>, limit: <span class="hljs-type">usize</span>, read_topics: <span class="hljs-type">bool</span>) <span class="hljs-punctuation">-&gt;</span> QueryReport</code></pre></div>
+<p><code>max_sketch</code> is the largest number of files the sketches may name before the router goes by topic instead, and <code>k</code> is how
+many topics it then looks at. <code>compose</code> uses 64 and 20. With <code>read_topics</code> the files of those topics are read too. When
+no document holds all your words in this order, <code>query</code> also looks for the rarest group of neighbouring words among
+them, but only in files that it has not read yet. For a whole question in plain words, leave <code>read_topics</code> at <code>false</code>, or
+better take <code>compose</code>.</p>
+<p>This function gives back no <code>Result</code>, so look yourself. If <code>router_error</code> is set, the list of words is damaged and the
+empty answer means nothing. <code>partitions_unreadable</code> names files that were damaged or missing.</p>
+<h3 id="build-a-store">Build a store</h3>
+<div class="code" data-lang="rust" data-title="nxdb::store"><div class="code-title">nxdb::store</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment">// A JSONL file with one document per line, and a folder that must not exist yet.</span>
+<span class="hljs-title function_ invoke__">build</span>(corpus: &amp;Path, out: &amp;Path, sketch_bits: <span class="hljs-type">u32</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;BuildReport, <span class="hljs-type">String</span>&gt;</code></pre></div>
+<p>For <code>sketch_bits</code> take <code>nxdb::router::DEFAULT_SKETCH_BITS</code>, which is 4. The
+<a href="../tutorials/quickstart-store.html">first tutorial</a> shows the lines of the input file.</p>
+<h3 id="teach-and-forget">Teach and forget</h3>
+<div class="code" data-lang="rust" data-title="nxdb::store"><div class="code-title">nxdb::store</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">EditStore::<span class="hljs-title function_ invoke__">open</span>(dir: &amp;Path) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;EditStore, <span class="hljs-type">String</span>&gt;
+
+<span class="hljs-comment">// `leaf` is the topic, such as &quot;home/kitchen/bread&quot;. Without an `id` the store picks one.</span>
+EditStore::<span class="hljs-title function_ invoke__">teach_with_source</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>, leaf: &amp;<span class="hljs-type">str</span>, text: &amp;<span class="hljs-type">str</span>, id: <span class="hljs-type">Option</span>&lt;<span class="hljs-type">u64</span>&gt;, source: <span class="hljs-type">Option</span>&lt;&amp;<span class="hljs-type">str</span>&gt;)
+    <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;EditReport, <span class="hljs-type">String</span>&gt;
+
+EditStore::<span class="hljs-title function_ invoke__">forget</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>, id: <span class="hljs-type">u64</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;EditReport, <span class="hljs-type">String</span>&gt;</code></pre></div>
+<p>An <code>EditStore</code> reads less than a <code>Store</code> when it opens, but it cannot answer questions. A <code>Store</code> that was open before
+the edit must be opened again. Until then the texts of the changed file are missing from its answers.</p>
+<h3 id="check-one-file">Check one file</h3>
+<div class="code" data-lang="rust" data-title="nxdb::partition"><div class="code-title">nxdb::partition</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">PartitionReader::<span class="hljs-title function_ invoke__">open</span>(path: &amp;Path) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;PartitionReader, PartitionError&gt;
+
+<span class="hljs-comment">// Reads every block and compares it with its hash. Gives the number of segments and of bytes.</span>
+PartitionReader::<span class="hljs-title function_ invoke__">verify_all</span>(&amp;<span class="hljs-keyword">mut</span> <span class="hljs-keyword">self</span>) <span class="hljs-punctuation">-&gt;</span> <span class="hljs-type">Result</span>&lt;(<span class="hljs-type">usize</span>, <span class="hljs-type">u64</span>), PartitionError&gt;</code></pre></div>
+<h3 id="ask-a-server">Ask a server</h3>
+<p><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link"><code>NxdbClient</code></a> in <code>nxdb::serve</code> talks to <a href="http.html">nxdb serve</a>. Use
+<code>NxdbClient::with_tls</code> for every address except <code>127.0.0.1</code>, so that the token is encrypted on its way.</p>
+<h2 id="every-public-module">Every public module</h2>
+<p>A <em>module</em> is one drawer of the library, and each has a file of the same name. <strong>A star means that no command, no agent
+tool and no web address uses the module.</strong> Only a Rust program can reach it.</p>
+<h3 id="stores-and-answers">Stores and answers</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store.rs" rel="noopener noreferrer" class="src-link">store</a></td>
+<td>Build, open, ask, teach, forget, compact, look back</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/compose.rs" rel="noopener noreferrer" class="src-link">compose</a></td>
+<td>Rank texts, shorten them, fit them into a budget</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/router.rs" rel="noopener noreferrer" class="src-link">router</a></td>
+<td>Pick the few files worth reading</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/explain.rs" rel="noopener noreferrer" class="src-link">explain</a></td>
+<td>Say why a question led to these files</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/words.rs" rel="noopener noreferrer" class="src-link">words</a></td>
+<td>Word counts per topic, looked up one word at a time</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sliced.rs" rel="noopener noreferrer" class="src-link">sliced</a></td>
+<td>Read the sketches from the drive when they do not fit into memory</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/cache.rs" rel="noopener noreferrer" class="src-link">cache</a></td>
+<td>Keep files that were already read and checked</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/op.rs" rel="noopener noreferrer" class="src-link">op</a></td>
+<td>One store operation, asked and answered as JSON</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs" rel="noopener noreferrer" class="src-link">knowledge_branch</a></td>
+<td>Named versions of a list of documents: compare, merge</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/branch_apply.rs" rel="noopener noreferrer" class="src-link">branch_apply</a></td>
+<td>Bring a store to the state of such a version</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/notebook.rs" rel="noopener noreferrer" class="src-link">notebook</a></td>
+<td>Answers from chosen documents, with source marks set by the program</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/roles.rs" rel="noopener noreferrer" class="src-link">roles</a></td>
+<td>Import descriptions of specialists and pick one for a task</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lessons.rs" rel="noopener noreferrer" class="src-link">lessons</a></td>
+<td>Remember errors and what fixed them</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/tools.rs" rel="noopener noreferrer" class="src-link">tools</a></td>
+<td>Pick the few tools a request needs</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/tiers.rs" rel="noopener noreferrer" class="src-link">tiers</a></td>
+<td>Hot, warm and archive folders</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/catdb_bridge.rs" rel="noopener noreferrer" class="src-link">catdb_bridge</a></td>
+<td>A list of a store's texts for readers of an older format</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge.rs" rel="noopener noreferrer" class="src-link">knowledge</a>*</td>
+<td>Move confirmed notes to long-term files; documents by library and version</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/distil.rs" rel="noopener noreferrer" class="src-link">distil</a>*</td>
+<td>Store an answer of a larger model after your own check accepts it</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lightning_route.rs" rel="noopener noreferrer" class="src-link">lightning_route</a>*</td>
+<td>A second way to walk a topic tree; a licence filter for source code</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="files-proofs-and-copies">Files, proofs and copies</h3>
+<p>A <em>sealed file</em> is a <a href="../learn/partition-files.html">partition file</a>, ending in <code>.nxdbp</code>. It holds a hash of each of its
+blocks.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs" rel="noopener noreferrer" class="src-link">partition</a></td>
+<td>Write and read sealed files, block by block</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sign.rs" rel="noopener noreferrer" class="src-link">sign</a></td>
+<td>Sign a file and check a signature</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/key_rotation.rs" rel="noopener noreferrer" class="src-link">key_rotation</a></td>
+<td>Hand over from an old signing key to a new one</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/keyseal.rs" rel="noopener noreferrer" class="src-link">keyseal</a></td>
+<td>Lock a key with the Windows account; Windows only</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/audit_chain.rs" rel="noopener noreferrer" class="src-link">audit_chain</a></td>
+<td>The log of <code>nxdb serve</code>, as a chain of hashes</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/catalog.rs" rel="noopener noreferrer" class="src-link">catalog</a></td>
+<td>One list over the files of a database</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot.rs" rel="noopener noreferrer" class="src-link">snapshot</a></td>
+<td>A read-only copy of a store to hand out, and its client</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot_server.rs" rel="noopener noreferrer" class="src-link">snapshot_server</a></td>
+<td>The server for such a copy</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot_bench.rs" rel="noopener noreferrer" class="src-link">snapshot_bench</a></td>
+<td>Measure reading from such a copy</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/replica.rs" rel="noopener noreferrer" class="src-link">replica</a></td>
+<td>Read many files at once; copy partition files</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sweep_slices.rs" rel="noopener noreferrer" class="src-link">sweep_slices</a></td>
+<td>Give out all files in order, best first, with a receipt</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/nxm_interop.rs" rel="noopener noreferrer" class="src-link">nxm_interop</a></td>
+<td>Pack folders into one <code>.nxm</code> file</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition_map.rs" rel="noopener noreferrer" class="src-link">partition_map</a>*</td>
+<td>Read a sealed file through a memory map; each block is checked at its first use</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sharing.rs" rel="noopener noreferrer" class="src-link">sharing</a>*</td>
+<td>Store equal parts of several models once</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/branch_proof.rs" rel="noopener noreferrer" class="src-link">branch_proof</a>*</td>
+<td>Versions in memory; proofs for citations</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/autopilot_redact.rs" rel="noopener noreferrer" class="src-link">autopilot_redact</a>*</td>
+<td>Suggest a tier; take secrets out of a text as far as it knows their form</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="servers">Servers</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link">serve</a></td>
+<td>The web server and its client</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs" rel="noopener noreferrer" class="src-link">serve_tenants</a></td>
+<td>Several groups of users with their own folders and limits</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_packs.rs" rel="noopener noreferrer" class="src-link">serve_packs</a></td>
+<td>Exchange packs of agent skills</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_votes.rs" rel="noopener noreferrer" class="src-link">serve_votes</a></td>
+<td>Votes on packs: did it work?</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_consensus.rs" rel="noopener noreferrer" class="src-link">serve_consensus</a></td>
+<td>Steps on which several packs agree</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_embodied.rs" rel="noopener noreferrer" class="src-link">serve_embodied</a></td>
+<td>A directory of machines and their record</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_witness.rs" rel="noopener noreferrer" class="src-link">serve_witness</a></td>
+<td>Heads of receipt logs and lists of withdrawn keys</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp.rs" rel="noopener noreferrer" class="src-link">mcp</a></td>
+<td>The <a href="mcp.html">tool server for agents</a></td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp_body.rs" rel="noopener noreferrer" class="src-link">mcp_body</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp_lessons.rs" rel="noopener noreferrer" class="src-link">mcp_lessons</a></td>
+<td>Its tools for agent memory and for lessons</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="models">Models</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs" rel="noopener noreferrer" class="src-link">model</a></td>
+<td>A GGUF model as records with keys, and back</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/gguf.rs" rel="noopener noreferrer" class="src-link">gguf</a></td>
+<td>Put a GGUF file into a sealed file, and back</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/formats.rs" rel="noopener noreferrer" class="src-link">formats</a></td>
+<td>The same for other model formats</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs" rel="noopener noreferrer" class="src-link">lineage</a></td>
+<td>Merge or grow models and record their parents</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs" rel="noopener noreferrer" class="src-link">growth_caps</a></td>
+<td>Limits for size and free space</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/engram_nvme_table.rs" rel="noopener noreferrer" class="src-link">engram_nvme_table</a></td>
+<td>A lookup table on a fast drive</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/decision.rs" rel="noopener noreferrer" class="src-link">decision</a></td>
+<td>Does a stated confidence match how often it was right?</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/escalate.rs" rel="noopener noreferrer" class="src-link">escalate</a></td>
+<td>When a small model should ask a larger one, once</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/feasibility.rs" rel="noopener noreferrer" class="src-link">feasibility</a></td>
+<td>How fast a model can run at best on given hardware</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safetensors.rs" rel="noopener noreferrer" class="src-link">safetensors</a>*</td>
+<td>Read <code>.safetensors</code> files and put them into a sealed file</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lookup.rs" rel="noopener noreferrer" class="src-link">lookup</a>*</td>
+<td>Read rows and experts of a model by key</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/hetero.rs" rel="noopener noreferrer" class="src-link">hetero</a>*</td>
+<td>Note the kind of each model part; many models in one folder</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bundle.rs" rel="noopener noreferrer" class="src-link">bundle</a>*</td>
+<td>A simpler form of the same idea</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/families.rs" rel="noopener noreferrer" class="src-link">families</a>*</td>
+<td>Stored states, packed weights and adapters for special model kinds</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/imagegen.rs" rel="noopener noreferrer" class="src-link">imagegen</a>*</td>
+<td>Caches and adapters for models that make images</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/vision.rs" rel="noopener noreferrer" class="src-link">vision</a>*</td>
+<td>Store images by their hash and find similar ones</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/selftrain.rs" rel="noopener noreferrer" class="src-link">selftrain</a>*</td>
+<td>Training examples and signed steps you can undo; it trains nothing itself</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/self_train.rs" rel="noopener noreferrer" class="src-link">self_train</a>*</td>
+<td>A simpler form of the same</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="drives">Drives</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/storage.rs" rel="noopener noreferrer" class="src-link">storage</a></td>
+<td>Which kind of drive is this, and how fast does it read?</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/windisk.rs" rel="noopener noreferrer" class="src-link">windisk</a></td>
+<td>The same question on Windows; Windows only</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/write_probe.rs" rel="noopener noreferrer" class="src-link">write_probe</a></td>
+<td>How fast does it write?</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/wear.rs" rel="noopener noreferrer" class="src-link">wear</a></td>
+<td>A daily limit for writing, to spare flash drives</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/placement.rs" rel="noopener noreferrer" class="src-link">placement</a></td>
+<td>Which file belongs on which drive</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bandwidth_aware_planner.rs" rel="noopener noreferrer" class="src-link">bandwidth_aware_planner</a></td>
+<td>The same, reckoned by speed instead of size</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/adaptive_io_and_guards.rs" rel="noopener noreferrer" class="src-link">adaptive_io_and_guards</a></td>
+<td>Read plans per kind of drive; topic guards</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/colibri_northpole_tiering.rs" rel="noopener noreferrer" class="src-link">colibri_northpole_tiering</a>*</td>
+<td>A few formulas for choosing a tier</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="safety">Safety</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/guards.rs" rel="noopener noreferrer" class="src-link">guards</a></td>
+<td>Rules for questions and answers, outside the model</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safeguards.rs" rel="noopener noreferrer" class="src-link">safeguards</a></td>
+<td>Look through a model's description or its training data</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safeguard_signing.rs" rel="noopener noreferrer" class="src-link">safeguard_signing</a></td>
+<td>Sign the report of such a look</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="memory-of-an-agent">Memory of an agent</h3>
+<p>An <em>agent</em> is a program in which a language model does things for you. Its memory is one folder, the <em>body</em>.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What it is for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body.rs" rel="noopener noreferrer" class="src-link">body</a></td>
+<td>The folder itself: one journal for everything below</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_records.rs" rel="noopener noreferrer" class="src-link">body_records</a></td>
+<td>The shared place for small records</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_ledger.rs" rel="noopener noreferrer" class="src-link">body_ledger</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_done.rs" rel="noopener noreferrer" class="src-link">body_done</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_explain.rs" rel="noopener noreferrer" class="src-link">body_explain</a></td>
+<td>Tasks; what counts as done; the story of one task</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_atlas.rs" rel="noopener noreferrer" class="src-link">body_atlas</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_resolve.rs" rel="noopener noreferrer" class="src-link">body_resolve</a></td>
+<td>Screens and the ways between them; find a button that was renamed</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_skills.rs" rel="noopener noreferrer" class="src-link">body_skills</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_competence.rs" rel="noopener noreferrer" class="src-link">body_competence</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_gaps.rs" rel="noopener noreferrer" class="src-link">body_gaps</a></td>
+<td>Learned steps; how often they worked; what it cannot do yet</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_trails.rs" rel="noopener noreferrer" class="src-link">body_trails</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_waits.rs" rel="noopener noreferrer" class="src-link">body_waits</a></td>
+<td>Things used together; how long to wait after an action</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_code.rs" rel="noopener noreferrer" class="src-link">body_code</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/codescan.rs" rel="noopener noreferrer" class="src-link">codescan</a></td>
+<td>A map of source code, and the readers that make it</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_affordance.rs" rel="noopener noreferrer" class="src-link">body_affordance</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_effector.rs" rel="noopener noreferrer" class="src-link">body_effector</a></td>
+<td>What an action did before; the cheapest way to act</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga.rs" rel="noopener noreferrer" class="src-link">body_saga</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga_fs.rs" rel="noopener noreferrer" class="src-link">body_saga_fs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_rehearsal.rs" rel="noopener noreferrer" class="src-link">body_rehearsal</a></td>
+<td>Steps with their undo; the same for files; try on a copy first</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_receipts.rs" rel="noopener noreferrer" class="src-link">body_receipts</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_witness.rs" rel="noopener noreferrer" class="src-link">body_witness</a></td>
+<td>Signed notes on actions; a second machine confirms</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_vault.rs" rel="noopener noreferrer" class="src-link">body_vault</a></td>
+<td>Private values, used by name instead of by value</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_preferences.rs" rel="noopener noreferrer" class="src-link">body_preferences</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_prospective.rs" rel="noopener noreferrer" class="src-link">body_prospective</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_curiosity.rs" rel="noopener noreferrer" class="src-link">body_curiosity</a></td>
+<td>Likes and dislikes; &quot;when this happens, do that&quot;; what to explore next</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_doctwin.rs" rel="noopener noreferrer" class="src-link">body_doctwin</a></td>
+<td>A document as cells and sections</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_schema.rs" rel="noopener noreferrer" class="src-link">body_schema</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_world.rs" rel="noopener noreferrer" class="src-link">body_world</a></td>
+<td>The parts of this machine; devices and their states</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_voice.rs" rel="noopener noreferrer" class="src-link">body_voice</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_vocal.rs" rel="noopener noreferrer" class="src-link">body_vocal</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_turn_taking.rs" rel="noopener noreferrer" class="src-link">body_turn_taking</a></td>
+<td>Voices with consent; small sounds; when a speaker has finished</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_pack.rs" rel="noopener noreferrer" class="src-link">body_pack</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_directory.rs" rel="noopener noreferrer" class="src-link">body_directory</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_reputation.rs" rel="noopener noreferrer" class="src-link">body_reputation</a></td>
+<td>Signed packs of skills; signed notices of what a machine can do; its record</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_demo.rs" rel="noopener noreferrer" class="src-link">body_demo</a>*</td>
+<td>Turn a shown sequence into a skill</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_episodes.rs" rel="noopener noreferrer" class="src-link">body_episodes</a>*</td>
+<td>Pictures and sounds it met before</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="lists-and-trials">Lists and trials</h3>
+<p>These three do much less than their names say. Do not build on them.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Module</th>
+<th>What is really in it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/universal_matrix.rs" rel="noopener noreferrer" class="src-link">universal_matrix</a>*</td>
+<td>Counts the cells of a planning grid. Its result says itself that no behaviour was checked</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/decentralized_sync_and_interop.rs" rel="noopener noreferrer" class="src-link">decentralized_sync_and_interop</a>*</td>
+<td>Decides which ways of copying a consent allows, but copies nothing</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/polyglot_replication_and_dream_store.rs" rel="noopener noreferrer" class="src-link">polyglot_replication_and_dream_store</a>*</td>
+<td>A list of names and a small ledger in memory, without network code</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="read-all-the-details">Read all the details</h2>
+<p>The functions carry comments in the code. This makes web pages from them, in a copy of the repository:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">cargo doc --release --locked --no-deps -p nxdb</code></pre></div>
+<p>Open <code>target/doc/nxdb/index.html</code> afterwards. The warnings about links that <code>cargo</code> prints do no harm.</p>
+<h2 id="what-is-stable">What is stable</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What you can count on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File formats</td>
+<td>Sealed files and the router file of a store carry the name of their format, such as <code>nxdb-partition-v1</code>. A file with an unknown name is refused, not guessed at</td>
+</tr>
+<tr>
+<td>Functions and types</td>
+<td>Nothing is promised. At 0.1.0 a name or a parameter can change at any time, so fix the commit</td>
+</tr>
+<tr>
+<td>Texts of errors</td>
+<td>They can change. Most errors are plain text, so do not make your program depend on the wording</td>
+</tr>
+<tr>
+<td>Starred modules</td>
+<td>The same. They have tests of their own, but no command uses them, so they have been used least</td>
+</tr>
+</tbody>
+</table></div>
+<p>The <a href="../reference/CHANGELOG.html">change log</a> lists what was changed.</p>
+<h2 id="code-without-memory-checks">Code without memory checks</h2>
+<p>Rust checks at build time that a program uses memory correctly. Inside <code>unsafe</code> blocks a person has to do that. The
+library has such blocks in seven files:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>What for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/storage.rs" rel="noopener noreferrer" class="src-link">storage.rs</a></td>
+<td>A piece of memory with exact borders, for the speed test</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition_map.rs" rel="noopener noreferrer" class="src-link">partition_map.rs</a>*</td>
+<td>The memory map</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs" rel="noopener noreferrer" class="src-link">growth_caps.rs</a></td>
+<td>Ask the system for free space</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_pack.rs" rel="noopener noreferrer" class="src-link">body_pack.rs</a></td>
+<td>Ask the system which user runs the program</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/keyseal.rs" rel="noopener noreferrer" class="src-link">keyseal.rs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/windisk.rs" rel="noopener noreferrer" class="src-link">windisk.rs</a>, <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/winacl.rs" rel="noopener noreferrer" class="src-link">winacl.rs</a></td>
+<td>Calls to Windows; not built elsewhere</td>
+</tr>
+</tbody>
+</table></div>
+<p>The libraries for signing, encryption and compression bring their own <code>unsafe</code> blocks and C code.</p>
+<aside class="callout honest"><p class="callout-title">What to know before you build on it</p><div class="callout-body">
+<ul>
+<li>The library is young: this is its first version, and nothing about its functions is promised yet.</li>
+<li>Our automatic tests run on Linux. The programs for Windows and macOS are built from the same code.</li>
+<li>It trusts your program. Which folder is opened, and who may teach or forget, is for you to decide. The library does not
+ask.</li>
+<li>Opening a store can write to it: if an edit was cut off by a crash, the next opening finishes it.</li>
+<li>Network connections are made in three modules only: <code>serve</code>, <code>snapshot</code> and <code>snapshot_server</code>, and only when you call
+them. One part of <code>store</code>, the document converter, starts another program.</li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="../examples/rust-library.html">Use the library from Rust</a>: a complete program.</li>
+<li><a href="cli.html">Commands</a>, <a href="http.html">web addresses</a> and <a href="mcp.html">agent tools</a>: the ways in without Rust.</li>
+<li><a href="../learn/architecture.html">How NEXUS Database works</a>.</li>
+</ul>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/http.html"><span>Previous</span>HTTP Endpoints (Runtime &amp; Snapshot Server)</a><span></span></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/api/rust-crate.page"><code>site/content/api/rust-crate.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/http.html"><span>Previous</span>HTTP routes</a><span></span></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#at-a-glance">At a glance</a></li><li class="toc-l2"><a href="#add-it-to-your-program">Add it to your program</a></li><li class="toc-l2"><a href="#the-functions-most-programs-need">The functions most programs need</a></li><li class="toc-l3"><a href="#open-a-store-and-ask">Open a store and ask</a></li><li class="toc-l3"><a href="#find-exact-words">Find exact words</a></li><li class="toc-l3"><a href="#build-a-store">Build a store</a></li><li class="toc-l3"><a href="#teach-and-forget">Teach and forget</a></li><li class="toc-l3"><a href="#check-one-file">Check one file</a></li><li class="toc-l3"><a href="#ask-a-server">Ask a server</a></li><li class="toc-l2"><a href="#every-public-module">Every public module</a></li><li class="toc-l3"><a href="#stores-and-answers">Stores and answers</a></li><li class="toc-l3"><a href="#files-proofs-and-copies">Files, proofs and copies</a></li><li class="toc-l3"><a href="#servers">Servers</a></li><li class="toc-l3"><a href="#models">Models</a></li><li class="toc-l3"><a href="#drives">Drives</a></li><li class="toc-l3"><a href="#safety">Safety</a></li><li class="toc-l3"><a href="#memory-of-an-agent">Memory of an agent</a></li><li class="toc-l3"><a href="#lists-and-trials">Lists and trials</a></li><li class="toc-l2"><a href="#read-all-the-details">Read all the details</a></li><li class="toc-l2"><a href="#what-is-stable">What is stable</a></li><li class="toc-l2"><a href="#code-without-memory-checks">Code without memory checks</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -64,7 +716,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

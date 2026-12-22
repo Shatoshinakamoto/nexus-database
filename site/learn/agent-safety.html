@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Undo, secrets and receipts for agents · NEXUS Database</title>
+<meta name="description" content="Let an agent change files in a way you can take back, use an address or a card number without seeing it, and ask you before a step that cannot be undone.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Undo, secrets and receipts for agents">
+<meta property="og:description" content="Let an agent change files in a way you can take back, use an address or a card number without seeing it, and ask you before a step that cannot be undone.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html" aria-current="page">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Undo, secrets and receipts for agents</span></p>
+<article class="content prose">
+<h1 id="undo-secrets-and-receipts-for-agents">Undo, secrets and receipts for agents</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Undo steps, the file journal and the vault work from the command line and over MCP on Linux. Filling in a secret, signed receipts and rehearsals are library code. Nothing on this page was tried on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/embodied-body-ledger.html">Follow along: A task list and skills for an agent</a><a class="pill" href="../reference/features/body-saga.html">Full document: Saga journal (NXDB-58.18 (saga part))</a><a class="pill" href="../reference/features/body-saga-fs.html">Full document: File-acting saga journal (undo for the real world)</a><a class="pill" href="../reference/features/body-vault.html">Full document: Fact vault with blind form filling</a><a class="pill" href="../reference/features/body-receipts.html">Full document: Signed action receipts</a><a class="pill" href="../reference/features/body-effector.html">Full document: Effector ladder</a><a class="pill" href="../reference/features/body-rehearsal.html">Full document: Overlay rehearsal before risky batches</a><a class="pill" href="../reference/features/body-affordance.html">Full document: Affordance manual</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>Imagine you lend your house keys to a helper. You would like three things. The helper takes a photo of each shelf
+before moving anything, so it can be put back. The safe stays shut, and they only learn that there is a safe with
+&quot;address&quot; written on it. And they phone you before they do something final, such as posting a letter. The parts on
+this page do these three things for an agent.</p>
+</div></aside>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File journal: change files, undo exactly</td>
+<td>Ready</td>
+<td>MCP with <code>--journal-root</code>; <code>nxdb body journal</code> for you</td>
+</tr>
+<tr>
+<td>Undo list for other actions (<em>saga</em>)</td>
+<td>Ready; it hands back what to do, your program does it</td>
+<td><code>nxdb body saga</code>; MCP with <code>--stores saga</code></td>
+</tr>
+<tr>
+<td>Vault for secrets</td>
+<td>Storing, listing and checking are ready. Filling in a value is Rust library code</td>
+<td><code>nxdb body vault</code>; MCP with <code>--vault-key-dir</code></td>
+</tr>
+<tr>
+<td>Signed receipts</td>
+<td>Written by the Rust library</td>
+<td>MCP can list and check them with <code>--stores receipts</code></td>
+</tr>
+<tr>
+<td>Rehearsal of many changes</td>
+<td>Rust library</td>
+<td>MCP can read the reports with <code>--stores rehearsal</code></td>
+</tr>
+<tr>
+<td>Which way to act, and what a button does</td>
+<td>Advice</td>
+<td>MCP with <code>--stores effector,affordance</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="files-that-can-be-put-back">Files that can be put back</h2>
+<p>Make a body and a folder with one file, <code>files/list.txt</code>, that says <code>Milk, bread</code>. Then start a tool server for the
+agent:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body init my-agent
+nxdb mcp --body my-agent --allow-write --journal-root files</code></pre></div>
+<p>The agent now has journal tools for files in that folder. These are real calls and answers, shortened:</p>
+<div class="code" data-lang="text" data-title="calls and answers over MCP"><div class="code-title">calls and answers over MCP</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">journal_begin  {"label": "tidy the shopping list"}
+               {"saga":1}
+journal_write  {"saga": 1, "path": "list.txt", "text": "Milk, bread, apples"}
+               {"class":"undoable","id":1,"op":"write","status":"done"}
+journal_move   {"saga": 1, "from": "list.txt", "to": "shopping.txt"}
+               {"class":"undoable","id":2,"op":"move","status":"done"}
+journal_external {"saga": 1, "intent": "send the list by mail", "class": "irreversible"}
+               {"error":"needs_approval"}
+journal_write  {"saga": 1, "path": "../x.txt", "text": "x"}
+               {"error":"bad_path"}</code></pre></div>
+<p>The program keeps the earlier text before it changes a file. The step that cannot be undone waits for you. Stop the
+server first, because only one program can write to a body, then look and decide:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body journal pending my-agent --root files
+nxdb body journal approve my-agent 3 --root files
+nxdb body journal undo my-agent 1 --root files</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;restored&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-number">1</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;compensations_due&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;irreversible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;stopped_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>list.txt</code> is back with its old text.</p>
+<p>An approval sends nothing. Start the server again; the agent repeats the call with <code>&quot;approval&quot;: 3</code>, is told to go
+ahead, and only then sends the mail with its own mail tool. The approval is good for that one step, with exactly those
+words, and only once.</p>
+<p>If <em>you</em> changed a file after the agent did, the undo stops there and leaves your text alone. Steps from before that
+point are then not undone either. A mail that was sent stays sent; the undo only lists it.</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga_fs.rs#L64"><code>MAX_COPY</code></a></td><td><code>16 * 1024 * 1024</code></td><td>Largest file copy kept for one step; a bigger delete / overwrite is irreversible and needs approval.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga_fs.rs#L66"><code>MAX_TOTAL_COPIES</code></a></td><td><code>256 * 1024 * 1024</code></td><td>Largest total of kept copies in one body.</td></tr></tbody></table></div>
+<h2 id="an-undo-list-for-everything-else">An undo list for everything else</h2>
+<p>A calendar entry or a renamed photo is not a file in that folder. For such things the agent writes down each action
+and how to reverse it. This list is called a <em>saga</em>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body saga record my-agent --session s1 --kind copy --target photo.jpg --reversibility undoable --comp-kind delete --comp-target photo-copy.jpg
+nxdb body saga rollback my-agent s1</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;undone_seqs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-number">1</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;skipped_irreversible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;stopped_at_irreversible&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;actions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;delete&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;target&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;photo-copy.jpg&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;payload_json&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;{}&quot;</span>
+    <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The rollback deletes nothing itself. It gives your program the list, newest first, and stops at a step that cannot be
+undone. It marks these steps as undone and hands them out only once, so the program has to carry them out.</p>
+<h2 id="secrets-the-model-is-not-given">Secrets the model is not given</h2>
+<p>Put the value in a file, store it, and delete the file afterwards:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body vault put my-agent address.street --value-file street.txt --allow <span class="hljs-string">&#x27;site:*.shop.example&#x27;</span> --key-dir keys
+nxdb body vault list my-agent --key-dir keys</code></pre></div>
+<p><code>list</code> prints the name, where it may be used and how often a day, and never the value. An agent whose server was
+started with <code>--vault-key-dir keys</code> can ask whether a text with a placeholder could be filled in:</p>
+<div class="code" data-lang="text" data-title="calls and answers over MCP"><div class="code-title">calls and answers over MCP</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">vault_check  {"template": "{vault:address.street}", "target": "site:www.shop.example"}
+             {"needs_approval":[],"ready":["address.street"],"refused":[]}
+vault_check  {"template": "{vault:address.street}", "target": "site:other.example"}
+             {"needs_approval":[],"ready":[],"refused":[["address.street","not_allowed"]]}</code></pre></div>
+<p>The model writes the placeholder. The program that types into the web page calls <code>fill</code> in the Rust library, which
+checks the target again and puts the real value in. With <code>--ask-first</code> that program has to confirm that a person
+agreed. <code>nxdb</code> has no command that prints a stored value.</p>
+<h2 id="receipts-rehearsals-and-advice">Receipts, rehearsals and advice</h2>
+<ul>
+<li><strong>Receipts.</strong> Your program can write a signed note for each action: when, what, how it ended, and a hash of the
+result. Each note holds the hash of the one before, and one signed total can be made for each day.</li>
+<li><strong>Rehearsal.</strong> Your program hands over a list of changes and a picture of the present state. It gets back what would
+change and where two changes collide. An approval counts only for exactly that result.</li>
+<li><strong>Which way to act.</strong> A command costs less than looking at a screen. The agent reports what worked, and the program
+names the cheapest of five ways that is likely to succeed: command, programming interface (API), MCP tool, screen
+reader data, screenshot.</li>
+<li><strong>What a button does.</strong> <code>affordance_predict</code> answers <code>needs_confirmation: true</code> for a button it does not know, has
+seen only once, has often seen do something final, or has seen open a network connection.</li>
+</ul>
+<div class="table-wrap"><table><thead><tr><th>Check of the file journal</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>2,000 random actions, compared with an older program for the same job</td><td>same answers and the same files at the end</td><td><a href="../reference/research/nxdb58-stores-wave3c.html">research/nxdb58-stores-wave3c</a></td></tr><tr><td>Space on the drive</td><td>4.21 to 4.22 MB, against 1.25 to 1.47 MB in the older program</td><td><a href="../reference/research/nxdb58-stores-wave3c.html">research/nxdb58-stores-wave3c</a></td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>The file journal works in one folder. Paths that lead out of it, links and the body itself are refused (CWE-22,
+CWE-59).</li>
+<li>No MCP tool can approve a step. A model that writes &quot;the person said yes&quot; into a saga is refused.</li>
+<li>Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311).</li>
+<li>The key file is kept outside the body and is made readable for its owner alone (CWE-732).</li>
+<li>No command, MCP tool or error message shows a stored value (CWE-532).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>It cannot stop an agent that has other ways to act. If the model also has a normal terminal, it can change files
+without the journal, and it could type the approve command itself. Give it only the tools you mean.</li>
+<li>The key for the vault is a plain file on Linux and macOS, unless the system hands it over as a systemd credential.
+Anyone who can read your files can open the vault, also an agent with a terminal. On Windows the code seals the key
+to your account; that was not tried for this page.</li>
+<li><code>nxdb body vault forget</code> removes a value from use. The sealed text stays in the journal until you run
+<code>nxdb body trim</code>.</li>
+<li>Once your program has typed a value into a page, a model that looks at that page can read it there.</li>
+<li>The advice on tools and buttons blocks nothing. It is only as good as what was reported before: a button that did
+something final only now and then can still count as safe.</li>
+<li>A receipt says what your program reported. It does not prove that the action happened.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>File journal: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga_fs.rs" rel="noopener noreferrer" class="src-link">body_saga_fs.rs</a>; undo list:
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_saga.rs" rel="noopener noreferrer" class="src-link">body_saga.rs</a></li>
+<li>Vault: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_vault.rs" rel="noopener noreferrer" class="src-link">body_vault.rs</a></li>
+<li>Receipts and rehearsal: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_receipts.rs" rel="noopener noreferrer" class="src-link">body_receipts.rs</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_rehearsal.rs" rel="noopener noreferrer" class="src-link">body_rehearsal.rs</a></li>
+<li>Advice: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_effector.rs" rel="noopener noreferrer" class="src-link">body_effector.rs</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_affordance.rs" rel="noopener noreferrer" class="src-link">body_affordance.rs</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>See <a href="embodied-faculties.html">everything a body can hold</a>, or how an agent can change <a href="code-graph.html">code</a> and
+take that back too.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/agent-safety.page"><code>site/content/learn/agent-safety.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/agent-tasks-and-skills.html"><span>Previous</span>Tasks, skills and waiting times</a><a class="pager-next" href="../learn/code-graph.html"><span>Next</span>A map of your code</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#files-that-can-be-put-back">Files that can be put back</a></li><li class="toc-l2"><a href="#an-undo-list-for-everything-else">An undo list for everything else</a></li><li class="toc-l2"><a href="#secrets-the-model-is-not-given">Secrets the model is not given</a></li><li class="toc-l2"><a href="#receipts-rehearsals-and-advice">Receipts, rehearsals and advice</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

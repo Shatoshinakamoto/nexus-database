@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Embodied AI Memory Faculties (NXDB-58.*) · NEXUS Database</title>
-<meta name="description" content="Screen trails, calibrated waits, competence ledgers, code graphs, skills, sagas, and vaults ported into NXDB and benchmarked against embodb.">
+<title>What an agent can remember · NEXUS Database</title>
+<meta name="description" content="A body folder is the memory of one agent. It holds its tasks, the screens it has seen, its skills, its waiting times and more, in one small set of files that only grows.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Embodied AI Memory Faculties (NXDB-58.*)">
-<meta property="og:description" content="Screen trails, calibrated waits, competence ledgers, code graphs, skills, sagas, and vaults ported into NXDB and benchmarked against embodb.">
+<meta property="og:title" content="What an agent can remember">
+<meta property="og:description" content="A body folder is the memory of one agent. It holds its tasks, the screens it has seen, its skills, its waiting times and more, in one small set of files that only grows.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -31,34 +31,209 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html" aria-current="page">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html" aria-current="page">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Embodied AI Memory Faculties (NXDB-58.*)</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>What an agent can remember</span></p>
 <article class="content prose">
+<h1 id="what-an-agent-can-remember">What an agent can remember</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The parts in the table have automatic tests and recorded studies on Linux. The commands on this page were run on Linux, not on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/embodied-body-ledger.html">Follow along: A task list and skills for an agent</a><a class="pill" href="../reference/features/embodied-body.html">Full document: Embodied body: one journal for every faculty of an agent</a><a class="pill" href="../reference/files/nxdb-embodied.html">Full document: Body folder: body.nxdbp, body-&lt;seq&gt;.journal, base-&lt;seq&gt;.nxdbp, body.tail, code-before/, body.lock</a></p></div>
 
-<h1>Embodied AI Memory Faculties (<code>NXDB-58.*</code>)</h1>
-<aside class="callout plain"><p class="callout-title">One database for facts, weights, and embodied agent experience</p><div class="callout-body"><p>Embodied desktop and coding agents need more than text RAG: they record UI action trails, learn how long apps take to settle (calibrated waits), track which skills actually succeeded, index repository call graphs, and guard credentials in vaults. Section 2.16 of the architecture plan ports every faculty into NXDB keyed blocks and benchmarks each against <code>nexus-embodb</code>.</p></div></aside>
-<h2 id="built-amp-verified-faculties-across-waves-14">Built &amp; Verified Faculties Across Waves 1–4</h2>
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>Think of a ship's logbook. The crew writes one line for each thing that happens and never rubs out an old line. From
+time to time someone writes a summary, so nobody has to read the whole book to know where the ship is. A <em>body
+folder</em> is such a logbook for an agent, that is a program that lets a language model do work with tools. When the
+agent stops and starts again, it opens the book and knows which task was next.</p>
+</div></aside>
+<h2 id="make-one">Make one</h2>
+<p>You need one folder for each agent. These commands make it, write down three tasks and ask what can be done now:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body init my-agent
+nxdb body task add my-agent <span class="hljs-string">&quot;Send the monthly bill&quot;</span> --check <span class="hljs-string">&quot;the mail is in the Sent folder&quot;</span>
+nxdb body task add my-agent <span class="hljs-string">&quot;Write the bill as a PDF&quot;</span> --parent 1
+nxdb body task add my-agent <span class="hljs-string">&quot;Attach it to a mail&quot;</span> --parent 1
+nxdb body task dep my-agent 3 2
+nxdb body task next my-agent</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last command"><div class="code-title">answer to the last command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">[</span>
+  <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;parent&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;title&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Write the bill as a PDF&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;check&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;status&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;pending&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;attempts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;max_attempts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;result&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;waiting_on&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;blocked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">]</span></code></pre></div>
+<p>Task 3 waits for task 2, and task 1 waits for both, so only task 2 is offered.</p>
+<h2 id="the-parts">The parts</h2>
+<p>Every body has all parts. They are empty until something is written.</p>
 <div class="table-wrap"><table>
-  <thead><tr><th>Wave / Rows</th><th>Faculties</th><th>Storage Mechanism &amp; Highlights</th></tr></thead>
-  <tbody>
-    <tr><td><strong>Wave 1</strong> (<code>58.0..58.5e</code>)</td><td>Trails, Code Graph, Keyed Blocks, Folds, Fast Open</td><td>Compact binary journal frames + folded snapshots reducing p99 write spikes and 10k-record open latency.</td></tr>
-    <tr><td><strong>Wave 2</strong> (<code>58.11..58.20</code>)</td><td>Skills, Competence Ledger, Screen Atlas, Task Ledger</td><td>Tracks Wilson-interval success rates per tool/domain so agents escalate before repeating failing actions.</td></tr>
-    <tr><td><strong>Wave 3</strong> (<code>58.21..58.31</code>)</td><td>Small-Sample Waits, Perception Spans, Voice Cues, Sagas</td><td>Order-statistic p90 wait estimators preventing premature UI clicks or brittle fixed sleeps.</td></tr>
-    <tr><td><strong>Wave 4</strong> (<code>58.32..58.36</code>)</td><td>Done-Gate Verifier, Explain Trace, Vault Metadata, MCP Body Tools</td><td>Evidence-before-done verification + full JSON-RPC MCP tool exposure (<code>body_*</code>).</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it remembers</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tasks</td>
+<td>Steps, their order, who works on them, what came out</td>
+<td><code>nxdb body task</code>, MCP</td>
+</tr>
+<tr>
+<td>Proof rules</td>
+<td>What must be shown before a kind of task counts as done</td>
+<td><code>nxdb body done</code>; MCP can only check</td>
+</tr>
+<tr>
+<td>Screens</td>
+<td>Which screen follows which click in an app</td>
+<td><code>nxdb body observe</code>, <code>record</code>, <code>plan</code>; MCP</td>
+</tr>
+<tr>
+<td>Skills</td>
+<td>Ways through those screens that worked</td>
+<td><code>nxdb body skill</code>; MCP to run one, with <code>--allow-write</code></td>
+</tr>
+<tr>
+<td>Track record</td>
+<td>How often a kind of work went well</td>
+<td><code>nxdb body competence</code>, MCP</td>
+</tr>
+<tr>
+<td>Trails</td>
+<td>Which files, links and tasks were used together</td>
+<td><code>nxdb body trail</code>, MCP</td>
+</tr>
+<tr>
+<td>Waiting times</td>
+<td>How long an app needs after a click</td>
+<td><code>nxdb body wait</code>, MCP</td>
+</tr>
+<tr>
+<td>Code edits</td>
+<td>Each change to a source file, and the file as it was before</td>
+<td><code>nxdb code</code>; MCP with <code>--code-root</code></td>
+</tr>
+<tr>
+<td>Undo steps</td>
+<td>What was done in the world, and how to take it back</td>
+<td><code>nxdb body saga</code>, <code>nxdb body journal</code>; MCP with <code>--stores saga</code> or <code>--journal-root</code></td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td>Encrypted values; no command and no tool shows them</td>
+<td><code>nxdb body vault</code>; MCP with <code>--vault-key-dir</code></td>
+</tr>
+<tr>
+<td>Gaps</td>
+<td>What it could not do yet</td>
+<td><code>nxdb body gap</code>; MCP with <code>--stores gaps</code></td>
+</tr>
+<tr>
+<td>Tool choice, side effects of buttons, preferences, speaking pauses</td>
+<td>Counts from earlier tries</td>
+<td>MCP with <code>--stores</code>; no command</td>
+</tr>
+<tr>
+<td>Promises for later, receipts, rehearsals, machine profiles</td>
+<td>See the <a href="agent-safety.html">safety guide</a> and the <a href="agent-tasks-and-skills.html">task guide</a></td>
+<td>Written by the Rust library; MCP can read them</td>
+</tr>
+</tbody>
 </table></div>
-<p>Explore the 12 dedicated embodied 3D scenes in <a href="../lab/index.html">Visual Lab</a> and research reports in <a href="../reference/research/nxdb58-body-wave1.html"><code>docs/research/nxdb58-*</code></a>.</p>
+<p>MCP is the Model Context Protocol, a common way to offer tools to a language model. A few more parts cover
+<a href="../reference/features/body-world.html">maps of devices</a>, <a href="../reference/features/body-curiosity.html">exploring in a sandbox</a> and
+<a href="../reference/features/body-voice.html">voice</a>.</p>
+<h2 id="how-it-works">How it works</h2>
+<figure class="diagram"><a class="only-dark" href="../diagrams/9e4a06dc38d9c3e8-dark.svg" title="Open the diagram at full size"><img src="../diagrams/9e4a06dc38d9c3e8-dark.svg" alt="An agent or a person writes a record at the end of the journal. A fold turns the journal into a checkpoint. Opening reads the checkpoint&#39;s list of contents and the newest records, and loads a part only when it is asked for." loading="lazy"></a><a class="only-light" href="../diagrams/9e4a06dc38d9c3e8-light.svg" title="Open the diagram at full size"><img src="../diagrams/9e4a06dc38d9c3e8-light.svg" alt="An agent or a person writes a record at the end of the journal. A fold turns the journal into a checkpoint. Opening reads the checkpoint&#39;s list of contents and the newest records, and loads a part only when it is asked for." loading="lazy"></a></figure>
+<ol>
+<li><strong>Writing.</strong> Each change is one line at the end of the <em>journal</em>, on the drive before the command answers. Every
+line carries a SHA-256 hash, a kind of fingerprint, made from its own text and the hash of the line before.</li>
+<li><strong>Folding.</strong> After a while the program writes the present state into a <em>checkpoint</em>, <code>body.nxdbp</code>. This happens by
+itself. <code>nxdb body fold</code> does it at once.</li>
+<li><strong>Opening.</strong> The program reads the checkpoint's list of contents and the lines written since. Tasks, screens and
+the other parts are loaded when they are first asked for.</li>
+<li><strong>Trimming.</strong> The journal keeps the full history. <code>nxdb body trim</code> folds and then drops the old lines. After that
+you can no longer look back to a time before the trim.</li>
+</ol>
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Middle value of 7 fresh openings, lowest and highest run</th><th>Study</th></tr></thead><tbody><tr><td>Open and answer one trail question, after a fold</td><td>34 to 45 millionths of a second</td><td><a href="../reference/research/nxdb58-trails.html">research/nxdb58-trails</a></td></tr><tr><td>The same, while a writer has about 100 unfolded lines</td><td>47 to 106 millionths of a second. An older store it was compared with was faster in 1 or 2 of the 15 runs</td><td><a href="../reference/research/nxdb58-trails.html">research/nxdb58-trails</a></td></tr></tbody></table></div>
+<p>That test used 600 items on a shared Linux server, with the files already in memory. Bodies with far more data were not
+part of it.</p>
+<h2 id="check-it-and-what-happens-after-a-crash">Check it, and what happens after a crash</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body verify my-agent</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;nxdb-embodied-v12&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;records&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;checkpoint_matches&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;torn_tail&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>If the power fails in the middle of a line, <code>torn_tail</code> is true. The next write cuts the half line off; all whole
+lines stay. That is the only repair of the journal the program makes. If a finished line or the checkpoint was
+changed, <code>verify</code> stops with a message such as <code>journal record 1 does not match its hash</code>, and a part that needs the
+damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.</p>
+<h2 id="give-it-to-an-agent">Give it to an agent</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp --body my-agent
+nxdb mcp --body my-agent --allow-write</code></pre></div>
+<p>An MCP client starts one of these lines and talks to it through standard input and output. The first is <strong>read only</strong>:
+15 body tools that ask, and none that write. An agent that calls <code>task_add</code> anyway gets <code>unknown_tool</code>. The second
+line offers 30 body tools. More parts are switched on by name with <code>--stores</code>, for example
+<code>--stores saga,gaps</code>, or all with <code>--stores all</code>. The <a href="../api/mcp.html">MCP page</a> lists every tool.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Agents can only read until a person adds <code>--allow-write</code> (OWASP LLM06).</li>
+<li>The folder and its files are made for their owner alone (CWE-732). This was checked on Linux. On Windows the code
+sets an access list for the owner; that was not tried for this page.</li>
+<li>Each line is tied to the one before, so <code>verify</code> notices a line that was changed, moved or taken out of the middle
+(CWE-345, NIST SI-7).</li>
+<li>Names on screens are hashed and typed text is not stored. A line holds at most 32 KiB, so a runaway program cannot
+write one huge record (CWE-400).</li>
+<li>One program writes at a time. A second one waits five seconds and then gives up with
+<code>another process is writing this body</code>. Readers do not have to wait.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>The hashes show damage and careless edits. They use no secret key, so someone who can write to the folder could
+build a new, valid journal. If the newest whole lines are lost before a fold, the journal just looks shorter, and
+<code>verify</code> cannot tell. Keep copies elsewhere.</li>
+<li>Only values in the vault are encrypted. Task titles, results, file names, links and the names of clicked buttons are
+plain text in the journal.</li>
+<li>While an MCP server runs with <code>--allow-write</code>, it is the one writer. Commands that change the body fail until it
+stops.</li>
+<li>It does not decide anything. The parts give an agent facts and advice; whether it listens is up to the program
+around the model.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The folder, journal, folding and opening: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body.rs" rel="noopener noreferrer" class="src-link">body.rs</a></li>
+<li>Fast lookups inside a checkpoint: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_kb.rs" rel="noopener noreferrer" class="src-link">body_kb.rs</a></li>
+<li>The tools for agents: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/mcp_body.rs" rel="noopener noreferrer" class="src-link">mcp_body.rs</a></li>
+<li>Every file and record: <a href="../reference/files/nxdb-embodied.html">file format</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Walk through a <a href="../tutorials/embodied-body-ledger.html">task list from start to end</a>, or read how
+<a href="agent-tasks-and-skills.html">tasks, skills and waiting times</a> work.</p>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/model-schema.html"><span>Previous</span>Native Model Schema (NXDB-60) &amp; MoE Placement</a><a class="pager-next" href="../learn/credits.html"><span>Next</span>Credits, Licences &amp; Citations</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/embodied-faculties.page"><code>site/content/learn/embodied-faculties.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/image-stores.html"><span>Previous</span>Pictures and their embeddings</a><a class="pager-next" href="../learn/agent-tasks-and-skills.html"><span>Next</span>Tasks, skills and waiting times</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-one">Make one</a></li><li class="toc-l2"><a href="#the-parts">The parts</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#check-it-and-what-happens-after-a-crash">Check it, and what happens after a crash</a></li><li class="toc-l2"><a href="#give-it-to-an-agent">Give it to an agent</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -66,7 +241,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

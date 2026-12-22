@@ -1,0 +1,155 @@
+---
+title: Importing documents and keeping answers
+description: Put a whole document into a store with its name kept as the source, and remember web pages that were already read so that nobody has to fetch them twice.
+group: Finding and choosing text
+order: 50
+status: partial
+status_note: Markdown and text files, and the memory for links, were run on Linux for this page. Office files, PDFs and e-books need a separate converter program that runs on Linux only; it was not run for this page.
+ref: docs/features/document-import.md, docs/features/research-cache.md, docs/files/nxdb-research-cache.md
+tutorial: quickstart-store
+---
+# Importing documents and keeping answers
+
+:::plain The idea
+Think of a scrapbook. You cut a long article into pieces, glue them in and write on each piece which article it came
+from. That is *importing*. At the front you keep a list of links that you have read, with the date. Before you look
+something up again you check the list. If it is there and not too old, you turn to that page and save yourself the
+trip. That list is the *research cache*.
+:::
+
+## Import a document
+
+The examples use the store `notes` of the [first tutorial](../tutorials/quickstart-store.html), freshly built. Save
+this as `boiler.md`:
+
+```md title="boiler.md"
+# Boiler handbook
+
+## Error codes
+Code E3 means that the water pressure is too low. Open the filling tap until the gauge shows 1.8 bar, then press reset.
+```
+
+```sh
+nxdb store import notes boiler.md --leaf home/heating
+```
+
+```json title="answer, shortened"
+{
+  "topic": "home/heating",
+  "source": "boiler.md",
+  "doc_ids": [5],
+  "new": 1,
+  "parts": 1
+}
+```
+
+From now on `nxdb compose` can use it, and shows `boiler.md` as the source. Import the same file again and the answer
+says `"new": 0`: nothing is stored twice.
+
+- A long document is cut into parts of about 4,000 characters, at headings where possible. They are called
+  `boiler.md`, `boiler.md#part-2` and so on. `--chunk-chars` changes the size.
+- Only the file name is kept, never the folder it was in.
+- If you change the file and import it again, the new text is added and **the old text stays**. Find the old number
+  with `nxdb store passages notes --topic home/heating` and remove it with `nxdb store forget notes 5`.
+
+| Kind of file | State |
+|---|---|
+| `.md`, `.markdown`, `.txt` | Read by `nxdb` itself |
+| Word, Excel, PowerPoint, OpenDocument, PDF, EPUB, RTF, CSV | Need the program `nexus-docconv`, which is not part of this project and runs only on Linux with an Intel or AMD processor. Without it the import stops with a message |
+
+## Remember a web page
+
+`nxdb` never opens a link. You, or your agent, read the page and hand over the text.
+
+```sh
+nxdb store research-lookup notes "https://example.org/library/e-readers"
+```
+
+This says `"status": "missing"`. So you read the page, save its text as `page.txt` and store it:
+
+```sh
+echo "The town library lends an e-reader for four weeks. Bring your library card and an ID." > page.txt
+nxdb store research-remember notes "https://example.org/library/e-readers" --leaf town/library --title "E-readers to borrow" --file page.txt --ttl-days 30
+```
+
+Next time, even with a longer form of the link:
+
+```sh
+nxdb store research-lookup notes "HTTPS://Example.org:443/library/e-readers?utm_source=newsletter#top"
+```
+
+```json title="answer, shortened"
+{
+  "status": "fresh",
+  "url": "https://example.org/library/e-readers",
+  "title": "E-readers to borrow",
+  "topic": "town/library",
+  "text": "The town library lends an e-reader for four weeks. Bring your library card and an ID.\n",
+  "hits": 1
+}
+```
+
+The text is also part of the store now, so `nxdb compose` finds it and names the link as its source.
+
+## What counts as the same question?
+
+The list is kept **by link, not by the words of a question**. Two links are the same after this clean-up: capitals in
+the first part of the address, the standard port, everything after `#`, and known tracking additions such as
+`utm_source` are ignored. All else counts. With a slash at the end, the link above is `missing`.
+
+| Status | Meaning |
+|---|---|
+| `missing` | Never remembered |
+| `fresh` | Remembered and not expired; the text is in the answer unless you removed it with `store forget` |
+| `stale` | Older than `--ttl-days`; read the page again |
+
+Without `--ttl-days` an entry never expires. If you remember the same link with a new text, the old text is forgotten,
+unless another link still uses it or you taught it by hand.
+
+## What was measured
+
+These runs used a store of 240,942 texts on a Linux computer in the cloud. The Word file had 120 parts, and each import
+was timed once. The web pages were made up, each with one fact to find.
+
+```gen measured head="Task|Result"
+Import the Word file (with the converter) | 0.081 seconds || | Import docx, 120 parts (s) | 0.943 | **0.081** | || docs/research/nxdb38b-one-shot-writes.md
+Import the same file again | 0.004 seconds || | **0.004** | || docs/research/nxdb38b-one-shot-writes.md
+Look up a link | 2.7 milliseconds, half of the runs were faster || | Research lookup, p50 (ms) | 7.8 | **2.7** | || docs/research/nxdb38b-one-shot-writes.md
+Ask about a remembered page of about 14.7 KB | the fact was found 60 of 60 times; an earlier version found 0 || | 0 / 0 | **60 / 60** | || docs/research/nxdb38d-long-documents.md
+```
+
+:::secure How it is kept safe
+- Links of the form `https://name:password@...` are refused, so such a login is not stored (CWE-522). Only `http` and
+  `https` are accepted.
+- The rest of a link is stored and shown as the source. If a private key or token stands after the `?`, take it out
+  first.
+- `nxdb` does not take Office or PDF files apart itself. The converter is a separate program, named by its full path
+  in `NEXUS_DOCCONV_BIN` or placed next to `nxdb`, and never searched for elsewhere (CWE-426, CWE-427).
+- Sizes are limited: 16 MiB for a Markdown or text file, 32 MiB for a file that needs the converter, 256 KiB for a
+  remembered page. A conversion stops after 120 seconds, or after `--timeout` (CWE-400).
+- The import reads normal files only, not folders or links to files (CWE-59).
+- An [agent](../api/mcp.html) may look up links, but it can only remember or import after you start the server with
+  `--allow-store-write`.
+:::
+
+:::honest What it does not do
+- **It does not notice that a web page changed.** It knows only the time you allowed.
+- **Expired text stays in the store** and can still turn up in `nxdb compose`. `stale` is a hint for the next lookup,
+  not a deletion.
+- It does not recognise a similar question or a second address of the same page.
+- **A very long document is cut off after 1,024 parts**, about 4 million characters. The answer then says
+  `"truncated": true`. Larger parts, up to `--chunk-chars 12000`, let more in.
+- One file for each command. Scanned pages without text need text recognition first.
+- The parts are text. Pictures and layout are not kept.
+:::
+
+:::code Where this lives in the code
+- Import: [store_import.rs](repo:crates/nxdb/src/store_import.rs)
+- The list of links: [store_research.rs](repo:crates/nxdb/src/store_research.rs)
+- Its files: [research cache files](doc:docs/files/nxdb-research-cache.md)
+:::
+
+## Next
+
+Ask questions about the imported document only, with [checked citations](notebook-and-roles.html), or read how a store
+[changes and remembers its history](edits-and-history.html).

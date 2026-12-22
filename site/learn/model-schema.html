@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Native Model Schema (NXDB-60) &amp; MoE Placement · NEXUS Database</title>
-<meta name="description" content="Lossless GGUF and safetensors conversion into key-addressed NXDB partitions, MoE expert frequency tiering (NXDB-11), and TwIL-8B verification.">
+<title>A model as records · NEXUS Database</title>
+<meta name="description" content="How nxdb takes a GGUF model file apart into tables and partition files, reads single rows by number, and puts the file back together byte for byte.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Native Model Schema (NXDB-60) &amp; MoE Placement">
-<meta property="og:description" content="Lossless GGUF and safetensors conversion into key-addressed NXDB partitions, MoE expert frequency tiering (NXDB-11), and TwIL-8B verification.">
+<meta property="og:title" content="A model as records">
+<meta property="og:description" content="How nxdb takes a GGUF model file apart into tables and partition files, reads single rows by number, and puts the file back together byte for byte.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,39 +31,185 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html" aria-current="page">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html" aria-current="page">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Native Model Schema (NXDB-60) &amp; MoE Placement</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>A model as records</span></p>
 <article class="content prose">
+<h1 id="a-model-as-records">A model as records</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command here was run on Linux for this page with a 1.2 MB public test model; the larger figures come from the recorded studies, also on Linux. On Windows, importing a model and checking that it rebuilds have recorded runs. nxdb itself does not run a model.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-moe-hit-placement.html">See it move: Placing model experts by how often they are used</a><a class="pill" href="../tutorials/import-twil-8b.html">Follow along: Take a model apart and put it back together</a><a class="pill" href="../reference/features/model-schema.html">Full document: Native model schema: a model converted into keyed records</a><a class="pill" href="../reference/files/nxdb-model.html">Full document: Model folder: model.nxdbp, layers/lNNNNN.nxdbp, globals.nxdbp, rows.nxdbp</a><a class="pill" href="../reference/features/lookup-native.html">Full document: Lookup-native execution: keyed row and expert reads with a verified-chunk cache</a><a class="pill" href="../reference/features/convert.html">Full document: Converting public model formats (nxdb convert)</a></p></div>
 
-<h1>Native Model Schema (<code>NXDB-60</code>) &amp; MoE Placement</h1>
-<h2 id="1-models-as-key-addressed-merkle-databases">1. Models as Key-Addressed Merkle Databases</h2>
-<p>Instead of opaque multi-gigabyte monolithic blobs, <code>nxdb model import</code> converts GGUF and safetensors weights into a catalog root plus aligned <code>NXDBPRT1</code> tensor partitions:</p>
-<ul>
-  <li>Preserves exact tensor dtype (<code>Q4_K_M</code>, <code>BF16</code>, <code>F16</code>, ternary <code>I2_S</code>), shape, and 64-byte SIMD/DMA alignment.</li>
-  <li>Allows runtimes and P2P peers to fetch individual layers or MoE experts by key with per-chunk SHA-256 verification.</li>
-  <li>Exports losslessly back to byte-identical GGUF/safetensors verified against the source SHA-256.</li>
-</ul>
-<h2 id="2-measured-twil-8b-conversion-on-windows-pc-nxdb-50-nxdb-60-">2. Measured TwIL-8B Conversion on Windows PC (<code>NXDB-50 / NXDB-60</code>)</h2>
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>A model file is one long block of numbers with a table of contents at the front. <code>nxdb model import</code> unpacks it
+the way you would unpack a parcel into labelled boxes: one box per layer, one box for the pieces every answer needs,
+one box for the big lookup table of word rows, and a note saying which piece was where and how long the gaps between
+them were. Because the note is exact, the parcel can be packed again: the rebuilt file has the same fingerprint as
+the one you started with. The numbers are only copied, never changed.</p>
+</div></aside>
+<p>A <strong>GGUF</strong> is a common file format for language models. A <strong>layer</strong> is one of the many equal steps such a model is
+built from. A <strong>tensor</strong> is one table of numbers inside the file.</p>
+<h2 id="what-you-can-do-with-it-and-the-first-command">What you can do with it, and the first command</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th>Operation</th><th>Artifact</th><th>Partitions / Tensors</th><th>Measured Wall Time</th><th>Verification</th></tr></thead>
-  <tbody>
-    <tr><td><code>nxdb model import</code></td><td><code>TwIL-8B-Q4_K_M-verbose.gguf</code> (5,347,917,248 B)</td><td>43 partitions &middot; 363 tensors</td><td><strong>56.18 s</strong></td><td>Manifest + Merkle roots written</td></tr>
-    <tr><td><code>nxdb model verify</code></td><td><code>A:\nexus-tests\twil-nxdb-model</code></td><td>43 partitions &middot; 363 tensors</td><td><strong>5.66 s</strong> (945 MB/s)</td><td><code>matches_source: true</code> (0 drift)</td></tr>
-  </tbody>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Taking a GGUF apart into a folder of records</td>
+<td>writes one new folder, never into one that exists</td>
+<td><code>nxdb model import FILE DIR</code></td>
+</tr>
+<tr>
+<td>Looking at what is inside</td>
+<td>read only</td>
+<td><code>nxdb model show DIR [--tensors] [--metadata]</code></td>
+</tr>
+<tr>
+<td>Proving the folder still rebuilds the file, writing nothing</td>
+<td>read only</td>
+<td><code>nxdb model verify DIR</code></td>
+</tr>
+<tr>
+<td>Putting the file back together</td>
+<td>writes one new file</td>
+<td><code>nxdb model export DIR NEW.gguf</code></td>
+</tr>
+<tr>
+<td>Reading single rows of a lookup table by number</td>
+<td>read only</td>
+<td><code>nxdb model row DIR TABLE 1 42</code></td>
+</tr>
+<tr>
+<td>Keeping checked rows in memory, reading ahead, reading single experts</td>
+<td>library code, no command</td>
+<td>see the honest box</td>
+</tr>
+</tbody>
 </table></div>
-<h2 id="3-moe-expert-tier-placement-nxdb-11-">3. MoE Expert Tier Placement (<code>NXDB-11</code>)</h2>
-<p><code>placement::plan_moe_experts</code> ranks Mixture-of-Experts slices by observed router activation frequency so hot shared/skewed experts pin in RAM, warm experts sit on low-latency NVMe, and cold tail experts stream safely within PCIe/NVMe strain caps.</p>
-</article>
+<p>The test model below is <code>stories260K.gguf</code>, a 1.2 MB public model, small enough to repeat anywhere. Download it
+<a href="https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" rel="noopener noreferrer" class="ext">from Hugging Face</a>; its SHA-256
+fingerprint starts with <code>270cba1b</code>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model import stories260K.gguf stories</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;family&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;llama&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;layers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">48</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;layer_tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">45</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;global_tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;row_tables&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;expert_tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;metadata_keys&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">19</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;source_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1185376</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source_sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;270cba1b...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;partitions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;seconds&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.0132</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The folder now holds <code>model.nxdbp</code> (the plan, the metadata and the padding bytes), <code>globals.nxdbp</code>, <code>rows.nxdbp</code> and
+<code>layers/l00000.nxdbp</code> to <code>l00004.nxdbp</code>. Each of these is an ordinary <a href="partition-files.html">partition file</a>, so
+<code>nxdb ls</code>, <code>nxdb verify</code> and <code>nxdb sign</code> work on each one. For a model this small the folder is larger than the file,
+1.8 MB against 1.2 MB, because every partition has a fixed part. For the large model measured below that hardly counts.</p>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li><strong>Read the table of contents, hash the whole file.</strong> Only the header is parsed, with a hard limit on every count
+and length, and every piece has to lie inside the file, in order, without overlap.</li>
+<li><strong>Sort each piece.</strong> A piece named <code>blk.3.something</code> belongs to layer 3; the few pieces outside the layers go to
+<code>globals.nxdbp</code>; the word tables go to <code>rows.nxdbp</code>. Some models hold groups of weights called experts and use
+only a few of them at a time. Those become one piece per expert, so a program can later read only the ones it
+picked.</li>
+<li><strong>Write the plan.</strong> Every key of the original file is kept with its exact value, floats as their bit pattern, so
+nothing is rounded. The lengths of the padding between pieces are kept too.</li>
+<li><strong>Ask what is there.</strong></li>
+</ol>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model show stories</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;nxdb-model-v1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;family&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;llama&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;layers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">48</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;by_kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;global&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">131328</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+             <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;layer&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">45</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">908800</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+             <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;rows&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">131072</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;row_tables&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;token_embd.weight&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;rows&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">512</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;row_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;gguf&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1185376</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;270cba1b...&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<ol start="5">
+<li><strong>Read a single row.</strong> A row is the numbers of one word, or of one piece of a word. The program reads only the block of the file that holds it,
+checks that block against its stored hash, and prints the row's own hash and how long it took in millionths of a
+second (yours will differ):</li>
+</ol>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model row stories token_embd.weight 1 42</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;table&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;token_embd.weight&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;rows&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">512</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;row_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;reads&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;row&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;49f88161...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;micros&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">57.7</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+           <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;row&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">42</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">256</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f757864a...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;micros&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">45.0</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The weights themselves are never printed. Asking for a table that is not there answers
+<code>no lookup table named nope</code>, and row 99999 answers <code>row 99999 is past the table's 512 rows</code>.</p>
+<ol start="6">
+<li><strong>Put it back.</strong> <code>nxdb model verify stories</code> rebuilds the file without writing it and compares the fingerprint;
+<code>nxdb model export stories copy.gguf</code> writes it out. Both answered
+<code>&quot;sha256&quot;: &quot;270cba1b...&quot;, &quot;matches_source&quot;: true</code> here, and <code>sha256sum</code> agreed with the original file. Change one
+byte inside a layer file and both stop with
+<code>blk.1.ffn_gate.weight: integrity check failed: segment chunk 0 does not match its hash</code>, and no file is written.</li>
+</ol>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs#L68"><code>ROW_TABLES</code></a></td><td><code>["token_embd.weight", "per_layer_token_embd.weight"]</code></td><td>Tensors read by row: their segments go to <code>rows.nxdbp</code>.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs#L58"><code>MAX_TENSORS</code></a></td><td><code>65_535</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs#L61"><code>MAX_LAYERS</code></a></td><td><code>100_000</code></td><td></td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs#L62"><code>MAX_EXPERTS</code></a></td><td><code>4096</code></td><td></td></tr></tbody></table></div>
+<h2 id="the-simpler-way-in">The simpler way in</h2>
+<p><code>nxdb gguf import</code> packs the same file into <strong>one</strong> partition with one piece per tensor and the header kept as it is,
+and <code>nxdb gguf export</code> gives it back byte for byte. There is no plan, no layer folder and no row table, so nothing
+can be read by row, but the file is sealed and checked like any other partition. On the test model it answered:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb gguf import stories260K.gguf one.nxdbp</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;source_len&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1185376</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source_sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;270cba1b...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;partition_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;52285671...&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">49</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;chunk_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1048576</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">48</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;architecture&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;llama&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>nxdb gguf info stories260K.gguf</code> reads the header alone and lists the version, the number of tensors and the bytes
+per element type, without writing anything.</p>
+<h2 id="what-was-measured">What was measured</h2>
+<p>The first four rows come from a real 1.1 GB model. The last two come from made-up tables.</p>
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Taking a 1.1 GB model apart (28 layers, 151,936 rows)</td><td>4.1 s, folder 0.1 % larger than the file</td><td><a href="../reference/research/nxdb60-model-schema.html">research/nxdb60-model-schema</a></td></tr><tr><td>Rebuilding it to check the fingerprint, nothing written to disk</td><td>2.0 s, the fingerprint was the same</td><td><a href="../reference/research/nxdb60-model-schema.html">research/nxdb60-model-schema</a></td></tr><tr><td>One checked row read, table held open</td><td>about 56 microseconds</td><td><a href="../reference/research/nxdb60-model-schema.html">research/nxdb60-model-schema</a></td></tr><tr><td>The same row read straight from the file, nothing checked</td><td>0.5 to 0.9 microseconds, about 60 to 110 times faster</td><td><a href="../reference/research/nxdb60-model-schema.html">research/nxdb60-model-schema</a></td></tr><tr><td>Checked read of a 272-byte row when the whole table fits in the library's cache</td><td>311 nanoseconds, still about 2 to 5 times slower than an unchecked read</td><td><a href="../reference/research/nxdb61-lookup-native.html">research/nxdb61-lookup-native</a></td></tr><tr><td>The same cache when the table is larger than it</td><td>no gain in speed</td><td><a href="../reference/research/nxdb61-lookup-native.html">research/nxdb61-lookup-native</a></td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>The model file is treated as a file from a stranger. Number formats the program has no size for are refused rather
+than guessed, and piece names may hold only a short set of allowed characters, so a name can never become a path
+(CWE-20, CWE-22, CWE-190, CWE-787).</li>
+<li>Every block is checked against its hash before its bytes are used, and export compares the rebuilt file with the
+recorded fingerprint before publishing it (NIST SI-7, CWE-345).</li>
+<li>Import refuses a folder that exists, and export refuses a file that exists. Export writes to a temporary name first,
+and import does so for each partition (CWE-73).</li>
+<li>Reports print names, sizes, times and hashes, never weights (CWE-532).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>nxdb does not run the model.</strong> NEXUS Engine, a separate program, can open such a folder and answer with it. That
+was not tried for this page.</li>
+<li>Only GGUF files, versions 2 and 3, are taken apart this way. Other formats (safetensors, PyTorch files) are stored
+and rebuilt by the <code>convert</code> commands, which write no plan, no layers and no row tables. They are described in
+<a href="../reference/features/convert.html">convert.md</a> and are listed under <code>nxdb convert</code> in <code>nxdb help</code>.</li>
+<li>An import that is cut off, for example by a power failure, can leave an unfinished folder. Delete it and import again.</li>
+<li>Converting does not change what a licence allows. Do not pass on a converted copy of weights you may not share.</li>
+<li>A checked read is much slower than an unchecked one and reads more bytes, because the smallest block a partition can
+check is 64 KiB. Keeping blocks in memory narrows the gap, but that part is library code with no command.</li>
+<li>A folder shows only that it rebuilds the file it names. Whether that file is the model you think it is depends on
+where you got it, so <a href="integrity-and-signatures.html">sign it</a> if the origin matters.</li>
+<li>The tokenizer and the chat template sit inside the metadata record rather than in records of their own.</li>
+<li>On Windows, the recorded runs cover <code>nxdb model import</code> and the check that the rebuilt file is the same. The other
+commands here were not tried there.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Taking apart, rebuilding, rows and experts: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs" rel="noopener noreferrer" class="src-link">model.rs</a></li>
+<li>The header reader: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/gguf.rs" rel="noopener noreferrer" class="src-link">gguf.rs</a></li>
+<li>Other formats: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/formats.rs" rel="noopener noreferrer" class="src-link">formats.rs</a></li>
+<li>Cache, prefetch and per-expert reads: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lookup.rs" rel="noopener noreferrer" class="src-link">lookup.rs</a></li>
+<li>The folder's format, key by key: <a href="../reference/files/nxdb-model.html">nxdb-model.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li>Do it with a real model in <a href="../tutorials/import-twil-8b.html">import a model</a>.</li>
+<li><a href="lineage.html">Merged and grown models by reference</a> builds new models from these folders.</li>
+<li><a href="speed-limits.html">How fast a model can run at best</a> says what reading those bytes costs.</li>
+</ul>
 
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/safety-guards.html"><span>Previous</span>Locked Child-Safety &amp; Switchable Safety Guards</a><a class="pager-next" href="../learn/embodied-faculties.html"><span>Next</span>Embodied AI Memory Faculties (NXDB-58.*)</a></nav>
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/model-schema.page"><code>site/content/learn/model-schema.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/safeguard-reports.html"><span>Previous</span>What a model card says about its safeguards</a><a class="pager-next" href="../learn/lineage.html"><span>Next</span>Merged and grown models by reference</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-models-as-key-addressed-merkle-databases">1. Models as Key-Addressed Merkle Databases</a></li><li class="toc-l2"><a href="#2-measured-twil-8b-conversion-on-windows-pc-nxdb-50-nxdb-60-">2. Measured TwIL-8B Conversion on Windows PC ( NXDB-50 / NXDB-60 )</a></li><li class="toc-l2"><a href="#3-moe-expert-tier-placement-nxdb-11-">3. MoE Expert Tier Placement ( NXDB-11 )</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it-and-the-first-command">What you can do with it, and the first command</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#the-simpler-way-in">The simpler way in</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -71,7 +217,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -1,0 +1,166 @@
+---
+title: A daily write budget for each drive
+description: Flash drives wear out by being written. nxdb can keep a small ledger for each drive, count what it writes and stop before it uses more than its share of the drive's life.
+group: Files, drives and wear
+order: 30
+status: tested
+status_note: The ledger and the budget have tests on Linux and ran on real drives on a Windows computer; only jobs that you give the ledger are counted.
+ref: docs/features/wear-budget.md, docs/files/nxdb-wear-ledger.md
+lab: nxdb-wear-budget
+tutorial: storage-tier-plan
+---
+# A daily write budget for each drive
+
+:::plain The pencil and the notebook
+A pencil gets shorter each time you write. A flash drive is a bit like that: each cell can be written only so many times.
+Reading costs almost nothing. If you want the pencil to last five years, you can work out how much you may write each
+day. The write budget is that sum, and the ledger is the small notebook where the program notes what it wrote today.
+:::
+
+## Look at your drive
+
+```sh
+nxdb wear status wear.json .
+```
+
+The first name is the ledger file. It does not have to exist, and this command never writes it. The dot is the folder
+whose drive you want to know about.
+
+```json title="answer, shortened"
+{
+  "drive": "vda",
+  "in_ledger": false,
+  "rating": {
+    "basis": "medium hidden: SATA SSD assumption, 300 TBW per TB, 5 years",
+    "endurance_tb": 82.4633720832,
+    "over_years": 5.0,
+    "source": "typical"
+  },
+  "share_pct": 10.0,
+  "budget_bytes_per_day": 4515448163,
+  "left_today": 4515448163,
+  "used_today": { "background": 0, "operator": 0 }
+}
+```
+
+This is a rented computer that hides its real drive, so the program uses a careful guess and says so. The budget here is
+about 4.5 GB a day. On Linux the full answer also shows how much *all* programs wrote to the drive since the computer
+was started, for comparison.
+
+## How the budget is worked out
+
+Makers print a number on the data sheet, the *TBW*: how many terabytes may be written in the warranty time. From it:
+
+> budget for one day = TBW ÷ days in the warranty time × share
+
+The share is 10 percent unless you change it. The other 90 percent stay for everything else on your computer.
+
+| Drive | Rating used when you set none |
+|---|---|
+| Fast flash (NVMe) | 600 TB for each TB of size, over 5 years |
+| Ordinary flash (SATA SSD) | 300 TB for each TB of size, over 5 years; an assumption, not from a data sheet |
+| Hard disk | 110 TB over 2 years |
+| Network drive or unknown | like the ordinary flash drive |
+| Memory | no limit |
+
+Put in the numbers of your own drive once. This creates the ledger:
+
+```sh
+nxdb wear set wear.json . --endurance-tb 600 --over-years 5
+```
+
+```json title="answer, shortened"
+{
+  "budget_bytes_per_day": 32854209445,
+  "drive": "vda",
+  "share_pct": 10.0
+}
+```
+
+With `--share-pct` you choose another share, from 0.1 to 100.
+
+## Let a job write into the ledger
+
+Counting happens only for jobs that you give the ledger. `corpus.jsonl` is the file with four notes from the
+[first tutorial](../tutorials/quickstart-store.html):
+
+```sh
+nxdb store build corpus.jsonl counted --wear-ledger wear.json
+nxdb wear status wear.json .
+```
+
+Afterwards the status shows `"operator": 172223` under `used_today`: the bytes of the new store. Step by step:
+
+1. Before the job writes, the program looks up the drive and notes the planned bytes.
+2. The job runs.
+3. The plan is replaced by the bytes that were really written. If the job breaks off, the planned bytes stay noted, so
+   the ledger counts too much rather than too little.
+
+The day starts at midnight UTC. The ledger keeps the last 31 days.
+
+## When the budget is used up
+
+To see it, we set a budget that is far too small, about 55 kB a day, and packed a picture of 200 kB:
+
+```sh
+nxdb wear set small.json . --endurance-tb 0.001 --over-years 5
+nxdb pack photo.nxdbp --seg extent photo photo.jpg --wear-ledger small.json --enforce-wear
+```
+
+```text title="answer"
+nxdb: wear budget: drive vda has 0.00 of 0.00 GB used today and this job plans 0.00 GB (see `nxdb wear status`; drop --enforce-wear or raise --share-pct)
+```
+
+No file was made. The amounts are shown in GB, so ours round to zero. Without `--enforce-wear` the same command writes
+the file and prints a warning. The difference is meant that way:
+
+| Who writes | Over the budget |
+|---|---|
+| You start a job by hand | It runs and warns |
+| You start it with `--enforce-wear` | It is refused before it writes |
+| A store moves files between drives (`nxdb store tiers`) | Each move that does not fit is refused; the files stay where they are |
+
+## Which commands take the ledger
+
+| Command | Ledger |
+|---|---|
+| `nxdb pack`, `nxdb store build`, `nxdb store slice` | `--wear-ledger`, and `--enforce-wear` if you want |
+| `nxdb gguf import`, `nxdb gguf export`, `nxdb model import`, `nxdb model export` | the same |
+| `nxdb probe-write` | the same |
+| `nxdb store tiers` with `apply` or `move` | required, unless you use `--dry-run` |
+
+## Limits of the ledger
+
+```gen consts names=DEFAULT_SHARE_PCT,MAX_DRIVES,KEEP_DAYS,LOCK_WAIT file=crates/nxdb/src/wear.rs
+```
+
+:::secure How it is kept safe
+- The ledger is read like a file from a stranger: at most 1 MiB, unknown fields are refused, numbers must be in range
+  (CWE-20, CWE-400).
+- Two jobs at the same time take turns with a lock file. The new ledger is written next to the old one and then takes
+  its name, so a crash never leaves half a ledger (CWE-362).
+- A lock file that is older than ten minutes counts as left behind.
+:::
+
+:::honest What it does not do
+- It counts only jobs that got `--wear-ledger`. Other programs, and `nxdb` jobs without it, are not in the ledger.
+- What `nxdb store teach`, `nxdb store forget` and `nxdb store compact` write is not counted. For now, use the ledger
+  with the commands in the table above.
+- It is a limit you set for yourself, not protection against someone else. Whoever can edit the ledger can change it.
+- It counts the bytes that `nxdb` hands to the computer. The file system and the drive write some more by themselves, so
+  the real wear is higher. The small share leaves room for that.
+- The ratings are guesses until you enter those of your drive.
+- On Windows the status does not show what other programs wrote.
+- Do not share one ledger between two computers. The lock works on one computer only.
+:::
+
+:::code Where this lives in the code
+- Budget, ratings and ledger: [wear.rs](repo:crates/nxdb/src/wear.rs)
+- The flags of the commands: [nxdb.rs](repo:crates/nxdb/src/bin/nxdb.rs)
+- Every field of the file: [the ledger format](doc:docs/files/nxdb-wear-ledger.md)
+:::
+
+## Next
+
+Try other drives and shares in the [write budget lab](../lab/nxdb-wear-budget.html), or read
+[which data belongs on which drive](storage-physics.html).

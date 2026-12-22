@@ -1,0 +1,45 @@
+/*
+ * File: site/examples/apps/partition-reader/style.css
+ * Purpose: layout of the partition reader. Colours come from the site's own variables (assets/site.css), so the
+ *          page follows the light and dark theme. No outside font, image or style is loaded.
+ */
+.reader { max-width: 980px; margin: 0 auto; padding: 24px 18px 64px; }
+.reader h1 { margin: .2em 0 .4em; }
+.reader h2 { margin: 1.6em 0 .5em; font-size: 1.15rem; }
+.reader .hint { color: var(--muted); font-size: .88rem; }
+.drop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 18px; border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.drop.is-over { border-color: var(--accent); background: var(--accent-soft); }
+/* The file box is moved out of sight and not removed, so it keeps its place in the tab order. */
+.file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.file:focus-visible + .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+.result { padding: 10px 14px; border-left: 4px solid var(--border-strong); background: var(--surface); border-radius: 6px; overflow-wrap: anywhere; }
+.result.is-good { border-color: var(--green); }
+.result.is-bad { border-color: var(--red); }
+.result.is-warn { border-color: var(--amber); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 1.2em 0; font-size: .92rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts .mono { font-family: var(--mono); font-size: .84rem; }
+.map { display: block; width: 100%; height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); }
+.map .head { fill: var(--muted); }
+.map .k0 { fill: var(--accent); } .map .k1 { fill: var(--violet); } .map .k2 { fill: var(--cyan); } .map .k3 { fill: var(--orange); }
+.map .bad { fill: var(--red); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 1em 0 .4em; }
+.chunks { display: flex; flex-wrap: wrap; gap: 3px; max-width: 260px; }
+.chunk { width: 12px; height: 12px; border-radius: 3px; background: var(--border-strong); }
+.chunk.is-good { background: var(--green); }
+.chunk.is-bad { background: var(--red); }
+.chunk.is-warn { background: var(--amber); }
+.reader td { vertical-align: top; }
+.reader td .name { font-family: var(--mono); font-size: .84rem; overflow-wrap: anywhere; }
+.reader td .note { display: block; margin-top: 4px; color: var(--muted); font-size: .8rem; }
+.content-view { max-height: 340px; overflow: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--code-bg); font-family: var(--mono); font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.content-view:empty { display: none; }
+/* On a phone the kind and the size move under the name, so the table fits without scrolling. */
+.reader td .small { display: none; }
+@media (max-width: 560px) {
+  .facts { grid-template-columns: 1fr; }
+  .facts dd { margin-bottom: 6px; }
+  .reader th:nth-child(2), .reader td:nth-child(2), .reader th:nth-child(3), .reader td:nth-child(3) { display: none; }
+  .reader td .small { display: block; }
+}

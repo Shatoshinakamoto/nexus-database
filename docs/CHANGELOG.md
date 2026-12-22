@@ -2,6 +2,51 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Public site: guides, tutorials, examples and API pages rewritten from the code
+
+### Added
+- Hand-written pages are text files in `site/content/` ([features/site-pages.md](features/site-pages.md)). Command help,
+  tool lists, constants and measured figures on them are read from the source files while the site is built.
+- `site/tools/check-pages.mjs` ([commands/site-check-pages.md](commands/site-check-pages.md)): refuses a page that names
+  a command, flag, link, constant or figure that does not exist, or that has no plain-words and no honest-status box.
+- `site/tools/package.json` and its lock file: the pinned packages of the site builder
+  ([configuration/site-tools-package.md](configuration/site-tools-package.md)).
+- A partition reader for the browser: it opens a `.nxdbp` file, draws it and checks every chunk
+  ([features/partition-reader-web.md](features/partition-reader-web.md)).
+- The partition format page describes compressed segments (`frames`) and says how the segment kind is hashed
+  ([files/nxdb-partition-format.md](files/nxdb-partition-format.md)).
+
+- 27 guides, 10 tutorials, 3 example programs ([files/site-example-programs.md](files/site-example-programs.md)), and new
+  pages for the command line, the HTTP and MCP servers, the Rust library, the measurements and the tests. Every command
+  on them was run with a real build, and a second reviewer checked each page against the code.
+- `docs/commands/nxdb.md` describes `convert`, `lineage`, `nxm`, `store stats`, `store passages`, `sweep-slices`, `engram`
+  and `bandwidth-plan`, and lists the environment variables.
+
+### Removed
+- The example apps `guards-console` and `snapshot-explorer`. They called web routes that do not exist or a server that
+  answers no page of another origin. Their addresses lead to the examples page.
+
+### Fixed
+- All diagrams of the reference pages are drawn. Before, 56 of them showed as raw text. The site check now refuses a
+  diagram that could not be drawn. One diagram of [features/lineage.md](features/lineage.md) had unquoted labels.
+- `scripts/mcp/conformance_client.py` expected exactly six tools and failed since the server lists nine. It now asks for the
+  basic six and that every listed tool only reads ([commands/mcp-conformance-client.md](commands/mcp-conformance-client.md)).
+- Documents that no longer matched the code: key revocation in [features/partitions.md](features/partitions.md), the writing
+  store tools in [features/mcp-server.md](features/mcp-server.md), packs of replicas in
+  [features/network-server.md](features/network-server.md), the Windows run in
+  [features/storage-planner.md](features/storage-planner.md), and three comments in the source.
+- The error text for an unknown `nxdb store` command names `history` and `tiers` too.
+- The old address `/screenshots` led to a page that does not exist. It now leads to the Visual Lab.
+- Long file paths in the previous and next links made five reference pages scroll sideways on a phone. They wrap now.
+  All 336 pages were opened in Chromium at desktop and phone size.
+
+### Security
+- The builder's scripts and the page sources are no longer published with the site
+  ([configuration/site-vercelignore.md](configuration/site-vercelignore.md)).
+- Pages may connect to this site only (`connect-src 'self'`) and no page may be framed. The exceptions for the two
+  removed example apps are gone, and the site check refuses a looser rule for a sub-folder
+  ([configuration/site-vercel.md](configuration/site-vercel.md)).
+
 ## 2026-12-22 — Public site: home and roadmap pages from checked sources, and no private repository names
 
 ### Changed

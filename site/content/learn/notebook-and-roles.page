@@ -1,0 +1,146 @@
+---
+title: Answers with checked citations
+description: Let a model answer from documents you picked, while the program decides which sentences may carry a source. Also, how a task finds a specialist role.
+group: Finding and choosing text
+order: 60
+status: partial
+status_note: The commands work, have tests and were run on Linux. This program calls no model, and no real model took part in the studies.
+ref: docs/features/notebook-and-roles.md, docs/commands/nxdb-notebook.md, docs/commands/nxdb-roles.md
+tutorial: notebook-citations
+---
+# Answers with checked citations
+
+:::plain The idea
+A pupil hands in an essay with footnotes. A careful teacher takes the book, looks up each sentence and strikes out
+footnotes that do not fit. Language models are that pupil: they can invent a source as easily as a fact. Here the
+program is the teacher. It throws away the footnotes of the model and sets its own.
+:::
+
+## Ask, answer, check
+
+This page uses the store `notes` with the file `boiler.md` from the [importing guide](research-cache.html).
+
+**1. Get the question ready.** You pick the sources, by document name or by topic.
+
+```sh
+nxdb notebook prompt notes "What does code E3 mean?" --doc boiler.md > prompt.json
+```
+
+`prompt.json` holds the text for the model under `prompt`, and the passages it may use, named `S1`, `S2` and so on.
+
+**2. Let a model answer.** Give the text to a model of your choice and save its answer. Here you play the model, with
+one right sentence, one wrong number and one invention:
+
+```sh
+echo "Code E3 means that the water pressure is too low. [S1] Open the filling tap until the gauge shows 1.5 bar. [S1] A new boiler costs 900 euros. [S1]" > answer.txt
+```
+
+**3. Check it.**
+
+```sh
+nxdb notebook check notes "What does code E3 mean?" --doc boiler.md --answer-file answer.txt
+```
+
+```text title="answer, only the part called markdown"
+Code E3 means that the water pressure is too low. [S1]
+Open the filling tap until the gauge shows 1.5 bar. _(not found in your sources)_
+A new boiler costs 900 euros. _(not found in your sources)_
+
+Sources:
+- [S1] boiler.md (home/heating, passage 5)
+```
+
+The handbook says 1.8 bar, so the second sentence lost its source. `nxdb notebook passage notes 5` opens the passage.
+
+## How the check works
+
+1. The program finds the passages again in the store. It never takes them from the caller.
+2. It removes all marks such as `[S1]` that the model wrote, and cuts the answer into sentences.
+3. It compares each sentence with the shown passages. It looks for the numbers, quoted words and `code` words, and at
+   least 60 % of the other telling words must be there. Words of your question do not count.
+4. A sentence without a source stays, with the note "not found in your sources".
+
+So a source tells you where to look. It is not a proof that a number or a "not" is right: open the passage to see.
+
+The model sees only passages of the sources that you named: the six that share the most words with the question. A long
+one is shortened to 1,000 characters around the best sentence. If nothing fits, `refused` is `true` and you need no
+model.
+
+- `--overview` in place of the question asks for a short overview.
+- `--expect` with the `shown_digest` from step 1 refuses the check when the shown text has changed.
+- Limits: 2,000 passages of your sources, the oldest first, and 4,000 characters of the answer. The rest is ignored.
+
+## Roles: who should do this?
+
+A *role* is a text file that describes a specialist. A folder with such files, sorted into sub-folders called
+divisions, is a *roster*. It needs at least two roles. File and folder names use small letters, digits and hyphens only.
+Save these two files:
+
+```md title="roster/garden/tree-surgeon.md"
+---
+name: Tree surgeon
+description: Advises on pruning fruit trees and removing dead branches.
+---
+You advise on trees. Say when to prune apple, pear and plum trees.
+```
+
+```md title="roster/workshop/bicycle-mechanic.md"
+---
+name: Bicycle mechanic
+description: Repairs bicycles, brakes, gears, chains and flat tyres.
+---
+You repair bicycles. Explain each step and warn when brakes are not safe.
+```
+
+```sh
+nxdb roles import roster rolestore
+nxdb roles pick rolestore "When should I prune the apple tree?"
+```
+
+The answer names the division `garden` and the role `tree-surgeon`. Up to five roles that share words with the task
+vote for their division; a better match counts more. `--mode tree` walks from division to role instead, and names a role
+even when nothing fits. The program only names a role.
+
+## What was measured
+
+```gen measured head="Test|Result"
+Can a model read the asked fact in the passages shown? 88 questions | yes for 86; before a change it was 73 || | **All** | **88** | **87** | **83** | **86** | **73** | **86** | || docs/research/nxdb91-notebook-retrieval.md
+Copied sentences that got their source, in 263 questions | 261 || true sentences cited (NXDB / catdb) | 261 / 261 | 261 / 261 || docs/research/nxdb91-notebook-retrieval.md
+The same made-up sentence added to each answer: times it got a source | 0 || made-up sentences cited (NXDB / catdb) | 0 / 0 | 0 / 0 || docs/research/nxdb91-notebook-retrieval.md
+Tasks for which the right division was picked, 283 roles | 123 of 184 || | held-out 184, search (default) | 123 | || docs/research/nxdb54-notebook-roles.md
+The same with `--mode tree` | 88 of 184 || | held-out 184, tree | 88 | || docs/research/nxdb54-notebook-roles.md
+```
+
+The sentences came from a script. The made-up one was always about giraffes on the moon, so this was an easy test; true
+sentences with one wrong word were not tried. One task in three went to the wrong division, so treat a pick as a
+suggestion.
+
+:::secure How it is kept safe
+- If a file that it has to read is damaged, there is no answer at all (NIST SI-7, CWE-345). With `--doc` that is every
+  file of the store.
+- The marks of chat programs inside passages are broken up. The check, not the model, decides about sources.
+- A role file can ask for tools. Such requests are counted and never granted. Phrases from a short list, such as
+  "ignore previous instructions", are only reported, under `flagged`.
+- Role texts are read from `.md` files only, and links to other places are not followed (CWE-59).
+:::
+
+:::honest What the check cannot see
+- **It compares words, not truth.** "Code E3 does *not* mean that the water pressure is too low" also gets the source
+  `[S1]`, and so does "too high". When it matters, open the passage, above all for numbers.
+- A true sentence in very different words, or about a part that was not shown, is marked "not found".
+- If your document is wrong, the cited answer is wrong too.
+- A pick needs shared words. "My bike makes a noise" finds no role above, because the file says "bicycle".
+- `nxdb mcp` and `nxdb serve` do not offer this; use the command line or the Rust library.
+:::
+
+:::code Where this lives in the code
+- The notebook: [notebook.rs](repo:crates/nxdb/src/notebook.rs)
+- Roles: [roles.rs](repo:crates/nxdb/src/roles.rs)
+- Studies: [what the notebook shows](doc:docs/research/nxdb91-notebook-retrieval.md),
+  [citations and roles](doc:docs/research/nxdb54-notebook-roles.md)
+:::
+
+## Next
+
+Do it step by step in the [citations tutorial](../tutorials/notebook-citations.html), or read how
+[a store proves that it is unchanged](integrity-and-signatures.html).

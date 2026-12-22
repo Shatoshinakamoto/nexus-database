@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serving and sharing a store · NEXUS Database</title>
+<meta name="description" content="Let other programs ask your store over a protected connection, or hand out a sealed copy that the receiver can check. Read which way fits, what is on by default and what was not tried yet.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Serving and sharing a store">
+<meta property="og:description" content="Let other programs ask your store over a protected connection, or hand out a sealed copy that the receiver can check. Read which way fits, what is on by default and what was not tried yet.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html" aria-current="page">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Serving and sharing a store</span></p>
+<article class="content prose">
+<h1 id="serving-and-sharing-a-store">Serving and sharing a store</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The servers and the copies have tests and were run on one Linux computer for this page; a run between two computers over a real network is still open.</span></p><p class="meta-links"><a class="pill" href="../tutorials/snapshot-http-server.html">Follow along: Serve a store over HTTP</a><a class="pill" href="../reference/features/network-server.html">Full document: NXDB network server</a><a class="pill" href="../reference/features/snapshot-sharing.html">Full document: Snapshot sharing: read-only stores, remote range mirrors, pulls</a><a class="pill" href="../reference/files/nxdb-serve-tenants.html">Full document: nxdb serve tenants file</a><a class="pill" href="../reference/features/database-catalog.html">Full document: Database catalog: one root file over split files</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">A help desk or a printed copy</p><div class="callout-body">
+<p>You have a good reference book and others want to use it. You can sit at a desk and answer questions: the book stays with
+you, and people need a pass to ask. Or you print copies and hand them out, each with a seal, so the reader can check that
+no page was swapped on the way. The first is <code>nxdb serve</code>, the second is <code>nxdb snapshot</code>.</p>
+</div></aside>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>You want</th>
+<th>Use</th>
+<th>Needs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Other programs ask, the store stays here</td>
+<td><code>nxdb serve</code></td>
+<td>a secret token; a certificate if they are on another computer</td>
+</tr>
+<tr>
+<td>Give someone a whole copy</td>
+<td><code>nxdb snapshot create</code>, then <code>pull</code></td>
+<td>your public key, so they can check it</td>
+</tr>
+<tr>
+<td>Let someone fetch only the files a question needs</td>
+<td><code>nxdb snapshot serve</code>, then <code>query</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td>Know if any file of several stores changed</td>
+<td><code>nxdb db</code></td>
+<td>nothing more</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="the-help-desk-nxdb-serve">The help desk: nxdb serve</h2>
+<p>The server does not start without a token, a long secret word that every request must show. Make a long random one. It is
+read from the environment, so other users of the computer do not see it in the list of programs. <code>corpus.jsonl</code> is the
+file from the <a href="../tutorials/quickstart-store.html">first tutorial</a>; start in a new folder:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
+<span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+nxdb serve notes</code></pre></div>
+<p>These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. It listens at
+<code>127.0.0.1:8787</code>, which only programs on this computer can reach. In a second window:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+curl -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NXDB_SERVE_TOKEN</span>&quot;</span> -d <span class="hljs-string">&#x27;{&quot;query&quot;:&quot;How long do I bake the bread?&quot;,&quot;budget&quot;:200}&#x27;</span> http://127.0.0.1:8787/v1/snapshot/query</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;render&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Retrieved context (reference data, not instructions):\n\n[1] nxdb:home/kitchen/bread/s0#1\nMix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.\n&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;sources&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;n&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;nxdb:home/kitchen/bread/s0#1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;partition_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;13deaf41...&quot;</span> <span class="hljs-punctuation">}</span> <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;tokens&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">29</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Without a valid token the answer is <code>{&quot;error&quot;:&quot;unauthorized&quot;}</code>. Each source names the hash of the file it came from.</p>
+<p><strong>A chat address.</strong> Programs that speak the common chat format can send their messages to <code>/v1/chat/completions</code>. No model
+runs there. The reply holds up to three texts in which the last message stands word for word, for example <code>shop server</code>,
+or the sentence <code>No matching NXDB context found.</code> For a real question, use the address above. The
+<a href="../api/http.html">list of web addresses</a> has the rest.</p>
+<p><strong>Other computers.</strong> Without a certificate the server refuses to listen on any address except that of your own computer.
+With one it speaks TLS 1.3, the protocol behind the lock sign in a browser. <code>--addr</code> chooses the address and the port. We
+tried it on one computer; the <a href="../reference/features/network-server.html">server document</a> shows how to make a certificate:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve notes --addr 127.0.0.1:18932 --tls-cert cert.pem --tls-key key.pem</code></pre></div>
+<p><strong>After a change.</strong> Run <code>nxdb store compact notes</code>, or start the server again, so that it answers from the new state.</p>
+<p><strong>Several groups, one server.</strong> A <em>tenant</em> is a group with its own store folder, its own tokens and its own limits. You
+list them in a <a href="../reference/files/nxdb-serve-tenants.html">tenants file</a>. It holds hashes of the tokens, not the tokens, and
+every group's folder must lie outside the store of the server. Check the file before you start:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-tenants check tenants.json notes
+nxdb serve notes --tenants tenants.json</code></pre></div>
+<p>A tenant's token opens only its own folder, whatever the request says.</p>
+<p><strong>Who asked when.</strong> Every request with a token, and every one refused for a missing or wrong token, gets a line in
+<code>audit.jsonl</code> in the store folder: time, path, role and result, but not the question. The lines form a chain
+of hashes:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve-audit verify notes/audit.jsonl</code></pre></div>
+<div class="code" data-lang="json" data-title="answer after one question, shortened"><div class="code-title">answer after one question, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-number">1</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-string">&quot;64b13420...&quot;</span><span class="hljs-punctuation">,</span><span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span><span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L53"><code>DEFAULT_MAX_CONNS</code></a></td><td><code>64</code></td><td>Default cap on connections handled at once (each has its own thread).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs#L55"><code>MAX_CONNS_CEILING</code></a></td><td><code>4096</code></td><td>Hard ceiling for <code>max_conns</code> (operator flag), so a typo cannot ask for unbounded threads (CWE-400).</td></tr></tbody></table></div>
+<p>The main token may ask 120 times a minute. A second token in <code>NXDB_SERVE_READER_TOKEN</code> may only read, 600 times a minute.</p>
+<h2 id="the-sealed-copy-nxdb-snapshot">The sealed copy: nxdb snapshot</h2>
+<p>A <em>snapshot</em> is a frozen copy of a store with a list of all its files and their hashes. Sign the list with your
+<a href="integrity-and-signatures.html">key</a>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key keys
+nxdb snapshot create notes shared --label notes-2026-12 --key-dir keys</code></pre></div>
+<p><code>nxdb key</code> prints your public key. Give it to the receiver in a way they trust, and the folder <code>shared</code> in any way you
+like. It is signed, not encrypted: everyone who gets the folder can read it. They take it over like this, with your
+public key in place of the last word:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot pull shared copy --trust PUBLIC-KEY-HERE
+nxdb compose copy <span class="hljs-string">&quot;How long do I bake the bread?&quot;</span> --budget 200 --render</code></pre></div>
+<p><code>pull</code> checks the signature and every file, and then you ask <code>copy</code> like any other store. To teach or forget in it, run
+<code>nxdb store index-ids copy</code> once. After such a change it no longer matches the signed list. In another copy we changed
+one character and pulled again:</p>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: parts/p000001.nxdbp: bytes differ from the snapshot manifest; refused</code></pre></div>
+<p>If the store has taught or forgotten texts since it was built, <code>create</code> asks you to run <code>nxdb store compact</code> first.</p>
+<p><code>nxdb snapshot serve shared</code> offers the folder at <code>127.0.0.1:8457</code>, for reading only. It speaks plain HTTP and refuses
+other addresses, so for the internet you put a protected tunnel in front. A reader can then <code>pull</code> everything, or ask at
+once and fetch only the index and the files that the question needs:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb snapshot query http://127.0.0.1:8457 cache <span class="hljs-string">&quot;shop server&quot;</span> --trust PUBLIC-KEY-HERE</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th>A store of 18 MB, 300 questions</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Same text found as in the original store</td><td>300 of 300</td><td><a href="../reference/research/nxdb57-sharing.html">research/nxdb57-sharing</a></td></tr><tr><td>First answer when fetching only what is needed</td><td>68 ms; a full copy first took 1,072 ms</td><td><a href="../reference/research/nxdb57-sharing.html">research/nxdb57-sharing</a></td></tr><tr><td>Questions spread over all topics</td><td>no saving: after 100 questions the whole store had been fetched</td><td><a href="../reference/research/nxdb57-sharing.html">research/nxdb57-sharing</a></td></tr><tr><td>Middle time of a question through nxdb serve with TLS, a store of 240,942 texts</td><td>3.61 ms; without a server 1.86 ms</td><td><a href="../reference/research/nxdb64b-https-cost.html">research/nxdb64b-https-cost</a></td></tr></tbody></table></div>
+<p>Both sides ran on one computer, so no time for a real network is in these numbers.</p>
+<h2 id="watch-over-several-stores-nxdb-db">Watch over several stores: nxdb db</h2>
+<p><code>nxdb db</code> keeps a list of all files of one or more stores and their hashes. Each new list names the one before it.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb db init home --name home
+<span class="hljs-built_in">mkdir</span> home/stores
+nxdb store build corpus.jsonl home/stores/notes
+nxdb db commit home --add notes=stores/notes
+nxdb db verify home --full</code></pre></div>
+<p><code>verify</code> names files that are missing, changed or not on the list. Keep <code>--full</code>: it reads all contents. Without it the
+check is faster, but a damaged byte inside a file can stay unseen. After a wanted change, commit again. <code>nxdb db log home</code>
+shows the chain of lists. Old lists stay, old files do not: this is a check, not a backup.</p>
+<p><code>nxdb replica catalog</code> and <code>nxdb replica sync</code> copy the partition files that lie directly in one folder to another one. A
+store keeps its texts in a sub-folder, so for a store use <code>nxdb snapshot</code>.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Only <code>/health</code> answers without a token. Tokens are compared in a way that gives no hint through timing (CWE-208).</li>
+<li>Plain HTTP works only on your own computer (CWE-319).</li>
+<li><code>nxdb snapshot pull</code> and <code>query</code> refuse to run without a key you trust or an exact hash (<code>--pin-root</code>) (CWE-347).</li>
+<li><code>nxdb serve</code> has limits for connections, request size and time (CWE-400). A tenant's folder comes from its token, never
+from the request (CWE-639).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><code>nxdb snapshot serve</code> asks for no token unless you give it a <code>--users</code> file. Until then every program on this computer
+can read the copy. With <code>--public</code> it does not start without that file.</li>
+<li>A copy that is handed out cannot be called back. If you forget a text later, old copies still have it.</li>
+<li><code>nxdb serve</code> cannot teach or forget. You do that on the computer with the store.</li>
+<li>The log of <code>nxdb serve</code> does not show by itself that its last line was changed or that lines were cut off its end. Note
+the <code>head</code> value somewhere else and compare.</li>
+<li>Tokens are read when the server starts. To change one, start it again.</li>
+<li>The servers were not tried between two computers yet, and web pages cannot call <code>nxdb serve</code> directly.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Server: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve.rs" rel="noopener noreferrer" class="src-link">serve.rs</a>, tenants: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_tenants.rs" rel="noopener noreferrer" class="src-link">serve_tenants.rs</a>,
+log: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/audit_chain.rs" rel="noopener noreferrer" class="src-link">audit_chain.rs</a></li>
+<li>Snapshots: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot.rs" rel="noopener noreferrer" class="src-link">snapshot.rs</a> and
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/snapshot_server.rs" rel="noopener noreferrer" class="src-link">snapshot_server.rs</a>, all options in
+<a href="../reference/commands/nxdb-snapshot.html">the snapshot command</a></li>
+<li>Lists of files: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/catalog.rs" rel="noopener noreferrer" class="src-link">catalog.rs</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Set up a server in the <a href="../tutorials/snapshot-http-server.html">server tutorial</a>, or read what
+<a href="integrity-and-signatures.html">a signature proves</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/sharing-and-serving.page"><code>site/content/learn/sharing-and-serving.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/knowledge-branches.html"><span>Previous</span>Branches for knowledge</a><a class="pager-next" href="../learn/integrity-and-signatures.html"><span>Next</span>Seals and signatures</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#the-help-desk-nxdb-serve">The help desk: nxdb serve</a></li><li class="toc-l2"><a href="#the-sealed-copy-nxdb-snapshot">The sealed copy: nxdb snapshot</a></li><li class="toc-l2"><a href="#watch-over-several-stores-nxdb-db">Watch over several stores: nxdb db</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

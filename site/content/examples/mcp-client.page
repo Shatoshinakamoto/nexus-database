@@ -1,0 +1,120 @@
+---
+title: Talk to the tool server (Python)
+description: A complete Python program that starts nxdb mcp, asks which tools it has, calls one and stops it again. It shows the messages that an agent and a store exchange.
+group: Programs
+order: 20
+status: tested
+status_note: Run by hand on Linux with Python 3.11, 3.12 and 3.13. Not run on Windows or macOS.
+ref: docs/features/mcp-server.md
+---
+# Talk to the tool server (Python)
+
+An agent is a program in which a language model can use tools. `nxdb mcp` offers a store as such tools. This small
+client does what an agent does, but without a model, so that you can see each message.
+
+:::plain A helper in the next room
+You hand notes through a slot in the door. Each note is one line: "Which tools do you have?", "Please use this one".
+The helper on the other side hands back one line for each note. When you close the slot, the helper goes home. The slot
+is the input and output of a program. The rules for the notes are called **MCP**, the Model Context Protocol, and many
+agent programs know them.
+:::
+
+## What you need
+
+- The `nxdb` program and the store `notes` from [Your first store](../tutorials/quickstart-store.html).
+- Python 3. The program uses only parts that come with Python.
+
+## The program
+
+Save it as `mcp_client.py` in the folder that holds `notes`.
+
+```gen source path=site/examples/files/mcp_client.py
+```
+
+## Run it
+
+You start only this program. It starts and stops the server itself.
+
+```sh
+python3 mcp_client.py notes "When does the backup of the shop server run?"
+```
+
+```text title="answer, both long lines shortened"
+9 tools: nxdb_store_list, nxdb_store_query, nxdb_research_lookup, nxdb_store_stats, ...
+
+work/server/backup/s0, document 4
+The backup of the shop server runs at 02:30 every night. Copies are kept for 30 days. The restore test ...
+```
+
+If `nxdb` is not in a folder that your terminal searches, add its path: `--nxdb /path/to/nxdb`.
+
+A folder that is not a store gives two lines, the first from the server and the second from the client:
+
+```text title="answer for a wrong folder"
+nxdb: i/o error: entity not found
+mcp_client: the server has ended. Is this a store folder?
+```
+
+## The messages
+
+Every message is one line of JSON. You can type them yourself: start `nxdb mcp --store notes=notes` and paste the
+first line. On Linux and Mac, Ctrl+D ends it.
+
+```json title="sent"
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}
+```
+
+```json title="received"
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-06-18","serverInfo":{"name":"nxdb","version":"0.1.0"}}}
+```
+
+| Step | Method | What comes back |
+|---|---|---|
+| 1 | `initialize` | The version of the protocol and the name of the server |
+| 2 | `notifications/initialized` | Nothing. It has no `id`, so nobody waits for an answer |
+| 3 | `tools/list` | Every tool with a description and the arguments it takes |
+| 4 | `tools/call` | The result, once as text and once as JSON in `structuredContent` |
+
+```gen consts names=PROTOCOL,MAX_LINE_BYTES,MAX_QUERY file=crates/nxdb/src/mcp.rs
+```
+
+## How it works
+
+1. **Starting.** The program is started with a list of arguments. `--store notes=FOLDER` gives the store a short name.
+   The tools know only this name, never the folder.
+2. **Waiting with a limit.** A second thread reads the lines and puts them into a queue. The main part takes them out and
+   gives up after 20 seconds, or after `--timeout`.
+3. **Matching.** Every answer carries the `id` of its request. Lines that belong to nothing are skipped.
+4. **Stopping.** The client closes the input. The server sees the end and stops by itself. If it does not do so within
+   5 seconds, the client ends it by force. We tried that with a program that never stops.
+
+If the server could not read one of its files, a warning says so, because texts may be missing then.
+
+The tool `nxdb_store_query` finds texts that hold your words in the same order. For a plain question it looks for the
+rarest group of neighbouring words, here `the backup of the shop server`. It returns the first 200 characters of each text.
+
+:::secure What protects you here
+- No shell is involved, so no character in a folder name can become a command (CWE-78). Folder and program are made
+  absolute paths, so none of them can pass as an option (CWE-88).
+- The server gets a short list of harmless variables. Tokens and keys in your environment are not handed on (CWE-526).
+- Time and size are limited for every answer, and the size for the question (CWE-400). Control characters are replaced
+  before printing (CWE-150).
+- Without `--allow-store-write` the server does not even list the tools that change a store. This client does not
+  give that option.
+- Text from a store can come from anyone. The client prints it and does nothing else with it. If you hand it to a model,
+  mark it as data.
+:::
+
+:::honest What it does not do
+- It speaks only the part of MCP that is shown here. For a real agent, use a finished MCP library or an agent program,
+  and give it the command `nxdb mcp --store notes=/path/to/notes`.
+- The order of the words matters. The question `tomatoes frost` finds nothing, although the note says "Plant tomatoes
+  after the last frost". Over HTTP, [the other client](http-client.html) gets text that was ranked and shortened. None of
+  the tools that this client gets does that.
+- A refused call gives only a short code such as `bad_arguments`. The reason in detail is not sent.
+:::
+
+## Next
+
+- [Give an agent your store as tools](../tutorials/mcp-agent-memory.html), step by step.
+- [All tools](../api/mcp.html) with their descriptions.

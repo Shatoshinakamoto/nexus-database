@@ -25,7 +25,8 @@ offered, the runtime still authorises every call. Formal compliance needs assess
 `let cat = ToolCatalog::from_json_array(&tools_json)?; cat.set_cacheable("get_invoice", 300)?;`
 `let sel = cat.route(user_text, &called, RecallMode::Recall);` offer `sel.names` to the model. Cache:
 `cache.get(&cat, tool, &args, now)`, on `Missing`/`Stale` run the tool, then `cache.put(...)`.
-`write_catalog` / `read_catalog` store and load `tools.nxdbp`.
+`write_catalog` / `read_catalog` store and load `tools.nxdbp`. On the command line: `nxdb tools route tools.json --request
+TEXT`, with `--mode recall` as the default and at most 64 tools (`--max-tools`, 0 = no cap; NEXUS refuses more than 64).
 
 ## 5. Dependencies
 None new: serde_json, sha2 =0.10.9 (already pinned). CVE status: no new crate; last live OSV check of the pinned set is
@@ -33,9 +34,17 @@ recorded by the lead in SECURITY-LOG.
 
 ## 6. Limitations
 Word matching: a request naming no tool noun ("who owes us money") relies on the fail-open rule. Token numbers are
-estimates (bytes / 4). Synthetic catalog only; real model accuracy is PC check PC-NXDB-43-1. Cache hit rate unmeasured.
+estimates (bytes / 4). The large test catalog is synthetic; with real models only five calls per model were tried (section 8 of
+this page). Cache hit rate unmeasured.
 Cacheable flags are the operator's duty: never flag a tool with side effects.
 
 ## 7. Troubleshooting
 `tool name not allowed`: use 1..64 of A-Z a-z 0-9 _ . -. `duplicate tool name`: a name must be unique in a catalog.
 Everything offered: the request matched no tool well (lower scores than 2.5); name the object or use `Recall`.
+
+## 8. Test evidence
+- Synthetic catalog of 120 tools: [research/nxdb43-tool-routing.md](../research/nxdb43-tool-routing.md).
+- Three real models on a processor (0.8B, coder 1.5B, coder 7B; PC-NXDB-43-1b, 2026-12-20): `recall` gave the same calls and
+  answers as all tools, 5 of 5 per model, with 59 % fewer prompt tokens. `lean` saved 70 % but one call of the 7B model came
+  back in a form that the runtime does not read, so `recall` became the default. This repository has no `HistoryTest/`
+  folder; the result is recorded in [the change log](../CHANGELOG.md) and the plan row NXDB-43.

@@ -1,0 +1,184 @@
+---
+title: Tests
+description: How NEXUS Database is tested - the tests in the code, the checks on GitHub, files with random damage, a Windows PC, and what no test covers.
+ref: docs/commands/ci.md, docs/SECURITY-LOG.md, docs/CHANGELOG.md, docs/roadmap/NXDB-ARCHITECTURE-PLAN.md, docs/commands/site-check-pages.md
+---
+# Tests
+
+:::plain What a test is here
+A test is a small program that runs a part of `nxdb` and compares the result with what it must be. If one result
+differs, the test fails and says where. Tests find mistakes that somebody thought of. They do not prove that there are
+no others, so this page also says what is not tested.
+:::
+
+## The tests in the code
+
+The source code of this version holds {{tests.rust}} tests. You can count them yourself in the folder of the
+repository. The first line counts the tests that stand next to the code, the second those in the folder for whole
+parts. The third counts the tests among them that a normal run skips.
+
+```sh
+grep -rhE '^\s*#\[test\]' crates/nxdb/src | wc -l
+grep -rhE '^\s*#\[test\]' crates/nxdb/tests | wc -l
+grep -rhE '^\s*#\[ignore' crates/nxdb | wc -l
+```
+
+```text title="answer on 22 December 2026"
+510
+140
+3
+```
+
+- **Tests next to the code** check one function or one file format at a time, also with wrong and hostile input.
+- **Tests in [crates/nxdb/tests](repo:crates/nxdb/tests)** check whole parts together. Many of them start the real
+  `nxdb` program or a real server on this computer.
+- **The three skipped ones** only measure speed and size, with large files that they make themselves. You start them by
+  hand.
+
+Some tests that show how we work:
+
+| Test | What it checks |
+|---|---|
+| [help_text.rs](repo:crates/nxdb/tests/help_text.rs) | The help text names every command and option that the program reads |
+| [store_compress.rs](repo:crates/nxdb/tests/store_compress.rs) | A compressed store gives the same answers as one that is not compressed |
+| [snapshot_share.rs](repo:crates/nxdb/tests/snapshot_share.rs) | A copy read over the network gives the same answers, and one changed byte is refused |
+| [mcp_stdio.rs](repo:crates/nxdb/tests/mcp_stdio.rs) | The tool server for agents answers like the protocol says, and refuses a file path that leads out of its folder |
+| [embodied_network.rs](repo:crates/nxdb/tests/embodied_network.rs) | The Rust code here gives the answers that stand in a file of examples. The Go gateway of P2P-AI has a copy of that file, so that both programs agree |
+
+## Files with random damage
+
+`nxdb` opens files that may come from someone else. [One test](repo:crates/nxdb/tests/fuzz_untrusted_bytes.rs) takes
+good files, damages them at random (flipped bits, cut ends, copied or missing pieces) and opens them. The program must
+never crash. If it still accepts a damaged partition file, every text it hands out must be the original one. The test
+covers partition files, the files of a store, the memory of an agent, signatures and branches.
+
+It runs with every test run, always with the same random numbers, so a failure can be repeated. For a longer run you
+set the number of tries and a start number:
+
+```sh
+NXDB_FUZZ_ITERS=20000 NXDB_FUZZ_SEED=42 \
+  cargo test --locked -p nxdb --test fuzz_untrusted_bytes -- --nocapture
+```
+
+```gen measured head="Files with random damage|Result"
+Short run, part of every test run | 3,700 damaged files in about 1.4 s || in CI 3,700 cases in ~1.4 s || docs/SECURITY-LOG.md
+Long run, 20,000 for each kind of file | No crash, no changed text handed out, 70 s || 20,000 cases per format, 0 panics, 0 changed bytes served (70 s) || docs/SECURITY-LOG.md
+Damaged partition files that were still accepted | About 24 %. The texts in all of them were right || about 24 % of partition mutations land in unused padding ;; the bytes served were checked equal to the originals || docs/SECURITY-LOG.md
+```
+
+Those files were accepted because the damage sat in unused space between the parts or behind the last one. For the files
+of a store, the memory of an agent and signatures, this test only looks for a crash and does not compare answers. And
+the damage is simple and random: it does not steer towards unusual code the way special tools do.
+
+## The checks on GitHub
+
+GitHub runs [four checks](repo:.github/workflows/ci.yml) on a fresh Linux computer for every proposed change and again
+when a change reaches the main version. The tools have fixed versions.
+
+| Check | Fails when |
+|---|---|
+| All tests in the code, and every example program is built | One test fails or an example does not build |
+| Clippy, which reads the code and looks for typical mistakes | It has any remark at all |
+| `cargo audit`, which compares the packages `nxdb` uses with a public list of known security holes | A package is on the list, was given up by its makers or was withdrawn |
+| gitleaks, which looks for passwords and keys in the files and in the whole history of the repository | It finds something that a person has not marked as harmless, with a reason |
+
+The [newest results](https://github.com/Shatoshinakamoto/nexus-database/actions) are public.
+
+What GitHub does not check:
+
+- It does not run the tests on Windows or macOS. When a version is released, GitHub [builds the
+  program](repo:.github/workflows/release.yml) for both, but building is not testing.
+- It does not check the layout of the code (`cargo fmt`), because not all files follow it yet.
+- It does not run the checks of this website. We run them by hand.
+
+## Checks on a Windows PC
+
+Some things show up only on a real PC: Windows file permissions, several kinds of drives, a desktop window. These
+checks are done by hand on one Windows PC. The list with results is the table "PC checks" in the
+[plan](doc:docs/roadmap/NXDB-ARCHITECTURE-PLAN.md), and what was repaired after them stands in the
+[change log](doc:docs/CHANGELOG.md). Some examples, also with what went wrong:
+
+```gen measured head="Check on Windows|Result"
+Build the program and run its tests, 12 December | Passed, 81 tests; only the owner can read the key files || 81 tests, key and folder owner-only || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+Learn from errors, tests and a real folder of old runs | Passed, 14 of 14. Two mistakes found and repaired the same day || 14/14 tests, 2,465 runs read ;; Findings fixed same day || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+Compressed stores and reading rows of a model | Passed in the end. In the first run 10 of 11 tests failed, because the test itself used a folder name that Windows does not allow || store_compress 2/2, lookup 35/35 ;; 10 of 11 lookup tests failed || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+Move parts of a store between drives | Passed: 37 moves in 1.7 s, same answers, one flipped bit refused. How much slower the slow drive is could not be seen, because Windows still held the files in memory || 37 moves in 1.7 s, same answers, flipped bit refused ;; Hot and warm p50 were equal because the page cache was warm || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+Send a pack from the PC to a second computer | Half done: the tests pass, the second computer is missing || body_pack 8/8 on Windows ;; still needs the second machine || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+Encrypted server between two computers | Not run yet || `nxdb serve` over TLS 1.3 between two machines ;; Not run yet || docs/roadmap/NXDB-ARCHITECTURE-PLAN.md
+```
+
+The full set of tests is not run on Windows for each change. A check on the PC covers the parts that changed.
+
+## Where the results are written
+
+This repository has no folder with the records of every test run. The two sister projects have one, called
+`HistoryTest`, and show it on their sites: [NEXUS Engine](https://nexus-engine-docs-sigma.vercel.app/test-history/)
+and [P2P-AI](https://p2p-ai-docs.vercel.app/test-history/). Some of the PC checks above are recorded in the one of
+NEXUS Engine. Here you find results in four places:
+
+- the [security log](doc:docs/SECURITY-LOG.md): each repair or added protection with a line "Verification" that says
+  what was run,
+- the [change log](doc:docs/CHANGELOG.md),
+- the [studies](../benchmarks/index.html), with raw numbers in [docs/research/data](repo:docs/research/data),
+- the public results on GitHub, for the four checks.
+
+So for an older run you often have a sentence about the result, not the full output.
+
+## The agent tools and an outside client
+
+Our own tests of the tool server are written by the people who wrote the server. So it was also tried with the official
+Python package of the Model Context Protocol, on 12 December 2026.
+
+```gen measured head="Try with the official client|Result"
+Start, list of tools, a search, five refusals and more | 11 of 11 passed || **11/11 checks passed** || docs/features/mcp-server.md
+```
+
+A first try had failed, because one tool answered in a shape that the protocol does not allow. That was repaired. The
+server had six tools then and has more now, and the try was not repeated with the new ones.
+[The script](repo:scripts/mcp/conformance_client.py) was written for those six tools.
+
+## This website
+
+The pages have checks too, because the old ones described commands that did not exist. A
+[checker](doc:docs/commands/site-check-pages.md) refuses a page that names an unknown command or option, a dead link, or
+a measured number that is not in its study. Another one runs the [labs](../lab/index.html) with worked examples; many
+older labs have none yet. Whether a sentence is true, somebody still has to compare with the code. No program does that.
+
+## Run the tests yourself
+
+You need [Rust](https://rustup.rs) and a C compiler. The checks on GitHub use Rust 1.97.0. The first
+build downloads the packages and takes a while.
+
+```sh
+cargo test --locked -p nxdb --tests --examples
+```
+
+One part only, and the check for typical mistakes:
+
+```sh
+cargo test --locked -p nxdb --test help_text
+cargo clippy --locked -p nxdb --all-targets -- -D warnings
+```
+
+The checks of this website need [Node.js](https://nodejs.org):
+
+```sh
+cd site/tools && npm ci --ignore-scripts && cd ../..
+node site/tools/check-pages.mjs
+node site/tools/check-labs.mjs
+node --test site/tools/*.test.mjs
+```
+
+The tests write to the folder for temporary files and use only this computer, 127.0.0.1. All commands with their
+options are on [one page](doc:docs/commands/ci.md).
+
+:::honest What is not tested
+- **Windows for each change, macOS at all.** See above. For macOS the program is only built.
+- **Real networks.** Server tests run on one computer. Nothing was measured between two.
+- **Long use.** No test runs for weeks. Some tests act out a stop in the middle of a write; none pulls the plug of a real
+  computer.
+- **An outside review.** The repository holds no report by somebody from outside who examined the code for security.
+- **How much is covered.** We do not measure which part of the code the tests reach.
+- **All known faults.** Passing tests do not mean that there are none. If you find one, please report it on
+  [GitHub](https://github.com/Shatoshinakamoto/nexus-database/issues).
+:::

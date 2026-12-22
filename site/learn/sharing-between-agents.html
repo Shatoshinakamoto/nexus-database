@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sharing experience between agents · NEXUS Database</title>
+<meta name="description" content="One agent learns the way through a program. It can hand that knowledge to others as one signed file, and a small server can collect such files and warn when they stop working.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Sharing experience between agents">
+<meta property="og:description" content="One agent learns the way through a program. It can hand that knowledge to others as one signed file, and a small server can collect such files and warn when they stop working.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html" aria-current="page">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Sharing experience between agents</span></p>
+<article class="content prose">
+<h1 id="sharing-experience-between-agents">Sharing experience between agents</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Making, checking and reading packs works from the command line on Linux, and so does the server that collects them. Votes are sent by library code. Making packs with the second signature was not checked on Windows.</span></p><p class="meta-links"><a class="pill" href="../reference/features/body-pack.html">Full document: Signed embodied packs</a><a class="pill" href="../reference/features/embodied-network.html">Full document: Network records of embodied bodies: directory, consensus skills, witnessed done, reputation</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>Think of hikers who draw a map of the paths they walked and sign it. You can use the map of someone you trust and save
+yourself the search. You still look where you put your feet, because a path may have changed. If several hikers tell
+the hut &quot;the bridge is gone&quot;, the hut puts up a notice. A <em>pack</em> is such a map for a computer program: which screens
+there are, which click leads where, and which routes worked.</p>
+</div></aside>
+<h2 id="make-a-pack-and-read-it-in">Make a pack and read it in</h2>
+<p>You need a <a href="embodied-faculties.html">body folder</a> in which an agent has learned something about an app, here <code>notes</code>.
+The example in <a href="agent-tasks-and-skills.html">Tasks and skills</a> makes such a folder. First make a key. With it you
+sign your packs, and it stays in its own folder:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body pack key my-agent --key-dir pack-keys
+nxdb body pack <span class="hljs-built_in">export</span> my-agent --key-dir pack-keys --app notes --out notes.pack.json</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the second command, shortened"><div class="code-title">answer to the second command, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;post_quantum&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;95026c21...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;atlas&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-string">&quot;skills&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;notes.pack.json&quot;</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>On the other computer, make the body that will learn from the pack. Trust comes first. Without it nothing is read in:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body init other-agent
+nxdb body pack verify other-agent --file notes.pack.json</code></pre></div>
+<div class="code" data-lang="text" data-title="answer to the second command"><div class="code-title">answer to the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: untrusted_publisher</code></pre></div>
+<p>Ask the person who made the pack for the public key that <code>pack key</code> printed, over a way you trust. Put it in
+<code>trusted-keys.txt</code>, one key on each line. Then:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb body pack import other-agent --file notes.pack.json --trust-file trusted-keys.txt</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;post_quantum&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;atlas&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;states_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;edges_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;edges_kept_local&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;labels_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;skills_added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-string">&quot;open-menu&quot;</span>
+  <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;skills_skipped&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><em>States</em> are screens and <em>edges</em> are the steps between them.</p>
+<h2 id="what-goes-into-a-pack-and-what-stays">What goes into a pack, and what stays</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Goes into the pack</th>
+<th>Never goes into the pack</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Names of the apps you chose with <code>--app</code></td>
+<td>Text on the screens, and text that was typed</td>
+</tr>
+<tr>
+<td>Screens, as hashes; for a screen saved as a picture, a small fingerprint of it</td>
+<td>Tasks, trails, lessons, waiting times and track record</td>
+</tr>
+<tr>
+<td>The steps, with the names of the buttons that were clicked</td>
+<td>Secrets from the vault</td>
+</tr>
+<tr>
+<td>How often each step worked</td>
+<td>Anything this agent got from someone else's pack</td>
+</tr>
+<tr>
+<td>Skills with their names, and your names for screens if you add <code>--labels</code></td>
+<td>Your private key</td>
+</tr>
+<tr>
+<td>Your public key and the time the pack was made</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>Button names can tell something. If an agent clicked an entry with a person's name in it, that name is in the step.
+A pack is a readable text file, so look through it before you give it away.</p>
+<h2 id="how-others-experience-is-treated">How others' experience is treated</h2>
+<ol>
+<li>The program checks the signatures, whether you trust the key, and the hash of every part. A single changed letter
+gives <code>bad_pack</code>.</li>
+<li>For a step from outside, at most three successes and three failures are counted. So a plan may use it, but it does
+not look like long experience.</li>
+<li>The first time your own agent takes that step, its own result replaces the numbers from outside.</li>
+<li>An imported skill starts at zero runs, and each step is compared with the real screen when it runs.</li>
+<li>A skill with a step on a button called Send, Pay, Delete or the like is left out, with the note
+<code>irreversible_step</code>. A server refuses the whole pack that holds such a skill.</li>
+</ol>
+<h2 id="a-server-that-collects-packs">A server that collects packs</h2>
+<p><code>nxdb serve</code> can hold packs for a group. This is off until you add <code>--packs</code>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">export</span> NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+nxdb serve notes --packs</code></pre></div>
+<p><code>notes</code> is a store, as in the <a href="../tutorials/quickstart-store.html">first tutorial</a>. In a second terminal, with the
+same token set, publish the pack and list what is there:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -s -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NXDB_SERVE_TOKEN</span>&quot;</span> --data-binary @notes.pack.json http://127.0.0.1:8787/v1/packs
+curl -s -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NXDB_SERVE_TOKEN</span>&quot;</span> http://127.0.0.1:8787/v1/packs</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the second command, shortened"><div class="code-title">answer to the second command, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;next&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;packs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;apps&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;notes&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">12226</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;95026c21...&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;atlas&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;skills&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f49a1407...&quot;</span>
+    <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>GET /v1/packs/</code> followed by the full <code>sha256</code> gives the file back. Set <code>NXDB_SERVE_READER_TOKEN</code> to a second token
+for people who may read and vote, but not publish. The server checks that a pack is whole and signed. Whether to trust
+its maker is up to each reader.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Question to the server</th>
+<th>What it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /v1/packs/ID/votes</code></td>
+<td>How many keys, one for each voting computer, reported that the pack worked or failed, for each version of the app, and a careful score</td>
+</tr>
+<tr>
+<td><code>GET /v1/pack-warnings</code></td>
+<td>Packs that worked on one version of an app and now fail on another</td>
+</tr>
+<tr>
+<td><code>GET /v1/pack-consensus?kind=skills&amp;app=notes</code></td>
+<td>Skills that several publishers have, and whether they agree on every step</td>
+</tr>
+</tbody>
+</table></div>
+<p>A <strong>vote</strong> is a signed count such as &quot;five times fine, never failed, on version 1.0&quot;. The library has the code that
+signs and sends it; there is no command for it. For each version, a newer vote from the same key replaces the older
+one. The key that signed a pack cannot vote on it.</p>
+<p>A <strong>warning</strong> appears when at least five keys voted on a version and at least half of them saw failures, while the pack
+worked on another version. In a trial for this page, three keys reported success on 1.0 and five reported failure on
+2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth report. <code>--warn-k</code> changes the number
+five; three is the smallest. The same number holds for the consensus.</p>
+<p>With <code>--embodied</code>, the server also keeps a list of computers that offer to do work, and a <strong>reputation</strong> for each. It
+rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the
+administrator can add results.</p>
+<div class="table-wrap"><table><thead><tr><th>Test on a Linux server</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Sign and write a pack with 3,000 screens and 50 skills</td><td>22.4 to 25.1 thousandths of a second</td><td><a href="../reference/research/nxdb58-packs.html">research/nxdb58-packs</a></td></tr><tr><td>Read such a pack in</td><td>125 to 153 thousandths of a second</td><td><a href="../reference/research/nxdb58-packs.html">research/nxdb58-packs</a></td></tr><tr><td>Consensus over 2,000 packs, all skills, first question after a start</td><td>272 to 281 thousandths of a second</td><td><a href="../reference/research/nxdb58-network-records.html">research/nxdb58-network-records</a></td></tr><tr><td>The same question after that</td><td>13.8 to 16.3 thousandths of a second</td><td><a href="../reference/research/nxdb58-network-records.html">research/nxdb58-network-records</a></td></tr></tbody></table></div>
+<p>The time a network needs is not included, and more packs make the consensus slower. These packs came from simulated
+agents. A collection from many real people does not exist yet.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li><code>nxdb body pack export</code> puts two signatures on each pack, unless you add <code>--no-pq</code>: Ed25519, and ML-DSA-65, which is
+made to hold against quantum computers (CWE-347).</li>
+<li>No publisher is trusted until you list the key (NIST AC-3).</li>
+<li>The key folder may not be inside the body, and new key files are made readable for their owner
+alone (CWE-732).</li>
+<li>No MCP tool exports or reads in a pack, so a model cannot do it with its tools. Only if you start the
+<a href="../api/mcp.html">MCP server</a> with <code>--pack-inbox</code> can the program that runs the model hand in packs. It takes them from
+that one folder, and names the trusted keys itself.</li>
+<li>The server stores a pack under its own hash and checks it again each time it hands it out (NIST SI-7).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>A signature shows who made a pack and that it is unchanged. It does not show that the routes are good.</li>
+<li>One person can make many keys. Votes, consensus and reputation are hints, not proof.</li>
+<li>The check for buttons such as Send knows English words only and looks at names, so an icon without a name passes.</li>
+<li>An app update can make a pack useless, because its screens no longer match.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Packs: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_pack.rs" rel="noopener noreferrer" class="src-link">body_pack.rs</a></li>
+<li>The collection and the votes: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_packs.rs" rel="noopener noreferrer" class="src-link">serve_packs.rs</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_votes.rs" rel="noopener noreferrer" class="src-link">serve_votes.rs</a></li>
+<li>Consensus and reputation: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/serve_consensus.rs" rel="noopener noreferrer" class="src-link">serve_consensus.rs</a>,
+<a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/body_reputation.rs" rel="noopener noreferrer" class="src-link">body_reputation.rs</a></li>
+<li>The study: <a href="../reference/research/nxdb58-network-records.html">network records, measured</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Read how to <a href="sharing-and-serving.html">run the server for other computers</a>, with encryption, or how
+<a href="integrity-and-signatures.html">signatures on files</a> work.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/sharing-between-agents.page"><code>site/content/learn/sharing-between-agents.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/experience-memory.html"><span>Previous</span>Learning from failures</a><a class="pager-next" href="../learn/credits.html"><span>Next</span>Credits and licences</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#make-a-pack-and-read-it-in">Make a pack and read it in</a></li><li class="toc-l2"><a href="#what-goes-into-a-pack-and-what-stays">What goes into a pack, and what stays</a></li><li class="toc-l2"><a href="#how-others-experience-is-treated">How others' experience is treated</a></li><li class="toc-l2"><a href="#a-server-that-collects-packs">A server that collects packs</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seals and signatures · NEXUS Database</title>
+<meta name="description" content="A hash shows that a file was not changed. A signature shows who sealed it. Learn what each one proves, what it does not prove, and how to make a key, sign, check, replace a key and stop trusting one.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="Seals and signatures">
+<meta property="og:description" content="A hash shows that a file was not changed. A signature shows who sealed it. Learn what each one proves, what it does not prove, and how to make a key, sign, check, replace a key and stop trusting one.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html" aria-current="page">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Seals and signatures</span></p>
+<article class="content prose">
+<h1 id="seals-and-signatures">Seals and signatures</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Signing, checking, revoking and replacing a key have tests and were run on Linux for this page; keeping the key file for your account alone was also checked on Windows.</span></p><p class="meta-links"><a class="pill" href="../tutorials/sign-and-verify.html">Follow along: Sign a file and check it on another computer</a><a class="pill" href="../reference/files/nxdb-partition-signature.html">Full document: Partition signature, key and trust files</a><a class="pill" href="../reference/features/partitions.html">Full document: Partition files, signatures and GGUF split/join</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">Wax seal and handwriting</p><div class="callout-body">
+<p>A jar with an unbroken lid tells you that nobody opened it since it was closed. It does not tell you who filled it. For
+that you look at the label and ask if you know the handwriting. In <code>nxdb</code> the lid is a <em>hash</em> and the handwriting is a
+<em>signature</em>. The lid is on every file without your doing. The handwriting is only there if someone signs, and it helps
+only if you know whose handwriting to expect.</p>
+</div></aside>
+<h2 id="try-both">Try both</h2>
+<p>Take any partition file. This one comes from <a href="partition-files.html">the guide about partition files</a>; with your own
+files inside, your numbers differ:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, root shortened"><div class="code-title">answer, root shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">200071</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f503c864...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Nobody damaged this file. To add who made it, make a key and sign:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key keys
+nxdb sign recipes.nxdbp --key-dir keys --label <span class="hljs-string">&quot;from my laptop&quot;</span></code></pre></div>
+<p><code>nxdb key</code> makes a pair of keys in the folder <code>keys</code> and prints the <em>public</em> one, 64 letters and digits. The <em>private</em>
+key stays in the file <code>keys/nxdb-signing.key</code> and is never shown. Whoever has that file can sign as you, so keep it to
+yourself. <code>nxdb sign</code> writes the small file <code>recipes.nxdbp.sig</code> and leaves <code>recipes.nxdbp</code> as it is. If that <code>.sig</code> file
+is already there, it stops with <code>exists</code>: delete the old one, or choose another name with <code>--out</code>.</p>
+<p>Send both files to a friend, and the public key by another way, for example by phone. They put your public key at the end
+of this line:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust PUBLIC-KEY-HERE</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;f503c864...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;signature&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;label&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;from my laptop&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;publisher&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;85849ccf...&quot;</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Look for the part named <code>signature</code>. Only <code>--sig</code> makes the program check who signed. A plain <code>nxdb verify</code> checks the
+lid, not the handwriting.</p>
+<h2 id="how-one-hash-covers-a-whole-file">How one hash covers a whole file</h2>
+<figure class="diagram"><a class="only-dark" href="../diagrams/ced53176b8ef6b14-dark.svg" title="Open the diagram at full size"><img src="../diagrams/ced53176b8ef6b14-dark.svg" alt="Four blocks of a file each give a hash. Two hashes together give a new hash, and so on, until one root is left. The key signs the root." loading="lazy"></a><a class="only-light" href="../diagrams/ced53176b8ef6b14-light.svg" title="Open the diagram at full size"><img src="../diagrams/ced53176b8ef6b14-light.svg" alt="Four blocks of a file each give a hash. Two hashes together give a new hash, and so on, until one root is left. The key signs the root." loading="lazy"></a></figure>
+<p>A <em>hash</em> is a short number computed from data; the program uses SHA-256. A partition file is cut into blocks and each
+block has one. Two hashes together give a new hash, and this goes on until one is left: the <em>root</em>. This is called a
+Merkle tree. The names, kinds and sizes of the parts go into it as well. So one short root stands for the whole content,
+and still a reader can check a single block without reading the others.</p>
+<p>A <em>signature</em> is computed from the root with the private key. Everyone can check it with the public key, but nobody can
+make it without the private one. The program uses Ed25519, a common method. The time and the label are signed too, so
+they cannot be changed later.</p>
+<h2 id="what-each-one-proves">What each one proves</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Hash</th>
+<th>Signature from a key you trust</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Did the drive or the transfer damage the file?</td>
+<td>yes, it shows</td>
+<td>yes, it shows</td>
+</tr>
+<tr>
+<td>Did someone change the file on purpose?</td>
+<td>only if you know the right root from somewhere else</td>
+<td>yes, it shows</td>
+</tr>
+<tr>
+<td>Who sealed it?</td>
+<td>no answer</td>
+<td>the holder of that private key</td>
+</tr>
+<tr>
+<td>Is the text in it true or harmless?</td>
+<td>no answer</td>
+<td>no answer</td>
+</tr>
+<tr>
+<td>When was it sealed?</td>
+<td>no answer</td>
+<td>the time the signer wrote down</td>
+</tr>
+</tbody>
+</table></div>
+<p>The second line matters. A person who changes a file can compute all hashes again, and the new file is fine by itself. We
+made another file and checked it against the old signature:</p>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: signature check failed: root_mismatch</code></pre></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Answer</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>untrusted_key</code></td>
+<td>The signature may be fine, but you did not list this key</td>
+</tr>
+<tr>
+<td><code>root_mismatch</code></td>
+<td>The signature belongs to another file, or to an earlier state of this one</td>
+</tr>
+<tr>
+<td><code>bad_signature</code></td>
+<td>Someone changed the signature file, for example the label</td>
+</tr>
+<tr>
+<td><code>revoked_key</code></td>
+<td>You listed this key as no longer valid</td>
+</tr>
+<tr>
+<td><code>segment chunk 0 does not match its hash</code></td>
+<td>The file is damaged or was changed</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="keep-a-list-of-keys">Keep a list of keys</h2>
+<p>With more than one friend, write the public keys into a text file, one on each line. A line that starts with <code>#</code> is a
+note: whose key it is and since when.</p>
+<div class="code" data-lang="text" data-title="trusted.txt"><div class="code-title">trusted.txt</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"># a friend, since December 2026
+PUBLIC-KEY-HERE</code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust-file trusted.txt</code></pre></div>
+<p><strong>A key was stolen.</strong> Put it into a second file and name that too. A key on this list is refused, also if it is still on
+the first one:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust-file trusted.txt --revoke-file revoked.txt</code></pre></div>
+<p><strong>You want a new key.</strong> This makes one, removes the old one and writes a note that both keys signed:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key rotate keys --out rotation.json</code></pre></div>
+<p>Give <code>rotation.json</code> to your friends. They still list the old key and add the note. Here <code>new.nxdbp</code> stands for a file
+that you signed with the new key:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify new.nxdbp --sig new.nxdbp.sig --trust OLD-PUBLIC-KEY-HERE --rotation rotation.json</code></pre></div>
+<p>New files are then accepted, and so are old files signed before the change. A signature by the old key with a later date
+is refused with <code>retired_key</code>. The note does not work for a stolen key: once your friends have revoked the old key, they
+must put the new one into their list themselves.</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sign.rs#L56"><code>MAX_LABEL</code></a></td><td><code>128</code></td><td>Longest signer label.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sign.rs#L58"><code>MAX_TRUSTED</code></a></td><td><code>1000</code></td><td>Most trusted keys accepted at once.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sign.rs#L60"><code>MAX_TRUST_FILE</code></a></td><td><code>256 * 1024</code></td><td>Largest trust file read.</td></tr></tbody></table></div>
+<h2 id="sign-more-than-one-file">Sign more than one file</h2>
+<p>A signature belongs to one file. For a whole store, make a signed snapshot: it holds a signed list of all files. The
+<a href="sharing-and-serving.html">sharing guide</a> shows how. For several stores, sign the list that <code>nxdb db</code> keeps, the file
+<code>catalog.nxdbp</code>; <code>nxdb db verify FOLDER --full</code> then compares the stores with that list. After every change the lists and
+files are written again, and the old signature no longer fits. Then you sign again.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Without a key you list, no signature is accepted (CWE-347).</li>
+<li>The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).</li>
+<li>A signature dated more than five minutes in the future is refused.</li>
+<li>Signature files and notes are only written under new names, never over an old file (CWE-367).</li>
+<li>After the full read the program compares the signed root once more with the file it has just read.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>Nothing is encrypted. Signed files can be read by everyone who has them.</li>
+<li>The private key has no password. Protect the folder and keep a backup in a safe place.</li>
+<li>The signer writes the time. A thief with your key can write an earlier one. So a stolen key must be revoked; making a
+new one is not enough.</li>
+<li>Your friends learn about a stolen key only when you send them the new list. The program asks nobody on the internet.</li>
+<li>There is no end date for a signature.</li>
+<li><code>nxdb sign</code> checks the list in the file, not every block. Run <code>nxdb verify</code> before you sign.</li>
+<li>Ed25519 is not made to withstand future quantum computers.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Hashes and the root: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/partition.rs" rel="noopener noreferrer" class="src-link">partition.rs</a></li>
+<li>Keys, signatures, lists: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/sign.rs" rel="noopener noreferrer" class="src-link">sign.rs</a></li>
+<li>Replacing a key: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/key_rotation.rs" rel="noopener noreferrer" class="src-link">key_rotation.rs</a></li>
+<li>Owner-only files on Windows: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/winacl.rs" rel="noopener noreferrer" class="src-link">winacl.rs</a></li>
+<li>All fields of the files: <a href="../reference/files/nxdb-partition-signature.html">signature, key and trust files</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Do it with two folders that play two computers in the <a href="../tutorials/sign-and-verify.html">signing tutorial</a>.</p>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/integrity-and-signatures.page"><code>site/content/learn/integrity-and-signatures.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/sharing-and-serving.html"><span>Previous</span>Serving and sharing a store</a><a class="pager-next" href="../learn/safety-guards.html"><span>Next</span>Safety guards outside the model</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-both">Try both</a></li><li class="toc-l2"><a href="#how-one-hash-covers-a-whole-file">How one hash covers a whole file</a></li><li class="toc-l2"><a href="#what-each-one-proves">What each one proves</a></li><li class="toc-l2"><a href="#keep-a-list-of-keys">Keep a list of keys</a></li><li class="toc-l2"><a href="#sign-more-than-one-file">Sign more than one file</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

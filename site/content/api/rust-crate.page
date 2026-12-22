@@ -1,0 +1,328 @@
+---
+title: Rust library
+description: How to add the nxdb library to a Rust program, the functions most programs need, every public module in one sentence, and what may still change.
+group: Library
+order: 10
+status: tested
+status_note: The functions shown with their parameters were compiled and run on Linux with Rust 1.97. The library's own tests run on Linux with every change.
+ref: docs/features/partitions.md, docs/features/composer.md, docs/features/store-edits.md
+---
+# Rust library
+
+NEXUS Database is a library with a command on top. In Rust such a library is called a *crate*. This one is named `nxdb`,
+like the command. This page says how to add it, what is in it, and what can still change.
+
+:::plain A kitchen instead of a menu
+The command is a menu: you order a finished dish. The library is the kitchen behind it. You can cook every dish of the
+menu, and a few that are not on it. You also have to know which drawer to open. Most programs need only a handful of
+drawers; the long list further down is there for looking things up.
+:::
+
+## At a glance
+
+| Question | Answer |
+|---|---|
+| Version | 0.1.0, the first one. The numbered states so far are called alpha, which means early. See [what may change](#what-is-stable) |
+| Licence | MIT or Apache 2.0, as you like |
+| Where to get it | From the repository. It is not on crates.io, the public shelf for Rust libraries |
+| Rust version | 1.89 or newer. The automatic tests use 1.97.0 |
+| Also needed | A C compiler, for the parts that sign, encrypt and compress |
+| Optional parts | None. You always get the whole library |
+| Other libraries it brings | [Cargo.toml](repo:crates/nxdb/Cargo.toml) names each one with an exact version and the reason |
+
+## Add it to your program
+
+Put this into the `Cargo.toml` of your project. `COMMIT` stands for the long number of one fixed state of the repository.
+`git ls-remote https://github.com/Shatoshinakamoto/nexus-database HEAD` prints the newest.
+
+```toml title="Cargo.toml"
+[dependencies]
+nxdb = { git = "https://github.com/Shatoshinakamoto/nexus-database", rev = "COMMIT" }
+
+[profile.release]
+overflow-checks = true
+```
+
+The last line makes a number that grows too large stop the program instead of starting again at zero. NEXUS Database is
+built that way, but a library follows the settings of the program that uses it. The
+[example program](../examples/rust-library.html) explains each line and runs from start to end.
+
+## The functions most programs need
+
+Nearly every function gives back a `Result`: either the answer or a reason in plain words. None of them is `async`. A
+call returns when the work is done, so an `async` program should call them on a thread of their own.
+
+### Open a store and ask
+
+```rust title="nxdb::store and nxdb::compose"
+// The folder, and how many MB of memory the sketches may take (DEFAULT_SKETCH_RAM_MB = 1024).
+Store::open(dir: &Path, sketch_ram_mb: u64) -> Result<Store, String>
+
+// Finds, ranks and shortens. The answer holds the pieces with their sources.
+compose(store: &Store, q: &str, cfg: &ComposeCfg) -> Result<Composed, String>
+
+// The same answer as text for a model, with a first line that says it is data.
+render(c: &Composed) -> String
+```
+
+Several threads can share one opened `Store`. `ComposeCfg::default()` gives the settings of `nxdb compose`. These are the
+upper limits:
+
+```gen consts names=MAX_BUDGET_TOKENS,MAX_PARTITIONS_READ,MAX_CHUNKS,MAX_QUESTION_BYTES file=crates/nxdb/src/compose.rs
+```
+
+`Composed` also has `partitions_unreadable`. Above zero, a file was damaged or missing, and its texts are not in the
+answer.
+
+### Find exact words
+
+```rust title="nxdb::store"
+// The documents that hold these words in this order, at most `limit` of them.
+Store::query(&self, q: &str, max_sketch: usize, k: usize, limit: usize, read_topics: bool) -> QueryReport
+```
+
+`max_sketch` is the largest number of files the sketches may name before the router goes by topic instead, and `k` is how
+many topics it then looks at. `compose` uses 64 and 20. With `read_topics` the files of those topics are read too. When
+no document holds all your words in this order, `query` also looks for the rarest group of neighbouring words among
+them, but only in files that it has not read yet. For a whole question in plain words, leave `read_topics` at `false`, or
+better take `compose`.
+
+This function gives back no `Result`, so look yourself. If `router_error` is set, the list of words is damaged and the
+empty answer means nothing. `partitions_unreadable` names files that were damaged or missing.
+
+### Build a store
+
+```rust title="nxdb::store"
+// A JSONL file with one document per line, and a folder that must not exist yet.
+build(corpus: &Path, out: &Path, sketch_bits: u32) -> Result<BuildReport, String>
+```
+
+For `sketch_bits` take `nxdb::router::DEFAULT_SKETCH_BITS`, which is 4. The
+[first tutorial](../tutorials/quickstart-store.html) shows the lines of the input file.
+
+### Teach and forget
+
+```rust title="nxdb::store"
+EditStore::open(dir: &Path) -> Result<EditStore, String>
+
+// `leaf` is the topic, such as "home/kitchen/bread". Without an `id` the store picks one.
+EditStore::teach_with_source(&mut self, leaf: &str, text: &str, id: Option<u64>, source: Option<&str>)
+    -> Result<EditReport, String>
+
+EditStore::forget(&mut self, id: u64) -> Result<EditReport, String>
+```
+
+An `EditStore` reads less than a `Store` when it opens, but it cannot answer questions. A `Store` that was open before
+the edit must be opened again. Until then the texts of the changed file are missing from its answers.
+
+### Check one file
+
+```rust title="nxdb::partition"
+PartitionReader::open(path: &Path) -> Result<PartitionReader, PartitionError>
+
+// Reads every block and compares it with its hash. Gives the number of segments and of bytes.
+PartitionReader::verify_all(&mut self) -> Result<(usize, u64), PartitionError>
+```
+
+### Ask a server
+
+[`NxdbClient`](repo:crates/nxdb/src/serve.rs) in `nxdb::serve` talks to [nxdb serve](http.html). Use
+`NxdbClient::with_tls` for every address except `127.0.0.1`, so that the token is encrypted on its way.
+
+## Every public module
+
+A *module* is one drawer of the library, and each has a file of the same name. **A star means that no command, no agent
+tool and no web address uses the module.** Only a Rust program can reach it.
+
+### Stores and answers
+
+| Module | What it is for |
+|---|---|
+| [store](repo:crates/nxdb/src/store.rs) | Build, open, ask, teach, forget, compact, look back |
+| [compose](repo:crates/nxdb/src/compose.rs) | Rank texts, shorten them, fit them into a budget |
+| [router](repo:crates/nxdb/src/router.rs) | Pick the few files worth reading |
+| [explain](repo:crates/nxdb/src/explain.rs) | Say why a question led to these files |
+| [words](repo:crates/nxdb/src/words.rs) | Word counts per topic, looked up one word at a time |
+| [sliced](repo:crates/nxdb/src/sliced.rs) | Read the sketches from the drive when they do not fit into memory |
+| [cache](repo:crates/nxdb/src/cache.rs) | Keep files that were already read and checked |
+| [op](repo:crates/nxdb/src/op.rs) | One store operation, asked and answered as JSON |
+| [knowledge_branch](repo:crates/nxdb/src/knowledge_branch.rs) | Named versions of a list of documents: compare, merge |
+| [branch_apply](repo:crates/nxdb/src/branch_apply.rs) | Bring a store to the state of such a version |
+| [notebook](repo:crates/nxdb/src/notebook.rs) | Answers from chosen documents, with source marks set by the program |
+| [roles](repo:crates/nxdb/src/roles.rs) | Import descriptions of specialists and pick one for a task |
+| [lessons](repo:crates/nxdb/src/lessons.rs) | Remember errors and what fixed them |
+| [tools](repo:crates/nxdb/src/tools.rs) | Pick the few tools a request needs |
+| [tiers](repo:crates/nxdb/src/tiers.rs) | Hot, warm and archive folders |
+| [catdb_bridge](repo:crates/nxdb/src/catdb_bridge.rs) | A list of a store's texts for readers of an older format |
+| [knowledge](repo:crates/nxdb/src/knowledge.rs)\* | Move confirmed notes to long-term files; documents by library and version |
+| [distil](repo:crates/nxdb/src/distil.rs)\* | Store an answer of a larger model after your own check accepts it |
+| [lightning_route](repo:crates/nxdb/src/lightning_route.rs)\* | A second way to walk a topic tree; a licence filter for source code |
+
+### Files, proofs and copies
+
+A *sealed file* is a [partition file](../learn/partition-files.html), ending in `.nxdbp`. It holds a hash of each of its
+blocks.
+
+| Module | What it is for |
+|---|---|
+| [partition](repo:crates/nxdb/src/partition.rs) | Write and read sealed files, block by block |
+| [sign](repo:crates/nxdb/src/sign.rs) | Sign a file and check a signature |
+| [key_rotation](repo:crates/nxdb/src/key_rotation.rs) | Hand over from an old signing key to a new one |
+| [keyseal](repo:crates/nxdb/src/keyseal.rs) | Lock a key with the Windows account; Windows only |
+| [audit_chain](repo:crates/nxdb/src/audit_chain.rs) | The log of `nxdb serve`, as a chain of hashes |
+| [catalog](repo:crates/nxdb/src/catalog.rs) | One list over the files of a database |
+| [snapshot](repo:crates/nxdb/src/snapshot.rs) | A read-only copy of a store to hand out, and its client |
+| [snapshot_server](repo:crates/nxdb/src/snapshot_server.rs) | The server for such a copy |
+| [snapshot_bench](repo:crates/nxdb/src/snapshot_bench.rs) | Measure reading from such a copy |
+| [replica](repo:crates/nxdb/src/replica.rs) | Read many files at once; copy partition files |
+| [sweep_slices](repo:crates/nxdb/src/sweep_slices.rs) | Give out all files in order, best first, with a receipt |
+| [nxm_interop](repo:crates/nxdb/src/nxm_interop.rs) | Pack folders into one `.nxm` file |
+| [partition_map](repo:crates/nxdb/src/partition_map.rs)\* | Read a sealed file through a memory map; each block is checked at its first use |
+| [sharing](repo:crates/nxdb/src/sharing.rs)\* | Store equal parts of several models once |
+| [branch_proof](repo:crates/nxdb/src/branch_proof.rs)\* | Versions in memory; proofs for citations |
+| [autopilot_redact](repo:crates/nxdb/src/autopilot_redact.rs)\* | Suggest a tier; take secrets out of a text as far as it knows their form |
+
+### Servers
+
+| Module | What it is for |
+|---|---|
+| [serve](repo:crates/nxdb/src/serve.rs) | The web server and its client |
+| [serve_tenants](repo:crates/nxdb/src/serve_tenants.rs) | Several groups of users with their own folders and limits |
+| [serve_packs](repo:crates/nxdb/src/serve_packs.rs) | Exchange packs of agent skills |
+| [serve_votes](repo:crates/nxdb/src/serve_votes.rs) | Votes on packs: did it work? |
+| [serve_consensus](repo:crates/nxdb/src/serve_consensus.rs) | Steps on which several packs agree |
+| [serve_embodied](repo:crates/nxdb/src/serve_embodied.rs) | A directory of machines and their record |
+| [serve_witness](repo:crates/nxdb/src/serve_witness.rs) | Heads of receipt logs and lists of withdrawn keys |
+| [mcp](repo:crates/nxdb/src/mcp.rs) | The [tool server for agents](mcp.html) |
+| [mcp_body](repo:crates/nxdb/src/mcp_body.rs), [mcp_lessons](repo:crates/nxdb/src/mcp_lessons.rs) | Its tools for agent memory and for lessons |
+
+### Models
+
+| Module | What it is for |
+|---|---|
+| [model](repo:crates/nxdb/src/model.rs) | A GGUF model as records with keys, and back |
+| [gguf](repo:crates/nxdb/src/gguf.rs) | Put a GGUF file into a sealed file, and back |
+| [formats](repo:crates/nxdb/src/formats.rs) | The same for other model formats |
+| [lineage](repo:crates/nxdb/src/lineage.rs) | Merge or grow models and record their parents |
+| [growth_caps](repo:crates/nxdb/src/growth_caps.rs) | Limits for size and free space |
+| [engram_nvme_table](repo:crates/nxdb/src/engram_nvme_table.rs) | A lookup table on a fast drive |
+| [decision](repo:crates/nxdb/src/decision.rs) | Does a stated confidence match how often it was right? |
+| [escalate](repo:crates/nxdb/src/escalate.rs) | When a small model should ask a larger one, once |
+| [feasibility](repo:crates/nxdb/src/feasibility.rs) | How fast a model can run at best on given hardware |
+| [safetensors](repo:crates/nxdb/src/safetensors.rs)\* | Read `.safetensors` files and put them into a sealed file |
+| [lookup](repo:crates/nxdb/src/lookup.rs)\* | Read rows and experts of a model by key |
+| [hetero](repo:crates/nxdb/src/hetero.rs)\* | Note the kind of each model part; many models in one folder |
+| [bundle](repo:crates/nxdb/src/bundle.rs)\* | A simpler form of the same idea |
+| [families](repo:crates/nxdb/src/families.rs)\* | Stored states, packed weights and adapters for special model kinds |
+| [imagegen](repo:crates/nxdb/src/imagegen.rs)\* | Caches and adapters for models that make images |
+| [vision](repo:crates/nxdb/src/vision.rs)\* | Store images by their hash and find similar ones |
+| [selftrain](repo:crates/nxdb/src/selftrain.rs)\* | Training examples and signed steps you can undo; it trains nothing itself |
+| [self_train](repo:crates/nxdb/src/self_train.rs)\* | A simpler form of the same |
+
+### Drives
+
+| Module | What it is for |
+|---|---|
+| [storage](repo:crates/nxdb/src/storage.rs) | Which kind of drive is this, and how fast does it read? |
+| [windisk](repo:crates/nxdb/src/windisk.rs) | The same question on Windows; Windows only |
+| [write_probe](repo:crates/nxdb/src/write_probe.rs) | How fast does it write? |
+| [wear](repo:crates/nxdb/src/wear.rs) | A daily limit for writing, to spare flash drives |
+| [placement](repo:crates/nxdb/src/placement.rs) | Which file belongs on which drive |
+| [bandwidth_aware_planner](repo:crates/nxdb/src/bandwidth_aware_planner.rs) | The same, reckoned by speed instead of size |
+| [adaptive_io_and_guards](repo:crates/nxdb/src/adaptive_io_and_guards.rs) | Read plans per kind of drive; topic guards |
+| [colibri_northpole_tiering](repo:crates/nxdb/src/colibri_northpole_tiering.rs)\* | A few formulas for choosing a tier |
+
+### Safety
+
+| Module | What it is for |
+|---|---|
+| [guards](repo:crates/nxdb/src/guards.rs) | Rules for questions and answers, outside the model |
+| [safeguards](repo:crates/nxdb/src/safeguards.rs) | Look through a model's description or its training data |
+| [safeguard_signing](repo:crates/nxdb/src/safeguard_signing.rs) | Sign the report of such a look |
+
+### Memory of an agent
+
+An *agent* is a program in which a language model does things for you. Its memory is one folder, the *body*.
+
+| Module | What it is for |
+|---|---|
+| [body](repo:crates/nxdb/src/body.rs) | The folder itself: one journal for everything below |
+| [body_records](repo:crates/nxdb/src/body_records.rs) | The shared place for small records |
+| [body_ledger](repo:crates/nxdb/src/body_ledger.rs), [body_done](repo:crates/nxdb/src/body_done.rs), [body_explain](repo:crates/nxdb/src/body_explain.rs) | Tasks; what counts as done; the story of one task |
+| [body_atlas](repo:crates/nxdb/src/body_atlas.rs), [body_resolve](repo:crates/nxdb/src/body_resolve.rs) | Screens and the ways between them; find a button that was renamed |
+| [body_skills](repo:crates/nxdb/src/body_skills.rs), [body_competence](repo:crates/nxdb/src/body_competence.rs), [body_gaps](repo:crates/nxdb/src/body_gaps.rs) | Learned steps; how often they worked; what it cannot do yet |
+| [body_trails](repo:crates/nxdb/src/body_trails.rs), [body_waits](repo:crates/nxdb/src/body_waits.rs) | Things used together; how long to wait after an action |
+| [body_code](repo:crates/nxdb/src/body_code.rs), [codescan](repo:crates/nxdb/src/codescan.rs) | A map of source code, and the readers that make it |
+| [body_affordance](repo:crates/nxdb/src/body_affordance.rs), [body_effector](repo:crates/nxdb/src/body_effector.rs) | What an action did before; the cheapest way to act |
+| [body_saga](repo:crates/nxdb/src/body_saga.rs), [body_saga_fs](repo:crates/nxdb/src/body_saga_fs.rs), [body_rehearsal](repo:crates/nxdb/src/body_rehearsal.rs) | Steps with their undo; the same for files; try on a copy first |
+| [body_receipts](repo:crates/nxdb/src/body_receipts.rs), [body_witness](repo:crates/nxdb/src/body_witness.rs) | Signed notes on actions; a second machine confirms |
+| [body_vault](repo:crates/nxdb/src/body_vault.rs) | Private values, used by name instead of by value |
+| [body_preferences](repo:crates/nxdb/src/body_preferences.rs), [body_prospective](repo:crates/nxdb/src/body_prospective.rs), [body_curiosity](repo:crates/nxdb/src/body_curiosity.rs) | Likes and dislikes; "when this happens, do that"; what to explore next |
+| [body_doctwin](repo:crates/nxdb/src/body_doctwin.rs) | A document as cells and sections |
+| [body_schema](repo:crates/nxdb/src/body_schema.rs), [body_world](repo:crates/nxdb/src/body_world.rs) | The parts of this machine; devices and their states |
+| [body_voice](repo:crates/nxdb/src/body_voice.rs), [body_vocal](repo:crates/nxdb/src/body_vocal.rs), [body_turn_taking](repo:crates/nxdb/src/body_turn_taking.rs) | Voices with consent; small sounds; when a speaker has finished |
+| [body_pack](repo:crates/nxdb/src/body_pack.rs), [body_directory](repo:crates/nxdb/src/body_directory.rs), [body_reputation](repo:crates/nxdb/src/body_reputation.rs) | Signed packs of skills; signed notices of what a machine can do; its record |
+| [body_demo](repo:crates/nxdb/src/body_demo.rs)\* | Turn a shown sequence into a skill |
+| [body_episodes](repo:crates/nxdb/src/body_episodes.rs)\* | Pictures and sounds it met before |
+
+### Lists and trials
+
+These three do much less than their names say. Do not build on them.
+
+| Module | What is really in it |
+|---|---|
+| [universal_matrix](repo:crates/nxdb/src/universal_matrix.rs)\* | Counts the cells of a planning grid. Its result says itself that no behaviour was checked |
+| [decentralized_sync_and_interop](repo:crates/nxdb/src/decentralized_sync_and_interop.rs)\* | Decides which ways of copying a consent allows, but copies nothing |
+| [polyglot_replication_and_dream_store](repo:crates/nxdb/src/polyglot_replication_and_dream_store.rs)\* | A list of names and a small ledger in memory, without network code |
+
+## Read all the details
+
+The functions carry comments in the code. This makes web pages from them, in a copy of the repository:
+
+```sh
+cargo doc --release --locked --no-deps -p nxdb
+```
+
+Open `target/doc/nxdb/index.html` afterwards. The warnings about links that `cargo` prints do no harm.
+
+## What is stable
+
+| Part | What you can count on |
+|---|---|
+| File formats | Sealed files and the router file of a store carry the name of their format, such as `nxdb-partition-v1`. A file with an unknown name is refused, not guessed at |
+| Functions and types | Nothing is promised. At 0.1.0 a name or a parameter can change at any time, so fix the commit |
+| Texts of errors | They can change. Most errors are plain text, so do not make your program depend on the wording |
+| Starred modules | The same. They have tests of their own, but no command uses them, so they have been used least |
+
+The [change log](doc:docs/CHANGELOG.md) lists what was changed.
+
+## Code without memory checks
+
+Rust checks at build time that a program uses memory correctly. Inside `unsafe` blocks a person has to do that. The
+library has such blocks in seven files:
+
+| File | What for |
+|---|---|
+| [storage.rs](repo:crates/nxdb/src/storage.rs) | A piece of memory with exact borders, for the speed test |
+| [partition_map.rs](repo:crates/nxdb/src/partition_map.rs)\* | The memory map |
+| [growth_caps.rs](repo:crates/nxdb/src/growth_caps.rs) | Ask the system for free space |
+| [body_pack.rs](repo:crates/nxdb/src/body_pack.rs) | Ask the system which user runs the program |
+| [keyseal.rs](repo:crates/nxdb/src/keyseal.rs), [windisk.rs](repo:crates/nxdb/src/windisk.rs), [winacl.rs](repo:crates/nxdb/src/winacl.rs) | Calls to Windows; not built elsewhere |
+
+The libraries for signing, encryption and compression bring their own `unsafe` blocks and C code.
+
+:::honest What to know before you build on it
+- The library is young: this is its first version, and nothing about its functions is promised yet.
+- Our automatic tests run on Linux. The programs for Windows and macOS are built from the same code.
+- It trusts your program. Which folder is opened, and who may teach or forget, is for you to decide. The library does not
+  ask.
+- Opening a store can write to it: if an edit was cut off by a crash, the next opening finishes it.
+- Network connections are made in three modules only: `serve`, `snapshot` and `snapshot_server`, and only when you call
+  them. One part of `store`, the document converter, starts another program.
+:::
+
+## Next
+
+- [Use the library from Rust](../examples/rust-library.html): a complete program.
+- [Commands](cli.html), [web addresses](http.html) and [agent tools](mcp.html): the ways in without Rust.
+- [How NEXUS Database works](../learn/architecture.html).

@@ -36,7 +36,8 @@ mcp 2.3.0, anyio 4.16.0, httpx 0.29.0, pydantic 2.14.4, pydantic-core 2.50.5. Re
 
 ## What it checks
 
-initialize (version `2025-06-18`, tools capability), tools/list (six tools, all `readOnlyHint`), store list, store
+initialize (version `2025-06-18`, tools capability), tools/list (the six basic tools are there, and every listed
+tool says `readOnlyHint`; newer tools may be listed too), store list, store
 query, five refusals (unknown store, unknown argument, k out of range, `../` traversal, absolute path), optional chunk
 verify, and that the server still answers after the refusals.
 

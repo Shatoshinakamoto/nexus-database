@@ -98,8 +98,8 @@ size differs from its chunk, a zstd frame larger than the chunk plus a small mar
 of the file. `codec` is reserved: callers cannot set it as an attribute. zstd is built without its legacy decoders.
 Old nxdb builds refuse compressed manifests (unknown `frames` field) instead of misreading them.
 
-Not covered yet: key revocation lists and expiry (remove a key from the trust list to stop trusting it), and
-signatures inside the partition file itself (the detached file keeps the partition format unchanged and allows
+Keys can be revoked: `nxdb verify` takes `--revoke HEX` and `--revoke-file FILE`, and a revoked key is refused even when
+it is on the trust list. Not covered yet: an expiry date for keys, and signatures inside the partition file itself (the detached file keeps the partition format unchanged and allows
 several signers).
 
 Licences: the tool moves bytes and does not change a model's licence. Do not commit or share partitions of weights
@@ -150,7 +150,8 @@ library built by `cc`). OSV and cargo-audit on 2026-12-21: no advisories.
 
 - Signatures prove who signed, not that the content is good or allowed: a trusted key can sign a bad model. Keep
   the trust list short, and keep licence rules (no redistributing TwIL-8B weights) regardless of signatures.
-- No revocation or expiry yet; a stolen key stays valid until every reader removes it from their trust list.
+- Keys do not expire, and nobody is told about a stolen key by itself: every reader has to add it to their revocation
+  list (`--revoke`, `--revoke-file`) or take it off their trust list.
 - Space: each segment starts on a 4096-byte boundary, so a split model is slightly larger than the GGUF (TwIL-8B:
   see [research/twil-8b.md](../research/twil-8b.md)). The importer reserves manifest space up front from the file
   size; `finish` fails cleanly if a hand-built manifest outgrows it.

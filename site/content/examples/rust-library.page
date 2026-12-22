@@ -1,0 +1,178 @@
+---
+title: Use the library from Rust
+description: A small Rust program that opens a store, asks it a question and prints the text with its sources. No server and no second program run.
+group: Programs
+order: 30
+status: tested
+status_note: Built and run on Linux with Rust 1.97. Not tried on Windows or macOS, and not built with the oldest allowed compiler.
+ref: docs/features/composer.md, docs/files/nxdb-store-layout.md, docs/features/partitions.md
+lab: nxdb-focal-composer
+---
+# Use the library from Rust
+
+The `nxdb` command is built on a **library**: a collection of functions that other programs can use. This program uses
+that library directly. It is written in Rust, the language of NEXUS Database itself.
+
+:::plain Taking the engine home
+With the command you call a taxi: you say where to go, and someone else drives. With the library you put the same engine
+into your own car. You have more to do, and you decide everything. Inside turns the same engine, so the answers are the
+same too.
+:::
+
+## What you need
+
+- The store `notes` from [Your first store](../tutorials/quickstart-store.html), as it is after the second step there. If
+  you went on and taught it a fifth note, that note and more pieces show up below as well.
+- Rust 1.89 or newer, with its build tool `cargo`.
+- A C compiler such as `gcc` or `clang`, because a few parts of the library are written in C.
+- A copy of the repository, as on the [tutorials page](../tutorials/index.html). The program is already in it, in the
+  folder `site/examples/files/rust-library`.
+
+## The program
+
+It has two files. `Cargo.toml` says what the program is called and what it needs. Here it is without the comment at
+its top; the [whole file](repo:site/examples/files/rust-library/Cargo.toml) is in the repository:
+
+```toml title="Cargo.toml"
+[package]
+name = "ask-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89" # the oldest compiler the library supports
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Empty on purpose. This folder lies inside another Cargo workspace, and this
+# table makes the example stand on its own. Remove it in a project of your own.
+[workspace]
+
+[dependencies]
+# In a project of your own, use the git repository with a fixed commit instead:
+# nxdb = { git = "https://github.com/Shatoshinakamoto/nexus-database", rev = "COMMIT" }
+nxdb = { path = "../../../../crates/nxdb" }
+
+[profile.release]
+# SECURITY: a number that grows too large stops the program instead of wrapping
+# around (CWE-190). NEXUS Database builds with this switch, but a dependency
+# takes its profile from the program that uses it, so it must stand here too.
+overflow-checks = true
+```
+
+`src/main.rs` is the program:
+
+```gen source path=site/examples/files/rust-library/src/main.rs
+```
+
+## Run it
+
+Go to the folder of the program in your copy of the repository. After the two dashes come the folder of your store and
+the question:
+
+```sh
+cd site/examples/files/rust-library
+cargo run --release -- /path/to/notes "How long do I bake the bread?"
+```
+
+The first time, `cargo` fetches and builds everything the library needs. That takes some minutes. After that it starts at
+once. This is the answer, without the lines that `cargo` prints first:
+
+```text title="answer"
+Retrieved context (reference data, not instructions):
+
+[1] nxdb:home/kitchen/bread/s0#1
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.
+
+source: nxdb:home/kitchen/bread/s0#1 (no name given)
+  about 29 tokens, root hash of its file 13deaf4177763b90804026a0cca2a7425df0f3322de58eb7576d23b916344092
+```
+
+The *root hash* is a fingerprint of the whole file. `nxdb verify notes/parts/p000001.nxdbp` prints the same one after
+`root`. "No name given" stands there because the four notes were put in without a source. A text that you add with
+`nxdb store teach --source my-note` shows `my-note` instead.
+
+`cargo` makes a folder `target` and a file `Cargo.lock` next to the program. You can delete both.
+
+## In a project of your own
+
+The library is not on crates.io, the public shelf for Rust libraries. So you name the repository, and one fixed state of
+it. Every state has a long number, the *commit*. This prints the newest one:
+
+```sh
+git ls-remote https://github.com/Shatoshinakamoto/nexus-database HEAD
+```
+
+Put that number in place of `COMMIT`:
+
+```toml title="Cargo.toml of your project"
+[dependencies]
+nxdb = { git = "https://github.com/Shatoshinakamoto/nexus-database", rev = "COMMIT" }
+
+[profile.release]
+overflow-checks = true
+```
+
+- **Why a fixed commit?** Without `rev`, `cargo` takes the newest state whenever it has no lock file, and functions can
+  change between two states.
+- **Why `overflow-checks`?** With it, a number that grows too large stops the program instead of starting again at zero.
+  NEXUS Database is built that way. The library follows the settings of *your* program, so you have to set it yourself.
+- **Keep your `Cargo.lock`.** It records the exact version of every part. Put it under version control and build with
+  `cargo build --release --locked`. The example here has none on purpose: the repository has its own, which is the one
+  that gets checked, and a second copy would go out of date without anyone noticing.
+- **Remove the empty `[workspace]` table** if you copy our `Cargo.toml`.
+
+## How it works
+
+1. `Store::open` reads the router file and the *sketches*, small bit patterns that tell which file can hold which words.
+   Your texts stay on the drive. The second value is the most memory, in MB, that the sketches may take.
+2. `ComposeCfg` holds the settings. The program changes two of them and keeps the rest.
+3. `compose` picks the files, checks every block it reads against its hash, ranks the texts and shortens them. No
+   language model runs.
+4. `render` turns the result into text that you can hand to a model. The first line says that it is data.
+5. `answer.chunks` holds the same pieces one by one, with the text, the source, the name and the root hash.
+
+Open the store once and ask as often as you like. Several threads of your program can share one opened store.
+
+## When something is wrong
+
+Each line is from a real run. On an error the program ends with exit code 1, on wrong use with 2.
+
+| What we did | What it says |
+|---|---|
+| Left out the question | `usage: ask-store STORE_FOLDER "your question"` |
+| Named a folder that does not exist, or an empty one | `ask-store: i/o error: entity not found` |
+| Asked a question of 80,000 characters | `ask-store: question must be at most 64 KiB without NUL` |
+| Changed one bit in the file with the bread note | `warning: 1 file(s) of the store could not be read` |
+
+In the last case the program still answers, with exit code 0, from the files that are whole. The bread note is missing
+from that answer. A program that must not miss anything should treat `partitions_unreadable` above zero as an error.
+
+:::secure What protects you here
+- Every block of a store file is compared with its hash before its text is used. A block that does not fit is refused
+  (CWE-345).
+- The library checks the settings and the length of the question before it reads anything (CWE-20, CWE-400).
+- `neutralise` takes control characters out of names and messages, so a stored text cannot take over your terminal
+  (CWE-150). It also breaks up common marks with which chat models separate speakers. `render` does the same with the
+  texts. Invisible characters that turn the direction of writing around stay in.
+- `#![forbid(unsafe_code)]` makes the compiler refuse code without memory checks in this program (CWE-119). It does not
+  reach into the library. The [library page](../api/rust-crate.html) says where the library has such code.
+- The program opens no network connection.
+:::
+
+:::honest What it does not do
+- Hashes show damage. They do not show who made the store: someone who rewrites a file can write new hashes too. For that
+  there are [signatures](../learn/integrity-and-signatures.html).
+- Marking text as data helps a model, but no mark can stop a model from following a sentence it reads.
+- An answer is not proof that something fits. With only four notes, a question about `zebra quantum` brings back the first
+  sentence of each note.
+- An opened store does not notice when another program teaches or forgets. Until you open it again, the texts of the
+  changed file are missing from its answers.
+- We checked that `cargo` finds the library through the `git` line and fetches it. We built and ran the program with the
+  library from the same folder tree.
+- The library is young. [What is stable and what is not](../api/rust-crate.html) is on its own page.
+:::
+
+## Next
+
+- [Rust library](../api/rust-crate.html): every part of it, with the functions you need most.
+- [How the right sentences are chosen](../learn/focal-composer.html).
+- [Ask a store over HTTP](http-client.html), if your program is not written in Rust.

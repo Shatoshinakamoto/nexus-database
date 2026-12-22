@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-layout="doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How fast a model can run at best · NEXUS Database</title>
+<meta name="description" content="Working out the fastest a model could possibly answer on a given machine, from bytes and bandwidth alone.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0f17">
+<meta property="og:title" content="How fast a model can run at best">
+<meta property="og:description" content="Working out the fastest a model could possibly answer on a given machine, from bytes and bandwidth alone.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../favicon.png" type="image/png">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/theme.js"></script>
+</head>
+<body data-root="../" data-section="learn">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="../index.html"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"><span class="brand-name">NEXUS <span>Database</span></span></a>
+    <button class="icon-btn nav-toggle" type="button" aria-expanded="false" aria-controls="primary" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <nav class="primary" id="primary" aria-label="Primary"><a href="../learn/index.html" aria-current="true">Learn</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Examples</a><a href="../lab/index.html">Visual Lab</a><a href="../api/index.html">API</a><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory</a><a href="../reference/index.html">Reference</a><a href="../roadmap/index.html">Roadmap</a></nav>
+    <div class="top-tools">
+      <button class="search-btn" type="button" data-search-open aria-label="Search the site"><span class="search-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="search-txt">Search</span><kbd>/</kbd></button>
+      <button class="icon-btn" type="button" data-theme-toggle aria-label="Switch between dark and light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <a class="gh" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">GitHub</a>
+    </div>
+  </div>
+</header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
+<div class="shell">
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html" aria-current="page">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
+<main id="main" class="main">
+<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>How fast a model can run at best</span></p>
+<article class="content prose">
+<h1 id="how-fast-a-model-can-run-at-best">How fast a model can run at best</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Every command here was run with the real program in a Linux container. The answers are calculated from planning figures, not measured on a machine, and nothing here was tried on Windows.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-physics-bounds.html">See it move: Least possible time per token on a given machine</a><a class="pill pill-lab" href="../lab/nxdb-focal-vs-large.html">See it move: Scoring which answers to send to a larger model</a><a class="pill" href="../tutorials/storage-tier-plan.html">Follow along: Plan what goes on which drive</a><a class="pill" href="../reference/research/nxdb-physics-bounds.html">Full document: Physics bounds for database-shaped model runtimes</a><a class="pill" href="../reference/features/tiers.html">Full document: Store tiers: hot, warm, archive</a></p></div>
+
+<aside class="callout plain"><p class="callout-title">In plain words</p><div class="callout-body">
+<p>Imagine someone who has to carry a stack of paper across a room before they can say a single word, and carry it again
+before the next word. It does not matter how clever they are or how the papers are filed. The words come out no faster
+than the carrying allows. A language model works in a similar way: for each piece of its answer it must read a certain
+number of bytes, and a computer can only move bytes so fast. This part of the program does that sum for you, before
+you download a model that could never be quick on your machine.</p>
+</div></aside>
+<p>Three words come back on this page. A <strong>token</strong> is a word or a piece of a word, the unit a model answers in.
+<strong>Weights</strong> are the numbers a model is made of. <strong>Bandwidth</strong> is how many bytes a second can be moved from one place
+to another.</p>
+<h2 id="what-you-can-do-with-it">What you can do with it</h2>
+<p>Name a model and a machine, and get the fastest that model could possibly answer on it:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model twil-8b --machine low-end-laptop</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;model&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;twil-8b&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;machine&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;low-end-laptop&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;always_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4944375000.0</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;compute_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.1172</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;ram_read_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.123609375</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;storage_read_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.0</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;best_case_s_per_token&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.123609375</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;best_case_tokens_per_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8.090001264062698</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;bound_by&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;memory&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;notes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;decode only, attention cost over long context ignored: this is a lower bound on time&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Eight tokens a second at best, and the thing in the way is memory speed, not the processor.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The speed limit for a model on a machine</td>
+<td>works</td>
+<td><code>nxdb bound --model M --machine H</code></td>
+</tr>
+<tr>
+<td>Two built-in models, three built-in machines</td>
+<td>works</td>
+<td><code>deepseek-v3</code>, <code>twil-8b</code>; <code>low-end-laptop</code>, <code>desktop-5900x</code>, <code>gpu-24gb</code></td>
+</tr>
+<tr>
+<td>Your own machine or model</td>
+<td>works</td>
+<td>a JSON file instead of the name</td>
+</tr>
+<tr>
+<td>Bytes stored per weight</td>
+<td>0.5625 (about 4.5 bits) unless you say otherwise</td>
+<td><code>--bpp 2.0</code> for 16-bit weights</td>
+</tr>
+<tr>
+<td>Tokens made in one pass over the weights</td>
+<td>1 unless you say otherwise</td>
+<td><code>--tokens-per-pass 1..64</code></td>
+</tr>
+<tr>
+<td>Share of the experts already in memory</td>
+<td>worked out from what fits</td>
+<td><code>--hit 0..1</code> with a figure you measured</td>
+</tr>
+<tr>
+<td>Time for a whole answer</td>
+<td>works</td>
+<td><code>--tokens N</code></td>
+</tr>
+<tr>
+<td>Which memory or drive to put data on</td>
+<td>works</td>
+<td><code>nxdb bandwidth-plan &lt;gigabytes&gt;</code></td>
+</tr>
+<tr>
+<td>The same sum for an AI assistant</td>
+<td>works, built-in names only</td>
+<td>tool <code>nxdb_bound</code> of <code>nxdb mcp</code></td>
+</tr>
+<tr>
+<td>Finding out how fast your computer is</td>
+<td>not part of this sum</td>
+<td><code>nxdb probe FILE</code> measures one drive's reading speed; the rest you supply</td>
+</tr>
+</tbody>
+</table></div>
+<p>Some very large models are split into <strong>experts</strong>: groups of weights of which only a few are used for each token. One of
+those on the same laptop is a different story:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model deepseek-v3 --machine low-end-laptop --tokens 32768</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;best_case_seconds_for_tokens&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">125111.5359264931</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tokens&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">32768.0</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;bound&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;routed_bytes_per_token&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">11475000000.0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;storage_read_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3.8181010719754975</span><span class="hljs-punctuation">,</span>
+   <span class="hljs-attr">&quot;best_case_tokens_per_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.26191030073559496</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bound_by&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;storage&quot;</span><span class="hljs-punctuation">,</span>
+   <span class="hljs-attr">&quot;expert_hit_rate&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.0018036413135953718</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>About 11.5 GB of expert weights for every token, a quarter of a token a second, and 35 hours for a long answer.
+Splitting or indexing the files in another way does not change it: those bytes have to come from the drive. What
+does help is a faster drive, smaller weights, or having the needed experts in memory already. The last one can be
+tried with <code>--hit</code>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model deepseek-v3 --machine desktop-5900x --hit 0.9</code></pre></div>
+<p>If nine tenths of the experts were already in memory, the desktop could reach 2.29 tokens a second instead of 0.58.
+Nobody measured that 0.9; it is a &quot;what if&quot;.</p>
+<h3 id="your-own-machine">Your own machine</h3>
+<p>Write its four figures into a small file. This one is an example, not a real laptop:</p>
+<div class="code" data-lang="json" data-title="my-laptop.json"><div class="code-title">my-laptop.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;my-laptop&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;model_ram_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">8000000000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;mem_bw_gb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">25</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;storage_mb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1200</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;gflops&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">100</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>They are the memory you can give the model in bytes, the memory speed in GB a second, the drive speed in MB a second,
+and the billions of calculations a second the processor really reaches.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model twil-8b --machine my-laptop.json</code></pre></div>
+<p>The answer is 5.06 tokens a second, held up by memory. A model file has five fields: <code>name</code>, <code>always_params</code>,
+<code>routed_active_params</code>, <code>routed_total_params</code> and <code>bytes_per_param</code>. With such a file the size per weight comes from
+the file, and <code>--bpp</code> is not used.</p>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li>The model description says how many weights every token needs, how many expert weights are used per token, and how
+many expert weights there are in all. Times the bytes per weight, that gives bytes.</li>
+<li>Three times are worked out: calculating (two calculations per weight used), reading from memory, and reading from
+the drive the expert weights that are not in memory.</li>
+<li>The answer is the longest of the three, as if all three ran at the same moment. The sum of the three is reported
+too, as <code>no_overlap_s_per_token</code>.</li>
+<li>If the weights every token needs do not fit in memory, the rest is counted as read from the drive again for each
+token. With <code>--bpp 2.0</code> the 8B model on the laptop gives <code>&quot;bound_by&quot;: &quot;does_not_fit&quot;</code> and the note
+<code>always-needed weights (17.6 GB) exceed model RAM (10.0 GB); 7.6 GB re-read from disk per token</code>.</li>
+<li>Several tokens per pass share the reading of the weights that every token needs, but not the calculating and not
+the experts. With <code>--tokens-per-pass 8</code> the laptop reaches only 8.53 tokens a second: now the processor is the limit.</li>
+</ol>
+<p><code>nxdb bandwidth-plan 12</code> answers a neighbouring question: where to keep 12 GB of data. It names the fastest place
+that is large enough. Without a list of your own it uses four made-up places, from a 20 GB graphics card to a 4 TB
+drive. Your own list goes in with <code>--devices</code>:</p>
+<div class="code" data-lang="json" data-title="my-drives.json"><div class="code-title">my-drives.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;memory&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_gb&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">32</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bandwidth_gb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">25</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ssd&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;capacity_gb&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1000</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bandwidth_gb_s&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1.2</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bandwidth-plan 50 --devices my-drives.json</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, the last line"><div class="code-title">answer, the last line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">"recommendation": "Place 50.00 GB working set on 'ssd' (1.2 GB/s, 41666.67 ms full-pass scan)."</code></pre></div>
+<h2 id="worked-examples-from-the-study">Worked examples from the study</h2>
+<p>These are <strong>calculated</strong> with the same command, not measured. The laptop has 16 GB of memory, 10 GB of it for the
+model; the desktop has 64 GB, 48 GB of it for the model; the graphics card has 24 GB, 22 GB of it for the model.</p>
+<div class="table-wrap"><table><thead><tr><th>Model and machine</th><th>Best case, calculated</th><th>Study</th></tr></thead><tbody><tr><td>A 671B model with experts, laptop</td><td>0.26 tokens a second, held up by the drive; 2,085 minutes for 32,768 tokens</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same model, desktop</td><td>0.58 tokens a second, held up by the drive; 935 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same, if 0.9 of the experts were in memory (assumed)</td><td>2.29 tokens a second, held up by memory; 238 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same model, graphics card</td><td>2.26 tokens a second, held up by the link to the rest of the computer; 242 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>An 8B model without experts, laptop</td><td>8.09 tokens a second, held up by memory; 67.5 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr><tr><td>The same 8B model, graphics card</td><td>182 tokens a second, held up by memory; 3 minutes</td><td><a href="../reference/research/nxdb-physics-bounds.html">research/nxdb-physics-bounds</a></td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Zero and negative sizes are refused, for example with <code>machine numbers must be finite and &gt; 0</code>. A strange but
+positive figure is accepted, and then the answer is strange too.</li>
+<li>A model or machine file may be at most 64 MiB, a drive list 1 MiB with at most 1,024 entries. The limit is applied
+while reading (CWE-400). A drive list whose path holds <code>..</code> is refused (CWE-22).</li>
+<li>The two commands start no other program, use no network and write no file. They read the files you name and print
+numbers.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>These are limits, not predictions.</strong> A real run is slower. Reading your question first, the growing cost of long
+conversations and the overhead of real software are left out.</li>
+<li>It does not look at your computer. The built-in machines are planning figures, and the study calls the laptop one
+&quot;not measured&quot;.</li>
+<li>It does not read your model file either. A wrong description gives a confident wrong answer.</li>
+<li>Without <code>--hit</code>, every expert is taken to be equally likely. Real models use some experts more than others, so the
+true figure is usually better.</li>
+<li>A graphics card is only a memory size and a few speeds here. Several cards, or a model shared between card and
+processor, cannot be described.</li>
+<li>When nothing on the list is large enough, <code>nxdb bandwidth-plan</code> answers <code>&quot;selected_tier&quot;: null</code> and a fixed sentence
+about splitting. It does not work out the split.</li>
+<li>Nothing on this page was tried on Windows.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The limit and the built-in models and machines: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/feasibility.rs" rel="noopener noreferrer" class="src-link">feasibility.rs</a></li>
+<li>Choosing a place by bandwidth: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bandwidth_aware_planner.rs" rel="noopener noreferrer" class="src-link">bandwidth_aware_planner.rs</a></li>
+<li>The study with every row and how to repeat it: <a href="../reference/research/nxdb-physics-bounds.html">nxdb-physics-bounds.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li>Plan drives for a real store in <a href="../tutorials/storage-tier-plan.html">plan what goes on which drive</a>.</li>
+<li><a href="model-schema.html">A model as records</a> explains where the bytes being read come from.</li>
+<li><a href="storage-physics.html">Storage physics</a> covers the same thinking for reading a store rather than a model.</li>
+</ul>
+
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/speed-limits.page"><code>site/content/learn/speed-limits.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/lineage.html"><span>Previous</span>Merged and grown models by reference</a><a class="pager-next" href="../learn/image-stores.html"><span>Next</span>Pictures and their embeddings</a></nav>
+</main>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it">What you can do with it</a></li><li class="toc-l3"><a href="#your-own-machine">Your own machine</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#worked-examples-from-the-study">Worked examples from the study</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
+</div>
+<footer class="foot">
+  <div class="foot-in">
+    <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
+      <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
+      <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
+  </div>
+</footer>
+<dialog class="search-dialog" id="search-dialog" aria-label="Search">
+  <form method="dialog" class="search-form"><input type="search" id="search-input" placeholder="Search guides, NXDB-* tasks, CLI subcommands, MCP tools, research…" autocomplete="off" spellcheck="false" aria-label="Search query"><button class="btn" value="close">Close</button></form>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Results"></div>
+  <p class="search-hint">Type at least two letters. Enter opens the first result. Search runs locally in your browser on an index from this site.</p>
+</dialog>
+<script type="module" src="../assets/site.js"></script>
+</body>
+</html>

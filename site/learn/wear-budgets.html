@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Commit Journals, Live Edits &amp; SSD Wear Budgets · NEXUS Database</title>
-<meta name="description" content="Sub-2 ms append-only commit journals, lazy edit tables, and per-physical-disk daily TBW wear ledgers.">
+<title>A daily write budget for each drive · NEXUS Database</title>
+<meta name="description" content="Flash drives wear out by being written. nxdb can keep a small ledger for each drive, count what it writes and stop before it uses more than its share of the drive&#39;s life.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Commit Journals, Live Edits &amp; SSD Wear Budgets">
-<meta property="og:description" content="Sub-2 ms append-only commit journals, lazy edit tables, and per-physical-disk daily TBW wear ledgers.">
+<meta property="og:title" content="A daily write budget for each drive">
+<meta property="og:description" content="Flash drives wear out by being written. nxdb can keep a small ledger for each drive, count what it writes and stop before it uses more than its share of the drive&#39;s life.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,32 +31,201 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html" aria-current="page">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">How NEXUS Database works</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">6</span></summary><ul><li><a href="../learn/branch-router.html">How a question finds its files</a></li><li><a href="../learn/focal-composer.html">How the right sentences are chosen</a></li><li><a href="../learn/tool-routing.html">Picking a few tools out of many</a></li><li><a href="../learn/escalation.html">When to ask a larger model</a></li><li><a href="../learn/research-cache.html">Importing documents and keeping answers</a></li><li><a href="../learn/notebook-and-roles.html">Answers with checked citations</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">3</span></summary><ul><li><a href="../learn/storage-physics.html">Which data goes on which drive</a></li><li><a href="../learn/partition-files.html">Partition files and the memory cache</a></li><li><a href="../learn/wear-budgets.html" aria-current="page">A daily write budget for each drive</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">4</span></summary><ul><li><a href="../learn/edits-and-history.html">Teach, forget and look back</a></li><li><a href="../learn/knowledge-branches.html">Branches for knowledge</a></li><li><a href="../learn/sharing-and-serving.html">Serving and sharing a store</a></li><li><a href="../learn/integrity-and-signatures.html">Seals and signatures</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">2</span></summary><ul><li><a href="../learn/safety-guards.html">Safety guards outside the model</a></li><li><a href="../learn/safeguard-reports.html">What a model card says about its safeguards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">4</span></summary><ul><li><a href="../learn/model-schema.html">A model as records</a></li><li><a href="../learn/lineage.html">Merged and grown models by reference</a></li><li><a href="../learn/speed-limits.html">How fast a model can run at best</a></li><li><a href="../learn/image-stores.html">Pictures and their embeddings</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">6</span></summary><ul><li><a href="../learn/embodied-faculties.html">What an agent can remember</a></li><li><a href="../learn/agent-tasks-and-skills.html">Tasks, skills and waiting times</a></li><li><a href="../learn/agent-safety.html">Undo, secrets and receipts for agents</a></li><li><a href="../learn/code-graph.html">A map of your code</a></li><li><a href="../learn/experience-memory.html">Learning from failures</a></li><li><a href="../learn/sharing-between-agents.html">Sharing experience between agents</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Commit Journals, Live Edits &amp; SSD Wear Budgets</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>A daily write budget for each drive</span></p>
 <article class="content prose">
+<h1 id="a-daily-write-budget-for-each-drive">A daily write budget for each drive</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The ledger and the budget have tests on Linux and ran on real drives on a Windows computer; only jobs that you give the ledger are counted.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-wear-budget.html">See it move: Daily write budget for a drive</a><a class="pill" href="../tutorials/storage-tier-plan.html">Follow along: Plan what goes on which drive</a><a class="pill" href="../reference/features/wear-budget.html">Full document: Write-wear budget and write probe</a><a class="pill" href="../reference/files/nxdb-wear-ledger.html">Full document: Wear ledger (nxdb-wear-ledger-v1)</a></p></div>
 
-<h1>Commit Journals, Live Edits &amp; SSD Wear Budgets</h1>
-<h2 id="1-from-rewrite-amplification-to-14-ms-journal-commits-nxdb-38ej-">1. From Rewrite Amplification to 1.4 ms Journal Commits (<code>NXDB-38e..j</code>)</h2>
-<p>Rebuilding an entire partition on every <code>teach</code> or <code>forget</code> call wastes SSD program/erase cycles. Through six measured optimization rounds (<code>NXDB-38e</code> commit journal &rarr; <code>38g</code> flat remember &rarr; <code>38h</code> lazy edit words &rarr; <code>38i</code> lazy router &rarr; <code>38j</code> lazy edit tables), NXDB reduced single-fact durable writes to <strong>1.4 ms p50</strong> while keeping read-after-write consistency exact.</p>
-<h2 id="2-per-physical-disk-tbw-wear-ledger-nxdb-16-">2. Per-Physical-Disk TBW Wear Ledger (<code>NXDB-16</code>)</h2>
-<p>Consumer NVMe drives carry finite Terabytes Written (TBW) endurance ratings. NXDB maintains an atomic wear ledger (<code>wear-ledger.json</code>) keyed by physical disk <code>pdN</code>:</p>
+<aside class="callout plain"><p class="callout-title">The pencil and the notebook</p><div class="callout-body">
+<p>A pencil gets shorter each time you write. A flash drive is a bit like that: each cell can be written only so many times.
+Reading costs almost nothing. If you want the pencil to last five years, you can work out how much you may write each
+day. The write budget is that sum, and the ledger is the small notebook where the program notes what it wrote today.</p>
+</div></aside>
+<h2 id="look-at-your-drive">Look at your drive</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb wear status wear.json .</code></pre></div>
+<p>The first name is the ledger file. It does not have to exist, and this command never writes it. The dot is the folder
+whose drive you want to know about.</p>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;drive&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;vda&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;in_ledger&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;rating&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;basis&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;medium hidden: SATA SSD assumption, 300 TBW per TB, 5 years&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;endurance_tb&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">82.4633720832</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;over_years&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5.0</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;source&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;typical&quot;</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;share_pct&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10.0</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;budget_bytes_per_day&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4515448163</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;left_today&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4515448163</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;used_today&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;background&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;operator&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span> <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>This is a rented computer that hides its real drive, so the program uses a careful guess and says so. The budget here is
+about 4.5 GB a day. On Linux the full answer also shows how much <em>all</em> programs wrote to the drive since the computer
+was started, for comparison.</p>
+<h2 id="how-the-budget-is-worked-out">How the budget is worked out</h2>
+<p>Makers print a number on the data sheet, the <em>TBW</em>: how many terabytes may be written in the warranty time. From it:</p>
+<blockquote>
+<p>budget for one day = TBW ÷ days in the warranty time × share</p>
+</blockquote>
+<p>The share is 10 percent unless you change it. The other 90 percent stay for everything else on your computer.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Drive</th>
+<th>Rating used when you set none</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fast flash (NVMe)</td>
+<td>600 TB for each TB of size, over 5 years</td>
+</tr>
+<tr>
+<td>Ordinary flash (SATA SSD)</td>
+<td>300 TB for each TB of size, over 5 years; an assumption, not from a data sheet</td>
+</tr>
+<tr>
+<td>Hard disk</td>
+<td>110 TB over 2 years</td>
+</tr>
+<tr>
+<td>Network drive or unknown</td>
+<td>like the ordinary flash drive</td>
+</tr>
+<tr>
+<td>Memory</td>
+<td>no limit</td>
+</tr>
+</tbody>
+</table></div>
+<p>Put in the numbers of your own drive once. This creates the ledger:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb wear <span class="hljs-built_in">set</span> wear.json . --endurance-tb 600 --over-years 5</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;budget_bytes_per_day&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">32854209445</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;drive&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;vda&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;share_pct&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">10.0</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>With <code>--share-pct</code> you choose another share, from 0.1 to 100.</p>
+<h2 id="let-a-job-write-into-the-ledger">Let a job write into the ledger</h2>
+<p>Counting happens only for jobs that you give the ledger. <code>corpus.jsonl</code> is the file with four notes from the
+<a href="../tutorials/quickstart-store.html">first tutorial</a>:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl counted --wear-ledger wear.json
+nxdb wear status wear.json .</code></pre></div>
+<p>Afterwards the status shows <code>&quot;operator&quot;: 172223</code> under <code>used_today</code>: the bytes of the new store. Step by step:</p>
+<ol>
+<li>Before the job writes, the program looks up the drive and notes the planned bytes.</li>
+<li>The job runs.</li>
+<li>The plan is replaced by the bytes that were really written. If the job breaks off, the planned bytes stay noted, so
+the ledger counts too much rather than too little.</li>
+</ol>
+<p>The day starts at midnight UTC. The ledger keeps the last 31 days.</p>
+<h2 id="when-the-budget-is-used-up">When the budget is used up</h2>
+<p>To see it, we set a budget that is far too small, about 55 kB a day, and packed a picture of 200 kB:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb wear <span class="hljs-built_in">set</span> small.json . --endurance-tb 0.001 --over-years 5
+nxdb pack photo.nxdbp --seg extent photo photo.jpg --wear-ledger small.json --enforce-wear</code></pre></div>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: wear budget: drive vda has 0.00 of 0.00 GB used today and this job plans 0.00 GB (see `nxdb wear status`; drop --enforce-wear or raise --share-pct)</code></pre></div>
+<p>No file was made. The amounts are shown in GB, so ours round to zero. Without <code>--enforce-wear</code> the same command writes
+the file and prints a warning. The difference is meant that way:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Who writes</th>
+<th>Over the budget</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>You start a job by hand</td>
+<td>It runs and warns</td>
+</tr>
+<tr>
+<td>You start it with <code>--enforce-wear</code></td>
+<td>It is refused before it writes</td>
+</tr>
+<tr>
+<td>A store moves files between drives (<code>nxdb store tiers</code>)</td>
+<td>Each move that does not fit is refused; the files stay where they are</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="which-commands-take-the-ledger">Which commands take the ledger</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Ledger</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nxdb pack</code>, <code>nxdb store build</code>, <code>nxdb store slice</code></td>
+<td><code>--wear-ledger</code>, and <code>--enforce-wear</code> if you want</td>
+</tr>
+<tr>
+<td><code>nxdb gguf import</code>, <code>nxdb gguf export</code>, <code>nxdb model import</code>, <code>nxdb model export</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>nxdb probe-write</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>nxdb store tiers</code> with <code>apply</code> or <code>move</code></td>
+<td>required, unless you use <code>--dry-run</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="limits-of-the-ledger">Limits of the ledger</h2>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/wear.rs#L38"><code>DEFAULT_SHARE_PCT</code></a></td><td><code>10.0</code></td><td>Default share of a drive's rated daily endurance NXDB may use (plan: 10 %).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/wear.rs#L42"><code>MAX_DRIVES</code></a></td><td><code>256</code></td><td>Most drives kept in one ledger.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/wear.rs#L44"><code>KEEP_DAYS</code></a></td><td><code>31</code></td><td>Days of history kept (older days are pruned on every save).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/wear.rs#L48"><code>LOCK_WAIT</code></a></td><td><code>Duration::from_secs(5)</code></td><td>How long <code>lock</code> waits for another nxdb process to finish with the ledger.</td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
-  <li>Tracks cumulative bytes written per rolling 24-hour window across all stores sharing <code>pdN</code>.</li>
-  <li>Accounts for write amplification factor (fsync journal page rounding + compaction).</li>
-  <li><strong>Fails closed</strong> (refuses background compaction or bulk import) before crossing the configured daily byte ceiling, while keeping read queries 100% online.</li>
+<li>The ledger is read like a file from a stranger: at most 1 MiB, unknown fields are refused, numbers must be in range
+(CWE-20, CWE-400).</li>
+<li>Two jobs at the same time take turns with a lock file. The new ledger is written next to the old one and then takes
+its name, so a crash never leaves half a ledger (CWE-362).</li>
+<li>A lock file that is older than ten minutes counts as left behind.</li>
 </ul>
-<p>Inspect the format in <a href="../reference/files/nxdb-wear-ledger.html"><code>docs/files/nxdb-wear-ledger.md</code></a> and step through <a href="../lab/nxdb-wear-budget.html">Visual Lab: TBW Write-Wear Budget &amp; Ledger</a>.</p>
-</article>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>It counts only jobs that got <code>--wear-ledger</code>. Other programs, and <code>nxdb</code> jobs without it, are not in the ledger.</li>
+<li>What <code>nxdb store teach</code>, <code>nxdb store forget</code> and <code>nxdb store compact</code> write is not counted. For now, use the ledger
+with the commands in the table above.</li>
+<li>It is a limit you set for yourself, not protection against someone else. Whoever can edit the ledger can change it.</li>
+<li>It counts the bytes that <code>nxdb</code> hands to the computer. The file system and the drive write some more by themselves, so
+the real wear is higher. The small share leaves room for that.</li>
+<li>The ratings are guesses until you enter those of your drive.</li>
+<li>On Windows the status does not show what other programs wrote.</li>
+<li>Do not share one ledger between two computers. The lock works on one computer only.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Budget, ratings and ledger: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/wear.rs" rel="noopener noreferrer" class="src-link">wear.rs</a></li>
+<li>The flags of the commands: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs" rel="noopener noreferrer" class="src-link">nxdb.rs</a></li>
+<li>Every field of the file: <a href="../reference/files/nxdb-wear-ledger.html">the ledger format</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Try other drives and shares in the <a href="../lab/nxdb-wear-budget.html">write budget lab</a>, or read
+<a href="storage-physics.html">which data belongs on which drive</a>.</p>
 
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/focal-composer.html"><span>Previous</span>Focal Context Composer &amp; Calibrated Escalation</a><a class="pager-next" href="../learn/safety-guards.html"><span>Next</span>Locked Child-Safety &amp; Switchable Safety Guards</a></nav>
+</article>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/wear-budgets.page"><code>site/content/learn/wear-budgets.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/partition-files.html"><span>Previous</span>Partition files and the memory cache</a><a class="pager-next" href="../learn/edits-and-history.html"><span>Next</span>Teach, forget and look back</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-from-rewrite-amplification-to-14-ms-journal-commits-nxdb-38ej-">1. From Rewrite Amplification to 1.4 ms Journal Commits ( NXDB-38e..j )</a></li><li class="toc-l2"><a href="#2-per-physical-disk-tbw-wear-ledger-nxdb-16-">2. Per-Physical-Disk TBW Wear Ledger ( NXDB-16 )</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#look-at-your-drive">Look at your drive</a></li><li class="toc-l2"><a href="#how-the-budget-is-worked-out">How the budget is worked out</a></li><li class="toc-l2"><a href="#let-a-job-write-into-the-ledger">Let a job write into the ledger</a></li><li class="toc-l2"><a href="#when-the-budget-is-used-up">When the budget is used up</a></li><li class="toc-l2"><a href="#which-commands-take-the-ledger">Which commands take the ledger</a></li><li class="toc-l2"><a href="#limits-of-the-ledger">Limits of the ledger</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -64,7 +233,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -18,7 +18,7 @@ flowchart LR
   A -- no --> R401[401 + audit]
   A -- yes --> RL{rate limit}
   RL --> RT[routes]
-  RT --> S[(shared opened store, reopened when router or edits change)]
+  RT --> S[(shared opened store)]
   RT --> F[partition files]
   RT --> AU[audit.jsonl]
 ```
@@ -29,8 +29,8 @@ Routes: `GET /health` (no token), `GET /v1/snapshot/query?q=..&limit=1..20` (raw
 unknown fields and out-of-range numbers are 400; `NxdbClient::focal_context`), `POST /v1/chat/completions`
 (context service: the reply is the store's top passages; no model runs here), `GET /v1/partitions/<name>/meta`,
 `GET /v1/partitions/<name>/range?offset=O&len=L` (L at most 4 MiB). The store is opened once and shared by all
-connections; it is reopened when `router.nxdbp` or `edits.nxdbp` changes size or time, so answers match a fresh open
-after `teach`, `forget` or `compact`.
+connections; it is reopened when `router.nxdbp` or `edits.nxdbp` changes size or time. After `nxdb store teach` or
+`forget` on the same folder, run `nxdb store compact` or restart the server, so that it answers from the new state.
 
 ### Pack commons (NXDB-58.40)
 
@@ -162,8 +162,8 @@ curl --cacert cert.pem -H "Authorization: Bearer $NXDB_SERVE_TOKEN" -H "Content-
   -d '{"query":"Where does Tomichi Creek flow?","budget":512}' https://nxdb.example:8787/v1/snapshot/query
 ```
 
-Browser pages (such as `site/examples/apps/snapshot-explorer`) cannot call `nxdb serve` directly: it sends no CORS
-headers and needs a bearer token. Call it from a server-side proxy on the same origin.
+Browser pages cannot call `nxdb serve` directly: it sends no CORS headers and needs a bearer token. Call it from a
+server-side proxy on the same origin.
 
 Behind a Cloudflare Tunnel connector on the same machine, plain HTTP on loopback is allowed
 (`nxdb serve ./store --addr 127.0.0.1:8787`); the tunnel provides TLS to the outside.
@@ -197,8 +197,10 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * Witness: the server does not fetch heads or lists itself; an operator job must post them (a stale mirror makes
   nodes with a max-age rule fail closed, which is safe but stops remote hands). One master key per kind.
 * Pack commons: Votes prove which key voted,
-  not that the count is true: anyone can make many keys (Sybil), so scores are advice and k only hides small groups; no delete route (remove `packs/<sha256>.pack` and `.json` by hand); replicas do not pull packs yet.
-* No client certificates (mTLS) yet; no Python client or `nxdb connect` yet.
+  not that the count is true: anyone can make many keys (Sybil), so scores are advice and k only hides small groups; no delete route (remove `packs/<sha256>.pack` and `.json` by hand). A replica pulls packs only when you run
+  `nxdb replica pull-packs`; nothing does it on a schedule.
+* No client certificates (mTLS) yet; no `nxdb connect` yet. A small Python client is an example, not a package:
+  [http_client.py](../../site/examples/files/http_client.py).
 * The certificate is loaded at start; restart the server to rotate it.
 
 ## 7. Troubleshooting

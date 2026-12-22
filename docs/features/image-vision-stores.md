@@ -51,8 +51,8 @@ change. Verify with `cargo audit` / `osv-scanner --lockfile Cargo.lock`.
   on the 20 no-style prompts; the 12 misses are synonyms or ties). Embedding routing would cost a model call; not built.
 - Safetensors files with gaps or trailing bytes are refused (they cannot be rebuilt exactly).
 - `ImageStore::count` scans the folder (fine for thousands, not millions; the full-store cap uses it).
-- The pixel-identity claim of the plan (SD 2.1 / video model output equal to the runtime's own load) needs the
-  runtime and a real model: PC check below. Byte identity of the weights is proven here.
+- This crate proves byte identity of the weights. Equal pictures were proven with NEXUS Engine and Stable Diffusion 2.1
+  (section 7). Wan2.1 was not run: the engine has no native runtime for it.
 - Embedding scan is O(N*d); fine to about 10^6 vectors, an index (HNSW) would be a separate row if a measurement asks.
 
 ## 7. Troubleshooting and test evidence
@@ -60,8 +60,11 @@ change. Verify with `cargo audit` / `osv-scanner --lockfile Cargo.lock`.
 unknown dtype. "header too large / tensor count" raise `Limits` only for a source you trust. Evidence:
 `docs/research/nxdb41-42-image-vision.md` (no HistoryTest folder in this repo); unit tests 17 in the three modules,
 plus `tests/nxdb41_42_measure.rs` (`--ignored`).
-PC checks: PC-NXDB-41-1 SD 2.1 loaded from the partition gives pixel-identical output to the runtime's own load
-(nexus-runtime loads `<component>.nxdbp` since 2026-12-20; run `NEXUS_REAL_SD2_DIR=<sd21-base> cargo test --release -p
-nexus-runtime --test nxdb41_sd_partitions_real -- --nocapture`);
-PC-NXDB-41-2 one video DiT (Wan2.1) the same; PC-NXDB-41-3 latent-cache resume vs recompute on the real GPU (GPU
-rules: owner's yes, Windows PC); PC-NXDB-42-1 real SmolVLM / CLIP encoder output hit vs recompute.
+Checks with real models, all passed, in the `HistoryTest/runs/` folder of nexus-engine:
+
+| Check | Result | Run |
+|---|---|---|
+| PC-NXDB-41-1: SD 2.1 loaded from partitions against the runtime's own load | 0 differing bytes in 2 cases; in the cloud, then on a Windows PC | `2026-12-21_003903Z_runtime-nxdb41-sd-real_0b721be`, `2026-12-21_112038Z_runtime-nxdb41-sd_ab1f3f3` |
+| PC-NXDB-41-2: 4 video frames (Text2Video-Zero on SD 2.1) from partitions | byte-identical | `2026-12-21_100658Z_runtime-nxdb41-video-resume_d3b3a20` |
+| PC-NXDB-41-3: go on from step 15 of 20 with cached latents | byte-identical, 106 s instead of 334 s | the same run |
+| PC-NXDB-42-1: SmolVLM-256M with cached image tokens | 16 of 16 answers identical, 0.4 ms instead of 1,543 ms per picture | `2026-12-20_212500Z_nxdb42-vision-cache_80d6b24` |

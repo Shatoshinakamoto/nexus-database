@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hands-On Tutorials · NEXUS Database</title>
-<meta name="description" content="Step-by-step interactive tutorials with saved browser progress checkboxes for building NXDB stores, importing TwIL-8B, planning storage tiers, and running MCP.">
+<title>Tutorials · NEXUS Database</title>
+<meta name="description" content="Step-by-step tutorials for NEXUS Database. Every command was run with a real build, and your browser remembers which steps you finished.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Hands-On Tutorials">
-<meta property="og:description" content="Step-by-step interactive tutorials with saved browser progress checkboxes for building NXDB stores, importing TwIL-8B, planning storage tiers, and running MCP.">
+<meta property="og:title" content="Tutorials">
+<meta property="og:description" content="Step-by-step tutorials for NEXUS Database. Every command was run with a real build, and your browser remembers which steps you finished.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="tutorials" data-notoc>
+<body data-root="../" data-section="tutorials">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -31,28 +31,38 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tutorials <span class="count">8</span></summary><ul><li><a href="../tutorials/index.html" aria-current="page">Hands-On Tutorials</a></li><li><a href="../tutorials/quickstart-store.html">Build, Teach, Compose &amp; Explain Your First Store</a></li><li><a href="../tutorials/import-twil-8b.html">Import &amp; Verify a GGUF Model (TwIL-8B)</a></li><li><a href="../tutorials/storage-tier-plan.html">Detect Physical Disks, Probe Latency &amp; Plan Tiers</a></li><li><a href="../tutorials/mcp-agent-memory.html">Connect NXDB as an MCP Server for AI Agents</a></li><li><a href="../tutorials/safety-guards-api.html">Configure Safety Guards &amp; Test Child-Safety Lock</a></li><li><a href="../tutorials/embodied-body-ledger.html">Record Embodied Trails, Waits &amp; Done-Gates</a></li><li><a href="../tutorials/snapshot-http-server.html">Serve Read-Only Merkle Snapshots Over HTTP</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tutorials <span class="count">1</span></summary><ul><li><a href="../tutorials/index.html" aria-current="page">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Stores <span class="count">4</span></summary><ul><li><a href="../tutorials/quickstart-store.html">Your first store</a></li><li><a href="../tutorials/knowledge-branches.html">Try a change on a branch first</a></li><li><a href="../tutorials/notebook-citations.html">Ask questions with checked citations</a></li><li><a href="../tutorials/sign-and-verify.html">Sign a file and check it on another computer</a></li></ul></details>
+<details class="side-group" open><summary>Models and drives <span class="count">2</span></summary><ul><li><a href="../tutorials/import-twil-8b.html">Take a model apart and put it back together</a></li><li><a href="../tutorials/storage-tier-plan.html">Plan what goes on which drive</a></li></ul></details>
+<details class="side-group" open><summary>Agents and servers <span class="count">4</span></summary><ul><li><a href="../tutorials/mcp-agent-memory.html">Give an agent your store as tools</a></li><li><a href="../tutorials/embodied-body-ledger.html">A task list and skills for an agent</a></li><li><a href="../tutorials/safety-guards-api.html">Set up safety guards</a></li><li><a href="../tutorials/snapshot-http-server.html">Serve a store over HTTP</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
 <p class="crumbs"><span>Tutorials</span></p>
 <article class="content prose">
+<h1 id="tutorials">Tutorials</h1>
 
-<h1>Hands-On Tutorials</h1>
-<p>Every tutorial below includes interactive step checkboxes (saved locally in your browser) and exact commands verified on Windows 11 and Linux.</p>
-<div class="cards">
-  <a class="card" href="quickstart-store.html"><span class="card-kicker">Tutorial 1 &middot; 5 min</span><span class="card-title">Build, Teach, Compose &amp; Explain Your First Store</span><span class="card-text">Compile <code>nxdb</code>, build a Merkle-partitioned store from JSONL, teach a live fact in 1.4 ms, and compose cited context.</span></a>
-  <a class="card" href="import-twil-8b.html"><span class="card-kicker">Tutorial 2 &middot; 10 min</span><span class="card-title">Import &amp; Verify a GGUF Model (TwIL-8B)</span><span class="card-text">Convert a 5.35 GB GGUF checkpoint into 43 aligned NXDB-60 partitions and verify SHA-256 parity in 5.66 seconds.</span></a>
-  <a class="card" href="storage-tier-plan.html"><span class="card-kicker">Tutorial 3 &middot; 8 min</span><span class="card-title">Detect Physical Disks, Probe Latency &amp; Plan Tiers</span><span class="card-text">Map Windows drive letters to <code>pdN</code> devices, run bounded probes, and generate a strain-guarded RAM/NVMe/HDD placement plan.</span></a>
-  <a class="card" href="mcp-agent-memory.html"><span class="card-kicker">Tutorial 4 &middot; 10 min</span><span class="card-title">Connect NXDB as an MCP Server for AI Agents</span><span class="card-text">Expose read-only or write-enabled knowledge and embodied memory tools over JSON-RPC 2.0 stdio.</span></a>
-  <a class="card" href="safety-guards-api.html"><span class="card-kicker">Tutorial 5 &middot; 7 min</span><span class="card-title">Configure Safety Guards &amp; Test Child-Safety Lock</span><span class="card-text">Evaluate prompts against safeguard detectors, toggle domain guards, and verify <code>403 guard_locked</code> enforcement.</span></a>
-  <a class="card" href="embodied-body-ledger.html"><span class="card-kicker">Tutorial 6 &middot; 10 min</span><span class="card-title">Record Embodied Trails, Waits &amp; Done-Gates</span><span class="card-text">Use <code>NXDB-58.*</code> faculties to record UI/code trails, calibrate p90 waits, and verify evidence-before-done.</span></a>
-  <a class="card" href="snapshot-http-server.html"><span class="card-kicker">Tutorial 7 &middot; 8 min</span><span class="card-title">Serve Read-Only Merkle Snapshots Over HTTP</span><span class="card-text">Launch <code>nxdb serve</code> on loopback and query focal snapshots and verified byte ranges from a web app.</span></a>
-</div>
+<p>Pick one and follow it from top to bottom. Every command on these pages was run with a build of this repository, and
+the answers shown are the real ones, sometimes shortened. Tick a step when it works; your browser remembers it.</p>
+<aside class="callout note"><p class="callout-title">What you need</p><div class="callout-body">
+<p><a href="https://rustup.rs" rel="noopener noreferrer" class="ext">Rust</a> and a copy of the repository. Build the program once:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">git <span class="hljs-built_in">clone</span> https://github.com/Shatoshinakamoto/nexus-database
+<span class="hljs-built_in">cd</span> nexus-database
+cargo build --release -p nxdb</code></pre></div>
+<p>The program is then <code>target/release/nxdb</code> (on Windows <code>target\release\nxdb.exe</code>). The tutorials write only <code>nxdb</code>, so
+put that folder on your <code>PATH</code> or type the full path.</p>
+</div></aside>
+<h2 id="stores">Stores</h2>
+<div class="cards"><a class="card" href="quickstart-store.html"><span class="card-title">Your first store</span><span class="card-text">Build a store from four short notes, ask it a question, teach it something new, read its history and check its files. About ten minutes.</span></a><a class="card" href="knowledge-branches.html"><span class="card-title">Try a change on a branch first</span><span class="card-text">Change two copies of a store, compare them, merge one cleanly, solve one conflict and bring the result back to the real store. About fifteen minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a><a class="card" href="notebook-citations.html"><span class="card-title">Ask questions with checked citations</span><span class="card-text">Import a document, get a prompt for a model, and let the program decide which sentences of the answer may name a source. You play the model. About ten minutes.</span><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></a><a class="card" href="sign-and-verify.html"><span class="card-title">Sign a file and check it on another computer</span><span class="card-text">Seal a file, sign it with your key, send both to a friend, and see what the friend's computer says when the file is changed, a stranger signs or a key is stolen. About fifteen minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a></div>
+<h2 id="models-and-drives">Models and drives</h2>
+<div class="cards"><a class="card" href="import-twil-8b.html"><span class="card-title">Take a model apart and put it back together</span><span class="card-text">Unpack a small language model into one file per layer, look up the row of a single word, find a mix-up, and rebuild the model byte for byte. Then the figures for a model of 5.3 GB.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a><a class="card" href="storage-tier-plan.html"><span class="card-title">Plan what goes on which drive</span><span class="card-text">Find out what kind of drive you have, measure it, let the program plan where your data belongs, set a daily write limit, and move the unused files of a store to a second folder. About twenty minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a></div>
+<h2 id="agents-and-servers">Agents and servers</h2>
+<div class="cards"><a class="card" href="mcp-agent-memory.html"><span class="card-title">Give an agent your store as tools</span><span class="card-text">Talk to the MCP server of nxdb by hand, see its nine reading tools answer, then enter it in an agent program. Reading is on from the start; writing needs a switch. About ten minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a><a class="card" href="embodied-body-ledger.html"><span class="card-title">A task list and skills for an agent</span><span class="card-text">Keep two tasks in a folder, let only one run hold a task at a time, close one with proof, and turn a click that worked three times into a skill. About fifteen minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a><a class="card" href="safety-guards-api.html"><span class="card-title">Set up safety guards</span><span class="card-text">Write three rules for a shop's chat helper, check questions against them, see a block and a flag, find out what a missing score does, and switch a word list off for two hours. About fifteen minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a><a class="card" href="snapshot-http-server.html"><span class="card-title">Serve a store over HTTP</span><span class="card-text">Let other programs ask your store at a web address with a secret token, look at the log, then hand out a signed copy that the receiver can check. About twenty minutes.</span><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span></a></div>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><span></span><a class="pager-next" href="../tutorials/quickstart-store.html"><span>Next</span>Build, Teach, Compose &amp; Explain Your First Store</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/tutorials/index.page"><code>site/content/tutorials/index.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><span></span><a class="pager-next" href="../tutorials/quickstart-store.html"><span>Next</span>Your first store</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#stores">Stores</a></li><li class="toc-l2"><a href="#models-and-drives">Models and drives</a></li><li class="toc-l2"><a href="#agents-and-servers">Agents and servers</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -60,7 +70,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (225)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

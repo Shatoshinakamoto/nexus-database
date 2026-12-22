@@ -1,0 +1,96 @@
+---
+title: Partition reader
+description: Open an NXDB partition file in your browser, see what is inside, and check every chunk against its SHA-256 hash. Nothing is uploaded.
+group: In the browser
+order: 10
+ref: docs/files/nxdb-partition-format.md, docs/features/partitions.md
+lab: nxdb-partition-sketches
+kicker: In the browser, no install
+---
+# Partition reader
+
+NEXUS Database keeps its data in **partition** files, which end in `.nxdbp`. This page opens one, draws what is inside
+and checks that nobody changed it. The file stays on your computer.
+
+[Open the partition reader](apps/partition-reader/index.html)
+
+:::plain What does the check tell me?
+A partition carries a fingerprint of every piece of its data. The reader computes the fingerprints again and compares
+them. If one byte is different, it says which piece is damaged. It does not say who made the file: that is what
+[signatures](../learn/integrity-and-signatures.html) are for.
+:::
+
+## Try it
+
+1. Choose **Open the sample**. The reader checks the header, the manifest and all roots.
+2. Choose **Check every chunk**. All 7 chunks turn green.
+3. Choose **Change one byte**, then **Check every chunk** again. One chunk of `data/numbers` turns red. The change is
+   made in memory only.
+4. Choose **Show** on a segment. Its first chunk is checked before you see any of it.
+
+You can also open a file of your own, for example one of the files in the `parts` folder from
+[Your first store](../tutorials/quickstart-store.html).
+
+## Where the sample comes from
+
+The sample is a real partition, written by `nxdb pack` from four small files. The reader and the program agree on it:
+
+```sh
+nxdb pack sample.nxdbp --chunk-kb 64 \
+  --seg table notes/recipe recipe.txt \
+  --seg table notes/corpus corpus.jsonl \
+  --seg extent data/numbers numbers.txt \
+  --seg meta site/logo logo.png
+nxdb verify sample.nxdbp
+```
+
+```json title="what nxdb verify prints"
+{
+  "bytes": 258867,
+  "ok": true,
+  "root": "35e6d9106099efb465972ac6ec0aca8f6eb9105e76e8e61a8cd7ab490c611f44",
+  "segments": 4
+}
+```
+
+## How the reader works
+
+A partition starts with 24 bytes: the letters `NXDBPRT1`, a version, a flag field and the length of the manifest. The
+manifest is JSON. It lists the segments, and for each segment one SHA-256 hash per chunk.
+
+```mermaid
+flowchart TD
+  A[Read 24 bytes] --> B[Check the manifest length against the file size]
+  B --> C[Read the manifest and check every field]
+  C --> D[Compute the root of each segment from its chunk hashes]
+  D --> E[Compute the partition root from the segments]
+  E --> F[Read one chunk, hash it, compare]
+  F --> F
+```
+
+The page needs one small file, `nxdbp.js`, with no other library. SHA-256 comes from the browser. You can copy it into
+a page of your own:
+
+```js title="your-page.js"
+import { openPartition, readChunk } from './nxdbp.js';
+
+const part = await openPartition(file);          // a File from an <input type="file">
+console.log(part.root, part.segments.map((s) => s.name));
+const first = await readChunk(file, part, 0, 0); // segment 0, chunk 0
+if (first.data) console.log(new TextDecoder().decode(first.data));
+```
+
+This part checks one chunk. The bytes are handed out only when their hash is right:
+
+```gen source path=site/examples/apps/partition-reader/nxdbp.js from=217 to=225
+```
+
+:::honest What it does not do
+- **zstd.** A store built with `--compress zstd` keeps its text compressed. Not every browser can unpack zstd, so for
+  those chunks the reader compares the stored bytes only and says so. `nxdb verify` does the full check.
+- **Signatures.** Use `nxdb verify --sig` with the public key of the person who made the file.
+- **The last word.** If the reader and `nxdb verify` ever disagree about a file, `nxdb verify` is right.
+
+Tried in Chromium at desktop and phone size on 2026-12-22, with the sample, with a changed copy, with a compressed
+store file and with a file that is not a partition. Firefox and Safari were not tried.
+:::

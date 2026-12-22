@@ -1,0 +1,177 @@
+---
+title: A model as records
+description: How nxdb takes a GGUF model file apart into tables and partition files, reads single rows by number, and puts the file back together byte for byte.
+group: Models
+order: 10
+status: tested
+status_note: Every command here was run on Linux for this page with a 1.2 MB public test model; the larger figures come from the recorded studies, also on Linux. On Windows, importing a model and checking that it rebuilds have recorded runs. nxdb itself does not run a model.
+ref: docs/features/model-schema.md, docs/files/nxdb-model.md, docs/features/lookup-native.md, docs/features/convert.md
+lab: nxdb-moe-hit-placement
+tutorial: import-twil-8b
+---
+# A model as records
+
+:::plain The idea
+A model file is one long block of numbers with a table of contents at the front. `nxdb model import` unpacks it
+the way you would unpack a parcel into labelled boxes: one box per layer, one box for the pieces every answer needs,
+one box for the big lookup table of word rows, and a note saying which piece was where and how long the gaps between
+them were. Because the note is exact, the parcel can be packed again: the rebuilt file has the same fingerprint as
+the one you started with. The numbers are only copied, never changed.
+:::
+
+A **GGUF** is a common file format for language models. A **layer** is one of the many equal steps such a model is
+built from. A **tensor** is one table of numbers inside the file.
+
+## What you can do with it, and the first command
+
+| Part | State | How to use it |
+|---|---|---|
+| Taking a GGUF apart into a folder of records | writes one new folder, never into one that exists | `nxdb model import FILE DIR` |
+| Looking at what is inside | read only | `nxdb model show DIR [--tensors] [--metadata]` |
+| Proving the folder still rebuilds the file, writing nothing | read only | `nxdb model verify DIR` |
+| Putting the file back together | writes one new file | `nxdb model export DIR NEW.gguf` |
+| Reading single rows of a lookup table by number | read only | `nxdb model row DIR TABLE 1 42` |
+| Keeping checked rows in memory, reading ahead, reading single experts | library code, no command | see the honest box |
+
+The test model below is `stories260K.gguf`, a 1.2 MB public model, small enough to repeat anywhere. Download it
+[from Hugging Face](https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf); its SHA-256
+fingerprint starts with `270cba1b`.
+
+```sh
+nxdb model import stories260K.gguf stories
+```
+
+```json title="answer, shortened"
+{"family": "llama", "layers": 5, "tensors": 48, "layer_tensors": 45, "global_tensors": 2,
+ "row_tables": 1, "expert_tensors": 0, "metadata_keys": 19,
+ "source_bytes": 1185376, "source_sha256": "270cba1b...", "partitions": 8, "seconds": 0.0132}
+```
+
+The folder now holds `model.nxdbp` (the plan, the metadata and the padding bytes), `globals.nxdbp`, `rows.nxdbp` and
+`layers/l00000.nxdbp` to `l00004.nxdbp`. Each of these is an ordinary [partition file](partition-files.html), so
+`nxdb ls`, `nxdb verify` and `nxdb sign` work on each one. For a model this small the folder is larger than the file,
+1.8 MB against 1.2 MB, because every partition has a fixed part. For the large model measured below that hardly counts.
+
+## How it works, step by step
+
+1. **Read the table of contents, hash the whole file.** Only the header is parsed, with a hard limit on every count
+   and length, and every piece has to lie inside the file, in order, without overlap.
+2. **Sort each piece.** A piece named `blk.3.something` belongs to layer 3; the few pieces outside the layers go to
+   `globals.nxdbp`; the word tables go to `rows.nxdbp`. Some models hold groups of weights called experts and use
+   only a few of them at a time. Those become one piece per expert, so a program can later read only the ones it
+   picked.
+3. **Write the plan.** Every key of the original file is kept with its exact value, floats as their bit pattern, so
+   nothing is rounded. The lengths of the padding between pieces are kept too.
+4. **Ask what is there.**
+
+```sh
+nxdb model show stories
+```
+
+```json title="answer, shortened"
+{"format": "nxdb-model-v1", "family": "llama", "layers": 5, "tensors": 48,
+ "by_kind": [{"kind": "global", "tensors": 2, "bytes": 131328},
+             {"kind": "layer", "tensors": 45, "bytes": 908800},
+             {"kind": "rows", "tensors": 1, "bytes": 131072}],
+ "row_tables": [{"name": "token_embd.weight", "rows": 512, "row_bytes": 256}],
+ "source": {"format": "gguf", "bytes": 1185376, "sha256": "270cba1b..."}}
+```
+
+5. **Read a single row.** A row is the numbers of one word, or of one piece of a word. The program reads only the block of the file that holds it,
+   checks that block against its stored hash, and prints the row's own hash and how long it took in millionths of a
+second (yours will differ):
+
+```sh
+nxdb model row stories token_embd.weight 1 42
+```
+
+```json title="answer, shortened"
+{"table": "token_embd.weight", "rows": 512, "row_bytes": 256,
+ "reads": [{"row": 1, "bytes": 256, "sha256": "49f88161...", "micros": 57.7},
+           {"row": 42, "bytes": 256, "sha256": "f757864a...", "micros": 45.0}]}
+```
+
+The weights themselves are never printed. Asking for a table that is not there answers
+`no lookup table named nope`, and row 99999 answers `row 99999 is past the table's 512 rows`.
+
+6. **Put it back.** `nxdb model verify stories` rebuilds the file without writing it and compares the fingerprint;
+   `nxdb model export stories copy.gguf` writes it out. Both answered
+   `"sha256": "270cba1b...", "matches_source": true` here, and `sha256sum` agreed with the original file. Change one
+   byte inside a layer file and both stop with
+   `blk.1.ffn_gate.weight: integrity check failed: segment chunk 0 does not match its hash`, and no file is written.
+
+```gen consts names=ROW_TABLES,MAX_TENSORS,MAX_LAYERS,MAX_EXPERTS file=crates/nxdb/src/model.rs
+```
+
+## The simpler way in
+
+`nxdb gguf import` packs the same file into **one** partition with one piece per tensor and the header kept as it is,
+and `nxdb gguf export` gives it back byte for byte. There is no plan, no layer folder and no row table, so nothing
+can be read by row, but the file is sealed and checked like any other partition. On the test model it answered:
+
+```sh
+nxdb gguf import stories260K.gguf one.nxdbp
+```
+
+```json title="answer, shortened"
+{"source_len": 1185376, "source_sha256": "270cba1b...", "partition_root": "52285671...",
+ "segments": 49, "chunk_bytes": 1048576, "tensors": 48, "architecture": "llama"}
+```
+
+`nxdb gguf info stories260K.gguf` reads the header alone and lists the version, the number of tensors and the bytes
+per element type, without writing anything.
+
+## What was measured
+
+The first four rows come from a real 1.1 GB model. The last two come from made-up tables.
+
+```gen measured head="Question|Result"
+Taking a 1.1 GB model apart (28 layers, 151,936 rows) | 4.1 s, folder 0.1 % larger than the file || 4.1 s ;; 0.1 % || docs/research/nxdb60-model-schema.md
+Rebuilding it to check the fingerprint, nothing written to disk | 2.0 s, the fingerprint was the same || rebuilt the whole file from the records in 2.0 s || docs/research/nxdb60-model-schema.md
+One checked row read, table held open | about 56 microseconds || about 56 us per row || docs/research/nxdb60-model-schema.md
+The same row read straight from the file, nothing checked | 0.5 to 0.9 microseconds, about 60 to 110 times faster || 0.5-0.9 us || docs/research/nxdb60-model-schema.md
+Checked read of a 272-byte row when the whole table fits in the library's cache | 311 nanoseconds, still about 2 to 5 times slower than an unchecked read || 311 ns ;; 2-5x slower || docs/research/nxdb61-lookup-native.md
+The same cache when the table is larger than it | no gain in speed || Working set larger than the cache: no gain || docs/research/nxdb61-lookup-native.md
+```
+
+:::secure How it is kept safe
+- The model file is treated as a file from a stranger. Number formats the program has no size for are refused rather
+  than guessed, and piece names may hold only a short set of allowed characters, so a name can never become a path
+  (CWE-20, CWE-22, CWE-190, CWE-787).
+- Every block is checked against its hash before its bytes are used, and export compares the rebuilt file with the
+  recorded fingerprint before publishing it (NIST SI-7, CWE-345).
+- Import refuses a folder that exists, and export refuses a file that exists. Export writes to a temporary name first,
+  and import does so for each partition (CWE-73).
+- Reports print names, sizes, times and hashes, never weights (CWE-532).
+:::
+
+:::honest What it does not do
+- **nxdb does not run the model.** NEXUS Engine, a separate program, can open such a folder and answer with it. That
+  was not tried for this page.
+- Only GGUF files, versions 2 and 3, are taken apart this way. Other formats (safetensors, PyTorch files) are stored
+  and rebuilt by the `convert` commands, which write no plan, no layers and no row tables. They are described in
+  [convert.md](doc:docs/features/convert.md) and are listed under `nxdb convert` in `nxdb help`.
+- An import that is cut off, for example by a power failure, can leave an unfinished folder. Delete it and import again.
+- Converting does not change what a licence allows. Do not pass on a converted copy of weights you may not share.
+- A checked read is much slower than an unchecked one and reads more bytes, because the smallest block a partition can
+  check is 64 KiB. Keeping blocks in memory narrows the gap, but that part is library code with no command.
+- A folder shows only that it rebuilds the file it names. Whether that file is the model you think it is depends on
+  where you got it, so [sign it](integrity-and-signatures.html) if the origin matters.
+- The tokenizer and the chat template sit inside the metadata record rather than in records of their own.
+- On Windows, the recorded runs cover `nxdb model import` and the check that the rebuilt file is the same. The other
+  commands here were not tried there.
+:::
+
+:::code Where this lives in the code
+- Taking apart, rebuilding, rows and experts: [model.rs](repo:crates/nxdb/src/model.rs)
+- The header reader: [gguf.rs](repo:crates/nxdb/src/gguf.rs)
+- Other formats: [formats.rs](repo:crates/nxdb/src/formats.rs)
+- Cache, prefetch and per-expert reads: [lookup.rs](repo:crates/nxdb/src/lookup.rs)
+- The folder's format, key by key: [nxdb-model.md](doc:docs/files/nxdb-model.md)
+:::
+
+## Next
+
+- Do it with a real model in [import a model](../tutorials/import-twil-8b.html).
+- [Merged and grown models by reference](lineage.html) builds new models from these folders.
+- [How fast a model can run at best](speed-limits.html) says what reading those bytes costs.

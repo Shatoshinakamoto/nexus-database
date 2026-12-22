@@ -13,8 +13,11 @@ Test: `cargo test -p nxdb --lib tools:: -- --nocapture` (`crates/nxdb/src/tools.
 Accuracy of the choice never fell below all-tools on this set. The 4 hard requests are caught only because a request
 whose best score is under 2.5 keeps every tool (fail open); they cost the full tokens. Results: the 120-tool catalog is
 templated, so word overlap is cleaner than in a real catalog; the numbers show the mechanism works, not a real-world
-saving. Real model run (does a tool-calling model pick the right call with 13 / 36 / 120 cards, and the real token
-counts): PC check PC-NXDB-43-1 with `tests/real/runtime/tool_loop_bench.py`.
+saving.
+
+**Real models (PC-NXDB-43-1b, 2026-12-20, processor only, 0.8B / coder 1.5B / coder 7B).** With catalogs of 36 and 120 tools,
+`recall` matched all-tools on every model (5 of 5 calls, the same answers) with 59 % fewer prompt tokens. `lean` saved 70 % and
+lost one call of the 7B model. Since then `nxdb tools route` uses `recall` by default and caps the list at 64 tools.
 
 Cache: tested rules only (operator flag, TTL, byte cap with LRU, errors never stored, key order independent). No hit
 rate was measured: it depends on the agent's repeat calls, which synthetic data cannot show. Studied: no speed claim.

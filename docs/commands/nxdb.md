@@ -2,7 +2,7 @@
 
 **Purpose:** inspect storage, plan partition placement, compute physics bounds, check/evaluate guard files, write and
 read NXDB partition files, and split/join GGUF models through partitions, for the NXDB architecture. **Synopsis:**
-`nxdb <detect|probe|probe-write|plan|bound|guards|pack|ls|verify|key|sign|cat|gguf|model|db|explain|decide-eval|escalate|compose|compose-bench|route-bench|route-calib|store|mcp|wear> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
+`nxdb <detect|probe|probe-write|plan|bound|guards|safeguards|topic-guard|pack|ls|verify|key|sign|cat|gguf|convert|model|lineage|nxm|db|branch|store|tiers|snapshot|replica|serve|serve-tenants|serve-audit|mcp|compose|compose-batch|explain|notebook|roles|lessons|body|code|tools|decide-eval|escalate|engram|catdb-bridge|sweep-slices|bandwidth-plan|wear|route-bench|route-calib|compose-bench> ...`. `nxdb help`, or `--help` / `-h` anywhere on the line, prints the usage and does nothing else (exit 0; since 2026-12-12, NXDB-PC-8 finding). **Privileges:** normal user; no root needed
 (O_DIRECT works without root). Only `pack`, `cat --out`, `gguf import/export`, `model import/export`, `db init/commit`, `sign`, `key` (first use) and `store build` (into a folder it creates) write, and only to a new path, except the store editors (`store teach`, `forget`, `compact`, `index-ids`, `edit-bench`, NXDB-35; `research-remember`, a counted `research-lookup` and `import`, NXDB-38), which replace store files copy-on-write under an edit lock; `escalate fit` replaces its temperatures file atomically. Build: `cargo build --release` -> `target/release/nxdb`.
 
 ## Subcommands and flags
@@ -10,7 +10,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | Command | Arguments / flags | Type | Default | Allowed | What it does |
 |---|---|---|---|---|---|
 | `detect <path>` | path | path | required | existing path | Prints `{profile, fs_traits}`: the DeviceProfile (class, typical figures, filesystem type) of the drive holding `path` and that filesystem's traits. Linux reads /sys; Windows asks the volume's physical disk with query-only IOCTLs (device `pd<N>`, class from the bus type and seek penalty) |
-| `branch <sub> <repo> ...` | see [nxdb-branch.md](nxdb-branch.md) | | | init, list, verify, create, delete, commit, snapshot, diff, merge, log | Persistent knowledge branches over document catalogs with three-way merge (UNXDB-1) |
+| `branch <sub> <repo> ...` | see [nxdb-branch.md](nxdb-branch.md) | | | init, list, verify, create, delete, commit, snapshot, diff, merge, log, apply | Persistent knowledge branches over document catalogs with three-way merge (UNXDB-1) |
 | `probe <file>` | file | path | required | existing file >= 4 KiB | Bounded read probe, prints `{profile, probe}` |
 | | `--max-mb N` | int | 256 | clamped 1..16,384 | Sequential bytes cap (MiB) |
 | | `--max-reads N` | int | 512 | clamped 1..100,000 | Random 4 KiB reads cap |
@@ -319,7 +319,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `db show <db-dir>` | folder | path | required | | Read-only: a generation's members (`name, kind, path, router_root, files, bytes`) and roots |
 | | `--generation N` | int | current | | Which generation |
 | | `--files` | switch | off | | Also print every member's file list (`file_list`) |
-| `mcp` | | | | | MCP server over stdio for agents ([feature](../features/mcp-server.md)): read-only store tools, plus the embodied body tools when `--body` / `--code-root` are given (write tools only with `--allow-write`); runs until stdin closes |
+| `mcp` | | | | | MCP server over stdio for agents ([feature](../features/mcp-server.md)): store tools, read-only unless `--allow-store-write` is given, plus the embodied body tools when `--body` / `--code-root` are given (write tools only with `--allow-write`); runs until stdin closes |
 | | `--store NAME=DIR` | string, repeatable | none | NAME 1..32 of `a-z 0-9 _ -`; DIR an `nxdb-store-v1` folder; at most 64 | Stores the agent can search; each opened (chunk-verified) before the first message |
 | | `--partitions DIR` | path | none | existing folder | Folder that `nxdb_partition_ls` / `nxdb_partition_verify` may read; without it those tools answer `no_partition_folder` |
 | | `--trust HEX` | string, repeatable | none | 64 lowercase hex | Public key trusted for `signature_file` checks |
@@ -367,6 +367,31 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `replica sync <primary> <replica>` | | folders | | | NXDB-65: copies changed partitions, verifies each root, then switches the replica catalog atomically |
 | `replica pull-packs <store_dir>` | `--from HOST:PORT`, `--tls-ca FILE`, `--server-name NAME`, `--revocations-key HEX` | address, path, name, 64 hex | | token from `NXDB_PULL_TOKEN` (reader token is enough; never a flag, CWE-214); plain HTTP only to a loopback primary | NXDB-65 for the pack commons: copies every pack a `nxdb serve --packs` primary lists; each is re-hashed and fully verified here (`NEXUS_REQUIRE_PQ` honoured), so the primary is not trusted. With `--revocations-key` also mirrors its newer master-signed revocation list. Prints `{listed, added, already, refused[, revocations]}` |
 
+**Commands with a page of their own:** `branch` ([nxdb-branch.md](nxdb-branch.md)), `snapshot`
+([nxdb-snapshot.md](nxdb-snapshot.md)), `lessons` ([nxdb-lessons.md](nxdb-lessons.md)), `notebook`
+([nxdb-notebook.md](nxdb-notebook.md)), `roles` ([nxdb-roles.md](nxdb-roles.md)), `store tiers` and `tiers verify-seals`
+([nxdb-store-tiers.md](nxdb-store-tiers.md)).
+
+### More commands
+
+| Command | Arguments / flags | Allowed values and defaults | What it does |
+|---|---|---|---|
+| `convert detect <file-or-folder>` | | | Read-only: names the model format from the first bytes of the file ([feature](../features/convert.md)). Nothing in the file is run |
+| `convert import <model-file> <new.nxdbp>` | `--wear-ledger FILE` | output must not exist | Writes any supported model file into one partition, so that the original can be rebuilt byte for byte |
+| `convert export <part.nxdbp> <new-model-file>` | `--wear-ledger FILE` | output must not exist | Rebuilds the original file from such a partition |
+| `convert tensor <part.nxdbp> <tensor-name>` | | one table per call, at most 256 MiB | Writes the raw bytes of one table to stdout |
+| `lineage merge <new-dir>` | `--source DIR --weight W` (2 to 8 times), `--soft-metadata`, caps | caps: `--max-parameters N`, `--max-storage-bytes N`, `--min-free-bytes N` (10 GiB) | Writes a new model folder as the weighted mix of model folders and records the sources ([feature](../features/lineage.md)) |
+| `lineage grow <new-dir>` | `--source DIR ...`, `--seg SOURCE:FROM:TO ...`, caps | caps as above | Stacks layers of the sources into a new model folder |
+| `lineage export <dir> <new.gguf>` / `lineage show <dir>` | `--source DIR ...` | | Writes the result as GGUF / prints where each part came from |
+| `nxm pack <uuid> <new.nxm> <id=folder> ...` | | output must not exist | Packs model folders into one `.nxm` file ([feature](../features/nxm-interop-and-bundles.md)) |
+| `nxm verify <file.nxm>` / `nxm unpack <file.nxm> <id> <new-folder>` | | | Checks the file / writes one part back to a folder |
+| `store stats <store-dir>` | | | Read-only: counts of a store |
+| `store passages <store-dir>` | `--topic TOPIC`, `--limit N`, `--offset N` | limit 1..200, offset 0..1,000,000 | Read-only: lists stored passages |
+| `sweep-slices <store-dir> <question \| ->` | `--max-docs N`, `--max-bytes N` | 2000 (at most 100,000); 8 MiB (at most 64 MiB) | Read-only: hands out the texts of a store piece by piece, the most likely ones first ([feature](../features/sweep-slices.md)) |
+| `engram put <store.nxengm> <key> <text \| @file>` | | key hex or whole number; text or file up to 16 MiB | Keeps a text under a number; the file is written new |
+| `engram get <store.nxengm> <key>` / `engram inspect <store.nxengm>` | | | Reads one text / prints what the file holds |
+| `bandwidth-plan <required-gb>` | `--devices devices.json` | without the file: a built-in example computer | A sum on paper: how much of a model to put on which device. Writes nothing |
+
 **Security implications:** `probe` with large caps reads a lot from one drive; keep the defaults on drives in use and
 on HDDs. Partition and GGUF inputs are treated as untrusted (caps, layout checks, every chunk verified); a matching
 root alone does not prove who made a partition: use `sign` and `verify --sig` with keys you trust (no `--sig` means
@@ -380,7 +405,12 @@ it only on drives you mean to measure. `--wear-ledger` without `--enforce-wear` 
 (caches, later rows) always enforce. `--cache-mb` uses up to that much RAM per store (per `--store` for `mcp`); the
 cache holds only chunk-verified data and never writes to disk.
 
-**Environment variables:** none. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
+**Environment variables:** `NXDB_SERVE_TOKEN`, `NXDB_SERVE_READER_TOKEN` (`serve`, `serve-tenants check`),
+`NXDB_SNAPSHOT_TOKEN` (`snapshot pull`, `snapshot query`), `NXDB_PULL_TOKEN` (`replica pull-packs`): tokens, so that they do
+not stand on the command line. `NEXUS_REQUIRE_PQ` (`body pack verify`, `body pack import`, `serve`, `replica pull-packs`):
+refuse packs with only the Ed25519 signature. `NEXUS_DOCCONV_BIN` (`store import`): full path of the document converter.
+`CREDENTIALS_DIRECTORY` (`body vault`, `mcp --vault-key-dir`): set by systemd, looked at first for the vault key.
+`SystemRoot` (`store import` on Windows): handed on to the converter. **Exit codes:** 0 ok; 1 runtime error (bad file, invalid input, probe I/O error);
 2 usage error. **Output:** pretty JSON on stdout; one-line `nxdb: ...` errors on stderr.
 
 ## Examples
@@ -468,7 +498,7 @@ nxdb wear status "$HOME/.local/state/nxdb/wear.json" /data
 nxdb wear set "$HOME/.local/state/nxdb/wear.json" /data --endurance-tb 1200 --over-years 5
 nxdb gguf import model.gguf /data/model.nxdbp --wear-ledger "$HOME/.local/state/nxdb/wear.json" --enforce-wear
 nxdb probe-write /data/nxdb-probe.tmp --max-mib 64 --appends 256
-# MCP server for agents (read-only), with signature checks against a trust file
+# MCP server for agents (read-only without --allow-store-write and --allow-write), with signature checks against a trust file
 nxdb mcp --store dbpedia="$HOME/stores/dbpedia" --partitions "$HOME/stores/dbpedia" --trust-file "$HOME/.config/nxdb/trusted-keys.txt"
 # shared partition cache (NXDB-18): a batch with a warm cache, 4 agents with and without it, a cached MCP session
 nxdb store batch ~/stores/dbpedia ~/rb-data/s200/queries-known-eval.jsonl --cache-mb 256

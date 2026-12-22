@@ -9,8 +9,10 @@
  *          promise, never links to a private repository) and that vercel.json still sends
  *          the strict Content-Security-Policy.
  *          It also runs the Visual Lab checks from tools/labs.mjs (every lab's model, worked
- *          examples and cited source files).
- * Inputs:  the built files under site/ (read only). Nothing is fetched from the network.
+ *          examples and cited source files), the rules for the hand-written pages and a check that
+ *          every diagram was drawn (both from tools/lib/page-checks.mjs).
+ * Inputs:  the built files under site/, the page sources and the repository files they name (read only).
+ *          Nothing is fetched from the network. Needs `npm ci --ignore-scripts` in site/tools once.
  * Security: read only; the header assertions keep a later edit from quietly loosening the
  *          policy the pages are written for (CWE-693, CWE-1021).
  * Exit codes: 0 no problem; 1 at least one problem.
@@ -20,6 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEcosystem } from './ecosystem.mjs';
 import { checkLabs } from './labs.mjs';
+import { checkPages, diagramProblems } from './lib/page-checks.mjs';
 
 const SITE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const htmlFiles = [];
@@ -97,6 +100,18 @@ for (const p of labs.problems) {
   errors += 1;
 }
 
+// Hand-written pages: every command, flag, link, constant and quoted measurement must exist (page-checks.mjs).
+// SECURITY: this also refuses a private name, a non-example address and a value that looks like a key (CWE-200, CWE-798).
+for (const p of checkPages({ siteDir: SITE_DIR, repoDir: resolve(SITE_DIR, '..') }).problems) {
+  console.error(`Page ${p.file}: ${p.msg}`);
+  errors += 1;
+}
+// A diagram that could not be drawn shows its source text on the page, so it counts as a fault.
+for (const p of diagramProblems(SITE_DIR)) {
+  console.error(`Diagram ${p.file}: ${p.msg}`);
+  errors += 1;
+}
+
 // Links to the other NEXUS sites follow the shared manifest. SECURITY: a bad manifest throws and stops the check.
 const eco = checkEcosystem(SITE_DIR, 'database');
 for (const p of eco.problems) {
@@ -104,7 +119,7 @@ for (const p of eco.problems) {
   errors += 1;
 }
 
-// Response headers: the pages are written for `script-src 'self'; style-src 'self'` and loopback-only connections.
+// Response headers: the pages are written for `script-src 'self'; style-src 'self'; connect-src 'self'`.
 {
   const vercel = JSON.parse(readFileSync(join(SITE_DIR, 'vercel.json'), 'utf8'));
   const base = (vercel.headers || []).find((h) => h.source === '/(.*)');
@@ -116,10 +131,17 @@ for (const p of eco.problems) {
     // SECURITY: these assertions keep a later edit from quietly loosening the policy.
     if (dir('script-src').join(' ') !== "'self'") fail(`script-src must be 'self' only, found: ${dir('script-src').join(' ')}`);
     if (dir('style-src').join(' ') !== "'self'") fail(`style-src must be 'self' only, found: ${dir('style-src').join(' ')}`);
-    for (const src of dir('connect-src')) {
-      if (src !== "'self'" && !/^http:\/\/(127\.0\.0\.1|localhost):\*$/.test(src)) fail(`connect-src allows a non-loopback target: ${src}`);
-    }
+    // No page talks to another address. The two old example apps called a local `nxdb serve`, which answers no page
+    // of another origin (it sends no CORS headers), so the loopback entries they needed are gone.
+    if (dir('connect-src').join(' ') !== "'self'") fail(`connect-src must be 'self' only, found: ${dir('connect-src').join(' ')}`);
     if (!dir('frame-ancestors').includes("'none'")) fail("frame-ancestors must be 'none' for pages");
+  }
+  // SECURITY: a rule for a sub-folder may only be stricter: today the diagram files are the one place with a rule of
+  // their own, and it allows no script and no connection at all (CWE-693).
+  for (const h of (vercel.headers || []).filter((x) => x !== base)) {
+    const own = (h.headers.find((x) => x.key === 'Content-Security-Policy') || {}).value;
+    if (own && !own.startsWith("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")) fail(`${h.source} loosens the Content-Security-Policy`);
+    if (h.headers.some((x) => x.key === 'X-Frame-Options' && x.value !== 'DENY')) fail(`${h.source} allows framing`);
   }
 }
 
