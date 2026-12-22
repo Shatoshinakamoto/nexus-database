@@ -1,25 +1,29 @@
 # `nxdb store tiers` (NXDB-56)
 
 ```
-nxdb store tiers <store-dir> <init|policy|status|plan|apply|move|detach|attach|verify> [options]
+nxdb store tiers <store-dir> <init|claim|policy|status|plan|apply|move|detach|attach|deleted|verify> [options]
 ```
 Runs as the normal user; needs write access to the store and tier folders only. JSON on stdout; exit 1 runtime
-error, 2 usage error.
+error or a refused `move`, 2 usage error.
 
 | Sub | Options | What it does |
 |---|---|---|
-| `init` | `--warm DIR --archive DIR` + policy flags | create `tiers.nxdbt` with a random tag; folders created, canonical, not links |
+| `init` | `--warm DIR --archive DIR` + policy flags | create `tiers.nxdbt` with a random tag; folders created, canonical, not links. Each tier folder gets a note that names this store as its owner |
+| `claim` | | make this store the owner of its tier folders. Needed once after the store was moved, for tiers that a program from before 2026-12-22 made, and when a drive is gone for good (missing folders are made again, empty). Refused in a copy while the original is still there |
 | `policy` | policy flags | change the policy (only the flags given) |
-| `status` | | tiers, bytes per tier, seals |
+| `status` | | tiers, bytes per tier, seals; `warm_folder` and `archive_folder` say whose files lie there: `own`, `unclaimed`, `not connected` or `belongs to PATH` |
 | `plan` | | the moves `apply` would make (dry run) |
-| `apply` | `--wear-ledger FILE` or `--dry-run` | make the planned moves |
-| `move` | `--to hot\|warm\|archive` (`--part FILE` ... or `--all`), `--wear-ledger FILE` or `--dry-run` | move chosen partitions |
-| `detach` | `<aNNNNNN.nxar> --to DIR` | move an archive to offline media |
+| `apply` | `--wear-ledger FILE` or `--dry-run` | make the planned moves; `not_removed` (only when there are any) lists outdated copies that could not be deleted, with their paths; `left_in_place` says how many copies were left because the folder is not this store's own, and what to do |
+| `move` | `--to hot\|warm\|archive` (`--part FILE` ... or `--all`), `--wear-ledger FILE` or `--dry-run` | move chosen partitions; `not_removed` and `left_in_place` as for `apply`. Exit 1 when any move was refused, so a script stops before it deletes an archive |
+| `detach` | `<aNNNNNN.nxar> --to DIR` | move an archive to offline media; also the first step to get rid of an archive ([forgetting a document](../features/tiers.md#forgetting-a-document)). `only_here` is the number of partitions that are in this archive and nowhere else; while it is not 0, keep the file |
+| `deleted` | `<aNNNNNN.nxar>` | say that you deleted a detached archive file, so that forgets stop naming it. Deletes nothing itself. Refused while the archive is attached or holds the only copy of a partition |
 | `attach` | `<archive-file> [--wear-ledger FILE]` | bring an archive back; every byte checked first |
-| `verify` | | check warm copies and every archive and the seal chain |
+| `verify` | | check warm copies and every archive and the seal chain; `outdated_warm` (only when there are any) names partitions whose warm copy is older than the hot one, which is not an error |
 
 Policy flags (u64): `--warm-after N` (queries without a use before hot goes warm; default 2,000; 0 never),
 `--archive-after N` (20,000; 0 never), `--promote-uses N` (3), `--hot-max-bytes N` (0 = no cap).
 
 Security notes: `--dry-run` writes nothing. Without `--wear-ledger`, `apply` and `move` refuse (no unbudgeted
-writes). `attach` reads untrusted media and refuses any changed byte.
+writes). A store that is a copy of another one (`cp -r`) never writes to or deletes from the other's tier folders.
+`attach` reads untrusted media and refuses any changed byte. `not_removed` prints full paths, so that you can
+delete the files: do not paste the report where the folder names are private.

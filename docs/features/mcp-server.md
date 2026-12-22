@@ -63,9 +63,9 @@ Every store tool is announced with `readOnlyHint: true`, `destructiveHint: false
 |---|---|---|
 | `nxdb_store_stats` | `store` | topics, documents, partitions, edits generation, cached links |
 | `nxdb_passages` | `store`, optional `topic` (sub-tree), `limit` 1..page cap, `offset` | one page of documents: id, topic, citation, 200-character preview (control characters replaced) |
-| `nxdb_teach` (write) | `store`, `topic` (1-6 levels), `text` (<= 64 KiB), optional `source` (<= 4 KiB) | the teach report (document id, partition) |
-| `nxdb_forget` (write) | `store`, `id` | the forget report |
-| `nxdb_research_remember` (write) | `store`, `url` (http/https), `title`, `text` (<= 256 KiB), `topic`, optional `ttl_days` | the research report |
+| `nxdb_teach` (write) | `store`, `topic` (1-6 levels), `text` (<= 64 KiB), optional `source` (<= 4 KiB; a link with a secret in it is refused, `bad_source`) | the teach report (document id, partition) |
+| `nxdb_forget` (write) | `store`, `id` | the forget report; `text_may_remain_in` names older copies that may still hold the text ([tiers](tiers.md#forgetting-a-document)) |
+| `nxdb_research_remember` (write) | `store`, `url` (http/https; with a secret in it refused, `bad_url`), `title`, `text` (<= 256 KiB), `topic`, optional `ttl_days` | the research report |
 | `nxdb_import` (write) | `store`, `topic`, `name` (`[A-Za-z0-9._-]{1,64}`), `markdown` (<= 1 MiB), optional `chunk_chars` | parts taught, new / unchanged |
 
 The four write tools exist only with `--allow-store-write` (a separate switch from the body's `--allow-write`: least
@@ -109,7 +109,7 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `skill_list` | body | | `app`, `intent` (one menu word, NXDB-69) | `{skills: [{name, app, steps (count), params, reliability, ok, fail, intent (when tagged)}]}` (NXDB-58.5); `intent` narrows the list to skills tagged so |
 | `skill_suggest` | body | | `app`, `min_successes` 1..1,000 (3) | `{candidates: [{from_label, to_label, steps}]}`; nothing stored |
 | `skill_compile` | body | yes | `name` (1..64 of `A-Z a-z 0-9 . _ -`), `from`, `goal` (32 hex), `min_successes` 1..1,000 (3) | `{name, steps (count), params}`; journaled |
-| `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory |
+| `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory. `irreversible_step`: the skill sends, pays or deletes and comes from someone else ([rule](body-pack.md#irreversible-steps-are-never-imported-or-served-nxdb-58w12-enw-12)) |
 | `skill_observe` | body | yes | `run` (32 hex), `observed` (32 hex) | `{status: next, ...step}`, `{status: done, run, skill}` or `{status: diverged, run, expected, observed, replan}`; the end of a run is journaled as a count |
 | `skill_resolve` | body | yes | `run` (32 hex), `visible` (<= 512 selectors of <= 256 bytes) | `{resolution: matched, target, ratio, runner_up, next}`, `{resolution: ask_model, reason, candidates}` or `{resolution: stop, reason}` (ENW-34; never picks an irreversible control; nothing journaled) |
 | `skill_abort` | body | yes | `run` (32 hex) | `{aborted: true}`; counted as a failure |
@@ -140,10 +140,10 @@ faculty codes `unknown_state`, `unknown_label`, `bad_tree`, `bad_action`, `tree_
 `unknown_symbol`, `index_damaged` (NXDB-58.3b: a block of the stored code index does not match its hash; rebuild
 with `nxdb code index`), `unknown_file`, `unknown_edit`, `already_undone`, `changed_since`, `file_too_big`,
 `bad_path`, `bad_name` (also `code_refs` / `code_callers` since NXDB-58.3b), `undo_expired`, `undo_damaged`, the skill
-codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`,
+codes (NXDB-58.5) `skill_exists`, `no_route`, `not_proven`, `irreversible_step`,
 `too_long`, `already_there`, `too_many_skills`, `bad_min`, `unknown_skill`, `wrong_start`, `missing_argument`,
 `bad_argument`, `too_many_runs`, `unknown_run`, `bad_export`, `digest_mismatch`, the competence codes (NXDB-58.10)
-`bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, the trails codes (NXDB-58.11) `bad_ref`,
+`bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`, the trails codes (NXDB-58.11) `bad_ref`, `link_secret`,
 `bad_trail`, `too_many_trails`, `unknown_trail`, the waits codes (NXDB-58.30) `bad_edge`, `bad_settle_ms`,
 `too_many_waits`, the done codes (NXDB-58.32) `bad_task_type`, `bad_criteria`, `too_many_criteria`,
 `unknown_task_type`, `criteria_unmet`, `proof_required`, `task_type_mismatch`, `bad_proof`, `history_trimmed`
@@ -184,7 +184,7 @@ operator names it** at start; all need `--body`:
 | `--stores voice` | voice bank and scores ([feature](body-voice.md)) | `vox_check` |
 | `--stores gaps` | "cannot do yet" counts and gap reports ([feature](body-gaps.md), NXDB-67) | `gap_list` (`app`), `gap_reports` (`app`, `app_version`, `min_count` 1..1,000,000): ready report bodies, nothing is sent; write `gap_note` (`app`, `intent` and `reason` from fixed lists) |
 | `--stores all` | all fourteen above | |
-| `--vault-key-dir DIR` | fact vault ([feature](body-vault.md)); key file `nxdb-vault.key`, created owner-only, refused inside the body | `vault_list`, `vault_check` (names, policies, handle states; **never values**) |
+| `--vault-key-dir DIR` | fact vault ([feature](body-vault.md)); key file `nxdb-vault.key`, refused inside the body; a new key is made (owner-only) only for a body without vault fields, else `no_key` | `vault_list`, `vault_check` (names, policies, handle states; **never values**) |
 | `--journal-root DIR` | file journal ([feature](body-saga-fs.md)), confined to DIR | `journal_status`; write (destructive) `journal_begin`, `_write`, `_mkdir`, `_move`, `_delete`, `_set`, `_external`, `_undo`, `_compensated` |
 | `--doctwin-root DIR` | document twin ([feature](body-doctwin.md)), confined to DIR, indexed at start by a writer | `doctwin_outline`, `doctwin_read`; write (destructive) `doctwin_replace`, `doctwin_undo` |
 

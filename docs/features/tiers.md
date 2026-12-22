@@ -23,6 +23,9 @@ flowchart LR
   O -->|attach: seal, chain, tag, every entry SHA-256| A
 ```
 State: `tiers.nxdbt` (`nxdb-tiers-v1`, written atomically under the store's edit lock), `tiers-uses.json`.
+In each `<tier folder>/<tag>/` lies `store-owner.json` (`{"format":"nxdb-tier-owner-v1","store":"/path/of/the/store"}`).
+It says which store the files belong to; `init` and `claim` write it. A copy of a store (`cp -r`) has the same tag and
+reads the same tier folders, but the note names the original, so the copy never changes or deletes anything there.
 A partition moved while a reader has the store open is found again at its new place and its root checked.
 
 ## How it is secure
@@ -34,6 +37,9 @@ A partition moved while a reader has the store open is found again at its new pl
 | Drive wear | every real move charged to the wear ledger first and refused over budget; the CLI requires `--wear-ledger` | NIST SC-5 |
 | Hostile state files | size caps before parsing, strict JSON, saturating counters | CWE-400, CWE-190, CWE-20 |
 | Races with teach / forget / compact | moves, seals, detach and attach hold the store's edit lock | CWE-362 |
+| A copied store deletes partitions the original still needs | the owner note: without it naming this store, nothing in a tier folder is written or removed; `claim` needs the person's word and is refused while the original is there | CWE-459, NIST AC-3 |
+| An archive is deleted that holds the only copy | `detach` and the forget's steps say how many partitions are only in it, `deleted` refuses then, and a `move` with a refused partition ends with exit 1 | CWE-754, NIST CP-9 |
+| Forgotten text living on in an older copy | `forget` removes the outdated warm copy at once and names every place that may still hold the text; an old copy that `apply` or `move` cannot remove is listed in `not_removed` | CWE-212, CWE-459 |
 
 ## How to use it
 ```
@@ -47,6 +53,36 @@ nxdb store tiers STORE verify
 ```
 All commands: [commands/nxdb-store-tiers.md](../commands/nxdb-store-tiers.md).
 
+## Forgetting a document
+`nxdb store forget` works on the partition file that queries read. With tiers there can be older copies of the same
+partition. What happens to them:
+
+| Where | What forget does | What stays readable |
+|---|---|---|
+| hot (`parts/`) | the file is replaced without the document | nothing |
+| warm folder | the outdated copy is removed at once | nothing, unless the drive is not connected, refuses the removal, or the folder belongs to another store: the report then says `warm`, and the next `store tiers apply` tries again |
+| sealed archive `aNNNNNN.nxar` | never changed: it is your own sealed file and may hold the only copy of other partitions | **the whole text**, in every archive that was made from this partition while it still held the document, also in archives that were detached |
+| edits files of the store | see [store-edits](store-edits.md#what-stays-readable-after-a-forget) | single words until `store compact` |
+
+The report lists these places in `text_may_remain_in`, and the command prints the steps on stderr. The same holds for
+`store research-remember` (a page that changed), `branch apply` and `lessons delete`. A text that was taught after the
+last compaction was never in an archive, so none is named for it. A partition that is on the archive tier cannot be
+edited: the refusal names the archive and the command that brings it back.
+
+To remove the text from an archive as well (this gives up the archived copies of the other partitions in it, so
+bring everything back first):
+
+```
+nxdb store tiers STORE move --to hot --all --wear-ledger ~/.nxdb/wear.json   # go on only when it ends without an error
+nxdb store forget STORE 100                                # if not done yet
+nxdb store tiers STORE detach a000001.nxar --to DIR        # for each archive named in the report; only_here must be 0
+rm DIR/a000001.nxar                                        # and any other copy you made of it
+nxdb store tiers STORE deleted a000001.nxar                # later forgets do not name it any more
+nxdb store compact STORE                                   # clears the words left in the edits files
+```
+Snapshots, backups and replicas made earlier are separate copies; NXDB does not know them. SSDs can keep deleted
+blocks for a while: use an encrypted drive when that matters.
+
 ## Dependencies
 serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pinned. No new crate.
 
@@ -54,11 +90,25 @@ serde / serde_json, sha2, ring (tag CSPRNG), libc (`O_NOFOLLOW`); all already pi
 - Cloud runs put every tier on one disk, so they show bytes moved and same answers, not the drive speed gain
   (NXDB-PC-17).
 - Counting uses in a one-shot CLI query costs about 1 ms (state read + flush).
+- Sealed archives keep forgotten text until you delete them (see [Forgetting a document](#forgetting-a-document)).
 - Split on size cap (DBA-5) is covered by `hot_max_bytes` (least-used go warm first); splitting one partition is not.
 
 ## Troubleshooting
 - `refused: wear budget`: the destination drive's daily NXDB share is used; `nxdb wear status`.
+- `the warm folder does not say which store it belongs to`: a program from before 2026-12-22 made the tiers. If no
+  copy of this store uses the folder, run `nxdb store tiers STORE claim` once. Until then queries work, but nothing is
+  moved to that folder and older copies in it stay.
+- `the warm folder belongs to the store at ...`: this store is a copy, or it was moved. After a move, run `claim`
+  once. In a copy, bring the partitions back with `move --to hot --all`; the original keeps its files.
+- `not_removed` in the report of `apply` or `move`: an outdated warm copy could not be deleted (drive not connected,
+  or no permission). Connect the drive and run `apply` again, or delete the file named there. It may hold text that
+  was forgotten since.
+- `outdated_warm` in the report of `verify`: the partition was edited after it was moved to warm. Not an error;
+  queries read the newer hot copy and the next `apply` removes the old one.
+- `partition ... is in archive ...`: bring it back with the command in the message, then teach or forget again.
 - attach refused: the archive changed, is from another store (tag) or breaks the seal chain; use the original copy.
 
 ## Evidence
-[research/nxdb56-tiers.md](../research/nxdb56-tiers.md); tests `store::tiers::tests` (6).
+[research/nxdb56-tiers.md](../research/nxdb56-tiers.md); tests `store::tiers::tests` (13: three follow a forgotten text through the
+warm folder, an archive and a drive that was taken away, one checks that a copied store leaves the original's files
+alone, one that the printed steps never cost another partition) and two in `tests/fail_closed_cli.rs`.

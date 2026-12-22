@@ -26,7 +26,7 @@ body). It is found in this order, first match wins (audit 2026-12-19 item 12, `c
 |---|---|---|
 | `$CREDENTIALS_DIRECTORY/nxdb-vault.key` (32 bytes) | Linux service under systemd | `systemd-creds encrypt --with-key=tpm2` seals it to the machine's TPM (or `host+tpm2`); systemd decrypts it into the service's private credential folder at start |
 | `<key dir>/nxdb-vault.key.dpapi` | Windows | DPAPI, user scope, purpose-bound entropy: opens only for the same user on the same machine (TPM-backed where Windows protects DPAPI master keys with it) |
-| `<key dir>/nxdb-vault.key` (clear, 32 bytes) | Linux / macOS without a credential | owner-only file (0600). On Windows an existing clear file is sealed into the `.dpapi` file and then removed on the first open |
+| `<key dir>/nxdb-vault.key` (clear, 32 bytes) | Linux / macOS without a credential | owner-only file (0600) in a folder that is 0700 when nxdb makes it; a file that others can read or change, or that another account owns, is refused (`key_not_private`). On Windows an existing clear file is sealed into the `.dpapi` file and then removed on the first open |
 | new key | all | Windows writes only the sealed file; elsewhere the owner-only clear file |
 
 Every change goes through `Body::stores_change`: the module reads the current records, decides, and returns the sets
@@ -43,7 +43,8 @@ flowchart LR
 ## 3. How it is secure
 
 * Encryption (FIPS 197, SP 800-38D; CWE-311, CWE-312): AES-256-GCM via `ring`, a fresh random 96-bit nonce per write, the field name as associated data (a ciphertext moved to another field fails). Journal and checkpoint hold ciphertext only; a test scans every body file for the plain value.
-* Key handling (NIST SC-12, SC-28; CWE-59, CWE-732, CWE-338): CSPRNG key, owner-only file (0600 / owner-only ACL), links and foreign-owned key files refused, never inside the body folder.
+* Key handling (NIST SC-12, SC-28; CWE-59, CWE-276, CWE-367, CWE-732, CWE-338): CSPRNG key, owner-only file (0600 / owner-only ACL) in an owner-only folder, links, foreign-owned key files and (Unix) key files with any permission for others refused; asked of the open file, so it is about the bytes that are read. Never inside the body folder; for a new key the real path is compared, so neither a link nor `..` leads there.
+* One key per body (CWE-1188): a new key is made only for a body without vault fields, by `body vault put` and by `mcp --vault-key-dir` alike. Pointed at the wrong folder, both stop with `no_key` instead of making a second key that would split the fields into two groups.
 * Key sealing (NIST SC-28, CWE-312, CWE-522): Windows never writes the key in clear; a sealed file that does not open for this user, a wrong-length credential or a credential folder inside the body is an error (`bad_key` / `key_in_body`), never a silent fallback to a new key. A clear key is removed only after its sealed copy is on disk and opens.
 * Deny by default (NIST AC-3, AC-6; CWE-862, CWE-770): allow-listed targets (`site:*.example.com` never matches `example.com` or `evilexample.com`), `ask_first` needs the person's approval, per-field daily cap.
 * All or nothing: one refused handle refuses the whole template; malformed handles (also a bare `vault:`) fail closed.
@@ -96,6 +97,8 @@ ring (AES-256-GCM, SystemRandom), serde, serde_json: pinned nxdb dependencies; `
   read the user's files can read it). macOS Keychain is not used.
 * A DPAPI-sealed key cannot move to another Windows account or machine. Back up the vault's values, not the key file.
   A Windows password reset done by an administrator (not a change by the user) can make DPAPI blobs unreadable.
+* A key folder made by a version before 2026-12-22 on Linux or macOS may be open to others (the key file itself was
+  0600). NXDB does not change existing folders: run `chmod 700 <key folder>` once.
 * `forget` removes the field; its ciphertext stays in journal history until `forget_exact` (forget + `Body::trim`).
 * The daily cap counts successful uses kept in `vault_rate`; a clock that jumps backwards can undercount (pruning keeps the last 24 hours of the newest write).
 * `leak_scan` finds values of 4 bytes or more, case-insensitively; it cannot see paraphrases.
@@ -106,7 +109,8 @@ ring (AES-256-GCM, SystemRandom), serde, serde_json: pinned nxdb dependencies; `
 * `needs_approval`: an `ask_first` field without the person's approval.
 * `rate_limited`: the daily cap is used up.
 * `crypto`: wrong key, or a tampered or moved ciphertext.
-* `no_key`: `list` / `forget` (or a `put` into a body that already has fields) found no key in `--key-dir` or the credential; point it at the folder that holds this body's key. Only a first `put` creates a key.
+* `no_key`: `list` / `forget` (or a `put` into a body that already has fields) found no key in `--key-dir` or the credential; point it at the folder that holds this body's key. Only a first `put` (or `mcp --vault-key-dir`) on a body without fields creates a key.
+* `key_not_private` (Linux, macOS): others can read or change `nxdb-vault.key`, or another account owns it. If another account owns it, run nxdb as that account. If it is yours, run `chmod 600` on the file so that the vault opens again; on a disk without Unix file modes (FAT, some network shares) move the key folder to one that has them. In a Kubernetes pod `fsGroup` adds a group permission to mounted files: mount the key with `defaultMode: 0400` and without `fsGroup`, or copy it to a private folder at start. If someone may have read it, also change the stored secrets where they are used, `forget` the old fields and store the new values with a key in a new folder.
 * `key_in_body`, `bad_key`: the key or credential folder is inside the body; or the key file is not a regular 32-byte file of this user; or `nxdb-vault.key.dpapi` does not open for this user (another account or machine, or a damaged file); or a credential is not 32 bytes.
 
 ## 8. Test evidence

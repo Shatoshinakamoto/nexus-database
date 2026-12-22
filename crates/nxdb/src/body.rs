@@ -73,6 +73,7 @@ use crate::body_done::{self, Done, DoneCheckReport, DoneSpec};
 use crate::body_explain;
 use crate::body_kb;
 use crate::body_ledger::{Lease, Ledger, Progress, Task, TaskRec};
+use crate::body_pack::target_irreversible;
 use crate::body_records::{self, RecSet, Records};
 use crate::body_skills::{self, NextStep, Run, RunStatus, Skill, SkillRec, SkillStep, Skills};
 use crate::body_trails::{self, Associate, Link, NamedTrail, TrailStep, Trails};
@@ -3561,7 +3562,8 @@ impl Body {
     ///
     /// Trust rules: a peer's counts are capped at [`body_atlas::PEER_COUNT_CAP`], an edge this body already knows
     /// keeps its local counts, a label is added only where the state has none and the name is free in its app,
-    /// peer-only states have `seen = 0` and are never re-exported.
+    /// peer-only states have `seen = 0` and are never re-exported. Edges whose action names an irreversible step
+    /// (send, pay, delete, ...) are left out and counted in `edges_refused`.
     ///
     /// The caller must have verified the pack's signature, publisher and segment digest (`body_pack`).
     ///
@@ -3588,6 +3590,14 @@ impl Body {
         }
         let (mut cur, mut size) = (Vec::new(), 0usize);
         for e in &seg.edges {
+            // SECURITY: ENW-12 for the screen map: a peer's edge whose action names a step that sends, pays, publishes,
+            // deletes or touches credentials is left out, the rule its skills already follow (OWASP LLM06). The map
+            // itself stays useful, so only the edge is left out, not the pack. English labels only: icon-only buttons,
+            // other languages and key shortcuts such as ctrl+enter pass, so executors still judge every step.
+            if body_atlas::action_irreversible(&e.action) {
+                out.edges_refused += 1;
+                continue;
+            }
             let n = serde_json::to_string(e).map_err(|_| "bad_pack".to_string())?.len() + 1;
             if size + n > CHUNK && !cur.is_empty() {
                 chunks.push((Vec::new(), std::mem::take(&mut cur)));
@@ -4121,11 +4131,18 @@ impl Body {
     /// Imports an exported skill (from nexus-embodb or NXDB, same format): digest checked, every state must be
     /// known to this atlas, counts start at zero. `peer` marks a skill from a peer pack (never re-shared, EMB-15).
     ///
+    /// Security: a peer's skill with a step whose name says that it sends, pays, publishes, deletes or touches
+    /// credentials is refused (ENW-12, OWASP LLM06), whichever way it arrives: in a signed pack or as a file named
+    /// with `--peer`. The limits of that check are those of `body_pack::target_irreversible`.
+    ///
     /// # Errors
-    /// `bad_export`, `digest_mismatch`, `bad_name`, `too_long`, `unknown_state`, `skill_exists`,
+    /// `irreversible_step`, `bad_export`, `digest_mismatch`, `bad_name`, `too_long`, `unknown_state`, `skill_exists`,
     /// `too_many_skills`, `read_only`, journal errors (`record_too_large` for a skill above 32 KiB of JSON).
     pub fn skill_import(&mut self, v: &serde_json::Value, peer: bool) -> Result<String, String> {
         let (name, r) = Skills::parse_import(v)?;
+        if peer && r.steps.iter().any(|s| target_irreversible(&s.action.target)) {
+            return Err("irreversible_step".into());
+        }
         self.skill_add(&name, r, peer)?;
         Ok(name)
     }
@@ -4150,8 +4167,9 @@ impl Body {
     /// The values live only in this in-memory run (never journaled, CWE-359).
     ///
     /// # Errors
-    /// `read_only` (a run's outcome must be journaled), `unknown_skill`, `wrong_start`, `bad_argument` (unknown
-    /// name, above 4 KiB, or a NUL byte), `missing_argument`, `too_many_runs`.
+    /// `read_only` (a run's outcome must be journaled), `unknown_skill`, `irreversible_step` (a step that sends, pays
+    /// or deletes and that this machine knows only from a peer), `wrong_start`, `bad_argument` (unknown name, above
+    /// 4 KiB, or a NUL byte), `missing_argument`, `too_many_runs`.
     pub fn skill_begin(
         &mut self,
         name: &str,
@@ -4161,7 +4179,22 @@ impl Body {
         if self.writer.is_none() {
             return Err("read_only".into());
         }
-        let skill = self.fac.0.skills()?.get(name).ok_or("unknown_skill")?;
+        let skills = self.fac.0.skills()?;
+        let skill = skills.get(name).ok_or("unknown_skill")?;
+        // SECURITY: ENW-12 also for what was stored before imports refused it (OWASP LLM06): a peer's skill with such a
+        // step, and a skill compiled here over a step that only a peer has shown. Both stay in the body and can be read
+        // or forgotten, but are never handed out step by step. The atlas is read only when a step's name asks for it.
+        for s in skill.steps.iter().filter(|s| target_irreversible(&s.action.target)) {
+            if skills.is_peer(name)
+                || self
+                    .fac
+                    .0
+                    .atlas()?
+                    .step_blocked(&s.expect_from, &s.action, &s.expect_to)
+            {
+                return Err("irreversible_step".into());
+            }
+        }
         if current != skill.start_state {
             return Err("wrong_start".into());
         }
@@ -4431,7 +4464,7 @@ impl Body {
     /// `session` now, linking it to the session's last 16 distinct items (EMB-11 `touch`).
     ///
     /// # Errors
-    /// `bad_name`, `bad_ref`, `read_only`, journal errors.
+    /// `bad_name`, `bad_ref`, `link_secret` (a `url:` item with a secret in it), `read_only`, journal errors.
     pub fn trail_touch(&mut self, session: &str, item: &str) -> Result<(), String> {
         let t = self.next_t();
         self.trail_touch_at(session, item, i64::try_from(t).unwrap_or(i64::MAX))
@@ -4444,7 +4477,7 @@ impl Body {
     pub fn trail_touch_at(&mut self, session: &str, item: &str, at: i64) -> Result<(), String> {
         // SECURITY: names and references are checked before anything is written (CWE-20).
         body_trails::check_name(session)?;
-        body_trails::check_ref(item)?;
+        body_trails::check_new_ref(item)?;
         let op = Op::TrailTouch {
             session: session.to_string(),
             item: item.to_string(),
@@ -4502,6 +4535,8 @@ impl Body {
     /// `bad_name`, `bad_ref`, `bad_trail`, `too_many_trails`, `record_too_large`, `read_only`, journal errors.
     pub fn trail_save(&mut self, name: &str, title: &str, steps: &[TrailStep]) -> Result<(), String> {
         self.fac.0.trails()?.check_save(name, title, steps)?;
+        // SECURITY: no link that lets its holder in is written to the journal (CWE-522).
+        steps.iter().try_for_each(|s| body_trails::check_new_ref(&s.item))?;
         let op = Op::TrailSave {
             name: name.to_string(),
             title: title.to_string(),
@@ -8372,6 +8407,71 @@ mod tests {
         let pd = p.done.as_ref().unwrap();
         assert!(pd.evidence.is_none() && pd.satisfied.is_none());
         assert_eq!(p.competence_advice.unwrap().total.round() as u32, 4);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ENW-12 for what older versions stored: a peer's skill that sends something, and a skill compiled here over a
+    /// step only a peer has shown, stay in the body but are never handed out step by step. Once this machine has done
+    /// the step itself, its own skill runs.
+    #[test]
+    fn a_stored_skill_with_a_peers_irreversible_step_is_not_run() {
+        let d = tmp("irrstored");
+        let mut b = Body::create(&d).unwrap();
+        let mut see = |name: &str| b.observe_tree("ed", &node("window", name, vec![])).unwrap().id;
+        let (from, to) = (see("Compose"), see("Sent"));
+        let send = Action {
+            kind: "click".into(),
+            target: "window:Mail/button:Send/Receive".into(),
+        };
+        // Written straight to the journal, as a version without the checks did.
+        let edge = crate::body_atlas::PeerEdge {
+            from: from.clone(),
+            action: send.key().unwrap(),
+            to: to.clone(),
+            ok: 3,
+            fail: 0,
+        };
+        let t = b.next_t();
+        b.commit(
+            &Op::AtlasPeer {
+                states: vec![],
+                edges: vec![edge],
+            },
+            t,
+        )
+        .unwrap();
+        let step = SkillStep {
+            expect_from: from.clone(),
+            action: send.clone(),
+            expect_to: to.clone(),
+            param: None,
+        };
+        for (name, peer) in [("theirs", true), ("mine", false)] {
+            let op = Op::SkillAdd {
+                name: name.into(),
+                app: "ed".into(),
+                start_state: from.clone(),
+                goal_state: to.clone(),
+                steps: vec![step.clone()],
+                params: vec![],
+                peer,
+                intent: None,
+            };
+            let t = b.next_t();
+            b.commit(&op, t).unwrap();
+            assert_eq!(
+                b.skill_begin(name, &from, BTreeMap::new()).unwrap_err(),
+                "irreversible_step",
+                "{name}"
+            );
+            assert!(b.skills().unwrap().get(name).is_some(), "nothing is deleted");
+        }
+        b.record(&from, &send, &to, true).unwrap();
+        assert!(b.skill_begin("mine", &from, BTreeMap::new()).is_ok());
+        assert_eq!(
+            b.skill_begin("theirs", &from, BTreeMap::new()).unwrap_err(),
+            "irreversible_step"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

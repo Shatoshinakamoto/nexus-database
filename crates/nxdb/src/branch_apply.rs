@@ -43,6 +43,10 @@ pub struct ApplyReport {
     pub removed: Vec<String>,
     /// True when nothing was written (`dry_run`).
     pub dry_run: bool,
+    /// Where the text of removed and changed documents may still be readable (as `EditReport::text_may_remain_in`; left
+    /// out when nowhere).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub text_may_remain_in: Vec<String>,
     /// After the apply: the store's catalog equals the target catalog (always false for a dry run with changes).
     pub matches: bool,
 }
@@ -143,11 +147,13 @@ pub fn apply_catalog(
     }
     if edits > 0 {
         let mut ed = EditStore::open(store_dir)?;
+        let mut still_in = BTreeSet::new();
         // Forgets first, so ids and texts they free can be taught again.
         for k in rep.removed.iter().chain(&rep.modified) {
             let (_, id) = parse_key(k)?;
-            ed.forget(id)?;
+            still_in.extend(ed.forget(id)?.text_may_remain_in);
         }
+        rep.text_may_remain_in = still_in.into_iter().collect();
         for k in rep.added.iter().chain(&rep.modified) {
             let (leaf, id) = parse_key(k)?;
             let r = ed.teach(leaf, &texts[&target[k]], Some(id))?;

@@ -68,6 +68,7 @@ flowchart LR
 | Resource exhaustion | Input 32 MiB, Markdown 16 MiB (the converter is drained past the cap so it cannot block), error text 4 KiB, wall-clock limit with kill (1 to 600 s, default 120 s); the caller stops waiting at the limit even when a leftover process holds the pipes; at most 1,024 parts | CWE-400 |
 | Document text leaking through errors | Only a sanitised refusal code leaves a failed conversion (`docconv-...`, `[a-z0-9:=,>_-]`, 96 characters); anything else becomes `docconv-failed` | CWE-209, CWE-532, CWE-117 |
 | Local paths leaking into the store | Cited by file name only | CWE-200 |
+| A secret in the citation name | A `--name` that is a link with a password, token, key or signature is refused before anything is stored | CWE-522, CWE-598 |
 | Links and folders as input | The CLI reads regular files only (no symlink, no folder) | CWE-59 |
 | Interleaved writers | The import holds the store's edit lock across all its parts | CWE-362 |
 | A stale or forged import record answering for a changed file | The key covers the file's SHA-256, the converter's identity and every option; the record is bound to the router root; every id it names is checked against the committed edits before it answers | CWE-345, CWE-367 |

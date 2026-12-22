@@ -24,7 +24,7 @@
 
 use serde::Serialize;
 
-use crate::body_pack::target_irreversible;
+use crate::body_pack::{last_element, target_irreversible};
 
 /// Lowest similarity (0..=1, difflib ratio of the lower-cased names) for a pick. Chosen on the ENW-23 set: with
 /// MIN_LEAD it took 156 of 217 items with 0 wrong; plain closest name took 217 with 26 wrong (in-sample choice:
@@ -54,9 +54,9 @@ pub enum Resolution {
     Stop { reason: String },
 }
 
-/// Role and lower-cased visible name of the LAST selector element (`role:Name/role:Name`).
+/// Role and lower-cased visible name of the LAST selector element (`role:Name/role:Name`; a name may hold a `/`).
 fn role_name(target: &str) -> (String, String) {
-    let last = target.rsplit('/').next().unwrap_or(target);
+    let last = last_element(target);
     match last.split_once(':') {
         Some((r, n)) => (r.to_ascii_lowercase(), n.to_lowercase()),
         None => (String::new(), last.to_lowercase()),

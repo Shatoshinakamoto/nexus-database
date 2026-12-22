@@ -21,7 +21,9 @@
 // Outputs: lookups and reports (JSON-serialisable); documents taught to / forgotten from the store.
 // Security controls:
 //   - CWE-918: nothing here fetches a URL; links are only normalised text.
-//   - CWE-522 / CWE-200: links with credentials (`user:pass@host`) are refused, never stored.
+//   - CWE-522 / CWE-598 / CWE-200: links that carry a secret (`user:pass@host`, or a parameter such as `token`,
+//     `sig` or `api_key`) are refused before anything is stored (`link_secret`); teach and import use the same check
+//     for a document's source. Entries that an older version stored stay readable.
 //   - CWE-20: scheme allow-list (http, https), 2,048-byte link cap, host characters allow-listed, no control
 //     characters or spaces; titles without control characters (cut to 300 characters); time-to-live 0..=3650 days;
 //     page text 1 byte..=256 KiB without NUL; at most 100,000 links; research.nxdbp at most 64 MiB (CWE-400).
@@ -43,6 +45,7 @@ use super::{
     is_part_file, read_leaves_and_parts, read_segment, DocLine, SlicedUse, Store, MAX_DOCS_BYTES, ROUTER_FORMAT,
     STORE_FORMAT,
 };
+use crate::lessons::text::{looks_secret, SECRET_KEYS};
 use crate::partition::{hex, PartitionReader};
 use crate::router::valid_topic;
 use serde::{Deserialize, Serialize};
@@ -101,7 +104,9 @@ fn is_tracking_param(name: &str) -> bool {
 ///   password.
 ///
 /// Security: CWE-20 (scheme and host allow-lists, length cap, no control characters or spaces), CWE-522 (links
-/// with credentials are refused, never stored).
+/// with credentials are refused, never stored). A secret in a parameter is NOT refused here but where a link is
+/// stored ([`refuse_link_secret`]): this function also checks entries that are already in a cache, and those must
+/// stay readable.
 pub fn normalize_url(raw: &str) -> Result<String, String> {
     let bad = || "link must be a plain http or https URL (at most 2,048 bytes)".to_string();
     let s = raw.trim();
@@ -151,6 +156,144 @@ pub fn normalize_url(raw: &str) -> Result<String, String> {
         }
     }
     Ok(out)
+}
+
+/// Endings of parameter names whose value opens something for whoever holds it, whatever the value looks like. All
+/// lists here are compared with [`plain_name`], so `accessToken`, `access-token` and `ACCESS_TOKEN` are one name.
+const SECRET_ENDINGS: &[&str] = &[
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "apikey",
+    "bearer",
+    "jwt",
+    "jsessionid",
+    "phpsessid",
+    "xamzsignature",
+    "xamzcredential",
+    "xgoogsignature",
+    "xgoogcredential",
+    "awsaccesskeyid",
+];
+
+/// Names that end like the ones above and hold a place in a list instead: they open nothing.
+const PLACE_ENDINGS: &[&str] = &["pagetoken", "nexttoken", "continuationtoken", "synctoken"];
+
+/// Endings of names that count when the value is long and mixed, as every real one is ([`is_long_mixed`]).
+const LONG_ENDINGS: &[&str] = &["signature", "sessionid", "accesskey"];
+
+/// Parameters that are often a plain page number or name, and sometimes a login: only a value that looks like a
+/// secret counts. The endings of [`SECRET_KEYS`] (`key`, `auth`, ...) are treated the same way.
+const MAYBE_SECRET_PARAMS: &[&str] = &["sid", "session", "ticket", "code", "pass"];
+
+/// A parameter name in lower case without separators.
+fn plain_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_' | '.'))
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// `text` with every `%XX` decoded (a malformed one stays as it is).
+fn unescape(text: &str) -> String {
+    let b = text.as_bytes();
+    let hex = |i: usize| b.get(i).and_then(|c| char::from(*c).to_digit(16));
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (c, _, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// True for 16 or more characters without spaces that hold letters and digits (signatures, UUIDs, session ids).
+fn is_long_mixed(value: &str) -> bool {
+    value.len() >= 16
+        && !value.contains(char::is_whitespace)
+        && value.bytes().any(|b| b.is_ascii_digit())
+        && value.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+/// True for the values of a secret's name that are none: a plain switch (`?reset_password=true`) and, for the bare
+/// name `token`, a currency symbol or the public address of one (`?token=USDC`).
+fn opens_nothing(name: &str, value: &str) -> bool {
+    let symbol = (2..=6).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_uppercase());
+    let address = value
+        .strip_prefix("0x")
+        .is_some_and(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    ["", "0", "1", "true", "false", "yes", "no", "on", "off"].contains(&value.to_ascii_lowercase().as_str())
+        || (name == "token" && (symbol || address))
+}
+
+/// The name of the part of `link` that carries a secret, or None for a plain link, file name or label.
+///
+/// Reads the user part before a host, and the parameters after `?`, `&`, `;` and `#` (also in a link without its
+/// scheme). A user part counts with a password (`user:password@`) or when it looks like a token itself; a plain name
+/// as in `ssh://git@host` does not. Names on [`SECRET_ENDINGS`] count with any value but those of [`opens_nothing`];
+/// unclear names count when the value looks like a secret, so `key=PROJ-12` stays a page id.
+///
+/// Security: CWE-522, CWE-598. Returns the NAME, never the value, so the answer can be shown and logged (CWE-532).
+/// Best effort: a secret in the path, under an ordinary name, or inside another link that is itself a value is not
+/// seen.
+pub(crate) fn link_secret(link: &str) -> Option<&str> {
+    // The host part follows `scheme://`, or `//` alone at the start of the link.
+    for (at, _) in link.match_indices("//") {
+        if at != 0 && !link[..at].ends_with(':') {
+            continue; // an empty folder name in a path
+        }
+        let rest = &link[at + 2..];
+        let end = rest.find(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace());
+        if let Some((user, _)) = rest[..end.unwrap_or(rest.len())].rsplit_once('@') {
+            if user.contains(':') || looks_secret(user) {
+                return Some("user name or password");
+            }
+        }
+    }
+    // The first piece is the path: it holds no parameter. A label may be a sentence: names and values end at a space.
+    link.split(['?', '&', ';', '#']).skip(1).find_map(|kv| {
+        let (name, value) = kv.split_once('=')?;
+        let name = name.rsplit(char::is_whitespace).next().unwrap_or("");
+        let value = unescape(value.split(char::is_whitespace).next().unwrap_or(""));
+        let n = plain_name(&unescape(name));
+        let ends = |list: &[&str]| list.iter().any(|e| n.ends_with(e));
+        let secret = if ends(PLACE_ENDINGS) {
+            false
+        } else if n == "sig" || ends(SECRET_ENDINGS) {
+            !opens_nothing(&n, &value)
+        } else {
+            (ends(LONG_ENDINGS) && is_long_mixed(&value))
+                || ((MAYBE_SECRET_PARAMS.contains(&n.as_str()) || ends(SECRET_KEYS)) && looks_secret(&value))
+        };
+        secret.then_some(name)
+    })
+}
+
+/// Refuses `text` before it is stored when it carries a secret. `what` (`link` or `source`) starts the message, which
+/// gives it its fixed code for tools (`bad_url` / `bad_source`, `op::code_of`).
+///
+/// Security: a stored link is shown to models and people and copied with the store; the check stands before the
+/// first write, and nothing is cut out silently, because a shortened link would be another page's key (CWE-522).
+pub(super) fn refuse_link_secret(what: &str, text: &str) -> Result<(), String> {
+    match link_secret(text) {
+        None => Ok(()),
+        Some(name) => Err(format!(
+            "{what} carries a secret ({}): nothing was stored; give it without that part, and change the secret if \
+             others could see it",
+            // SECURITY: the name is untrusted text: printable and short (CWE-117).
+            name.chars().filter(|c| !c.is_control()).take(40).collect::<String>()
+        )),
+    }
 }
 
 /// SHA-256 (hex) of a normalised link: the cache key (same as catdb's).
@@ -278,6 +421,9 @@ pub struct ResearchReport {
     pub new: usize,
     /// Old documents of this link forgotten because the page changed.
     pub forgotten: usize,
+    /// Where their text may still be readable (as `EditReport::text_may_remain_in`; left out when nowhere).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub text_may_remain_in: Vec<String>,
     /// True when the page had more parts than the cap (the rest was dropped).
     pub truncated: bool,
     pub fetched_at: i64,
@@ -853,6 +999,8 @@ impl Store {
     ) -> Result<ResearchReport, String> {
         let t0 = Instant::now();
         let norm = normalize_url(url)?;
+        // SECURITY: a link that lets its holder in is never stored (CWE-522, CWE-598).
+        refuse_link_secret("link", &norm)?;
         let key = url_key(&norm);
         let title = title.trim();
         // SECURITY: titles are shown to people and models: no control characters, bounded (CWE-20, CWE-117).
@@ -895,6 +1043,7 @@ impl Store {
         // Other links whose entries change (they take over ownership of a shared document).
         let mut others: BTreeMap<String, Entry> = BTreeMap::new();
         let mut forgotten = 0;
+        let mut still_in: BTreeSet<String> = BTreeSet::new();
         if let Some(o) = old.as_ref().filter(|o| o.content_sha256 != sha) {
             // A changed page (rare): every link is read to find documents another link still uses.
             let mut all = v.all()?;
@@ -924,6 +1073,7 @@ impl Store {
                         forgotten += 1;
                         written += r.partition_doc_bytes;
                         touched.insert(r.partition);
+                        still_in.extend(r.text_may_remain_in);
                     }
                     // Forgotten in between (by hand, or a crash after an earlier forget): nothing left to do.
                     Err(e) if e.starts_with("no document with id") => {}
@@ -1047,6 +1197,7 @@ impl Store {
             docs: ids,
             new,
             forgotten,
+            text_may_remain_in: still_in.into_iter().collect(),
             truncated,
             fetched_at: now,
             expires_at,
@@ -1388,6 +1539,149 @@ pub(crate) mod tests {
             .unwrap_err()
             .contains("user name or password"));
         assert!(normalize_url(&format!("https://e.org/{}", "a".repeat(MAX_URL_LEN))).is_err());
+    }
+
+    #[test]
+    fn a_secret_in_a_link_is_found_by_name_or_by_its_look() {
+        // Built from pieces so that no secret scanner takes a test text for a real key.
+        let uuid = ["0b9f2c1e", "7a55", "4c1e", "9d2a", "3f1c5b7a9e10"].join("-");
+        let long = format!("{}9{}", "aB3dE5gH7jK", "mN2pQ4rS6tU8");
+        let google = format!("{}{long}", "AIza");
+        for (link, name) in [
+            ("https://e.org/d?token=x&id=7", "token"),
+            ("https://e.org/d?id=7&X-Amz-Signature=00ff", "X-Amz-Signature"),
+            ("https://e.org/blob?sv=1&sig=abc%3D", "sig"),
+            ("https://e.org/d?API_KEY=x", "API_KEY"),
+            ("https://e.org/d;jsessionid=1A2B?x=1", "jsessionid"),
+            ("https://e.org/#access_token=x", "access_token"),
+            (&format!("https://e.org/d?key={google}"), "key"),
+            (&format!("https://e.org/cb?code={long}"), "code"),
+            ("https://u:p@e.org/d", "user name or password"),
+            ("//u:p@e.org/d", "user name or password"),
+            (&format!("https://{google}@e.org/repo.git"), "user name or password"),
+            ("see https://a.org and https://u:p@e.org", "user name or password"),
+            ("e.org/d?token=x", "token"),
+            ("page.html?password=x", "password"),
+            // The same name in other spellings, and other names that end like it.
+            ("https://e.org/d?accessToken=x", "accessToken"),
+            ("https://e.org/d?access-token=x", "access-token"),
+            ("https://e.org/d?access%5Ftoken=x", "access%5Ftoken"),
+            ("https://e.org/d?x-api-key=x", "x-api-key"),
+            ("https://e.org/d?clientSecret=x", "clientSecret"),
+            ("https://e.org/d?db_password=x", "db_password"),
+            ("https://e.org/d?reset_password_token=abcdef", "reset_password_token"),
+            ("https://e.org/d?bearer=x", "bearer"),
+            ("https://e.org/d&amp;token=x", "token"),
+            // The look of the value counts without its percent signs, and a UUID is a key where the name says so.
+            (&format!("https://e.org/api/f?code={long}%3D%3D"), "code"),
+            (&format!("https://e.org/d?access_key={uuid}"), "access_key"),
+            ("https://e.org/d?Signature=0123456789abcdef", "Signature"),
+        ] {
+            assert_eq!(link_secret(link), Some(name), "{link}");
+        }
+        for plain in [
+            "https://e.org/d?id=7",
+            "https://e.org/browse?key=PROJ-12",
+            "https://e.org/story?sid=24&code=404",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf",
+            "https://e.org/search?q=token",
+            "https://e.org/list?page_token=CAUQAA",
+            &format!("https://e.org/list?pageToken={long}"),
+            "https://e.org/d?token=",
+            "https://e.org/swap?token=USDC",
+            &format!("https://e.org/swap?token=0x{}", "0aF".repeat(14).split_at(40).0),
+            "https://e.org/login?reset_password=true",
+            "https://e.org/trip?pass=1",
+            "https://e.org/trip?pass=weekend",
+            "https://e.org/api?signature=foo(int)",
+            "https://e.org/conf?sessionid=1234",
+            &format!("https://e.org/d?key={uuid}"),
+            // A user name alone is how such links are written; without it they do not work.
+            "ssh://git@github.com/org/repo.git",
+            "git+ssh://git@e.org/org/repo.git",
+            "https://alice@e.org/team/repo.git",
+            "ftp://u@e.org",
+            "https://e.org/a//b:c@d",
+            "how to use ?token= in links.md",
+            "https://e.org/a@b/c",
+            "report.pdf#part-2",
+            "roster:a/b.md",
+            "What does token=x mean",
+        ] {
+            assert_eq!(link_secret(plain), None, "{plain}");
+        }
+        assert_eq!(unescape("a%3D%3d%zz%4"), "a==%zz%4");
+    }
+
+    /// A link with a secret is refused before anything is written, also as the source of a taught or imported
+    /// document; what an older version stored stays readable.
+    #[test]
+    fn links_with_a_secret_are_refused_and_old_entries_stay_readable() {
+        let dir = small_store("secret");
+        let mut st = super::super::EditStore::open(&dir).unwrap();
+        let text = "a page about orbit rockets and moons";
+        for link in ["https://e.org/p?id=1&token=HUSH-41", "https://e.org/p;jsessionid=HUSH-41"] {
+            let e = st.research_remember(link, "T", text, "science/space", None).unwrap_err();
+            assert!(e.starts_with("link carries a secret") && !e.contains("HUSH"), "{e}");
+            let e = st
+                .teach_with_source("science/space", text, None, Some(link))
+                .unwrap_err();
+            assert!(e.starts_with("source carries a secret") && !e.contains("HUSH"), "{e}");
+            let e = st.import_document("science/space", link, text, 1000).unwrap_err();
+            assert!(e.starts_with("source carries a secret") && !e.contains("HUSH"), "{e}");
+        }
+        // Nothing of it is on disk, in any file of the store.
+        let mut todo = vec![dir.clone()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                if e.file_type().unwrap().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    let b = std::fs::read(e.path()).unwrap();
+                    assert!(!b.windows(7).any(|w| w == b"HUSH-41"), "{:?}", e.path());
+                }
+            }
+        }
+        // Harmless parameters are stored as before.
+        for ok in ["https://e.org/p?id=7", "https://e.org/browse?key=PROJ-12"] {
+            st.research_remember(ok, "T", &format!("{text} {ok}"), "science/space", None)
+                .unwrap();
+        }
+        // An entry with a secret from an older version: put one in the cache by hand, as it stood there.
+        let old = "https://e.org/old?token=HUSH-42";
+        let mut v = View::open(&dir).unwrap();
+        let mut entries: Vec<Entry> = v.all().unwrap().values().cloned().collect();
+        drop(v);
+        entries[0].url = normalize_url(old).unwrap();
+        entries[0].key = url_key(&entries[0].url);
+        let _ = std::fs::remove_file(dir.join(super::super::journal::RESEARCH_JOURNAL_FILE));
+        let _ = std::fs::remove_file(dir.join(RESEARCH_FILE));
+        let json = serde_json::to_vec(&EntriesFile {
+            entries,
+            state: None,
+            epoch: 3,
+        })
+        .unwrap();
+        let mut w =
+            crate::partition::PartitionWriter::create_replacing(&dir.join(RESEARCH_FILE), 1 << 20, 16 * 1024).unwrap();
+        w.set_attr("store_format", STORE_FORMAT);
+        w.set_attr("research_format", RESEARCH_FORMAT_V2);
+        w.set_attr("entries", "2");
+        w.add_segment(
+            "research/entries",
+            crate::partition::SegmentKind::Meta,
+            BTreeMap::new(),
+            &mut &json[..],
+            json.len() as u64,
+        )
+        .unwrap();
+        w.finish().unwrap();
+        fresh(research_lookup_dir(&dir, old, false).unwrap());
+        // The cache still takes new links, which rewrites it with the old entry in it.
+        st.research_remember("https://e.org/new", "T", "a new page about comets", "science/space", None)
+            .unwrap();
+        fresh(research_lookup_dir(&dir, old, false).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

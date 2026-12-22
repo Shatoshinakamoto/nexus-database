@@ -78,6 +78,8 @@ v2 segments are counted, not stored, as in embodb: the gateway commons serves th
 * A new edge is marked `peer`, with counts capped at 3 (three successes give reliability 0.8, which competence reads
   as "act with checks").
 * An edge this body already knows keeps its local counts.
+* An edge whose action cannot be undone (Send, Pay, Delete and the like, the same word list as for skills) is left
+  out; the report counts them in `edges_refused` ([below](#irreversible-steps-are-never-imported-or-served-nxdb-58w12-enw-12)).
 * The first local outcome of a peer edge replaces its counts. From then on the edge is this body's own and can be
   exported.
 
@@ -129,17 +131,33 @@ at all. Change the vector in both repos at the same time.
 ### Irreversible steps are never imported or served (NXDB-58.W12, ENW-12)
 
 A shared skill is replayed by other people's agents without them. `body_pack::irreversible_skills` reads each skill
-step's target (`role:Name/role:Name`), takes the visible name of the LAST element and refuses the skill when a whole
+step's target (`role:Name/role:Name`), takes the visible name of the LAST element (a name may hold a `/` itself, as in
+"Pay $4.99/month": an element starts only where a role and a colon follow the `/`) and refuses the skill when a whole
 word or phrase of it is on `IRREVERSIBLE_WORDS` (send, pay, purchase, publish, post, share, submit, delete, remove,
 uninstall, password, credentials, 2fa, mfa, close account, deactivate, ...; harmless menu words such as "Format" only
 as phrases like "format disk"). `import` skips such a skill with `irreversible_step` (the atlas and other skills still
 import); `nxdb serve --packs` refuses the whole pack with HTTP 400 `irreversible_step`, as the P2P-AI gateway commons
 does. The list and matching are the same as P2P-AI `embodiedpack.IrreversibleSkills`, pinned by the shared vector
-`crates/nxdb/tests/data/enw12-irreversible-vectors.json` (52 targets incl. "Sender", "Postcode", Unicode case folds;
+`crates/nxdb/tests/data/enw12-irreversible-vectors.json` (61 targets incl. "Sender", "Postcode", names with `/`, Unicode case folds;
 regenerate with `NXDB_WRITE_ENW12_VECTORS=1 cargo test -p nxdb --test body_pack enw12`; P2P-AI copy in
 `P2P-AI-Nodes/Go/embodiedpack/testdata/`, Go test `TestNXDBIrreversibleVectors`). Limit: a label check only (icon-only
 buttons and other languages pass); executors still classify each step's reversibility from the saga journal and
 remote hands refuse irreversible steps.
+
+**The screen map follows the same rule (2026-12-22).** The atlas segment of a pack holds edges: "this click leads from
+this screen to that one". A plan is made of such edges and an agent replays it step by step, so an edge that sends or
+pays is as binding as a skill that does. `import` therefore leaves out every peer edge whose action is on the word
+list and counts it in `edges_refused`; the states and all other edges still import. Bodies that imported such edges
+with an older version are not rewritten: the edges stay in the journal, but no plan, screen graph search or
+affordance list uses them, and `skill_begin` hands out neither a stored skill of a peer with such a step nor a skill
+compiled here over one. Once this body has recorded its own outcome of that action, the edge is its own experience and
+counts like any other. `nxdb body skill import --peer` refuses a skill with such a step (`irreversible_step`). A body
+does not export its own edges of this kind either: the reader would refuse them.
+
+Limits: the check reads English labels. It does not know icon-only buttons, other languages, or key shortcuts that
+send (such as ctrl+enter). `nxdb serve --packs` refuses packs for their skills only; irreversible edges in a pack's
+map are left out by the reader, so a reader older than 2026-12-22 still takes them. Whoever performs a step has to
+judge it as well.
 
 ### What a pack can do, as one list (NXDB-69)
 

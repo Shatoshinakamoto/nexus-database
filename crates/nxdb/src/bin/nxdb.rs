@@ -205,14 +205,17 @@ const USAGE: &str = "usage:
   nxdb store history <store-dir> [--at YYYY-MM-DDTHH:MM:SSZ | --at MILLISECONDS]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
   nxdb store tiers <store-dir> init --warm DIR --archive DIR [policy]
-  nxdb store tiers <store-dir> policy [policy] | status | plan | verify
+  nxdb store tiers <store-dir> policy [policy] | status | plan | verify | claim
+      (claim: this store owns its tier folders; for a store that was moved, or whose tiers an older nxdb made)
   nxdb store tiers <store-dir> apply (--wear-ledger FILE | --dry-run)
   nxdb store tiers <store-dir> move --to hot|warm|archive (--part FILE ... | --all) (--wear-ledger FILE | --dry-run)
+      (exit 1 when a move was refused)
   nxdb store tiers <store-dir> detach <aNNNNNN.nxar> --to DIR | attach <archive-file> [--wear-ledger FILE]
+  nxdb store tiers <store-dir> deleted <aNNNNNN.nxar>   (you deleted this detached archive: it is no longer named)
     policy: [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
   nxdb tiers verify-seals <dir>
   nxdb snapshot create <store-dir> <new-snapshot-dir> [--label TEXT] [--key-dir DIR]
-  nxdb snapshot verify <snapshot-dir> [--trust HEX ...]
+  nxdb snapshot verify <snapshot-dir> [--trust HEX ...] [--pin-root HEX]
   nxdb snapshot serve <snapshot-dir> [--bind 127.0.0.1:PORT] [--users FILE] [--public] [--no-rate-limit]
                       [--max-conns N] [--max-conns-per-ip N] [--max-inflight-per-user N]
                       [--per-ip-per-min N] [--per-user-per-min N] [--client-ip-header NAME]
@@ -260,7 +263,8 @@ const USAGE: &str = "usage:
   nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b] [--max-tools N (64; 0 = no cap)]
   nxdb topic-guard define <guards.json> <topic-id> <kw1,kw2,...> [--disabled]
   nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable [--for-hours N])
-      (every define / toggle is logged to <guards.json>.audit.jsonl first; child-safety cannot be disabled)
+      (every define / toggle is logged to <guards.json>.audit.jsonl first; child-safety cannot be disabled, and
+       define only adds words to it)
   nxdb topic-guard eval <guards.json> <query>
   nxdb topic-guard list <guards.json>
   pack, gguf import/export, store build, store slice and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
@@ -356,6 +360,49 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1))
         .map(|s| s.as_str())
+}
+
+/// Checks the options of a command from position `from` on: each must be one of `with_value` (followed by a value) or
+/// `switches`, and nothing else may stand between them. The argument before `from` is the file or folder.
+///
+/// SECURITY: `flag` answers None both for "not given" and for "given without a value", it reads only the first of two
+/// equal options, the key parsers skip blank values, and unknown words are skipped. A check the person asked for could
+/// so be left out while the command still printed ok (CWE-347, CWE-754). A command that verifies or trusts something
+/// therefore refuses a line it does not fully understand (fail closed).
+fn check_options(args: &[String], from: usize, with_value: &[&str], switches: &[&str]) -> Result<(), String> {
+    // Every value of these is read (`flags_all`); of all other options only the first one would count.
+    const MAY_REPEAT: [&str; 5] = ["--trust", "--revoke", "--rotation", "--input", "--part"];
+    if from.checked_sub(1).and_then(|p| args.get(p)).is_some_and(|f| f.starts_with("--")) {
+        return Err("put the file or folder first, then the options".into());
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut i = from;
+    while let Some(a) = args.get(i) {
+        let a = a.as_str();
+        if with_value.contains(&a) {
+            // A key list may hold comment lines, so `#...` is no key either: `--revoke "$BAD"` must name one.
+            let is_key = matches!(a, "--trust" | "--revoke");
+            let usable = |v: &String| {
+                let t = v.trim();
+                !(v.starts_with("--") || t.is_empty() || (is_key && t.starts_with('#')))
+            };
+            if !args.get(i + 1).is_some_and(usable) {
+                return Err(format!("{a} needs a value"));
+            }
+            if seen.contains(&a) && !MAY_REPEAT.contains(&a) {
+                return Err(format!("{a} can be given only once: put everything into one file or value"));
+            }
+            seen.push(a);
+            i += 2;
+        } else if switches.contains(&a) {
+            i += 1;
+        } else if a.starts_with('-') {
+            return Err(format!("this command has no option {a}"));
+        } else {
+            return Err(format!("unexpected argument {a}: one file or folder per call, and a value with spaces needs quotes"));
+        }
+    }
+    Ok(())
 }
 
 fn num<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>, String> {
@@ -680,6 +727,8 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => {
             let f = args.get(2).ok_or_else(|| usage("safeguards verify needs a signed report file"))?;
+            check_options(args, 3, &["--trust", "--trust-file", "--revoke", "--revoke-file", "--input"], &[])
+                .map_err(|e| usage(&e))?;
             // Deny by default: at least one trusted key (same flags as `nxdb verify --sig`).
             let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
             if let Some(tf) = flag(args, "--trust-file") {
@@ -1123,8 +1172,19 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => {
             let p = args.get(1).ok_or_else(|| usage("verify needs a partition"))?;
+            const TRUST: [&str; 5] = ["--trust", "--trust-file", "--revoke", "--revoke-file", "--rotation"];
+            check_options(args, 2, &[&["--sig"], &TRUST[..]].concat(), &[]).map_err(|e| usage(&e))?;
             // With --sig: check who signed it first (deny by default: at least one trusted key is required).
             let signed = match flag(args, "--sig") {
+                // SECURITY: who is trusted means nothing without the signature to check, so asking for one without
+                // the other is refused instead of answered with "ok" (CWE-347).
+                None if args.iter().any(|a| TRUST.contains(&a.as_str())) => {
+                    return Err(usage(&format!(
+                        "{} need --sig FILE: without the signature file nobody's key is checked (`nxdb sign` writes it, by default to {})",
+                        TRUST.join(", "),
+                        sign::default_sig_path(Path::new(p)).display()
+                    )))
+                }
                 None => None,
                 Some(sp) => {
                     let mut trusted =
@@ -1165,9 +1225,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     return Err(rt("signature check failed: root_mismatch".into()));
                 }
             }
-            let mut out = serde_json::json!({"ok": true, "root": r.manifest().root, "segments": n, "bytes": bytes});
-            if let Some(v) = signed {
-                out["signature"] = serde_json::json!(v);
+            // `signature_checked` says plainly what "ok" covers: the bytes match the file's own root; who made the
+            // file is only checked with --sig.
+            let mut out = serde_json::json!({"ok": true, "root": r.manifest().root, "segments": n, "bytes": bytes,
+                "signature_checked": signed.is_some()});
+            match signed {
+                Some(v) => out["signature"] = serde_json::json!(v),
+                None => out["not_checked"] = serde_json::json!(["who made it: pass --sig FILE --trust HEX"]),
             }
             print(&out).map_err(rt)
         }
@@ -1783,7 +1847,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 journal_root: flag(args, "--journal-root").map(PathBuf::from),
                 doctwin_root: flag(args, "--doctwin-root").map(PathBuf::from),
             })
-            .map_err(rt)?;
+            // A wrong --vault-key-dir for a body that already has fields says what to do instead of the bare code.
+            .map_err(|e| rt(vault_key_error(e)))?;
             let mut srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
                 .map_err(rt)?
                 .with_body(body_tools);
@@ -1841,6 +1906,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     print(&catalog::commit(d, &add, &remove).map_err(rt)?).map_err(rt)
                 }
                 Some("verify") => {
+                    // A mistyped --full must not quietly become the quick check.
+                    check_options(args, 3, &["--generation"], &["--full"]).map_err(|e| usage(&e))?;
                     let full = args.iter().any(|a| a == "--full");
                     let v = catalog::verify(d, gen_flag()?, full).map_err(rt)?;
                     print(&v).map_err(rt)?;
@@ -2167,7 +2234,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let v: serde_json::Value =
                         serde_json::from_str(&read_json_file(f).map_err(rt)?).map_err(|_| rt("bad_export".into()))?;
                     let mut b = Body::open_rw(d).map_err(rt)?;
-                    let name = b.skill_import(&v, args.iter().any(|a| a == "--peer")).map_err(rt)?;
+                    let name = b.skill_import(&v, args.iter().any(|a| a == "--peer")).map_err(|e| {
+                        rt(if e == "irreversible_step" { SKILL_IRREVERSIBLE.into() } else { e })
+                    })?;
                     print(&b.skills().map_err(rt)?.get(&name)).map_err(rt)
                 }
                 Some("skill forget") => {
@@ -2447,22 +2516,17 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     // SECURITY (PC-NXDB-24 finding): only `put` on a body with NO vault fields may create a key;
                     // `list` / `forget`, or a put into a body that already has fields, need the existing key, so a
                     // wrong --key-dir cannot silently give one body two keys (NIST SC-12).
-                    let no_key = || {
-                        rt("no_key: no vault key in --key-dir (or credential); pass the folder that holds this \
-                            body's key"
-                            .into())
-                    };
                     let key = match load_key(Path::new(kd), d) {
                         Ok(k) => k,
                         Err(e) if e == "no_key" => {
                             // SECURITY: only a first `put` into a body with no vault fields may mint a key.
                             let is_put = sub.as_deref() == Some("vault put");
                             if !is_put || has_fields(&Body::open(d).map_err(rt)?).map_err(rt)? {
-                                return Err(no_key());
+                                return Err(rt(vault_key_error(e)));
                             }
-                            load_or_create_key(Path::new(kd), d).map_err(rt)?
+                            load_or_create_key(Path::new(kd), d).map_err(|e| rt(vault_key_error(e)))?
                         }
-                        Err(e) => return Err(rt(e)),
+                        Err(e) => return Err(rt(vault_key_error(e))),
                     };
                     let v = Vault::new(&key).map_err(rt)?;
                     match sub.as_deref() {
@@ -2674,6 +2738,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             .map_err(rt)
                         }
                         Some("pack verify") => {
+                            // SECURITY: an option that would do nothing here (`--revoke`) is refused (CWE-347).
+                            check_options(args, 4, &["--file", "--trust", "--trust-file", "--key-dir"], &[])
+                                .map_err(|e| usage(&e))?;
                             let p = pack_file()?;
                             let (h, v2) =
                                 body_pack::verify(&p, &trusted()?, own()?.as_deref(), Policy::from_env()).map_err(rt)?;
@@ -2684,6 +2751,13 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             .map_err(rt)
                         }
                         _ => {
+                            check_options(
+                                args,
+                                4,
+                                &["--file", "--trust", "--trust-file", "--key-dir", "--only"],
+                                &[],
+                            )
+                            .map_err(|e| usage(&e))?;
                             let p = pack_file()?;
                             let only: Option<Vec<String>> =
                                 flag(args, "--only").map(|o| o.split(',').map(str::to_string).collect());
@@ -2974,7 +3048,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     // NXDB-38e: the new parts are one journal record, each forget one more (plus any fold);
                     // NXDB-38g: `bytes_written` counts the research journal record (and a research fold).
                     wear_end(charge, r.bytes_written + st.edits_bytes_written());
-                    print(&r).map_err(rt)
+                    print(&r).map_err(rt)?;
+                    // A page that changed replaces its older text, which an archive may still hold (CWE-212).
+                    warn_text_remains(d, &r.text_may_remain_in);
+                    Ok(())
                 }
                 Some("import") => {
                     // NXDB-38: teach a document (office file, PDF, e-book via nexus-docconv; Markdown / text
@@ -3076,7 +3153,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         charge,
                         file_len(&d.join("parts").join(&r.partition)) + st.edits_bytes_written(),
                     );
-                    print(&r).map_err(rt)
+                    print(&r).map_err(rt)?;
+                    warn_text_remains(d, &r.text_may_remain_in);
+                    Ok(())
                 }
                 Some("op") => {
                     // NXDB-52: one JSON request on stdin, one JSON answer on stdout (the runtime's jailed helper
@@ -3192,7 +3271,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 .ok_or_else(|| usage("serve needs NXDB_SERVE_TOKEN (or --token <tok>)"))?;
             // NXDB-64b: TLS 1.3 when both PEM files are given; plain HTTP only on a loopback address.
             let tls = match (flag(args, "--tls-cert"), flag(args, "--tls-key")) {
-                (Some(c), Some(k)) => Some(serve::tls_server_config(Path::new(c), Path::new(k)).map_err(rt)?),
+                (Some(c), Some(k)) => {
+                    warn_open_tls_key(Path::new(k));
+                    Some(serve::tls_server_config(Path::new(c), Path::new(k)).map_err(rt)?)
+                }
                 (None, None) => None,
                 _ => return Err(usage("serve needs both --tls-cert and --tls-key, or neither")),
             };
@@ -3540,18 +3622,36 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard define needs <guards.json> <topic-id> <kw1,kw2>"))?);
                 let topic_id = args.get(3).ok_or_else(|| usage("topic-guard define needs <topic-id>"))?;
                 let kw_csv = args.get(4).ok_or_else(|| usage("topic-guard define needs <kw1,kw2>"))?;
+                // SECURITY: a second word list or a mistyped option is refused, not dropped without a word (CWE-636).
+                check_options(args, 5, &[], &["--disabled"]).map_err(|e| usage(&e))?;
                 let enabled = !args.iter().any(|a| a == "--disabled");
                 let keywords: Vec<String> = kw_csv.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                // SECURITY: held until the change is saved, so that no other command writes an older list back (CWE-362).
+                let _lock = adaptive_io_and_guards::lock_guard_file(gpath).map_err(rt)?;
                 let mut reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, true).map_err(rt)?;
-                reg.define_guard(topic_id, enabled, keywords).map_err(rt)?;
+                let before = reg.guard(topic_id).cloned();
+                let kept = match reg.define_guard(topic_id, enabled, keywords) {
+                    Ok(kept) => kept,
+                    Err(e) => return Err(rt(topic_guard_refused(gpath, "define", topic_id, e))),
+                };
+                let after = reg.guard(topic_id).cloned().ok_or_else(|| rt("the topic was not defined".into()))?;
+                reg.to_file_bytes().map_err(rt)?; // too large to be read again: refused before the log line
                 // SECURITY: NIST AU-2 / AU-5 — the change is logged before it is saved; no log line, no change.
-                adaptive_io_and_guards::audit_guard_change(gpath, "define", topic_id, enabled, None).map_err(rt)?;
+                adaptive_io_and_guards::audit_guard_change(gpath, "define", before.as_ref(), &after).map_err(rt)?;
                 reg.save_atomic(gpath).map_err(rt)?;
-                print(&serde_json::json!({"topic_id": topic_id, "enabled": enabled, "total_guards": reg.list_guards().len()})).map_err(rt)
+                warn_topic_guards(&reg);
+                let mut out = serde_json::json!({"topic_id": topic_id, "enabled": enabled, "words": after.keywords.len(),
+                    "total_guards": reg.list_guards().len()});
+                if kept > 0 {
+                    out["note"] = format!("the word list of the locked topic only grows: {kept} earlier word(s) kept").into();
+                }
+                print(&out).map_err(rt)
             }
             Some("toggle") => {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard toggle needs <guards.json> <topic-id> (--enable|--disable)"))?);
                 let topic_id = args.get(3).ok_or_else(|| usage("topic-guard toggle needs <topic-id>"))?;
+                // SECURITY: `--for-hours` without a number, or misspelled, would switch the topic off with no end (CWE-636).
+                check_options(args, 4, &["--for-hours"], &["--enable", "--disable"]).map_err(|e| usage(&e))?;
                 let enable = if args.iter().any(|a| a == "--enable") {
                     true
                 } else if args.iter().any(|a| a == "--disable") {
@@ -3569,28 +3669,58 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         Some(now.as_millis() as u64 + h * 3_600_000)
                     }
                 };
+                // Before the lock, so that a mistyped file name leaves no lock file behind.
+                if !gpath.exists() {
+                    return Err(rt("topic guard file does not exist".into()));
+                }
+                // SECURITY: held until the change is saved, so that no other command writes an older list back (CWE-362).
+                let _lock = adaptive_io_and_guards::lock_guard_file(gpath).map_err(rt)?;
                 let mut reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, false).map_err(rt)?;
-                reg.set_topic_enabled_until(topic_id, enable, until).map_err(rt)?;
+                let before = reg.guard(topic_id).cloned();
+                if let Err(e) = reg.set_topic_enabled_until(topic_id, enable, until) {
+                    return Err(rt(topic_guard_refused(gpath, "toggle", topic_id, e)));
+                }
+                let after = reg.guard(topic_id).cloned().ok_or_else(|| rt("unknown topic".into()))?;
                 // SECURITY: NIST AU-2 / AU-5 — the change is logged before it is saved; no log line, no change.
-                adaptive_io_and_guards::audit_guard_change(gpath, "toggle", topic_id, enable, until).map_err(rt)?;
+                adaptive_io_and_guards::audit_guard_change(gpath, "toggle", before.as_ref(), &after).map_err(rt)?;
                 reg.save_atomic(gpath).map_err(rt)?;
+                warn_topic_guards(&reg);
                 print(&serde_json::json!({"topic_id": topic_id, "enabled": enable, "disabled_until_ms": until})).map_err(rt)
             }
             Some("eval") => {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard eval needs <guards.json> <query>"))?);
                 let query = args.get(3).ok_or_else(|| usage("topic-guard eval needs <query>"))?;
                 let reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, false).map_err(rt)?;
+                warn_topic_guards(&reg);
                 let hit = reg.evaluate_query(query);
                 print(&serde_json::json!({"blocked": hit.is_some(), "matched_topic": hit})).map_err(rt)
             }
             Some("list") => {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard list needs <guards.json>"))?);
                 let reg = adaptive_io_and_guards::TopicSafetyGuardRegistry::load_from_path(gpath, true).map_err(rt)?;
+                warn_topic_guards(&reg);
                 print(&reg.list_guards()).map_err(rt)
             }
             _ => Err(usage("topic-guard needs define, toggle, eval or list")),
         },
         _ => Err(usage("unknown command")),
+    }
+}
+
+/// Prints the warnings of a guards file (`TopicSafetyGuardRegistry::warnings`) to stderr: after a change as well, so
+/// that `toggle child-safety --enable` does not say "enabled" about a topic without words and nothing else.
+fn warn_topic_guards(reg: &adaptive_io_and_guards::TopicSafetyGuardRegistry) {
+    for w in reg.warnings() {
+        eprintln!("nxdb: warning: {w}");
+    }
+}
+
+/// Logs a refused `topic-guard` change (`adaptive_io_and_guards::audit_guard_refusal`) and gives back the text to
+/// refuse with. The change stays refused when the log cannot be written; the text then says so (NIST AU-5).
+fn topic_guard_refused(guard_file: &Path, action: &str, topic_id: &str, error: String) -> String {
+    match adaptive_io_and_guards::audit_guard_refusal(guard_file, action, topic_id, &error) {
+        Ok(()) => error,
+        Err(log) => format!("{error} (and the attempt could not be logged: {log})"),
     }
 }
 
@@ -3815,11 +3945,76 @@ fn run_roles(args: &[String]) -> Result<(), (u8, String)> {
     }
 }
 
+/// After a command that forgot something: says on stderr where the forgotten text may still be readable, and how to remove it there.
+/// `left`: `EditReport::text_may_remain_in` (fixed words and allow-listed archive names).
+///
+/// Security: CWE-212. The program names these copies and gives the steps; it never touches a sealed archive itself,
+/// because the file may hold the only copy of other partitions.
+fn warn_text_remains(store: &Path, left: &[String]) {
+    if left.is_empty() {
+        return;
+    }
+    eprintln!("nxdb: warning: the forgotten text may still be readable in: {}", left.join(", "));
+    for line in store::tiers::forget_advice(store, left) {
+        eprintln!("  {line}");
+    }
+}
+
+/// What to do when a skill from someone else is refused (`body skill import --peer`).
+const SKILL_IRREVERSIBLE: &str = "irreversible_step: nothing was imported. A skill from someone else may not hold a \
+    step that sends, pays, publishes, deletes or touches passwords. Do the task on this machine yourself (three times \
+    or more), then make your own skill from it with nxdb body skill compile";
+
+/// What to do about the vault's `no_key` (`body vault`, `mcp --vault-key-dir`).
+const VAULT_NO_KEY: &str = "no_key: no vault key in the key folder (or credential); pass the folder that holds this \
+    body's key";
+
+/// What to do about a vault key that other accounts can use. Not the text for signing keys: a vault key has no readers
+/// who could revoke it, and a new key does not open the old fields.
+const VAULT_KEY_NOT_PRIVATE: &str = "key_not_private: other accounts can read or change the vault key file, or another \
+    account owns it, so it was not used. If another account owns it, run nxdb as that account. If it is yours, run \
+    `chmod 600` on it (on a disk without Unix file modes, move the key folder to one that has them), so that the vault \
+    opens again. If someone may have read the key, then change the stored secrets where they are used, `body vault \
+    forget` every field, and store the new values with a key in a new folder";
+
+/// The text for a vault key error `e`: the library's codes stay stable for MCP and tests, a person needs the next step.
+fn vault_key_error(e: String) -> String {
+    match e.as_str() {
+        "no_key" => VAULT_NO_KEY.into(),
+        "key_not_private" => VAULT_KEY_NOT_PRIVATE.into(),
+        _ => e,
+    }
+}
+
+/// Warns on stderr when every account on this machine can read or change the TLS private key file. Only a warning:
+/// the file is the operator's own, often managed by a certificate client, and a server that suddenly refuses to
+/// start would be the worse surprise.
+///
+/// Security: CWE-732 (key file permissions), NIST SC-12. Unix only; the key itself is never printed (CWE-532).
+fn warn_open_tls_key(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Links are followed on purpose: certificate clients publish keys through links.
+        if std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o007 != 0) {
+            eprintln!(
+                "nxdb: warning: every account on this machine can use the TLS key {}; run chmod 600 on it (or 640 with \
+                 the group of the server)",
+                path.display()
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, msg)) => {
+            // The library answers with the bare code (stable for MCP and tests); a person needs the next step.
+            let msg = if msg == "key_not_private" { sign::KEY_NOT_PRIVATE_HELP.to_string() } else { msg };
             // SECURITY: one-line message, no internals (CWE-209).
             eprintln!("nxdb: {msg}");
             ExitCode::from(code)
@@ -3973,6 +4168,7 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
             let dry = args.iter().any(|a| a == "--dry-run");
             let rep = nxdb::branch_apply::apply_catalog(Path::new(sdir), &docs, &froms, dry).map_err(rt)?;
             print(&rep).map_err(rt)?;
+            warn_text_remains(Path::new(sdir), &rep.text_may_remain_in);
             if !dry && !rep.matches {
                 return Err((1, "the store does not match the catalog after the apply; run it again".into()));
             }
@@ -4020,6 +4216,8 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
         "compact" => serde_json::to_value(l.lessons_compact(now, &lim).map_err(e)?),
         "delete" => {
             l.lesson_delete(pos(3, "<signature>")?).map_err(e)?;
+            // The lesson's taught summary may still be in a sealed archive: said as after `store forget` (CWE-212).
+            warn_text_remains(dir, &l.text_may_remain_in());
             Ok(serde_json::json!({"deleted": true}))
         }
         "merge-families" => serde_json::to_value(l.lessons_merge_families(now).map_err(e)?),
@@ -4035,7 +4233,7 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// NXDB-56: `nxdb store tiers <store-dir> <init|policy|status|plan|apply|move|detach|attach|verify> ...`
+/// NXDB-56: `nxdb store tiers <store-dir> <init|claim|policy|status|plan|apply|move|detach|attach|deleted|verify> ...`
 /// (docs/commands/nxdb-store-tiers.md).
 ///
 /// Security: tier folders and archive files come from the operator; `store::tiers` checks names against
@@ -4087,19 +4285,42 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
             if !all && files.is_empty() {
                 return Err(usage("store tiers move needs --part FILE ... or --all"));
             }
-            print(&tiers::move_parts(d, &files, all, to, &opts()?).map_err(rt)?).map_err(rt)
+            let rep = tiers::move_parts(d, &files, all, to, &opts()?).map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            // The person named these partitions, so a move that did not happen is a failure of the command: a script
+            // that goes on to delete an archive must stop here (CWE-754). `apply` tries again another day.
+            if rep.refused > 0 {
+                return Err(rt(format!("{} of {} moves were refused (see \"refused\" above)", rep.refused, rep.moves.len())));
+            }
+            Ok(())
         }
+        Some("claim") => print(&tiers::claim(d).map_err(rt)?).map_err(rt),
         Some("detach") => {
             let a = args.get(4).ok_or_else(|| usage("store tiers detach needs <archive-file-name> --to DIR"))?;
             let to = flag(args, "--to").ok_or_else(|| usage("store tiers detach needs --to DIR"))?;
-            print(&tiers::detach(d, a, Path::new(to)).map_err(rt)?).map_err(rt)
+            let rep = tiers::detach(d, a, Path::new(to)).map_err(rt)?;
+            print(&rep).map_err(rt)?;
+            if rep.only_here > 0 {
+                eprintln!(
+                    "nxdb: warning: {} partitions exist only in {a}: keep the file; the store cannot read them until it is \
+                     attached again",
+                    rep.only_here
+                );
+            }
+            Ok(())
+        }
+        Some("deleted") => {
+            let a = args.get(4).ok_or_else(|| usage("store tiers deleted needs <archive-file-name>"))?;
+            print(&tiers::deleted(d, a).map_err(rt)?).map_err(rt)
         }
         Some("attach") => {
             let f = args.get(4).ok_or_else(|| usage("store tiers attach needs <archive-file>"))?;
             print(&tiers::attach(d, Path::new(f), flag(args, "--wear-ledger").map(Path::new)).map_err(rt)?).map_err(rt)
         }
         Some("verify") => print(&tiers::verify(d).map_err(rt)?).map_err(rt),
-        _ => Err(usage("store tiers needs init, policy, status, plan, apply, move, detach, attach or verify")),
+        _ => Err(usage(
+            "store tiers needs init, claim, policy, status, plan, apply, move, detach, attach, deleted or verify",
+        )),
     }
 }
 
@@ -4117,8 +4338,14 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
     let pos = |i: usize, what: &str| -> Result<&str, (u8, String)> {
         args.get(i).map(String::as_str).ok_or_else(|| usage(&format!("snapshot: missing {what}")))
     };
-    let trust = || -> Result<snapshot::Trust, (u8, String)> {
+    // Trust options of `pull` (options from position 4) and `query` (from 5).
+    let trust = |from: usize| -> Result<snapshot::Trust, (u8, String)> {
+        check_options(args, from, &["--trust", "--pin-root"], &[]).map_err(|e| usage(&e))?;
         if let Some(r) = flag(args, "--pin-root") {
+            // SECURITY: only one of the two can be checked here, so asking for both is refused, not half done (CWE-347).
+            if args.iter().any(|a| a == "--trust") {
+                return Err(usage("snapshot pull/query take --trust or --pin-root, not both"));
+            }
             return Ok(snapshot::Trust::Pin(r.to_string()));
         }
         let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
@@ -4146,8 +4373,21 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => {
             let d = pos(2, "<snapshot-dir>")?;
+            check_options(args, 3, &["--trust", "--pin-root"], &[]).map_err(|e| usage(&e))?;
             let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
-            let r = snapshot::verify_dir(Path::new(d), (!keys.is_empty()).then_some(keys.as_slice())).map_err(rt)?;
+            let pin = flag(args, "--pin-root");
+            if pin.is_some_and(|p| sign::unhex::<32>(p).is_none()) {
+                return Err(usage("--pin-root needs the snapshot_root its maker gave you (64 lowercase hex characters)"));
+            }
+            let mut r = snapshot::verify_dir(Path::new(d), (!keys.is_empty()).then_some(keys.as_slice())).map_err(rt)?;
+            if let Some(want) = pin {
+                // SECURITY: the root binds every listed name, size, hash and partition root, so a root that came from
+                // the maker another way proves the same as a signature (CWE-345).
+                if r.snapshot_root != want {
+                    return Err(rt("the snapshot's root is not the pinned root; refused".into()));
+                }
+                r.not_checked.clear();
+            }
             let ok = r.ok;
             print(&r).map_err(rt)?;
             if ok {
@@ -4193,7 +4433,7 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
         Some("pull") => {
             let src = source(pos(2, "<url-or-dir>")?)?;
             let out = pos(3, "<new-dir>")?;
-            print(&snapshot::pull(src.as_ref(), Path::new(out), &trust()?).map_err(rt)?).map_err(rt)
+            print(&snapshot::pull(src.as_ref(), Path::new(out), &trust(4)?).map_err(rt)?).map_err(rt)
         }
         Some("query") => {
             let src = source(pos(2, "<url-or-dir>")?)?;
@@ -4202,7 +4442,7 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
             if q.len() > 64 * 1024 {
                 return Err(usage("question longer than 64 KiB"));
             }
-            let (st, mirror, rep) = snapshot::open_remote(src, Path::new(cache), &trust()?, false).map_err(rt)?;
+            let (st, mirror, rep) = snapshot::open_remote(src, Path::new(cache), &trust(5)?, false).map_err(rt)?;
             let r = st.query(q, 64, 20, 10, false);
             print(&serde_json::json!({"open": rep, "query": r, "fetched": mirror.stats()})).map_err(rt)
         }

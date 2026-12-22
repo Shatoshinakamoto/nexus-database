@@ -19,7 +19,7 @@ nxdb lessons <sub> <store-dir> ...
 | `stats` / `digest` | | counts; the last 7 days |
 | `compact` | | settle old open lessons (unresolved), cap samples |
 | `fold` | | fold the journal into `lessons.nxdbp` now |
-| `delete` | `<signature>` | delete a lesson and its samples |
+| `delete` | `<signature>` | delete a lesson and its samples; a warning on stderr names an archive that may still hold its taught summary ([tiers](../features/tiers.md#forgetting-a-document)) |
 | `merge-families` | | merge shapes of one tool that share a fix |
 | `import-history` | `<runs-dir>` | learn from a HistoryTest `runs/` folder |
 | `query` | `<query>` | the older `lessons::quick` notes (unchanged) |

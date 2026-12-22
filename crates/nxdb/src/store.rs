@@ -82,6 +82,7 @@ pub use import::{
     ExternalConverter, ImportReport, BIN_ENV, DEFAULT_CHUNK_CHARS, DEFAULT_TIMEOUT, DOC_LABELS, IMPORTS_FILE,
     MAX_CHUNK_CHARS, MAX_DOC_CHUNKS, MAX_DOC_INPUT_BYTES, MAX_DOC_MARKDOWN_BYTES, MIN_CHUNK_CHARS, TEXT_LABELS,
 };
+pub(crate) use research::link_secret;
 pub use research::{
     normalize_url, research_lookup_dir, url_key, ResearchLookup, ResearchReport, MAX_PAGE_BYTES, MAX_TTL_DAYS,
     MAX_URL_LEN, RESEARCH_FILE,
@@ -274,7 +275,9 @@ pub fn build_with_codec(
     let mut docs = 0u64;
     let mut next_id = 0u64;
     let mut bad_source = false;
-    let counts = scan_corpus(corpus, |d, leaf, toks| {
+    // The first document whose source carries a secret, and the parameter's name.
+    let mut secret: Option<(u64, String)> = None;
+    let scanned = scan_corpus(corpus, |d, leaf, toks| {
         let e = shards
             .entry(d.shard.clone())
             .or_insert_with(|| (leaf.to_string(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
@@ -285,9 +288,12 @@ pub fn build_with_codec(
         let line = match &d.source {
             None => serde_json::json!({"id": id, "text": d.text}).to_string(),
             Some(src) => {
-                // SECURITY: same rule as teach's source: 1..=4096 bytes, no control characters (CWE-20, CWE-117).
+                // SECURITY: same rules as teach's source: 1..=4096 bytes, no control characters (CWE-20, CWE-117), and
+                // no link that lets its holder in, because a source is stored in clear and shown (CWE-522, CWE-598).
                 if src.is_empty() || src.len() > edit::MAX_SOURCE_BYTES || src.chars().any(char::is_control) {
                     bad_source = true;
+                } else if secret.is_none() {
+                    secret = research::refuse_link_secret("source", src).err().map(|e| (id, e));
                 }
                 serde_json::json!({"id": id, "text": d.text, "source": src}).to_string()
             }
@@ -301,9 +307,23 @@ pub fn build_with_codec(
         }
         e.3.push(id);
         docs += 1;
-    })?;
+    });
+    // Nothing but the two empty folders exists yet. They go again, so that the corrected corpus can be built into the
+    // same place (`remove_dir` never removes a folder that holds anything).
+    let refuse = |why: String| -> Result<BuildReport, String> {
+        let _ = std::fs::remove_dir(&parts_dir);
+        let _ = std::fs::remove_dir(out);
+        Err(why)
+    };
+    let counts = match scanned {
+        Ok(c) => c,
+        Err(e) => return refuse(e),
+    };
     if bad_source {
-        return Err("a corpus line has a source that is empty, over 4096 bytes or holds control characters".into());
+        return refuse("a corpus line has a source that is empty, over 4096 bytes or holds control characters".into());
+    }
+    if let Some((id, why)) = secret {
+        return refuse(format!("document {id} of the corpus: {why}"));
     }
     if shards.len() > MAX_PARTITIONS {
         return Err("too many partitions".into());
@@ -1167,7 +1187,8 @@ impl Store {
         };
         let mut opened: HashMap<String, Result<OpenedPart, String>> = open_parts(&dir.join("parts"), &todo);
         for n in names {
-            let path = tiers::resolve(dir, &n, &warm);
+            let mut path = tiers::resolve(dir, &n, &warm);
+            let unread = |e: String| tiers::unreadable_hint(dir, &n).unwrap_or(format!("{n}: {e}"));
             let pe = edits.as_ref().and_then(|e| e.parts.get(&n));
             // NXDB-38g: an edit-only open takes an edited partition's shard, topic and sizes from the committed edits
             // (like NXDB-36 takes an unedited one's from the router list) when the edit recorded them and its
@@ -1225,7 +1246,17 @@ impl Store {
             // the file is opened again here, on this thread, as before 38h.
             let mut o = match opened.remove(&n) {
                 Some(Ok(o)) if pe.is_none_or(|pe| o.root == pe.root) => o,
-                _ => open_part_meta(&path, want_sketch).map_err(|e| format!("{n}: {e}"))?,
+                _ => match (open_part_meta(&path, want_sketch), pe) {
+                    (Ok(o), _) => o,
+                    // A crash can lose the rename of a committed edit while no older copy is left (the warm one was
+                    // removed after a forget): the finished `.next` file is the partition.
+                    (Err(e), Some(pe)) if !path.exists() => {
+                        edit::roll_forward(dir, &n, &pe.root).map_err(|_| unread(e))?;
+                        path = tiers::resolve(dir, &n, &warm);
+                        open_part_meta(&path, want_sketch).map_err(|e| format!("{n}: {e}"))?
+                    }
+                    (Err(e), _) => return Err(unread(e)),
+                },
             };
             if let Some(pe) = pe {
                 if o.root != pe.root {
@@ -1233,6 +1264,7 @@ impl Store {
                     // crash between commit and rename is finished from the `.next` file, anything else is refused
                     // (NIST SI-7, CWE-345).
                     edit::roll_forward(dir, &n, &pe.root)?;
+                    path = tiers::resolve(dir, &n, &warm); // the finished copy is in parts/, also for a warm partition
                     o = open_part_meta(&path, want_sketch).map_err(|e| format!("{n}: {e}"))?;
                 }
             }

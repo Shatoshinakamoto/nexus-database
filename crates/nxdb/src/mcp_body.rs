@@ -125,6 +125,7 @@ const PASSED_CODES: &[&str] = &[
     "too_many_skills",
     "bad_min",
     "unknown_skill",
+    "irreversible_step",
     "wrong_start",
     "missing_argument",
     "bad_argument",
@@ -139,6 +140,7 @@ const PASSED_CODES: &[&str] = &[
     "too_many_outcomes",
     // trails (NXDB-58.11; `bad_name` above)
     "bad_ref",
+    "link_secret",
     "bad_trail",
     "too_many_trails",
     "unknown_trail",
@@ -758,7 +760,8 @@ impl BodyTools {
         }
         if let Some(kd) = &o.vault_key_dir {
             // SECURITY: the key file never sits inside the body it protects (`key_in_body`, NIST SC-12, SC-28).
-            self.vault = Some(Vault::new(&body_vault::load_or_create_key(kd, dir)?)?);
+            // A body that already holds fields never gets a second key from a wrong folder (`no_key` instead).
+            self.vault = Some(Vault::new(&body_vault::load_or_first_key(body, kd, dir)?)?);
         }
         if let Some(r) = &o.journal_root {
             self.journal = Some(FileSaga::open(body, r)?);

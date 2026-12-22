@@ -161,6 +161,9 @@ pub struct VerifyReport {
     /// Every chunk of every partition was read (`--full`); otherwise manifests, sizes and other files' hashes.
     pub full: bool,
     pub ok: bool,
+    /// What this run did NOT check, one plain sentence each; left out when nothing was skipped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_checked: Vec<String>,
     pub members: Vec<MemberCheck>,
     pub seconds: f64,
 }
@@ -842,6 +845,23 @@ pub fn verify(db: &Path, g: Option<u64>, full: bool) -> Result<VerifyReport, Str
         ok &= chk.missing == 0 && chk.changed == 0 && chk.unlisted == 0;
         members.push(chk);
     }
+    // The quick check compares a partition's size and manifest only. Say so in words, with the amount left unread, so
+    // that nobody takes its `ok` for a check of the contents.
+    let mut not_checked = Vec::new();
+    if !full {
+        let (n, bytes) = c
+            .members
+            .iter()
+            .flat_map(|m| &m.files)
+            .filter(|f| f.root.is_some())
+            .fold((0usize, 0u64), |(n, b), f| (n + 1, b.saturating_add(f.bytes)));
+        if n > 0 {
+            not_checked.push(format!(
+                "the contents of {n} partition files ({bytes} bytes): only their size and manifest were compared; add \
+                 --full to read every byte"
+            ));
+        }
+    }
     Ok(VerifyReport {
         database: c.database.clone(),
         generation: c.generation,
@@ -849,6 +869,7 @@ pub fn verify(db: &Path, g: Option<u64>, full: bool) -> Result<VerifyReport, Str
         genesis_root: c.genesis_root.clone().unwrap_or(root),
         full,
         ok,
+        not_checked,
         members,
         seconds: t0.elapsed().as_secs_f64(),
     })
@@ -1050,7 +1071,7 @@ mod tests {
         bytes[last] ^= 1;
         std::fs::write(&router, &bytes).unwrap();
         let v = verify(&db, None, true).unwrap();
-        assert!(!v.ok);
+        assert!(!v.ok && v.not_checked.is_empty(), "{:?}", v.not_checked);
         assert_eq!(v.members[0].unlisted_paths, vec!["parts/p999999.nxdbp".to_string()]);
         assert_eq!(v.members[0].changed_paths, vec!["router.nxdbp".to_string()]);
         // Missing file.
@@ -1059,6 +1080,30 @@ mod tests {
         assert_eq!(v.members[0].missing_paths, vec!["ids.nxdbp".to_string()]);
         // A commit refuses a store whose files do not verify.
         assert!(commit(&db, &[], &[]).is_err());
+        std::fs::remove_dir_all(&db).unwrap();
+    }
+
+    /// The quick check cannot see a changed content byte; its report says which contents it did not read.
+    #[test]
+    fn the_quick_check_says_what_it_did_not_read() {
+        let db = tmp("quick");
+        init(&db, "demo").unwrap();
+        assert!(
+            verify(&db, None, false).unwrap().not_checked.is_empty(),
+            "nothing to read in an empty database"
+        );
+        tiny_store(&db, "stores/wiki");
+        commit(&db, &[("wiki".into(), "stores/wiki".into())], &[]).unwrap();
+        let router = db.join("stores/wiki/router.nxdbp");
+        let mut bytes = std::fs::read(&router).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(&router, &bytes).unwrap();
+        let quick = verify(&db, None, false).unwrap();
+        assert!(quick.ok, "same size, same manifest");
+        assert_eq!(quick.not_checked.len(), 1);
+        assert!(quick.not_checked[0].contains("--full"), "{:?}", quick.not_checked);
+        let full = verify(&db, None, true).unwrap();
+        assert!(!full.ok && full.not_checked.is_empty());
         std::fs::remove_dir_all(&db).unwrap();
     }
 

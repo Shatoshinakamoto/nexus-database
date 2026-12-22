@@ -351,6 +351,8 @@ struct EdgeMeta {
     rel: f64,
     /// `-ln(rel)`: the Dijkstra edge weight, computed once per write instead of once per relaxation.
     cost: f64,
+    /// Known only from a peer AND naming an irreversible action ([`peer_blocked`]): never planned or listed.
+    blocked: bool,
 }
 
 /// The atlas: stored maps (checkpointed) and derived indexes (rebuilt on load, never stored).
@@ -438,6 +440,9 @@ pub struct PeerImport {
     /// Edges this atlas already knew: local evidence wins, the peer's counts are ignored.
     pub edges_kept_local: usize,
     pub labels_added: usize,
+    /// Edges left out because their action names an irreversible step (send, pay, delete, ...), as a pack's skills
+    /// with such a step are left out (ENW-12). Not in nexus-embodb's report.
+    pub edges_refused: usize,
 }
 
 impl PeerImport {
@@ -446,6 +451,7 @@ impl PeerImport {
         self.edges_added += o.edges_added;
         self.edges_kept_local += o.edges_kept_local;
         self.labels_added += o.labels_added;
+        self.edges_refused += o.edges_refused;
     }
 }
 
@@ -723,6 +729,25 @@ fn peer_edge_ok(e: &PeerEdge) -> Result<(), ()> {
     }
 }
 
+/// True when the stored action key names an irreversible step (send, pay, publish, delete, credentials): the same word
+/// list and matching as the check on shared skills (`body_pack::target_irreversible`, ENW-12).
+pub(crate) fn action_irreversible(key: &str) -> bool {
+    crate::body_pack::target_irreversible(&Action::from_key(key).target)
+}
+
+/// True for an edge this machine must not act on by itself: it is known only from a peer pack and its action is
+/// irreversible.
+///
+/// SECURITY: a plan is replayed step by step by an agent, so another machine's word must not put a click on a button
+/// named Send or Pay into it (OWASP LLM06, ENW-12). Bodies that imported such edges before imports refused them keep
+/// them in their journal; this check keeps them out of plans without rewriting the body. Once this machine has
+/// recorded its own outcome of the action, the edge is its own experience (`peer` is false) and counts like any other.
+/// The check reads English labels only: icon-only buttons, other languages and key shortcuts such as ctrl+enter pass,
+/// so whoever performs a step still has to judge it.
+fn peer_blocked(e: &EdgeRec) -> bool {
+    e.peer && action_irreversible(&e.action)
+}
+
 fn reliability(e: &EdgeRec) -> f64 {
     (e.ok as f64 + 1.0) / ((e.ok + e.fail) as f64 + 2.0)
 }
@@ -915,6 +940,7 @@ impl Atlas {
             to: t,
             rel,
             cost: -rel.ln(),
+            blocked: peer_blocked(&e),
         });
         self.edges.push(e);
         self.edge_at.insert(key, i as usize);
@@ -933,6 +959,15 @@ impl Atlas {
         }
         let at = list.partition_point(|&x| edge_cmp(edges, meta, x, i) == Ordering::Less);
         list.insert(at, i);
+    }
+
+    /// True when the atlas knows the step `from` --action--> `to` only from a peer and it is irreversible
+    /// ([`peer_blocked`]). False for a step it does not know.
+    pub(crate) fn step_blocked(&self, from: &str, action: &Action, to: &str) -> bool {
+        let (Some(&f), Some(&t), Ok(key)) = (self.num.get(from), self.num.get(to), action.key()) else {
+            return false;
+        };
+        self.edge_at.get(&(f, t, key)).is_some_and(|&i| self.meta[i].blocked)
     }
 
     /// Changes the picture radius (rebuilds the band indexes).
@@ -1051,6 +1086,8 @@ impl Atlas {
             let rel = reliability(e);
             self.meta[i].rel = rel;
             self.meta[i].cost = -rel.ln();
+            // The edge is this machine's own now (`peer` was cleared above).
+            self.meta[i].blocked = false;
             self.place(i as u32);
             return Ok(());
         }
@@ -1139,10 +1176,12 @@ impl Atlas {
         self.num.get(id).map_or(&[], |&n| self.out[n as usize].as_slice())
     }
 
-    /// Actions known from state `id`, with their reliability, most reliable first.
+    /// Actions known from state `id`, with their reliability, most reliable first. Irreversible actions known only
+    /// from a peer are left out ([`peer_blocked`]).
     pub fn affordances(&self, id: &str) -> Vec<Step> {
         self.ordered_out(id)
             .iter()
+            .filter(|&&i| !self.meta[i as usize].blocked)
             .map(|&i| {
                 let e = &self.edges[i as usize];
                 Step {
@@ -1168,8 +1207,8 @@ impl Atlas {
     }
 
     /// Plans the most reliable route from `from` to `goal` (Dijkstra on -ln(reliability)) over the adjacency
-    /// lists, ignoring edges below `min_reliability`. `None` when no route is known; an empty route means already
-    /// there.
+    /// lists, ignoring edges below `min_reliability` and irreversible actions known only from a peer
+    /// ([`peer_blocked`]). `None` when no route is known; an empty route means already there.
     ///
     /// # Errors
     /// `unknown_state`; `store` when the route reconstruction is inconsistent.
@@ -1281,7 +1320,7 @@ impl Atlas {
                 // The same order nexus-embodb relaxes edges in (see `edge_cmp`); the list is kept sorted at write.
                 for &i in out {
                     let m = self.meta[i as usize];
-                    if m.rel < min_reliability || m.to == u {
+                    if m.blocked || m.rel < min_reliability || m.to == u {
                         continue;
                     }
                     // `cost + (-ln r)` is bit-identical to the `cost - ln r` nexus-embodb computes (IEEE 754).
@@ -1313,7 +1352,7 @@ impl Atlas {
                 work_b = work_b.saturating_add(inn.len());
                 for &i in inn {
                     let m = self.meta[i as usize];
-                    if m.rel < min_reliability || m.from == v {
+                    if m.blocked || m.rel < min_reliability || m.from == v {
                         continue;
                     }
                     let c = cost + m.cost;
@@ -1358,7 +1397,7 @@ impl Atlas {
             }
             for &i in &self.out[u as usize] {
                 let m = self.meta[i as usize];
-                if m.rel < min_reliability || m.to == u {
+                if m.blocked || m.rel < min_reliability || m.to == u {
                     continue;
                 }
                 let c = cost + m.cost;
@@ -1451,8 +1490,9 @@ impl Atlas {
 
     /// The atlas segment of a pack for `apps` (NXDB-58.14, nexus-embodb `Atlas::export_peer`): states this atlas
     /// has seen itself (`seen > 0`) in id order, and the edges between them whose counts are its own (peer edges
-    /// left out), in (from, action, to) order, app by app in the order given. The bytes equal nexus-embodb's for
-    /// the same atlas, so a pack reads the same from either writer.
+    /// left out), in (from, action, to) order, app by app in the order given. Edges that name an irreversible step
+    /// ([`action_irreversible`]) are left out too; for a map without such edges the bytes equal nexus-embodb's, so a
+    /// pack reads the same from either writer.
     ///
     /// # Security
     /// A node never re-publishes what it got from a peer under its own key (EMB-15): peer-only states have
@@ -1480,7 +1520,9 @@ impl Atlas {
             let mut es: Vec<&EdgeRec> = self
                 .edges
                 .iter()
-                .filter(|e| !e.peer && seen(&e.from) && seen(&e.to))
+                // SECURITY: steps that send, pay or delete are not shared either (ENW-12). An importer refuses them, but
+                // one of another version or program may not (OWASP LLM06).
+                .filter(|e| !e.peer && !action_irreversible(&e.action) && seen(&e.from) && seen(&e.to))
                 .filter(|e| self.states.get(&e.from).is_some_and(|s| s.app == *app))
                 .collect();
             es.sort_by(|a, b| (&a.from, &a.action, &a.to).cmp(&(&b.from, &b.action, &b.to)));
@@ -1731,6 +1773,44 @@ impl Atlas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bodies filled before imports refused irreversible peer edges still hold them: the journal is replayed as it
+    /// is, and the edges stay out of every plan and affordance list until this machine has its own outcome.
+    #[test]
+    fn a_stored_irreversible_peer_edge_is_never_planned() {
+        let mut a = Atlas::default();
+        let st = |n: u32| format!("{n:032x}");
+        let states: Vec<PeerState> = (1..=3)
+            .map(|n| PeerState {
+                id: st(n),
+                app: "mail".into(),
+                source: "tree".into(),
+                dhash: None,
+                nodes: 1,
+                label: None,
+            })
+            .collect();
+        let edge = |f: u32, action: &str, t: u32| PeerEdge {
+            from: st(f),
+            action: action.into(),
+            to: st(t),
+            ok: 3,
+            fail: 0,
+        };
+        let edges = [edge(1, "click|button:New", 2), edge(2, "click|button:Send", 3)];
+        a.apply_peer(&states, &edges, 1).unwrap();
+        assert_eq!(a.edges.len(), 2, "the record is replayed as written");
+        assert_eq!(a.plan(&st(1), &st(2), 0.0).unwrap().unwrap().steps.len(), 1);
+        for tiny in [1usize, MAX_PLAN_POPS] {
+            for dense in [0usize, DENSE_PLAN_STATES] {
+                assert!(a.plan_with(&st(1), &st(3), 0.0, dense, tiny).unwrap().is_none());
+            }
+        }
+        assert!(a.affordances(&st(2)).is_empty());
+        a.apply_edge(&st(2), "click|button:Send", &st(3), true, 2).unwrap();
+        assert_eq!(a.plan(&st(1), &st(3), 0.0).unwrap().unwrap().steps.len(), 2);
+        assert_eq!(a.affordances(&st(2)).len(), 1);
+    }
 
     #[test]
     fn bands_cover_64_bits_and_find_every_state_within_the_radius() {

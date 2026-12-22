@@ -592,8 +592,8 @@ impl Store {
     ///
     /// Importing the same document again writes nothing (teach's duplicate rule, per part).
     ///
-    /// Errors: a refused topic, Markdown over 16 MiB or with NUL, a document without words, or any teach error (the
-    /// parts taught before it stay: each is a whole, committed edit).
+    /// Errors: a refused topic, Markdown over 16 MiB or with NUL, a name that is a link with a secret in it, a document
+    /// without words, or any teach error (the parts taught before it stay: each is a whole, committed edit).
     pub fn import_document(
         &mut self,
         topic: &str,
@@ -618,6 +618,8 @@ impl Store {
         if markdown.len() > MAX_DOC_MARKDOWN_BYTES || markdown.contains('\0') {
             return Err("document text must be at most 16 MiB without NUL".into());
         }
+        // SECURITY: a name that is a link with a secret in it would be shown with every answer (CWE-522, CWE-598).
+        super::research::refuse_link_secret("source", name)?;
         let name = citation_name(name);
         let parts = chunk_markdown(&name, &name, markdown, chunk_chars, MAX_DOC_CHUNKS);
         let truncated = parts.len() >= MAX_DOC_CHUNKS;

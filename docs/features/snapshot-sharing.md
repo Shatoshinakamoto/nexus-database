@@ -27,7 +27,8 @@ else: no edit, no history, no research cache (they can hold private links), no i
 | Threat | Control | Reference |
 |---|---|---|
 | Changed bytes on the server or in transit | every listed file SHA-256 over all bytes + partition root; published only after checks | NIST SI-7, CWE-345, CWE-354 |
-| A fake snapshot | deny by default: trusted Ed25519 key or pinned root required | CWE-347, NIST IA-9 |
+| A fake snapshot | deny by default: `pull` and `query` require a trusted Ed25519 key or a pinned root; `verify` accepts either and otherwise says that the maker was not checked | CWE-347, NIST IA-9 |
+| Someone adding a reader | a users file that group or others can write is refused (Linux, macOS) | CWE-732 |
 | SSRF from a URL | `http://` loopback literals / `localhost` only, no user info, query, fragment or redirects | CWE-918 |
 | Clear text off the machine | server binds loopback only; TLS tunnel in front (owner plan: Cloudflare Tunnel) | CWE-319, plan O-1 |
 | Abuse of a public endpoint | connection caps total / per IP, in-flight per user, per-minute limits per IP and per user (switch `--no-rate-limit`), `--public` refuses to start without a users file; only token hashes stored | owner rules 2026-12-07, CWE-770, CWE-256 |
@@ -37,7 +38,9 @@ else: no edit, no history, no research cache (they can hold private links), no i
 ## How to use it
 ```
 nxdb snapshot create STORE /srv/snap --label docs-2026-12 --key-dir ~/.nxdb/keys
+nxdb snapshot verify /srv/snap --trust <pubkey-hex>   # who made it and every byte
 nxdb snapshot new-token                       # hand the token over; put "NAME <hash>" in users.txt
+chmod 600 users.txt                           # a file others can write is refused
 nxdb snapshot serve /srv/snap --bind 127.0.0.1:8457 --users users.txt --public
 # reader (through a tunnel that forwards to its own loopback, or on the same machine):
 NXDB_SNAPSHOT_TOKEN=... nxdb snapshot query http://127.0.0.1:8457 ~/.cache/nxdb "question" --trust <pubkey-hex>
@@ -52,8 +55,14 @@ serde, serde_json, sha2, ring (Ed25519 via sign.rs); all pinned already. No new 
 - Plain HTTP on loopback only; public use needs a TLS tunnel. `nxdb serve` (NXDB-64b) has TLS but a different API.
 - One fetch at a time per mirror; the mirror cache is not evicted (at most the snapshot's size).
 - Stores with uncompacted edits are refused by `create` (compact first).
+- A snapshot is a copy: a document forgotten in the store later is still in it. Make a new snapshot and delete the
+  old one.
+- `verify` reports extra files only under `parts/`.
 
 ## Troubleshooting
+- `the snapshot is not signed`: it was made without `--key-dir`. Ask its maker for the `snapshot_root` over a channel
+  you trust and pass `--pin-root`.
+- `the users file is writable by group or others`: check its lines, then `chmod 600` it.
 - `untrusted manifest`: pass `--trust` with the publisher's key or `--pin-root`.
 - `the snapshot does not verify`: the served folder changed; re-create it.
 - `plain HTTP binds to loopback only`: put the tunnel in front instead of binding a public address.

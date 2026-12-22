@@ -1,5 +1,26 @@
 # Security log
 
+## 2026-12-22 — Nine safety checks that did less than documented now fail closed
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-693 and CWE-778 (guard), CWE-347 and CWE-754 (verify), CWE-347 and CWE-757 (pack policy), OWASP LLM06 (screen map), CWE-522 and CWE-598 (links), CWE-212 and CWE-459 (forget), CWE-354 (signing), CWE-276, CWE-345, CWE-367 and CWE-732 (key files and folders), CWE-1188 (second vault key)
+- **Severity:** not scored; not listed in KEV (own code, no CVE). All nine need local access, a pack from a trusted publisher, or an operator who relies on a check. None lets a stranger in over the network
+- **Affected:** `crates/nxdb/src/` `adaptive_io_and_guards.rs`, `bin/nxdb.rs`, `body.rs`, `body_atlas.rs`, `body_pack.rs`, `body_resolve.rs`, `body_trails.rs`, `body_vault.rs`, `branch_apply.rs`, `catalog.rs`, `lessons.rs`, `mcp.rs`, `mcp_body.rs`, `op.rs`, `sign.rs`, `snapshot.rs`, `snapshot_server.rs`, `store.rs`, `store_edit.rs`, `store_import.rs`, `store_research.rs`, `store_tiers.rs`. Released: the pre-releases v0.1.0-alpha.3 and v0.1.0-alpha.5 (alpha.1 and alpha.2 hold the same code but have no downloads) carry items 2, 5, 7 and 8 (the signing key) and 9 (`verify`, `db verify`). alpha.5 has the `topic-guard` command from before any topic was locked. Items 3, 4 and 6, the guard lock of item 1 and the vault key were never in a release
+- **What changed:**
+  1. The word list of the locked child-safety topic can only grow. A list already emptied in a file is reported on stderr and not changed. Each change logs the count and SHA-256 of the list before and after; refused changes are logged. A lock file makes simultaneous changes follow each other (CWE-362), and a list too large to be read again is refused before it is saved.
+  2. The commands that verify or trust something, and `topic-guard`, refuse a command line they do not fully understand (CWE-636). `nxdb verify` says whether a signature was checked.
+  3. The MCP pack inbox reads `NEXUS_REQUIRE_PQ` as the other two ways in did. A request can only ask for more.
+  4. Shared screen maps follow the rule that shared skills already followed: no step that sends, pays, publishes, deletes or touches credentials. Edges and skills stored earlier are kept in the journal, left out of every plan and list, and never handed out step by step.
+  5. Links with a secret in a parameter are refused before anything is written, in `store build`, `teach`, `import`, `research-remember`, trail items and their tools.
+  6. A forget removes the outdated warm copy and names what it must not or cannot remove (sealed archives, a drive that is not connected). An owner note in each tier folder keeps a copied store from deleting files of the original; the steps for getting rid of an archive say first how many partitions exist only there.
+  7. `sign` reads every chunk first. Unix key files must belong to the caller and be closed to everyone else, asked of the open file. A vault key is minted only for a body without fields.
+  8. Key folders made by nxdb are 0700 from the first moment; a new key never lands inside the body folder, also not through a link or `..`.
+  9. `verify`, `snapshot verify` and the quick `db verify` list what they did not check.
+- **Why it is secure now:** protected settings cannot be emptied by another route (NIST CM-5, AC-3), failed attempts are on record (NIST AU-2, AU-3), checks fail closed and state their reach (NIST SI-7, CWE-347), and secrets and forgotten text are kept out or named (NIST SC-28, MP-6).
+- **Correction:** the entry of 2026-12-12 about signatures said that key files owned by another account are refused. That was true on Windows only; it now holds on Linux and macOS too.
+- **Accepted risk:** the program does not rewrite what a person already has. A guards file emptied earlier, links with secrets stored earlier, archives with forgotten text and key folders with open permissions stay as they are until their owner acts; the pages say how. The secret check goes by parameter names and the look of a value, so a secret in the path of a link is not seen. The check for steps that cannot be undone reads labels in English.
+- **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-22: 89 crates, no advisory.
+- **Verification:** on 2026-12-22 with Rust 1.97.0, the commands of the repository's CI run locally: `cargo test --locked -p nxdb --tests --examples` (681 passed, 0 failed, 3 ignored; 13 of them in the new `tests/fail_closed_cli.rs`), `cargo clippy --locked -p nxdb --all-targets -- -D warnings` (no warning), `cargo audit --deny warnings` (no advisory), `gitleaks detect` over the whole history and over the files (no leak). The code also compiles for Windows (`cargo check --all-targets --target x86_64-pc-windows-gnu`); it was not run there
+
 ## 2026-12-22 — Public site: build tools no longer published, page sources checked, builder packages pinned, connections limited to the site
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-538 (files published by mistake), CWE-79, CWE-22, CWE-59, CWE-601, CWE-200, CWE-798, CWE-1104; NIST SP 800-53 AC-22, SI-7; SSDF PW.4

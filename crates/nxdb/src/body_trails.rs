@@ -313,6 +313,26 @@ pub fn check_ref(r: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// [`check_ref`] for a reference that is about to be recorded: a `url:` item must not carry a secret either.
+///
+/// SECURITY: an item is written to the journal in clear and shown by recall (CWE-522, CWE-598). Not part of
+/// `check_ref`, which also reads stored items: a body that holds such a link from before must still open, and the item
+/// must still be found and forgotten.
+///
+/// # Errors
+/// `bad_ref`, `link_secret` (with the parameter's name, never its value).
+pub(crate) fn check_new_ref(r: &str) -> Result<(), String> {
+    check_ref(r)?;
+    match r.strip_prefix("url:").and_then(crate::store::link_secret) {
+        None => Ok(()),
+        // SECURITY: the name is untrusted text: printable (`check_ref`) and short.
+        Some(name) => Err(format!(
+            "link_secret: the link carries a secret ({}); nothing was recorded: give it without that part",
+            name.chars().take(40).collect::<String>()
+        )),
+    }
+}
+
 /// Checks a session or trail name: 1..64 of `A-Z a-z 0-9 . _ -`.
 ///
 /// # Errors
@@ -1312,7 +1332,18 @@ mod tests {
         let mut t = Trails::default();
         for bad in ["nokind", "exe:rm -rf", "url:", "file:a\nb", ""] {
             assert_eq!(t.apply_touch("work", bad, 0).unwrap_err(), "bad_ref", "{bad}");
+            assert_eq!(check_new_ref(bad).unwrap_err(), "bad_ref", "{bad}");
         }
+        // A link that lets its holder in is refused when it is new, and still read when a body already holds it.
+        let old = "url:https://e.org/p?access_token=HUSH-7";
+        let e = check_new_ref(old).unwrap_err();
+        assert!(
+            e.starts_with("link_secret: ") && e.contains("access_token") && !e.contains("HUSH"),
+            "{e}"
+        );
+        assert_eq!(check_ref(old), Ok(()));
+        assert_eq!(check_new_ref("url:https://e.org/p?id=7"), Ok(()));
+        assert_eq!(check_new_ref("file:notes?token=x"), Ok(()));
         assert_eq!(t.apply_touch("a b", "file:x", 0).unwrap_err(), "bad_name");
         assert_eq!(t.apply_touch(&"s".repeat(65), "file:x", 0).unwrap_err(), "bad_name");
         let long = format!("file:{}", "a".repeat(MAX_REF_BYTES));

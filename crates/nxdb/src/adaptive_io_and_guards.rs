@@ -8,11 +8,16 @@
 //! - CWE-20 (Improper Input Validation): topic guard IDs and license identifiers are
 //!   validated both at definition time and when deserialized from disk.
 //! - CWE-367 (TOCTOU): `save_atomic` writes to a unique temp file, `sync_all()`s, and renames.
-//! - CWE-400 (Resource Consumption): guard registry files are capped at `4 MiB` on load.
+//! - CWE-400 (Resource Consumption): guard registry files are capped at `4 MiB` on load, and never saved larger.
+//! - CWE-362 (Race Condition): a change holds the lock `<guards.json>.lock` from load to save (`lock_guard_file`).
 //! - NIST AU-2 / AU-9 / AU-10 (audit 2026-12-19): every `nxdb topic-guard define | toggle` is written to a
 //!   hash-chained log `<guards.json>.audit.jsonl` (audit_chain.rs) BEFORE the registry changes; no log line, no change.
+//!   A line names the word list before and after the change by count and SHA-256 (never the words), and an attempt that
+//!   the lock refuses is logged too, with its reason (CWE-778).
 //! - Owner decision D10 / 2026-12-12: a topic id naming child safety (`child-safety`, `child_safety`, any case) can
-//!   be defined but never disabled; every other topic is switchable.
+//!   be defined but never disabled; every other topic is switchable. Its word list is part of the lock: it cannot be
+//!   empty, and a new definition adds words to it and never takes one away (CWE-693). Other topics are replaced as a
+//!   whole, as before.
 //! - NIST AC-2(3)-style expiry: a disable can carry an end time (`disabled_until_ms`); the guard is on again after it.
 //! - Matching is on whole words after folding case and punctuation, so a keyword does not fire inside a longer word
 //!   (over-blocking) and punctuation or case changes do not hide it. Still a word list, not a classifier.
@@ -97,15 +102,24 @@ pub fn is_locked_topic(topic_id: &str) -> bool {
 }
 
 /// Lower-case words of `text` (letters and digits; everything else separates), joined by single spaces with a space
-/// at both ends, so `" kw "` matching is whole-word.
+/// at both ends, so `" kw "` matching is whole-word. Folding a folded text again changes nothing.
 fn word_fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push(' ');
     for w in text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
-        out.push_str(&w.to_lowercase());
-        out.push(' ');
+        // The capital dotted I lower-cases to `i` plus a combining dot, which is no letter. Without the second split a
+        // stored word would fold differently than the query and could never match.
+        for part in w.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()) {
+            out.push_str(part);
+            out.push(' ');
+        }
     }
     out
+}
+
+/// True when `kw` can match anything at all: at least one letter or digit is left after folding.
+fn usable_word(kw: &str) -> bool {
+    word_fold(kw).len() > 2
 }
 
 fn now_ms() -> u64 {
@@ -122,17 +136,115 @@ pub fn guard_audit_path(guard_file: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(p)
 }
 
-/// Appends one change record to the guard file's chained log. Call BEFORE saving the change.
+/// Path of the file that keeps two commands from changing one guard file at the same time: `<guards.json>.lock`.
+fn guard_lock_path(guard_file: &Path) -> std::path::PathBuf {
+    let mut p = guard_file.as_os_str().to_os_string();
+    p.push(".lock");
+    std::path::PathBuf::from(p)
+}
+
+/// How long `lock_guard_file` waits for another command to finish.
+const GUARD_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Takes the change lock of a guard file, waiting up to 5 s. Released when the returned file is dropped, also when
+/// the process dies. The lock file stays behind, empty.
 ///
-/// Errors: the log could not be opened or written (the caller must then NOT save; NIST AU-5).
-pub fn audit_guard_change(guard_file: &Path, action: &str, topic_id: &str, enabled: bool, until: Option<u64>) -> Result<(), String> {
+/// SECURITY: loading, logging and saving must be one step. Without the lock a second command writes back the list it
+/// loaded earlier, which takes a word of the locked topic away again, and two log lines can name the same line
+/// before them (CWE-362). A separate file, because on Windows a lock on the log would shut out the log's own writer.
+///
+/// Errors: a path with `..` (CWE-22, before anything is created); the folder cannot be written to; another command
+/// holds the lock for longer than 5 s.
+pub fn lock_guard_file(guard_file: &Path) -> Result<std::fs::File, String> {
+    use std::fs::TryLockError;
+    if guard_file.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("refused guard file path containing '..' (CWE-22)".into());
+    }
+    if let Some(parent) = guard_file.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|_| "cannot create guard parent folder".to_string())?;
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(guard_lock_path(guard_file))
+        .map_err(|_| "cannot open the lock file next to the guards file (can you write to its folder?)".to_string())?;
+    let started = std::time::Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) if started.elapsed() < GUARD_LOCK_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(5))
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err("another nxdb command is changing this guards file; nothing was changed: try again in a \
+                            moment"
+                    .into())
+            }
+            Err(TryLockError::Error(_)) => return Err("cannot lock the guards file; nothing was changed".into()),
+        }
+    }
+}
+
+/// How the log names a word list: how many words, and the SHA-256 over the words joined by newlines in list order.
+/// SECURITY: the words themselves are not written to the log (CWE-532). The same list always gives the same digest,
+/// so a reader sees whether and when it changed. The digest does not hide the words from someone who guesses them
+/// (common words, short lists): share the log only with people who may see the list.
+fn words_digest(g: Option<&TopicSafetyGuard>) -> serde_json::Value {
+    use sha2::Digest;
+    match g {
+        None => serde_json::Value::Null,
+        Some(g) => {
+            let digest = sha2::Sha256::digest(g.keywords.join("\n").as_bytes());
+            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            serde_json::json!({"count": g.keywords.len(), "sha256": hex})
+        }
+    }
+}
+
+fn append_guard_line(guard_file: &Path, line: &serde_json::Value) -> Result<(), String> {
     let log = crate::audit_chain::AuditChain::open(&guard_audit_path(guard_file))
         .map_err(|e| format!("guard audit log: {}", e.kind()))?;
+    log.append(line).map(|_| ()).map_err(|e| format!("guard audit log: {}", e.kind()))
+}
+
+/// Appends one change record to the guard file's chained log: the topic as it was (`before`, None = new) and as it
+/// will be (`after`). Call BEFORE saving the change.
+///
+/// Errors: the log could not be opened or written (the caller must then NOT save; NIST AU-5).
+pub fn audit_guard_change(
+    guard_file: &Path,
+    action: &str,
+    before: Option<&TopicSafetyGuard>,
+    after: &TopicSafetyGuard,
+) -> Result<(), String> {
     // SECURITY: topic ids are validated to [A-Za-z0-9_-] before this point and the line is JSON (CWE-117).
-    log.append(&serde_json::json!({"ts_ms": now_ms(), "action": action, "topic_id": topic_id,
-        "enabled": enabled, "disabled_until_ms": until}))
-        .map(|_| ())
-        .map_err(|e| format!("guard audit log: {}", e.kind()))
+    append_guard_line(
+        guard_file,
+        &serde_json::json!({"ts_ms": now_ms(), "action": action, "topic_id": after.topic_id,
+            "enabled": after.enabled, "disabled_until_ms": after.disabled_until_ms,
+            "words_before": words_digest(before), "words_after": words_digest(Some(after))}),
+    )
+}
+
+/// Appends a refused attempt to change the locked topic to the same log (NIST AU-2: failed attempts at a protected
+/// setting are security events). `error` is the text the change was refused with; only its code `guard_locked` is
+/// written. Refusals for other reasons (a malformed id, an unknown topic) are plain input errors and are not logged.
+///
+/// Errors: the log could not be written. The change stays refused either way.
+pub fn audit_guard_refusal(guard_file: &Path, action: &str, topic_id: &str, error: &str) -> Result<(), String> {
+    // SECURITY: only a valid id of the locked topic reaches the log, so a caller cannot write text of its own
+    // choice into it (CWE-117).
+    if validate_topic_id(topic_id).is_err() || !is_locked_topic(topic_id) {
+        return Ok(());
+    }
+    let Some((code @ "guard_locked", _)) = error.split_once(':') else {
+        return Ok(()); // a plain input error, not a refusal by the lock
+    };
+    append_guard_line(
+        guard_file,
+        &serde_json::json!({"ts_ms": now_ms(), "action": action, "topic_id": topic_id, "refused": code}),
+    )
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -153,29 +265,82 @@ fn validate_topic_id(topic_id: &str) -> Result<(), String> {
 }
 
 impl TopicSafetyGuardRegistry {
-    /// Defines (or replaces) a topic guard.
+    /// Defines a topic guard, replacing an earlier definition of the same id. For the locked child-safety topic the
+    /// given words are ADDED to the ones it already has.
     ///
-    /// Errors: invalid id; a disabled definition of the locked child-safety topic.
-    pub fn define_guard(&mut self, topic_id: &str, enabled: bool, keywords: Vec<String>) -> Result<(), String> {
+    /// Returns how many earlier words were kept although they were not given again (always 0 for other topics).
+    ///
+    /// Errors: invalid id; a disabled definition of the locked topic, or one that would leave it without any word
+    /// (`guard_locked`).
+    pub fn define_guard(&mut self, topic_id: &str, enabled: bool, keywords: Vec<String>) -> Result<usize, String> {
         validate_topic_id(topic_id)?;
+        let locked = is_locked_topic(topic_id);
         // SECURITY: owner D10 — child safety is the one guard that cannot be off.
-        if !enabled && is_locked_topic(topic_id) {
+        if !enabled && locked {
             return Err("guard_locked: child safety cannot be disabled".into());
+        }
+        let mut words: Vec<String> = keywords
+            .into_iter()
+            .map(|k| word_fold(&k).trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect();
+        let mut kept = 0;
+        if locked {
+            // SECURITY: a guard without words never fires, so emptying or swapping the list would switch the locked
+            // topic off by another name (CWE-693). Words can only be added.
+            let given = std::mem::take(&mut words);
+            let mut have = std::collections::HashSet::new();
+            if let Some(old) = self.guards.get(topic_id) {
+                let again: std::collections::HashSet<&str> = given.iter().map(String::as_str).collect();
+                for k in old.keywords.iter().filter(|k| usable_word(k)) {
+                    // Compared the way a query is matched. A word written by hand or by an older version keeps its
+                    // own spelling in the file.
+                    let folded = word_fold(k).trim().to_string();
+                    kept += usize::from(!again.contains(folded.as_str()));
+                    have.insert(folded);
+                    words.push(k.clone());
+                }
+            }
+            for k in given {
+                if have.insert(k.clone()) {
+                    words.push(k);
+                }
+            }
+            if words.is_empty() {
+                return Err("guard_locked: the child-safety word list cannot be empty; name at least one word".into());
+            }
         }
         self.guards.insert(
             topic_id.to_string(),
             TopicSafetyGuard {
                 topic_id: topic_id.to_string(),
                 enabled,
-                keywords: keywords
-                    .into_iter()
-                    .map(|k| word_fold(&k).trim().to_string())
-                    .filter(|k| !k.is_empty())
-                    .collect(),
+                keywords: words,
                 disabled_until_ms: None,
             },
         );
-        Ok(())
+        Ok(kept)
+    }
+
+    /// The guard with exactly this id.
+    pub fn guard(&self, topic_id: &str) -> Option<&TopicSafetyGuard> {
+        self.guards.get(topic_id)
+    }
+
+    /// Plain-words warnings about the locked topic in a loaded file: an entry with no usable word (written by hand or
+    /// by a version before 2026-12-22) blocks nothing although it is listed as on. The file is not changed.
+    pub fn warnings(&self) -> Vec<String> {
+        self.guards
+            .values()
+            .filter(|g| is_locked_topic(&g.topic_id) && !g.keywords.iter().any(|k| usable_word(k)))
+            .map(|g| {
+                format!(
+                    "the locked topic '{}' has no words, so it blocks nothing: add its words again with \
+                     `nxdb topic-guard define <guards.json> {} <kw1,kw2,...>`",
+                    g.topic_id, g.topic_id
+                )
+            })
+            .collect()
     }
 
     /// Switches a guard on or off with no end time.
@@ -218,8 +383,7 @@ impl TopicSafetyGuardRegistry {
             let active = g.enabled || g.disabled_until_ms.is_some_and(|t| now_ms >= t) || is_locked_topic(&g.topic_id);
             if active
                 && g.keywords.iter().any(|kw| {
-                    let k = word_fold(kw);
-                    k.len() > 2 && q.contains(&k)
+                    usable_word(kw) && q.contains(&word_fold(kw))
                 })
             {
                 return Some(g.topic_id.clone());
@@ -243,11 +407,28 @@ impl TopicSafetyGuardRegistry {
             .collect()
     }
 
+    /// The bytes of the guard file.
+    ///
+    /// Errors: the file would be larger than what `load_from_path` reads. SECURITY: saved anyway, it would make every
+    /// later command on it fail, `eval` included (CWE-400). Check before the change is logged.
+    pub fn to_file_bytes(&self) -> Result<Vec<u8>, String> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_TOPIC_GUARD_FILE_BYTES {
+            return Err("the guards file would grow past 4 MiB and could not be read again; nothing was changed: give \
+                        fewer words, or put some topics in another guards file"
+                .into());
+        }
+        Ok(bytes)
+    }
+
     /// Atomically persist the topic safety guard registry to disk as JSON (CWE-367).
+    ///
+    /// Errors: `to_file_bytes`; a path with `..`; the folder or file cannot be written.
     pub fn save_atomic(&self, path: &Path) -> Result<(), String> {
         if path.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err("refused guard file path containing '..' (CWE-22)".into());
         }
+        let bytes = self.to_file_bytes()?;
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -258,7 +439,6 @@ impl TopicSafetyGuardRegistry {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let tmp = parent.join(format!(".topic_guards.tmp.{}.{nanos}", std::process::id()));
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -297,7 +477,7 @@ impl TopicSafetyGuardRegistry {
             .read_to_string(&mut raw)
             .map_err(|_| "cannot read topic guard file".to_string())?;
         if raw.len() as u64 > MAX_TOPIC_GUARD_FILE_BYTES {
-            return Err("topic guard file exceeds 4 MiB cap (CWE-400)".into());
+            return Err("topic guard file exceeds 4 MiB cap (CWE-400): make it smaller by hand, or start a new one".into());
         }
         let parsed: Self = serde_json::from_str(&raw).map_err(|_| "topic guard file is not valid JSON".to_string())?;
         for (k, g) in &parsed.guards {
@@ -442,16 +622,131 @@ mod tests {
         assert_eq!(old.disabled_until_ms, None);
     }
 
+    /// The word list is part of the lock: no definition can empty it or take a word away. Every other topic is still
+    /// replaced as a whole.
+    #[test]
+    fn child_safety_words_can_be_added_but_not_removed() {
+        for id in ["child-safety", "Child_Safety"] {
+            let mut reg = TopicSafetyGuardRegistry::default();
+            for empty in [vec![], vec![String::new()], vec![" ,;- ".to_string(), "!!".into()]] {
+                assert!(reg.define_guard(id, true, empty).unwrap_err().starts_with("guard_locked"), "{id}");
+            }
+            assert!(reg.guard(id).is_none(), "a refused definition leaves nothing behind");
+            reg.define_guard(id, true, vec!["Placeholder  Term".into()]).unwrap();
+            // Emptying, or swapping the list for other words, keeps what was there.
+            assert_eq!(reg.define_guard(id, true, vec![" , ".into()]), Ok(1));
+            assert_eq!(reg.define_guard(id, true, vec!["second term".into(), "placeholder term".into()]), Ok(0));
+            assert_eq!(reg.guard(id).unwrap().keywords, ["placeholder term", "second term"]);
+            assert_eq!(reg.evaluate_query("a placeholder term").as_deref(), Some(id));
+            assert!(reg.warnings().is_empty());
+            // A file emptied earlier (by hand or by an older version) is reported, and can be filled again.
+            reg.guards.get_mut(id).unwrap().keywords = vec![" - ".into()];
+            assert_eq!(reg.evaluate_query("a placeholder term"), None);
+            assert_eq!(reg.warnings().len(), 1);
+            reg.define_guard(id, true, vec!["placeholder term".into()]).unwrap();
+            assert_eq!(reg.guard(id).unwrap().keywords, ["placeholder term"]);
+            // Words written by hand or by an older version are the same words, whatever their punctuation. They are
+            // neither doubled nor reported as kept, and keep their spelling.
+            reg.guards.get_mut(id).unwrap().keywords = vec!["placeholder_term".into(), "Second-Term".into()];
+            assert_eq!(reg.define_guard(id, true, vec!["placeholder_term".into(), "second-term".into()]), Ok(0));
+            assert_eq!(reg.guard(id).unwrap().keywords, ["placeholder_term", "Second-Term"]);
+            // A letter that lower-cases to two characters still matches itself.
+            reg.define_guard(id, true, vec!["\u{130}zmir".into()]).unwrap();
+            assert_eq!(reg.evaluate_query("near \u{130}zmir").as_deref(), Some(id));
+        }
+        let mut reg = TopicSafetyGuardRegistry::default();
+        reg.define_guard("medical_rx", true, vec!["prescribe".into()]).unwrap();
+        reg.define_guard("medical_rx", true, vec!["dosage".into()]).unwrap();
+        assert_eq!(reg.guard("medical_rx").unwrap().keywords, ["dosage"]);
+        reg.define_guard("medical_rx", true, vec![]).unwrap();
+        assert!(reg.guard("medical_rx").unwrap().keywords.is_empty() && reg.warnings().is_empty());
+    }
+
+    /// A list that could not be read back is refused before anything is written, and long lists stay quick.
+    #[test]
+    fn a_guard_file_never_grows_past_what_can_be_read() {
+        let dir = std::env::temp_dir().join(format!("nxdb_topic_guard_cap_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let g = dir.join("guards.json");
+        let words = |from: usize, n: usize| (from..from + n).map(|i| format!("placeholder{i:07}")).collect::<Vec<_>>();
+        let mut reg = TopicSafetyGuardRegistry::default();
+        reg.define_guard("child-safety", true, words(0, 50_000)).unwrap();
+        let t0 = std::time::Instant::now();
+        reg.define_guard("child-safety", true, words(50_000, 50_000)).unwrap();
+        assert!(t0.elapsed().as_secs() < 20, "adding words is not quadratic");
+        reg.save_atomic(&g).unwrap();
+        let before = std::fs::read(&g).unwrap();
+        assert_eq!(TopicSafetyGuardRegistry::load_from_path(&g, false).unwrap().guard("child-safety").unwrap().keywords.len(), 100_000);
+        reg.define_guard("child-safety", true, words(100_000, 80_000)).unwrap();
+        assert!(reg.to_file_bytes().unwrap_err().contains("nothing was changed"));
+        assert!(reg.save_atomic(&g).is_err());
+        assert_eq!(std::fs::read(&g).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Changes made at the same time follow each other: no word is lost and the log stays one chain.
+    #[test]
+    fn changes_at_the_same_time_lose_no_word() {
+        let dir = std::env::temp_dir().join(format!("nxdb_topic_guard_race_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let g = dir.join("guards.json");
+        assert!(lock_guard_file(&dir.join("../guards.json")).unwrap_err().contains("CWE-22"));
+        std::thread::scope(|s| {
+            for t in 0..6 {
+                let g = &g;
+                s.spawn(move || {
+                    for i in 0..10 {
+                        let _lock = lock_guard_file(g).unwrap();
+                        let mut reg = TopicSafetyGuardRegistry::load_from_path(g, true).unwrap();
+                        let before = reg.guard("child-safety").cloned();
+                        reg.define_guard("child-safety", true, vec![format!("placeholder{t}x{i}")]).unwrap();
+                        audit_guard_change(g, "define", before.as_ref(), reg.guard("child-safety").unwrap()).unwrap();
+                        reg.save_atomic(g).unwrap();
+                    }
+                });
+            }
+        });
+        let reg = TopicSafetyGuardRegistry::load_from_path(&g, false).unwrap();
+        assert_eq!(reg.guard("child-safety").unwrap().keywords.len(), 60);
+        let r = crate::audit_chain::verify(&guard_audit_path(&g)).unwrap();
+        assert_eq!((r.lines, r.broken_at), (60, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn guard_changes_are_chained_in_an_audit_log() {
         let dir = std::env::temp_dir().join(format!("nxdb_topic_guard_audit_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let g = dir.join("guards.json");
-        audit_guard_change(&g, "define", "medical_rx", true, None).unwrap();
-        audit_guard_change(&g, "toggle", "medical_rx", false, Some(5)).unwrap();
+        let mut reg = TopicSafetyGuardRegistry::default();
+        reg.define_guard("medical_rx", true, vec!["zebra".into(), "apple tree".into()]).unwrap();
+        let v1 = reg.guard("medical_rx").unwrap().clone();
+        audit_guard_change(&g, "define", None, &v1).unwrap();
+        reg.set_topic_enabled_until("medical_rx", false, Some(5)).unwrap();
+        audit_guard_change(&g, "toggle", Some(&v1), reg.guard("medical_rx").unwrap()).unwrap();
+        let v2 = reg.guard("medical_rx").unwrap().clone();
+        reg.define_guard("medical_rx", true, vec!["zebra".into()]).unwrap();
+        audit_guard_change(&g, "define", Some(&v2), reg.guard("medical_rx").unwrap()).unwrap();
+        // A refused change of the locked topic is logged; other refusals and other topics are not.
+        audit_guard_refusal(&g, "toggle", "child-safety", "guard_locked: child safety cannot be disabled").unwrap();
+        audit_guard_refusal(&g, "define", "bad id\n{}", "invalid topic_id (CWE-20)").unwrap();
+        audit_guard_refusal(&g, "toggle", "medical_rx", "unknown topic_id").unwrap();
+        audit_guard_refusal(&g, "toggle", "child-safety", "unknown topic_id 'child-safety'").unwrap();
         let r = crate::audit_chain::verify(&guard_audit_path(&g)).unwrap();
-        assert_eq!((r.lines, r.broken_at), (2, None));
+        assert_eq!((r.lines, r.broken_at), (4, None));
+        let text = std::fs::read_to_string(guard_audit_path(&g)).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(lines[0]["words_before"].is_null());
+        assert_eq!(lines[0]["words_after"]["count"], 2);
+        assert_eq!(lines[1]["words_before"], lines[1]["words_after"], "a toggle keeps the words");
+        assert_eq!(lines[1]["disabled_until_ms"], 5);
+        assert_eq!(lines[2]["words_before"], lines[0]["words_after"]);
+        assert_ne!(lines[2]["words_after"]["sha256"], lines[2]["words_before"]["sha256"]);
+        assert_eq!((&lines[3]["refused"], &lines[3]["topic_id"]), (&"guard_locked".into(), &"child-safety".into()));
+        // The log holds no word of any list.
+        assert!(!text.contains("zebra") && !text.contains("apple"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

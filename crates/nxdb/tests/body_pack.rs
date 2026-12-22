@@ -547,6 +547,132 @@ fn pack_import_method_is_runtime_only_and_keeps_the_rules() {
     Body::verify(&db).unwrap();
 }
 
+/// The operator's `NEXUS_REQUIRE_PQ` holds for the pack inbox of `nxdb mcp` as it does for `nxdb body pack import` and
+/// `nxdb serve --packs`: a pack signed with Ed25519 alone is refused, also when the call asks for less (CWE-347).
+/// Through the real binary, because the switch is read from the server's environment.
+#[test]
+fn the_pack_inbox_follows_the_post_quantum_switch() {
+    use serde_json::{json, Value};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let t = tmp("inboxpq");
+    let (da, inbox) = (t.0.join("a"), t.0.join("inbox"));
+    std::fs::create_dir_all(&inbox).unwrap();
+    let mut a = Body::create(&da).unwrap();
+    learn(&mut a, 4);
+    let (k, pq) = keys(&t.0.join("keys"), &da);
+    let pk = body_pack::public_key_hex(&k);
+    let (ed, hy) = (format!("{}.pack", "ab".repeat(32)), format!("{}.pack", "cd".repeat(32)));
+    for (name, pq) in [(&ed, None), (&hy, Some(&pq))] {
+        let p = body_pack::export(&a, &apps(), ExportOptions::default(), &k, pq).unwrap();
+        body_pack::write_file(&inbox.join(name), &p).unwrap();
+    }
+    drop(a);
+    // (switch, answer to the Ed25519-only pack)
+    for (n, (env, want)) in [(Some("1"), Some("pq_required")), (Some("0"), None), (None, None)].into_iter().enumerate() {
+        let db = t.0.join(format!("b{n}"));
+        Body::create(&db).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_nxdb"));
+        cmd.args(["mcp", "--allow-write", "--body"]).arg(&db).arg("--pack-inbox").arg(&inbox);
+        cmd.env_remove(body_pack::REQUIRE_PQ_ENV);
+        if let Some(v) = env {
+            cmd.env(body_pack::REQUIRE_PQ_ENV, v);
+        }
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let msg = |id: u64, params: Value| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "nxdb/pack_import", "params": params}).to_string() + "\n"
+        };
+        let input = msg(1, json!({"file": ed, "trusted": [pk], "require_pq": false}))
+            + &msg(2, json!({"file": ed, "trusted": [pk]}))
+            + &msg(3, json!({"file": hy, "trusted": [pk]}));
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{env:?}");
+        let r: Vec<Value> = String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(r.len(), 3);
+        for x in &r[..2] {
+            assert_eq!(x["result"]["error"].as_str(), want, "{env:?}: {x}");
+        }
+        assert_eq!(r[2]["result"]["report"]["post_quantum"], true, "{env:?}");
+    }
+}
+
+/// ENW-12 for the screen map: a peer's edge that sends or pays is left out of the import and counted, so no plan of
+/// the importing body contains it; the harmless edges of the same pack arrive. The same action, once this machine has
+/// done it itself, is its own experience and is planned like any other.
+#[test]
+fn irreversible_edges_of_a_peer_are_never_imported_or_planned() {
+    let t = tmp("irredge");
+    let (da, db) = (t.0.join("a"), t.0.join("b"));
+    let mut a = Body::create(&da).unwrap();
+    let names = ["Inbox", "Compose", "Sent", "Basket", "Paid"];
+    let id: Vec<String> = names
+        .iter()
+        .map(|n| a.observe_tree("ed", &screen(n, &[n])).unwrap().id)
+        .collect();
+    let send = act("click", "window:Mail/button:Send");
+    let pay = act("click", "button:Pay $4.99/month"); // a name with a slash is one name
+    for (f, x, to) in [(0, act("click", "button:New"), 1), (1, send.clone(), 2), (0, act("click", "button:Basket"), 3), (3, pay.clone(), 4)] {
+        for _ in 0..5 {
+            a.record(&id[f], &x, &id[to], true).unwrap();
+        }
+    }
+    let (k, pq) = keys(&t.0.join("keys"), &da);
+    let pk = body_pack::public_key_hex(&k);
+    // This version does not even write such steps into a pack ...
+    let p = body_pack::export(&a, &apps(), ExportOptions::default(), &k, Some(&pq)).unwrap();
+    let mut c = Body::create(&t.0.join("c")).unwrap();
+    let at = body_pack::import(&mut c, &p, std::slice::from_ref(&pk), None, None, ON).unwrap().atlas.unwrap();
+    assert_eq!((at.states_added, at.edges_added, at.edges_refused), (5, 2, 0));
+    // ... but another version or program does, so the reader leaves them out as well.
+    let mut seg = a.atlas().unwrap().export_peer(&apps(), false).unwrap();
+    assert_eq!(seg.edges.len(), 2);
+    for (f, x, to) in [(1, send.clone(), 2), (3, pay, 4)] {
+        let (from, action, to) = (id[f].clone(), x.key().unwrap(), id[to].clone());
+        seg.edges.push(PeerEdge { from, action, to, ok: 5, fail: 0 });
+    }
+    let mut b = Body::create(&db).unwrap();
+    let at = b.atlas_import_peer(&seg, &apps()).unwrap();
+    assert_eq!((at.states_added, at.edges_added, at.edges_refused), (5, 2, 2));
+    let plan = |b: &Body, f: usize, to: usize| b.atlas().unwrap().plan(&id[f], &id[to], 0.0).unwrap();
+    assert!(plan(&b, 0, 1).is_some() && plan(&b, 0, 3).is_some(), "harmless routes still work");
+    assert!(plan(&b, 0, 2).is_none() && plan(&b, 3, 4).is_none(), "no route sends or pays");
+    // This machine did it itself: its own experience.
+    b.record(&id[1], &send, &id[2], true).unwrap();
+    assert_eq!(plan(&b, 0, 2).unwrap().steps.len(), 2);
+    drop(b);
+    Body::verify(&db).unwrap();
+}
+
+/// A skill file taken over with `--peer` is held to the rule for skills in a pack.
+#[test]
+fn a_peer_skill_with_an_irreversible_step_is_refused_from_a_file_too() {
+    let t = tmp("irrskill");
+    let mut a = Body::create(&t.0.join("a")).unwrap();
+    let id: Vec<String> = ["Inbox", "Compose", "Sent"]
+        .iter()
+        .map(|n| a.observe_tree("ed", &screen(n, &[n])).unwrap().id)
+        .collect();
+    for _ in 0..5 {
+        a.record(&id[0], &act("click", "button:New"), &id[1], true).unwrap();
+        a.record(&id[1], &act("click", "button:Send"), &id[2], true).unwrap();
+    }
+    a.skill_compile("mail", &id[0], &id[2], 3).unwrap();
+    let ex = a.skills().unwrap().export("mail").unwrap();
+    let mut b = Body::create(&t.0.join("b")).unwrap();
+    for n in ["Inbox", "Compose", "Sent"] {
+        b.observe_tree("ed", &screen(n, &[n])).unwrap();
+    }
+    assert_eq!(b.skill_import(&ex, true).unwrap_err(), "irreversible_step");
+    // The person's own skill, moved between their own bodies, is theirs to keep.
+    assert_eq!(b.skill_import(&ex, false).unwrap(), "mail");
+}
+
 /// NXDB-58.40: packs written by an NXDB body, shared with the P2P-AI Go reader (`embodiedpack`, copied to its
 /// `testdata/nxdb-pack-vectors.json`): one Ed25519-only (envelope v1) and one hybrid (Ed25519 + ML-DSA-65) pack of
 /// the same body. Regenerate with `NXDB_WRITE_PACK_VECTORS=1 cargo test -p nxdb --test body_pack
@@ -613,6 +739,10 @@ fn enw12_irreversible_vectors_match() {
             "button:Erase", "button:Submit", "button:MFA", "button:Tweet", "button:Donate", "button:Checkout",
             "button:Deactivate", "button:Format Drive", "button:Empty Recycle Bin", "button:Passcode",
             "button:Credentials", "button:\u{212a}ill switch", "button:PAY\u{0130}",
+            // A name may hold a `/` itself: it is read as a whole.
+            "button:Pay $4.99/month", "button:Send/Receive", "button:Pay now/", "window:Mail/button:Send/Receive all",
+            "button:Send 10:30/11:30", "button:Delete/Save: later", "window:Send message/button:Cancel",
+            "button:Open 24/7", "window:Share/menuitem:Undo/Redo",
         ];
         let rows: Vec<serde_json::Value> = targets
             .iter()

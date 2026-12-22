@@ -22,9 +22,11 @@
 //   - Values are encrypted with AES-256-GCM (FIPS 197 / SP 800-38D, `ring`), a fresh 96-bit random nonce per write
 //     and the field name as associated data, so a ciphertext cannot be moved to another field (CWE-311, CWE-312).
 //     The journal and checkpoint therefore only ever hold ciphertext.
-//   - The 256-bit key lives in its own owner-only file OUTSIDE the body folder (0600 on Unix, owner-only ACL on
-//     Windows, foreign-owned or linked key files refused), so a copied body alone reveals nothing (NIST SC-12,
-//     SC-28, CWE-59, CWE-732). `load_or_create_key` refuses a key folder inside the body folder.
+//   - The 256-bit key lives in its own owner-only file OUTSIDE the body folder (0600 in a 0700 folder on Unix, an
+//     owner-only ACL on Windows), so a copied body alone reveals nothing (NIST SC-12, SC-28, CWE-276, CWE-732).
+//     A linked key file, one that another account owns and (Unix) one that other accounts can read or change are
+//     refused, never used and never changed (CWE-59, CWE-345). `load_or_create_key` refuses a key folder inside the
+//     body folder.
 //   - Deny by default: a field resolves only for targets on its allow-list; `ask_first` fields need the person's
 //     approval for that use; a per-field daily cap limits a runaway agent (NIST AC-3, AC-6; CWE-862, CWE-770).
 //   - All-or-nothing filling: one refused handle refuses the whole template.
@@ -220,14 +222,16 @@ pub fn handles(template: &str) -> Result<Vec<String>, String> {
 ///
 /// # Errors
 /// `io`, `bad_key` (wrong length or type, a sealed file that does not open for this user, or on Windows a file
-/// owned by another account), `entropy`, `key_in_body`.
+/// owned by another account), `key_not_private` (Unix: other accounts can read or change the key file, or another
+/// account owns it), `entropy`, `key_in_body`.
 pub fn load_or_create_key(dir: &Path, body_dir: &Path) -> Result<[u8; 32], String> {
     let cred = std::env::var_os("CREDENTIALS_DIRECTORY").map(std::path::PathBuf::from);
     load_or_create_key_from(dir, body_dir, cred.as_deref())
 }
 
-/// Reads a regular file of at most `cap` bytes without following a link (CWE-59, CWE-400).
-fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
+/// Reads a regular file of at most `cap` bytes without following a link (CWE-59, CWE-400). With `private`, a file that
+/// other accounts can read or change, or that another account owns, is refused on Unix (`key_not_private`).
+fn read_regular(path: &Path, cap: u64, private: bool) -> Result<Option<Vec<u8>>, String> {
     let m = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -246,9 +250,16 @@ fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
     }
     use std::io::Read;
     let mut b = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(cap + 1).read_to_end(&mut b))
-        .map_err(|_| "io".to_string())?;
+    let f = std::fs::File::open(path).map_err(|_| "io".to_string())?;
+    // SECURITY: a clear key that may have been copied or planted is refused, and never quietly repaired (CWE-732,
+    // CWE-345). The check asks the open file, so it is about exactly the bytes that are read (CWE-367).
+    #[cfg(unix)]
+    if private && !f.metadata().is_ok_and(|m| crate::sign::owner_only(&m)) {
+        return Err("key_not_private".into());
+    }
+    #[cfg(not(unix))]
+    let _ = private; // Windows: the owner and the access list were checked above, for every key file.
+    f.take(cap + 1).read_to_end(&mut b).map_err(|_| "io".to_string())?;
     if b.len() as u64 > cap {
         return Err("bad_key".into());
     }
@@ -257,22 +268,9 @@ fn read_regular(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
 
 /// Writes a new owner-only file (create-new: never replaces an existing one) and syncs it.
 fn write_new_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // SECURITY: owner-only key (CWE-732).
-        o.mode(0o600);
-    }
     use std::io::Write;
-    let mut f = o.open(path).map_err(|_| "io".to_string())?;
-    #[cfg(windows)]
-    if crate::winacl::restrict_to_owner(path).is_err() {
-        drop(f);
-        let _ = std::fs::remove_file(path);
-        return Err("io".into());
-    }
+    // SECURITY: the owner's alone before a key byte is written (CWE-732).
+    let mut f = crate::sign::create_private(path)?;
     if f.write_all(bytes).and_then(|_| f.sync_all()).is_err() {
         drop(f);
         let _ = std::fs::remove_file(path);
@@ -295,7 +293,7 @@ pub fn load_or_create_key_from(dir: &Path, body_dir: &Path, cred_dir: Option<&Pa
     if let Some(k) = find_key(dir, body_dir, cred_dir)? {
         return Ok(k);
     }
-    create_key(dir)
+    create_key(dir, body_dir)
 }
 
 /// Loads an EXISTING vault key (same sources and order as `load_or_create_key`) and never creates one: read-only
@@ -319,6 +317,19 @@ pub fn has_fields(b: &Body) -> Result<bool, String> {
     Ok(!b.stores()?.scan(KIND, "", 1).is_empty())
 }
 
+/// The vault key for a program that serves the body `b`: an existing key is loaded, and a new one is made only for a
+/// body without sealed fields. Pointed at the wrong key folder, a server must not mint a second key: fields written
+/// with it could not be opened with the first one, and the other way round.
+///
+/// # Errors
+/// `no_key` when the body holds fields but no source holds a key; otherwise as [`load_or_create_key`].
+pub fn load_or_first_key(b: &Body, dir: &Path, body_dir: &Path) -> Result<[u8; 32], String> {
+    match load_key(dir, body_dir) {
+        Err(e) if e == "no_key" && !has_fields(b)? => load_or_create_key(dir, body_dir),
+        other => other,
+    }
+}
+
 /// Steps 1-3 of the key lookup: `Ok(None)` when no source holds a key.
 fn find_key(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<Option<[u8; 32]>, String> {
     // SECURITY: the key never lives in the folder it protects (NIST SC-12, SC-28).
@@ -331,14 +342,17 @@ fn find_key(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<Opti
         if abs(c).starts_with(abs(body_dir)) {
             return Err("key_in_body".into());
         }
-        if let Some(b) = read_regular(&c.join(VAULT_KEY_CREDENTIAL), 32)? {
+        // The owner and mode of a credential are systemd's business: it keeps the file root-owned and gives the
+        // service account access through an ACL, which shows as a group bit. So only the key folder's own clear
+        // key below must be private to this account.
+        if let Some(b) = read_regular(&c.join(VAULT_KEY_CREDENTIAL), 32, false)? {
             return b.try_into().map(Some).map_err(|_| "bad_key".to_string());
         }
     }
     let sealed = dir.join(VAULT_KEY_SEALED_FILE);
     let path = dir.join(VAULT_KEY_FILE);
     // 2. sealed key (only Windows writes one; elsewhere it cannot be opened and is refused, never ignored).
-    if let Some(blob) = read_regular(&sealed, crate::keyseal::MAX_SEALED_BYTES as u64)? {
+    if let Some(blob) = read_regular(&sealed, crate::keyseal::MAX_SEALED_BYTES as u64, false)? {
         let k = crate::keyseal::unseal(&blob, SEAL_PURPOSE).ok_or_else(|| "bad_key".to_string())?;
         let key: [u8; 32] = k.try_into().map_err(|_| "bad_key".to_string())?;
         // A clear copy left by an interrupted migration is removed once the sealed one is known to open.
@@ -348,7 +362,7 @@ fn find_key(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<Opti
         return Ok(Some(key));
     }
     // 3. clear key file (as written before sealing existed, and on platforms without sealing).
-    if let Some(b) = read_regular(&path, 32)? {
+    if let Some(b) = read_regular(&path, 32, true)? {
         let key: [u8; 32] = b.try_into().map_err(|_| "bad_key".to_string())?;
         if crate::keyseal::available() {
             // SECURITY: migrate to the sealed form, then remove the clear key (CWE-312). The clear file is only
@@ -361,19 +375,18 @@ fn find_key(dir: &Path, body_dir: &Path, cred_dir: Option<&Path>) -> Result<Opti
     Ok(None)
 }
 
-/// Step 4: a new key in `dir` (sealed where the OS can seal).
-fn create_key(dir: &Path) -> Result<[u8; 32], String> {
+/// Step 4: a new key in `dir` (sealed where the OS can seal) for the body in `body_dir`.
+fn create_key(dir: &Path, body_dir: &Path) -> Result<[u8; 32], String> {
     let sealed = dir.join(VAULT_KEY_SEALED_FILE);
     let path = dir.join(VAULT_KEY_FILE);
     // 4. new key.
-    let made_dir = !dir.exists();
-    std::fs::create_dir_all(dir).map_err(|_| "io".to_string())?;
-    #[cfg(windows)]
-    if made_dir {
-        crate::winacl::restrict_dir_to_owner(dir).map_err(|_| "io".to_string())?;
+    // SECURITY: a folder made here is owner-only from the first moment (CWE-276, CWE-732).
+    crate::sign::make_key_dir(dir).map_err(|_| "io".to_string())?;
+    // SECURITY: `find_key` compared the paths as written; a link or `..` could still lead into the body. Asked only for
+    // a new key, so a vault that already has its key there keeps opening (NIST SC-12, CWE-59).
+    if crate::sign::really_inside(dir, body_dir) {
+        return Err("key_in_body".into());
     }
-    #[cfg(not(windows))]
-    let _ = made_dir;
     let mut key = [0u8; 32];
     // SECURITY: OS CSPRNG (CWE-338).
     SystemRandom::new().fill(&mut key).map_err(|_| "entropy".to_string())?;
@@ -775,6 +788,8 @@ mod tests {
                 .permissions()
                 .mode();
             assert_eq!(mode & 0o077, 0, "clear key must be owner-only");
+            let folder = std::fs::metadata(&keys).unwrap().permissions().mode();
+            assert_eq!(folder & 0o777, 0o700, "a key folder made here is owner-only too");
         }
         // The read-only lookup finds the same key and never creates one.
         assert_eq!(load_key_from(&keys, &body_dir, None).unwrap(), k1);
@@ -809,6 +824,20 @@ mod tests {
         let old = t.0.join("old-keys");
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join(VAULT_KEY_FILE), [5u8; 32]).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let (f, mode) = (old.join(VAULT_KEY_FILE), std::fs::Permissions::from_mode);
+            // A key other accounts can read is refused and left as it is, by the read-only lookup too.
+            std::fs::set_permissions(&f, mode(0o644)).unwrap();
+            assert_eq!(
+                load_or_create_key_from(&old, &body_dir, None).unwrap_err(),
+                "key_not_private"
+            );
+            assert_eq!(load_key_from(&old, &body_dir, None).unwrap_err(), "key_not_private");
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o644);
+            std::fs::set_permissions(&f, mode(0o600)).unwrap();
+        }
         assert_eq!(load_or_create_key_from(&old, &body_dir, None).unwrap(), [5u8; 32]);
         assert_eq!(old.join(VAULT_KEY_FILE).exists(), !crate::keyseal::available());
         assert_eq!(load_or_create_key_from(&old, &body_dir, None).unwrap(), [5u8; 32]);
@@ -819,6 +848,25 @@ mod tests {
             std::fs::create_dir_all(&ln).unwrap();
             std::os::unix::fs::symlink(keys.join(VAULT_KEY_FILE), ln.join(VAULT_KEY_FILE)).unwrap();
             assert_eq!(load_or_create_key_from(&ln, &body_dir, None).unwrap_err(), "bad_key");
+        }
+        // A new key never lands in the body, not even through `..` or a link. A key that is already there opens.
+        let inner = body_dir.join("keys");
+        let around = keys.join("..").join(body_dir.file_name().unwrap()).join("keys");
+        assert_eq!(
+            load_or_create_key_from(&around, &body_dir, None).unwrap_err(),
+            "key_in_body"
+        );
+        assert!(!inner.join(VAULT_KEY_FILE).exists(), "no key was written");
+        #[cfg(unix)]
+        {
+            let ln = t.0.join("link-to-body");
+            std::os::unix::fs::symlink(&inner, &ln).unwrap();
+            assert_eq!(
+                load_or_create_key_from(&ln, &body_dir, None).unwrap_err(),
+                "key_in_body"
+            );
+            write_new_private(&inner.join(VAULT_KEY_FILE), &[7u8; 32]).unwrap();
+            assert_eq!(load_or_create_key_from(&ln, &body_dir, None).unwrap(), [7u8; 32]);
         }
     }
 

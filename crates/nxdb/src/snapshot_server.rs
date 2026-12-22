@@ -111,11 +111,28 @@ impl Default for ServeCfg {
 
 /// Reads a users file: lines `NAME SHA256-OF-TOKEN` (`#` comments, blank lines). Names: 1..64 of A-Z a-z 0-9 . _ -.
 ///
-/// Security: only token hashes are stored (CWE-256); size and count capped (CWE-400).
+/// Security: only token hashes are stored (CWE-256); size and count capped (CWE-400); a file that other accounts can
+/// change is refused, because a line added there would let its writer in (CWE-732; same rule as the tenants file).
 pub fn read_users(path: &Path) -> Result<HashMap<String, String>, String> {
     let mut text = String::new();
-    File::open(path)
-        .and_then(|f| f.take(1 << 20).read_to_string(&mut text))
+    let f = File::open(path).map_err(|_| "cannot read the users file".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // SECURITY: asked of the open file, so it is about exactly the lines that are read (CWE-367, CWE-732).
+        let mode = f
+            .metadata()
+            .map_err(|_| "cannot read the users file".to_string())?
+            .permissions()
+            .mode();
+        if mode & 0o022 != 0 {
+            return Err(
+                "the users file is writable by group or others; run chmod 600 on it and check its lines".into(),
+            );
+        }
+    }
+    f.take(1 << 20)
+        .read_to_string(&mut text)
         .map_err(|_| "cannot read the users file".to_string())?;
     let mut out = HashMap::new();
     for (i, l) in text.lines().enumerate() {

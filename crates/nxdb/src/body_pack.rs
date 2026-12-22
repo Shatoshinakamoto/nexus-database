@@ -451,20 +451,15 @@ fn check_key_dir(dir: &Path, body_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Creates `dir` when missing (owner-only when created here).
-fn make_key_dir(dir: &Path) -> Result<(), String> {
-    if dir.exists() {
-        return Ok(());
+/// Creates `dir` when missing (owner-only when created here), for a new key that must not land in `body_dir`.
+fn make_key_dir(dir: &Path, body_dir: &Path) -> Result<(), String> {
+    // SECURITY: one rule for every key folder of the crate: owner-only from the first moment (CWE-732).
+    crate::sign::make_key_dir(dir).map_err(|_| err("io"))?;
+    // SECURITY: `check_key_dir` compared the paths as written; a link or `..` could still lead into the body. Asked
+    // only for a new key, so keys that already exist keep working (NIST SC-12, CWE-59).
+    if crate::sign::really_inside(dir, body_dir) {
+        return Err(err("key_in_body"));
     }
-    std::fs::create_dir_all(dir).map_err(|_| err("io"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // SECURITY: a folder created here is owner-only (CWE-732).
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|_| err("io"))?;
-    }
-    #[cfg(windows)]
-    crate::winacl::restrict_dir_to_owner(dir).map_err(|_| err("io"))?;
     Ok(())
 }
 
@@ -475,15 +470,10 @@ fn read_key_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     if !m.file_type().is_file() || m.len() > max {
         return Err(err("bad_key"));
     }
+    // SECURITY: a key others can read or that another account owns is refused, never used (CWE-732, CWE-345).
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SECURITY: a key others can read or that another account owns is refused, never used (CWE-732, CWE-345).
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let me = unsafe { libc::geteuid() };
-        if m.mode() & 0o077 != 0 || m.uid() != me {
-            return Err(err("key_not_private"));
-        }
+    if !crate::sign::owner_only(&m) {
+        return Err(err("key_not_private"));
     }
     #[cfg(windows)]
     {
@@ -497,22 +487,9 @@ fn read_key_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 
 /// Writes a new key file owner-only before any byte is written, never over an existing file.
 fn write_key_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // SECURITY: 0600 at creation (CWE-732, NIST SC-12); create_new never replaces a key (CWE-367).
-        o.mode(0o600);
-    }
     use std::io::Write;
-    let mut f = o.open(path).map_err(|_| err("io"))?;
-    #[cfg(windows)]
-    if crate::winacl::restrict_to_owner(path).is_err() {
-        drop(f);
-        let _ = std::fs::remove_file(path);
-        return Err(err("io"));
-    }
+    // SECURITY: the owner's alone before a key byte is written (CWE-732, NIST SC-12).
+    let mut f = crate::sign::create_private(path).map_err(err)?;
     if f.write_all(bytes).and_then(|()| f.sync_all()).is_err() {
         drop(f);
         let _ = std::fs::remove_file(path);
@@ -533,7 +510,7 @@ pub fn load_or_create_key(dir: &Path, body_dir: &Path) -> Result<Ed25519KeyPair,
         let b = read_key_file(&path, 4096)?;
         return Ed25519KeyPair::from_pkcs8(&b).map_err(|_| err("bad_key"));
     }
-    make_key_dir(dir)?;
+    make_key_dir(dir, body_dir)?;
     // SECURITY: OS CSPRNG (CWE-338).
     let pk8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| err("bad_key"))?;
     write_key_file(&path, pk8.as_ref())?;
@@ -552,7 +529,7 @@ pub fn load_or_create_pq_key(dir: &Path, body_dir: &Path) -> Result<PqKey, Strin
         let pair = PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, &b).map_err(|_| err("bad_key"))?;
         return Ok(PqKey { pair });
     }
-    make_key_dir(dir)?;
+    make_key_dir(dir, body_dir)?;
     let k = PqKey::generate()?;
     let pk8 = k.pair.to_pkcs8v1().map_err(|_| err("bad_key"))?;
     write_key_file(&path, pk8.as_ref())?;
@@ -1054,10 +1031,32 @@ pub const IRREVERSIBLE_WORDS: &[&str] = &[
     "password", "passcode", "credentials", "2fa", "mfa", "unsubscribe", "close account", "deactivate",
 ];
 
-/// True when the visible name of the LAST selector element of `target` (`role:Name/role:Name`) contains an
+/// The LAST element of a selector (`role:Name/role:Name`): from the last `/` after which a role begins to the end.
+///
+/// A name may hold a `/` itself ("Pay $4.99/month"), so not every `/` separates two elements. A role is one word of
+/// ASCII letters, `_` or `-`, followed by `:` and, without a space, by the name; "11:30" and "Save: later" are parts
+/// of a name. A selector without any role is one name as a whole.
+pub(crate) fn last_element(target: &str) -> &str {
+    let is_role = |i: &usize| {
+        target[*i..].split_once(':').is_some_and(|(role, name)| {
+            !role.is_empty()
+                && role.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-')
+                && !name.starts_with(char::is_whitespace)
+        })
+    };
+    let start = target.match_indices('/').map(|(i, _)| i + 1).rfind(is_role);
+    &target[start.unwrap_or(0)..]
+}
+
+/// True when the visible name of the LAST selector element of `target` ([`last_element`]) contains an
 /// [`IRREVERSIBLE_WORDS`] entry as whole words ("Sender" and "Postcode" do not match). At most 32 words are read.
+///
+/// # Security
+/// A label check for steps that come from other people or machines (OWASP LLM06): English labels only. It does not
+/// know icon-only buttons, other languages, or key shortcuts that send, such as ctrl+enter, so whoever performs a
+/// step still has to judge it.
 pub fn target_irreversible(target: &str) -> bool {
-    let last = target.rsplit('/').next().unwrap_or(target);
+    let last = last_element(target);
     let last = last.split_once(':').map_or(last, |(_, n)| n);
     let lower = last.to_lowercase();
     let words: Vec<&str> = lower
@@ -1065,8 +1064,17 @@ pub fn target_irreversible(target: &str) -> bool {
         .filter(|w| !w.is_empty())
         .take(32)
         .collect();
-    let joined = format!(" {} ", words.join(" "));
-    IRREVERSIBLE_WORDS.iter().any(|w| joined.contains(&format!(" {w} ")))
+    // Compared in place, without building a string per entry: this runs for every peer edge when a body opens.
+    words.iter().enumerate().any(|(at, word)| {
+        IRREVERSIBLE_WORDS.iter().any(|entry| match entry.strip_prefix(word) {
+            Some("") => true,
+            // A phrase ("place order"): its other words must follow in the name.
+            Some(rest) => rest.strip_prefix(' ').is_some_and(|more| {
+                more.split(' ').enumerate().all(|(n, w)| words.get(at + 1 + n) == Some(&w))
+            }),
+            None => false,
+        })
+    })
 }
 
 /// NXDB-69 / CSH-36: the intent tags (ENW-29) of a pack's `skills` segment, sorted and without repeats, so a hub

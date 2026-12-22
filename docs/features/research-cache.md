@@ -73,7 +73,7 @@ flowchart TB
 | Threat | Control | Reference |
 |---|---|---|
 | Server-side request forgery through cached links | Nothing in NXDB fetches a link; the caller fetches, NXDB only stores text | CWE-918 |
-| Secrets in links | Links with a user name or password are refused, never stored | CWE-522, CWE-200 |
+| Secrets in links | Links with a user name or password are refused, and since 2026-12-22 also links whose query or fragment carries a token, key, password, code or signature. Nothing is stored, and the message names the parameter, never its value | CWE-522, CWE-598, CWE-200 |
 | Hostile links, titles, sizes | Scheme allow-list (http, https), 2,048-byte link cap, host characters allow-listed, no control characters or spaces; titles without control characters, cut to 300 characters; text 1 byte to 256 KiB without NUL; time-to-live 0 to 3,650 days; at most 100,000 links; entries at most 64 MiB, one entry at most 1 MiB, journal at most 64 MiB; every count and offset in the binary index, stamp and journal records checked against the bytes present before use | CWE-20, CWE-125, CWE-400 |
 | Two writers interleaving | `research-remember` holds the store's edit lock across its forgets, teaches and the journal append; a counted lookup and a fold re-read the cache under the lock; an unlocked reader reads the journal before the checkpoint, so a concurrent fold is seen as an already-folded journal | CWE-362, CWE-367 |
 | Damaged or forged index / journal (NXDB-38g) | Journal records are hash-chained from the checkpoint's Merkle root; heads and second parts are hashed before use; an index block must be sorted; an entry is returned only when its own key is the key looked up, so a wrong offset can never return another link's page; a journal of another checkpoint with unfolded records refuses the cache | NIST SI-7, CWE-345 |
@@ -124,12 +124,27 @@ pinned and checked with OSV on 2026-12-12 (no advisories). `normalize_url` is po
 * Forgotten text leaves the live partition file at once; on SSDs and copy-on-write file systems old blocks may
   survive until reused, as with any deletion.
 
+* The check for secrets in links goes by the parameter's name, in any spelling (`access_token`, `accessToken`,
+  `X-Amz-Signature`, also percent-encoded). `password`, `secret`, `token`, `api_key`, `sig` and the like count with
+  any value but a plain switch (`?reset_password=true`) or, for `token`, a currency symbol or its public address
+  (`?token=USDC`). `signature`, `session_id` and `access_key` count when the value is long and mixed; unclear names
+  such as `code`, `session` or `key` when it looks like a secret. Page tokens (`page_token`, `next_token`) are places
+  in a list and are kept.
+* A secret under an ordinary name, inside the path of the link, or inside another link that is itself a value, is not
+  recognised: do not cache private links.
+* A link with a secret that an older version stored stays as it is: NXDB does not rewrite your store on its own. It
+  is still found and shown by `research-lookup`. To remove it, make the secret invalid where it was issued (that is
+  the part that matters), forget the page's documents (`nxdb store forget`, ids in the `docs` of the lookup), and
+  delete the three cache files while no program uses the store. The other cached links are then forgotten too; their
+  documents stay.
+
 ## 7. Troubleshooting
 
 | Message | Cause and fix |
 |---|---|
 | `link must be a plain http or https URL` | Other scheme, spaces or control characters, empty host or over 2,048 bytes |
 | `links with a user name or password are refused` | Remove the `user:pass@` part |
+| `link carries a secret (...)` | The link holds a token, key, password or signature: use the page's public address, or remove that parameter |
 | `the research cache names a partition this handle does not know` | Another process taught since this handle opened the store: open it again |
 | `partition pNNNNNN.nxdbp failed its check` | The file is damaged or was changed outside NXDB: restore it from a backup or rebuild the store |
 | `research.nxdbp has an invalid ...` / `is not valid JSON` | The cache file was changed outside NXDB: restore it; deleting the three cache files empties the cache (learned documents stay) |
