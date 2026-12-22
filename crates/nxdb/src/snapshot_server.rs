@@ -12,7 +12,9 @@
 // Inputs:  HTTP requests from any local process or, through a TLS tunnel, from the public (UNTRUSTED: every
 //          field parsed with caps); a snapshot folder checked in full before serving; an optional users file.
 // Outputs: HTTP responses (JSON or raw file bytes of listed files); one access line per request on stderr
-//          (time, client, user, method, route, status; never tokens or question text).
+//          (time, client, user, method, route, status; never tokens or question text), also for a request refused
+//          while it was being read; connections refused because the server is full are counted in one line per 10 s
+//          at most (CWE-778, CWE-779).
 // Security controls (owner's public-gateway rules of 2026-12-07; NIST AC-3, AC-6, SC-5, SI-10, AU-3):
 //   - Read only: no route writes, teaches, forgets or researches; files are only those the manifest lists
 //     (allow-listed names, never a path from the request joined to the folder: CWE-22).
@@ -56,6 +58,8 @@ use std::time::{Duration, Instant};
 const MAX_HEAD: usize = 16 << 10;
 /// Largest request body (a 64 KiB question plus its JSON).
 pub const MAX_BODY: usize = (64 << 10) + 1024;
+/// At most one line per this time for connections refused because the server is full.
+const BUSY_LINE_EVERY: Duration = Duration::from_secs(10);
 /// Most entries kept in a rate-limit table before old windows are dropped (CWE-770).
 const MAX_RATE_KEYS: usize = 100_000;
 /// Most users in a users file.
@@ -265,7 +269,8 @@ struct State {
     user_rate: Limiter,
 }
 
-/// A parsed request.
+/// A parsed request. While `read_req` works it holds what is known so far, so a refused request can be logged.
+#[derive(Default)]
 struct Req {
     method: String,
     target: String,
@@ -339,8 +344,10 @@ fn write_resp(s: &mut TcpStream, r: &Resp) {
     let _ = s.flush();
 }
 
-/// Reads one request with caps. Err carries the response to send.
-fn read_req(s: &mut TcpStream) -> Result<Req, Resp> {
+/// Reads one request with caps into `req`. Err carries the response to send; Err(None) means that the client left, or
+/// stayed silent until the timeout, without sending anything (a port check), so there is no request to answer or log.
+fn read_req(s: &mut TcpStream, req: &mut Req) -> Result<(), Option<Resp>> {
+    let err = |status, code| Some(err(status, code));
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     let head_end;
@@ -353,10 +360,12 @@ fn read_req(s: &mut TcpStream) -> Result<Req, Resp> {
         if buf.len() > MAX_HEAD {
             return Err(err(431, "head_too_large"));
         }
-        let n = s.read(&mut chunk).map_err(|_| err(400, "read"))?;
-        if n == 0 {
-            return Err(err(400, "closed"));
-        }
+        let n = match s.read(&mut chunk) {
+            Ok(0) | Err(_) if buf.is_empty() => return Err(None),
+            Ok(0) => return Err(err(400, "closed")),
+            Ok(n) => n,
+            Err(_) => return Err(err(400, "read")),
+        };
         buf.extend_from_slice(&chunk[..n]);
     }
     let head = std::str::from_utf8(&buf[..head_end]).map_err(|_| err(400, "bad_head"))?;
@@ -370,7 +379,9 @@ fn read_req(s: &mut TcpStream) -> Result<Req, Resp> {
     if ver != "HTTP/1.1" && ver != "HTTP/1.0" {
         return Err(err(400, "bad_version"));
     }
-    let mut headers = Vec::new();
+    req.method = method.to_string();
+    req.target = target.to_string();
+    let headers = &mut req.headers;
     for l in lines.filter(|l| !l.is_empty()) {
         let (k, v) = l.split_once(':').ok_or_else(|| err(400, "bad_header"))?;
         if k.is_empty() || k.bytes().any(|b| b.is_ascii_whitespace()) {
@@ -405,12 +416,8 @@ fn read_req(s: &mut TcpStream) -> Result<Req, Resp> {
     let mut rest = vec![0u8; len - body.len()];
     s.read_exact(&mut rest).map_err(|_| err(400, "short_body"))?;
     body.extend_from_slice(&rest);
-    Ok(Req {
-        method: method.to_string(),
-        target: target.to_string(),
-        headers,
-        body,
-    })
+    req.body = body;
+    Ok(())
 }
 
 /// Parses `bytes=A-B` (one range, both ends given).
@@ -559,12 +566,11 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
     let t0 = Instant::now();
     let _ = s.set_read_timeout(Some(st.cfg.timeout));
     let _ = s.set_write_timeout(Some(st.cfg.timeout));
-    let req = match read_req(&mut s) {
-        Ok(r) => r,
-        Err(r) => {
-            write_resp(&mut s, &r);
-            return;
-        }
+    let mut req = Req::default();
+    let refused = match read_req(&mut s, &mut req) {
+        Ok(()) => None,
+        Err(Some(r)) => Some(r),
+        Err(None) => return,
     };
     // Client address: the socket's, or the operator-named tunnel header when it parses as an IP (CWE-348).
     let ip: IpAddr = st
@@ -577,6 +583,11 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
     let ip_key = ip.to_string();
     let mut user = "-".to_string();
     let resp = (|| {
+        // SECURITY: a request refused while it was being read gets its access line like every other one: broken and
+        // oversized requests are what an attack looks like (CWE-778, NIST AU-2).
+        if let Some(r) = refused {
+            return r;
+        }
         let Some(_ip_slot) = st.ip_conns.take(&ip_key, st.cfg.max_conns_per_ip) else {
             return err(429, "too_many_connections_from_address");
         };
@@ -632,16 +643,20 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
     write_resp(&mut s, &resp);
     if st.cfg.log {
         // SECURITY: access log without tokens or question text (CWE-532); route is cut to 80 printable chars
-        // (CWE-117).
-        let route: String = req.target.chars().filter(|c| c.is_ascii_graphic()).take(80).collect();
+        // (CWE-117). A part that is not known (the request line could not be read) is `-`, so the columns stay.
+        let part = |s: &str, max: usize, keep: fn(&char) -> bool| {
+            let t: String = s.chars().filter(keep).take(max).collect();
+            if t.is_empty() {
+                "-".to_string()
+            } else {
+                t
+            }
+        };
         eprintln!(
-            "{} {ip_key} {user} {} {route} {} {}B {:.1}ms",
+            "{} {ip_key} {user} {} {} {} {}B {:.1}ms",
             snapshot_now(),
-            req.method
-                .chars()
-                .filter(|c| c.is_ascii_uppercase())
-                .take(8)
-                .collect::<String>(),
+            part(&req.method, 8, |c| c.is_ascii_uppercase()),
+            part(&req.target, 80, |c| c.is_ascii_graphic()),
             resp.status,
             resp.body.len(),
             t0.elapsed().as_secs_f64() * 1e3
@@ -651,6 +666,14 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
 
 fn snapshot_now() -> u64 {
     crate::sign::now_ms()
+}
+
+/// Prints the connections that were refused because the server was full: the access line's columns, with `-` for what
+/// is not known (such a connection is closed before anything is read), then how many the line stands for.
+fn log_busy(st: &State, due: Option<u64>) {
+    if let (true, Some(n)) = (st.cfg.log, due) {
+        eprintln!("{} - - - - 503 - - refused_busy={n}", snapshot_now());
+    }
 }
 
 /// A running server's bound address and stop switch.
@@ -747,7 +770,11 @@ pub fn start(dir: &Path, cfg: ServeCfg) -> Result<(Running, StartReport), String
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let thread = std::thread::spawn(move || {
+        // SECURITY: a full server is a sign of an attack or of a cap set too low, so refusals are logged (CWE-778), but
+        // counted, so that a flood of connections cannot flood the log (CWE-779).
+        let mut busy = crate::audit_chain::Counted::new(BUSY_LINE_EVERY);
         while !stop2.load(Ordering::SeqCst) {
+            log_busy(&st, busy.due(Instant::now()));
             match listener.accept() {
                 Ok((mut s, peer)) => {
                     let _ = s.set_nonblocking(false);
@@ -756,6 +783,7 @@ pub fn start(dir: &Path, cfg: ServeCfg) -> Result<(Running, StartReport), String
                         st.conns.fetch_sub(1, Ordering::SeqCst);
                         let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
                         write_resp(&mut s, &err(503, "busy"));
+                        busy.note();
                         continue;
                     }
                     let st = st.clone();
@@ -770,6 +798,7 @@ pub fn start(dir: &Path, cfg: ServeCfg) -> Result<(Running, StartReport), String
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }
+        log_busy(&st, busy.rest());
     });
     Ok((
         Running {

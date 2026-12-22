@@ -9,15 +9,22 @@
 //!   - `nxdb store forget`, `research-remember`, `branch apply`: name the copies that may still hold the text.
 //!   - `nxdb store tiers`: a refused move ends with an error, and a copy of a store leaves the original's files alone.
 //!   - `nxdb store build` and `body skill import --peer`: say what was refused and why, and leave nothing behind.
+//!   - `nxdb serve`: a token that can be guessed is refused or warned about.
+//!   - `nxdb snapshot serve`: a request refused while it is read, and a connection refused as busy, are logged.
 //!
-//! Inputs / outputs: a private temporary folder per test, removed at the end. No network, no real keys.
+//! Inputs / outputs: a private temporary folder per test, removed at the end. No network except loopback connections to
+//! servers the tests start themselves; no real keys.
 //!
 //! Security: regression tests for CWE-693 (protection failure), CWE-778 (insufficient logging), CWE-347 (signature
-//! not verified) and CWE-212 (data left behind). The words used are placeholders.
+//! not verified), CWE-212 (data left behind) and CWE-521 (weak secrets). The words used are placeholders.
 
 use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
 
 struct Tmp(PathBuf);
 
@@ -620,4 +627,196 @@ fn a_refused_skill_file_says_what_to_do_instead() {
     assert!(e.contains("irreversible_step") && e.contains("skill compile"), "{e}");
     // The owner's own file is taken back.
     ok(&["body", "skill", "import", s(&body), s(&file)]);
+}
+
+/// A server started by a test; it is stopped when the test ends, however it ends.
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Starts `nxdb args...` with `NXDB_SERVE_TOKEN` set to `token`; stdout and stderr are piped.
+fn serve(args: &[&str], token: &str) -> Server {
+    let child = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(args)
+        .env("NXDB_SERVE_TOKEN", token)
+        .env_remove("NXDB_SERVE_READER_TOKEN")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn nxdb");
+    Server(child)
+}
+
+/// The lines of `from` as they arrive, read by a thread so that a missing line fails the test instead of hanging it.
+fn lines_of(from: impl Read + Send + 'static) -> Receiver<String> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for l in BufReader::new(from).lines().map_while(Result::ok) {
+            if tx.send(l).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+fn next_line(rx: &Receiver<String>) -> String {
+    rx.recv_timeout(Duration::from_secs(20)).expect("a line in 20 s")
+}
+
+/// Sends `req` and returns the whole answer.
+fn send(addr: SocketAddr, req: &[u8]) -> String {
+    let mut c = TcpStream::connect(addr).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let _ = c.write_all(req);
+    let mut out = Vec::new();
+    let _ = c.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Starts `nxdb snapshot serve` on `snap` with one place for connections; returns its address and its access lines.
+fn snapshot_serve(snap: &Path) -> (Server, SocketAddr, Receiver<String>) {
+    let args = [
+        "snapshot",
+        "serve",
+        s(snap),
+        "--bind",
+        "127.0.0.1:0",
+        "--max-conns",
+        "1",
+    ];
+    let mut srv = serve(&args, "");
+    // The start report on stdout names the address with the port the system chose.
+    let out = lines_of(srv.0.stdout.take().unwrap());
+    let addr = std::iter::from_fn(|| Some(next_line(&out)))
+        .find_map(|l| Some(l.split_once("\"addr\"")?.1.split('"').nth(1)?.parse().unwrap()))
+        .unwrap();
+    let log = lines_of(srv.0.stderr.take().unwrap());
+    (srv, addr, log)
+}
+
+#[test]
+fn a_server_token_that_can_be_guessed_is_refused_or_warned_about() {
+    let t = tmp("token");
+    // On this machine only: accepted, with a warning that never shows the token.
+    let mut srv = serve(&["serve", s(&t.0), "--addr", "127.0.0.1:0"], "hunter2");
+    let w = next_line(&lines_of(srv.0.stderr.take().unwrap()));
+    assert!(
+        w.contains("warning") && w.contains("admin token") && w.contains("openssl rand"),
+        "{w}"
+    );
+    assert!(!w.contains("hunter2"), "{w}");
+    drop(srv);
+
+    // The digest tool still prints the digest, and warns, because later nobody can see how long the token was.
+    let mut c = Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(["serve-tenants", "digest"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(b"hunter2\n").unwrap();
+    let out = c.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim().len(), 64);
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(e.contains("warning") && !e.contains("hunter2"), "{e}");
+}
+
+/// Off loopback the server does not start. Not on Windows, where a program that listens there opens a firewall window.
+#[cfg(unix)]
+#[test]
+fn a_short_token_stops_a_server_other_machines_can_reach() {
+    let t = tmp("token-lan");
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let (cert, key) = (t.0.join("cert.pem"), t.0.join("key.pem"));
+    std::fs::write(&cert, ck.cert.pem()).unwrap();
+    std::fs::write(&key, ck.signing_key.serialize_pem()).unwrap();
+    let tls = ["--tls-cert", s(&cert), "--tls-key", s(&key)];
+    let args = [&["serve", s(&t.0), "--addr", "0.0.0.0:0"], &tls[..]].concat();
+    let mut srv = serve(&args, "hunter2");
+    let err = lines_of(srv.0.stderr.take().unwrap());
+    // Lines about the key file's permissions may come first.
+    let e = std::iter::from_fn(|| Some(next_line(&err)))
+        .find(|l| l.contains("admin token"))
+        .unwrap();
+    assert!(e.contains("at least 16 characters") && !e.contains("hunter2"), "{e}");
+    assert_eq!(srv.0.wait().unwrap().code(), Some(2));
+}
+
+#[test]
+fn snapshot_serve_logs_what_it_refuses() {
+    let t = tmp("snap-log");
+    let (st, snap) = (small_store(&t), t.0.join("snap"));
+    ok(&["snapshot", "create", s(&st), s(&snap)]);
+    let (_srv, addr, log) = snapshot_serve(&snap);
+    // (time, client, user, method, route, status, ...) of an access line.
+    let columns = |l: &str| l.split(' ').map(str::to_string).collect::<Vec<_>>();
+
+    // One place for connections: each exchange ends before the next begins, but the server frees the place a moment
+    // later, so an answer 503 is tried again.
+    let ask = |req: &[u8]| loop {
+        let got = send(addr, req);
+        if !got.contains(" 503 ") {
+            return got;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // A port check sends nothing: no line.
+    drop(TcpStream::connect(addr).unwrap());
+    let cases: [(&[u8], &str, &str, &str); 3] = [
+        (b"GARBAGE\r\n\r\n", "-", "-", "400"),
+        (
+            b"POST /v1/query HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n",
+            "POST",
+            "/v1/query",
+            "413",
+        ),
+        (
+            b"GET /v1/snapshot/manifest HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "GET",
+            "/v1/snapshot/manifest",
+            "501",
+        ),
+    ];
+    let access = |log: &Receiver<String>| loop {
+        let l = next_line(log);
+        if !l.contains("refused_busy=") {
+            return l;
+        }
+    };
+    for (req, method, route, status) in cases {
+        assert!(ask(req).contains(&format!(" {status} ")), "{method} {route}");
+        let c = columns(&access(&log));
+        assert_eq!((c[1].as_str(), c[2].as_str()), ("127.0.0.1", "-"), "{c:?}");
+        assert_eq!(
+            (c[3].as_str(), c[4].as_str(), c[5].as_str()),
+            (method, route, status),
+            "{c:?}"
+        );
+    }
+}
+
+/// Connections refused because the server is full are logged, and a flood of them is counted instead of listed.
+#[test]
+fn snapshot_serve_counts_connections_refused_as_busy() {
+    let t = tmp("snap-busy");
+    let (st, snap) = (small_store(&t), t.0.join("snap"));
+    ok(&["snapshot", "create", s(&st), s(&snap)]);
+    let (_srv, addr, log) = snapshot_serve(&snap);
+    // One silent connection takes the only place; it has 10 s before the server drops it.
+    let held = TcpStream::connect(addr).unwrap();
+    for _ in 0..30 {
+        assert!(send(addr, b"").contains(" 503 "));
+    }
+    let first = next_line(&log);
+    assert!(first.contains(" 503 ") && first.ends_with("refused_busy=1"), "{first}");
+    assert!(log.try_recv().is_err(), "the others wait for one counted line");
+    drop(held);
 }

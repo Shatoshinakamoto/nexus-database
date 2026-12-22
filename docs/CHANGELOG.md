@@ -2,6 +2,39 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — A mistyped option stops the command, and the network server logs what it refuses
+
+### Fixed
+- **Every `nxdb` command** refuses an option it does not have, an option without its value, and a word too many, with
+  exit code 2, one line that says what is wrong, and the help of that command only. Before, most commands skipped such a
+  word silently, so a mistyped safety option was lost while the command still said it was done. An option that only
+  works together with another one is refused without it (`--enforce-wear` needs `--wear-ledger`, `--server-name` needs
+  `--tls-ca`).
+- **`nxdb serve` and `nxdb snapshot serve`** log requests that they refuse while they read them (broken, too large, no
+  text) and connections refused because the server is full. The second kind is counted: at most one line per 10 seconds.
+- **`nxdb serve`:** the method and the path in an audit line are cut to 16 and 512 characters. Before, a client without a
+  token could make a line so long that `serve-audit verify` reported a broken chain and the server did not start again
+  with that log. Logs that hold such a line are read and continued now.
+- **`NxdbClient` (Rust library):** the client without TLS sends its token only to an address on the same machine. Any
+  other address is an error before a connection is opened; use `NxdbClient::with_tls`.
+
+### Added
+- `nxdb serve` checks the length of its tokens. Under 16 characters it does not start on an address that other machines
+  can reach, and it prints a warning on this machine. `serve-tenants digest` warns too.
+- One table of all commands and their options (`crates/nxdb/src/cli_options.rs`,
+  [features/command-options.md](features/command-options.md)). Tests compare it with `nxdb help` in both directions.
+- The help names options it left out before: `--sliced` of the store editors, `--sketch-ram-mb` of `store concurrency`,
+  `--sign`, `--out` and `--label` of `safeguards`, and the caps of `lineage merge` and `lineage grow` in full.
+
+### Upgrade notes
+- A script with a mistyped or unknown option stops now with exit code 2. Look at the message, then correct or remove the
+  option; it had no effect before. The scripts, tests and documents of the NEXUS repositories were checked: none relied
+  on it.
+- A server on a LAN address with a token shorter than 16 characters does not start after the upgrade. Make a new token
+  with `openssl rand -hex 32` and give it to the clients.
+- `audit.jsonl` has new kinds of lines: `"role":"none"` with status 400 or 413, `-` for a method or path that was not
+  read, and `count` on a line with status 503. A program that reads the log should allow for them.
+
 ## 2026-12-22 — Checks that could be passed by or read wrongly now fail closed
 
 This change fixes nine places where a safety check did less than the guide pages said. Each has a test that fails on

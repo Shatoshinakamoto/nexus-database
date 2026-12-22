@@ -1,5 +1,21 @@
 # Security log
 
+## 2026-12-22 — Unknown options are refused, weak server tokens are stopped, refused requests are logged
+- **Type:** patch and hardening
+- **CVE / CWE / advisory:** no CVE requested. CWE-636 and CWE-233 (options), CWE-319 and CWE-113 (client), CWE-521 (tokens), CWE-778 and CWE-779 (log), CWE-770 and CWE-400 (length of a log line)
+- **Severity:** not scored; not listed in KEV (own code, no CVE). The log line is the one a client without a token could cause over the network: it stopped the next start of the server, not the running one, and gave no access to data. The others need an operator's own mistake: a mistyped option, a short token, or a program that uses the plain client with a remote address
+- **Affected:** `crates/nxdb/src/` `cli_options.rs` (new), `bin/nxdb.rs`, `serve.rs`, `snapshot_server.rs`, `audit_chain.rs`. Released: the pre-releases v0.1.0-alpha.1, .2, .3 and .5 have the options, client, token and missing-line faults of `nxdb serve` (alpha.1 and alpha.2 have no downloads). The chained audit log and `snapshot serve` are newer than all releases, so the fault with the long line was never in one
+- **What changed:**
+  1. One table lists every command with its options, and the command line is checked against it before anything else happens. An unknown option, a missing value, a second value for an option that counts once, a word too many and a dependent option on its own are usage errors (exit 2).
+  2. `NxdbClient` refuses plain HTTP to any address that is not loopback before it connects, and a token with characters that cannot stand in a header.
+  3. `nxdb serve` refuses tokens under 16 characters on an address other machines can reach and warns on loopback, where a tunnel could make them public. The message never holds the token.
+  4. `nxdb serve` writes an audit line for a request refused while it was read. Connections refused as busy are counted in one line per 10 seconds, the first at once, the rest when the server ends at the latest. `snapshot serve` does the same on stderr. A connection that sends nothing (a port check) gives no line.
+  5. Method and path are shortened before they are logged (16 and 512 characters, then the full length in bytes), and the log refuses to write a line over 16 KiB. Reading allows 128 KiB, so logs written before are still verified and continued.
+- **Why it is secure now:** a command does what its line says or nothing (fail closed, NIST SI-10, CM-7). Credentials cross a network only under TLS (NIST SC-8, IA-5). Refusals are on record without letting a flood fill the log (NIST AU-2, AU-3, AU-4, AU-5).
+- **Accepted risk:** the length of a token says little about how random it is. Wrong tokens are not slowed down beyond the connection cap, so use the `openssl` line. A connection dropped because of the cap has no address in the log, and `/health` is not logged.
+- **Dependencies:** none added or changed. `cargo audit --deny warnings` on 2026-12-22: 89 crates, no advisory.
+- **Verification:** local run of the four GitHub checks on 2026-12-22 (Linux, Rust 1.97.0): `cargo test --locked -p nxdb --tests --examples` 700 passed, 0 failed, 3 ignored; `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` no advisory; `gitleaks detect` on the history and on the files no leak. New tests: `tests/cli_options.rs` (4), `tests/fail_closed_cli.rs` (4 more), and unit tests in `cli_options.rs`, `serve.rs` and `audit_chain.rs`. The long log line was reproduced with the program before this change and checked with the new one.
+
 ## 2026-12-22 — Nine safety checks that did less than documented now fail closed
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-693 and CWE-778 (guard), CWE-347 and CWE-754 (verify), CWE-347 and CWE-757 (pack policy), OWASP LLM06 (screen map), CWE-522 and CWE-598 (links), CWE-212 and CWE-459 (forget), CWE-354 (signing), CWE-276, CWE-345, CWE-367 and CWE-732 (key files and folders), CWE-1188 (second vault key)

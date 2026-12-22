@@ -17,9 +17,14 @@
 //   - CWE-20 / CWE-400: header 16 KiB, body 256 KiB, byte-range reads 4 MiB, partition names `[A-Za-z0-9._-]`,
 //     5 s read / write timeouts (TLS handshake included), at most `max_conns` connections at once (default 64).
 //   - CWE-287 / CWE-208: bearer tokens compared through fixed-length SHA-256 digests without early exit.
+//   - CWE-521: `check_token` refuses a token under `MIN_TOKEN_CHARS` on an address other machines can reach.
+//   - CWE-319: `NxdbClient` sends its token over plain HTTP to this machine only; any other address needs TLS.
 //   - NIST AC-3 / AC-6: deny by default; `/health` is the only route without a token.
 //   - NIST AU-2 / AU-3: every authenticated or refused request is appended to `audit.jsonl` (JSON-encoded, so a
-//     client-chosen path cannot forge log lines, CWE-117). NIST AU-9 / AU-10: each line carries `prev`, the SHA-256 of
+//     client-chosen path cannot forge log lines, CWE-117), also one refused while it was being read; connections
+//     refused because the server is full are counted in one line per 10 s (CWE-778, CWE-779). A client's method and
+//     path are shortened first, so nobody can fill the log or make it unreadable (CWE-400). `/health` is not logged.
+//     NIST AU-9 / AU-10: each line carries `prev`, the SHA-256 of
 //     the line before (audit_chain.rs; `nxdb serve-audit verify`). NIST AU-5: a line that cannot be written turns the
 //     answer into 503 `audit_unavailable`.
 //   - NIST SI-7: `NxdbClient::fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256.
@@ -44,8 +49,16 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Shortest bearer token that `nxdb serve` takes on an address other machines can reach. 16 random letters and digits
+/// are about 95 bits; `openssl rand -hex 32` gives 256 bits.
+pub const MIN_TOKEN_CHARS: usize = 16;
+/// At most one audit line per this time for connections refused because the server is full.
+const BUSY_LINE_EVERY: Duration = Duration::from_secs(10);
+/// Longest method and path kept in an audit line; the rest is replaced by the full length in bytes.
+const AUDIT_METHOD_CHARS: usize = 16;
+const AUDIT_PATH_CHARS: usize = 512;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const MAX_REMOTE_RANGE: u64 = 4 << 20;
@@ -106,6 +119,9 @@ pub struct AuditEntry {
     /// Tenant name for a tenant token's request (absent for the server's own tokens and refused requests).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tenant: Option<String>,
+    /// How many connections the line stands for (only on a "server busy" line, which counts them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,6 +291,40 @@ fn append_audit(sh: &Shared, entry: &AuditEntry, tenant: Option<usize>) -> std::
     Ok(())
 }
 
+/// `s` as it goes into an audit line: whole up to `max` characters, else its start and its full length in bytes.
+///
+/// Security: a request line may be 16 KiB, and a control character takes six bytes once JSON has escaped it, so an
+/// uncut path let anyone who can connect write lines of about 96 KiB without a token (CWE-400, NIST AU-4).
+fn audit_text(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        None => s.to_string(),
+        Some((cut, _)) => format!("{}...[{} bytes]", &s[..cut], s.len()),
+    }
+}
+
+/// Writes the connections that `busy` says are due as one audit line.
+///
+/// Such a connection got no result, so a line that cannot be written withholds nothing: the count is kept for the next
+/// line and the operator sees the error on stderr (NIST AU-5).
+fn log_busy(sh: &Shared, busy: &mut crate::audit_chain::Counted, due: Option<u64>) {
+    let Some(n) = due else {
+        return;
+    };
+    let entry = AuditEntry {
+        ts_ms: now_ms(),
+        role: "none".into(),
+        method: "-".into(),
+        path: "-".into(),
+        status: 503,
+        tenant: None,
+        count: Some(n),
+    };
+    if let Err(e) = append_audit(sh, &entry, None) {
+        eprintln!("nxdb serve: audit log write failed: {}", e.kind());
+        busy.put_back(n);
+    }
+}
+
 fn write_resp(out: &mut dyn Write, r: &Resp) {
     let reason = match r.status {
         200 => "OK",
@@ -342,12 +392,20 @@ struct Req {
     body: Vec<u8>,
 }
 
-/// Reads one request with hard caps. Err carries the response to send (malformed or too large).
+/// Reads one request with hard caps. Err carries the response to send (malformed or too large). Ok(None): the client
+/// left, or stayed silent until the timeout, without sending anything.
+///
+/// `seen` is set to the method and path as soon as the request line is known, so that a request refused later can
+/// still be named in the audit log (NIST AU-3).
 ///
 /// The body cap is `MAX_BODY_BYTES`, except `POST /v1/packs` from an admin token when the pack commons is on: that
 /// route may send one pack of up to `serve_packs::MAX_UPLOAD_BYTES`. The token is checked BEFORE the larger body is
 /// read, so an unauthenticated client can never make the server buffer more than 256 KiB (CWE-400).
-fn read_request<R: BufRead>(rd: &mut R, cfg: &ServeConfig) -> Result<Option<Req>, Resp> {
+fn read_request<R: BufRead>(
+    rd: &mut R,
+    cfg: &ServeConfig,
+    seen: &mut Option<(String, String)>,
+) -> Result<Option<Req>, Resp> {
     let mut head_lines = Vec::new();
     let mut total_hdr = 0usize;
     loop {
@@ -368,7 +426,13 @@ fn read_request<R: BufRead>(rd: &mut R, cfg: &ServeConfig) -> Result<Option<Req>
                 }
                 head_lines.push(trimmed.to_string());
             }
-            Err(_) => return Ok(None),
+            // Nothing arrived at all (a port check, an idle connection): no request, so no answer and no line.
+            Err(e) if head_lines.is_empty() && line.is_empty() && e.kind() != std::io::ErrorKind::InvalidData => {
+                return Ok(None)
+            }
+            // SECURITY: a request that broke off, is not text, or whose TLS handshake failed is answered and logged
+            // like every other refused one, not dropped without a trace (CWE-778).
+            Err(_) => return Err(Resp::err(400, "unreadable header")),
         }
     }
     let parts: Vec<&str> = head_lines[0].split_whitespace().collect();
@@ -376,7 +440,9 @@ fn read_request<R: BufRead>(rd: &mut R, cfg: &ServeConfig) -> Result<Option<Req>
         return Err(Resp::err(400, "malformed request line"));
     }
     let (method, target) = (parts[0].to_string(), parts[1]);
+    // SECURITY: the part after `?` can hold a question, so it is never logged (CWE-532).
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    *seen = Some((method.clone(), path.to_string()));
     let mut auth = None;
     let mut content_len: Option<usize> = None;
     for h in &head_lines[1..] {
@@ -427,23 +493,24 @@ fn read_request<R: BufRead>(rd: &mut R, cfg: &ServeConfig) -> Result<Option<Req>
 
 /// Handles one connection: one request, one response, then close.
 fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
-    let req = match read_request(rd, &sh.cfg) {
-        Ok(Some(r)) => r,
+    let mut seen = None;
+    let (mut resp, who) = match read_request(rd, &sh.cfg, &mut seen) {
+        Ok(Some(req)) => route(&req, sh),
         Ok(None) => return,
-        Err(resp) => {
-            write_resp(rd.get_mut(), &resp);
-            return;
-        }
+        // SECURITY: a request refused while it was being read is logged too: broken and oversized requests are what an
+        // attack looks like (CWE-778, NIST AU-2).
+        Err(resp) => (resp, Some(("none".into(), None))),
     };
-    let (mut resp, who) = route(&req, sh);
     if let Some((role, tenant)) = who {
+        let (method, path) = seen.unwrap_or_else(|| ("-".into(), "-".into()));
         let entry = AuditEntry {
             ts_ms: now_ms(),
             role,
-            method: req.method,
-            path: req.path,
+            method: audit_text(&method, AUDIT_METHOD_CHARS),
+            path: audit_text(&path, AUDIT_PATH_CHARS),
             status: resp.status,
             tenant: tenant.map(|i| sh.cfg.tenants[i].name.clone()),
+            count: None,
         };
         // NIST AU-2 / AU-9: the operator's log sees every request; a tenant's own folder gets its own lines only.
         // SECURITY: NIST AU-5 — the line is written BEFORE the answer; if it cannot be written the client gets 503
@@ -1058,6 +1125,26 @@ pub fn check_listener(addr: &SocketAddr, tls: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks the strength of a server token by its length: Err on an address other machines can reach, Ok(Some(warning)) on
+/// a loopback address, Ok(None) for a token that is long enough. `name` says which token is meant.
+///
+/// Security: a short token can be found by trying (CWE-521, CWE-307): nothing limits wrong tokens except the
+/// connection cap. A loopback address is only warned about, because it is used for quick local tests, but a tunnel can
+/// make it public, so the warning says so. The message never holds the token (CWE-532).
+pub fn check_token(addr: &SocketAddr, name: &str, token: &str) -> Result<Option<String>, String> {
+    let n = token.chars().count();
+    if n >= MIN_TOKEN_CHARS {
+        return Ok(None);
+    }
+    let what = format!("{name} has only {n} character(s) and can be guessed; make one with: openssl rand -hex 32");
+    if addr.ip().is_loopback() {
+        return Ok(Some(format!(
+            "{what} (accepted because {addr} is only for this machine; do not put a tunnel in front of it)"
+        )));
+    }
+    Err(format!("{what} (at least {MIN_TOKEN_CHARS} characters on {addr})"))
+}
+
 /// Decrements the active-connection count when a connection thread ends, however it ends.
 struct ConnGuard(Arc<Shared>);
 impl Drop for ConnGuard {
@@ -1095,7 +1182,8 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
 ///
 /// Errors: plain HTTP on a non-loopback listener (see `check_listener`), or a listener that cannot be polled.
 /// Security: deny by default (tokens), TLS 1.3 when `cfg.tls` is set, at most `max_conns` connections at once (a
-/// connection over the cap is closed at once: plain HTTP gets a 503, TLS is dropped before the handshake).
+/// connection over the cap is closed at once: plain HTTP gets a 503, TLS is dropped before the handshake). Such
+/// connections are counted in the audit log, one line per 10 s at most.
 pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>) -> Result<(), String> {
     let addr = listener.local_addr().map_err(|e| format!("listener: {e}"))?;
     check_listener(&addr, cfg.tls.is_some())?;
@@ -1129,18 +1217,29 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
         quotas: crate::serve_tenants::Quotas::new(n_tenants),
         active: AtomicUsize::new(0),
     });
-    while !stop.load(Ordering::Relaxed) {
+    let mut busy = crate::audit_chain::Counted::new(BUSY_LINE_EVERY);
+    let end = loop {
+        if stop.load(Ordering::Relaxed) {
+            break Ok(());
+        }
         match listener.accept() {
             Ok((mut stream, _)) => {
                 if stop.load(Ordering::Relaxed) {
-                    break;
+                    break Ok(());
                 }
+                // Refusals that waited for the interval are written with the next connection, whatever it is.
+                let due = busy.due(Instant::now());
+                log_busy(&sh, &mut busy, due);
                 if sh.active.fetch_add(1, Ordering::AcqRel) >= cap {
                     sh.active.fetch_sub(1, Ordering::AcqRel);
                     if sh.cfg.tls.is_none() {
                         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
                         write_resp(&mut stream, &Resp::err(503, "server busy"));
                     }
+                    // SECURITY: a full server is a sign of an attack or of a limit set too low (CWE-778).
+                    busy.note();
+                    let due = busy.due(Instant::now());
+                    log_busy(&sh, &mut busy, due);
                     continue;
                 }
                 let guard = ConnGuard(Arc::clone(&sh));
@@ -1159,10 +1258,12 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
             Err(e) if e.raw_os_error().is_some_and(|c| c == 23 || c == 24) => {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return Err(format!("accept: {e}")),
+            Err(e) => break Err(format!("accept: {e}")),
         }
-    }
-    Ok(())
+    };
+    let rest = busy.rest();
+    log_busy(&sh, &mut busy, rest);
+    end
 }
 
 /// Stops a server started by `run_server` on `addr`: sets `stop`, then connects once so the blocking accept returns.
@@ -1182,7 +1283,8 @@ pub struct NxdbClient {
 }
 
 impl NxdbClient {
-    /// Plain HTTP client (the server accepts it only on loopback).
+    /// Plain HTTP client, for a server on this machine. With any other address every request is an error, because the
+    /// token would cross the network in clear text (CWE-319): use [`NxdbClient::with_tls`] there.
     pub fn new(addr: SocketAddr, token: impl Into<String>) -> Self {
         Self {
             addr,
@@ -1231,7 +1333,22 @@ impl NxdbClient {
         Ok(raw)
     }
 
+    /// Sends one request and returns the status and the body.
+    ///
+    /// Errors: the address needs TLS, the token cannot stand in a header, or the connection failed.
     fn request(&self, method: &str, target: &str, body: Option<&[u8]>) -> Result<(u16, Vec<u8>), String> {
+        // SECURITY: checked before the connection is opened, so not even the first packet leaves (CWE-319, NIST SC-8).
+        // `to_canonical` reads an IPv4 address written as IPv6 (`::ffff:127.0.0.1`) as what it is.
+        if self.tls.is_none() && !self.addr.ip().to_canonical().is_loopback() {
+            return Err(format!(
+                "refusing plain HTTP to {}: the token would cross the network in clear text; use NxdbClient::with_tls",
+                self.addr
+            ));
+        }
+        // SECURITY: a line break in the token would add header lines of its own (CWE-113).
+        if !self.token.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+            return Err("the token has characters that cannot be sent".into());
+        }
         let tcp = TcpStream::connect_timeout(&self.addr, IO_TIMEOUT).map_err(|e| format!("connect: {e}"))?;
         let _ = tcp.set_read_timeout(Some(IO_TIMEOUT));
         let _ = tcp.set_write_timeout(Some(IO_TIMEOUT));
@@ -2216,6 +2333,183 @@ mod tests {
             );
             assert!(!got.contains(d.to_str().unwrap()), "server path leaked");
         }
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Reads the audit log of `d` as JSON values and checks its chain.
+    fn audit_lines(d: &Path) -> Vec<serde_json::Value> {
+        let log = d.join("audit.jsonl");
+        let rep = crate::audit_chain::verify(&log).unwrap();
+        assert!(rep.broken_at.is_none(), "{rep:?}");
+        fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// A request that is refused while it is being read leaves its line, a port check leaves none, and nothing a
+    /// client sends can make the log too long for the next start or for `nxdb serve-audit verify`.
+    #[test]
+    fn requests_refused_while_read_are_logged_and_lines_stay_short() {
+        let d = tmp("refused-log");
+        let cfg = ServeConfig {
+            root: d.clone(),
+            tokens: vec![TokenPolicy {
+                token: "tok".into(),
+                role: Role::Admin,
+                max_rpm: 1000,
+            }],
+            ..Default::default()
+        };
+        let (addr, stop, handle) = start(cfg.clone());
+        // A port check: connected, nothing sent.
+        drop(TcpStream::connect(addr).unwrap());
+        // (request, status, method, path) of each refusal.
+        let body_route = "POST /v1/chat/completions?q=my-question HTTP/1.1\r\n";
+        let cases: Vec<(Vec<u8>, u64, &str, &str)> = vec![
+            (b"GARBAGE\r\n\r\n".to_vec(), 400, "-", "-"),
+            (b"GET /x\xff\xfe HTTP/1.1\r\n\r\n".to_vec(), 400, "-", "-"),
+            (
+                format!("GET {} HTTP/1.1\r\n\r\n", "a".repeat(20_000)).into_bytes(),
+                413,
+                "-",
+                "-",
+            ),
+            (
+                format!("{body_route}Content-Length: 999999999\r\n\r\n").into_bytes(),
+                413,
+                "POST",
+                "/v1/chat/completions",
+            ),
+            (
+                format!("{body_route}Transfer-Encoding: chunked\r\n\r\n").into_bytes(),
+                400,
+                "POST",
+                "/v1/chat/completions",
+            ),
+            (
+                format!("{body_route}no colon here\r\n\r\n").into_bytes(),
+                400,
+                "POST",
+                "/v1/chat/completions",
+            ),
+        ];
+        for (req, status, _, _) in &cases {
+            let got = raw_exchange(addr, req);
+            assert!(got.contains(&format!(" {status} ")), "want {status}, got {got:?}");
+        }
+        let lines = audit_lines(&d);
+        assert_eq!(lines.len(), cases.len(), "one line per refusal: {lines:?}");
+        for (l, (_, status, method, path)) in lines.iter().zip(&cases) {
+            assert_eq!(l["role"], "none", "{l}");
+            assert_eq!(l["status"], *status, "{l}");
+            assert_eq!(l["method"], *method, "{l}");
+            assert_eq!(l["path"], *path, "{l}");
+        }
+        let text = fs::read_to_string(d.join("audit.jsonl")).unwrap();
+        assert!(!text.contains("my-question"), "a question must not reach the log");
+
+        // Without a token: a path of control characters, which JSON writes with six bytes each.
+        let long = format!("{} /{} HTTP/1.1\r\n\r\n", "M".repeat(900), "\u{1}".repeat(15_000));
+        assert!(raw_exchange(addr, long.as_bytes()).contains(" 401 "));
+        let lines = audit_lines(&d);
+        let last = lines.last().unwrap();
+        assert!(last.to_string().len() < 8 * 1024, "{} bytes", last.to_string().len());
+        assert!(last["path"].as_str().unwrap().ends_with("...[15001 bytes]"));
+        assert!(last["method"].as_str().unwrap().ends_with("...[900 bytes]"));
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+
+        // The next start continues the same log.
+        let (addr, stop, handle) = start(cfg);
+        assert!(raw_exchange(addr, b"GARBAGE\r\n\r\n").contains(" 400 "));
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        assert_eq!(audit_lines(&d).len(), cases.len() + 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Connections refused because the server is full are all counted, in few lines.
+    #[test]
+    fn busy_refusals_are_counted_in_the_log() {
+        let d = tmp("busy-log");
+        let cfg = ServeConfig {
+            root: d.clone(),
+            tokens: vec![TokenPolicy {
+                token: "tok".into(),
+                role: Role::Admin,
+                max_rpm: 1000,
+            }],
+            max_conns: 1,
+            ..Default::default()
+        };
+        let (addr, stop, handle) = start(cfg);
+        // One silent connection takes the only place.
+        let held = TcpStream::connect(addr).unwrap();
+        let mut refused = 0u64;
+        for _ in 0..50 {
+            if raw_exchange(addr, b"").contains(" 503 ") {
+                refused += 1;
+            }
+        }
+        assert!(refused >= 49, "only {refused} refused");
+        drop(held);
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let busy: Vec<_> = audit_lines(&d).into_iter().filter(|l| l["status"] == 503).collect();
+        // The connection that wakes the server at its end may be refused as well, but is not waited for.
+        let counted: u64 = busy.iter().map(|l| l["count"].as_u64().unwrap()).sum();
+        assert_eq!(counted, refused, "{busy:?}");
+        assert!(busy.len() <= 3, "a flood must not flood the log: {busy:?}");
+        assert_eq!(busy[0]["count"], 1, "the first one is written at once");
+        assert_eq!((&busy[0]["method"], &busy[0]["path"]), (&"-".into(), &"-".into()));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn short_tokens_are_refused_off_loopback_and_warned_about_on_it() {
+        let good = "0123456789abcdef";
+        let local: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        for a in ["0.0.0.0:1", "192.0.2.7:1", "[::]:1"] {
+            let a: SocketAddr = a.parse().unwrap();
+            assert_eq!(check_token(&a, "the admin token", good), Ok(None));
+            let e = check_token(&a, "the admin token", "hunter2").unwrap_err();
+            assert!(e.contains("the admin token") && e.contains("openssl rand"), "{e}");
+            assert!(!e.contains("hunter2"), "the token must never be printed: {e}");
+        }
+        assert_eq!(check_token(&local, "the reader token", good), Ok(None));
+        let w = check_token(&local, "the reader token", "x").unwrap().unwrap();
+        assert!(w.contains("the reader token") && w.contains("tunnel"), "{w}");
+        // Characters are counted, not bytes: eight two-byte letters are eight characters.
+        let umlauts = "\u{e4}".repeat(8);
+        assert!(check_token(&"0.0.0.0:1".parse().unwrap(), "t", &umlauts).is_err());
+    }
+
+    /// SECURITY regression: the plain client never sends its token to another machine (CWE-319), and a token cannot
+    /// add header lines (CWE-113). The addresses are documentation ones (RFC 5737, RFC 3849): the refusal comes before
+    /// any connection, so nothing is sent.
+    #[test]
+    fn plain_client_refuses_other_machines_and_unsendable_tokens() {
+        for a in [
+            "192.0.2.1:80",
+            "[2001:db8::1]:80",
+            "0.0.0.0:80",
+            "[::ffff:192.0.2.1]:80",
+        ] {
+            let e = NxdbClient::new(a.parse().unwrap(), "tok").health().unwrap_err();
+            assert!(e.contains("refusing plain HTTP") && e.contains("with_tls"), "{a}: {e}");
+        }
+        let d = tmp("client-local");
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.clone(),
+            ..Default::default()
+        });
+        assert_eq!(NxdbClient::new(addr, "tok").health().unwrap()["ok"], true);
+        let e = NxdbClient::new(addr, "tok\r\nX-Extra: 1").health().unwrap_err();
+        assert!(e.contains("cannot be sent") && !e.contains("X-Extra"), "{e}");
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();
         let _ = fs::remove_dir_all(&d);
