@@ -728,6 +728,27 @@ fn enw29_intent_tag_in_packs() {
     let mut b = Body::create(&t.0.join("b")).unwrap();
     let rep = body_pack::import(&mut b, &p, &pk, None, None, OFF).unwrap();
     assert_eq!(rep.skills_added.len(), 2);
+    // NXDB-69 / CSH-36: the pack's intents as one sorted list without repeats (what a hub listing shows), and the
+    // library filtered by intent. A malformed segment or a word off the menu is an error, never a shown word.
+    assert_eq!(body_pack::skill_intents(&p.segments["skills"]).unwrap(), ["create_file"]);
+    assert_eq!(body_pack::skill_intents("{}").unwrap(), Vec::<String>::new());
+    let two = r#"{"skills":[{"skill":{"intent":"print"}},{"skill":{"intent":"click"}},{"skill":{"intent":"print"}},{"skill":{}}]}"#;
+    assert_eq!(body_pack::skill_intents(two).unwrap(), ["click", "print"]);
+    for bad in [
+        "not json",
+        r#"{"skills":7}"#,
+        r#"{"skills":[{"skill":{"intent":"pay"}}]}"#,
+        r#"{"skills":[{"skill":{"intent":7}}]}"#,
+    ] {
+        assert_eq!(body_pack::skill_intents(bad).unwrap_err(), "bad_skills_segment", "{bad}");
+    }
+    let lib = b.skills().unwrap();
+    let names = |v: Vec<nxdb::body_skills::Skill>| v.into_iter().map(|k| k.name).collect::<Vec<_>>();
+    assert_eq!(names(lib.list_by(None, Some("create_file")).unwrap()), ["save-as"]);
+    assert_eq!(names(lib.list_by(Some("ed"), Some("print")).unwrap()), Vec::<String>::new());
+    assert_eq!(names(lib.list_by(Some("other"), Some("create_file")).unwrap()), Vec::<String>::new());
+    assert_eq!(names(lib.list_by(None, None).unwrap()), names(lib.list(None)));
+    assert_eq!(lib.list_by(None, Some("pay")).unwrap_err(), "bad_intent");
     for (name, want) in doc["intents"].as_object().unwrap() {
         let got = b.skills().unwrap().get(name).unwrap().intent;
         assert_eq!(got.as_deref(), want.as_str(), "{name}");

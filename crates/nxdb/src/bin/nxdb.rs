@@ -100,7 +100,7 @@ const USAGE: &str = "usage:
   nxdb route-calib --dir <prepared-dataset-dir> [--store STORE_DIR]
   nxdb mcp [--store NAME=DIR ...] [--partitions DIR] [--trust HEX ... | --trust-file FILE] [--guards FILE] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE] [--allow-store-write [--max-writes 1..100000]]
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
-           [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice]
+           [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice,gaps]
            [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
            [--pack-inbox DIR]   (needs --body and --allow-write: method nxdb/pack_import for the runtime's swarm share)
   nxdb db init <new-db-dir> --name NAME
@@ -123,12 +123,16 @@ const USAGE: &str = "usage:
   nxdb body task finish <body-dir> <id> --token TOKEN --ok --proof PROOF.json [--task-type TYPE]
   nxdb body task recover <body-dir> [--now MOMENT]
   nxdb body task list|checklist <body-dir>
-  nxdb body skill list <body-dir> [--app APP]
+  nxdb body skill list <body-dir> [--app APP] [--intent WORD]
   nxdb body skill compile <body-dir> <name> --from ID --goal ID [--min-successes 1..1000] [--intent WORD]
   nxdb body skill suggest <body-dir> --app APP [--min-successes 1..1000]
   nxdb body skill export <body-dir> <name>
   nxdb body skill import <body-dir> <export.json> [--peer]
   nxdb body skill forget <body-dir> <name>
+  nxdb body gap list <body-dir> [--app APP]
+  nxdb body gap note <body-dir> --app APP --intent WORD --reason no_skill|no_route|diverged|gave_up
+  nxdb body gap reports <body-dir> --app APP --app-version VERSION [--min-count 1..1000000]
+  nxdb body gap forget <body-dir> --app APP --intent WORD
   nxdb body competence assess <body-dir> <domain> [--at MOMENT]
   nxdb body competence report <body-dir>
   nxdb body competence record <body-dir> <domain> (--ok | --fail) [--weight 1..1000]
@@ -1854,7 +1858,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let sub = args.get(1).map(String::as_str);
             let (sub, d) = if let Some(
                 group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done" | "journal" | "vault" | "saga"
-                | "pack" | "witness"),
+                | "pack" | "witness" | "gap"),
             ) = sub
             {
                 (
@@ -1948,7 +1952,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     // NXDB-58.W7 / ENW-30: read-only accessibility counts of one app (controls, unlabeled,
                     // unreachable) from the stored per-screen counts: numbers and state ids only.
                     let app = flag(args, "--app").ok_or_else(|| usage("body a11y needs --app"))?;
-                    print(&Body::open(d).map_err(rt)?.atlas().map_err(rt)?.a11y(&app).map_err(rt)?).map_err(rt)
+                    print(&Body::open(d).map_err(rt)?.atlas().map_err(rt)?.a11y(app).map_err(rt)?).map_err(rt)
                 }
                 Some("label") => {
                     let (id, label) = (pos(3, "a state id")?, pos(4, "a label")?);
@@ -2065,12 +2069,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 // NXDB-58.5: the skill library (EMB-5). Runs are agent work and stay on the MCP tools (skill_begin /
                 // observe / abort); the CLI keeps the library itself: list, compile, suggest, export, import, forget.
+                // NXDB-69: `--intent WORD` (ENW-29 menu) narrows the list to skills tagged so.
                 Some("skill list") => print(
                     &Body::open(d)
                         .map_err(rt)?
                         .skills()
                         .map_err(rt)?
-                        .list(flag(args, "--app")),
+                        .list_by(flag(args, "--app"), flag(args, "--intent"))
+                        .map_err(rt)?,
                 )
                 .map_err(rt),
                 Some("skill compile") => {
@@ -2127,6 +2133,36 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     b.skill_forget(name).map_err(rt)?;
                     print(&serde_json::json!({ "forgotten": name })).map_err(rt)
+                }
+                // NXDB-67: "cannot do yet" counts per app and intent (records kind `gap`), and the ready gap
+                // reports for the P2P-AI gateway's board. SECURITY: every flag is operator input and is
+                // allow-listed by body_gaps (app pattern, intent menu, four reasons, version pattern: CWE-20);
+                // `reports` only prints the bodies, sending them stays the node's job and the person's choice.
+                Some("gap list") => {
+                    print(&nxdb::body_gaps::list(&Body::open(d).map_err(rt)?, flag(args, "--app")).map_err(rt)?)
+                        .map_err(rt)
+                }
+                Some("gap note") => {
+                    let app = flag(args, "--app").ok_or_else(|| usage("body gap note needs --app"))?;
+                    let intent = flag(args, "--intent").ok_or_else(|| usage("body gap note needs --intent"))?;
+                    let reason = flag(args, "--reason").ok_or_else(|| usage("body gap note needs --reason"))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    print(&nxdb::body_gaps::note(&mut b, app, intent, reason).map_err(rt)?).map_err(rt)
+                }
+                Some("gap reports") => {
+                    let app = flag(args, "--app").ok_or_else(|| usage("body gap reports needs --app"))?;
+                    let ver = flag(args, "--app-version")
+                        .ok_or_else(|| usage("body gap reports needs --app-version"))?;
+                    let min = bounded("--min-count", 1, 1, 1_000_000)?;
+                    print(&nxdb::body_gaps::reports(&Body::open(d).map_err(rt)?, app, ver, min).map_err(rt)?)
+                        .map_err(rt)
+                }
+                Some("gap forget") => {
+                    let app = flag(args, "--app").ok_or_else(|| usage("body gap forget needs --app"))?;
+                    let intent = flag(args, "--intent").ok_or_else(|| usage("body gap forget needs --intent"))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    let was = nxdb::body_gaps::forget(&mut b, app, intent).map_err(rt)?;
+                    print(&serde_json::json!({ "forgotten": was })).map_err(rt)
                 }
                 // NXDB-58.10: the competence ledger (EMB-10). Domains and outcomes are checked by body_competence.
                 Some("competence assess") => {

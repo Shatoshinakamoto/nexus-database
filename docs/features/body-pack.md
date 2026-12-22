@@ -141,6 +141,16 @@ regenerate with `NXDB_WRITE_ENW12_VECTORS=1 cargo test -p nxdb --test body_pack 
 buttons and other languages pass); executors still classify each step's reversibility from the saga journal and
 remote hands refuse irreversible steps.
 
+### What a pack can do, as one list (NXDB-69)
+
+`body_pack::skill_intents(segment)` reads a pack's `skills` segment and answers the sorted, distinct intent words
+its skills are tagged with (ENW-29), for example `["navigate", "print"]`. A hub or commons that has already verified
+the pack (`body_pack::verify`) can index that list and show what the pack can do without opening it (the sharing
+hub's "pack intents in search"). Fail closed: a segment that is not the skills JSON, holds more than 4,096 skills,
+or carries an intent that is not a string from the menu answers `bad_skills_segment`, so an unverified or forged
+segment can never put a free word into a search index (CWE-20). Untagged skills add nothing; a pack without tagged
+skills answers an empty list.
+
 ## 3. How it is secure
 
 | Threat | Control | Standard |

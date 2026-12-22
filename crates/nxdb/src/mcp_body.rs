@@ -51,14 +51,14 @@ use crate::body_trails::{TrailStep, REF_KINDS};
 use crate::body_vault::Vault;
 use crate::mcp::McpError;
 use crate::{
-    body_affordance, body_curiosity, body_effector, body_preferences, body_prospective, body_receipts, body_rehearsal,
-    body_schema, body_turn_taking, body_vault, body_vocal, body_voice, body_world,
+    body_affordance, body_curiosity, body_effector, body_gaps, body_preferences, body_prospective, body_receipts,
+    body_rehearsal, body_schema, body_turn_taking, body_vault, body_vocal, body_voice, body_world,
 };
 
 /// Store faculties the operator turns on by name (`nxdb mcp --stores a,b` or `all`); each needs only the body.
 /// The vault, the file journal and the document twin need more from the operator (a key folder, a root) and are
 /// turned on by their own flags.
-pub const STORE_FACULTIES: [&str; 13] = [
+pub const STORE_FACULTIES: [&str; 14] = [
     "saga",
     "prospective",
     "affordance",
@@ -72,6 +72,7 @@ pub const STORE_FACULTIES: [&str; 13] = [
     "body_schema",
     "turn_taking",
     "voice",
+    "gaps",
 ];
 
 /// Error codes a faculty may pass to the model unchanged. Anything else (internal texts, paths, journal damage)
@@ -250,6 +251,13 @@ const PASSED_CODES: &[&str] = &[
     "too_many_metrics",
     "bad_speaker",
     "damaged_turn",
+    // NXDB-67 gaps (`bad_app` above; fixed words only, never the refused input)
+    "bad_intent",
+    "bad_reason",
+    "bad_app_version",
+    "bad_min_count",
+    "too_many_gaps",
+    "damaged_gap",
     // body
     "read_only",
     "body_poisoned",
@@ -374,7 +382,7 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
         // NXDB-58.5 (EMB-5): skills.
         d("skill_list", false, "skills",
           "List compiled skills (named, proven UI routes) with their steps' count, parameters and reliability.",
-          schema(json!({"app": app}), &[])),
+          schema(json!({"app": app, "intent": {"type": "string", "enum": crate::body_skills::SKILL_INTENTS}}), &[])),
         d("skill_suggest", false, "skills",
           "Proven multi-step routes between labelled screens of an app that could become skills.",
           schema(json!({"app": app, "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["app"])),
@@ -583,6 +591,20 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           "Record an observed speaker pause (mid_utterance vs yield) to adapt VAD endpoint wait.",
           schema(json!({"speaker_id": {"type": "string", "maxLength": 128}, "pause_ms": {"type": "integer", "minimum": 20, "maximum": 4000},
                         "mid_utterance": {"type": "boolean"}}), &["speaker_id", "pause_ms", "mid_utterance"])),
+        // NXDB-67: "cannot do yet" counts (records kind `gap`) and ready gap reports for the embodied network's
+        // gap board (ENW-8). SECURITY: app, intent, reason and version are allow-listed by the schema and again
+        // by body_gaps (CWE-20); a row holds counts and menu words only (CWE-359). Nothing here sends anything.
+        d("gap_note", true, "gaps",
+          "Count one thing that could not be done in an app: the intent (a menu word) and why (no_skill, no_route, diverged or gave_up).",
+          schema(json!({"app": app, "intent": {"type": "string", "enum": crate::body_skills::SKILL_INTENTS},
+                        "reason": {"type": "string", "enum": body_gaps::REASONS}}), &["app", "intent", "reason"])),
+        d("gap_list", false, "gaps",
+          "List what could not be done yet, per app and intent, most counted first, and whether a skill tagged with that intent exists now.",
+          schema(json!({"app": app}), &[])),
+        d("gap_reports", false, "gaps",
+          "Build the ready gap reports of an app for the network's gap board: cannot_do per open gap, and a11y from the atlas counts when reachability was measured. Nothing is sent.",
+          schema(json!({"app": app, "app_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$"},
+                        "min_count": {"type": "integer", "minimum": 1, "maximum": 1_000_000}}), &["app", "app_version"])),
     ]
 }
 
@@ -1017,15 +1039,23 @@ impl BodyTools {
                 Ok(json!({"restored": g.undo(body, req_u("edit")?).map_err(fail)?}))
             }
             "skill_list" => {
+                // NXDB-69: optional `intent` (schema enum, checked again in `list_by`) narrows the list.
                 let sk = body
                     .ok_or(McpError("not_configured"))?
                     .skills()
                     .map_err(fail)?
-                    .list(s("app"));
-                Ok(
-                    json!({"skills": sk.into_iter().map(|k| json!({"name": k.name, "app": k.app, "steps": k.steps.len(),
-                    "params": k.params, "reliability": k.reliability, "ok": k.ok, "fail": k.fail})).collect::<Vec<_>>()}),
-                )
+                    .list_by(s("app"), s("intent"))
+                    .map_err(fail)?;
+                let row = |k: crate::body_skills::Skill| {
+                    let mut o = json!({"name": k.name, "app": k.app, "steps": k.steps.len(),
+                        "params": k.params, "reliability": k.reliability, "ok": k.ok, "fail": k.fail});
+                    // Untagged skills keep the answer shape they always had (and embodb's).
+                    if let Some(i) = k.intent {
+                        o["intent"] = json!(i);
+                    }
+                    o
+                };
+                Ok(json!({"skills": sk.into_iter().map(row).collect::<Vec<_>>()}))
             }
             "skill_suggest" => {
                 let v = body
@@ -1496,6 +1526,32 @@ impl BodyTools {
                 )
                 .map_err(fail)?))
             }
+            // NXDB-67: gap counts. The schema allow-lists every argument; body_gaps checks them again.
+            "gap_note" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!(body_gaps::note(
+                    body,
+                    req_s("app")?,
+                    req_s("intent")?,
+                    req_s("reason")?
+                )
+                .map_err(fail)?))
+            }
+            "gap_list" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                Ok(json!({"gaps": body_gaps::list(body, s("app")).map_err(fail)?}))
+            }
+            "gap_reports" => {
+                let body = body.ok_or(McpError("not_configured"))?;
+                let min = u("min_count").unwrap_or(1);
+                Ok(json!(body_gaps::reports(
+                    body,
+                    req_s("app")?,
+                    req_s("app_version")?,
+                    min
+                )
+                .map_err(fail)?))
+            }
             _ => Err(McpError("unknown_tool")),
         }
     }
@@ -1606,7 +1662,10 @@ mod tests {
                 "body_profile",
                 "body_adapt",
                 "turn_classify",
-                "turn_record"
+                "turn_record",
+                "gap_note",
+                "gap_list",
+                "gap_reports"
             ]
         );
         for d in defs() {

@@ -2,6 +2,41 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — "Cannot do yet" counts with gap reports (NXDB-67), skills found by intent (NXDB-69)
+
+### Added
+- `crates/nxdb/src/body_gaps.rs` (NXDB-67, plan section 2.17; the body side of NXDB-58.W8 / ENW-8): the body
+  counts what it could not do, per app and intent (records kind `gap`, value
+  `[no_skill, no_route, diverged, gave_up, first_ms, last_ms]`, at most 4,096 rows, no format change). `note`,
+  `list`, `reports`, `forget`. A gap is closed while a skill tagged with its intent arrived at or after its last
+  note, and opens again on the next note. [features/body-gaps.md](features/body-gaps.md).
+- `reports` builds the exact bodies the P2P-AI gateway's `POST /v1/embodied/gaps` takes: one `cannot_do` per open
+  gap noted at least `min_count` times, and one `a11y` summed over the screens whose every control reported
+  reachability. It prints them; nothing is sent.
+- CLI `nxdb body gap list | note | reports | forget`; MCP store name `gaps` with `gap_list`, `gap_reports` and the
+  write tool `gap_note` (44 store tools; `--stores all` now names fourteen stores). The MCP validator understands
+  the gateway's app version pattern.
+- `Atlas::a11y_measured(app, max_controls)`: accessibility sums over fully measured screens only, taken in state-id
+  order within a control cap, with the number of screens left out.
+- NXDB-69: `Skills::list_by(app, intent)`, MCP `skill_list {intent}` (each listed skill shows its `intent` when
+  tagged), CLI `nxdb body skill list --intent WORD`; an off-menu word is refused instead of answered with an empty
+  list. `Skills::tagged()` gives the `(app, intent)` pairs the library covers and when each newest tagged skill
+  arrived.
+- NXDB-69: `body_pack::skill_intents(segment)`: the sorted distinct intent words of a pack's skills, for a hub's
+  search index; a malformed segment or an off-menu word answers `bad_skills_segment`.
+
+### Changed
+- `Atlas::apply_state` takes what a sighting measured as one `Sighting` value (picture hash, node count,
+  accessibility counts) instead of three arguments. No behaviour change.
+- Docs: `--intent` on `nxdb body skill compile` (built with ENW-29) is now in
+  [commands/nxdb.md](commands/nxdb.md).
+
+### Fixed
+- Clippy 1.97 (`cargo clippy --locked -p nxdb --all-targets -- -D warnings`, the CI gate) failed on three lines
+  from earlier commits of this thread: `body_resolve.rs` (a range loop that indexed a slice, from ENW-34),
+  `body_atlas.rs` (`apply_state` had eight arguments, from NXDB-58.W7) and `bin/nxdb.rs` (a needless borrow in
+  `body a11y`). All three are fixed; the gate passes locally with the pinned toolchain.
+
 ## 2026-12-22 — Public site: served from its root, linked with the other NEXUS sites
 
 ### Added

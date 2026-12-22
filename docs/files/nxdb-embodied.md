@@ -48,6 +48,14 @@ Segments (kind `table`): `atlas/json` = `{"states": {id: state}, "edges": [edge]
 `trails/kb` = the trails faculty as keyed blocks (since v6, below), `waits/kb` = the learned waits as keyed blocks
 (since v7, below), `done/kb` = the done criteria as keyed blocks (since v8, below), `records/kb` = the store faculty as keyed blocks, key `<kind>\n<key>`, value the entry's canonical JSON text (since v11, NXDB-58.0c; read whole, not by key); strict JSON (unknown keys refused), at most 1 GiB each.
 
+Each store's kinds and value layouts are on its feature page. NXDB-67 (2026-12-22) adds kind `gap`: key
+`<app>|<intent>` (app 1..64 of `A-Z a-z 0-9 . _ : -`, intent one word of the skill intent menu; neither can hold
+`|`), value `[no_skill, no_route, diverged, gave_up, first_ms, last_ms]` (four counts, then the first and last note
+in ms since 1970; all non-negative, `first_ms <= last_ms`, else `damaged_gap`), at most 4,096 rows
+([body-gaps](../features/body-gaps.md)). It is one more kind inside the existing `records/kb` segment and the
+existing `rec` journal record, so the body format stays `nxdb-embodied-v12` and builds from before NXDB-67 open
+such a body unchanged (they carry the rows without reading them).
+
 **Segment rule:** a checkpoint of format vN holds exactly the segments whose span covers vN (v1: atlas, ledger; v2:
 + code; v3: + skills; v4: + `competence/json`; v5: `competence/kb` instead of `competence/json`; v6: + `trails/kb`; v7: + `waits/kb`; v8: + `done/kb`; v9 and v10: the same segments as v8; v11: + `records/kb`).
 The magic of each keyed segment says how its blocks are laid out (KB1, KB2 or KB4), so a v8 checkpoint whose keyed

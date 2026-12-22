@@ -125,6 +125,7 @@
 | [features/body-voice.md](features/body-voice.md) | Voice bank and singing score (NXDB-58.7): signed speaker consent re-checked on every use, YIN range, score fit |
 | [features/body-episodes.md](features/body-episodes.md) | Visual episodes and sound events (NXDB-58.6 / 58.8): surprising keyframes with links, labelled sounds by band masks |
 | [features/body-turn-taking.md](features/body-turn-taking.md) | Turn-taking memory for voice (NXDB-58.33): per-speaker pause ceilings, hold-or-yield verdict |
+| [features/body-gaps.md](features/body-gaps.md) | "Cannot do yet" counts and gap reports (NXDB-67): per app and intent, closed by tagged skills, ready report bodies for the embodied network's gap board (printed, never sent) |
 | [features/body-vocal.md](features/body-vocal.md) | Vocal gestures (NXDB-58.28): parametric laugh/hum/sigh/whistle/click programs rendered to PCM |
 | [features/body-schema.md](features/body-schema.md) | Body schema (NXDB-58.29): hardware profiles, measured click error and latency, point and wait adaptation |
 | [features/body-curiosity.md](features/body-curiosity.md) | Budgeted curiosity in a sandbox (NXDB-58.31): least-visited frontier, hard sandbox gate, step budget |

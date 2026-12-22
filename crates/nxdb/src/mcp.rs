@@ -835,6 +835,8 @@ fn pattern_ok(pattern: &str, s: &str) -> bool {
         "^[A-Za-z0-9._-]{1,64}$" => {
             (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         }
+        // NXDB-67: gap report app version (the P2P-AI gateway's commons version pattern; one checker for both).
+        "^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$" => crate::body_gaps::check_app_version(s).is_ok(),
         _ => false,
     }
 }
