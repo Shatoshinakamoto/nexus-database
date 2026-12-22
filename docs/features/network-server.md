@@ -41,7 +41,7 @@ With `--packs`, the server also keeps a commons of signed embodied body packs (n
 
 | Route | Token | Result |
 |---|---|---|
-| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head, Merkle root and every segment present verify; `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
+| `POST /v1/packs` | admin | body = one pack file (at most 4 MiB). Kept only if its signatures (v2: Ed25519 AND ML-DSA-65), head (every app id 1 to 64 of `A-Z a-z 0-9 . _ : -`), Merkle root and every segment present verify, and its recipes, sounds and vocal items pass the content rules every reader applies (no values in a recipe; a voice-derived item carries its speaker's signed consent to sharing, not expired); `NEXUS_REQUIRE_PQ=1` refuses v1. `{pack: summary, duplicate}`; codes `bad_pack`, `pq_required`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `bad_consent` (400), `too_large` (413), `commons_full` (503, 10,000 packs) |
 | `GET /v1/packs?after=<sha256>&limit=1..200` | any | `{packs: [{sha256, bytes, publisher, envelope, format, created_at, apps, segments}], next}` sorted by id |
 | `GET /v1/packs/<sha256>` | any | the exact pack bytes, re-hashed on every read (`pack_damaged` 500 if the file changed on disk) |
 
@@ -65,7 +65,8 @@ k comes from `--warn-k` (default 5, at least 3). Voter keys are never listed (co
 **Replicas (NXDB-65).** `nxdb replica pull-packs <store> --from HOST:PORT --tls-ca cert.pem` (token in
 `NXDB_PULL_TOKEN`) copies a primary's commons into another store, verifying every pack as if it were published there
 (`serve_packs::pull`); a replica can be stricter (`NEXUS_REQUIRE_PQ=1` skips Ed25519-only packs, counted as
-`refused`). Votes are not copied (they are stored without signatures).
+`refused`). A pack that an older primary stored and that fails a rule added since (the content rules of 2026-12-22,
+for example) is counted as `refused` too. Votes are not copied (they are stored without signatures).
 
 ### Receipt-log witness and revocation mirror (EMB-46 / EMB-47)
 
@@ -78,7 +79,7 @@ shared vectors in `crates/nxdb/tests/data/`):
 |---|---|---|
 | `POST /v1/receipt-heads` | admin | `{head: {sth, sig, log_key}, consistency: [hex64]}`. Kept only if the master signed it with `--receipt-log-key` and, when a head is held, the RFC 9162 consistency proof shows the held tree is a prefix of the new one. Codes: `bad_head`, `wrong_key` (400), `rollback` (smaller tree), `inconsistent` (bad proof, or same size with another root = split view) (409). Every kept head is appended to `witness/receipt-heads.jsonl` |
 | `GET /v1/receipt-heads` | any | `{head, log_key}` (head null when none is held). `NxdbClient::receipt_head(key)` re-checks the signature with the caller's own pinned key |
-| `POST /v1/revocations` | admin | the master's `{list, sig}` document (at most 8 MiB, 100,000 entries), kept only if signed by `--revocations-key` and strictly newer (`issued_at`) than the held one (`stale_list` 409) |
+| `POST /v1/revocations` | admin | the master's `{list, sig}` document (at most 8 MiB, 100,000 entries), kept only if signed by `--revocations-key`, dated at most 2 minutes ahead of this server's clock (`list_from_future` 400) and strictly newer (`issued_at`) than the held one (`stale_list` 409) |
 | `GET /v1/revocations` | any | the held document byte for byte; `NxdbClient::revocations(key)` verifies it and returns `issued_at` so the node applies its own max age |
 
 A cron job on the operator's side posts the master's current head (`GET /v1/receipts/sth` and
@@ -141,10 +142,14 @@ flowchart LR
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
 | Tampered partitions | `fetch_verified_partition` checks every chunk, the Merkle root and the file SHA-256 before the rename | SI-7 |
 | Forged or changed packs (commons) | publish verifies signatures, head, Merkle root, segments; file name = SHA-256, re-checked on every read; readers re-verify with their own trust list | SI-7, CWE-345, CWE-347 |
+| A pack that every reader refuses, kept and counted by the server (a recipe with a phone number, a voice item without consent) | publish runs the readers' own content rules (`body_pack::check_v2`) before a pack is stored, so the commons, its consensus and its votes hold only packs a reader can import (NXDB-92) | CWE-359, CWE-20, NIST SI-10 |
+| Free text in a pack's signed head (a 70,000-character "app id" was stored with a summary the server could not read back) | every app id in the head is an allow-listed id at publish, at verify and at export (NXDB-92) | CWE-20, CWE-400 |
 | Inflated or replayed votes | Ed25519-signed votes, one per key / pack / version, newer replaces and older is refused, time window, publisher cannot vote on its own pack, 120 votes per token per hour, caps 4,096 per pack / 32 versions / 200,000 in all | CWE-294, CWE-347, CWE-770 |
 | Voter privacy | counts only, voter keys never listed, no warning below k voters (k >= 3) | CWE-359 |
 | Master rewrites the receipt log or shows a split view | heads kept only with a valid RFC 9162 consistency proof from the held head; same size with another root and smaller trees refused; history append-only | AU-9, AU-10, SI-7 |
 | Forged or rolled-back revocation lists | Ed25519 by the pinned master key over the exact list text; strictly newer `issued_at` only; clients re-verify | CWE-294, CWE-347 |
+| A signed list with a date far ahead (a wrong clock at the master) that would make every later list "older" | more than 2 minutes ahead of the server's clock is refused before anything is kept, also by `replica pull-packs`. The P2P-AI reader has the same limit (NXDB-92) | CWE-672, NIST AU-8 |
+| A new vote or revocation list that the running server does not see | the caches of the scores and of the revoked keys are renewed after every write by this server, also when the new file has the length and time of the old one (NXDB-92) | CWE-367 |
 | Big uploads before auth | the 4 MiB body cap applies only to `POST /v1/packs` with an admin token, checked before the body is read; everyone else 256 KiB | CWE-400 |
 | Pack ids as paths | exactly 64 lowercase hex; files read only if regular (links refused); new files 0600 / owner ACL, written to a temp name then renamed | CWE-22, CWE-59, CWE-732 |
 | Token in process list | `NXDB_SERVE_TOKEN` preferred; `--token` only for local tests | CWE-214 |
@@ -226,6 +231,13 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 * Pack commons: Votes prove which key voted,
   not that the count is true: anyone can make many keys (Sybil), so scores are advice and k only hides small groups; no delete route (remove `packs/<sha256>.pack` and `.json` by hand). A replica pulls packs only when you run
   `nxdb replica pull-packs`; nothing does it on a schedule.
+* Packs are checked when they arrive, not again later. A voice item whose consent ends after the upload is still served,
+  and so is a pack that an older build stored without today's content rules. Readers refuse both when they import, so
+  nothing gets past them. To clean such a commons, pull it into a new store with `nxdb replica pull-packs`: only packs
+  that pass today's rules arrive.
+* A votes file or revocation list that **another process** writes into the store of a running server is noticed by its
+  length and time. Two files of one length within one tick of the file system's clock would look the same until the next
+  change or a restart. What is posted to the server itself always counts at once.
 * No client certificates (mTLS) yet; no `nxdb connect` yet. A small Python client is an example, not a package:
   [http_client.py](../../site/examples/files/http_client.py).
 * The certificate is loaded at start; restart the server to rotate it.
@@ -246,6 +258,7 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
 | `403 forbidden` on `POST /v1/packs` | the token is a reader token; publishing needs the admin token |
 | `404` on `/v1/packs` | the server runs without `--packs` |
 | client `untrusted_publisher` | the pack's publisher key is not in the reader's trusted list (by design) |
+| `400 recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `bad_consent` on `POST /v1/packs` | the pack's recipes or voice items break a content rule ([body-pack.md](body-pack.md)); the publisher must fix the pack. Readers refuse the same pack with the same word |
 
 ## 8. Test evidence
 

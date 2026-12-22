@@ -75,12 +75,13 @@ The 1.5B pair on the PC is the real 49-1 score.
 
 ## PC results (2026-12-22, the owner's Windows PC, CPU only)
 
-Evidence in nexus-engine HistoryTest (nexus-engine 97cb276e5). The 49-3 PC run is still open.
+Evidence in nexus-engine HistoryTest.
 
 | Check | Result | Run |
 |---|---|---|
 | 49-1 base + Instruct merge 0.5 / 0.5 at 1.5B on LCB v6 easy 40 (seed 1, greedy, 1000 tokens; answers made on the PC, graded in the cloud sandbox) | base 1/40 (2.5 %; all 40 answers cut at the limit); Instruct 14/40 (35.0 %, interval 22.13 to 50.49); merged 10/40 (25.0 %, interval 14.19 to 40.19). Merged minus Instruct -10.0 points (interval -22.5 to +2.5, not significant at 40 problems); merged minus base +22.5 points (interval +7.5 to +37.5). Both solved 8; merged alone 2; Instruct alone 6 | 2026-12-22_135016Z_lcb-nxdb49-quick-model-pc (pass) |
 | 49-2 distil savings with a 7B teacher (Qwen2.5-Coder-7B-Instruct, 12 questions) | 12/12 stored, 0 refused; exact repeats 12/12 from the store in 1.04 ms in total instead of 115 teacher tokens / 236 s; paraphrases 0/12 (teacher 104 tokens / 229 s), 0 wrong pages | 2026-12-22_135016Z_runtime-nxdb49-distil-real-pc (pass) |
+| 49-3 heal vs best source vs scratch at 1.5B (Qwen2.5-1.5B-Instruct grown 28 -> 35 layers, 0 tensor bytes written; LoRA rank 8, 40 steps x 4 x 96 tokens, held-out code files) | grown 5.07 -> 2.43; source 2.71 -> 2.24; random same shape 12.21 -> 11.15. Grown minus source +0.19, grown minus random -8.72; 91 minutes on the CPU | 2026-12-22_190406Z_runtime-nxdb49-heal-real-pc_0bc2a85 (pass) |
 
 Reading of 49-1, which answers the first half of the question at the top: **no, the quick merged model does not beat
 its best source.** A half-and-half linear merge of a tuned model with its untuned base lands between the two (25 %
@@ -93,3 +94,8 @@ each add something the other lacks (two tunings of one base, with a trimmed task
 refuses the one such public pair tried (Coder-Instruct against Instruct, cosine 0.52), so that stays a study row.
 Reading of 49-2: the saving for repeated questions holds with a real 7B teacher and grows with the teacher's cost
 (236 s saved here against 26 s with the 0.5B teacher); paraphrases still miss, as in the cloud run.
+
+Reading of 49-3, the second half of the question at the top: a model built quickly from an existing one is far better
+than the same training from random numbers, at 1.5B as at 0.5B. It is **not** better than its source after the same
+round (0.19 behind here, 0.20 in the cloud). With 49-1 this closes the question: in the forms measured, building from
+existing models saves the start, not the training. Growing makes sense as the first step of further training.

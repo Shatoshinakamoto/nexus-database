@@ -2,6 +2,64 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-49 is measured on the PC in full
+
+### Added
+- The last PC result (49-3, Qwen2.5-1.5B) in
+  [research/nxdb49-build-from-existing.md](research/nxdb49-build-from-existing.md): a model that the store grows from an
+  existing one is far ahead of a start from random numbers after the same short training (loss 2.43 against 11.15) and
+  close to its source, but not better (2.24). Plan row NXDB-49 carries the three results.
+
+## 2026-12-22 — Records from other computers are tested like a stranger wrote them, and seven faults are fixed (NXDB-92)
+
+### Fixed
+- **Packs, app ids:** every app named in a pack's signed head must be an app id (1 to 64 of `A-Z a-z 0-9 . _ : -`), for
+  every reader, for the server's commons and for `nxdb body pack export` (`bad_app`). Before, only the number of apps
+  was checked, so a head could carry 70,000 characters of free text as an "app id".
+- **Pack commons (`nxdb serve --packs`):** a pack whose recipes hold values such as a phone number, or whose voice items
+  lack a valid consent, is refused at upload with the same code its readers use. Before, the server stored and counted
+  packs that no reader could import.
+- **Skills and competence:** a route that is known only from another machine's pack no longer counts as this machine's
+  proof. `skill_compile` answers `not_proven` for it, `skill_suggest` does not offer it, and it does not raise the
+  advice of `competence`. Planning still uses it as a hint.
+- **Revocation lists:** a list dated more than 2 minutes ahead of the clock is refused (`list_from_future`, HTTP 400;
+  also in `nxdb replica pull-packs`). Before, such a list was kept, and every later list was then "older" and refused.
+- **Revocation lists and votes:** what is posted to a running server counts from the next request on. Before, a new list
+  or vote could be missed when its file had the length and the time of the one before (two writes within one tick of the
+  file system's clock).
+- **Consensus:** a tie between two step lists is broken by what the steps say, as in the P2P-AI gateway. Before, it
+  depended on the order in which the server had read the packs, so the answer could change after a restart.
+
+### Added
+- `tests/fuzz_network_records.rs`: nine fuzz tests and six fixed tests for packs, the commons, votes, skill files,
+  adverts, reputation events, revocation lists and tree heads. Each answer is compared with a second program written
+  from the documented rules. The harness is shared with `tests/fuzz_untrusted_bytes.rs`
+  ([commands/ci.md](commands/ci.md#fuzzing-untrusted-bytes)).
+- Plan rows NXDB-99, NXDB-100 and NXDB-101 for what the tests showed and this change leaves open.
+
+### Changed
+- `NXDB_FUZZ_SEED`: every seed gives its own cases. Before, a seed and the next one could give the same.
+- `serve_witness::post_revocations` (Rust library) takes the time as a fourth argument, milliseconds since 1970.
+
+### Upgrade notes
+- A skill compiled earlier from a peer's route stays. Forget it (`nxdb body skill forget`) and compile it again after the
+  route has worked on this machine.
+- Packs already in a commons are not checked again. Pull them into a new store with `nxdb replica pull-packs` to keep
+  only those that pass today's rules.
+
+## 2026-12-22 — A browser check for the documentation site
+
+### Added
+- `site/tools/browse.mjs`: opens every page of the site in Chromium, at desktop and at phone size, and reports errors, files
+  that do not load, pages wider than the screen, pictures without a description, layout marks left in the text, Visual
+  Labs that do not run or whose labels overlap, and a search, menu or theme button that does nothing. With `--live` it
+  looks at the public site. Command page: [commands/site-browse.md](commands/site-browse.md).
+- `site/tools/serve.mjs`: shows the built site on your own computer with the headers and redirects of the public one.
+
+### Changed
+- `site/tools/check-labs.mjs` counts every Visual Lab without a spec as old, also one that was drawn by hand.
+- The reference pages follow the new help text and documents of `nxdb`.
+
 ## 2026-12-22 — A mistyped option stops the command, and the network server logs what it refuses
 
 ### Fixed

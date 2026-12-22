@@ -363,6 +363,11 @@ impl Skills {
     /// The new skill of a compile: the most reliable route `from` -> `goal` with every edge at least
     /// `min_successes` (1..=1000) and reliability >= 0.5; `type` steps get parameters `text_1`, `text_2`, ...
     ///
+    /// # Security
+    /// Only successes this machine measured itself count as proof ([`Atlas::local_edge_counts`]). An edge known
+    /// only from a peer pack answers `not_proven` until it has been walked here, so a compiled skill, which is
+    /// exported under this machine's key, never rests on a peer's claim (EMB-15, CWE-345).
+    ///
     /// # Errors
     /// `bad_name`, `bad_min`, `skill_exists`, `too_many_skills`, `no_route`, `already_there`, `too_long`,
     /// `not_proven`, `unknown_state`.
@@ -394,7 +399,8 @@ impl Skills {
         let (mut steps, mut params) = (Vec::new(), Vec::new());
         for s in &route.steps {
             // Chunk only what has been seen to work repeatedly.
-            if atlas.edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
+            // SECURITY: seen HERE: a peer's counts are not proof (EMB-15).
+            if atlas.local_edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
                 return Err("not_proven".into());
             }
             let param = if s.action.kind == "type" {
@@ -430,7 +436,8 @@ impl Skills {
     }
 
     /// Proposes skills: proven multi-step routes between labelled states of `app`. Returns
-    /// `(from_label, to_label, steps)`; nothing is stored.
+    /// `(from_label, to_label, steps)`; nothing is stored. "Proven" is the rule of [`Self::compile`]: successes
+    /// this machine measured itself, so nothing is proposed that a compile would refuse.
     pub fn suggest(
         &self,
         atlas: &Atlas,
@@ -447,7 +454,8 @@ impl Skills {
                 if let Some(r) = atlas.plan(fid, tid, 0.5)? {
                     let mut proven = r.steps.len() > 1;
                     for s in &r.steps {
-                        if atlas.edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
+                        // SECURITY: local evidence only, as in `compile` (EMB-15).
+                        if atlas.local_edge_counts(&s.from, &s.action, &s.to)?.0 < min_successes {
                             proven = false;
                         }
                     }

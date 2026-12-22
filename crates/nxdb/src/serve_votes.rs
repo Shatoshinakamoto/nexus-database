@@ -22,6 +22,8 @@
 //   - CWE-400 / CWE-770: vote body 4 KiB, counts 0..1000, 4,096 votes and 32 versions per pack, 200,000 votes in all,
 //     votes.json read with a 64 MiB cap; per-token vote budget lives in serve.rs (120 per hour).
 //   - CWE-636: an unreadable or malformed votes file is an error (fail closed), never silently replaced by empty.
+//   - CWE-367: a reader that keeps the scores in memory (serve_consensus.rs) compares a stamp that also counts the
+//     vote files this process stored, so a new vote is read even when the file's length and time did not change.
 //   - CWE-20: app versions `[A-Za-z0-9][A-Za-z0-9._+-]{0,39}`, app names `[A-Za-z0-9._:-]{1,64}`.
 // Dependencies: ring (Ed25519 verify, already a dependency), serde / serde_json; serve_packs.rs (ids, files).
 // =============================================================================
@@ -30,6 +32,7 @@ use crate::serve_packs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Largest vote body.
@@ -53,6 +56,12 @@ const WILSON_Z: f64 = 1.96;
 
 /// Serializes read-modify-write of votes.json within one server process.
 static LOCK: Mutex<()> = Mutex::new(());
+/// Vote files this process has stored (in any store). Part of [`scores_stamp`].
+static VOTES_STORED: AtomicU64 = AtomicU64::new(0);
+
+/// What a reader compares to see that votes.json changed: its length, its modified time, and the number of vote
+/// files this process has stored.
+pub(crate) type Stamp = (u64, Option<std::time::SystemTime>, u64);
 
 /// One signed replay report, as sent by a node.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -254,6 +263,9 @@ pub fn record(root: &Path, id: &str, body: &[u8], now_ms: i64) -> Result<Tally, 
     let t = tally_of(&v.pack, book.get(&v.pack));
     let text = serde_json::to_vec(&book).map_err(|_| "io")?;
     serve_packs::replace_file(root, "votes.json", &text)?;
+    // SECURITY: readers that keep the scores in memory see this vote on their next call, also when the new file has
+    // the length and the modified time of the one before (CWE-367).
+    VOTES_STORED.fetch_add(1, Ordering::SeqCst);
     Ok(t)
 }
 
@@ -268,6 +280,20 @@ pub fn tally(root: &Path, id: &str) -> Result<Tally, &'static str> {
     serve_packs::summary(root, id).ok_or("not_found")?;
     let book = load(root)?;
     Ok(tally_of(id, book.get(id)))
+}
+
+/// The stamp of the votes file of `root`, for a reader that keeps [`scores`] in memory: read the stamp first, then
+/// the scores, and read both again when a later stamp differs.
+///
+/// # Security
+/// Length and modified time alone miss a vote that leaves the file the same size within one tick of the file
+/// clock (one voter turning from ok to failed and another from failed to ok do that). The count of stored vote
+/// files closes that gap inside this process (CWE-367); it is read BEFORE the file, so a vote stored after this
+/// line changes the next stamp. A votes file written by another process is still noticed by length and time only.
+pub(crate) fn scores_stamp(root: &Path) -> Stamp {
+    let stored = VOTES_STORED.load(Ordering::SeqCst);
+    let (len, time) = std::fs::metadata(path(root)).map_or((0, None), |m| (m.len(), m.modified().ok()));
+    (len, time, stored)
 }
 
 /// The score of every pack somebody voted on (NXDB-58.W3).

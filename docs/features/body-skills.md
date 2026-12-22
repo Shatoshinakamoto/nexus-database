@@ -8,7 +8,8 @@ nexus-embodb carried into NXDB (owner ask 2026-12-13 09:32Z, plan section 2.16),
 "chunking": experience that worked becomes one reusable unit.
 
 * **Compile** only what is proven: every edge of the route succeeded at least `min_successes` times (1..1,000) with
-  reliability >= 0.5.
+  reliability >= 0.5, **on this machine**. Counts that came in a pack from another machine help the planner find a
+  route, but they are that machine's word, not proof here.
 * **Run** one step at a time: the library hands out an action, the agent acts and reports the screen it sees; the
   next step comes only if that screen is the expected one. A different screen ends the run (`diverged`) with a fresh
   route from where the agent really is.
@@ -39,6 +40,7 @@ flowchart LR
   atlas (the same planner as `atlas_plan`), checks every edge against the bar and turns `type` steps into slots
   `text_1`, `text_2`, ... The skill stores the slot name, never text.
 * **Suggest** (`skill_suggest`): proven multi-step routes between labelled screens of an app; nothing is stored.
+  As for compile, only this machine's own counts make a route proven.
 * **Begin** (`skill_begin`): the agent must be on the start screen (`wrong_start` otherwise) and must give every
   parameter (`missing_argument`); unknown names, values over 4 KiB or with a NUL byte are refused (`bad_argument`).
   The run id is 128 bits from the OS random source. At most 256 runs at once.
@@ -91,6 +93,7 @@ flowchart LR
 | A tampered or forged export | SHA-256 over canonical content must match; strict fields (unknown keys refused); every state must already be known to this atlas; steps must chain from start to goal | CWE-345, CWE-20 |
 | A skill that clicks on in the wrong place | Steps are handed out one at a time and the screen is checked after each; a different screen ends the run | CWE-841 |
 | An unproven or flaky route replayed blindly | Compile needs `min_successes` successes and reliability >= 0.5 on every edge; whole-run counts lower a skill that stops working | NIST SI-10 |
+| Another machine's claim taken as this machine's proof | Compile and suggest read `Atlas::local_edge_counts`: an edge whose counts still come from a pack counts as 0 of 0, so a pack cannot make a skill appear here as "compiled here" (and exportable as this body's own). The first local try of the edge replaces the peer's counts | CWE-345, NIST SI-7, EMB-15 |
 | A guessed control pressing something irreversible (ENW-34) | `skill_resolve` never picks when the step or the candidate names an irreversible action, below similarity 0.6 or without a 0.15 lead; only the same role; at most 512 controls of <= 256 bytes, no control characters | OWASP LLM06, CWE-20, CWE-400 |
 | Guessing or taking over another run | Run ids are 128 bits from the OS CSPRNG (ring `SystemRandom`) | CWE-330 |
 | A forged journal record (a skill over unknown states, a slot on a click) | Every `skill_*` record is re-checked on open, `verify` and `history --at`; the body refuses to open | CWE-20, NIST SI-7 |
@@ -142,7 +145,7 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 | Code | Cause | Fix |
 |---|---|---|
 | `no_route` | no route from `from` to `goal` in the atlas | Record the steps first (`body record ... --ok`) |
-| `not_proven` | an edge has fewer than `min_successes` successes or reliability < 0.5 | Repeat the route, or lower `--min-successes` |
+| `not_proven` | an edge has fewer than `min_successes` successes of this machine's own, or reliability < 0.5. Counts imported in a pack do not count | Repeat the route here, or lower `--min-successes` |
 | `already_there` | `from` = `goal` | Pick another goal |
 | `skill_exists` | the name is taken | `skill forget` it first, or pick another name |
 | `wrong_start` | the agent is not on the skill's start screen | Plan to the start screen first (`atlas_plan`) |

@@ -15,9 +15,14 @@
 //   - CWE-359 (k-anonymity): nothing is listed below k distinct publishers; answers carry no publisher keys. Distinct
 //     keys can still be one person (Sybil): publishing is admin only and agreement is a signal, not trust (ENW-R4).
 //   - CWE-345: pack bytes are re-hashed when read; steps are compared by SHA-256 over length-prefixed fields.
+//   - CWE-345 (one answer for one set of packs): between two lists that equally many publishers published, and
+//     between two steps with equally many votes at a position, the smaller one is shown, and "smaller" is decided
+//     by what the steps say (the byte order of their fields, as in `embodied_consensus.go`), never by the order in
+//     which this index read the packs. The answer is the same on every server and after every restart (NXDB-92).
 //   - CWE-359: a pack whose recipes hold values (numbers, addresses) adds none of them (body_pack::check_recipes).
-//   - CWE-400 / CWE-770: 200 entries per answer, 200 steps per list, a step index of at most 1 M distinct steps and
-//     20 M references; past that the answer is `index_full` (fail closed, never a partial count).
+//   - CWE-400 / CWE-770: 200 entries per answer, 200 steps per list, a step index of at most 1 M distinct steps,
+//     20 M references and 256 MiB of step fields; past that the answer is `index_full` (fail closed, never a partial
+//     count).
 // Dependencies: sha2, serde, serde_json (pinned); serve_packs.rs (files), serve_votes.rs (scores).
 // =============================================================================
 
@@ -37,6 +42,9 @@ pub const MAX_STEPS: usize = 200;
 const MAX_SHOW: usize = 160;
 const MAX_DISTINCT: usize = 1_000_000;
 const MAX_REFS: usize = 20_000_000;
+/// Most bytes of step fields kept to order steps (CWE-770). A usual step takes about 150 bytes, so the count of
+/// distinct steps is the bound that is reached first.
+const MAX_KEY_BYTES: usize = 256 * 1024 * 1024;
 
 /// What to compare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -104,12 +112,24 @@ pub struct Index {
     /// Step hash -> its number; equal steps of different packs share one number and one text.
     numbers: HashMap<[u8; 32], u32>,
     shows: Vec<Box<str>>,
+    /// Per step number: what decides which of two steps is the smaller one ([`Index::step_order`]).
+    orders: Vec<Order>,
+    /// Bytes of all `orders` keys, at most [`MAX_KEY_BYTES`].
+    key_bytes: usize,
     refs: usize,
-    /// (length, modified time) of votes.json and the scores read from it.
-    scores: Option<(Stamp, HashMap<String, f64>)>,
+    /// The stamp of votes.json ([`serve_votes::scores_stamp`]) and the scores read from it.
+    scores: Option<(serve_votes::Stamp, HashMap<String, f64>)>,
 }
 
-type Stamp = (u64, Option<std::time::SystemTime>);
+/// What orders one step among others. It is made from the step's content alone, so it is the same in every index,
+/// whenever that index first read the step.
+struct Order {
+    /// The step's fields joined by a zero byte: the comparison key of P2P-AI `embodied_consensus.go`.
+    key: Box<str>,
+    /// The step hash. It decides between two different steps whose joined fields are the same bytes, which takes a
+    /// zero byte inside a field (the gateway cannot tell such steps apart; the hash is over length-prefixed fields).
+    hash: [u8; 32],
+}
 
 #[derive(Deserialize)]
 struct SkillsIn {
@@ -150,10 +170,15 @@ fn show(s: &str) -> Box<str> {
 }
 
 impl Index {
-    /// The number of a step: equal parts give the same number.
-    fn number(&mut self, parts: &[&str], text: &str) -> Result<u32, &'static str> {
+    /// The number of a step of `kind` ("skill" or "recipe") with the compared `fields`; `text` is what an answer
+    /// shows for it. Equal kind and fields give the same number. The numbers follow the order in which this index
+    /// read the steps, so they say only whether two steps are equal: [`Index::step_order`] says which is smaller.
+    ///
+    /// # Errors
+    /// `index_full` past [`MAX_DISTINCT`] steps or [`MAX_KEY_BYTES`] of fields.
+    fn number(&mut self, kind: &str, fields: &[&str], text: &str) -> Result<u32, &'static str> {
         let mut h = Sha256::new();
-        for p in parts {
+        for p in std::iter::once(&kind).chain(fields) {
             // SECURITY: length-prefixed parts, so two different steps never hash the same text (CWE-345).
             h.update((p.len() as u64).to_le_bytes());
             h.update(p.as_bytes());
@@ -162,13 +187,47 @@ impl Index {
         if let Some(n) = self.numbers.get(&d) {
             return Ok(*n);
         }
-        if self.shows.len() >= MAX_DISTINCT {
+        // The fields as the gateway joins them: the byte order of this text is the tie rule both servers share.
+        let key = fields.join("\0");
+        // SECURITY: both bounds are checked before anything is kept (CWE-770); a pack over them fails the whole
+        // answer instead of being counted in part.
+        if self.shows.len() >= MAX_DISTINCT || self.key_bytes + key.len() > MAX_KEY_BYTES {
             return Err("index_full");
         }
         let n = self.shows.len() as u32;
+        self.key_bytes += key.len();
         self.numbers.insert(d, n);
         self.shows.push(show(text));
+        self.orders.push(Order {
+            key: key.into(),
+            hash: d,
+        });
         Ok(n)
+    }
+
+    /// Which of the steps numbered `a` and `b` is the smaller one: the byte order of their fields joined by a zero
+    /// byte (the gateway's comparison key), then the step hash.
+    ///
+    /// # Security
+    /// The order uses only what the two steps say. Two indexes that read the same packs in another order, a replica
+    /// and a server after a restart all break a tie the same way (CWE-345). Two different steps never compare equal:
+    /// their hashes differ.
+    fn step_order(&self, a: u32, b: u32) -> std::cmp::Ordering {
+        let (x, y) = (&self.orders[a as usize], &self.orders[b as usize]);
+        x.key.as_bytes().cmp(y.key.as_bytes()).then_with(|| x.hash.cmp(&y.hash))
+    }
+
+    /// `lists` with every step number replaced by its rank among the steps of these lists in the order of
+    /// [`Index::step_order`], and the step number of each rank. A list of ranks is smaller than another exactly when
+    /// its steps are, so [`agreed_list`] can break its ties on plain numbers.
+    fn ranked(&self, lists: &[&[u32]]) -> (Vec<Vec<u32>>, Vec<u32>) {
+        let mut numbers: Vec<u32> = lists.iter().flat_map(|l| l.iter().copied()).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers.sort_unstable_by(|a, b| self.step_order(*a, *b));
+        let rank: HashMap<u32, u32> = numbers.iter().zip(0u32..).map(|(n, r)| (*n, r)).collect();
+        let ranked = lists.iter().map(|l| l.iter().map(|n| rank[n]).collect()).collect();
+        (ranked, numbers)
     }
 
     /// Reads one pack's skills and recipes. A segment that does not decode adds nothing.
@@ -200,7 +259,8 @@ impl Index {
                     .map(|t| {
                         let a = &t.action;
                         self.number(
-                            &["skill", &a.kind, &a.target, &t.expect_from, &t.expect_to],
+                            "skill",
+                            &[&a.kind, &a.target, &t.expect_from, &t.expect_to],
                             &format!("{} {}", a.kind, a.target),
                         )
                     })
@@ -229,7 +289,7 @@ impl Index {
                             let mut needs: Vec<&str> = t.needs.iter().map(String::as_str).collect();
                             needs.sort_unstable();
                             let cp = if t.checkpoint { "1" } else { "0" };
-                            self.number(&["recipe", &t.text, &needs.join(","), cp], &t.text)
+                            self.number("recipe", &[&t.text, &needs.join(","), cp], &t.text)
                         })
                         .collect::<Result<_, _>>()?;
                     let app = r.app.unwrap_or_default();
@@ -281,8 +341,10 @@ impl Index {
 
     /// Reads the vote scores again when votes.json changed.
     fn rescore(&mut self, root: &Path) -> Result<(), &'static str> {
-        let stamp = std::fs::metadata(serve_packs::dir(root).join("votes.json"))
-            .map_or((0, None), |m| (m.len(), m.modified().ok()));
+        // SECURITY: the stamp is taken BEFORE the scores are read and counts the vote files this process stored: a
+        // vote stored in between, or one that leaves the file with the same length and time, is read on the next
+        // call at the latest (CWE-367).
+        let stamp = serve_votes::scores_stamp(root);
         if self.scores.as_ref().is_none_or(|(s, _)| *s != stamp) {
             self.scores = Some((stamp, serve_votes::scores(root)?));
         }
@@ -333,9 +395,14 @@ impl Index {
         Ok(big
             .into_iter()
             .map(|((app, name, fp), m)| {
-                let mut lists: Vec<&[u32]> = m.values().map(|x| x.2.steps.as_slice()).collect();
+                let own: Vec<&[u32]> = m.values().map(|x| x.2.steps.as_slice()).collect();
+                // SECURITY: which of two equally supported lists (or steps) is shown is decided by what they say,
+                // not by the order in which this index read the packs: the step numbers follow that order, so the
+                // lists are compared by ranks in the content order instead (CWE-345, NXDB-92).
+                let (ranked, numbers) = self.ranked(&own);
+                let mut lists: Vec<&[u32]> = ranked.iter().map(Vec::as_slice).collect();
                 lists.sort_unstable();
-                let steps = agreed_list(&lists, k);
+                let steps: Vec<u32> = agreed_list(&lists, k).iter().map(|r| numbers[*r as usize]).collect();
                 let mut packs: Vec<(f64, &str)> = m
                     .values()
                     .filter(|x| x.2.steps == steps)
@@ -349,19 +416,19 @@ impl Index {
                     app: app.into(),
                     name: name.into(),
                     app_fp: (!fp.is_empty()).then(|| fp.into()),
-                    publishers: lists.len(),
+                    publishers: own.len(),
                     agreeing: n,
                     agreed: n >= k,
                     steps: steps
                         .iter()
                         .enumerate()
                         .map(|(i, s)| {
-                            let agree = lists.iter().filter(|l| l.get(i) == Some(s)).count();
+                            let agree = own.iter().filter(|l| l.get(i) == Some(s)).count();
                             Step {
                                 n: i + 1,
                                 step: self.shows[*s as usize].to_string(),
                                 agree,
-                                of: lists.len(),
+                                of: own.len(),
                                 agreed: agree >= k,
                                 disputed: agree < k,
                             }
@@ -377,7 +444,8 @@ impl Index {
 }
 
 /// The list to show for sorted `lists`: the one most publishers published when at least `k` did, else the most common
-/// step per position, where a list that already ended votes for ending. Ties go to the smaller list / step.
+/// step per position, where a list that already ended votes for ending. Ties go to the smaller list / step (ending
+/// first), so the caller numbers the steps in the order that shall decide a tie ([`Index::ranked`]).
 pub fn agreed_list(lists: &[&[u32]], k: usize) -> Vec<u32> {
     let mut best: (usize, &[u32]) = (0, &[]);
     for run in lists.chunk_by(|a, b| a == b) {
@@ -423,5 +491,58 @@ mod tests {
         let c = l(&[&[1, 2], &[1, 3], &[1], &[1], &[9, 2, 4]]);
         assert_eq!(agreed_list(&c, 3), [1]);
         assert!(agreed_list(&[], 3).is_empty());
+    }
+
+    /// NXDB-92: the smaller of two steps is decided by their fields, whichever of them an index read first.
+    #[test]
+    fn the_order_of_two_steps_does_not_depend_on_which_was_read_first() {
+        use std::cmp::Ordering::{Greater, Less};
+        let apple = ["click", "button:Apple", "s0", "s1"];
+        let banana = ["click", "button:Banana", "s0", "s1"];
+        let (mut first, mut second) = (Index::default(), Index::default());
+        let (a1, b1) = (
+            first.number("skill", &apple, "").unwrap(),
+            first.number("skill", &banana, "").unwrap(),
+        );
+        let (b2, a2) = (
+            second.number("skill", &banana, "").unwrap(),
+            second.number("skill", &apple, "").unwrap(),
+        );
+        // The numbers follow the order of reading ...
+        assert!(a1 < b1 && b2 < a2);
+        // ... the order of the steps does not.
+        assert_eq!((first.step_order(a1, b1), second.step_order(a2, b2)), (Less, Less));
+        assert_eq!(
+            (first.step_order(b1, a1), second.step_order(b2, a2)),
+            (Greater, Greater)
+        );
+        // Ranks: the lists [banana] and [apple, banana] in both indexes become [1] and [0, 1].
+        let (r1, n1) = first.ranked(&[&[b1], &[a1, b1]]);
+        let (r2, n2) = second.ranked(&[&[b2], &[a2, b2]]);
+        assert_eq!((&r1, &r2), (&vec![vec![1], vec![0, 1]], &vec![vec![1], vec![0, 1]]));
+        assert_eq!((n1, n2), (vec![a1, b1], vec![a2, b2]));
+
+        // The same step again takes no new number and no room.
+        let kept = first.key_bytes;
+        assert_eq!(first.number("skill", &apple, "other text").unwrap(), a1);
+        assert_eq!((first.key_bytes, first.orders.len(), first.shows.len()), (kept, 2, 2));
+        // A skill step and a recipe step with the same fields are two steps.
+        assert_ne!(first.number("recipe", &apple, "").unwrap(), a1);
+
+        // SECURITY: a zero byte inside a field can make two different steps join to the same bytes. They stay two
+        // steps (the hash is over length-prefixed fields) in one fixed order, whichever was read first.
+        let (left, right) = (["a\0b", "c"], ["a", "b\0c"]);
+        let (mut x, mut y) = (Index::default(), Index::default());
+        let (xl, xr) = (
+            x.number("recipe", &left, "").unwrap(),
+            x.number("recipe", &right, "").unwrap(),
+        );
+        let (yr, yl) = (
+            y.number("recipe", &right, "").unwrap(),
+            y.number("recipe", &left, "").unwrap(),
+        );
+        assert!(xl != xr && x.orders[xl as usize].key == x.orders[xr as usize].key);
+        assert_eq!(x.step_order(xl, xr), y.step_order(yl, yr));
+        assert_ne!(x.step_order(xl, xr), std::cmp::Ordering::Equal);
     }
 }

@@ -57,7 +57,8 @@ pub enum Event {
     Witness { node: String, verdict: Witnessed },
 }
 
-type Stamp = (u64, Option<std::time::SystemTime>);
+/// What `serve_witness::revocations_stamp` answers: the list file's length and time, and the lists stored so far.
+type Stamp = (u64, Option<std::time::SystemTime>, u64);
 
 /// The two open books and the revoked keys last read.
 pub struct Embodied {

@@ -57,6 +57,6 @@ if (args.includes('--json')) {
   for (const p of result.problems) console.log(`lab ${p.lab}: ${p.message}`);
   if (written) console.log(`wrote ${written} scene file(s)`);
   if (only !== null) console.log(`check-labs: lab ${only}, ${result.converted.includes(only) ? 'spec found' : 'no spec file'}, ${result.problems.length} problem(s)`);
-  else console.log(`check-labs: ${result.converted.length} lab(s) with a spec, ${result.legacy.length} still on an old engine, ${result.problems.length} problem(s)`);
+  else console.log(`check-labs: ${result.converted.length} lab(s) with a spec, ${result.legacy.length} without one, ${result.problems.length} problem(s)`);
 }
 process.exit(result.problems.length ? 1 : 0);

@@ -47,6 +47,8 @@ flowchart LR
 
 **Export** (`body_pack::export`) works app by app:
 
+* **App ids:** every app named for the export must be an app id (1 to 64 of `A-Z a-z 0-9 . _ : -`), otherwise
+  `bad_app`. A body does not sign a head that readers refuse.
 * **States:** the ones this body has seen itself (`seen > 0`), in id order.
 * **Edges:** the ones between those states whose counts are its own, in (from, action, to) order. Peer edges are left
   out.
@@ -60,7 +62,7 @@ flowchart LR
 
 1. Check the signatures (both, in envelope v2).
 2. Check the publisher is trusted: one of the person's listed keys, or this machine's own.
-3. Check the head: format, segment order, Merkle root, and that the time is not in the future.
+3. Check the head: format, app ids, segment order, Merkle root, and that the time is not in the future.
 4. Check every segment present against the head.
 5. Check the v2 items in full.
 6. Parse the wanted segments.
@@ -177,7 +179,8 @@ skills answers an empty list.
 | Quantum or classical signature break | Envelope v2 needs Ed25519 AND ML-DSA-65 (aws-lc-rs, FIPS 204). The message names both public keys (no key substitution) and the format domain (no cross-format replay). | FIPS 204, CNSA 2.0 |
 | Downgrade | Stripping the pq fields gives no valid v1 pack: the Ed25519 signature covers the hybrid message. A partial pq field set is malformed. `NEXUS_REQUIRE_PQ=1` refuses v1, and any value other than off-words counts as on. | CWE-757, CWE-636 |
 | Untrusted publisher | Deny by default: only listed keys, or this machine's own. | NIST AC-3 |
-| Poisoned evidence | Peer counts capped at 3 and local counts win. Imported skills start at zero runs, and each step is still checked against the live screen. | OWASP LLM04 |
+| Poisoned evidence | Peer counts capped at 3 and local counts win. A peer's counts are a hint for planning only: a route this machine has not walked itself does not compile into a skill, is not suggested as one and seeds no competence (NXDB-92). Imported skills start at zero runs, and each step is still checked against the live screen. | OWASP LLM04, CWE-345 |
+| Free text in the signed head | Every app id in the head is an allow-listed id (1 to 64 of `A-Z a-z 0-9 . _ : -`). Every reader, the pack commons and the export check it; before NXDB-92 only the number of apps was checked. | CWE-20, NIST SI-10 |
 | Map grafting | A state id this body holds for another app or source refuses the whole pack. Edges must stay in one app unless the action opens an app. | CWE-345 |
 | Re-publishing others' data | Peer states (`seen = 0`), peer edges and peer skills are never exported. | EMB-15 |
 | Resource exhaustion | Caps checked before work: file 64 MiB, head 1 MiB, 100,000 states, 500,000 edges, 5,000 skills, 2,000 v2 items. Strict JSON (`deny_unknown_fields`). | CWE-400, CWE-770 |
@@ -229,6 +232,13 @@ From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq
   is safe: it adds what is missing and keeps what is there.
 * **Windows.** The Windows build of the ML-DSA path (aws-lc-sys) has not been checked from the cloud. It is PC check
   NXDB-PC-21.
+* **A peer's label on a screen this body walked itself.** When such a screen has no label yet, a label from a pack
+  is kept without a mark that it is a peer's, and `--labels` would export it as this body's own. Found by the
+  NXDB-92 fuzz tests (2 of 246 accepted imports); plan row NXDB-99. Until then, export with `--labels` only from
+  bodies that import no packs.
+* **Other accepted text forms.** The readers here take some texts the Go reader refuses (a head with
+  `created_at <= 0`, a head that is not in canonical form, a record written as a bare JSON list). None of them
+  changes what a signature covers. Plan row NXDB-100.
 
 ## 7. Troubleshooting
 
@@ -236,7 +246,8 @@ From Rust: `body_pack::export(&body, &apps, ExportOptions { .. }, &key, Some(&pq
 |---|---|---|
 | `untrusted_publisher` | The key is not in `--trust` / `--trust-file` | Check the publisher's key out of band, then add it |
 | `pq_required` | `NEXUS_REQUIRE_PQ` is on and the pack is Ed25519-only | Ask for a hybrid pack, or unset the switch |
-| `bad_pack` | Bad signature, tampered head or segment, wrong order, future time, a malformed row, or a colliding state | Get the pack again from the publisher; do not edit pack files |
+| `bad_pack` | Bad signature, tampered head or segment, wrong order, future time, an app id in the head that is not an id, a malformed row, or a colliding state | Get the pack again from the publisher; do not edit pack files |
+| `bad_app` | An app named for the export is not an app id (1 to 64 of `A-Z a-z 0-9 . _ : -`) | Use the id the atlas shows for the app |
 | `needs_consent`, `consent_not_share`, `consent_expired` | A voice-derived v2 item lacks a valid sharing consent | The publisher must include the speaker's signed consent |
 | `key_in_body` | `--key-dir` is inside the body folder | Use a folder outside the body |
 | `key_not_private` | The key file is readable by others or owned by another account | `chmod 600` it, if it is really yours |

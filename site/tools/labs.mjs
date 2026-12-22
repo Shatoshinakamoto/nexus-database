@@ -33,8 +33,6 @@ const SPEC_FILE = /^[a-z][a-z0-9-]{1,62}[a-z0-9]\.js$/;
 const MAX_SPECS = 400;
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 
-/** The two generic engines that showed made-up numbers. A converted site must not use them any more. */
-const LEGACY_IMPORT = /_claude_studio\.js|_gemini_studio\.js/;
 
 /**
  * Things a spec file may not contain. Specs are pure: numbers in, numbers and text out.
@@ -319,7 +317,7 @@ export function checkSpec(entry, ctx) {
 /**
  * Checks every lab of one site.
  * @param {{siteDir:string, repoDir:string, strict?:boolean, only?:(string|null)}} opts strict also refuses any
- *        lab that still uses one of the two old generic engines. only limits the checks to one lab id (the
+ *        lab that has no spec, whether it is drawn by an old generic engine or by hand. only limits the checks to one lab id (the
  *        list of converted and old labs is still complete); a lab id that has no spec file is a problem.
  * @returns {Promise<{problems:{lab:string, message:string}[], converted:string[], legacy:string[]}>}
  */
@@ -339,11 +337,13 @@ export async function checkLabs({ siteDir, repoDir, strict = false, only = null 
     const dir = join(siteDir, 'assets/lab', folder);
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir).filter((x) => SPEC_FILE.test(x))) {
-      if (LEGACY_IMPORT.test(readFileSync(join(dir, f), 'utf8')) && !legacy.includes(f.slice(0, -3))) legacy.push(f.slice(0, -3));
+      // Without a spec nothing ties the numbers of a scene to the code, whoever drew it.
+      const id = f.slice(0, -3);
+      if (!converted.includes(id) && !legacy.includes(id)) legacy.push(id);
     }
   }
   legacy.sort();
-  if (strict) for (const id of legacy) problems.push({ lab: id, message: 'still uses an old generic engine that shows made-up numbers; give it a spec or remove it' });
+  if (strict) for (const id of legacy) problems.push({ lab: id, message: 'has no spec, so nothing ties its numbers to the code; give it a spec or remove it' });
   return { problems, converted, legacy };
 }
 

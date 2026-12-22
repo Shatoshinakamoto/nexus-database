@@ -3409,7 +3409,9 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 if let Some(k) = list_key {
                     let (doc, issued_at) = cli.revocations(k).map_err(rt)?;
                     let body = serde_json::to_vec(&doc).map_err(|e| rt(e.to_string()))?;
-                    let kept = match nxdb::serve_witness::post_revocations(dest, &body, k) {
+                    // SECURITY: a list from the future is an error here too (`list_from_future`), never kept (CWE-672).
+                    let now = nxdb::body_receipts::now_ms();
+                    let kept = match nxdb::serve_witness::post_revocations(dest, &body, k, now) {
                         Ok(_) => true,
                         Err("stale_list") => false,
                         Err(e) => return Err(rt(e.to_string())),

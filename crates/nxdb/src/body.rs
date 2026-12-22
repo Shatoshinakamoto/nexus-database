@@ -4396,7 +4396,8 @@ impl Body {
 
     /// Seeds `app:<app>` from the atlas: for each of `states` in that app, each outgoing edge's ok / fail counts
     /// become one weighted outcome each (weight capped at 1,000), in the atlas's affordance order. Adds; does not
-    /// replace. Returns the number of edges read.
+    /// replace. Returns the number of edges read. Only outcomes this machine measured count: an edge known only
+    /// from a peer pack is read and adds nothing (EMB-15).
     ///
     /// # Errors
     /// As [`Body::competence_record_at`].
@@ -4408,7 +4409,13 @@ impl Body {
                 continue;
             }
             for step in self.fac.0.atlas()?.affordances(s) {
-                let (ok, fail) = self.fac.0.atlas()?.edge_counts(&step.from, &step.action, &step.to)?;
+                // SECURITY: competence is what THIS machine did: an edge whose counts are still a peer pack's adds
+                // nothing (EMB-15, CWE-345). It is still read, so the returned count of edges does not change.
+                let (ok, fail) = self
+                    .fac
+                    .0
+                    .atlas()?
+                    .local_edge_counts(&step.from, &step.action, &step.to)?;
                 todo.push((ok, fail));
             }
         }

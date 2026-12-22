@@ -369,9 +369,13 @@ fn consensus_lists_what_k_publishers_really_share() {
     assert_eq!(save(&reader).unwrap()["agreeing"], 6);
     admin.publish_pack(&newer(1, &["menu:File", "menu:SaveAs"])).unwrap();
     assert_eq!(save(&reader).unwrap()["agreeing"], 5);
-    // A recipe that carries a value adds nothing (CWE-359).
+    // SECURITY: a recipe that carries a value is refused at the door (HTTP 400 with the rule's code) and adds
+    // nothing (CWE-359). Before the NXDB-92 fix the commons stored and served such a pack.
     let bad = recipe("renew-card", &["Call 555-123-4567 and ask for Anna", "Send it"]);
-    admin.publish_pack(&pack(46, T, "forms", "recipes", &bad)).unwrap();
+    assert_eq!(
+        admin.publish_pack(&pack(46, T, "forms", "recipes", &bad)).unwrap_err(),
+        "publish status 400: recipe_has_values_or_bad_step"
+    );
     assert_eq!(entries(&reader, Kind::Recipes, None)[0]["publishers"], 5);
     assert_eq!(reader.pack_consensus(Kind::Skills, Some("a b")).unwrap_err(), "bad_app");
 }
@@ -616,7 +620,7 @@ fn directory_pages_and_revocations() {
     let prefix = nxdb::serve_witness::REVOCATIONS_PREFIX;
     let sig = hex(list_key.sign(format!("{prefix}{list}").as_bytes()).as_ref());
     let doc = json!({"list": list, "sig": sig}).to_string();
-    nxdb::serve_witness::post_revocations(&d.0, doc.as_bytes(), &rk).unwrap();
+    nxdb::serve_witness::post_revocations(&d.0, doc.as_bytes(), &rk, t).unwrap();
     let (mut after, mut seen) = (None::<String>, Vec::new());
     loop {
         let (st, v) = e.find(&d.0, Some(&rk), &Query::default(), after.as_deref(), 1, t);

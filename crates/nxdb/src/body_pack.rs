@@ -664,10 +664,14 @@ pub fn verify_head(p: &Pack, trusted: &[String], own_key: Option<&str>, policy: 
     if h.merkle_scheme != MERKLE_SCHEME || h.created_at > now_ms() + SKEW_MS {
         return Err(err(BAD));
     }
-    check_app_fps(&h.apps, &h.app_fps)?;
-    if h.apps.is_empty() || h.apps.len() > 64 {
+    // SECURITY: every app of the head is an allow-listed id (CWE-20), as the P2P-AI Go reader requires. The count
+    // alone let a publisher sign a head with megabyte-long or free-text "app ids": the pack commons stored such a
+    // pack but could not read its own summary back (never listed, votes answer not_found), and the text reached
+    // listings and consensus answers (found by the NXDB-92 fuzz tests).
+    if h.apps.is_empty() || h.apps.len() > 64 || h.apps.iter().any(|a| crate::body_atlas::check_app(a).is_err()) {
         return Err(err(BAD));
     }
+    check_app_fps(&h.apps, &h.app_fps)?;
     // Segments: known names, strictly in Merkle order, no duplicates, sane sizes.
     let mut last: Option<usize> = None;
     let mut leaves = Vec::with_capacity(h.segments.len());
@@ -860,8 +864,20 @@ pub fn check_vocal(seg: &VocalSegment, now: i64) -> Result<usize, String> {
     Ok(seg.gestures.len())
 }
 
-/// Checks every v2 segment present in a pack whose head was verified (a v1 pack has none).
-fn check_v2(p: &Pack, h: &Head) -> Result<V2Counts, String> {
+/// Checks the CONTENT of every v2 segment present in a pack whose head was verified (a v1 pack has none): recipes
+/// ([`check_recipes`]), sounds ([`check_sounds`]) and vocal gestures ([`check_vocal`]), at the current time.
+/// Returns how many items each holds. Used by [`verify`] and [`import`], and by the pack commons at upload
+/// (`serve_packs::publish`).
+///
+/// # Security
+/// What a reader would refuse must not be stored and served by a commons either (CWE-359, NIST AC-3): a recipe
+/// with a person's values, or an item made from a voice without the speaker's signed, unexpired consent to share.
+/// The caller must have verified `h` from `p` and every segment text against it first.
+///
+/// # Errors
+/// `bad_pack`, `too_large`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`,
+/// `bad_consent`, `consent_expired`, `bad_signature` (the consent's).
+pub fn check_v2(p: &Pack, h: &Head) -> Result<V2Counts, String> {
     let now = now_ms();
     let mut c = V2Counts::default();
     if let Some(t) = p.segments.get("recipes") {
@@ -949,7 +965,9 @@ pub fn export(
     key: &Ed25519KeyPair,
     pq: Option<&PqKey>,
 ) -> Result<Pack, String> {
-    if apps.is_empty() || apps.len() > 64 {
+    // SECURITY: the head is built only from allow-listed app ids (CWE-20), the rule `verify_head` applies, so this
+    // machine never signs a pack that every reader refuses.
+    if apps.is_empty() || apps.len() > 64 || apps.iter().any(|a| crate::body_atlas::check_app(a).is_err()) {
         return Err(err("bad_app"));
     }
     let mut segs: BTreeMap<String, String> = BTreeMap::new();
@@ -1006,8 +1024,9 @@ pub fn export(
     sign_pack(head_text, segs, key, pq)
 }
 
-/// Verifies a pack in full without changing anything: signatures, publisher, head, every segment present, and
-/// every segment's content (atlas rows against `body`'s atlas, skills' shape, v2 items).
+/// Verifies a pack without changing anything: signatures, publisher, head, every segment text present against
+/// the head, and the content of the v2 segments ([`check_v2`]). The atlas and skills segments are checked against
+/// a body's own atlas only by [`import`], which needs that body.
 ///
 /// # Errors
 /// As [`verify_head`] and [`verify_segment`], plus `bad_pack`, `too_large`, v2 codes.

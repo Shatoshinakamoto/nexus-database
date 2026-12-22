@@ -87,6 +87,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb91-notebook-retrieval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-dbpedia.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-fact-eval.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-browse.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-ecosystem.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-labs.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-pages.html</loc></url>
@@ -121,6 +122,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/body-waits.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/body-world.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/code-graph.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/features/command-options.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/composer.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/convert.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/database-catalog.html</loc></url>

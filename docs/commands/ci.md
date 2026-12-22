@@ -34,15 +34,41 @@ Dangerous flags never used here: `cargo audit --ignore` without a reviewed reaso
 (would hide findings), `clippy -A` on whole lint groups.
 
 ## Fuzzing untrusted bytes
-`tests/fuzz_untrusted_bytes.rs` runs inside the `test` gate with a fixed seed: mutated partition files (NXDBPRT1),
-store files (router, edits, edit journal), embodied body journals and checkpoints, signature and key-rotation JSON and
-knowledge-branch commits must never panic, and an accepted partition must serve only its original bytes. Longer runs:
+Two test files run inside the `test` gate with a fixed seed. They share one harness, `tests/fuzz_common/mod.rs`.
+
+`tests/fuzz_untrusted_bytes.rs` (files): mutated partition files (NXDBPRT1), store files (router, edits, edit journal),
+embodied body journals and checkpoints, signature and key-rotation JSON and knowledge-branch commits must never panic,
+and an accepted partition must serve only its original bytes.
+
+`tests/fuzz_network_records.rs` (records that other computers send, NXDB-92): nine fuzz tests and six fixed ones.
+
+| Records | What is checked for every case |
+|---|---|
+| Pack files on import | The answer, the counts and the whole body afterwards equal those of a second program written from the rules. The body's own knowledge never changes, and what it exports later holds nothing of a peer |
+| Packs at the server's commons, consensus | Only packs that every reader accepts are stored. Each list equals one computed from scratch, before and after a restart |
+| Votes and warnings | Counts, scores, warnings and every refusal code equal the model, also after the files are read again |
+| Skill files (`skill import`) | Stored as written or not at all. Each imported skill then runs to an end; typed text never reaches the disk |
+| Adverts, reputation events, revocation lists | Status and code equal the model, with lists that change in between |
+| Tree heads and proofs of the receipt log | Every honest head of one log is taken, every fork is refused, and each proof fits one leaf only |
+
+Each case is honest, changed before it is signed, or damaged after it. The signed ones matter most: a reader has to
+stand up to a key it knows.
+
+| Variable | Type | Default | Meaning |
+|---|---|---|---|
+| `NXDB_FUZZ_ITERS` | decimal number | each test's own size | cases per test. Checks that a run reached every kind of answer apply from the usual size on, so a short run does not fail for being short |
+| `NXDB_FUZZ_SEED` | decimal number | 104372539626016 | the stream of cases. Another seed gives other cases; the same seed always gives the same ones |
+
+Any other text in one of the two means the default.
 
 ```bash
+# Longer runs, with the counts of each kind of answer
 NXDB_FUZZ_ITERS=20000 NXDB_FUZZ_SEED=42 cargo test --locked -p nxdb --test fuzz_untrusted_bytes -- --nocapture
+NXDB_FUZZ_ITERS=5000 cargo test --locked -p nxdb --test fuzz_network_records -- --nocapture
 ```
-A failure names the iteration and seeds to replay. 20,000 iterations per format took 70 s on 4 cloud cores
-(2026-12-20, no failures).
+A failure names the iteration and seeds to replay. `fuzz_untrusted_bytes`: 20,000 iterations per format took 70 s on 4
+cloud cores (2026-12-20, no failures). `fuzz_network_records`: the usual size takes 4 s in a debug build; it passed with
+20 seeds, and with 5,000 cases per test in 101 s (2026-12-22).
 
 ## Toolchain
 CI pins Rust 1.97.0 (`toolchain:` in each job). The runner's moving `stable` (1.100.1 on 2026-12-20) added clippy
