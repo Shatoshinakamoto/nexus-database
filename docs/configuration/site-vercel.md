@@ -63,6 +63,7 @@ Branch Tracking). While it is still `main`, a deployment of `site-live` is a pre
 | `/whitepaper(\.html)?` | `/learn/` | `false` | An address of an earlier version of the site. |
 | `/(api|tutorials|examples)\.html` | `/$1/` | `false` | An address of an earlier version of the site. |
 | `/example/(.*)` | `/examples/` | `false` | An address of an earlier version of the site. |
+| `/examples/apps/(guards-console\|snapshot-explorer)/(.*)` | `/examples/` | `false` | Two example apps removed on 2026-12-22: they called addresses that `nxdb serve` does not answer from another origin. |
 | `/lab/nxdb-runtime-guards(\.html)?` | `/lab/nxdb-guard-registry.html` | `false` | The lab was removed on 2026-12-22 because the routes it showed are not in this repository. The guard registry lab shows the guards that are. |
 
 `permanent: false` answers 307, so a redirect can be changed later without browsers remembering the old one.
@@ -72,15 +73,13 @@ Branch Tracking). While it is still `main`, a deployment of `site-live` is a pre
 | Paths (`source`) | Header | Value | What it does | Secure value | Reference |
 |---|---|---|---|---|---|
 | `/(.*)` | `X-Content-Type-Options` | `nosniff` | Browsers must not guess a file type, so a text file cannot be run as script. | `nosniff` | CWE-430, ASVS V14.4 |
-| `/(.*)` | `X-Frame-Options` | `DENY` | The page cannot be shown inside a frame on another site (clickjacking). | `DENY` (`SAMEORIGIN` only where the site frames its own example apps) | CWE-1021, ASVS V14.4 |
+| `/(.*)` | `X-Frame-Options` | `DENY` | The page cannot be shown inside a frame on another site (clickjacking). | `DENY` | CWE-1021, ASVS V14.4 |
 | `/(.*)` | `Referrer-Policy` | `strict-origin-when-cross-origin` | Other sites learn only the origin a visitor came from, not the page. | `strict-origin-when-cross-origin` or stricter | CWE-200, ASVS V14.4 |
 | `/(.*)` | `Cross-Origin-Opener-Policy` | `same-origin` | A window opened from another origin gets no handle on this page. | `same-origin` | CWE-1021 |
 | `/(.*)` | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()` | Camera, microphone, location, payment, USB and interest cohorts are off for the page and its frames. | every unused feature set to `()` | NIST CM-7 (least functionality) |
 | `/(.*)` | `Strict-Transport-Security` | `max-age=63072000; includeSubDomains` | Browsers use HTTPS only for two years. | `max-age` of at least one year | CWE-319, NIST SC-8, ASVS V14.4 |
-| `/(.*)` | `Content-Security-Policy` | `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'` | Only files from this site may load as script or style; no inline script or style runs. `connect-src` adds loopback so a page served from localhost can reach the reader's own engine. | `script-src 'self'; style-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'` | CWE-79, OWASP A03, ASVS V14.4 |
+| `/(.*)` | `Content-Security-Policy` | `default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'` | Only files from this site may load as script or style; no inline script or style runs. Pages connect to this site only (`connect-src 'self'`): until 2026-12-22 loopback addresses were allowed too, for two example apps that could never reach a server and are removed. | `script-src 'self'; style-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'` | CWE-79, OWASP A03, ASVS V14.4 |
 | `/diagrams/(.*)` | `Content-Security-Policy` | `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'` | Generated diagram files are plain SVG pictures with a style block inside. This rule lets that style apply and allows nothing else: no script, no network, no framing. | `script-src 'self'; style-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'` | CWE-79, OWASP A03, ASVS V14.4 |
-| `/examples/apps/(.*)` | `X-Frame-Options` | `SAMEORIGIN` | The example apps are shown in a frame on this site's own tutorial pages, so same-origin framing is allowed there and nowhere else. | `DENY` (`SAMEORIGIN` only where the site frames its own example apps) | CWE-1021, ASVS V14.4 |
-| `/examples/apps/(.*)` | `Content-Security-Policy` | `default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; frame-ancestors 'self'; base-uri 'self'; form-action 'none'` | The example apps may show pictures the reader's own engine returns (`blob:`), and may be framed by this site only. | `script-src 'self'; style-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'` | CWE-79, OWASP A03, ASVS V14.4 |
 | `/(assets|vendor|diagrams|screenshots)/(.*)` | `Cache-Control` | `public, max-age=3600, must-revalidate` | Static files are cached for an hour and then checked again, so a fix reaches readers within the hour. | short `max-age` with `must-revalidate` | none (availability) |
 
 A later rule adds to or replaces the header of an earlier rule for the paths it matches.
@@ -105,7 +104,7 @@ The comments are for this page only; remove them in a real file.
 ## How to change it safely
 
 1. Edit `site/vercel.json` on a branch.
-2. Run `node site/tools/check.mjs`. It fails if the Content-Security-Policy allows inline or remote script or style.
+2. Run `node site/tools/check.mjs`. It fails if the Content-Security-Policy allows inline or remote script or style, a connection to another address, or a sub-folder rule that is looser than the main one.
 3. To see a preview before merging, push the branch under the name `site-preview/<topic>`.
 4. Merge to `main`, wait for the `site-live` workflow and the deployment, then open the site and run `node site/tools/check-ecosystem.mjs --site database --live`
    ([command page](../commands/site-check-ecosystem.md)).

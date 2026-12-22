@@ -1,0 +1,52 @@
+<!doctype html>
+<!--
+  File: site/examples/apps/partition-reader/index.html
+  Purpose: a page that opens an NXDB partition file, draws what is inside and checks its SHA-256 hashes.
+  Trust boundary: a file the reader picks (untrusted) goes to this page and nowhere else.
+  Security: no inline script or style (CSP script-src 'self'; style-src 'self', ASVS V14.4); the page makes no
+            request except for its own files and the sample beside it; file text is shown with textContent (CWE-79).
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Open an NXDB partition file in your browser, see its segments and check every chunk against its SHA-256 hash.">
+<title>Partition reader · NEXUS Database</title>
+<link rel="stylesheet" href="../../../assets/site.css">
+<link rel="stylesheet" href="./style.css">
+<script src="../../../assets/theme.js"></script>
+</head>
+<body>
+<main class="reader">
+  <p><a href="../../partition-reader.html">Back to the example page</a></p>
+  <h1>Partition reader</h1>
+  <p>Open a <code>.nxdbp</code> file from your computer, or the small sample. The file is read by this page only. It is not uploaded.</p>
+  <div class="drop" id="drop">
+    <input class="file" id="file" type="file" accept=".nxdbp">
+    <label class="btn btn-primary" for="file">Choose a file</label>
+    <button class="btn" id="sample" type="button">Open the sample</button>
+    <span class="hint">or drop a file here</span>
+  </div>
+  <p class="result" id="status" role="status">No file is open.</p>
+  <section id="report" hidden>
+    <dl class="facts" id="facts"></dl>
+    <h2>The file, drawn to scale</h2>
+    <svg class="map" id="map" role="img" aria-label="Where the segments lie in the file" preserveAspectRatio="none"></svg>
+    <p class="hint">From left to right: the header with the manifest, then each segment. The gaps are padding that starts every segment on a boundary.</p>
+    <div class="actions">
+      <button class="btn btn-primary" id="check" type="button">Check every chunk</button>
+      <button class="btn" id="stop" type="button" disabled>Stop</button>
+      <button class="btn" id="damage" type="button">Change one byte</button>
+      <button class="btn" id="restore" type="button" disabled>Undo the change</button>
+    </div>
+    <p class="hint">"Change one byte" works on a copy in memory. The file on your computer stays as it is.</p>
+    <h2>Segments</h2>
+    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Kind</th><th>Bytes</th><th>Chunks</th><th>Content</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <h2 id="content-title">Content</h2>
+    <p class="hint" id="content-note">Choose "Show" on a segment. Its first chunk is checked before anything is shown.</p>
+    <pre class="content-view" id="content" tabindex="0"></pre>
+  </section>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

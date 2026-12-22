@@ -11,6 +11,14 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   a command, flag, link, constant or figure that does not exist, or that has no plain-words and no honest-status box.
 - `site/tools/package.json` and its lock file: the pinned packages of the site builder
   ([configuration/site-tools-package.md](configuration/site-tools-package.md)).
+- A partition reader for the browser: it opens a `.nxdbp` file, draws it and checks every chunk
+  ([features/partition-reader-web.md](features/partition-reader-web.md)).
+- The partition format page describes compressed segments (`frames`) and says how the segment kind is hashed
+  ([files/nxdb-partition-format.md](files/nxdb-partition-format.md)).
+
+### Removed
+- The example apps `guards-console` and `snapshot-explorer`. They called web routes that do not exist or a server that
+  answers no page of another origin. Their addresses lead to the examples page.
 
 ### Fixed
 - All diagrams of the reference pages are drawn. Before, 56 of them showed as raw text. The site check now refuses a
@@ -20,6 +28,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Security
 - The builder's scripts and the page sources are no longer published with the site
   ([configuration/site-vercelignore.md](configuration/site-vercelignore.md)).
+- Pages may connect to this site only (`connect-src 'self'`) and no page may be framed. The exceptions for the two
+  removed example apps are gone, and the site check refuses a looser rule for a sub-folder
+  ([configuration/site-vercel.md](configuration/site-vercel.md)).
 
 ## 2026-12-22 — Public site: home and roadmap pages from checked sources, and no private repository names
 

@@ -162,8 +162,8 @@ curl --cacert cert.pem -H "Authorization: Bearer $NXDB_SERVE_TOKEN" -H "Content-
   -d '{"query":"Where does Tomichi Creek flow?","budget":512}' https://nxdb.example:8787/v1/snapshot/query
 ```
 
-Browser pages (such as `site/examples/apps/snapshot-explorer`) cannot call `nxdb serve` directly: it sends no CORS
-headers and needs a bearer token. Call it from a server-side proxy on the same origin.
+Browser pages cannot call `nxdb serve` directly: it sends no CORS headers and needs a bearer token. Call it from a
+server-side proxy on the same origin.
 
 Behind a Cloudflare Tunnel connector on the same machine, plain HTTP on loopback is allowed
 (`nxdb serve ./store --addr 127.0.0.1:8787`); the tunnel provides TLS to the outside.

@@ -119,7 +119,7 @@ for (const p of eco.problems) {
   errors += 1;
 }
 
-// Response headers: the pages are written for `script-src 'self'; style-src 'self'` and loopback-only connections.
+// Response headers: the pages are written for `script-src 'self'; style-src 'self'; connect-src 'self'`.
 {
   const vercel = JSON.parse(readFileSync(join(SITE_DIR, 'vercel.json'), 'utf8'));
   const base = (vercel.headers || []).find((h) => h.source === '/(.*)');
@@ -131,10 +131,17 @@ for (const p of eco.problems) {
     // SECURITY: these assertions keep a later edit from quietly loosening the policy.
     if (dir('script-src').join(' ') !== "'self'") fail(`script-src must be 'self' only, found: ${dir('script-src').join(' ')}`);
     if (dir('style-src').join(' ') !== "'self'") fail(`style-src must be 'self' only, found: ${dir('style-src').join(' ')}`);
-    for (const src of dir('connect-src')) {
-      if (src !== "'self'" && !/^http:\/\/(127\.0\.0\.1|localhost):\*$/.test(src)) fail(`connect-src allows a non-loopback target: ${src}`);
-    }
+    // No page talks to another address. The two old example apps called a local `nxdb serve`, which answers no page
+    // of another origin (it sends no CORS headers), so the loopback entries they needed are gone.
+    if (dir('connect-src').join(' ') !== "'self'") fail(`connect-src must be 'self' only, found: ${dir('connect-src').join(' ')}`);
     if (!dir('frame-ancestors').includes("'none'")) fail("frame-ancestors must be 'none' for pages");
+  }
+  // SECURITY: a rule for a sub-folder may only be stricter: today the diagram files are the one place with a rule of
+  // their own, and it allows no script and no connection at all (CWE-693).
+  for (const h of (vercel.headers || []).filter((x) => x !== base)) {
+    const own = (h.headers.find((x) => x.key === 'Content-Security-Policy') || {}).value;
+    if (own && !own.startsWith("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")) fail(`${h.source} loosens the Content-Security-Policy`);
+    if (h.headers.some((x) => x.key === 'X-Frame-Options' && x.value !== 'DENY')) fail(`${h.source} allows framing`);
   }
 }
 
