@@ -29,6 +29,7 @@
     </div>
   </div>
 </header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
 <nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Verification Archive <span class="count">1</span></summary><ul><li><a href="../test-history/index.html" aria-current="page">TestHistory Ledger</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -41,13 +42,13 @@
 
 <div class="stats">
   <span class="stat"><b>278 / 278</b> Rust unit tests passing</span>
-  <span class="stat"><b>213</b> JSON benchmark artifacts</span>
+  <span class="stat"><b>241</b> JSON benchmark artifacts</span>
   <span class="stat"><b>43 / 43</b> TwIL-8B partitions bit-exact</span>
   <span class="stat"><b>0.0</b> RX 7900 XT Vulkan max_abs_error</span>
 </div>
 
 <h2 id="recorded-verification-runs">Recorded Verification Runs</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Date</th><th>Area / Gate</th><th>Command Executed</th><th>Verdict &amp; Key Evidence</th></tr></thead>
   <tbody>
     <tr><td>2026-12-17</td><td>Full Workspace Unit Suite</td><td><code>cargo test --manifest-path Cargo.toml --lib</code></td><td><strong>PASS</strong> &middot; <strong>278 passed, 0 failed</strong> (includes <code>NXDB-11</code> MoE placement, <code>NXDB-38k</code> learned open fail-closed, <code>NXDB-58.*</code> waves 1–4).</td></tr>
@@ -59,7 +60,7 @@
     <tr><td>2026-12-15</td><td>Embodied Faculties Waves 1–4 (<code>NXDB-58.*</code>)</td><td><code>docs/research/data/nxdb58/*.json</code></td><td><strong>PASS</strong> &middot; 25 JSON comparative runs across trails, code graph, competence, skills, folds, small-sample waits, done-gates, and explain.</td></tr>
     <tr><td>2026-12-14</td><td>241k DBpedia &amp; Chat Hook (<code>NXDB-34 / 39</code>)</td><td><code>docs/research/data/nxdb39/*.json</code></td><td><strong>PASS</strong> &middot; 20 s build, 99.1% known-item hit, 94/100 chat eval accuracy.</td></tr>
   </tbody>
-</table>
+</table></div>
 
 </article>
 
@@ -73,9 +74,9 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (135)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (210)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
-    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>
 </footer>
 <dialog class="search-dialog" id="search-dialog" aria-label="Search">

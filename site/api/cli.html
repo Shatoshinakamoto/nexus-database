@@ -29,6 +29,7 @@
     </div>
   </div>
 </header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
 <nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>API Surfaces <span class="count">5</span></summary><ul><li><a href="../api/index.html">API &amp; Developer Reference</a></li><li><a href="../api/cli.html" aria-current="page">nxdb CLI Reference</a></li><li><a href="../api/mcp.html">MCP Stdio Server Tools</a></li><li><a href="../api/http.html">HTTP Endpoints (Runtime &amp; Snapshot Server)</a></li><li><a href="../api/rust-crate.html">nxdb Rust Crate Modules</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -39,7 +40,7 @@
 <h1><code>nxdb</code> CLI Reference</h1>
 <p>Full source specification: <a href="../reference/commands/nxdb.html"><code>docs/commands/nxdb.md</code></a>.</p>
 <h2 id="storage-amp-physics-commands">Storage &amp; Physics Commands</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Command</th><th>Purpose &amp; Key Flags</th></tr></thead>
   <tbody>
     <tr><td><code>nxdb detect &lt;path&gt;</code></td><td>Maps a directory or drive path to physical disk ID (<code>pd0</code>, <code>pd1</code>, …), bus type, and media class (<code>nvme</code>, <code>ssd</code>, <code>hdd</code>).</td></tr>
@@ -47,9 +48,9 @@
     <tr><td><code>nxdb plan &lt;input.json&gt;</code></td><td>Assigns stores, sketches, and model partitions across RAM, NVMe, and HDD under tier load and wear ceilings.</td></tr>
     <tr><td><code>nxdb bound --model &lt;id&gt; --machine &lt;id&gt; [--hit 0.85]</code></td><td>Computes theoretical token/s lower bounds from active FLOPs, RAM bandwidth, and NVMe/PCIe throughput.</td></tr>
   </tbody>
-</table>
+</table></div>
 <h2 id="knowledge-store-amp-focal-composition-commands">Knowledge Store &amp; Focal Composition Commands</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Command</th><th>Purpose &amp; Key Flags</th></tr></thead>
   <tbody>
     <tr><td><code>nxdb store build &lt;input.jsonl&gt; &lt;dir&gt;</code></td><td>Builds chunked <code>NXDBPRT1</code> partitions, catalog root, and word-pair Bloom sketches.</td></tr>
@@ -60,9 +61,9 @@
     <tr><td><code>nxdb store forget &lt;dir&gt; &lt;doc_id&gt;</code></td><td>Marks a document tombstoned immediately in lazy edit tables and strips its bytes on next compaction.</td></tr>
     <tr><td><code>nxdb store compact &lt;dir&gt;</code></td><td>Folds commit journal edits into fresh Merkle-verified partitions within daily TBW wear budget.</td></tr>
   </tbody>
-</table>
+</table></div>
 <h2 id="model-container-amp-server-commands">Model Container &amp; Server Commands</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Command</th><th>Purpose &amp; Key Flags</th></tr></thead>
   <tbody>
     <tr><td><code>nxdb model import &lt;src.gguf|safetensors&gt; &lt;out_dir&gt;</code></td><td>Losslessly converts model weights into aligned <code>NXDB-60</code> partitions + catalog manifest.</td></tr>
@@ -71,7 +72,7 @@
     <tr><td><code>nxdb mcp --store &lt;dir&gt; [--body &lt;dir&gt;] [--allow-write]</code></td><td>Runs the JSON-RPC 2.0 MCP server over stdio.</td></tr>
     <tr><td><code>nxdb serve &lt;dir&gt; [--listen 127.0.0.1:7440]</code></td><td>Serves read-only snapshot queries and Merkle-verified byte ranges over loopback HTTP.</td></tr>
   </tbody>
-</table>
+</table></div>
 </article>
 
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../api/index.html"><span>Previous</span>API &amp; Developer Reference</a><a class="pager-next" href="../api/mcp.html"><span>Next</span>MCP Stdio Server Tools</a></nav>
@@ -84,9 +85,9 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (135)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (210)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
-    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>
 </footer>
 <dialog class="search-dialog" id="search-dialog" aria-label="Search">

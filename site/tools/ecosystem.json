@@ -1,0 +1,90 @@
+{
+  "format": "nexus-ecosystem-v1",
+  "updated": "2026-12-22",
+  "sites": [
+    {
+      "id": "engine",
+      "name": "NEXUS Engine",
+      "short": "Engine",
+      "kicker": "Core runtime",
+      "summary": "Local-first AI runtime in Rust: a native model runtime, an OpenAI- and Ollama-compatible proxy, the .nxm and .dbrt model formats, and a desktop app.",
+      "docs": "https://nexus-engine-docs-sigma.vercel.app/",
+      "repo": "https://github.com/Shatoshinakamoto/nexus-engine",
+      "licence": "MIT OR Apache-2.0",
+      "paths": {
+        "lab": "lab/",
+        "guides": "learn/",
+        "tutorials": "tutorials/",
+        "examples": "examples/",
+        "api": "api/",
+        "reference": "reference/",
+        "benchmarks": "benchmarks/",
+        "tests": "test-history/",
+        "roadmap": "roadmap/",
+        "credits": "learn/credits.html"
+      }
+    },
+    {
+      "id": "database",
+      "name": "NEXUS Database",
+      "short": "Database",
+      "kicker": "Storage and knowledge",
+      "summary": "The nxdb database in Rust: hash-checked partitions for knowledge and model data, per-drive write-wear budgets, safety guards, and the embodied-memory faculties.",
+      "docs": "https://nexus-database-docs.vercel.app/",
+      "repo": "https://github.com/Shatoshinakamoto/nexus-database",
+      "licence": "MIT OR Apache-2.0",
+      "paths": {
+        "lab": "lab/",
+        "guides": "learn/",
+        "tutorials": "tutorials/",
+        "examples": "examples/",
+        "api": "api/",
+        "reference": "reference/",
+        "benchmarks": "benchmarks/",
+        "tests": "test-history/",
+        "roadmap": "roadmap/",
+        "credits": "learn/credits.html"
+      }
+    },
+    {
+      "id": "p2p",
+      "name": "NEXUS P2P Network",
+      "short": "P2P Network",
+      "kicker": "Peer network",
+      "summary": "Federated Go gateways and compute nodes in several languages: accounts, trust tiers, NAT traversal, sandboxes, and inference shared across peers.",
+      "docs": "https://p2p-ai-docs.vercel.app/",
+      "repo": "https://github.com/Shatoshinakamoto/nexus-p2p-network",
+      "licence": "Apache-2.0",
+      "paths": {
+        "lab": "lab/",
+        "guides": "learn/",
+        "tutorials": "tutorials/",
+        "examples": "examples/",
+        "api": "api/",
+        "reference": "reference/",
+        "benchmarks": "benchmarks/",
+        "tests": "test-history/",
+        "roadmap": "roadmap/",
+        "credits": "learn/credits.html"
+      }
+    },
+    {
+      "id": "ide",
+      "name": "NEXUS P2P IDE",
+      "short": "IDE",
+      "kicker": "Agentic IDE",
+      "summary": "Code editor built with Rust, Tauri and Monaco: built-in AI agents, review of every change before it is written, sandboxed test runs, and Open VSX extensions.",
+      "docs": "https://nexus-p2p-ide-docs.vercel.app/",
+      "repo": "https://github.com/Shatoshinakamoto/nexus-p2p-ide",
+      "licence": "Apache-2.0",
+      "paths": {
+        "lab": "visuals/",
+        "guides": "docs/",
+        "tutorials": "tutorials/",
+        "examples": "examples/",
+        "roadmap": "roadmap/",
+        "credits": "credits/"
+      }
+    }
+  ]
+}

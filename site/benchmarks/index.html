@@ -29,6 +29,7 @@
     </div>
   </div>
 </header>
+<nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
 <nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Benchmarks <span class="count">1</span></summary><ul><li><a href="../benchmarks/index.html" aria-current="page">All Benchmarks &amp; Hardware Runs</a></li></ul></details></nav>
 <main id="main" class="main">
@@ -37,10 +38,10 @@
 <article class="content prose">
 
 <h1>Benchmarks &amp; Hardware Measurements</h1>
-<p>Every benchmark below is backed by raw JSON output files committed under <a href="../reference/index.html"><code>docs/research/data/</code></a> (<strong>213 JSON result files</strong>) plus live Windows 11 desktop verification runs.</p>
+<p>Every benchmark below is backed by raw JSON output files committed under <a href="../reference/index.html"><code>docs/research/data/</code></a> (<strong>241 JSON result files</strong>) plus live Windows 11 desktop verification runs.</p>
 
 <h2 id="1-241k-dbpedia-head-to-head-nxdb-vs-legacy-catdb-nxdb-34-39-">1. 241k DBpedia Head-to-Head: <code>nxdb</code> vs Legacy <code>catdb</code> (<code>NXDB-34 / 39</code>)</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Benchmark Metric</th><th>Legacy <code>catdb</code></th><th><code>nxdb</code></th><th>Measured Improvement</th><th>Evidence Doc</th></tr></thead>
   <tbody>
     <tr><td>Full corpus build time (241k articles)</td><td>35 min</td><td><strong>20.0 s</strong></td><td><strong>105&times; faster</strong></td><td><a href="../reference/research/nxdb34-vs-catdb.html"><code>nxdb34-vs-catdb.md</code></a></td></tr>
@@ -49,30 +50,30 @@
     <tr><td>100-prompt LLM chat-hook accuracy</td><td>57 / 100</td><td><strong>94 / 100</strong></td><td><strong>+37 points</strong></td><td><a href="../reference/research/nxdb39-chat-hook.html"><code>nxdb39-chat-hook.md</code></a></td></tr>
     <tr><td>Cold bit-sliced NVMe sketch route p50</td><td>Unbounded RAM</td><td><strong>4.9 ms</strong></td><td>Strict RAM ceiling</td><td><a href="../reference/research/nxdb5c-sliced-sketch.html"><code>nxdb5c-sliced-sketch.md</code></a></td></tr>
   </tbody>
-</table>
+</table></div>
 
 <h2 id="2-live-write-amp-open-latency-progression-nxdb-36-amp-nxdb-38ej-">2. Live Write &amp; Open Latency Progression (<code>NXDB-36 &amp; NXDB-38e..j</code>)</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Optimization Stage</th><th>Key Mechanism</th><th>Measured Result</th><th>Report</th></tr></thead>
   <tbody>
     <tr><td><code>NXDB-36</code> Fast Open</td><td>Lazy partition header map + deferred sketch mmap</td><td>Sub-10 ms cold store open on 241k corpus</td><td><a href="../reference/research/nxdb36-fast-open.html"><code>nxdb36-fast-open.md</code></a></td></tr>
     <tr><td><code>NXDB-38e</code> Commit Journal</td><td>Append-only CRC/SHA journal replacing partition rewrite</td><td>Order-of-magnitude write amplification cut</td><td><a href="../reference/research/nxdb38e-commit-journal.html"><code>nxdb38e-commit-journal.md</code></a></td></tr>
     <tr><td><code>NXDB-38g..j</code> Lazy Edit Tables</td><td>Flat remember + lazy word index + lazy router delta</td><td><strong>1.4 ms p50</strong> durable one-shot <code>teach</code> / <code>remember</code></td><td><a href="../reference/research/nxdb38j-lazy-edit-tables.html"><code>nxdb38j-lazy-edit-tables.md</code></a></td></tr>
   </tbody>
-</table>
+</table></div>
 
 <h2 id="3-embodied-ai-faculties-nxdb-vs-nexus-embodb-nxdb-58-">3. Embodied AI Faculties: <code>nxdb</code> vs <code>nexus-embodb</code> (<code>NXDB-58.*</code>)</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>Faculty Study</th><th>Comparison Target</th><th>Outcome</th><th>Report</th></tr></thead>
   <tbody>
     <tr><td>Wave 1 Trails &amp; Journal Bytes (<code>58.0b / 58.1b</code>)</td><td>1k &amp; 10k trail records vs SQLite <code>embodb</code></td><td>Compact binary frames + folded checkpoints cut p99 write tail &amp; disk bytes</td><td><a href="../reference/research/nxdb58-body-wave1.html"><code>nxdb58-body-wave1.md</code></a></td></tr>
     <tr><td>Code Graph Indexing (<code>58.3b..d</code>)</td><td>Symbol/edge adjacency lookup vs <code>embodb</code></td><td>Direct keyed-block adjacency slices eliminate multi-join overhead</td><td><a href="../reference/research/nxdb58-code-graph.html"><code>nxdb58-code-graph.md</code></a></td></tr>
     <tr><td>Small-Sample Waits (<code>58.30 / 58.30b</code>)</td><td>Order-statistic p90 wait estimator</td><td>Accurate settle bounds from &le;12 observations without normal-distribution assumptions</td><td><a href="../reference/research/nxdb58-small-sample-waits.html"><code>nxdb58-small-sample-waits.md</code></a></td></tr>
   </tbody>
-</table>
+</table></div>
 
 <h2 id="4-windows-11-desktop-hardware-benchmarks-ryzen-9-5900x-rx-7900-xt-nvmehdd">4. Windows 11 Desktop Hardware Benchmarks (Ryzen 9 5900X + RX 7900 XT + NVMe/HDD)</h2>
-<table>
+<div class="table-wrap"><table>
   <thead><tr><th>PC Check ID</th><th>Hardware Target</th><th>Measured Result</th></tr></thead>
   <tbody>
     <tr><td><code>NXDB-PC-1 / 6</code></td><td>NVMe <code>pd1</code> vs Spinning HDD <code>pd0</code></td><td>NVMe <code>997 &mu;s</code> p50 / <code>1,153.9 &mu;s</code> p95; HDD <code>13,815.9 &mu;s</code> p95 &rarr; planner sets <code>avoid_random: true</code> on <code>pd0</code></td></tr>
@@ -81,7 +82,7 @@
     <tr><td><code>NXDB-PC-4</code></td><td>Radeon RX 7900 XT (Vulkan)</td><td><code>nexus-runtime gpu-test</code> passed with <code>max_abs_error: 0.0</code> under GPU safety guardrails</td></tr>
     <tr><td><code>NXDB-PC-3</code></td><td>DeepSeek-V3 671B MoE Roofline (<code>--hit 0.85</code>)</td><td><code>nxdb bound</code> verified <code>2.357 tok/s</code> desktop ceiling at 85% RAM expert hit rate</td></tr>
   </tbody>
-</table>
+</table></div>
 
 </article>
 
@@ -95,9 +96,9 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (135)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (210)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
-    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+    <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>
 </footer>
 <dialog class="search-dialog" id="search-dialog" aria-label="Search">

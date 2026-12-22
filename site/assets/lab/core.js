@@ -269,8 +269,18 @@ export class LabPlayer {
     const h = this.stage.clientHeight || 400;
     this.w = w; this.h = h;
     this.camera.aspect = w / h;
-    // On a narrow stage pull back so the whole scene stays in view.
-    this.camera.zoom = clamp(w / 760, 0.55, 1);
+    // Scenes are laid out for a stage about one and a half times as wide as it is tall. On a taller stage (a phone)
+    // pull back just far enough that the same width of the scene stays in view. The earlier rule went by pixel width
+    // alone and made scenes on a phone about a fifth smaller than they had to be.
+    this.camera.zoom = clamp((w / h) / 1.55, 0.5, 1);
+    // Labels use a slightly smaller type on a narrow stage (see site.css), so more of them fit beside their objects.
+    const narrow = w < 520;
+    if (this.labelLayer && this.narrow !== narrow) {
+      this.narrow = narrow;
+      this.labelLayer.classList.toggle('is-narrow', narrow);
+      // The type size changed, so every label has to be measured again.
+      for (const rec of this.labels.values()) rec.size = null;
+    }
     this.camera.updateProjectionMatrix();
     if (this.renderer) this.renderer.setSize(w, h, false);
     this.dirty = true;
@@ -317,6 +327,13 @@ export class LabPlayer {
       m.add(e);
     }
     return m;
+  }
+
+  /** A sphere mesh using the theme material cache. */
+  sphere(r, matName, o = {}) {
+    const seg = o.segments || 16;
+    const g = new THREE.SphereGeometry(r, seg, seg);
+    return new THREE.Mesh(g, this.mat(matName, o));
   }
 
   /** Set a mesh's colour token (material swap from the cache). */
@@ -494,18 +511,99 @@ export class LabPlayer {
     this.renderer.render(this.scene, this.camera);
     // Project labels after the render, with the same camera.
     const v = new THREE.Vector3();
+    const live = [];
     for (const rec of this.labels.values()) {
       if (!rec.shown) { if (!rec.node.hidden) rec.node.hidden = true; continue; }
       v.copy(rec.pos).project(this.camera);
       const off = v.z > 1 || v.x < -1.15 || v.x > 1.15 || v.y < -1.15 || v.y > 1.15;
       if (off) { if (!rec.node.hidden) rec.node.hidden = true; continue; }
       if (rec.node.hidden) rec.node.hidden = false;
-      const x = (v.x * 0.5 + 0.5) * this.w;
-      const y = (-v.y * 0.5 + 0.5) * this.h;
-      // CSSOM writes are allowed by the CSP (only style attributes in markup are blocked).
-      rec.node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+      rec.x = (v.x * 0.5 + 0.5) * this.w;
+      rec.y = (-v.y * 0.5 + 0.5) * this.h;
+      live.push(rec);
     }
+    this.placeLabels(live);
     this.dirty = false;
+  }
+
+  /**
+   * Put the visible labels on the stage so that no two cover each other and none hangs over the edge.
+   *
+   * A label wants to sit on the 3D point it names. Labels are placed one by one, the important ones first; a label
+   * that would cover one already placed moves a line up or down (or sideways), then drops its second line, and is
+   * hidden only when no free place is left. Moving labels ("packets") are placed last, so they step around the
+   * fixed ones instead of pushing them about. Without this, a phone-sized stage shows labels printed on top of
+   * each other.
+   *
+   * @param {Array<object>} live label records with `x`, `y` (wanted centre in stage pixels)
+   * Security: reads label sizes and writes CSSOM transforms and classes only; no markup is built (CWE-79).
+   *           The work is bounded: at most 18 tries per label (CWE-400).
+   */
+  placeLabels(live) {
+    if (!live.length) return;
+    const W = this.w;
+    const H = this.h;
+    // Sizes change only when a label's text or class changes; measure those once (one layout read per change).
+    for (const rec of live) {
+      if (!rec.size || rec.sizeKey !== `${rec.text}|${rec.subText}|${rec.cls}`) {
+        rec.node.classList.remove('is-tight');
+        rec.tight = false;
+        const full = [rec.node.offsetWidth, rec.node.offsetHeight];
+        let tight = full;
+        if (rec.subText) {
+          rec.node.classList.add('is-tight');
+          tight = [rec.node.offsetWidth, rec.node.offsetHeight];
+          rec.node.classList.remove('is-tight');
+        }
+        rec.size = { full, tight };
+        rec.sizeKey = `${rec.text}|${rec.subText}|${rec.cls}`;
+      }
+    }
+    const rank = (rec) => {
+      if (/\bpacket\b/.test(rec.cls)) return 4;
+      if (/\b(hot|bad|warn|good)\b/.test(rec.cls)) return 0;
+      if (/\btitle\b/.test(rec.cls)) return 3;
+      if (/\bplain\b/.test(rec.cls)) return 2;
+      return 1;
+    };
+    const order = live.map((rec, i) => ({ rec, i, r: rank(rec) })).sort((a, b) => a.r - b.r || a.i - b.i);
+    const placed = [];
+    const GAP = 2;
+    // The hint line at the bottom of the stage is text too: labels keep off it. Its height is read when the stage
+    // size changes (it wraps to two lines on a phone).
+    if (this.hint && this.hintFor !== `${W}x${H}`) {
+      this.hintFor = `${W}x${H}`;
+      this.hintBox = this.hint.offsetHeight ? [this.hint.offsetLeft, this.hint.offsetTop, this.hint.offsetLeft + this.hint.offsetWidth, this.hint.offsetTop + this.hint.offsetHeight] : null;
+    }
+    if (this.hintBox) placed.push(this.hintBox);
+    const hits = (x0, y0, x1, y1) => placed.some((p) => x0 < p[2] + GAP && x1 > p[0] - GAP && y0 < p[3] + GAP && y1 > p[1] - GAP);
+    for (const { rec } of order) {
+      const lineH = rec.size.full[1] + GAP + 1;
+      // Wanted place first. A label gives up its second line before it moves away from the thing it names, and it
+      // moves at most three lines up or down (or one label width sideways) before it is hidden.
+      const steps = [[0, 0], [0, -1], [0, 1], [0, -2], [0, 2], [-1, 0], [1, 0], [0, -3], [0, 3]];
+      const kinds = rec.subText ? [false, true] : [false];
+      let done = false;
+      for (const [sx, sy] of steps) {
+        for (const tight of kinds) {
+          const [w, h] = tight ? rec.size.tight : rec.size.full;
+          // Keep the whole label on the stage: clamp its centre.
+          const cx = clamp(rec.x + sx * (w + 8), w / 2 + 2, Math.max(w / 2 + 2, W - w / 2 - 2));
+          const cy = clamp(rec.y + sy * lineH, h / 2 + 2, Math.max(h / 2 + 2, H - h / 2 - 2));
+          const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+          if (hits(box[0], box[1], box[2], box[3])) continue;
+          placed.push(box);
+          if (rec.tight !== tight) { rec.tight = tight; rec.node.classList.toggle('is-tight', tight); }
+          if (rec.crowded) { rec.crowded = false; rec.node.classList.remove('is-crowded'); }
+          // CSSOM writes are allowed by the CSP (only style attributes in markup are blocked).
+          rec.node.style.transform = `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) translate(-50%, -50%)`;
+          done = true;
+          break;
+        }
+        if (done) break;
+      }
+      if (!done && !rec.crowded) { rec.crowded = true; rec.node.classList.add('is-crowded'); }
+    }
   }
 
   /* ---------- side panel ---------- */

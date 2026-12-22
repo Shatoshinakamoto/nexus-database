@@ -51,6 +51,10 @@ img { max-width: 100%; height: auto; }
 code, kbd, pre, .mono { font-family: var(--mono); }
 code { font-size: .875em; background: var(--surface-2); border-radius: 5px; padding: .1em .36em; overflow-wrap: anywhere; }
 pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
+/* A code block never makes the page wider than the screen: it scrolls inside its own box. A bare <pre> (one that
+   is not inside a .code frame) also gets the code-block look. */
+.prose pre { max-width: 100%; overflow-x: auto; }
+.prose > pre { padding: 14px 16px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.55; }
 kbd { font-size: .78em; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; padding: .05em .4em; background: var(--surface); }
 hr { border: 0; border-top: 1px solid var(--border); margin: 2rem 0; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
@@ -126,12 +130,28 @@ html[data-layout="doc"] body[data-notoc] .content { max-width: 1080px; }
 .pager a span { display: block; font-size: .74rem; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .pager-next { text-align: right; }
 
+/* Project bar: one link to each public NEXUS documentation site, built from tools/ecosystem.json. It sits under
+   the sticky header and scrolls away with the page, so no sticky offset on the page depends on it. */
+.eco { background: var(--bg); border-bottom: 1px solid var(--border); font-size: .8rem; }
+.eco-in { max-width: 1560px; margin: 0 auto; padding: 0 20px; min-height: 32px; display: flex; align-items: center; gap: 2px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.eco-h { color: var(--muted); font: 600 .68rem/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; margin-right: 10px; }
+.eco-link { color: var(--text-2); padding: 4px 9px; border-radius: 6px; }
+.eco-link:hover { color: var(--text); background: var(--surface-2); text-decoration: none; }
+.eco-link.is-here { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+
 .foot { border-top: 1px solid var(--border); background: var(--bg-2); margin-top: 40px; }
 .foot-in { max-width: 1240px; margin: 0 auto; padding: 36px 24px 48px; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 28px; font-size: .9rem; color: var(--text-2); }
 .foot-col a { display: block; color: var(--text-2); padding: 2px 0; }
 .foot-h, .foot-brand { font-weight: 700; color: var(--text); margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
 .foot-meta { color: var(--muted); font-size: .82rem; }
+.foot-col .foot-meta a { display: inline; padding: 0; text-decoration: underline; }
 .foot-col p { margin: 0 0 10px; }
+/* Ecosystem footer column: a full-width row with one group per sister site (docs, visual lab, source). */
+.foot-col-eco { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 40px; border-top: 1px solid var(--border); padding-top: 20px; }
+.foot-col-eco .foot-h { flex: 0 0 100%; margin: 0 0 2px; }
+.foot-col-eco .foot-eco { margin: 0; }
+.foot-eco b { display: block; color: var(--text); font-weight: 600; }
+.foot-col .foot-eco a { display: inline-block; margin-right: 12px; }
 
 /* ------------------------------------------------------------------ prose */
 .prose h1 { font-size: clamp(1.8rem, 1.2rem + 1.6vw, 2.5rem); line-height: 1.15; margin: 0 0 .5em; letter-spacing: -.015em; }
@@ -292,8 +312,11 @@ math { font-size: 1.08em; }
 .hero { padding: 34px 0 10px; }
 .hero h1 { font-size: clamp(2.2rem, 1.2rem + 3.4vw, 3.7rem); max-width: 17ch; margin-bottom: .35em; }
 .hero .lead { font-size: 1.22rem; }
+/* The Markdown builder wraps the hero links in one paragraph; `display: contents` makes each link a flex item, so
+   the buttons wrap as whole buttons on a phone instead of breaking in the middle and overlapping. */
 .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 6px; }
-.hero-actions a { padding: 10px 18px; border-radius: 9px; font-weight: 650; border: 1px solid var(--border-strong); color: var(--text); background: var(--surface); }
+.hero-actions > p { display: contents; }
+.hero-actions a { display: inline-block; padding: 10px 18px; border-radius: 9px; font-weight: 650; border: 1px solid var(--border-strong); color: var(--text); background: var(--surface); }
 .hero-actions a:first-child { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .hero-actions a:hover { text-decoration: none; border-color: var(--accent); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 22px 0 1.6em; }
@@ -441,6 +464,11 @@ tr:target td { background: var(--accent-soft); }
 .lab-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .lab-label { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 11.5px/1.25 var(--font); color: var(--text); background: color-mix(in srgb, var(--bg) 78%, transparent); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; will-change: transform; text-align: center; }
 .lab-label small { display: block; font: 500 10.5px/1.2 var(--mono); color: var(--text-2); }
+/* Set by the lab player when labels would cover each other: first the second line goes, then the label. */
+.lab-label.is-tight small { display: none; }
+.lab-label.is-crowded { visibility: hidden; }
+.lab-labels.is-narrow .lab-label { font-size: 10.5px; padding: 1px 4px; }
+.lab-labels.is-narrow .lab-label small { font-size: 10px; }
 .lab-label.is-plain { background: none; border: 0; text-shadow: 0 1px 3px var(--bg), 0 0 6px var(--bg); }
 .lab-label.is-title { font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); background: none; border: 0; }
 .lab-label.is-hot { border-color: var(--accent); color: var(--accent); }
@@ -531,6 +559,8 @@ tr:target td { background: var(--accent-soft); }
   .primary { display: none; position: fixed; inset: var(--top) 0 auto 0; flex-direction: column; background: var(--bg-2); border-bottom: 1px solid var(--border); padding: 10px 14px 16px; z-index: 35; }
   .primary.is-open { display: flex; }
   .top-in { gap: 10px; padding: 0 12px; }
+  .eco-in { padding: 0 8px; }
+  .eco-h { display: none; }
   .top-tools { margin-left: auto; }
   .search-btn { min-width: 0; }
   .search-txt, .search-btn kbd, .gh { display: none; }
@@ -546,7 +576,7 @@ tr:target td { background: var(--accent-soft); }
   .card, .cards > p > a { transition: none; }
 }
 @media print {
-  .top, .side, .toc, .foot, .pager, .copy, .live-actions, .api-tools, .lab-bar { display: none !important; }
+  .top, .eco, .side, .toc, .foot, .pager, .copy, .live-actions, .api-tools, .lab-bar { display: none !important; }
   .shell { display: block; }
   .main { padding: 0; }
 }

@@ -17,6 +17,7 @@ import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { loadEcosystem, ecoBar, ecoFooter, ecoHome, ecoCredits } from './ecosystem.mjs';
 
 const TOOLS_DIR = dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = resolve(TOOLS_DIR, '..');
@@ -37,7 +38,18 @@ let BUILD_COMMIT = 'HEAD';
 try {
   BUILD_COMMIT = execSync('git rev-parse --short HEAD', { cwd: REPO_DIR, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'HEAD';
 } catch { /* fallback */ }
-const BUILD_DATE = '2026-12-17';
+// The build date is the date of the commit the site is built from, so a rebuild of the same commit gives the same
+// pages and the date can never fall behind the content (it used to be a fixed string that went stale).
+let BUILD_DATE = 'unknown date';
+try {
+  const d = execSync('git log -1 --format=%cs HEAD', { cwd: REPO_DIR, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  // SECURITY: only a plain date is accepted from the command output before it is printed on pages (CWE-20).
+  if (/^\d{4}-\d{2}-\d{2}$/.test(d)) BUILD_DATE = d;
+} catch { /* keep the fallback */ }
+
+/** The shared list of public NEXUS sites (validated on load); this site's id in it is `database`. */
+const ECO = loadEcosystem();
+const ECO_ID = 'database';
 
 const SITE_CFG = {
   name: 'NEXUS Database',
@@ -340,6 +352,17 @@ function renderToc(entries) {
   return `<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul>${items}</ul></nav>`;
 }
 
+/**
+ * Put every table that is not already inside a `.table-wrap` into one, so a wide table scrolls sideways inside
+ * its own box on a phone instead of making the whole page wider than the screen.
+ * @param {string} html a rendered page body
+ * @returns {string} the same body with bare tables wrapped
+ * Security: only adds a fixed wrapper element; no page text is interpreted (CWE-79 not affected).
+ */
+function wrapTables(html) {
+  return html.replace(/(<div class="table-wrap">\s*)?<table\b[\s\S]*?<\/table>/g, (m, pre) => (pre ? m : `<div class="table-wrap">${m}</div>`));
+}
+
 function renderPage(page, groups) {
   const root = rootOf(page.url);
   const logoImg = `<img src="${escAttr(root)}assets/logo.png" alt="" class="logo-mark" width="28" height="28">`;
@@ -394,13 +417,14 @@ function renderPage(page, groups) {
     </div>
   </div>
 </header>
+${ecoBar(ECO, ECO_ID, root)}
 <div class="shell">
 ${side}
 <main id="main" class="main">
 ${side ? '<button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>' : ''}
 ${crumbs ? `<p class="crumbs">${crumbs}</p>` : ''}
 <article class="content prose">
-${page.html}
+${wrapTables(page.html)}
 </article>
 ${source}
 ${pager}
@@ -415,7 +439,7 @@ ${tocHtml}
     <div class="foot-col"><p class="foot-h">Learn</p><a href="${root}learn/index.html">Architecture guides</a><a href="${root}tutorials/index.html">Tutorials</a><a href="${root}examples/index.html">Example apps</a><a href="${root}lab/index.html">Visual Lab (${UNIQUE_LABS.length})</a></div>
     <div class="foot-col"><p class="foot-h">Reference</p><a href="${root}api/index.html">CLI, MCP &amp; HTTP API</a><a href="${root}reference/index.html">Repository docs (${REPO_DOC_SOURCES.length})</a><a href="${root}reference/files/nxdb-partition-format.html">Partition format</a><a href="${root}reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="${root}benchmarks/index.html">Benchmarks</a><a href="${root}test-history/index.html">TestHistory archive</a><a href="${root}roadmap/index.html">Roadmap &amp; status</a><a href="${root}learn/credits.html">Credits &amp; licences</a></div>
-    <div class="foot-col"><p class="foot-h">NEXUS Ecosystem</p><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">NEXUS Engine (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">NEXUS Engine (GitHub)</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">NEXUS P2P Network (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">NEXUS P2P Network (GitHub)</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">NEXUS P2P IDE (Docs)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">NEXUS P2P IDE (GitHub)</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">NEXUS P2P Private (GitHub)</a></div>
+    ${ecoFooter(ECO, ECO_ID)}
   </div>
 </footer>
 <dialog class="search-dialog" id="search-dialog" aria-label="Search">
@@ -574,24 +598,8 @@ const snap = await fetch('http://127.0.0.1:7440/v1/snapshot/query', {
 ${callout('honest', 'About the numbers on this site', `<p>Built from commit <code>${esc(BUILD_COMMIT)}</code> (${BUILD_DATE}). Every benchmark figure on this site comes from repeatable measurements stored in <a href="reference/index.html"><code>docs/research/</code></a> (${BENCH_JSON_COUNT} JSON runs) and live Windows PC hardware checks (Ryzen 9 5900X, 96 GB RAM, Radeon RX 7900 XT Vulkan, NVMe <code>pd1</code> + HDD <code>pd0</code>). As documented in <a href="learn/storage-physics.html">Storage Physics</a>, splitting files never violates memory-bandwidth physics — <code>nxdb bound</code> prints the exact mathematical speed ceiling for every machine and model.</p>`)}
 
 <h2>The NEXUS Ecosystem</h2>
-<p>NEXUS Database provides the high-integrity knowledge, model-partition, and embodied-memory substrate across the NEXUS ecosystem:</p>
-<div class="cards">
-  <a class="card" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/"><span class="card-kicker">Core Runtime</span><span class="card-title">NEXUS Engine</span><span class="card-text">Native Rust AI runtime, OpenAI/Ollama proxy, mid-prompt injection, grounded sweeps, ternary SIMD kernels, and <code>/v1/nexus/nxdb/*</code> routes.</span></a>
-  <a class="card" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/"><span class="card-kicker">Peer Network</span><span class="card-title">NEXUS P2P Network</span><span class="card-text">Federated Go gateways, multi-language compute nodes, NAT hole punching, universal sandboxes, and C++20 distributed sharding.</span></a>
-  <a class="card" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/"><span class="card-kicker">Agentic IDE</span><span class="card-title">NEXUS P2P IDE</span><span class="card-text">Rust + Tauri + Monaco code editor with diff-before-write review, zero-egress sandboxes, MCP-NX tools, and NXDB store attachment.</span></a>
-  <a class="card" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private"><span class="card-kicker">Private Core</span><span class="card-title">NEXUS P2P Private</span><span class="card-text">Private infrastructure, release signing workflows, and internal research modules backing the NEXUS ecosystem.</span></a>
-</div>
-
-<table>
-  <thead><tr><th>Repository</th><th>Live Docs (Vercel)</th><th>GitHub Source</th><th>Licence</th></tr></thead>
-  <tbody>
-    <tr><td><strong>NEXUS Engine</strong></td><td><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">nexus-engine-docs-sigma.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">Shatoshinakamoto/nexus-engine</a></td><td>MIT OR Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS Database</strong></td><td><a href="index.html">nexus-database-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="${REPO_URL}">Shatoshinakamoto/nexus-database</a></td><td>MIT OR Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS P2P Network</strong></td><td><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">p2p-ai-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">Shatoshinakamoto/nexus-p2p-network</a></td><td>Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS P2P IDE</strong></td><td><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">nexus-p2p-ide-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">Shatoshinakamoto/nexus-p2p-ide</a></td><td>Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS P2P Private</strong></td><td>Private repository</td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">Shatoshinakamoto/nexus-p2p-private</a></td><td>Private</td></tr>
-  </tbody>
-</table>
+<p>NEXUS Database is the storage, knowledge and memory layer of the NEXUS family. Each sister project has its own documentation site with its own visual lab, tutorials and roadmap, and its own public repository. The list below is built from one shared file, so all four sites show the same links.</p>
+${ecoHome(ECO, ECO_ID, '')}
 `,
 });
 
@@ -816,16 +824,7 @@ ${callout('plain', 'One database for facts, weights, and embodied agent experien
   <li><strong>Benchmark Corpora &amp; Models:</strong> DBpedia 241k evaluation split and <code>TwIL-8B</code> reasoning checkpoint conversion benchmarks.</li>
 </ul>
 <h2>NEXUS Ecosystem</h2>
-<table>
-  <thead><tr><th>Repository</th><th>Live Docs (Vercel)</th><th>GitHub Source</th><th>Licence</th></tr></thead>
-  <tbody>
-    <tr><td><strong>NEXUS Engine</strong></td><td><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">nexus-engine-docs-sigma.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">Shatoshinakamoto/nexus-engine</a></td><td>MIT OR Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS Database</strong></td><td><a href="../index.html">nexus-database-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="${REPO_URL}">Shatoshinakamoto/nexus-database</a></td><td>MIT OR Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS P2P Network</strong></td><td><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">p2p-ai-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">Shatoshinakamoto/nexus-p2p-network</a></td><td>Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS P2P IDE</strong></td><td><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">nexus-p2p-ide-docs.vercel.app</a></td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">Shatoshinakamoto/nexus-p2p-ide</a></td><td>Apache-2.0</td></tr>
-    <tr><td><strong>NEXUS P2P Private</strong></td><td>Private repository</td><td><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-private">Shatoshinakamoto/nexus-p2p-private</a></td><td>Private</td></tr>
-  </tbody>
-</table>`,
+${ecoCredits(ECO, ECO_ID, '../')}`,
   },
 ];
 
