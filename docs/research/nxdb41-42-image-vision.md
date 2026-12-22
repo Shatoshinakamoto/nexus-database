@@ -45,3 +45,38 @@ tensor, SHA-256 of the decoded picture), value = the soft tokens as f32 bit patt
 
 Qwen2-VL (dynamic resolution) was not run: no such model in the cloud (PC-NXDB-42-2). Evidence: nexus-engine
 `HistoryTest/runs/2026-12-20_212500Z_nxdb42-vision-cache_80d6b24`.
+
+## NXDB-41 adapter routing on real prompts (2026-12-22)
+
+The synthetic set (88/100 named, 0 wrong) does not predict real use. Real set: 40 safe-for-work LoRAs (Civitai model
+nsfwLevel 1, most downloaded, all base models) with 6 creator-page sample prompts each (240 labelled prompts) and 8
+checkpoints with 6 prompts each (48 negatives: the right answer is "no adapter"). Built by
+`scripts/research/nxdb41_civitai_set.py` (public API, fetched 2026-12-22; the set holds third-party prompt text and
+is not committed). `<lora:...>` tags are removed from every prompt (they name the file outright). Test:
+`NXDB41_ADAPTER_SET=<set.json> cargo test -p nxdb --test nxdb41_adapter_routing_real -- --nocapture`.
+
+| Keywords / rule | Right | Wrong | No pick | False picks on 48 negatives |
+|---|---|---|---|---|
+| Name only, `pick` 0.5 | 33 (13.8 %) | 118 | 89 | 24 |
+| Name + trigger words | 50 (20.8 %) | 131 | 59 | 37 |
+| Name + trigger + tags | 52 (21.7 %) | 149 | 39 | 37 |
+| Same, trigger words removed from the prompt | 19 (7.9 %) | 173 | 48 | 37 |
+| Baseline: prompt contains a trigger phrase | 52 (21.7 %) | 136 | 52 | 31 |
+| Learned: + words of the LoRA's OTHER sample prompts (held out), `pick` 0.5 | 98 (40.8 %) | 131 | 11 | 42 |
+| Learned, `pick` 15 | 84 (35.0 %) | 95 | 61 | 30 |
+| Learned, score >= 1.5 x runner-up | 43 (17.9 %) | 9 | 188 | 1 |
+| Learned, score >= 2 x runner-up | 24 (10.0 %) | 6 | 210 | 0 |
+
+Findings:
+- Real prompts rarely name the LoRA: they are "masterpiece, 1girl, ..." lists, and trigger words are often generic
+  ("full body, chibi"). Every plain rule, including the trigger-phrase rule most UIs use, picks the WRONG adapter more
+  often than the right one and gives base-model prompts an adapter about two times in three.
+- Learning keywords from captions (what kohya files carry as `ss_tag_frequency`) doubles right picks (21.7 -> 40.8 %).
+- A margin over the runner-up is what makes automatic use safe: at 1.5x, precision is 43 / 52 = 83 % (baseline
+  52 / 188 = 28 %) and 1 of 48 base prompts gets an adapter (baseline 31). Recall drops to 17.9 %.
+
+Decision: built `AdapterTable::pick_confident` with `CONFIDENT_RATIO = 1.5` for any adapter applied without the
+person choosing it; plain `pick` stays for suggestions the person confirms. The row's "picks the right style" holds
+for confident picks (83 % precision), not for coverage: most real prompts get no automatic adapter, which is the
+safe outcome (the base model). More recall needs real captions or embeddings, not more keywords.
+

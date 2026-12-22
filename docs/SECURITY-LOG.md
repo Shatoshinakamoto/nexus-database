@@ -1,5 +1,14 @@
 # Security log
 
+## 2026-12-22 — Automatic adapter picks need a confident margin (NXDB-41)
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-20 (ratio input), none otherwise
+- **Severity:** none (accuracy/safety of automatic choice; no vulnerability)
+- **Affected:** `crates/nxdb/src/imagegen.rs` (`AdapterTable::pick_confident`, `CONFIDENT_RATIO`)
+- **What changed:** an adapter applied without the person choosing it can now require a score at least 1.5x the runner-up's; on real prompts the plain pick applied a wrong adapter more often than a right one. NaN or ratios below 1 are treated as 1. The research fetcher reads only safe-for-work models (nsfwLevel 1), uses the default TLS verification, caps sizes and prints counts only; the fetched prompt set is not committed.
+- **Why it is secure now:** fail-safe default (no adapter = base model) when the choice is uncertain; input checks per CWE-20.
+- **Verification:** `cargo test -p nxdb --lib imagegen` (6 pass); `nxdb41_adapter_routing_real` on the 2026-12-22 set (numbers in research/nxdb41-42-image-vision.md).
+
 ## 2026-12-21 — Relevance floor applies to exact documents
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-400; OWASP LLM01 (less unrelated retrieved text)

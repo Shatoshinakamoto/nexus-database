@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-41: adapter routing measured on real prompts; confident pick
+
+### Added
+- `imagegen::AdapterTable::pick_confident` and `CONFIDENT_RATIO` (1.5): a pick only when the best score is at least 1.5 times the runner-up's.
+- `crates/nxdb/tests/nxdb41_adapter_routing_real.rs` (skipped without `NXDB41_ADAPTER_SET`) and `scripts/research/nxdb41_civitai_set.py` (public Civitai API, safe-for-work models only; the set is not committed).
+
+### Changed
+- Research nxdb41-42-image-vision.md: on 240 real prompts of 40 LoRAs, plain keyword picks are 14-22 % right with most picks wrong; learned caption words reach 41 %; the confident pick is right 83 % of the time and gives 1 of 48 base prompts an adapter (trigger-word baseline: 28 %, 31 of 48).
+
 ## 2026-12-21 - Relevance floor also checks exact documents (NXDB-PC-26)
 
 ### Fixed

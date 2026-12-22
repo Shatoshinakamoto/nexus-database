@@ -640,6 +640,22 @@ impl AdapterTable {
     }
 }
 
+/// Score ratio over the runner-up that [`AdapterTable::pick_confident`] asks for by default. Measured on 240 real
+/// labelled prompts of 40 safe-for-work Civitai LoRAs (NXDB-41, 2026-12-22, `tests/nxdb41_adapter_routing_real.rs`):
+/// a plain [`AdapterTable::pick`] picked the wrong LoRA for over half of them and picked one for 42 of 48 base-model
+/// prompts; at 1.5x the runner-up, 83 % of picks were right and 1 of 48 base prompts got an adapter.
+pub const CONFIDENT_RATIO: f64 = 1.5;
+
+impl AdapterTable {
+    /// [`Self::pick`] that also asks the best score to be at least `ratio` times the runner-up's (no pick otherwise).
+    /// Use it when an adapter is applied WITHOUT the person choosing it: on real prompts a narrow win is usually a
+    /// wrong adapter. `ratio` below 1 is treated as 1 (CWE-20: NaN is treated as 1 too).
+    pub fn pick_confident(&self, prompt: &str, min_score: f64, ratio: f64) -> Option<Pick> {
+        let ratio = if ratio.is_finite() && ratio > 1.0 { ratio } else { 1.0 };
+        self.pick(prompt, min_score).filter(|p| p.score >= ratio * p.runner_up)
+    }
+}
+
 /// Adapters on disk: `<root>/adapters/<id>.nxdbp` plus `<root>/adapters/index.json`.
 pub struct AdapterStore {
     dir: PathBuf,
@@ -1338,6 +1354,12 @@ mod tests {
         let st2 = AdapterStore::open(&d).unwrap();
         assert_eq!(st2.table.pick("a knight, pixel sprite", 0.5).unwrap().id, "pixel-style");
         assert!(st2.table.pick("a knight at dawn", 0.5).is_none());
+        // A narrow win is no confident pick; a clear one is.
+        assert_eq!(
+            st2.table.pick_confident("a knight, pixel sprite", 0.5, CONFIDENT_RATIO).unwrap().id,
+            "pixel-style"
+        );
+        assert!(st2.table.pick_confident("a knight at dawn", 0.5, f64::NAN).is_none());
         let mut ad = st2.open_adapter("pixel-style").unwrap();
         assert_eq!(
             ad.read_tensor("lora_unet_down_blocks_0.lora_up.weight", 1024).unwrap(),

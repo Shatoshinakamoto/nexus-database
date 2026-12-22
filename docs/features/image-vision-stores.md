@@ -46,6 +46,7 @@ None new (serde, serde_json, sha2 already pinned). CVE check: no new third-party
 change. Verify with `cargo audit` / `osv-scanner --lockfile Cargo.lock`.
 
 ## 6. Limitations and known risks
+- Adapter routing is keyword based. On real prompts (NXDB-41, 2026-12-22: 40 Civitai LoRAs, 240 prompts) a plain `pick` is wrong more often than right; use `AdapterTable::pick_confident(prompt, 0.5, CONFIDENT_RATIO)` (83 % of picks right, 1 of 48 base prompts given an adapter) whenever an adapter is applied without the person choosing it. See research/nxdb41-42-image-vision.md.
 - Adapter routing is keyword based: a prompt using a synonym the table lacks gets no adapter (88/100 correct, 0 wrong
   on the 20 no-style prompts; the 12 misses are synonyms or ties). Embedding routing would cost a model call; not built.
 - Safetensors files with gaps or trailing bytes are refused (they cannot be rebuilt exactly).
