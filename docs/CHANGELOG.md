@@ -2,6 +2,11 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-45 done on real models
+
+### Changed
+- Plan row NXDB-45: one bundle store with three real model families answers each family's prompts with bit-identical logits to the separate stores (nexus-engine run 2026-12-22_041832Z_runtime-nxdb45-bundle-real_593baa5).
+
 ## 2026-12-22 — NXDB-41: adapter routing measured on real prompts; confident pick
 
 ### Added
