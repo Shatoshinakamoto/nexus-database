@@ -38,6 +38,7 @@
 //     runtime that spawned this server (swarm pack share, EMB-15). It is never listed as a tool, so a model driving
 //     `tools/call` cannot reach it (OWASP LLM06); the pack is named by a file name only (64 lower-hex + `.pack`, no
 //     path, CWE-22) inside the operator's canonical inbox; trusted keys are 64-hex, at most 1,000 (CWE-20, CWE-400);
+//     `NEXUS_REQUIRE_PQ` refuses Ed25519-only packs here too, whatever the call says (CWE-347);
 //     every import and refusal leaves one JSON audit line on stderr (NIST AU-2, fixed codes only, CWE-117).
 // Dependencies: serde_json (pinned); crate modules store, partition, sign, guards, feasibility, mcp_body. No new
 //          dependency.
@@ -104,6 +105,9 @@ pub struct Server {
     writes: std::sync::atomic::AtomicU64,
     /// NXDB-58.15: canonical folder the runtime puts received swarm packs in (None: `nxdb/pack_import` is off).
     pack_inbox: Option<PathBuf>,
+    /// What a pack from the inbox must meet at least. Read from `NEXUS_REQUIRE_PQ` when the server is made, so the
+    /// inbox follows the same operator switch as `nxdb body pack import` and `nxdb serve --packs`.
+    pack_policy: crate::body_pack::Policy,
 }
 
 /// Store names: 1..32 of lower-case letters, digits, `_` and `-`.
@@ -143,6 +147,7 @@ impl Server {
             max_writes: DEFAULT_MAX_WRITES,
             writes: std::sync::atomic::AtomicU64::new(0),
             pack_inbox: None,
+            pack_policy: crate::body_pack::Policy::from_env(),
         })
     }
 
@@ -162,9 +167,17 @@ impl Server {
         Ok(self)
     }
 
+    /// Replaces the pack policy read from `NEXUS_REQUIRE_PQ` (for callers that set the policy themselves).
+    pub fn with_pack_policy(mut self, policy: crate::body_pack::Policy) -> Server {
+        self.pack_policy = policy;
+        self
+    }
+
     /// The `nxdb/pack_import` method: `{"file": "<64 hex>.pack", "trusted": [hex64...], "require_pq": bool?}` ->
     /// `{"report": ImportReport}` or `{"error": code}`. The caller drops this node's own packs before (the runtime's
     /// `own_pack` check); only the listed keys are trusted here.
+    ///
+    /// `require_pq` can only make the check stricter: the operator's `NEXUS_REQUIRE_PQ` holds whatever a call says.
     ///
     /// Security: see the file header (NXDB-58.15). Arguments are checked before any file is opened.
     fn pack_import(&self, params: Option<&Value>) -> Result<Value, (i64, &'static str)> {
@@ -196,7 +209,11 @@ impl Server {
             _ => return Err((-32602, "invalid params")),
         };
         let mut b = self.body.as_ref().and_then(|b| b.lock().ok()).ok_or((-32603, "internal error"))?;
-        let policy = crate::body_pack::Policy { require_pq };
+        // SECURITY: the operator's switch is a floor, never lowered by a caller (no signature downgrade: CWE-347,
+        // CWE-757; NIST SC-13).
+        let policy = crate::body_pack::Policy {
+            require_pq: require_pq || self.pack_policy.require_pq,
+        };
         Ok(match b.pack_import(&inbox.join(file), &trusted, policy) {
             Ok(rep) => {
                 // NIST AU-2: an import from another node is security-relevant; counts and publisher only.
@@ -1239,6 +1256,13 @@ mod tests {
             &srv,
             "nxdb_research_remember",
             json!({"store": "demo", "url": "file:///etc/passwd", "text": "x y", "topic": "A/R"})
+        ))
+        .contains("bad_url"));
+        // A link that carries a secret is refused with the same code.
+        assert!(text(&call(
+            &srv,
+            "nxdb_research_remember",
+            json!({"store": "demo", "url": "https://e.org/p?token=HUSH-7", "text": "x y", "topic": "A/R"})
         ))
         .contains("bad_url"));
         let im = call(

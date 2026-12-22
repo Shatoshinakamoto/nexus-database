@@ -57,8 +57,11 @@
 //   - Every teach, forget and compaction is appended to `edits-log.jsonl` before its commit, with a UTC time, the
 //     text's SHA-256 (never the text) and a SHA-256 chain over the previous entry, so removals stay accountable and
 //     a changed or deleted entry is detected by `nxdb store log` (NIST AU-2, AU-9, AU-10; CWE-117 n/a: JSON only).
-//   - Forget removes the text from the live partition file at once (the old file is replaced). On SSDs and copy-on-
-//     write file systems old blocks may survive until the device reuses them, as with any file deletion.
+//   - Forget removes the text from the live partition file at once (the old file is replaced) and removes an older
+//     copy on the warm tier; sealed archives and an unreachable warm folder are named in the report (CWE-212). The
+//     document's words, without order, stay in the edits files (and for a built document in the router) until
+//     `store compact`. On SSDs and copy-on-write file systems old blocks may survive until the device reuses them,
+//     as with any file deletion.
 // Dependencies: partition.rs, router.rs, sliced.rs, store_journal.rs, std (File::try_lock, Rust >= 1.89);
 //               serde / serde_json (pinned).
 // =============================================================================
@@ -418,6 +421,43 @@ fn log_append_many(dir: &Path, items: &[LogItem<'_>]) -> Result<(), String> {
     f.write_all(&line)
         .and_then(|_| f.sync_data())
         .map_err(|_| "cannot write the edit log".to_string())
+}
+
+/// True when the edit log shows that `text` first came into the store by a teach after the last compaction. False when
+/// that is not certain: no log, a damaged one, or a text that was already in the store before (also when it was
+/// forgotten and taught again since).
+///
+/// Cost: one pass over the log (a text search per line, one line parsed), only for a forget of a document that was
+/// taught since the last compaction.
+fn first_taught_since_compact(dir: &Path, text: &str) -> bool {
+    use std::io::BufRead;
+    let sha = hex(&Sha256::digest(text.as_bytes()));
+    let Ok(f) = File::open(dir.join(LOG_FILE)) else {
+        return false;
+    };
+    // SECURITY: same cap as `read_log` (CWE-400).
+    if f.metadata().map_or(true, |m| m.len() > MAX_LOG_BYTES) {
+        return false;
+    }
+    let mut seen = false;
+    for line in std::io::BufReader::new(f).lines() {
+        let Ok(line) = line else {
+            return false;
+        };
+        // In a topic name the quotes would be escaped, so this text can only be the entry's own field.
+        if line.contains(r#""op":"compact""#) {
+            if seen {
+                return false;
+            }
+        } else if !seen && line.contains(&sha) {
+            let e = serde_json::from_str::<LogEntry>(&line).ok();
+            if e.is_none_or(|e| e.op != "teach" || e.text_sha256.as_deref() != Some(&sha)) {
+                return false;
+            }
+            seen = true;
+        }
+    }
+    seen
 }
 
 /// What `read_log` found.
@@ -1872,6 +1912,11 @@ pub struct EditReport {
     /// written (`id`, `partition`, `root` and `generation` describe the existing document and the store as it is).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duplicate_of: Option<u64>,
+    /// Set by forget when another copy of the partition may still hold the text: `aNNNNNN.nxar` (a sealed archive
+    /// made from it; archives are never changed), `warm` (the older warm copy could not be removed, for example
+    /// because its drive is not connected) or `tiers` (the tier state cannot be read). Left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub text_may_remain_in: Vec<String>,
     /// NXDB-38b: the existing document's source when `duplicate_of` is set (research remember uses it to tell its
     /// own documents from text taught by hand; not part of the JSON report).
     #[serde(skip)]
@@ -2169,10 +2214,12 @@ impl Store {
     /// NXDB-38: [`Store::teach`] with the document's `source` (a normalised link, or a file name with `#part-N`),
     /// stored in the document's line and shown by `compose` as its citation. A duplicate keeps its own source.
     ///
-    /// Errors: as for `teach`, plus a source that is empty, over [`MAX_SOURCE_BYTES`] or holds control characters.
+    /// Errors: as for `teach`, plus a source that is empty, over [`MAX_SOURCE_BYTES`], holds control characters or
+    /// carries a secret (`user:password@`, a parameter such as `token`).
     ///
     /// Security: the source is untrusted text: allow-listed by length and character class here, and neutralised like
-    /// document text when `render` shows it (CWE-20, CWE-74).
+    /// document text when `render` shows it (CWE-20, CWE-74). It is shown with every answer, so a link that lets its
+    /// holder in is refused (CWE-522, CWE-598).
     pub fn teach_with_source(
         &mut self,
         leaf: &str,
@@ -2180,6 +2227,9 @@ impl Store {
         id: Option<u64>,
         source: Option<&str>,
     ) -> Result<EditReport, String> {
+        if let Some(s) = source {
+            super::research::refuse_link_secret("source", s)?;
+        }
         let mut r = self.teach_many(leaf, &[NewDoc { text, source, id }])?;
         Ok(r.pop().expect("one document, one report"))
     }
@@ -2506,6 +2556,7 @@ impl Store {
                     partition_doc_bytes: pl.bytes,
                     ms,
                     duplicate_of: pl.dup.then_some(pl.id),
+                    text_may_remain_in: Vec::new(),
                     duplicate_source: if pl.dup { pl.source } else { None },
                     offset: pl.offset,
                 }
@@ -2661,6 +2712,12 @@ impl Store {
 
     /// NXDB-35: forgets document `id`: its line leaves its partition file (replaced at once) and its words leave the
     /// topic counts. Errors as for `teach`, plus an unknown id.
+    ///
+    /// Tiers (NXDB-56): an older copy of the partition on the warm tier is removed at once, so no program that opened
+    /// the store before can answer from it. Copies this call cannot or must not touch are named in
+    /// `text_may_remain_in`. The document's words (not its text) stay in the edits files until `store compact`.
+    ///
+    /// Security: CWE-212, CWE-459 (no forgotten text left behind without a word about it).
     pub fn forget(&mut self, id: u64) -> Result<EditReport, String> {
         let t0 = Instant::now();
         let _lock = self.begin_edit()?;
@@ -2670,7 +2727,8 @@ impl Store {
         let p = self
             .file_index(&name)
             .ok_or("the id index names a partition that is not in the store")?;
-        let (raw, current_root) = read_raw(&self.files[p])?;
+        let (raw, current_root) =
+            read_raw(&self.files[p]).map_err(|e| super::tiers::unreadable_hint(&self.dir, &name).unwrap_or(e))?;
         // SECURITY: forget only from the partition state the store committed (NIST SI-7, CWE-345; NXDB-38g: an
         // edit-only open no longer opens edited partitions, so this read is where their root is checked).
         if current_root != self.metas[p].root {
@@ -2700,7 +2758,8 @@ impl Store {
         let sizes = (kept.len() as u64, bloom.encoded_len());
         e.set_part(&name, Some(current_root), root.clone(), (&shard, &leaf), sizes, sref);
         e.add_doc(&leaf, &toks, -1);
-        if e.ids_added.remove(&id).is_none() {
+        let taught = e.ids_added.remove(&id).is_some();
+        if !taught {
             e.ids_removed.insert(id);
         }
         e.text_keys.remove(&id);
@@ -2719,6 +2778,12 @@ impl Store {
         let n = e.commit(&self.dir, self.edits.as_ref())?; // commit point (NXDB-38e: journal append)
         self.edits_written = self.edits_written.saturating_add(n);
         publish_committed(&self.dir.join("parts").join(&name))?;
+        // SECURITY: the older warm copy still holds the text, and its root is the one a program that is already running
+        // expects: remove it now, and name what stays (CWE-212, CWE-459).
+        let text_may_remain_in = super::tiers::after_forget(&self.dir, &name, || {
+            // Only compacted partitions are sealed, so a text that came in after the last compaction is in no archive.
+            taught && first_taught_since_compact(&self.dir, &text)
+        });
         let ready = self.index.sketches_ready();
         let l = self.index.partitions[p].leaf;
         self.index.apply_doc(l, &toks, -1)?;
@@ -2738,6 +2803,7 @@ impl Store {
             partition_doc_bytes: kept.len() as u64,
             ms: t0.elapsed().as_secs_f64() * 1e3,
             duplicate_of: None,
+            text_may_remain_in,
             duplicate_source: None,
             offset: None,
         })

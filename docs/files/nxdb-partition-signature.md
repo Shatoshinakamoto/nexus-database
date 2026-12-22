@@ -39,13 +39,30 @@ Example (values shortened):
 
 Several signers: each writes their own `.sig` file (pass `--out` with a different name).
 
+Signing reads and checks the whole partition first (about as long as `nxdb verify`); a damaged file is refused with
+`damaged_partition` and no signature is written.
+
 ## 2. Key file: `<key folder>/nxdb-signing.key`
 
 **What:** this machine's Ed25519 private key, PKCS#8 v2 DER (83 bytes). **Where:** the folder given to `nxdb key` or
 `nxdb sign --key-dir`; created there on first use. **Read by:** `sign::load_or_create_key` only.
 
-Rules: created with `create_new` (never replaces a file), mode 0600 on Unix, owner-only ACL on Windows (the folder
-too when `nxdb` creates it). A symlink, a file over 4 KiB, or (Windows) a file owned by another account is refused.
+Rules: created with `create_new` (never replaces a file), mode 0600 on Unix, owner-only ACL on Windows. A folder that
+`nxdb` creates is owner-only too (0700); an existing folder keeps its permissions. A symlink, a file over 4 KiB, a
+file owned by another account and, on Unix, a file that others can read or change (any group or other permission
+bit) are refused. For the last two the message starts with `key_not_private`. NXDB does not repair the permissions
+by itself, because it cannot know whether someone has already read the key:
+
+* look at it first: `ls -l <key folder>/nxdb-signing.key`. If another account owns it, run `nxdb` as that account, or
+  give the file to yours with `chown` when the key is yours;
+* if others may have read it, treat it as leaked: make a new key in a new folder, re-sign, and put the old public key
+  on the revocation lists (section 4);
+* if you are sure that nobody did (for example a copy from a USB drive a moment ago on a machine only you use):
+  `chmod 600 <key folder>/nxdb-signing.key`, and run the command again. On a disk without Unix file modes (FAT, some
+  network shares) the mode does not change: move the key folder to one that has them. In a Kubernetes pod `fsGroup`
+  adds a group permission to mounted files: mount the key with `defaultMode: 0400` and without `fsGroup`, or copy it
+  to a private folder at start.
+
 The private key is never printed; `nxdb key` prints only the public key. Back it up like any secret; anyone with the
 file can sign as you. Do not commit it (`*.key` is in `.gitignore`).
 

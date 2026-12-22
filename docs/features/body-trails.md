@@ -71,13 +71,14 @@ flowchart LR
 |---|---|---|
 | Hostile references, names, titles or notes (from a model, a screen or a page) | Reference kinds allow-listed (`symbol state task passage url file skill sound`), references and notes printable and <= 1 KiB, titles <= 256 bytes, names 1..64 of `A-Z a-z 0-9 . _ -`; checked before anything is written and again on every replay and checkpoint read | CWE-20 |
 | A `url:` item used to reach a network | Items are data only: never fetched, opened or run | CWE-918 |
+| A secret in a `url:` item, kept and shown to a model later | A link with a password, token, key or signature is refused when it is touched or saved (`link_secret`, the message names the parameter only); items recorded earlier stay readable | CWE-522, CWE-598 |
 | Memory or disk exhaustion | A touch links at most 16 items; <= 1,000,000 links (weakest dropped), <= 1,024 sessions (least recent dropped), <= 10,000 trails of <= 200 steps; recall <= 100; one journal record <= 32 KiB | CWE-400, CWE-770 |
 | Overflow | Fixed-point products in u128 (both factors < 2^64), saturating sums and ages | CWE-190 |
 | Forged or edited history, forged checkpoint | Hash-chained journal (every tail record chain- and SHA-256-checked at open); checkpoint blocks each SHA-256-checked against an index that is itself checked against a manifest attribute covered by the partition root; a full decode refuses links not stored both ways, wrong counts or a trails-through index that disagrees with the trails; a keyed read checks every key of the block it reads and the shape of the value; `verify` recomputes the index attribute and replays every record | NIST SI-7, AU-10, CWE-345 |
 | A tail record read without a parse | Only a touch in the exact form this code writes (no escapes, no control characters, canonical integer) is read from its text, which equals the parse (tested); any other form is parsed. Records a read does not use are skipped by exact leading tag and checked at decode and by `verify` | CWE-20, CWE-345 |
 | A wrong, stale or swapped tail index (NXDB-58.11d) | `body.tail` is used only when its SHA-256 header checks, it names the checkpoint just read (root, sequence, journal length), and the record it names lies at its offset on the journal with its sequence, time and hash; each block is hashed under the header's index hash when read; a merged entry must pass the checkpoint entry's checks; any failure falls back to a full tail scan. Records the index skips are chain- and hash-checked whenever anything else reads them (other faculties, a full decode, a fold, `verify`), and `verify` compares the index with a replay byte for byte. Written only after the record it names is synced, never by a poisoned writer; created new and owner-only; links refused | NIST SI-7, CWE-345, CWE-367, CWE-59, CWE-732 |
 | A model rewriting the agent's memory | Over MCP `trail_touch` and `trail_save` exist only with `--allow-write`; a read-only server offers `trail_recall` and `trail_get` | NIST AC-6, OWASP LLM06 |
-| Leaking internals in errors | Allow-listed codes only (`bad_ref`, `bad_name`, `bad_trail`, `too_many_trails`, `unknown_trail`, `record_too_large`) | CWE-209 |
+| Leaking internals in errors | Allow-listed codes only (`bad_ref`, `link_secret`, `bad_name`, `bad_trail`, `too_many_trails`, `unknown_trail`, `record_too_large`) | CWE-209 |
 | A recall taken as an instruction | Associates and notes are data an agent reads; they grant nothing | OWASP LLM01 |
 
 ## 4. How to use it
@@ -134,6 +135,7 @@ No new dependency: `serde` / `serde_json` as pinned in `crates/nxdb/Cargo.toml` 
 | Code | Cause | Fix |
 |---|---|---|
 | `bad_ref` | not `kind:rest`, an unknown kind, longer than 1 KiB or a control character | Use `symbol:`, `state:`, `task:`, `passage:`, `url:`, `file:`, `skill:`, `sound:` |
+| `link_secret` | a `url:` item with a password, token, key or signature in it | Give the link without that part; change the secret if others could see it |
 | `bad_name` | session or trail name outside 1..64 of `A-Z a-z 0-9 . _ -` | Rename |
 | `bad_trail` | empty or over-long title, no steps or more than 200, empty or over-long note | Shorten |
 | `too_many_trails` | 10,000 trails already | Replace or forget old ones |

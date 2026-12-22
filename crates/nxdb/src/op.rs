@@ -298,6 +298,26 @@ mod tests {
             ask(&s, json!({"op": "research_lookup", "url": "file:///etc/passwd"}), false)["error"],
             "bad_url"
         );
+        // A link or source that carries a secret has the same fixed codes; nothing is stored and nothing is echoed.
+        for (req, code) in [
+            (
+                json!({"op": "research_remember", "url": "https://e.org/p?token=HUSH-7", "title": "T",
+                    "text": "words of a page", "topic": "A/R"}),
+                "bad_url",
+            ),
+            (
+                json!({"op": "teach", "topic": "A/D", "text": "words of a page", "source": "https://e.org/p?token=HUSH-7"}),
+                "bad_source",
+            ),
+            (
+                json!({"op": "import", "topic": "A/D", "name": "https://e.org/p?token=HUSH-7", "markdown": "words"}),
+                "bad_source",
+            ),
+        ] {
+            let r = ask(&s, req, true);
+            assert_eq!(r["error"], code, "{r}");
+            assert!(!r.to_string().contains("HUSH"), "{r}");
+        }
         // Import, then the same document again writes nothing.
         let md = "# Guide\n\nThe pack command writes a partition file.";
         let i1 = ask(

@@ -441,20 +441,45 @@ pub struct VerifyReport {
     /// Signer, when trusted keys were given and the signature verified.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signed_by: Option<String>,
+    /// What this run did NOT check, one plain sentence each; left out when nothing was skipped, so that `ok` is never
+    /// read as more than it says (CWE-347).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_checked: Vec<String>,
     pub seconds: f64,
 }
 
 /// Checks a snapshot folder: every listed file present, a regular file, of the listed size and SHA-256; no
-/// unlisted partition file; with `trusted` keys, the manifest's signature.
+/// unlisted partition file; with `trusted` keys, the manifest's signature. Without keys the report says in
+/// `not_checked` that nobody's signature was looked at.
 ///
 /// # Security
 /// Run by the server before it serves (a changed file is refused at start; clients check every byte anyway).
 pub fn verify_dir(dir: &Path, trusted: Option<&[[u8; 32]]>) -> Result<VerifyReport, String> {
     let t0 = Instant::now();
     let (m, root) = read_manifest(&dir.join(MANIFEST_FILE))?;
+    let has_sig = std::fs::symlink_metadata(dir.join(SIG_FILE)).is_ok();
+    let mut not_checked = Vec::new();
     let signed_by = match trusted {
-        None => None,
+        // Asked for a signer, but there is no signature: say that, not "i/o error".
+        Some(_) if !has_sig => {
+            return Err(
+                "the snapshot is not signed; ask its maker for the snapshot_root and pass --pin-root HEX".into(),
+            )
+        }
         Some(keys) => Some(check_signature(&dir.join(MANIFEST_FILE), &dir.join(SIG_FILE), keys)?),
+        None => {
+            not_checked.push(
+                if has_sig {
+                    "who made it: the signature file was not checked; pass --trust HEX (the maker's public key) or \
+                     --pin-root HEX"
+                } else {
+                    "who made it: the snapshot is not signed; compare snapshot_root with the one its maker gave you \
+                     (--pin-root HEX)"
+                }
+                .to_string(),
+            );
+            None
+        }
     };
     let mut bad = Vec::new();
     for f in &m.files {
@@ -483,6 +508,7 @@ pub fn verify_dir(dir: &Path, trusted: Option<&[[u8; 32]]>) -> Result<VerifyRepo
         bad,
         unlisted,
         signed_by,
+        not_checked,
         seconds: t0.elapsed().as_secs_f64(),
     })
 }

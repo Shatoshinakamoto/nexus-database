@@ -76,7 +76,9 @@ flowchart LR
   sha256}` where `sha256` is over the canonical JSON of `skill` (keys sorted at every level, as serde_json writes it
   in nexus-embodb). Import checks the digest, names, caps, that steps chain from start to goal, that `param` appears
   only on `type` steps, and that every state is known to this atlas; counts start at zero; `--peer` marks a skill
-  from a peer pack so packs never re-share it.
+  from a peer pack so packs never re-share it, and refuses one with a step that sends, pays, publishes, deletes or
+  touches passwords (`irreversible_step`). `skill_begin` refuses such a step too when it is known only from others
+  ([rule](body-pack.md#irreversible-steps-are-never-imported-or-served-nxdb-58w12-enw-12)).
 * **Journal**: `skill_add {name, app, start_state, goal_state, steps, params, peer}`, `skill_count {name, ok}`,
   `skill_forget {name}`; checkpoint segment `skills/json` (format `nxdb-embodied-v3`;
   [format page](../files/nxdb-embodied.md)). Replays re-run every check against the atlas as it was at that record.
@@ -148,6 +150,7 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 | `unknown_state` (import) | this atlas has not seen one of the skill's screens | Observe those screens first, or import a pack with the atlas |
 | `digest_mismatch` / `bad_export` | the export was changed or is not a skill export | Export it again from the source |
 | `too_many_runs` | 256 runs open | Finish or `skill_abort` old runs |
+| `irreversible_step` | a skill of someone else holds a step that sends, pays or deletes, or your own skill uses such a step that only others have shown | do the task on this machine yourself, then compile your own skill |
 | `unknown_run` | the run ended (done / diverged / aborted) or the server restarted | `skill_begin` again |
 
 ## 8. Test evidence

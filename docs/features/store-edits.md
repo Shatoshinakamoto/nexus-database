@@ -13,7 +13,8 @@ naive Bayes topic model plus word-pair sketches.
   the existing document in `duplicate_of` (catdb's rule, NXDB-37). It is found by the next
   query, by exact phrase (sketch path) and by topic.
 * **forget** removes one document by id. Its text leaves the live partition file at once, its words leave the
-  topic counts.
+  topic counts. Copies elsewhere are named in the report
+  ([what stays readable](#what-stays-readable-after-a-forget)).
 * **Exact:** topic counts are integers, so teaching a document and forgetting it leaves every routing score
   bit-identical, and the partition it touched is rewritten to the same bytes and Merkle root.
 * **compact** folds the edits into `router.nxdbp` and the id index, so a store with many edits opens as fast as a
@@ -181,13 +182,27 @@ threads when there are 32 or more; NXDB-38j `read_sketch_refs`), `cache.rs` (`in
 | Duplicate hidden by the key path (NXDB-38g) | Used only when every document taught since the router has a text key; a key naming a partition the handle does not know is an error; candidates are confirmed by reading the partition (root and chunks checked) and comparing the text byte for byte; forget checks the partition's root before rewriting it | `store_edit.rs` `find_duplicate`, `forget` | NIST SI-7, CWE-345 |
 | Oversized input exhausts memory | text 1 byte..64 KiB without NUL, topic 1 to 6 allow-listed non-empty levels, edits file <= 256 MiB, journal <= 64 MiB, id index <= 1 GiB, CLI reads at most cap + 1 bytes | `store_edit.rs`, `store_journal.rs`, `bin/nxdb.rs` `read_text_capped` | CWE-400, CWE-20 |
 | Path tricks through names in files | partition files only from the `pNNNNNN.nxdbp` pattern; names in the edits file must match it too | `store.rs`, `store_edit.rs` | CWE-22 |
-| Forgotten text kept somewhere | the partition is replaced at once; the edits files (checkpoint and journal) hold only word counts, roots and ids, never text; the partition cache entry is invalidated | `store_edit.rs`, `cache.rs` | CWE-212 |
+| Forgotten text kept somewhere | the partition is replaced at once, an older warm copy is removed, and the partition cache entry is invalidated; what the program must not or cannot remove is named in `text_may_remain_in` ([below](#what-stays-readable-after-a-forget)); the edits files hold words with their counts, roots and ids, never whole sentences | `store_edit.rs`, `store_tiers.rs`, `cache.rs` | CWE-212, CWE-459 |
+| A secret inside a citation link | `teach --source` and `import --name` refuse a link with a password, token, key or signature, because the source is stored in clear and shown with every answer; the message names the parameter, never its value | `store_research.rs` `refuse_link_secret` | CWE-522, CWE-598 |
 | Edits without accountability (who removed what, when) | each edit and compaction appends a log entry before its commit: UTC time, op, id, topic, partition, root, text SHA-256, word count, SHA-256 chain over the previous entry; a damaged last entry stops further edits; `store log` finds the first changed or removed entry | `store_edit.rs` `log_append`, `read_log` | NIST AU-2, AU-3, AU-9, AU-10 |
 | Disk wear from many small edits | `teach`, `forget`, `compact` take `--wear-ledger` like other writers (teach / forget plan 2 MiB plus twice the edits files; compact plans 1.5 times router + id index + sliced sketch; both settle to the bytes really written: since NXDB-38e the partition plus the journal and checkpoint bytes the handle wrote, `edits_bytes_written`) | `bin/nxdb.rs` | NXDB-25 |
 
-Forget removes the text from the live file. As with any file deletion, SSDs and copy-on-write file systems may
-keep old blocks until the device reuses them; a store whose forgotten text must not be recoverable from the raw
-device belongs on an encrypted volume.
+### What stays readable after a forget
+
+Forget removes the text from the partition file that queries read. These places can still say something about it:
+
+| Place | What it keeps | How to clear it |
+|---|---|---|
+| `edits.journal`, `edits.nxdbp` | the single words of taught and forgotten documents with their counts per topic, in clear; not their order | `nxdb store compact` |
+| `router.nxdbp` | for a document that was in the store when it was built: its words in the topic counts | `nxdb store compact` |
+| `edits-log.jsonl` | the SHA-256 of the text, its id, topic and time (the audit log, never rewritten); someone who guesses the exact text can confirm it | stays, on purpose |
+| `research.nxdbp`, `research.journal` | the link and title of a page learned with `research-remember` | stays until the page is remembered again |
+| `imports.nxdbp` | the file name and the id of imported documents | after a compaction the next import starts this file anew |
+| warm folder, sealed archives | see [store tiers](tiers.md#forgetting-a-document) | the steps there |
+| snapshots, backups, replicas, copies of the store | everything they held | delete them yourself; NXDB does not know them |
+
+As with any file deletion, SSDs and copy-on-write file systems may keep old blocks until the device reuses them; a
+store whose forgotten text must not be recoverable from the raw device belongs on an encrypted volume.
 
 ## 4. How to use it
 
@@ -217,7 +232,7 @@ nxdb store edit-bench /tmp/dbpedia-copy ~/rb-data/s200/corpus.jsonl --n 200
 ```
 
 Each edit prints a JSON report: `op`, `id`, `leaf`, `shard`, `partition`, `new_partition`, `root`, `generation`,
-`partition_doc_bytes`, `ms`.
+`partition_doc_bytes`, `ms`, and after a forget `text_may_remain_in` when an older copy may still hold the text.
 
 ## 5. Dependencies
 

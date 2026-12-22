@@ -2,6 +2,72 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Checks that could be passed by or read wrongly now fail closed
+
+This change fixes nine places where a safety check did less than the guide pages said. Each has a test that fails on
+the version before.
+
+### Fixed
+- **Topic guards:** the word list of the locked child-safety topic can only grow. It can no longer be defined without
+  words, and words given earlier are kept. All other topics are replaced as a whole and stay switchable, as before.
+  Two changes at the same time both count, and a word list that could not be read again is refused before it is saved.
+- **`nxdb verify`, `safeguards verify`, `snapshot verify`, `pull` and `query`, `db verify`, `body pack verify` and
+  `import`, `topic-guard define` and `toggle`:** an unknown option, an option without its value, a second option of a
+  kind that counts once, or a second path is refused (exit 2) instead of skipped. `verify` refuses trust options
+  without `--sig`.
+- **Pack inbox of `nxdb mcp`:** `NEXUS_REQUIRE_PQ=1` holds there too, whatever a request says.
+- **Body packs:** the rule that a shared skill never sends, pays or deletes now covers the shared screen map as well.
+  Such steps are left out on import (`edges_refused`) and on export, and ones imported earlier are never planned,
+  listed or handed out by a skill. `body skill import --peer` follows the same rule. Names with a `/` in them ("Pay
+  $4.99/month") are read whole.
+- **`store build`, `teach`, `import`, `research-remember` and the `url:` items of trails:** a link that carries a token,
+  key, password or signature is refused instead of stored in clear.
+- **`store forget` with tiers:** the older warm copy is removed at once. The report names every place that may still hold
+  the text (`text_may_remain_in`), with the steps on stderr; so do `research-remember`, `branch apply` and `lessons
+  delete`. Old copies that `store tiers apply` or `move` cannot delete are listed in `not_removed`; messages of the
+  tiers commands name commands that exist.
+- **A copy of a store (`cp -r`)** no longer changes or deletes files in the tier folders of the original.
+- **`store tiers verify`** no longer reports an edited partition's older warm copy as an error (`outdated_warm`), and
+  **`store tiers move`** ends with exit code 1 when a move was refused.
+- **Signing:** `nxdb sign` checks the whole file first and refuses a damaged one (`damaged_partition`).
+- **Keys on Linux and macOS:** the signing key and the vault key are refused when others can read or change the file or
+  another account owns it (`key_not_private`). New key folders are made with mode 0700, and a new key is never put
+  inside the body folder, also not through a link.
+- **`nxdb mcp --vault-key-dir`** pointed at a wrong folder stops with `no_key` instead of making a second vault key.
+
+### Added
+- `store tiers claim` makes a store that was moved the owner of its tier folders again; `store tiers deleted ARCHIVE`
+  records that you deleted a detached archive, so that forgets stop naming it
+  ([commands/nxdb-store-tiers.md](commands/nxdb-store-tiers.md)). `detach` says how many partitions exist only in the
+  archive (`only_here`), `status` whose files lie in the tier folders.
+- `snapshot verify` takes `--pin-root HEX`.
+
+### Changed
+- Reports say what they did not check: `nxdb verify` prints `signature_checked` and `not_checked`; `snapshot verify` and
+  the quick `db verify` print `not_checked`. The field `ok` keeps its meaning.
+- A snapshot without a signature is named as such when a key was given.
+- `topic-guard define` prints `words` (how many the topic has now). The guard's change log records the number of words
+  and their SHA-256 before and after each change, and refused changes of the locked topic. A guards file whose locked
+  topic has no words gives a warning in every `topic-guard` command.
+- `snapshot serve` refuses a users file that group or others can write. `nxdb serve` warns when every user of the
+  machine can read the TLS key; it still starts.
+- `nxdb sign` takes about as long as `nxdb verify`, because it reads the whole file.
+
+### Upgrade notes
+- A script that passed an option these commands do not know, or trust options without `--sig`, now stops with exit
+  code 2.
+- `snapshot serve --users FILE` does not start while group or others can write FILE. Many systems make new files
+  group-writable, so look before you upgrade: check its lines, then run `chmod 600 FILE`.
+- A key file with open permissions is refused until you decide what to do with it; the message and
+  [files/nxdb-partition-signature.md](files/nxdb-partition-signature.md) give the steps. This also concerns keys that a
+  Kubernetes pod mounts with `fsGroup`.
+- Tiers made before this version: run `nxdb store tiers STORE claim` once per store. Until then queries work, but
+  nothing is moved to the tier folders and older copies there stay.
+- A program that teaches pages it found by itself gets `bad_url` or `bad_source` for a link with a secret: skip that page.
+- Nothing you already have is rewritten or deleted by the upgrade: stores, archives, keys, guard files and logs stay as
+  they are. What a forget cannot clear is listed in [features/tiers.md](features/tiers.md#forgetting-a-document) and
+  [features/store-edits.md](features/store-edits.md#what-stays-readable-after-a-forget).
+
 ## 2026-12-22 — Public site: guides, tutorials, examples and API pages rewritten from the code
 
 ### Added

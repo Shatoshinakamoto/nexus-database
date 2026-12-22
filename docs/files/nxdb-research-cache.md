@@ -13,6 +13,10 @@ writes since that checkpoint. A remember appends one journal record instead of r
 the rewrite cost 13 ms of a 38 ms remember); a lookup reads one block of the checkpoint's index and one entry line
 instead of every link. When the journal passes 256 KiB, a **fold** writes a new checkpoint and removes the journal.
 
+**Security:** links and titles stand in these files in clear. Since 2026-12-22 a link that carries a token, key,
+password or signature is refused before it is stored (CWE-522); entries written by older versions are read as they
+are and never rewritten. How to remove one: [research cache, limitations](../features/research-cache.md#6-limitations-and-known-risks).
+
 ## `research.nxdbp` (checkpoint, `nxdb-research-v3`)
 
 An NXDB partition file ([nxdb-partition-format.md](nxdb-partition-format.md): chunk SHA-256 hashes and a Merkle

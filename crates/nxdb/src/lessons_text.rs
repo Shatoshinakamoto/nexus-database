@@ -70,7 +70,9 @@ const SECRET_PREFIXES: &[&str] = &[
     "npm_",
     "pypi-",
 ];
-const SECRET_KEYS: &[&str] = &[
+/// Endings of names whose value is a secret (one list for the crate: `scrub` here, `link_secret` in
+/// store_research.rs).
+pub(crate) const SECRET_KEYS: &[&str] = &[
     "password",
     "passwd",
     "pwd",
@@ -85,7 +87,7 @@ const SECRET_KEYS: &[&str] = &[
 ];
 
 /// True when `word` looks like a secret: a known token prefix, or a long high-entropy run.
-fn looks_secret(word: &str) -> bool {
+pub(crate) fn looks_secret(word: &str) -> bool {
     let w = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'));
     let lw = w.to_ascii_lowercase();
     if SECRET_PREFIXES

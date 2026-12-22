@@ -17,6 +17,8 @@
 //            tiers.nxdbt       JSON `nxdb-tiers-v1`: tag, tier folders, policy, where each non-hot partition is,
 //                              and the seal chain (written atomically under the store's edit lock)
 //            tiers-uses.json   JSON `nxdb-tier-uses-v1`: queries counted and per-partition use counts
+//          In each `<tier folder>/<tag>/` lies `store-owner.json` (`nxdb-tier-owner-v1`): the path of the store these
+//          files belong to.
 //          Archive file `aNNNNNN.nxar` (`nxdb-archive-v1`), no padding, so every byte is covered by a hash:
 //            0..8          magic `NXDBARC1`
 //            8..M          the partition files, back to back, in manifest order
@@ -37,8 +39,16 @@
 //     store's archive folder, so what is checked is what will be read (no check-then-use window on the medium,
 //     CWE-367). Restoring a partition from an archive checks the seal, the entry's SHA-256 and the root again.
 //   - Never lose data (CWE-459, CWE-662): copies go to a new temp file, are fsynced and published without clobber;
-//     the tier state is replaced atomically; the source is removed only after the state names the new place. A
-//     crash at any point leaves at least one verified copy that the state or the hot-first rule finds.
+//     the tier state is replaced atomically; the source is removed only after the state names the new place, and a
+//     path written in the same run is never on the removal list. A crash at any point leaves at least one verified
+//     copy that the state or the hot-first rule finds.
+//   - A copied store (`cp -r`) carries the tag of the original, so both read the same tier folders. The owner note
+//     tells them apart: only the store it names removes, writes, seals or detaches files there. A copy, or a store
+//     without a note, leaves them alone and says so (`claim` settles it after a store was moved).
+//   - Forgetting (CWE-212, CWE-459): `Store::forget` removes the partition's older warm copy at once (`after_forget`)
+//     and names what may still hold the text: a warm copy it could not or must not remove, and every sealed archive
+//     made from that partition. Archives are never changed: they are the person's own sealed files. An old copy that
+//     could not be removed is reported (`not_removed`) and stays in the state until it is gone.
 //   - Path traversal and links (CWE-22, CWE-59): only allow-listed names (`p` + 6 digits + `.nxdbp`, `a` + 6
 //     digits + `.nxar`) become file names, always inside `<tier>/<tag>`; tier folders are absolute, canonical and
 //     not links; files are opened with O_NOFOLLOW on Unix and their type checked on the handle.
@@ -74,6 +84,9 @@ pub const USES_FILE: &str = "tiers-uses.json";
 pub const TIERS_FORMAT: &str = "nxdb-tiers-v1";
 pub const USES_FORMAT: &str = "nxdb-tier-uses-v1";
 pub const ARCHIVE_FORMAT: &str = "nxdb-archive-v1";
+/// Note in `<tier folder>/<tag>/` that names the store the files belong to.
+pub const OWNER_FILE: &str = "store-owner.json";
+pub const OWNER_FORMAT: &str = "nxdb-tier-owner-v1";
 /// Archive magic at the start and at the end of the file.
 pub const ARCHIVE_MAGIC: [u8; 8] = *b"NXDBARC1";
 pub const ARCHIVE_END: [u8; 8] = *b"NXDBARCE";
@@ -90,6 +103,8 @@ pub const MAX_ARCHIVE_BYTES: u64 = 1 << 40;
 const MAX_SEALS: usize = 1_000_000;
 /// Longest tier folder path accepted.
 const MAX_DIR_BYTES: usize = 4096;
+/// Largest owner note read (a path and a format tag). SECURITY: CWE-400.
+const MAX_OWNER_BYTES: u64 = 64 << 10;
 /// Copy buffer.
 const BUF: usize = 1 << 20;
 
@@ -161,10 +176,74 @@ pub struct SealRec {
     pub seal: String,
     pub prev: Option<String>,
     pub parts: Vec<String>,
+    /// Size of the archive file; 0 once the person said that the detached file is deleted (`deleted`). The record
+    /// itself stays: the next seal names it, so the chain needs it.
     pub bytes: u64,
     /// False after `detach` until a verified `attach`.
     pub attached: bool,
     pub created_ms: u64,
+}
+
+impl SealRec {
+    /// True when the person reported the detached archive file as deleted ([`deleted`]).
+    pub fn is_deleted(&self) -> bool {
+        !self.attached && self.bytes == 0
+    }
+}
+
+/// `store-owner.json` in a tier folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerNote {
+    format: String,
+    /// Canonical path of the store folder.
+    store: String,
+}
+
+/// Who the files in one tier folder of a store belong to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Folder {
+    /// This store.
+    Ours,
+    /// Another path: this store is a copy of that one, or was moved from there.
+    Other(String),
+    /// The folder is there but holds no (readable) note.
+    NoNote,
+    /// The folder is not there (drive not connected), or is a link.
+    Away,
+}
+
+impl Folder {
+    /// Why this store must not write to or remove from the folder (`which`: `warm` or `archive`); None when it is
+    /// this store's own. Each text says what to do next.
+    fn refusal(&self, which: &str) -> Option<String> {
+        match self {
+            Folder::Ours => None,
+            Folder::Other(p) => Some(format!(
+                "the {which} folder belongs to the store at {p}: this store is a copy of it, or was moved from there. \
+                 A copy leaves those files alone: bring its partitions back with `move --to hot --all`. If the store \
+                 was moved, run `nxdb store tiers <store> claim` once"
+            )),
+            Folder::NoNote => Some(format!(
+                "the {which} folder does not say which store it belongs to (an older nxdb made it): if no copy of \
+                 this store uses it, run `nxdb store tiers <store> claim` once"
+            )),
+            Folder::Away => Some(format!(
+                "the {which} folder is not there: connect its drive and try again (if the drive is gone for good, \
+                 `nxdb store tiers <store> claim` makes a new folder)"
+            )),
+        }
+    }
+
+    /// One word (or the other store's path) for [`status`].
+    fn word(&self) -> String {
+        match self {
+            Folder::Ours => "own".into(),
+            Folder::Other(p) => format!("belongs to {p}"),
+            Folder::NoNote => "unclaimed".into(),
+            Folder::Away => "not connected".into(),
+        }
+    }
 }
 
 /// `tiers.nxdbt`.
@@ -347,6 +426,18 @@ fn sync_dir(d: &Path) {
     let _ = d;
 }
 
+/// Removes the outdated copy `p` of a partition. True when it is gone; false when it could not be removed, and also
+/// when its folder is not there: the drive is then not connected and the copy may still be on it (CWE-212).
+fn remove_old_copy(p: &Path) -> bool {
+    match std::fs::remove_file(p) {
+        Ok(()) => {
+            sync_dir(p.parent().unwrap_or(Path::new(".")));
+            true
+        }
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound && p.parent().is_some_and(Path::is_dir),
+    }
+}
+
 /// Checks a tier folder from the state file or the operator: absolute, bounded, no NUL.
 fn check_dir(s: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(s);
@@ -368,6 +459,22 @@ fn tier_sub(base: &str, tag: &str, create: bool) -> Result<PathBuf, String> {
         Err(_) if !create => Ok(d),
         Err(_) => Err("cannot read a tier folder".into()),
     }
+}
+
+/// The store's path as written in owner notes (canonical, so a link or `..` names the same store).
+fn store_path(dir: &Path) -> Result<String, String> {
+    let c = std::fs::canonicalize(dir).map_err(|_| "cannot resolve the store folder".to_string())?;
+    Ok(c.to_string_lossy().into_owned())
+}
+
+/// Writes the owner note into the existing folder `sub` (`<tier folder>/<tag>`).
+fn write_owner(sub: &Path, store: &str) -> Result<(), String> {
+    let note = OwnerNote {
+        format: OWNER_FORMAT.into(),
+        store: store.into(),
+    };
+    let b = serde_json::to_vec_pretty(&note).map_err(|e| e.to_string())?;
+    write_atomic(&sub.join(OWNER_FILE), &b)
 }
 
 // ----------------------------------------------------------------------------------------------------------------
@@ -446,6 +553,45 @@ impl TierState {
     fn archive_path(&self, a: &str) -> Result<PathBuf, String> {
         Ok(tier_sub(&self.archive_dir, &self.tag, false)?.join(a))
     }
+
+    /// Who `<base>/<tag>` belongs to, seen from the store at `dir`.
+    ///
+    /// Security: a copy of a store folder has the same tag, so the tag alone says nothing about who may delete there
+    /// (CWE-459, CWE-841). Anything but an exact, readable note counts as not ours (deny by default, NIST AC-3).
+    fn folder(&self, dir: &Path, base: &str) -> Folder {
+        let Ok(sub) = tier_sub(base, &self.tag, false) else {
+            return Folder::Away;
+        };
+        if !sub.is_dir() {
+            return Folder::Away;
+        }
+        // SECURITY: bounded read of a plain file, never through a link (CWE-400, CWE-59).
+        let note = open_plain(&sub.join(OWNER_FILE)).ok().and_then(|(f, len)| {
+            let mut v = Vec::new();
+            (len <= MAX_OWNER_BYTES).then(|| f.take(MAX_OWNER_BYTES).read_to_end(&mut v).ok())??;
+            serde_json::from_slice::<OwnerNote>(&v)
+                .ok()
+                .filter(|n| n.format == OWNER_FORMAT)
+        });
+        match note {
+            None => Folder::NoNote,
+            Some(n) if store_path(dir).is_ok_and(|p| p == n.store) => Folder::Ours,
+            Some(n) => Folder::Other(n.store),
+        }
+    }
+
+    fn warm_folder(&self, dir: &Path) -> Folder {
+        self.folder(dir, &self.warm_dir)
+    }
+
+    fn archive_folder(&self, dir: &Path) -> Folder {
+        self.folder(dir, &self.archive_dir)
+    }
+
+    /// Partitions that are only in archive `a` (their place, not every partition it was made from).
+    fn only_in(&self, a: &str) -> usize {
+        self.placed.values().filter(|p| p.archive.as_deref() == Some(a)).count()
+    }
 }
 
 impl Uses {
@@ -515,15 +661,152 @@ pub(crate) fn relocate(dir: &Path, n: &str) -> Option<PathBuf> {
 }
 
 /// Refuses whole-store maintenance (compact, slice, index-ids) while partitions are on the warm or archive tier:
-/// those commands read every partition from `parts/`.
+/// those commands read every partition from `parts/`. A partition that is in `parts/` and keeps a warm entry only
+/// because of an outdated copy on a drive that is not connected does not count.
 pub(crate) fn refuse_if_tiered(dir: &Path) -> Result<(), String> {
-    match TierState::load(dir)? {
-        Some(s) if !s.placed.is_empty() => Err(format!(
-            "{} partitions are on the warm or archive tier: run `nxdb tier promote <store> --all` first",
-            s.placed.len()
+    let Some(s) = TierState::load(dir)? else {
+        return Ok(());
+    };
+    let parts = dir.join("parts");
+    match s.placed.keys().filter(|n| !parts.join(n).exists()).count() {
+        0 => Ok(()),
+        n => Err(format!(
+            "{n} partitions are on the warm or archive tier: run `nxdb store tiers <store> move --to hot --all \
+             --wear-ledger FILE` first"
         )),
-        _ => Ok(()),
     }
+}
+
+/// Follow-up of a forget in partition `n`, whose new file was just published in `parts/` (the caller holds the edit
+/// lock and the forget is committed): removes the older warm copy, drops its placement, and returns the places that
+/// may still hold the forgotten text:
+///   - `warm`: the older copy could not be removed (folder not connected, no permission) or must not be (the folder
+///     belongs to another store: this one is a copy); its placement stays, so the next `store tiers apply` tries again;
+///   - `aNNNNNN.nxar`: a sealed archive that was made from this partition and was not reported deleted. Left out when
+///     `never_sealed` says that the text came in after the last compaction, because only compacted partitions are
+///     sealed (asked only when there is such an archive);
+///   - `tiers`: the tier state cannot be read, so nothing is known about other copies.
+///
+/// Never an error: the forget itself is done. [`forget_advice`] turns the list into steps.
+///
+/// Security: CWE-212, CWE-459. Only the allow-listed partition name inside this store's own `<warm>/<tag>` is ever
+/// removed (CWE-22), and only an outdated copy: the root the store committed a moment ago is that of the hot file.
+/// Sealed archives belong to the person, so they are named and never changed. Names only, no paths (CWE-209).
+pub(crate) fn after_forget(dir: &Path, n: &str, never_sealed: impl FnOnce() -> bool) -> Vec<String> {
+    let mut st = match TierState::load(dir) {
+        Ok(Some(s)) if super::is_part_file(n) => s,
+        Ok(_) => return Vec::new(), // no tiers: `parts/` holds the only copy, and it was just replaced
+        Err(_) => return vec!["tiers".into()],
+    };
+    let mut left = Vec::new();
+    let was_warm = st.tier_of(n) == Tier::Warm;
+    let old = st.warm_path(n).ok();
+    let there = old.as_deref().is_some_and(Path::exists);
+    if was_warm || there {
+        // SECURITY: the forget's rename must be on disk before the only other copy goes: a power cut between the two
+        // would leave neither (CWE-662). Stores without tiers never pay for this sync.
+        sync_dir(&dir.join("parts"));
+        let gone = st.warm_folder(dir) == Folder::Ours && old.is_some_and(|w| remove_old_copy(&w));
+        if !gone {
+            left.push("warm".into());
+        } else if was_warm {
+            st.placed.remove(n);
+            // Not fatal when it fails: the next apply or move drops the entry.
+            let _ = st.save(dir);
+        }
+    }
+    let made_from = |s: &&SealRec| !s.is_deleted() && s.parts.iter().any(|p| p == n);
+    let archives: Vec<String> = st.seals.iter().filter(made_from).map(|s| s.archive.clone()).collect();
+    if !archives.is_empty() && !never_sealed() {
+        left.extend(archives);
+    }
+    left
+}
+
+/// What to do about each place in a forget's `text_may_remain_in` (`left`), as lines for the person. The commands name
+/// the store in quotes, so they work for a path with spaces.
+///
+/// Security: CWE-212, CWE-459: an archive may hold the only copy of other partitions, so the steps say first how many,
+/// and never tell the person to delete a file that something still depends on.
+pub fn forget_advice(dir: &Path, left: &[String]) -> Vec<String> {
+    let st = dir.display();
+    let mut out = Vec::new();
+    if left.iter().any(|l| l == "tiers") {
+        out.push(format!(
+            "tiers: tiers.nxdbt cannot be read, so nothing is known about copies on other drives. See `nxdb store \
+             tiers \"{st}\" status`"
+        ));
+    }
+    let Ok(Some(ts)) = TierState::load(dir) else {
+        return out;
+    };
+    let apply = format!("`nxdb store tiers \"{st}\" apply --wear-ledger FILE`");
+    if left.iter().any(|l| l == "warm") {
+        out.push(match ts.warm_folder(dir) {
+            Folder::Ours => format!("warm: the older copy could not be removed (no permission?). Then run {apply}"),
+            Folder::Away => {
+                format!("warm: the older copy could not be reached. Connect the warm drive, then run {apply}")
+            }
+            f => format!(
+                "warm: the older copy was left alone: {}",
+                f.refusal("warm").unwrap_or_default()
+            ),
+        });
+    }
+    let archives: Vec<&SealRec> = left.iter().filter_map(|l| ts.seal(l)).collect();
+    if archives.is_empty() {
+        return out;
+    }
+    out.push("sealed archives are never changed. To remove the text from them:".into());
+    if archives.iter().any(|s| s.attached || ts.only_in(&s.archive) > 0) {
+        out.push(format!(
+            "bring every partition back: `nxdb store tiers \"{st}\" move --to hot --all --wear-ledger FILE`. Go on \
+             only when the report says \"refused\": 0"
+        ));
+    }
+    for s in archives {
+        let a = &s.archive;
+        let only = match ts.only_in(a) {
+            0 => String::new(),
+            1 => " (1 partition exists only in this archive: do not delete it before that)".into(),
+            n => format!(" ({n} partitions exist only in this archive: do not delete it before that)"),
+        };
+        let done = format!("then run `nxdb store tiers \"{st}\" deleted {a}`");
+        out.push(if s.attached {
+            format!(
+                "{a}{only}: `nxdb store tiers \"{st}\" detach {a} --to DIR` (an existing folder), delete DIR/{a}, {done}"
+            )
+        } else if only.is_empty() {
+            format!("{a} is detached: delete the file where you keep it, {done}")
+        } else {
+            format!(
+                "{a}{only} is detached: first `nxdb store tiers \"{st}\" attach FILE --wear-ledger FILE`, bring every \
+                 partition back, detach it again, delete the file, {done}"
+            )
+        });
+    }
+    out
+}
+
+/// The next step when partition `n` cannot be read because of its tier: it is in an archive, or on a warm drive that
+/// is not connected. None when its tier is not the reason.
+pub(crate) fn unreadable_hint(dir: &Path, n: &str) -> Option<String> {
+    let st = TierState::load(dir).ok()??;
+    let p = st.placed.get(n)?;
+    let Some(a) = p.archive.as_deref() else {
+        return (st.warm_folder(dir) == Folder::Away).then(|| {
+            format!("partition {n} is on the warm drive, which is not connected: connect it, then try again")
+        });
+    };
+    let back = format!("`nxdb store tiers <store> move --to hot --part {n} --wear-ledger FILE`, then try again");
+    Some(if st.seal(a).is_some_and(|s| s.attached) {
+        format!("partition {n} is in archive {a}: run {back}")
+    } else {
+        format!(
+            "partition {n} is in archive {a}, which is detached: run `nxdb store tiers <store> attach FILE \
+             --wear-ledger FILE` with that file, then {back}"
+        )
+    })
 }
 
 // ----------------------------------------------------------------------------------------------------------------
@@ -994,6 +1277,14 @@ pub struct ApplyReport {
     /// Bytes charged to wear ledgers after settling.
     pub wear_charged: u64,
     pub sealed: Option<SealReport>,
+    /// Outdated copies that are still there or may be (folder not connected, no permission): full paths, so the
+    /// person can remove them. Left out when there are none. They may hold text that was forgotten since.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_removed: Vec<String>,
+    /// Set when warm copies were left in place because the folder is not this store's own (a copied or moved store):
+    /// how many, why, and what to do. Their paths are not listed: another store may need the files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_in_place: Option<String>,
     pub state_bytes_written: u64,
     pub ms: f64,
     pub dry_run: bool,
@@ -1005,11 +1296,14 @@ struct Ctx {
     st: TierState,
     store: Store,
     by_name: HashMap<String, usize>,
+    /// Partitions that are hot and still have a warm placement: the older copy there is outdated and must go
+    /// (`reconcile`). The placement stays until the copy is really gone.
+    leftover: BTreeSet<String>,
 }
 
 impl Ctx {
     fn load(dir: &Path) -> Result<Ctx, String> {
-        let st = TierState::load(dir)?.ok_or("the store has no tiers: run `nxdb tier init` first")?;
+        let st = TierState::load(dir)?.ok_or("the store has no tiers: run `nxdb store tiers <store> init` first")?;
         // Edit-only open: committed roots and partition files without the word models (cheap, NXDB-38b).
         let store = Store::open_inner(dir, 0, SlicedUse::OneShot, false)?;
         if store.router_format != super::ROUTER_FORMAT {
@@ -1026,6 +1320,7 @@ impl Ctx {
             st,
             store,
             by_name,
+            leftover: BTreeSet::new(),
         })
     }
 
@@ -1041,9 +1336,26 @@ impl Ctx {
         self.dir.join("parts").join(n)
     }
 
+    /// The tier partition `n` is read from.
+    fn tier_of(&self, n: &str) -> Tier {
+        if self.leftover.contains(n) {
+            Tier::Hot
+        } else {
+            self.st.tier_of(n)
+        }
+    }
+
+    /// True when `parts/` holds partition `n` with the root the store committed.
+    fn hot_is_committed(&self, n: &str) -> bool {
+        self.root(n).is_ok_and(|root| {
+            open_plain(&self.hot_path(n))
+                .is_ok_and(|(f, _)| PartitionReader::from_file(f).is_ok_and(|r| r.manifest().root == root))
+        })
+    }
+
     /// Size of partition file `n` where it is now (0 when not readable there).
     fn size(&self, n: &str) -> u64 {
-        let p = match self.st.tier_of(n) {
+        let p = match self.tier_of(n) {
             Tier::Hot => self.hot_path(n),
             Tier::Warm => match self.st.warm_path(n) {
                 Ok(p) => p,
@@ -1062,31 +1374,24 @@ impl Ctx {
         std::fs::symlink_metadata(p).map_or(0, |m| m.len())
     }
 
-    /// Drops placements the files contradict: a partition with a hot copy (a teach / forget published one, or a
+    /// Settles placements the files contradict: a partition with a hot copy (a teach / forget published one, or a
     /// crash came after the state was saved) is hot; placements of files no longer in the store are dropped.
-    /// Returns stale warm copies to remove after the state is saved.
-    fn reconcile(&mut self) -> Vec<PathBuf> {
-        let mut stale = Vec::new();
+    ///
+    /// The outdated warm copy of a hot partition is left to `execute`, which removes it and only then drops the
+    /// placement (`leftover`): a copy on a drive that is not connected is remembered until it can be removed.
+    fn reconcile(&mut self) {
         let names: Vec<String> = self.st.placed.keys().cloned().collect();
         for n in names {
-            let Ok(root) = self.root(&n).map(str::to_string) else {
+            if self.root(&n).is_err() {
                 self.st.placed.remove(&n);
-                continue;
-            };
-            let hot = self.hot_path(&n);
-            let hot_ok = open_plain(&hot)
-                .is_ok_and(|(f, _)| PartitionReader::from_file(f).is_ok_and(|r| r.manifest().root == root));
-            if hot_ok {
-                if let Some(p) = self.st.placed.remove(&n) {
-                    if p.tier == Tier::Warm {
-                        if let Ok(w) = self.st.warm_path(&n) {
-                            stale.push(w);
-                        }
-                    }
+            } else if self.hot_is_committed(&n) {
+                if self.st.tier_of(&n) == Tier::Warm {
+                    self.leftover.insert(n);
+                } else {
+                    self.st.placed.remove(&n);
                 }
             }
         }
-        stale
     }
 
     fn views(&self) -> Vec<PartView> {
@@ -1099,7 +1404,7 @@ impl Ctx {
         self.by_name
             .keys()
             .map(|n| {
-                let tier = self.st.tier_of(n);
+                let tier = self.tier_of(n);
                 let restorable = tier == Tier::Archive
                     && self
                         .st
@@ -1144,7 +1449,7 @@ pub fn init(dir: &Path, warm: &Path, archive: &Path, policy: Policy) -> Result<T
     super::check_store(dir)?;
     let _lock = edit::lock(dir)?;
     if dir.join(TIERS_FILE).exists() {
-        return Err("tiers.nxdbt exists (use `nxdb tier policy` to change the policy)".into());
+        return Err("tiers.nxdbt exists (use `nxdb store tiers <store> policy` to change the policy)".into());
     }
     let mut b = [0u8; 8];
     // SECURITY: the tag comes from the OS CSPRNG (no guessable shared folder names).
@@ -1167,10 +1472,54 @@ pub fn init(dir: &Path, warm: &Path, archive: &Path, policy: Policy) -> Result<T
         seals: Vec::new(),
     };
     st.check()?;
-    tier_sub(&st.warm_dir, &st.tag, true)?;
-    tier_sub(&st.archive_dir, &st.tag, true)?;
+    let me = store_path(dir)?;
+    write_owner(&tier_sub(&st.warm_dir, &st.tag, true)?, &me)?;
+    write_owner(&tier_sub(&st.archive_dir, &st.tag, true)?, &me)?;
     st.save(dir)?;
     Ok(st)
+}
+
+/// What [`claim`] did.
+#[derive(Debug, Clone, Serialize)]
+pub struct ClaimReport {
+    /// This store, as the notes now name it.
+    pub store: String,
+    /// Who the warm and archive folder belonged to before (`own`, `unclaimed`, `not connected`, `belongs to PATH`).
+    pub warm_folder_was: String,
+    pub archive_folder_was: String,
+}
+
+/// Makes this store the owner of its tier folders: for a store that was moved, for one whose tiers an older program
+/// made, and for a drive that is gone for good (missing folders are made again, empty).
+///
+/// Errors: refused while the store named in a note is still there with the same tag: this one is then its copy, and
+/// owning the folders would let it delete the other's partitions.
+///
+/// Security: the person's explicit word is needed before anything in the folders can be removed (CWE-459, NIST AC-3).
+pub fn claim(dir: &Path) -> Result<ClaimReport, String> {
+    let _lock = edit::lock(dir)?;
+    let st = TierState::load(dir)?.ok_or("the store has no tiers")?;
+    let (warm, arch) = (st.warm_folder(dir), st.archive_folder(dir));
+    for f in [&warm, &arch] {
+        if let Folder::Other(p) = f {
+            let same = TierState::load(Path::new(p)).is_ok_and(|o| o.is_some_and(|o| o.tag == st.tag));
+            if same {
+                return Err(format!(
+                    "the store at {p} is still there and uses these tier folders; this store is a copy of it. Bring \
+                     the copy's partitions back with `move --to hot --all`, delete tiers.nxdbt in the copy, and run \
+                     `init` there with folders of its own"
+                ));
+            }
+        }
+    }
+    let me = store_path(dir)?;
+    write_owner(&tier_sub(&st.warm_dir, &st.tag, true)?, &me)?;
+    write_owner(&tier_sub(&st.archive_dir, &st.tag, true)?, &me)?;
+    Ok(ClaimReport {
+        store: me,
+        warm_folder_was: warm.word(),
+        archive_folder_was: arch.word(),
+    })
 }
 
 /// Changes the policy.
@@ -1199,11 +1548,11 @@ pub fn apply(dir: &Path, opts: &MoveOptions) -> Result<ApplyReport, String> {
     let _lock = edit::lock(dir)?;
     let mut cx = Ctx::load(dir)?;
     let uses = Uses::load(dir)?;
-    let stale = cx.reconcile();
+    cx.reconcile();
     let views = cx.views();
     let mut moves = plan_moves(&cx.st.policy, uses.queries, &views, &uses.parts);
     moves.sort_by(|a, b| a.file.cmp(&b.file));
-    let mut rep = execute(&mut cx, moves, opts, stale)?;
+    let mut rep = execute(&mut cx, moves, opts)?;
     rep.queries = uses.queries;
     if !opts.dry_run {
         let mut u = uses;
@@ -1225,7 +1574,7 @@ pub fn move_parts(
 ) -> Result<ApplyReport, String> {
     let _lock = edit::lock(dir)?;
     let mut cx = Ctx::load(dir)?;
-    let stale = cx.reconcile();
+    cx.reconcile();
     let views = cx.views();
     let want: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     for f in &want {
@@ -1253,12 +1602,20 @@ pub fn move_parts(
         });
     }
     moves.sort_by(|a, b| a.file.cmp(&b.file));
-    execute(&mut cx, moves, opts, stale)
+    execute(&mut cx, moves, opts)
+}
+
+/// A copy to remove once the state names the place that replaces it.
+struct OldCopy {
+    file: String,
+    path: PathBuf,
+    /// On the warm tier (else in `parts/`).
+    warm: bool,
 }
 
 /// Does `moves`: file copies first (each verified), one archive for every move to the archive tier, then the
-/// state is saved once, then the old copies are removed.
-fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions, stale: Vec<PathBuf>) -> Result<ApplyReport, String> {
+/// state is saved, then the old copies are removed (`remove_old_copies`).
+fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions) -> Result<ApplyReport, String> {
     let t0 = Instant::now();
     let ledger = opts.ledger.as_deref();
     let mut results: Vec<MoveResult> = moves
@@ -1281,6 +1638,8 @@ fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions, stale: Vec<PathBu
         bytes_moved: 0,
         wear_charged: 0,
         sealed: None,
+        not_removed: Vec::new(),
+        left_in_place: None,
         state_bytes_written: 0,
         ms: 0.0,
         dry_run: opts.dry_run,
@@ -1289,9 +1648,34 @@ fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions, stale: Vec<PathBu
         rep.moves = results;
         return Ok(rep);
     }
-    let mut remove_after: Vec<PathBuf> = stale;
+    let mut remove_after = Vec::new();
+    for n in &cx.leftover {
+        remove_after.push(OldCopy {
+            file: n.clone(),
+            path: cx.st.warm_path(n)?,
+            warm: true,
+        });
+    }
+    let (warm, archive) = (cx.st.warm_folder(&cx.dir), cx.st.archive_folder(&cx.dir));
     let mut to_seal: Vec<usize> = Vec::new();
     for (i, m) in moves.iter().enumerate() {
+        // SECURITY: a store writes only into tier folders that are its own, so a copied store never replaces or
+        // blocks a file of the original (CWE-459), and nothing is written below an empty mount point.
+        let blocked = match m.to {
+            _ if m.from == Tier::Warm && warm == Folder::Away => warm.refusal("warm"),
+            Tier::Warm => warm.refusal("warm"),
+            Tier::Archive => archive.refusal("archive").or_else(|| {
+                // The state has one place per partition: sealing it would lose sight of the outdated warm copy.
+                (cx.leftover.contains(&m.file) && warm != Folder::Ours)
+                    .then(|| warm.refusal("warm"))
+                    .flatten()
+            }),
+            Tier::Hot => None,
+        };
+        if blocked.is_some() {
+            results[i].refused = blocked;
+            continue;
+        }
         if m.to == Tier::Archive {
             to_seal.push(i);
             continue;
@@ -1302,8 +1686,12 @@ fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions, stale: Vec<PathBu
                 results[i].bytes = written;
                 rep.bytes_moved += written;
                 rep.wear_charged += charged;
-                if let Some(o) = old {
-                    remove_after.push(o);
+                if let Some(path) = old {
+                    remove_after.push(OldCopy {
+                        file: m.file.clone(),
+                        path,
+                        warm: m.from == Tier::Warm,
+                    });
                 }
             }
             Err(e) => results[i].refused = Some(e),
@@ -1334,16 +1722,85 @@ fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions, stale: Vec<PathBu
     }
     // Commit point: the state names every new place (verified copies) before any old copy is removed.
     rep.state_bytes_written = cx.st.save(&cx.dir)?;
-    for p in remove_after {
-        // SECURITY: only allow-listed partition names inside the store's own tier folders reach here (CWE-22).
-        let _ = std::fs::remove_file(&p);
-    }
+    sync_dir(&cx.dir.join("parts"));
+    // SECURITY: the new warm copy of a partition has the same path as its outdated one, which it replaced: it is the
+    // only good copy now and must stay (CWE-459).
+    let fresh: BTreeSet<&str> = moves
+        .iter()
+        .zip(&results)
+        .filter(|(m, r)| r.done && m.to == Tier::Warm)
+        .map(|(m, _)| m.file.as_str())
+        .collect();
+    remove_after.retain(|o| !(o.warm && fresh.contains(o.file.as_str())));
+    remove_old_copies(cx, remove_after, &warm, &mut rep);
     sync_dir(&cx.dir.join("parts"));
     rep.done = results.iter().filter(|r| r.done).count();
     rep.refused = results.iter().filter(|r| r.refused.is_some()).count();
     rep.moves = results;
     rep.ms = t0.elapsed().as_secs_f64() * 1e3;
     Ok(rep)
+}
+
+/// Removes copies that are no longer needed and settles their placements. A warm copy that stays (no permission, drive
+/// not connected) keeps or gets a warm placement, so the next `apply` and every forget know about it.
+///
+/// Security: only allow-listed partition names inside the store's own folders reach here (CWE-22). A copy that stays is
+/// reported: it may hold text that was forgotten since (CWE-212). Warm files of another store are never touched.
+fn remove_old_copies(cx: &mut Ctx, old: Vec<OldCopy>, warm: &Folder, rep: &mut ApplyReport) {
+    let mut foreign = 0usize;
+    let mut changed = false;
+    for o in old {
+        if !o.warm {
+            if !remove_old_copy(&o.path) {
+                rep.not_removed.push(o.path.display().to_string());
+            }
+            continue;
+        }
+        let gone = match warm {
+            // A copy has no claim on the original's file: it only stops counting on it.
+            Folder::Other(_) => {
+                foreign += 1;
+                true
+            }
+            // `claim` may settle this later, so the entry stays.
+            Folder::NoNote => {
+                foreign += 1;
+                false
+            }
+            Folder::Ours | Folder::Away => {
+                let gone = remove_old_copy(&o.path);
+                if !gone {
+                    rep.not_removed.push(o.path.display().to_string());
+                }
+                gone
+            }
+        };
+        let tier = cx.st.tier_of(&o.file);
+        if gone && tier == Tier::Warm {
+            cx.st.placed.remove(&o.file);
+            changed = true;
+        } else if !gone && tier == Tier::Hot {
+            if let Ok(root) = cx.root(&o.file).map(str::to_string) {
+                let p = Placed {
+                    tier: Tier::Warm,
+                    root,
+                    archive: None,
+                };
+                cx.st.placed.insert(o.file, p);
+                changed = true;
+            }
+        }
+    }
+    if foreign > 0 {
+        rep.left_in_place = Some(format!(
+            "{foreign} copies in the warm folder were left alone: {}",
+            warm.refusal("warm").unwrap_or_default()
+        ));
+    }
+    if changed {
+        // Not fatal when it fails: the entries only name copies that are gone or outdated; the next run settles them.
+        rep.state_bytes_written += cx.st.save(&cx.dir).unwrap_or(0);
+    }
 }
 
 /// One file move (hot <-> warm, archive -> hot / warm). Returns (bytes written, bytes charged, old copy to remove).
@@ -1436,7 +1893,7 @@ fn move_one(cx: &mut Ctx, m: &Move, ledger: Option<&Path>) -> Result<(u64, u64, 
     Ok((written, d.as_ref().map_or(0, |_| written), src_path))
 }
 
-type SealOutcome = (Option<SealReport>, u64, Vec<PathBuf>, Vec<(usize, String)>);
+type SealOutcome = (Option<SealReport>, u64, Vec<OldCopy>, Vec<(usize, String)>);
 
 /// Seals the partitions of `moves[idx]` into one new archive chained to the last seal.
 fn seal_moves(cx: &mut Ctx, moves: &[Move], idx: &[usize], ledger: Option<&Path>) -> Result<SealOutcome, String> {
@@ -1459,7 +1916,11 @@ fn seal_moves(cx: &mut Ctx, moves: &[Move], idx: &[usize], ledger: Option<&Path>
         let len = std::fs::symlink_metadata(&p).map_or(0, |x| x.len());
         planned = planned.saturating_add(len);
         sources.push((m.file.clone(), cx.root(&m.file)?.to_string(), p.clone()));
-        olds.push(p);
+        olds.push(OldCopy {
+            file: m.file.clone(),
+            path: p,
+            warm: m.from == Tier::Warm,
+        });
         kept.push(i);
     }
     if sources.is_empty() {
@@ -1542,6 +2003,8 @@ pub struct AttachReport {
     pub seal: String,
     pub partitions: usize,
     pub bytes: u64,
+    /// Partitions that are only in this archive. While it is not 0, the file must not be deleted.
+    pub only_here: usize,
     pub copy_ms: f64,
     pub verify_ms: f64,
     pub attached: bool,
@@ -1549,7 +2012,9 @@ pub struct AttachReport {
 
 /// Detaches a sealed archive: copies it to `to_dir` (new file), verifies the copy completely, marks the archive
 /// detached and removes it from the store's archive folder. Its partitions stay on the archive tier; queries report
-/// them unreadable until it is attached again and they are restored.
+/// them unreadable until it is attached again and they are restored (`only_here` counts them).
+///
+/// Errors: refused when the archive folder is not this store's own (a copied store would take the original's file).
 pub fn detach(dir: &Path, archive: &str, to_dir: &Path) -> Result<AttachReport, String> {
     if !is_archive_file(archive) {
         return Err("archive names look like a000001.nxar".into());
@@ -1560,6 +2025,10 @@ pub fn detach(dir: &Path, archive: &str, to_dir: &Path) -> Result<AttachReport, 
     if !rec.attached {
         return Err("the archive is already detached".into());
     }
+    // SECURITY: the file is removed from the folder below, so the folder must be this store's own (CWE-459).
+    if let Some(why) = st.archive_folder(dir).refusal("archive") {
+        return Err(why);
+    }
     let src = st.archive_path(archive)?;
     let dest = to_dir.join(archive);
     if std::fs::symlink_metadata(&dest).is_ok() {
@@ -1567,6 +2036,9 @@ pub fn detach(dir: &Path, archive: &str, to_dir: &Path) -> Result<AttachReport, 
     }
     let t0 = Instant::now();
     let (mut f, len) = open_plain(&src)?;
+    if !to_dir.is_dir() {
+        return Err("--to must name a folder that exists".into());
+    }
     let tmp = temp_path_for(&dest).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&tmp);
     let copied = (|| -> Result<(), String> {
@@ -1597,16 +2069,46 @@ pub fn detach(dir: &Path, archive: &str, to_dir: &Path) -> Result<AttachReport, 
         seal: rec.seal,
         partitions: rec.parts.len(),
         bytes: len,
+        only_here: st.only_in(archive),
         copy_ms,
         verify_ms,
         attached: false,
     })
 }
 
+/// Records that the person deleted a detached archive file, so that forgets stop naming it. Nothing is deleted here,
+/// and the seal record stays (the chain needs it). A copy that turns up again can still be attached.
+///
+/// Errors: refused while the archive is attached, and while partitions are only in it: they would be lost.
+pub fn deleted(dir: &Path, archive: &str) -> Result<SealRec, String> {
+    let _lock = edit::lock(dir)?;
+    let mut st = TierState::load(dir)?.ok_or("the store has no tiers")?;
+    let only = st.only_in(archive);
+    let i = st
+        .seals
+        .iter()
+        .position(|s| s.archive == archive)
+        .ok_or("no such archive in this store")?;
+    if st.seals[i].attached {
+        return Err(format!(
+            "{archive} is still attached: detach it first, then delete the detached file"
+        ));
+    }
+    if only > 0 {
+        return Err(format!(
+            "{only} partitions exist only in {archive}: attach it and bring them back before you delete it"
+        ));
+    }
+    st.seals[i].bytes = 0;
+    st.save(dir)?;
+    Ok(st.seals[i].clone())
+}
+
 /// Re-attaches a detached archive from `file`: copies it into the store's archive folder (unless it is already
 /// there), then verifies the copy completely (seal == recorded seal, chain, store tag, layout, every entry's
-/// SHA-256, every entry's root == the root the store committed) before marking it attached. Any changed byte is
-/// refused and the copy removed.
+/// SHA-256, and for every partition that is still only in it: root == the root the store committed) before marking it
+/// attached. Any changed byte is refused and the copy removed. Entries of partitions that were brought back earlier are
+/// only checked as sealed bytes: the store reads their newer copy, never the one in the archive.
 pub fn attach(dir: &Path, file: &Path, ledger: Option<&Path>) -> Result<AttachReport, String> {
     let name = file
         .file_name()
@@ -1623,6 +2125,9 @@ pub fn attach(dir: &Path, file: &Path, ledger: Option<&Path>) -> Result<AttachRe
         .clone();
     if rec.attached {
         return Err("the archive is already attached".into());
+    }
+    if let Some(why) = st.archive_folder(dir).refusal("archive") {
+        return Err(why);
     }
     let adir = tier_sub(&st.archive_dir, &st.tag, true)?;
     let dest = adir.join(&name);
@@ -1657,11 +2162,10 @@ pub fn attach(dir: &Path, file: &Path, ledger: Option<&Path>) -> Result<AttachRe
     // SECURITY: verify every byte of the copy that will be read (NIST SI-7, CWE-345, CWE-367).
     let verified = verify_archive(&check, &rec, &st.tag).and_then(|m| {
         for e in &m.entries {
-            let placed_ok = st
-                .placed
-                .get(&e.file)
-                .is_some_and(|p| p.tier == Tier::Archive && p.archive.as_deref() == Some(&name) && p.root == e.root);
-            if !placed_ok || cx.root(&e.file)? != e.root {
+            let Some(p) = st.placed.get(&e.file).filter(|p| p.archive.as_deref() == Some(&name)) else {
+                continue; // brought back before the detach, or sealed again later: read from its other place
+            };
+            if p.root != e.root || cx.root(&e.file)? != e.root {
                 return Err(format!(
                     "archive {name} refused: {} is not the store's committed partition",
                     e.file
@@ -1683,15 +2187,18 @@ pub fn attach(dir: &Path, file: &Path, ledger: Option<&Path>) -> Result<AttachRe
     if let Some(t) = &tmp {
         publish_no_clobber(t, &dest).map_err(|e| e.to_string())?;
     }
+    let bytes = std::fs::symlink_metadata(&dest).map_or(0, |x| x.len());
     for s in st.seals.iter_mut().filter(|s| s.archive == name) {
         s.attached = true;
+        s.bytes = bytes; // 0 when it had been reported as deleted
     }
     st.save(dir)?;
     Ok(AttachReport {
+        only_here: st.only_in(&name),
         archive: name,
         seal: rec.seal,
         partitions: m.entries.len(),
-        bytes: std::fs::symlink_metadata(&dest).map_or(0, |x| x.len()),
+        bytes,
         copy_ms,
         verify_ms,
         attached: true,
@@ -1704,6 +2211,9 @@ pub struct StatusReport {
     pub tag: String,
     pub warm_dir: String,
     pub archive_dir: String,
+    /// Who the files in each tier folder belong to: `own`, `unclaimed`, `not connected` or `belongs to PATH`.
+    pub warm_folder: String,
+    pub archive_folder: String,
     pub policy: Policy,
     pub queries: u64,
     pub hot: (usize, u64),
@@ -1714,7 +2224,8 @@ pub struct StatusReport {
 
 /// Counts and bytes per tier, the seal chain and the policy (read-only).
 pub fn status(dir: &Path) -> Result<StatusReport, String> {
-    let cx = Ctx::load(dir)?;
+    let mut cx = Ctx::load(dir)?;
+    cx.reconcile(); // in RAM only: counts each partition where it is read from
     let uses = Uses::load(dir)?;
     let (mut hot, mut warm, mut arch) = ((0, 0u64), (0, 0u64), (0, 0u64));
     for v in cx.views() {
@@ -1730,6 +2241,8 @@ pub fn status(dir: &Path) -> Result<StatusReport, String> {
         tag: cx.st.tag.clone(),
         warm_dir: cx.st.warm_dir.clone(),
         archive_dir: cx.st.archive_dir.clone(),
+        warm_folder: cx.st.warm_folder(dir).word(),
+        archive_folder: cx.st.archive_folder(dir).word(),
         policy: cx.st.policy.clone(),
         queries: uses.queries,
         hot,
@@ -1745,6 +2258,10 @@ pub struct VerifyReport {
     pub warm_checked: usize,
     pub archives_checked: usize,
     pub archives_detached: usize,
+    /// Partitions with a good hot copy and an outdated warm one (an edit came after the move). Not an error: queries
+    /// read the hot copy, and the next apply removes the other.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outdated_warm: Vec<String>,
     pub bytes: u64,
     pub ms: f64,
     pub errors: Vec<String>,
@@ -1758,12 +2275,17 @@ pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
         warm_checked: 0,
         archives_checked: 0,
         archives_detached: 0,
+        outdated_warm: Vec::new(),
         bytes: 0,
         ms: 0.0,
         errors: Vec::new(),
     };
     for (n, p) in &cx.st.placed {
         if p.tier != Tier::Warm {
+            continue;
+        }
+        if cx.hot_is_committed(n) {
+            rep.outdated_warm.push(n.clone());
             continue;
         }
         let r = (|| -> Result<u64, String> {
@@ -2140,7 +2662,11 @@ mod tests {
         assert!(found(&st, "red apple").is_empty());
         let r = st.teach("A/X/x1", "blue apple from the warm tier", None).unwrap();
         assert_eq!(found(&st, "blue apple"), vec![r.id]);
+        let z = st.teach("B/Z/z2", "camel caravan crosses", None).unwrap();
         drop(st);
+        // The taught partition has a hot copy and an outdated warm one: named, not an error.
+        let v = verify(&dir).unwrap();
+        assert_eq!((v.errors, v.outdated_warm), (Vec::<String>::new(), vec![z.partition]));
         let st = Store::open(&dir, 64).unwrap();
         assert_eq!(found(&st, "blue apple"), vec![r.id]);
         assert_eq!(found(&st, "green apple"), vec![101]);
@@ -2153,6 +2679,389 @@ mod tests {
         let edited = r.partition.clone();
         let e = move_parts(&dir, &[edited], false, Tier::Archive, &MoveOptions::default()).unwrap_err();
         assert!(e.contains("compact"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// True when any file under `d` holds the bytes `what`.
+    fn on_disk(d: &Path, what: &str) -> bool {
+        std::fs::read_dir(d).unwrap().flatten().any(|e| {
+            let p = e.path();
+            if e.file_type().unwrap().is_dir() {
+                on_disk(&p, what)
+            } else {
+                std::fs::read(&p)
+                    .unwrap()
+                    .windows(what.len())
+                    .any(|w| w == what.as_bytes())
+            }
+        })
+    }
+
+    #[test]
+    fn forget_removes_the_warm_copy_and_an_open_handle_stops_answering() {
+        let (dir, base) = store("forgetwarm");
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        move_parts(&dir, &[], true, Tier::Warm, &MoveOptions::default()).unwrap();
+        let old = Store::open(&dir, 64).unwrap(); // a program that was running before
+        assert_eq!(found(&old, "red apple"), vec![100]);
+        let mut st = Store::open(&dir, 64).unwrap();
+        // An edit first, so the warm copy is outdated twice when the forget comes.
+        st.teach("A/X/x1", "blue apple from the warm tier", None).unwrap();
+        let r = st.forget(100).unwrap();
+        assert!(r.text_may_remain_in.is_empty(), "{:?}", r.text_may_remain_in);
+        let s = TierState::load(&dir).unwrap().unwrap();
+        assert!(!s.warm_path(&r.partition).unwrap().exists());
+        assert!(!s.placed.contains_key(&r.partition));
+        assert!(!on_disk(&base.join("warm"), "red apple"));
+        assert!(!on_disk(&dir, "red apple fruit"));
+        assert!(
+            found(&old, "red apple").is_empty(),
+            "the running program has no copy left to answer from"
+        );
+        assert_eq!(verify(&dir).unwrap().errors, Vec::<String>::new());
+        let st = Store::open(&dir, 64).unwrap();
+        assert_eq!(found(&st, "green apple"), vec![101]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn forget_names_the_archives_that_keep_the_text() {
+        let (dir, base) = store("forgetarch");
+        let o = MoveOptions::default();
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        let apple = part_of(&Store::open(&dir, 64).unwrap(), "red apple");
+        let one = std::slice::from_ref(&apple);
+        let a = move_parts(&dir, one, false, Tier::Archive, &o)
+            .unwrap()
+            .sealed
+            .unwrap()
+            .archive;
+        // On the archive tier the document cannot be forgotten; the message says what to do first.
+        let e = Store::open(&dir, 64).unwrap().forget(100).unwrap_err();
+        assert!(e.contains(&a) && e.contains("move --to hot"), "{e}");
+        move_parts(&dir, one, false, Tier::Hot, &o).unwrap();
+        let file = TierState::load(&dir).unwrap().unwrap().archive_path(&a).unwrap();
+        let sealed = std::fs::read(&file).unwrap();
+        let r = Store::open(&dir, 64).unwrap().forget(100).unwrap();
+        assert_eq!(r.text_may_remain_in, vec![a.clone()]);
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            sealed,
+            "a sealed archive is never changed"
+        );
+        assert!(verify(&dir).unwrap().errors.is_empty());
+        // The documented way to remove it: detach, then delete the file where it was put.
+        let off = base.join("off");
+        std::fs::create_dir_all(&off).unwrap();
+        detach(&dir, &a, &off).unwrap();
+        std::fs::remove_file(off.join(&a)).unwrap();
+        assert!(!on_disk(&base.join("arch"), "red apple") && !on_disk(&dir, "red apple fruit"));
+        assert!(verify(&dir).unwrap().errors.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_unreachable_warm_folder_is_reported_and_retried() {
+        let (dir, base) = store("forgetaway");
+        let o = MoveOptions::default();
+        let (warm, away) = (base.join("warm"), base.join("away"));
+        init(&dir, &warm, &base.join("arch"), policy()).unwrap();
+        move_parts(&dir, &[], true, Tier::Warm, &o).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let r = st.teach("A/X/x1", "blue apple from the warm tier", None).unwrap();
+        // The drive is taken away; the forget works on the hot copy and says what it could not reach.
+        std::fs::rename(&warm, &away).unwrap();
+        let f = st.forget(100).unwrap();
+        assert_eq!(
+            (f.partition.as_str(), &f.text_may_remain_in[..]),
+            (r.partition.as_str(), &["warm".to_string()][..])
+        );
+        drop(st);
+        let rep = apply(&dir, &o).unwrap();
+        assert!(
+            rep.not_removed.iter().any(|p| p.ends_with(&f.partition)),
+            "{:?}",
+            rep.not_removed
+        );
+        assert!(TierState::load(&dir)
+            .unwrap()
+            .unwrap()
+            .placed
+            .contains_key(&f.partition));
+        // Back again: the next apply removes the copy.
+        std::fs::rename(&away, &warm).unwrap();
+        assert!(on_disk(&warm, "red apple"));
+        let rep = apply(&dir, &o).unwrap();
+        assert!(rep.not_removed.is_empty(), "{:?}", rep.not_removed);
+        assert!(!on_disk(&warm, "red apple"));
+        assert!(!TierState::load(&dir)
+            .unwrap()
+            .unwrap()
+            .placed
+            .contains_key(&f.partition));
+        // A drive that never comes back: the outdated copy stays on record (a later forget must still name it), but it
+        // does not block whole-store maintenance, because every partition is in parts/.
+        let mut st = Store::open(&dir, 64).unwrap();
+        let r = st.teach("B/Z/z2", "camel caravan crosses", None).unwrap();
+        drop(st);
+        move_parts(&dir, &[], true, Tier::Hot, &o).unwrap();
+        move_parts(&dir, std::slice::from_ref(&r.partition), false, Tier::Warm, &o).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let t = st.teach("B/Z/z2", "camel caravan rests", None).unwrap();
+        assert_eq!(t.partition, r.partition);
+        std::fs::rename(&warm, &away).unwrap();
+        for _ in 0..2 {
+            let rep = move_parts(&dir, &[], true, Tier::Hot, &o).unwrap();
+            assert_eq!((rep.refused, rep.not_removed.len()), (0, 1), "{rep:?}");
+        }
+        let f = st.forget(t.id).unwrap();
+        assert_eq!(f.text_may_remain_in, vec!["warm".to_string()]);
+        assert!(forget_advice(&dir, &f.text_may_remain_in)[0].contains("Connect the warm drive"));
+        drop(st);
+        assert_eq!(status(&dir).unwrap().warm.0, 0);
+        super::super::edit::compact(&dir, false).unwrap();
+        // Nothing is written below the empty place of the drive; `claim` makes a new folder when it is really gone.
+        let rep = move_parts(&dir, std::slice::from_ref(&r.partition), false, Tier::Warm, &o).unwrap();
+        assert!(
+            rep.moves[0].refused.as_ref().unwrap().contains("connect its drive"),
+            "{rep:?}"
+        );
+        assert!(!warm.exists());
+        claim(&dir).unwrap();
+        let rep = apply(&dir, &o).unwrap();
+        assert!(rep.not_removed.is_empty(), "{rep:?}");
+        assert!(TierState::load(&dir).unwrap().unwrap().placed.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Every document that should be there answers, from a store opened now.
+    fn answers(dir: &Path, want: &[(&str, u64)]) {
+        let st = Store::open(dir, 64).unwrap();
+        for (q, id) in want {
+            assert!(found(&st, q).contains(id), "{q}: {:?}", found(&st, q));
+        }
+        assert_eq!(verify(dir).unwrap().errors, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_new_warm_copy_survives_the_removal_of_the_outdated_one() {
+        // By name: warm, edit, warm again. The new copy gets the path of the outdated one.
+        let (dir, base) = store("warmagain");
+        let o = MoveOptions::default();
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        move_parts(&dir, &[], true, Tier::Warm, &o).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let blue = st.teach("A/X/x1", "blue apple from the warm tier", None).unwrap();
+        drop(st);
+        let rep = move_parts(&dir, &[], true, Tier::Warm, &o).unwrap();
+        assert_eq!((rep.done, rep.refused, rep.not_removed.len()), (1, 0, 0), "{rep:?}");
+        answers(
+            &dir,
+            &[("blue apple", blue.id), ("green apple", 101), ("desert sand", 106)],
+        );
+
+        // By plan: forget with the drive away, drive back, and the printed `apply` finds the partition unused.
+        let (warm, away) = (base.join("warm"), base.join("away"));
+        std::fs::rename(&warm, &away).unwrap();
+        // With the drive away, an edited partition on it stops the open; the message names the drive.
+        let e = Store::open(&dir, 64).err().unwrap();
+        assert!(e.contains("warm drive, which is not connected"), "{e}");
+        std::fs::rename(&away, &warm).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        let pink = st.teach("A/X/x1", "pink apple, taught later", None).unwrap();
+        std::fs::rename(&warm, &away).unwrap();
+        assert_eq!(st.forget(pink.id).unwrap().text_may_remain_in, vec!["warm".to_string()]);
+        std::fs::rename(&away, &warm).unwrap();
+        let mut t = UseTally::new(&st);
+        for _ in 0..4 {
+            t.add(&st.query("river flows", 8, 4, 8, true));
+        }
+        drop(st);
+        flush_uses(&dir, &t).unwrap();
+        let rep = apply(&dir, &o).unwrap();
+        assert!(
+            rep.moves
+                .iter()
+                .any(|m| m.file == pink.partition && m.to == Tier::Warm && m.done),
+            "{rep:?}"
+        );
+        answers(
+            &dir,
+            &[("red apple", 100), ("green apple", 101), ("blue apple", blue.id)],
+        );
+        assert!(!on_disk(&warm, "pink apple"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `cp -r` for a store folder.
+    fn copy_dir(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let t = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_dir(&e.path(), &t);
+            } else {
+                std::fs::copy(e.path(), &t).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_copied_store_never_touches_the_tier_files_of_the_original() {
+        let (dir, base) = store("copied");
+        let o = MoveOptions::default();
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        let desert = part_of(&Store::open(&dir, 64).unwrap(), "desert sand");
+        move_parts(&dir, std::slice::from_ref(&desert), false, Tier::Archive, &o).unwrap();
+        for p in super::super::list_parts(&dir).unwrap() {
+            move_parts(&dir, &[p], false, Tier::Warm, &o).unwrap();
+        }
+        let copy = base.join("copy");
+        copy_dir(&dir, &copy);
+        let whole = |d: &Path| answers(d, &[("red apple", 100), ("green apple", 101), ("river flows", 104)]);
+        whole(&copy); // reading the shared files works as before
+        assert!(status(&copy).unwrap().warm_folder.starts_with("belongs to "));
+
+        // A forget in the copy works there and leaves the original's only copy alone.
+        let mut st = Store::open(&copy, 64).unwrap();
+        let f = st.forget(100).unwrap();
+        assert!(f.text_may_remain_in.contains(&"warm".to_string()));
+        assert!(forget_advice(&copy, &f.text_may_remain_in)[0].contains("left alone"));
+        drop(st);
+        whole(&dir);
+        // So do moves: nothing is written or sealed in the folders, and nothing is removed from them.
+        let r = move_parts(&copy, &[], true, Tier::Hot, &o).unwrap();
+        assert_eq!(r.refused, 0, "{r:?}");
+        assert!(
+            r.left_in_place.as_ref().unwrap().contains("belongs to the store at"),
+            "{r:?}"
+        );
+        whole(&dir);
+        for to in [Tier::Warm, Tier::Archive] {
+            let one = part_of(&Store::open(&copy, 64).unwrap(), "river flows");
+            let r = move_parts(&copy, &[one], false, to, &o).unwrap();
+            assert!(r.moves[0].refused.as_ref().unwrap().contains("belongs to"), "{r:?}");
+        }
+        assert!(detach(&copy, "a000001.nxar", &base).unwrap_err().contains("belongs to"));
+        assert!(claim(&copy).unwrap_err().contains("still there"));
+        whole(&dir);
+        // The copy got everything back (also from the archive) and can be compacted.
+        answers(&copy, &[("green apple", 101), ("desert sand", 106)]);
+        super::super::edit::compact(&copy, false).unwrap();
+        whole(&dir);
+
+        // A store that was moved: its folders are named by the old path until the person says so once.
+        let moved = base.join("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        let f = Store::open(&moved, 64).unwrap().forget(100).unwrap();
+        assert!(f.text_may_remain_in.contains(&"warm".to_string()));
+        assert!(claim(&moved).unwrap().warm_folder_was.starts_with("belongs to "));
+        assert_eq!(status(&moved).unwrap().archive_folder, "own");
+        apply(&moved, &o).unwrap();
+        assert!(!on_disk(&base.join("warm"), "red apple"));
+        answers(&moved, &[("green apple", 101), ("river flows", 104)]);
+
+        // Folders without a note (made before there was one) are treated like someone else's.
+        let s = TierState::load(&moved).unwrap().unwrap();
+        std::fs::remove_file(s.warm_path(OWNER_FILE).unwrap()).unwrap();
+        let river = part_of(&Store::open(&moved, 64).unwrap(), "river flows");
+        let r = move_parts(&moved, std::slice::from_ref(&river), false, Tier::Hot, &o).unwrap();
+        assert!(
+            r.left_in_place.is_some() && s.warm_path(&river).unwrap().exists(),
+            "{r:?}"
+        );
+        claim(&moved).unwrap();
+        apply(&moved, &o).unwrap();
+        assert!(!s.warm_path(&river).unwrap().exists());
+        answers(&moved, &[("green apple", 101), ("river flows", 104)]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_steps_for_an_archive_never_cost_another_partition() {
+        let (dir, base) = store("archsteps");
+        let o = MoveOptions::default();
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        let apple = part_of(&Store::open(&dir, 64).unwrap(), "red apple");
+        move_parts(&dir, &[], true, Tier::Archive, &o).unwrap();
+        move_parts(&dir, std::slice::from_ref(&apple), false, Tier::Hot, &o).unwrap();
+        let f = Store::open(&dir, 64).unwrap().forget(100).unwrap();
+        let a = "a000001.nxar".to_string();
+        assert_eq!(f.text_may_remain_in, vec![a.clone()]);
+        let said = forget_advice(&dir, &f.text_may_remain_in).join("\n");
+        assert!(said.contains("5 partitions exist only in this archive"), "{said}");
+        assert!(
+            said.contains("\"refused\": 0") && said.contains("detach a000001.nxar"),
+            "{said}"
+        );
+        assert!(deleted(&dir, &a).unwrap_err().contains("still attached"));
+
+        // Detached too early: the report counts what is only in it, and the archive can still come back although one of
+        // its partitions was brought back and edited before.
+        let off = base.join("off");
+        assert!(detach(&dir, &a, &off).unwrap_err().contains("exists"));
+        std::fs::create_dir_all(&off).unwrap();
+        assert_eq!(detach(&dir, &a, &off).unwrap().only_here, 5);
+        assert!(forget_advice(&dir, &f.text_may_remain_in)
+            .join("\n")
+            .contains("attach FILE"));
+        assert!(deleted(&dir, &a).unwrap_err().contains("exist only in"));
+        let hint = Store::open(&dir, 64).unwrap().forget(106).unwrap_err();
+        assert!(hint.contains("detached") && hint.contains("attach FILE"), "{hint}");
+        attach(&dir, &off.join(&a), None).unwrap();
+        assert_eq!(move_parts(&dir, &[], true, Tier::Hot, &o).unwrap().refused, 0);
+        std::fs::remove_file(off.join(&a)).unwrap();
+        assert_eq!(detach(&dir, &a, &off).unwrap().only_here, 0);
+        assert!(forget_advice(&dir, &f.text_may_remain_in)
+            .join("\n")
+            .contains("deleted a000001.nxar"));
+
+        // A text that came in after the last compaction was never sealed, so no archive is named for it. One that was
+        // there before is still named, also when it was forgotten and taught again.
+        let mut st = Store::open(&dir, 64).unwrap();
+        let t = st.teach("A/X/x1", "plum, never archived", None).unwrap();
+        assert_eq!(t.partition, apple);
+        assert!(st.forget(t.id).unwrap().text_may_remain_in.is_empty());
+        let again = st.teach("A/X/x1", "red apple fruit sweet orchard", None).unwrap();
+        assert_eq!(st.forget(again.id).unwrap().text_may_remain_in, vec![a.clone()]);
+        // Deleted and reported: later forgets no longer name it, and the seal chain stays whole.
+        std::fs::remove_file(off.join(&a)).unwrap();
+        assert!(deleted(&dir, &a).unwrap().is_deleted());
+        let again = st.teach("A/X/x1", "red apple fruit sweet orchard", None).unwrap();
+        assert!(st.forget(again.id).unwrap().text_may_remain_in.is_empty());
+        drop(st);
+        super::super::edit::compact(&dir, false).unwrap();
+        let r = move_parts(&dir, std::slice::from_ref(&apple), false, Tier::Archive, &o).unwrap();
+        assert!(r.sealed.unwrap().prev.is_some());
+        assert_eq!(verify(&dir).unwrap().errors, Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_crash_after_a_forget_on_a_warm_partition_is_finished_on_open() {
+        let (dir, base) = store("forgetcrash");
+        let o = MoveOptions::default();
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        let apple = part_of(&Store::open(&dir, 64).unwrap(), "red apple");
+        move_parts(&dir, std::slice::from_ref(&apple), false, Tier::Warm, &o).unwrap();
+        let before = std::fs::read(dir.join(TIERS_FILE)).unwrap();
+        let warm = TierState::load(&dir).unwrap().unwrap().warm_path(&apple).unwrap();
+        let old = std::fs::read(&warm).unwrap();
+        Store::open(&dir, 64).unwrap().forget(100).unwrap();
+        let hot = dir.join("parts").join(&apple);
+        let next = dir.join("parts").join(format!("{apple}.next"));
+        // The disk after a power cut that lost the rename in parts/: without, then with the outdated warm copy.
+        for warm_left in [false, true] {
+            std::fs::rename(&hot, &next).unwrap();
+            std::fs::write(dir.join(TIERS_FILE), &before).unwrap();
+            if warm_left {
+                std::fs::write(&warm, &old).unwrap();
+            }
+            let st = Store::open(&dir, 64).unwrap();
+            assert!(found(&st, "red apple").is_empty(), "warm_left {warm_left}");
+            assert_eq!(found(&st, "green apple"), vec![101]);
+            assert!(hot.exists() && !next.exists());
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 }

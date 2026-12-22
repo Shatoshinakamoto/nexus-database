@@ -290,6 +290,16 @@ fn endpoint_caps_identity_and_read_only_routes() {
     let (token, hash) = snapshot_server::new_token().unwrap();
     let users_file = d.join("users.txt");
     std::fs::write(&users_file, format!("# test users\nalice {hash}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A users file that other accounts can change is refused: a planted line would let its writer in (CWE-732).
+        std::fs::set_permissions(&users_file, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(snapshot_server::read_users(&users_file)
+            .unwrap_err()
+            .contains("writable"));
+        std::fs::set_permissions(&users_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     cfg.users = Some(snapshot_server::read_users(&users_file).unwrap());
     cfg.per_user_per_min = 3;
     cfg.per_ip_per_min = 1000;

@@ -89,7 +89,9 @@ files: [files/nxdb-partition-signature.md](../files/nxdb-partition-signature.md)
 | Deny by default: only listed public keys; strict lowercase hex, one spelling per key | a valid signature from an unknown key being accepted | NIST AC-3, IA-9 |
 | Signed root compared with the root recomputed from the manifest, before and after the full chunk check | a signature moved onto other content | CWE-354 |
 | Signing time more than 5 minutes ahead refused | back-dating tricks with far-future times | NIST AU-8 |
-| Key file `nxdb-signing.key`: PKCS#8, created with `create_new`, mode 0600 (Unix) or owner-only ACL (Windows); symlinks, files over 4 KiB and (Windows) keys owned by another account refused; the private key is never printed | key theft or key swap by another local account | CWE-59, CWE-522, CWE-732, NIST SC-12 |
+| Key file `nxdb-signing.key`: PKCS#8, created with `create_new`, mode 0600 (Unix) or owner-only ACL (Windows); a key folder made here is 0700; symlinks, files over 4 KiB, keys owned by another account and (Unix) keys that others can read or change refused (`key_not_private`), asked of the open file; the private key is never printed | key theft or key swap by another local account | CWE-59, CWE-276, CWE-367, CWE-522, CWE-732, NIST SC-12 |
+| `nxdb sign` reads and checks the whole file before it signs; a damaged one gets no signature (`damaged_partition`) | your signature vouching for content that is already broken | CWE-354, NIST SI-7 |
+| `nxdb verify` without `--sig` says `signature_checked: false` and what was not checked; trust options without `--sig` are refused | an `ok` about the bytes read as proof of who made them | CWE-347 |
 
 Compressed segments (CWE-409, NIST SI-7): the stored frame's SHA-256 is checked before the decoder sees it; the
 decoder may write at most the chunk's length and must write exactly that; the result must match the chunk hash. The

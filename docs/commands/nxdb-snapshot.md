@@ -2,7 +2,7 @@
 
 ```
 nxdb snapshot create <store-dir> <new-snapshot-dir> [--label TEXT] [--key-dir DIR]
-nxdb snapshot verify <snapshot-dir> [--trust HEX ...]
+nxdb snapshot verify <snapshot-dir> [--trust HEX ...] [--pin-root HEX]
 nxdb snapshot serve <snapshot-dir> [--bind 127.0.0.1:PORT] [--users FILE] [--public] [--no-rate-limit]
                     [--max-conns N] [--max-conns-per-ip N] [--max-inflight-per-user N]
                     [--per-ip-per-min N] [--per-user-per-min N] [--client-ip-header NAME]
@@ -16,10 +16,10 @@ Runs as the normal user. JSON on stdout; exit 1 runtime error (including a snaps
 | Option | Type / default | What it does | Security note |
 |---|---|---|---|
 | `--key-dir` | folder / none | sign the manifest with the store key | key stays owner-only |
-| `--trust` | Ed25519 public key hex, repeatable | accept manifests signed by it | required (or `--pin-root`) for pull / query |
-| `--pin-root` | 64 hex | accept exactly this manifest root | out-of-band pin |
+| `--trust` | Ed25519 public key hex, repeatable | accept manifests signed by it | required (or `--pin-root`) for pull / query. `verify` works without either, but then says under `not_checked` that nobody checked who made the snapshot |
+| `--pin-root` | 64 hex | accept exactly this manifest root (`verify` too) | out-of-band pin: get it from the maker, not from the folder. `pull` and `query` take this or `--trust`, not both; `verify` checks both when both are given |
 | `--bind` | IP:PORT / `127.0.0.1:8457` | listen address | must be loopback; use a TLS tunnel for others |
-| `--users` | file of `NAME SHA256-OF-TOKEN` lines | signed-in identity | tokens never stored in clear |
+| `--users` | file of `NAME SHA256-OF-TOKEN` lines | signed-in identity | tokens never stored in clear; on Linux and macOS a file that group or others can write is refused, because a line added there lets its writer in: `chmod 600 FILE` (many systems make new files group-writable) |
 | `--public` | switch | public gateway mode | refuses to start without `--users` |
 | `--no-rate-limit` | switch | turn per-minute limits off | caps on connections stay |
 | `--max-conns` / `--max-conns-per-ip` / `--max-inflight-per-user` | 1..100000 / 64, 16, 4 | concurrency caps | resource limits (CWE-770) |
@@ -28,4 +28,7 @@ Runs as the normal user. JSON on stdout; exit 1 runtime error (including a snaps
 | `--work` / `--n` | new folder / 200 | bench work folder / questions | work folder must not exist |
 
 Environment: `NXDB_SNAPSHOT_TOKEN` (reader token for `pull` / `query` over HTTP; never pass tokens in argv).
+`verify` prints `ok`, and `not_checked` with one sentence for each check it left out. An unknown option, an option
+without its value or a second folder is refused (exit 2). It compares the files the manifest lists and reports extra
+partition files under `parts/`; other extra files in the folder are not looked at.
 `<url-or-dir>`: `http://127.0.0.1:PORT` (loopback only) or a local folder (a peer's disk or a USB copy).

@@ -207,7 +207,8 @@ cap 1 GiB (about 89 million documents). Edits since the router was written live 
 ## `edits-log.jsonl` (NXDB-35b audit log)
 
 Append-only JSON lines, one per teach, forget and compaction, written and synced before the edit commits. Never
-rewritten or folded by compaction. Keys (unknown keys refused when read):
+rewritten or folded by compaction, so the SHA-256 of a forgotten text stays in it
+([what stays readable after a forget](../features/store-edits.md#what-stays-readable-after-a-forget)). Keys (unknown keys refused when read):
 
 | Key | Type | Meaning |
 |---|---|---|

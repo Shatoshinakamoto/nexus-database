@@ -863,6 +863,8 @@ pub struct Lessons {
     /// A write failed part way: memory may not match disk; the next call re-reads.
     stale: bool,
     sink: Sink,
+    /// Where the text of forgotten summaries may still be readable ([`Lessons::text_may_remain_in`]).
+    still_in: BTreeSet<String>,
 }
 
 impl Lessons {
@@ -890,6 +892,7 @@ impl Lessons {
             stamp: Stamp::default(),
             stale: false,
             sink: Sink::None,
+            still_in: BTreeSet::new(),
         };
         l.reload()?;
         Ok(l)
@@ -1319,6 +1322,12 @@ impl Lessons {
         Err(LessonError("store"))
     }
 
+    /// Places where the text of summaries this value has forgotten may still be readable: names of sealed archives,
+    /// `warm` or `parts` (as `EditReport::text_may_remain_in`). Empty when the text is gone everywhere.
+    pub fn text_may_remain_in(&self) -> Vec<String> {
+        self.still_in.iter().cloned().collect()
+    }
+
     /// Forgets a taught summary; a document that is already gone is not an error (the lesson is the truth).
     fn sink_forget(&mut self, id: u64) -> Res<()> {
         for attempt in 0..2 {
@@ -1329,7 +1338,10 @@ impl Lessons {
                 Sink::None => Err("no store".into()),
             };
             match r {
-                Ok(_) => return Ok(()),
+                Ok(r) => {
+                    self.still_in.extend(r.text_may_remain_in);
+                    return Ok(());
+                }
                 Err(e) if attempt == 0 && e.starts_with("the store changed") => continue,
                 Err(e) if e.starts_with("no document") => return Ok(()),
                 Err(e) => return Err(store_error(&e)),

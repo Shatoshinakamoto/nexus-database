@@ -217,6 +217,42 @@
     {
       "irreversible": false,
       "target": "button:PAYİ"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Pay $4.99/month"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Send/Receive"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Pay now/"
+    },
+    {
+      "irreversible": true,
+      "target": "window:Mail/button:Send/Receive all"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Send 10:30/11:30"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Delete/Save: later"
+    },
+    {
+      "irreversible": false,
+      "target": "window:Send message/button:Cancel"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Open 24/7"
+    },
+    {
+      "irreversible": false,
+      "target": "window:Share/menuitem:Undo/Redo"
     }
   ]
 }

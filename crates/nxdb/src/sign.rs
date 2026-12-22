@@ -26,9 +26,12 @@
 //     stop trusting a compromised key everywhere at once, without having to edit every trust list, while leaving the
 //     old key in place for key rotation (NIST SP 800-57 Part 1 §8.3.5 revocation, CWE-345, CWE-347). `verify_signature`
 //     keeps the old behaviour (no revocation list).
-//   - Key file: created with create_new and mode 0600 (Unix) / an owner-only ACL (Windows, winacl.rs); symlinks and
-//     files over 4 KiB refused; a key file not owned by this account is refused on Windows; the private key is
-//     never printed or logged (CWE-59, CWE-522, CWE-732, NIST SC-12).
+//   - Key file: created with create_new and mode 0600 (Unix) / an owner-only ACL (Windows, winacl.rs), in a folder
+//     that is owner-only from the start when nxdb makes it (`make_key_dir`); symlinks and files over 4 KiB refused.
+//     A key file that another account owns, or (Unix) that other accounts can read or change, is refused and left as
+//     it is (`key_not_private`); the private key is never printed or logged (CWE-59, CWE-276, CWE-345, CWE-522,
+//     CWE-732, NIST SC-12).
+//   - Signing reads and hashes every content byte first, so a damaged partition is never signed (CWE-354, NIST SI-7).
 //   - Signature files are written to a new path through a temp file + no-clobber publish (CWE-367).
 //   - Errors are short codes without file contents (CWE-209).
 // Dependencies: ring =0.17.14 (Ed25519, OS randomness; the same pin nexus-engine ships for EMB-14; OSV clean
@@ -61,15 +64,36 @@ pub const MAX_TRUST_FILE: u64 = 256 * 1024;
 /// Clock-skew allowance for signing times in the future.
 const SKEW_MS: u64 = 5 * 60 * 1000;
 
-/// Error with a short, stable code (`io`, `bad_key`, `bad_label`, `bad_signature_file`, `untrusted_key`,
-/// `revoked_key`, `future_time`, `bad_signature`, `root_mismatch`, `bad_partition`, `exists`). No file contents
-/// (CWE-209).
+/// What to do about `key_not_private`, shared by every command that loads a private key. Fixed text without a path or
+/// any file content (CWE-209).
+#[cfg(not(windows))]
+pub const KEY_NOT_PRIVATE_HELP: &str = "key_not_private: other accounts can read or change the private key file, or \
+    another account owns it, so it was not used. Look at it with `ls -l`. If another account owns it, run nxdb as that \
+    account, or give the file to yours with `chown` if the key is yours. If it is yours but others can read it, run \
+    `chmod 600` on it (on a disk without Unix file modes, move the key folder to one that has them). If someone may \
+    have copied the key, make a new one in another folder and have readers revoke the old one";
+/// As above. On Windows only the owner can be wrong: the access list is set again on every load.
+#[cfg(windows)]
+pub const KEY_NOT_PRIVATE_HELP: &str = "key_not_private: another account owns the private key file, so it was not \
+    used. Use a key folder of your own, or run nxdb as the account that owns it";
+
+/// Error with a short, stable code (`io`, `bad_key`, `key_not_private`, `bad_label`, `bad_signature_file`,
+/// `untrusted_key`, `revoked_key`, `future_time`, `bad_signature`, `root_mismatch`, `bad_partition`,
+/// `damaged_partition`, `exists`). No file contents (CWE-209).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignError(pub &'static str);
 
 impl std::fmt::Display for SignError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "signature check failed: {}", self.0)
+        match self.0 {
+            // These two are not about a signature that was checked, so they say what happened and what to do next.
+            "key_not_private" => f.write_str(KEY_NOT_PRIVATE_HELP),
+            "damaged_partition" => f.write_str(
+                "damaged_partition: the content does not match the file's own hashes, so nothing was signed. Run \
+                 `nxdb verify` on it, restore a good copy, then sign again",
+            ),
+            code => write!(f, "signature check failed: {code}"),
+        }
     }
 }
 
@@ -155,13 +179,98 @@ pub fn public_key_hex(key: &Ed25519KeyPair) -> String {
     partition::hex(key.public_key().as_ref())
 }
 
+/// True when only this account can use the private key file described by `m` (Unix: no permission bit for group or
+/// others, and owned by the effective user).
+///
+/// Security: one rule for every private key file of the crate (CWE-732, CWE-345, NIST SC-12). The caller passes the
+/// metadata it already used for its type and size checks.
+#[cfg(unix)]
+pub(crate) fn owner_only(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    m.mode() & 0o077 == 0 && m.uid() == me
+}
+
+/// Creates the key folder `dir` (and missing parents) owner-only. A folder that already exists is left exactly as it
+/// is, because it is the person's own.
+///
+/// Errors: the i/o error of the failed step.
+///
+/// Security: 0700 from the first moment on Unix, whatever the umask, so no other account can list the folder or swap
+/// the key file in it (CWE-276, CWE-732, NIST AC-6); an owner-only inherited ACL on Windows.
+pub(crate) fn make_key_dir(dir: &Path) -> std::io::Result<()> {
+    if dir.exists() {
+        return Ok(());
+    }
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        // SECURITY: the mode is given to mkdir itself, so there is no moment with a wider one (CWE-732).
+        b.mode(0o700);
+    }
+    b.create(dir)?;
+    #[cfg(windows)]
+    crate::winacl::restrict_dir_to_owner(dir)?;
+    Ok(())
+}
+
+/// Creates the new private file `path`, still empty, for the caller to write a key into.
+///
+/// Errors: `io` (cannot be created, or something is already there), `key_not_private` (the disk does not keep Unix
+/// file modes). Nothing is left behind after an error.
+///
+/// Security: one rule for every key file of the crate. create_new never replaces an existing key or follows a link
+/// planted at this name (CWE-59, CWE-367); the file is the owner's alone before a key byte is written (CWE-732, NIST
+/// SC-12).
+pub(crate) fn create_private(path: &Path) -> Result<std::fs::File, &'static str> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // SECURITY: readable by the owner only from the first moment on (CWE-732).
+        o.mode(0o600);
+    }
+    let f = o.open(path).map_err(|_| "io")?;
+    // SECURITY: a disk without file modes ignores the 0600 above, so the open file is asked. Otherwise the key would be
+    // used once and refused by every later command (CWE-732).
+    #[cfg(unix)]
+    let private = f.metadata().map_err(|_| "io").and_then(|m| match owner_only(&m) {
+        true => Ok(()),
+        false => Err("key_not_private"),
+    });
+    // SECURITY: on Windows, replace the inherited ACL (CWE-732).
+    #[cfg(windows)]
+    let private = crate::winacl::restrict_to_owner(path).map_err(|_| "io");
+    #[cfg(not(any(unix, windows)))]
+    let private: Result<(), &'static str> = Ok(());
+    if let Err(e) = private {
+        drop(f);
+        let _ = std::fs::remove_file(path); // the empty file made above
+        return Err(e);
+    }
+    Ok(f)
+}
+
+/// True when the existing folder `dir` really is inside `folder`: links and `..` are resolved first.
+///
+/// Security: for a key that is about to be made. A key inside the data it protects would be copied along with it
+/// (NIST SC-12, CWE-59).
+pub(crate) fn really_inside(dir: &Path, folder: &Path) -> bool {
+    matches!((dir.canonicalize(), folder.canonicalize()), (Ok(d), Ok(f)) if d.starts_with(&f))
+}
+
 /// Loads this machine's signing key from `dir`, creating the folder and the key on first use. Returns the key and
 /// whether it was created now.
 ///
 /// Errors: `io` (cannot read/create, not a regular file, too large), `bad_key` (not an Ed25519 PKCS#8 key, or on
-/// Windows a key file owned by another account).
+/// Windows a key file owned by another account), `key_not_private` (Unix: other accounts can read or change the file,
+/// or another account owns it).
 ///
-/// Security: see the module header (0600 / owner-only ACL, no symlinks, size cap, never printed).
+/// Security: see the module header (0700 folder, 0600 / owner-only ACL, no symlinks, size cap, never printed).
 pub fn load_or_create_key(dir: &Path) -> Result<(Ed25519KeyPair, bool), SignError> {
     let path = dir.join(KEY_FILE);
     if let Ok(m) = std::fs::symlink_metadata(&path) {
@@ -179,40 +288,24 @@ pub fn load_or_create_key(dir: &Path) -> Result<(Ed25519KeyPair, bool), SignErro
             crate::winacl::restrict_to_owner(&path).map_err(|_| SignError("io"))?;
         }
         let mut bytes = Vec::new();
-        std::fs::File::open(&path)
-            .and_then(|f| f.take(MAX_KEY_FILE).read_to_end(&mut bytes))
-            .map_err(|_| SignError("io"))?;
+        let f = std::fs::File::open(&path).map_err(|_| SignError("io"))?;
+        #[cfg(unix)]
+        let opened = f.metadata().map_err(|_| SignError("io"))?;
+        f.take(MAX_KEY_FILE).read_to_end(&mut bytes).map_err(|_| SignError("io"))?;
         let key = Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| SignError("bad_key"))?;
+        // SECURITY: a key that other accounts can read or replace, or that another account owns, is refused: never
+        // used, and never quietly repaired, because it may already have been copied (CWE-732, CWE-345). The check is
+        // about the open file, so about exactly the bytes that were read (CWE-367).
+        #[cfg(unix)]
+        if !owner_only(&opened) {
+            return Err(SignError("key_not_private"));
+        }
         return Ok((key, false));
     }
-    let made_dir = !dir.exists();
-    std::fs::create_dir_all(dir).map_err(|_| SignError("io"))?;
-    // SECURITY: a key folder created here is owner-only (inherited) on Windows, so nobody can swap the key later.
-    #[cfg(windows)]
-    if made_dir {
-        crate::winacl::restrict_dir_to_owner(dir).map_err(|_| SignError("io"))?;
-    }
-    #[cfg(not(windows))]
-    let _ = made_dir;
+    make_key_dir(dir).map_err(|_| SignError("io"))?;
     // SECURITY: key material from the OS CSPRNG through ring (NIST SP 800-90A source via getrandom).
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| SignError("bad_key"))?;
-    let mut o = std::fs::OpenOptions::new();
-    // SECURITY: create_new: never replace an existing key or follow a link planted at this name (CWE-59, CWE-367).
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // SECURITY: private key readable by the owner only (CWE-732, NIST SC-12).
-        o.mode(0o600);
-    }
-    let mut f = o.open(&path).map_err(|_| SignError("io"))?;
-    // SECURITY: on Windows, replace the inherited ACL before any key byte is written (CWE-732).
-    #[cfg(windows)]
-    if crate::winacl::restrict_to_owner(&path).is_err() {
-        drop(f);
-        let _ = std::fs::remove_file(&path);
-        return Err(SignError("io"));
-    }
+    let mut f = create_private(&path).map_err(SignError)?;
     f.write_all(pkcs8.as_ref()).map_err(|_| SignError("io"))?;
     f.sync_all().map_err(|_| SignError("io"))?;
     let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| SignError("bad_key"))?;
@@ -228,8 +321,9 @@ pub fn default_sig_path(part: &Path) -> PathBuf {
 
 /// Signs the partition at `part` with `key` and writes the signature to the NEW file `out`.
 ///
-/// The partition is opened first, which recomputes its root from the manifest (a corrupt partition is never
-/// signed). Errors: `bad_label`, `bad_partition`, `exists`, `io`.
+/// The whole partition is checked first: its root is recomputed from the manifest, then every content byte is read and
+/// compared with the hashes in it, so a damaged partition is never signed. Signing therefore takes about as long as
+/// `nxdb verify`. Errors: `bad_label`, `bad_partition`, `damaged_partition`, `exists`, `io`.
 pub fn sign_partition(
     part: &Path,
     key: &Ed25519KeyPair,
@@ -240,7 +334,10 @@ pub fn sign_partition(
     if !valid_label(label) {
         return Err(SignError("bad_label"));
     }
-    let reader = PartitionReader::open(part).map_err(|_| SignError("bad_partition"))?;
+    let mut reader = PartitionReader::open(part).map_err(|_| SignError("bad_partition"))?;
+    // SECURITY: `open` only proves that the manifest agrees with its own root. The content is read and hashed here,
+    // through the same open file, before anything is signed (CWE-354, NIST SI-7).
+    reader.verify_all().map_err(|_| SignError("damaged_partition"))?;
     let root_hex = reader.manifest().root.clone();
     let root = unhex::<32>(&root_hex).ok_or(SignError("bad_partition"))?;
     let sig = key.sign(&message(&root, signed_at_ms, label));
@@ -549,12 +646,37 @@ mod tests {
     fn key_and_signature_files_are_guarded() {
         let d = tmpdir("files");
         let kd = d.join("keys");
-        let (_k, _) = load_or_create_key(&kd).unwrap();
+        let (k, _) = load_or_create_key(&kd).unwrap();
+        assert_eq!(public_key_hex(&k).len(), 64);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(kd.join(KEY_FILE)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+            // The folder is owner-only too, with every parent that had to be made; a folder that was there keeps its
+            // own mode.
+            let dir_mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode(&kd), 0o700);
+            load_or_create_key(&d.join("x/y")).unwrap();
+            assert_eq!((dir_mode(&d.join("x")), dir_mode(&d.join("x/y"))), (0o700, 0o700));
+            let own = d.join("own-folder");
+            std::fs::create_dir_all(&own).unwrap();
+            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+            load_or_create_key(&own).unwrap();
+            assert_eq!(dir_mode(&own), 0o755);
+            // A key others can read or change is refused and left as it is; owner-only again, it is the same key.
+            let kf = kd.join(KEY_FILE);
+            let (first, bytes) = (public_key_hex(&k), std::fs::read(&kf).unwrap());
+            for wide in [0o644, 0o620, 0o602] {
+                std::fs::set_permissions(&kf, std::fs::Permissions::from_mode(wide)).unwrap();
+                let e = load_or_create_key(&kd).err().unwrap();
+                assert_eq!(e, SignError("key_not_private"), "{wide:o}");
+                assert!(e.to_string().contains("chmod 600"), "{e}");
+                assert_eq!(dir_mode(&kf), wide, "the mode is never changed for the person");
+                assert_eq!(std::fs::read(&kf).unwrap(), bytes);
+            }
+            std::fs::set_permissions(&kf, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(public_key_hex(&load_or_create_key(&kd).unwrap().0), first);
             // A symlink at the key name is refused, never followed.
             let other = d.join("other");
             std::fs::create_dir_all(&other).unwrap();
@@ -580,6 +702,26 @@ mod tests {
             parse_trusted(["AB".repeat(32).as_str()]),
             Err(SignError("untrusted_key"))
         );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_partition_with_a_changed_content_byte_is_never_signed() {
+        let d = tmpdir("damaged");
+        let p = d.join("a.nxdbp");
+        part(&p, b"content that will be damaged");
+        let (key, _) = load_or_create_key(&d.join("keys")).unwrap();
+        let mut b = std::fs::read(&p).unwrap();
+        // Change one byte of the content itself; the manifest still agrees with its own root.
+        let at = b.windows(9).position(|w| w == b"that will").expect("content is stored as given");
+        b[at] ^= 1;
+        std::fs::write(&p, &b).unwrap();
+        assert!(PartitionReader::open(&p).is_ok(), "the manifest alone looks fine");
+        let out = d.join("a.sig");
+        let e = sign_partition(&p, &key, "x", now_ms(), &out).unwrap_err();
+        assert_eq!(e, SignError("damaged_partition"));
+        assert!(e.to_string().contains("nothing was signed"), "{e}");
+        assert!(!out.exists(), "no signature file is left");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

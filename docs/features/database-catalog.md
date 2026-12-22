@@ -29,7 +29,10 @@ flowchart TB
   `catalog.nxdbp` atomically. Members are added (`--add NAME=PATH`) or removed (`--remove NAME`) in the same commit;
   a commit with neither refreshes every member.
 * **verify** compares today's files with a generation: `missing`, `changed` (size, root, hash, or a link where a file
-  was) and `unlisted` (a file the catalog does not name: planted or left over). `--full` also reads every chunk.
+  was) and `unlisted` (a file the catalog does not name: planted or left over). The quick check compares a partition's
+  size and manifest only; its report says so under `not_checked`, with the number of files and bytes it did not read.
+  `--full` also reads every chunk. `verify` looks at the files of one generation: the chain is `db log`, and who made
+  the database is `nxdb verify catalog.nxdbp --sig`.
 * **log** walks `catalogs/` from genesis: each file must verify, hold its own generation number, name the previous
   root and the genesis root; the walk stops at the first break.
 * **show** prints a generation's members (files and bytes), with `--files` the whole list.
@@ -40,7 +43,7 @@ Format: [files/nxdb-catalog.md](../files/nxdb-catalog.md).
 
 | Threat | Control | Reference |
 |---|---|---|
-| A file is changed, swapped or removed | Size + Merkle root / SHA-256 per file; `verify` reports it; `commit` refuses a partition that does not verify | NIST SI-7, CWE-345 |
+| A file is changed, swapped or removed | Size + Merkle root / SHA-256 per file; `verify` reports it (changed bytes inside a partition only with `--full`, which the quick check says); `commit` refuses a partition that does not verify | NIST SI-7, CWE-345 |
 | A file is planted inside a member | `verify` lists every file the catalog does not name as `unlisted` | CWE-345 |
 | History is rewritten | Each generation names the previous root; `log` stops at the first generation that does not link | NIST AU-10 |
 | The current catalog is rolled back or forked | `commit` refuses when `catalog.nxdbp` differs from the newest generation file or a newer one exists | NIST AU-10 |
@@ -61,7 +64,8 @@ nxdb store build corpus.jsonl /data/mydb/stores/wiki
 nxdb db commit /data/mydb --add wiki=stores/wiki
 nxdb store teach /data/mydb/stores/wiki --leaf notes/a --file note.txt
 nxdb db commit /data/mydb                 # refresh every member: generation 2
-nxdb db verify /data/mydb --full          # exit 1 when anything differs
+nxdb db verify /data/mydb                 # quick: sizes, manifests, small files; see not_checked
+nxdb db verify /data/mydb --full          # every byte; exit 1 when anything differs
 nxdb db log /data/mydb --last 5           # exit 1 when the chain breaks
 nxdb db show /data/mydb --generation 1
 nxdb sign /data/mydb/catalog.nxdbp --key-dir ~/nxdb-keys --label mydb   # optional: sign the whole state
@@ -99,7 +103,7 @@ clean); file locking is `std::fs::File::try_lock` (Rust 1.89, the crate's MSRV).
 
 * Unit tests (`cargo test --release -p nxdb`): `catalog::tests::genesis_commit_verify_and_log_chain`,
   `planted_changed_and_missing_files_are_reported`, `a_broken_chain_is_found_and_stops_commits`,
-  `names_paths_links_and_overlaps_are_refused`.
+  `names_paths_links_and_overlaps_are_refused`, `the_quick_check_says_what_it_did_not_read`.
 * Real stores, 2026-12-13 (cloud): a database with the 241,942-document DBpedia store (1,315 files) and the 2,000-page
   learned store of NXDB-38j (1,607 files), 516.7 MB in all, hard-linked into the database folder: commit 4.19 s
   (every partition read and checked, while another benchmark ran), catalog 371 KB, verify 0.05 s, `--full` 0.47 s

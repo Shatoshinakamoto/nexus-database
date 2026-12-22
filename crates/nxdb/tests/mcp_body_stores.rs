@@ -161,6 +161,43 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
     assert_eq!(e.err().as_deref(), Some("key_in_body"));
 }
 
+/// A server pointed at the wrong key folder never makes a second key for a body that already holds fields: fields
+/// sealed with it could not be opened with the first key (NIST SC-12).
+#[test]
+fn a_wrong_vault_key_folder_never_mints_a_second_key() {
+    let t = tmp("vaultkey");
+    let body = t.0.join("body");
+    Body::create(&body).unwrap();
+    let (right, wrong) = (t.0.join("keys"), t.0.join("wrong"));
+    let start = |dir: &std::path::Path| {
+        let o = StoreOptions {
+            vault_key_dir: Some(dir.to_path_buf()),
+            ..Default::default()
+        };
+        BodyTools::open(Some(&body), None, None, false)
+            .and_then(|b| b.with_stores(&o))
+            .map(|_| ())
+    };
+    // A body without fields: the first start makes the key.
+    start(&right).unwrap();
+    let key = nxdb::body_vault::load_key(&right, &body).unwrap();
+    let policy = nxdb::body_vault::Policy {
+        allow: vec!["app:wallet".into()],
+        ask_first: false,
+        max_per_day: 5,
+    };
+    let mut b = Body::open_rw(&body).unwrap();
+    nxdb::body_vault::Vault::new(&key)
+        .unwrap()
+        .put(&mut b, "card.expiry", "11/29", &policy)
+        .unwrap();
+    drop(b);
+    // Now the folder must hold this body's key; a wrong one is refused and stays empty.
+    assert_eq!(start(&wrong).unwrap_err(), "no_key");
+    assert!(!wrong.exists(), "no key and no folder is made");
+    start(&right).unwrap();
+}
+
 #[test]
 fn store_tools_answer_like_embodb_and_keep_human_gates() {
     let t = tmp("flow");
