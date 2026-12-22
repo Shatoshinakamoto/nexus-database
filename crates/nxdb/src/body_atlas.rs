@@ -1206,6 +1206,32 @@ impl Atlas {
             .map_or((0, 0), |&i| (self.edges[i].ok, self.edges[i].fail)))
     }
 
+    /// Success and failure counts of one edge that THIS machine measured: `(0, 0)` when the edge is unknown, and
+    /// also while its counts are still a peer pack's (`peer`; the first local outcome replaces them).
+    ///
+    /// # Security
+    /// Callers that turn counts into proof (compiling a skill, seeding competence) use this one, so a route that a
+    /// peer only claimed is never treated as this machine's own experience, and never published again under this
+    /// machine's key (EMB-15, CWE-345, NIST SI-7).
+    ///
+    /// # Errors
+    /// `bad_action` for an action that has no canonical key.
+    pub fn local_edge_counts(&self, from: &str, action: &Action, to: &str) -> Result<(u64, u64), String> {
+        let key = action.key()?;
+        let (Some(&f), Some(&t)) = (self.num.get(from), self.num.get(to)) else {
+            return Ok((0, 0));
+        };
+        Ok(self.edge_at.get(&(f, t, key)).map_or((0, 0), |&i| {
+            let e = &self.edges[i];
+            // SECURITY: a peer's counts are a hint for planning, never proof (see above).
+            if e.peer {
+                (0, 0)
+            } else {
+                (e.ok, e.fail)
+            }
+        }))
+    }
+
     /// Plans the most reliable route from `from` to `goal` (Dijkstra on -ln(reliability)) over the adjacency
     /// lists, ignoring edges below `min_reliability` and irreversible actions known only from a peer
     /// ([`peer_blocked`]). `None` when no route is known; an empty route means already there.

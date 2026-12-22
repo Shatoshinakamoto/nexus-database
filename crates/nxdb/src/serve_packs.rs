@@ -124,8 +124,17 @@ pub(crate) fn ids(root: &Path) -> Vec<String> {
 /// The server checks that the pack is well formed and signed by the key it names; it does not decide trust
 /// (`verify_head` is given the pack's own key as the trusted list). Readers apply their own list.
 ///
+/// # Security
+/// The commons hands every stored pack to strangers, so it stores only what a reader that trusts the publisher
+/// would accept in full: the signed head (with allow-listed app ids, CWE-20), every segment text against that
+/// head (NIST SI-7), no skill step that targets an irreversible action (ENW-12), and the content rules of the v2
+/// segments: a recipe without a person's values, and a signed, unexpired consent to share for every item made
+/// from a voice (CWE-359, NIST AC-3). The consent is checked at upload time; a consent that expires later is
+/// refused by each reader at its own clock.
+///
 /// # Errors
-/// `too_large`, `bad_pack`, `pq_required`, `commons_full`, `io`.
+/// `too_large`, `bad_pack`, `pq_required`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`,
+/// `consent_not_share`, `consent_expired`, `bad_consent`, `commons_full`, `io`.
 pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary, bool), &'static str> {
     if body.len() > MAX_UPLOAD_BYTES {
         return Err("too_large");
@@ -142,6 +151,10 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
     if p.segments.is_empty() {
         return Err("bad_pack");
     }
+    // SECURITY: content of the v2 segments, as a reader checks it (see the function's Security note). Before the
+    // NXDB-92 fuzz tests this check was missing here: a recipe with a phone number, or a voice item without
+    // consent, was stored and served to every reader although each reader's own check refused it.
+    body_pack::check_v2(&p, &head).map_err(|e| content_code(&e))?;
     // SECURITY: ENW-12 (NXDB-58.W12) - the commons serves packs that others replay automatically: a skill step that
     // targets an irreversible action refuses the whole pack, as the P2P-AI gateway does (OWASP LLM06, fail closed).
     if let Some(seg) = p.segments.get("skills") {
@@ -186,6 +199,20 @@ fn code(e: &str) -> &'static str {
     match e {
         "pq_required" => "pq_required",
         "too_large" => "too_large",
+        _ => "bad_pack",
+    }
+}
+
+/// Maps a v2 content error to a fixed code (CWE-209): the uploader learns which rule refused the pack, nothing
+/// more. A consent with bad fields and a consent whose signature does not verify are both `bad_consent`.
+fn content_code(e: &str) -> &'static str {
+    match e {
+        "too_large" => "too_large",
+        "recipe_has_values_or_bad_step" => "recipe_has_values_or_bad_step",
+        "needs_consent" => "needs_consent",
+        "consent_not_share" => "consent_not_share",
+        "consent_expired" => "consent_expired",
+        "bad_consent" | "bad_signature" => "bad_consent",
         _ => "bad_pack",
     }
 }
@@ -286,8 +313,9 @@ pub struct PullReport {
 }
 
 /// Copies every pack the primary lists into this store's commons. Each pack is re-hashed against its id and then
-/// fully verified by [`publish`] (signatures, head, Merkle root, segments, `policy`), exactly as if an admin had
-/// posted it here: the primary is not trusted.
+/// fully verified by [`publish`] (signatures, head, Merkle root, segments, their content rules, `policy`), exactly
+/// as if an admin had posted it here: the primary is not trusted. A pack that an older primary accepted and that
+/// fails a newer rule is counted in `refused` and not copied.
 ///
 /// # Errors
 /// A transport or list error stops the pull (packs already stored stay).

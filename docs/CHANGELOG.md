@@ -2,6 +2,42 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Records from other computers are tested like a stranger wrote them, and seven faults are fixed (NXDB-92)
+
+### Fixed
+- **Packs, app ids:** every app named in a pack's signed head must be an app id (1 to 64 of `A-Z a-z 0-9 . _ : -`), for
+  every reader, for the server's commons and for `nxdb body pack export` (`bad_app`). Before, only the number of apps
+  was checked, so a head could carry 70,000 characters of free text as an "app id".
+- **Pack commons (`nxdb serve --packs`):** a pack whose recipes hold values such as a phone number, or whose voice items
+  lack a valid consent, is refused at upload with the same code its readers use. Before, the server stored and counted
+  packs that no reader could import.
+- **Skills and competence:** a route that is known only from another machine's pack no longer counts as this machine's
+  proof. `skill_compile` answers `not_proven` for it, `skill_suggest` does not offer it, and it does not raise the
+  advice of `competence`. Planning still uses it as a hint.
+- **Revocation lists:** a list dated more than 2 minutes ahead of the clock is refused (`list_from_future`, HTTP 400;
+  also in `nxdb replica pull-packs`). Before, such a list was kept, and every later list was then "older" and refused.
+- **Revocation lists and votes:** what is posted to a running server counts from the next request on. Before, a new list
+  or vote could be missed when its file had the length and the time of the one before (two writes within one tick of the
+  file system's clock).
+- **Consensus:** a tie between two step lists is broken by what the steps say, as in the P2P-AI gateway. Before, it
+  depended on the order in which the server had read the packs, so the answer could change after a restart.
+
+### Added
+- `tests/fuzz_network_records.rs`: nine fuzz tests and six fixed tests for packs, the commons, votes, skill files,
+  adverts, reputation events, revocation lists and tree heads. Each answer is compared with a second program written
+  from the documented rules. The harness is shared with `tests/fuzz_untrusted_bytes.rs`
+  ([commands/ci.md](commands/ci.md#fuzzing-untrusted-bytes)).
+- Plan rows NXDB-99, NXDB-100 and NXDB-101 for what the tests showed and this change leaves open.
+
+### Changed
+- `NXDB_FUZZ_SEED`: every seed gives its own cases. Before, a seed and the next one could give the same.
+- `serve_witness::post_revocations` (Rust library) takes the time as a fourth argument, milliseconds since 1970.
+
+### Upgrade notes
+- A skill compiled earlier from a peer's route stays. Forget it (`nxdb body skill forget`) and compile it again after the
+  route has worked on this machine.
+- Packs already in a commons are not checked again. Pull them into a new store with `nxdb replica pull-packs` to keep
+  only those that pass today's rules.
 ## 2026-12-22 — A browser check for the documentation site
 
 ### Added

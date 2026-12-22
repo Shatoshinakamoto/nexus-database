@@ -21,6 +21,9 @@
 //     and a larger new head; a smaller head is `rollback`, the same size with another root is `inconsistent` (split
 //     view); proofs are capped at 64 hashes.
 //   - CWE-294: revocation lists must be strictly newer (issued_at) than the held one; heads must not go back in size.
+//   - CWE-672 / NIST AU-8: a revocation list dated more than 2 minutes ahead of this server's clock is refused, as the
+//     nodes' own reader does (P2P-AI embodiedscope.go). Once held, such a list made every later list look older, so a
+//     key stolen afterwards could not be revoked here (NXDB-92).
 //   - CWE-20 / CWE-400: bodies 64 KiB (heads) / 8 MiB (lists, 100,000 entries), strict fields, unknown keys refused.
 //   - CWE-636: an unreadable held head or list is an error, never replaced by "none".
 //   - CWE-732 / CWE-367: files owner-only, temp + rename (serve_packs::write_new); history append-only, 16 MiB cap.
@@ -33,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Domain prefix of signed tree heads (receipt_log.ts STH_PREFIX).
@@ -46,8 +50,12 @@ pub const MAX_LIST_BODY: usize = 8 * 1024 * 1024;
 const MAX_PROOF: usize = 64;
 const MAX_ENTRIES: usize = 100_000;
 const MAX_HISTORY_BYTES: u64 = 16 * 1024 * 1024;
+/// How far a revocation list may be dated ahead of this server's clock (P2P-AI embodiedscope.go `skew`).
+pub const LIST_AHEAD_MS: i64 = 2 * 60 * 1000;
 
 static LOCK: Mutex<()> = Mutex::new(());
+/// Revocation lists this process has stored (in any store). Part of [`revocations_stamp`].
+static LISTS_STORED: AtomicU64 = AtomicU64::new(0);
 
 /// The signed fields of a tree head.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -375,9 +383,23 @@ pub fn revocations(root: &Path) -> Result<Option<RevocationDoc>, &'static str> {
     read_json(&dir(root).join("revocations.json"), (MAX_LIST_BODY + 1024) as u64)
 }
 
-/// Length and time of the held revocation file, to notice a newer list without reading it (NXDB-58.W2).
-pub(crate) fn revocations_stamp(root: &Path) -> (u64, Option<std::time::SystemTime>) {
-    std::fs::metadata(dir(root).join("revocations.json")).map_or((0, None), |m| (m.len(), m.modified().ok()))
+/// What a cache compares to notice a newer revocation list without reading it (NXDB-58.W2): the length and the time
+/// of the held file, and the number of lists this process has stored.
+///
+/// # Security
+/// Length and time alone miss a list of the same length that is stored inside one tick of the file system's clock
+/// (4 ms on many Linux kernels; two lists that revoke one key each have the same length). A cache would then go on
+/// answering from the list before it, and a key revoked a moment ago could still advertise (EMB-47, CWE-367). The
+/// count changes with every list [`post_revocations`] stores in this process, whatever the clock says, so a list
+/// posted to a running server counts from its next request on. A list stored by ANOTHER process (a replica pull
+/// beside a running server) is still noticed by length and time only.
+pub(crate) fn revocations_stamp(root: &Path) -> (u64, Option<std::time::SystemTime>, u64) {
+    // The count is read BEFORE the file: a list stored after this line changes the next stamp, so a reader that
+    // saw the older file reads again on its next call.
+    let stored = LISTS_STORED.load(Ordering::SeqCst);
+    let (len, time) =
+        std::fs::metadata(dir(root).join("revocations.json")).map_or((0, None), |m| (m.len(), m.modified().ok()));
+    (len, time, stored)
 }
 
 /// The machine keys the held list revokes, after checking the master's signature (empty when no list is held).
@@ -416,16 +438,25 @@ pub fn verify_revocations(doc: &RevocationDoc, key: &str) -> Result<(i64, usize,
     Ok((l.issued_at, l.scopes.len(), l.keys.len()))
 }
 
-/// Verifies and keeps a newer revocation document. Returns (issued_at, scopes, keys).
+/// Verifies and keeps a newer revocation document. `now_ms` is the server's clock. Returns (issued_at, scopes, keys).
 ///
 /// # Errors
-/// `bad_list`, `stale_list` (not newer than the held one), `io`.
-pub fn post_revocations(root: &Path, body: &[u8], key: &str) -> Result<(i64, usize, usize), &'static str> {
+/// `bad_list`, `list_from_future` (dated more than [`LIST_AHEAD_MS`] after `now_ms`), `stale_list` (not newer than
+/// the held one), `io`.
+///
+/// # Security
+/// Only the pinned master key can sign a list, so the date is not an attack from outside: it is a master with a wrong
+/// clock. Without the check one such list was held for good, because "strictly newer" then refuses every later one.
+pub fn post_revocations(root: &Path, body: &[u8], key: &str, now_ms: i64) -> Result<(i64, usize, usize), &'static str> {
     if body.len() > MAX_LIST_BODY + 1024 {
         return Err("bad_list");
     }
     let doc: RevocationDoc = serde_json::from_slice(body).map_err(|_| "bad_list")?;
     let got = verify_revocations(&doc, key)?;
+    // SECURITY: a list from the future would lock out all later ones (CWE-672); its sender learns why it was refused.
+    if got.0 > now_ms.saturating_add(LIST_AHEAD_MS) {
+        return Err("list_from_future");
+    }
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(old) = revocations(root)? {
         // SECURITY: never go back to an older list (a revoked scope must stay revoked, CWE-294).
@@ -437,6 +468,9 @@ pub fn post_revocations(root: &Path, body: &[u8], key: &str) -> Result<(i64, usi
     std::fs::create_dir_all(&d).map_err(|_| "io")?;
     let text = serde_json::to_vec(&doc).map_err(|_| "io")?;
     crate::serve_packs::write_new(&d, &d.join("revocations.json"), &text)?;
+    // SECURITY: tell the caches of this process that the list changed, before this call returns (see
+    // [`revocations_stamp`]).
+    LISTS_STORED.fetch_add(1, Ordering::SeqCst);
     Ok(got)
 }
 
@@ -621,17 +655,19 @@ mod tests {
         assert_eq!(verify_revocations(&doc, pk), Ok((1_800_000_000_000, 1, 1)));
         let d = tmp("rev");
         let body = serde_json::to_vec(&doc).unwrap();
-        post_revocations(&d, &body, pk).unwrap();
+        // The server's clock in this test: the moment the vector's list was made, so the test does not depend on today.
+        let now = 1_800_000_000_000;
+        post_revocations(&d, &body, pk, now).unwrap();
         assert_eq!(revocations(&d).unwrap().unwrap(), doc, "served byte for byte");
-        assert_eq!(post_revocations(&d, &body, pk), Err("stale_list"));
+        assert_eq!(post_revocations(&d, &body, pk, now), Err("stale_list"));
         // Tampered list text, other key: refused.
         let mut bad = doc.clone();
         bad.list = bad.list.replace("cdcd", "cdce");
         assert_eq!(
-            post_revocations(&d, &serde_json::to_vec(&bad).unwrap(), pk),
+            post_revocations(&d, &serde_json::to_vec(&bad).unwrap(), pk, now),
             Err("bad_list")
         );
-        assert_eq!(post_revocations(&d, &body, &"0".repeat(64)), Err("bad_list"));
+        assert_eq!(post_revocations(&d, &body, &"0".repeat(64), now), Err("bad_list"));
         // A newer list signed by the vector key (seed 0x6b) replaces it; an older one does not.
         let key = Ed25519KeyPair::from_seed_unchecked(&[0x6b; 32]).unwrap();
         assert_eq!(hex(key.public_key().as_ref()), pk);
@@ -643,16 +679,27 @@ mod tests {
             serde_json::to_vec(&RevocationDoc { list, sig }).unwrap()
         };
         assert_eq!(
-            post_revocations(&d, &sign(1_800_000_000_001), pk),
+            post_revocations(&d, &sign(1_800_000_000_001), pk, now),
             Ok((1_800_000_000_001, 1, 0))
         );
-        assert_eq!(post_revocations(&d, &sign(1_700_000_000_000), pk), Err("stale_list"));
+        assert_eq!(
+            post_revocations(&d, &sign(1_700_000_000_000), pk, now),
+            Err("stale_list")
+        );
+        // SECURITY: a list from the future is refused, also the last possible date, and the lists after it still count.
+        for t in [now + LIST_AHEAD_MS + 1, i64::MAX] {
+            assert_eq!(post_revocations(&d, &sign(t), pk, now), Err("list_from_future"));
+        }
+        assert_eq!(
+            post_revocations(&d, &sign(now + LIST_AHEAD_MS), pk, now),
+            Ok((now + LIST_AHEAD_MS, 1, 0))
+        );
         let bad_scope = {
             let list = "{\"issued_at\":1900000000000,\"keys\":[],\"scopes\":[\"sc_../x\"],\"v\":1}".to_string();
             let sig = hex(key.sign(format!("{REVOCATIONS_PREFIX}{list}").as_bytes()).as_ref());
             serde_json::to_vec(&RevocationDoc { list, sig }).unwrap()
         };
-        assert_eq!(post_revocations(&d, &bad_scope, pk), Err("bad_list"));
+        assert_eq!(post_revocations(&d, &bad_scope, pk, now), Err("bad_list"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -15,138 +15,16 @@
 //!
 //! Security: CWE-20 / CWE-125 / CWE-400 / CWE-835 robustness of parsers facing attacker-controlled bytes (NIST SI-10,
 //! SA-11(8) dynamic analysis). No network; files live in the OS temp folder and are removed afterwards.
+//!
+//! The harness (seeded random stream, mutations, replay message) is `tests/fuzz_common/mod.rs`, shared with
+//! `tests/fuzz_network_records.rs` (records from other computers, NXDB-92).
 
+mod fuzz_common;
+
+use fuzz_common::{copy_dir, files_under, iters, mutate, reach, run, tmp};
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use std::collections::BTreeMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
-
-/// xorshift64*: deterministic, dependency-free (test data only, not for secrets).
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-    fn below(&mut self, n: usize) -> usize {
-        if n == 0 {
-            0
-        } else {
-            (self.next() % n as u64) as usize
-        }
-    }
-}
-
-fn iters(default: usize) -> usize {
-    std::env::var("NXDB_FUZZ_ITERS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
-fn seed() -> u64 {
-    std::env::var("NXDB_FUZZ_SEED")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0x5eed_2026_1220)
-}
-
-/// One to four random mutations of `b`.
-fn mutate(r: &mut Rng, b: &[u8]) -> Vec<u8> {
-    let mut v = b.to_vec();
-    for _ in 0..1 + r.below(4) {
-        match r.below(7) {
-            0 if !v.is_empty() => {
-                let i = r.below(v.len());
-                v[i] ^= 1 << r.below(8);
-            }
-            1 if !v.is_empty() => {
-                let i = r.below(v.len());
-                v[i] = r.next() as u8;
-            }
-            2 => {
-                let n = r.below(v.len() + 1);
-                v.truncate(n);
-            }
-            3 => {
-                for _ in 0..1 + r.below(64) {
-                    v.push(r.next() as u8);
-                }
-            }
-            4 if v.len() > 2 => {
-                let a = r.below(v.len());
-                let n = 1 + r.below((v.len() - a).min(512));
-                let span: Vec<u8> = v[a..a + n].to_vec();
-                let at = r.below(v.len());
-                v.splice(at..at, span);
-            }
-            5 if v.len() > 2 => {
-                let a = r.below(v.len());
-                let n = 1 + r.below((v.len() - a).min(512));
-                v.drain(a..a + n);
-            }
-            _ if !v.is_empty() => {
-                // Interesting values in a 4- or 8-byte field (lengths, counts, offsets).
-                let i = r.below(v.len());
-                let vals: [u8; 4] = [0x00, 0xff, 0x7f, 0x80];
-                for j in i..(i + 8).min(v.len()) {
-                    v[j] = vals[r.below(4)];
-                }
-            }
-            _ => v.push(0),
-        }
-    }
-    v
-}
-
-fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("nxdb-fuzz-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
-
-/// Runs `case` with a seed per iteration; a panic fails the test naming the seed and iteration to replay.
-fn run(name: &str, n: usize, mut case: impl FnMut(&mut Rng)) {
-    let base = seed();
-    for i in 0..n {
-        let s = base ^ ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let mut r = Rng(s | 1);
-        if catch_unwind(AssertUnwindSafe(|| case(&mut r))).is_err() {
-            panic!("{name}: panic at iteration {i} (NXDB_FUZZ_SEED={base}, case seed {s})");
-        }
-    }
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), t).unwrap();
-        }
-    }
-}
-
-fn files_under(d: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(d).unwrap() {
-        let e = e.unwrap();
-        if e.file_type().unwrap().is_dir() {
-            files_under(&e.path(), out);
-        } else {
-            out.push(e.path());
-        }
-    }
-    out.sort();
-}
+use std::path::PathBuf;
 
 #[test]
 fn fuzz_partition_files_never_panic_and_never_serve_changed_bytes() {
@@ -244,7 +122,11 @@ fn fuzz_store_router_edits_and_journal_files() {
         }
     });
     // The harness must reach the query paths too, not only the open checks.
-    assert!(opened > 0, "no mutated store opened: the query paths were never fuzzed");
+    reach(
+        400,
+        opened > 0,
+        "no mutated store opened: the query paths were never fuzzed",
+    );
     eprintln!("store fuzz: {opened} mutated stores opened and queried");
     let _ = std::fs::remove_dir_all(&d);
 }

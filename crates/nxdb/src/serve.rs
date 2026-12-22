@@ -748,6 +748,9 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     let (cfg, role) = (&sh.cfg, policy.role);
     let status = |code: &str| match code {
         "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
+        // Content rules of a v2 pack at upload (serve_packs::publish): the caller's pack is at fault.
+        "recipe_has_values_or_bad_step" | "needs_consent" | "consent_not_share" => 400,
+        "consent_expired" | "bad_consent" => 400,
         "own_pack" => 403,
         "not_found" => 404,
         "stale_vote" | "limit_reached" => 409,
@@ -918,7 +921,7 @@ fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, p
 fn witness_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
     use crate::serve_witness as w;
     let status = |code: &str| match code {
-        "bad_head" | "bad_list" | "wrong_key" => 400,
+        "bad_head" | "bad_list" | "wrong_key" | "list_from_future" => 400,
         "rollback" | "inconsistent" | "stale_list" => 409,
         _ => 500,
     };
@@ -946,7 +949,7 @@ fn witness_route(req: &Req, cfg: &ServeConfig, role: Role) -> Resp {
             Ok((h, changed)) => Resp::json(200, &serde_json::json!({ "head": h, "changed": changed })),
             Err(c) => Resp::err(status(c), c),
         },
-        ("POST", "/v1/revocations") => match w::post_revocations(&cfg.root, &req.body, key) {
+        ("POST", "/v1/revocations") => match w::post_revocations(&cfg.root, &req.body, key, now_ms() as i64) {
             Ok((issued_at, scopes, keys)) => Resp::json(
                 200,
                 &serde_json::json!({ "issued_at": issued_at, "scopes": scopes, "keys": keys }),
@@ -2351,10 +2354,22 @@ mod tests {
             reader.receipt_head(&"0".repeat(64)).is_err(),
             "client checks its own pinned key"
         );
-        let doc: crate::serve_witness::RevocationDoc = serde_json::from_value(rv["doc"].clone()).unwrap();
+        // A list like the shared vector's, signed with its published test key and dated by this machine's clock: the
+        // running server refuses a list from the future, which the vector's own date may be.
+        let master = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[0x6b; 32]).unwrap();
+        let sign = |issued_at: i64| {
+            let list = format!("{{\"issued_at\":{issued_at},\"keys\":[],\"scopes\":[],\"v\":1}}");
+            let text = format!("{}{list}", crate::serve_witness::REVOCATIONS_PREFIX);
+            let sig = crate::partition::hex(master.sign(text.as_bytes()).as_ref());
+            crate::serve_witness::RevocationDoc { list, sig }
+        };
+        let now = now_ms() as i64;
+        let doc = sign(now);
         assert!(reader.revocations(rk).unwrap_err().contains("404"));
+        let early = admin.post_revocations(&sign(now + 3_600_000)).unwrap_err();
+        assert!(early.contains("400") && early.contains("list_from_future"), "{early}");
         admin.post_revocations(&doc).unwrap();
-        assert_eq!(reader.revocations(rk).unwrap(), (doc.clone(), 1_800_000_000_000));
+        assert_eq!(reader.revocations(rk).unwrap(), (doc.clone(), now));
         assert!(admin.post_revocations(&doc).unwrap_err().contains("stale_list"));
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();

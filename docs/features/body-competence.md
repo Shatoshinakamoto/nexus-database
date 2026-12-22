@@ -13,7 +13,8 @@ go ahead but check, and when to stop and ask the person. It is EMB-10 of nexus-e
 * **Assessment**: decayed successes and total, the rate, the Wilson 95 % lower bound, and the advice: `act` at
   >= 0.8, `act_with_checks` at >= 0.5, otherwise `ask_person`. A new domain always starts at `ask_person`.
 * **Seeding**: from the body's own atlas (edge counts become `app:<app>` outcomes) and skills (run counts become
-  `skill:<name>` outcomes).
+  `skill:<name>` outcomes). Only what this machine did itself is counted: an edge whose counts still come from a
+  pack of another machine seeds nothing.
 
 What NXDB changes: outcomes are records of the body's hash-chained journal ([embodied-body.md](embodied-body.md)), so
 they verify with the rest of the body and can be read as of any moment ("how sure was the agent last week?").
@@ -54,6 +55,7 @@ flowchart LR
 | Overflow on extreme times | Ages use saturating subtraction; sums are bounded floats | CWE-190 |
 | Forged or edited history | Hash-chained journal and chunk-verified checkpoint; verify replays every record | NIST SI-7, AU-10, CWE-345 |
 | A model writing its own track record | Over MCP `competence_record` exists only with `--allow-write`; read-only servers offer assess and report | NIST AC-6, OWASP LLM06 |
+| Another machine's counts raising this machine's advice | Seeding from the atlas reads `Atlas::local_edge_counts`: peer edges count as 0 of 0, so an imported pack cannot move an app from `ask_person` to `act` (NXDB-92) | CWE-345, OWASP LLM04 |
 | Advice taken as permission | The advice never grants anything: approval gates stay where they are | NIST AC-3 |
 | Leaking internals in errors | Allow-listed codes only (`bad_domain`, `bad_weight`, `too_many_domains`, `too_many_outcomes`) | CWE-209 |
 
