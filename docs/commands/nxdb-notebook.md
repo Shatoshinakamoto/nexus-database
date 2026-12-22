@@ -24,4 +24,9 @@ nxdb notebook pick-role <store-dir> <query>      # the older NotebookStore (note
 At least one `--doc` or `--topic` is required (at most 32). Question and answer cannot both come from stdin. No flag
 is dangerous; `--expect` should always be passed in automation.
 
+`prompt` shows at most six passages of at most 1,000 characters each. Of a longer passage it shows the part around
+the sentence that best matches the question (NXDB-91, 2026-12-22); `passage <id>` prints the whole stored text.
+The shown part is in `shown_digest`, so `check` must get the same question from the same build as `prompt`, or
+`--expect` answers `sources_changed`.
+
 Example: see [features/notebook-and-roles.md](../features/notebook-and-roles.md).

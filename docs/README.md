@@ -22,8 +22,11 @@
 | [research/nxdb56-tiers.md](research/nxdb56-tiers.md) | NXDB-56: use-based tiers on a skewed load: 62 % of bytes off the hot tier, same answers, archive attach checks every byte |
 | [research/nxdb53-sitelearn-sink.md](research/nxdb53-sitelearn-sink.md) | NXDB-53: site learning into NXDB stores vs catdb: page phrase found 521 vs 190 of 541, half the bytes, faster writes |
 | [research/nxdb54-notebook-roles.md](research/nxdb54-notebook-roles.md) | NXDB-54: notebook and roles vs catdb: same citations 123/123, same role division 234/234 (search), import 7x faster |
+| [research/nxdb91-notebook-retrieval.md](research/nxdb91-notebook-retrieval.md) | NXDB-91: notebook ranking and shown part after catdb's NTI-146/148: asked fact readable for 86 of 88 questions (73 before), same passages as catdb's newest build 263/263 |
 | [features/notebook-and-roles.md](features/notebook-and-roles.md) | Notebook answers with system citations; specialist roles import and pick (catdb NTI-107/12 parity) |
 | [commands/nxdb-notebook.md](commands/nxdb-notebook.md) | `nxdb notebook` prompt, check and passage |
+| [commands/nxdb91-notebook-retrieval.md](commands/nxdb91-notebook-retrieval.md) | `scripts/bench/nxdb91_notebook_retrieval.py`: model-free measure of whether the notebook shows the asked fact, for one or more builds |
+| [commands/nxdb54-notebook-vs-catdb.md](commands/nxdb54-notebook-vs-catdb.md) | `scripts/bench/nxdb54_notebook_vs_catdb.py`: `nxdb notebook` against `nexus-catdb notebook` on the same passages with a mock model |
 | [commands/nxdb-roles.md](commands/nxdb-roles.md) | `nxdb roles` import, pick and eval |
 | [features/experience-memory.md](features/experience-memory.md) | Experience memory of a store (catdb LRN parity) |
 | [features/tiers.md](features/tiers.md) | Hot / warm / archive tiers, sealed archives, detach and re-attach |

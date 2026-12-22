@@ -1,0 +1,230 @@
+{
+  "questions": 263,
+  "passages": 269,
+  "topics": 26,
+  "long_passages": 16,
+  "same_shown": 251,
+  "same_passages": 263,
+  "same_refused": 263,
+  "same_citations": 260,
+  "nxdb": {
+    "supported_cited": 261,
+    "made_up_cited": 0,
+    "refused": 2
+  },
+  "catdb": {
+    "supported_cited": 261,
+    "made_up_cited": 0,
+    "refused": 2
+  },
+  "diffs": [
+    {
+      "q": "What does it say about arguments carried explain records?",
+      "catdb": [
+        [
+          "\"Why did you do that?\" should have one answer, from the agent's own records, not a model's after-the-fact story.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "\"Why did you do that?\" should have one answer, from the agent's own records, not a model's after-the-fact story.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about irreversible checkpoints divergence canonical?",
+      "catdb": [
+        [
+          "* 2026-12-22 NXDB-69: `tests/body_pack.rs` `enw29_intent_tag_in_packs` (`list_by` by app and intent, `bad_intent` for an off-menu word, `skill_intents` of a pack) 11 / 11; `tests/mcp_body.rs` 4 / 4 (`skill_list {intent}`); full CI command `cargo test --locked -p nxdb --tests --examples`: lib 505 pass, every suite passes.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "* `cargo test --release -p nxdb` (2026-12-13): `tests/body_skills.rs` 7 / 7 (embodb's skill tests mirrored: compile only proven routes, a full run with the typed text absent from every body file, divergence + replan + abort, export / import digest and peer flag, skills in the journal with verify and time travel, the six MCP tools, and the CLI: compile / export / forget / import `--peer` / list, a tampered export and a file over 1 MiB refused), `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`, `body_skills::tests::canonical_json_sorts_keys_at_every_level`, `tests/mcp_body.rs` 4 / 4 (24 tools).",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about associates strength session through?",
+      "catdb": [
+        [
+          "MCP (`nxdb mcp --body ~/agent-body [--allow-write]`), same as embodb: `trail_recall {item, kind?, limit?}` -> `{associates: [{item, strength}], trails: [{name, title}]}` (10 associates unless asked), `trail_get {name}` -> `{title, steps: [{item, note}]}`, `trail_touch {session, item}` (write) -> `{touched: true}`, `trail_save {name, title, steps}` (write) -> `{saved: true}`.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "MCP (`nxdb mcp --body ~/agent-body [--allow-write]`), same as embodb: `trail_recall {item, kind?, limit?}` -> `{associates: [{item, strength}], trails: [{name, title}]}` (10 associates unless asked), `trail_get {name}` -> `{title, steps: [{item, note}]}`, `trail_touch {session, item}` (write) -> `{touched: true}`, `trail_save {name, title, steps}` (write) -> `{saved: true}`.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about Checkpoint checkpoint directions processes?",
+      "catdb": [
+        [
+          "Readers in other processes see the end then.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "* A touch at `at`: the item moves to the end of its session's window (at most 16 distinct items); for each other item at distance `d` (0 = touched just before) both directions get `decay(old, at - old_at) + 1/(1+d)`.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about Checkpoint checkpoint directions processes?",
+      "catdb": [
+        [
+          "Readers in other processes see the end then.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "* A touch at `at`: the item moves to the end of its session's window (at most 16 distinct items); for each other item at distance `d` (0 = touched just before) both directions get `decay(old, at - old_at) + 1/(1+d)`.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about ciphertext successful outcome updated?",
+      "catdb": [
+        [
+          "* `vault` `<name>` -> nonce and AES-256-GCM ciphertext (hex), allow list, ask_first, max_per_day, updated time.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "* `vault` `<name>` -> nonce and AES-256-GCM ciphertext (hex), allow list, ask_first, max_per_day, updated time.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about HistoryTest ciphertext credential unopenable?",
+      "catdb": [
+        [
+          "`cargo test -p nxdb --offline --lib body_vault keyseal` (4 tests; `key_sources_credential_sealed_and_clear`: credential first, fall-through, wrong-length and in-body credential refused, unopenable sealed file refused, clear-key migration, links refused; `keyseal` round trip / other purpose / tampered blob / oversized blob on Windows; Windows run is PC check NXDB-PC-24.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "`cargo test -p nxdb --offline --lib body_vault keyseal` (4 tests; `key_sources_credential_sealed_and_clear`: credential first, fall-through, wrong-length and in-body credential refused, unopenable sealed file refused, clear-key migration, links refused; `keyseal` round trip / other purpose / tampered blob / oversized blob on Windows; Windows run is PC check NXDB-PC-24.",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    },
+    {
+      "q": "What does it say about Synthesis against binding consent?",
+      "catdb": [
+        [
+          "* A consent proves that the key holder agreed; binding the key to the real speaker is the person's job when the key is made (as in embodb).",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "nxdb": [
+        [
+          "* A consent proves that the key holder agreed; binding the key to the real speaker is the person's job when the key is made (as in embodb).",
+          "S1"
+        ],
+        [
+          "The moon base opened in 1850 with forty purple giraffes.",
+          null
+        ]
+      ],
+      "shown_equal": false,
+      "passages_equal": true
+    }
+  ],
+  "ask_ms_p50": {
+    "nxdb_prompt_plus_check": 14.83,
+    "catdb_ask_with_mock_http": 4.26
+  },
+  "store_bytes": {
+    "nxdb": 925217,
+    "catdb": 892928
+  }
+}

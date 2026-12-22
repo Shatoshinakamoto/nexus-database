@@ -42,6 +42,42 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - [configuration/site-vercel.md](configuration/site-vercel.md) said it was not documented whether a skipped
   deployment counts. Vercel documents it: it counts. On 2026-12-22 the allowance ran out and new deployments were
   refused; of 134 first-parent commits on the four `main` branches in 24 hours, 3 changed a site.
+
+## 2026-12-22 — Notebook finds and shows the asked fact more often (NXDB-91)
+
+### Changed
+- `nxdb notebook prompt | check` (`crates/nxdb/src/notebook.rs`), two catdb changes ported and three NXDB rules
+  added. Measured without a model on four nexus-engine question sets (88 questions): the asked fact is readable in
+  the shown passages for 86 (73 before) and stands in the first shown passage for 55 (32 before).
+  [research/nxdb91-notebook-retrieval.md](research/nxdb91-notebook-retrieval.md).
+  - Ranking (catdb NTI-148): a word with a hyphen or an underscore also counts as its parts, so "section" finds
+    "per-section" and "records" finds `MAX_RECORDS`.
+  - Shown part (catdb NTI-146): a passage over 1,000 characters is no longer cut at its start. The shown part is
+    built around the sentence that best matches the question (`notebook::window`).
+  - NXDB's own rules for the shown part: sentences are compared with the ranking words; a question word counts
+    more the fewer sentences of the passage hold it; the importer's two label lines (`name › heading`,
+    `Source: name`) never score. Each closes a miss seen in the measurement or in a unit test.
+- Against catdb's newest build (nexus-engine c6c56bffc) the notebook shows the same passages in the same order on
+  263 of 263 questions (170 before this change). The shown text of a long passage differs on 12 of them, by the
+  three NXDB rules.
+- `shown_digest` now covers the shown part, which depends on the question. A digest from an older build does not
+  match for a store with passages over 1,000 characters: `check --expect` answers `sources_changed` and `prompt`
+  has to run again. Stores are unchanged (no format change).
+- `scripts/bench/nxdb54_notebook_vs_catdb.py` also counts `same_passages` (same paragraphs, same order, whatever
+  part is shown) and `long_passages`.
+
+### Added
+- `scripts/bench/nxdb91_notebook_retrieval.py`: the model-free measure used above (answerable, picked, readable,
+  first passage, time per call) for one or more `nxdb` builds.
+  [commands/nxdb91-notebook-retrieval.md](commands/nxdb91-notebook-retrieval.md).
+- [commands/nxdb54-notebook-vs-catdb.md](commands/nxdb54-notebook-vs-catdb.md): the page the side-by-side script
+  did not have yet.
+- Plan rows NXDB-97 (other word forms in the notebook ranking, measure first) and NXDB-98 (a notebook gate with a
+  real model on NXDB).
+
+### Fixed
+- The doc comment of `prepare_ask` said "BM25 top 4"; the notebook has shown up to six passages since 2026-12-19.
+
 ## 2026-12-22 — "Cannot do yet" counts with gap reports (NXDB-67), skills found by intent (NXDB-69)
 
 ### Added

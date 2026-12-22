@@ -16,6 +16,11 @@
 //          Ported from nexus-engine crates/nexus-catdb/src/notebook.rs (same owner, MIT OR Apache-2.0): the word
 //          rules, exact spans, sentence split, label stripping, attribution, BM25 settings and prompt wording are
 //          the same, so both databases mark the same sentences the same way (docs/research/nxdb54-notebook-roles.md).
+//          NXDB-91 (2026-12-22) ports catdb's NTI-148 ranking words (`rank_words`: parts of hyphen and underscore
+//          words) and NTI-146 shown part of a long passage (`window`), and adds three rules of NXDB's own to the
+//          shown part (ranking words, rarer words count more, the importer's label lines never score); measured in
+//          docs/research/nxdb91-notebook-retrieval.md. The ranking picks the same passages as catdb's; the shown
+//          part of a passage over 1,000 characters can differ.
 //
 // Inputs and trust boundaries:
 //   - Store documents (chunk-verified by the partition reader; the text itself may come from untrusted documents).
@@ -35,8 +40,13 @@
 //   - The answer is capped at 4,000 characters and stripped of control characters (CWE-117, CWE-150).
 //   - Caps: 32 picks, 2,000 candidate passages, 4,096 partitions and 256 MiB read per answer, 2,000-character
 //     question (CWE-400). Errors are fixed codes (CWE-209).
+//   - The shown part of a long passage ([`window`]) is the passage's own sentences in their own order, at most
+//     1,000 characters, chosen with work linear in the passage length (CWE-400) and cut only at ASCII bytes
+//     (CWE-135). Looser word matching is used to rank and to choose that part only; citations keep the strict
+//     words (OWASP LLM09).
 //   - The shown set has a SHA-256 digest; `check --expect` refuses an answer whose sources changed since the
-//     prompt was written (CWE-367 style stale-state check).
+//     prompt was written (CWE-367 style stale-state check). The digest covers the shown part, so it also refuses
+//     a check made with another question or by a build that chooses the part differently.
 // Dependencies: serde, sha2 (pinned in Cargo.toml); crate modules store, compose, router. No new dependency.
 // =============================================================================
 
@@ -116,7 +126,8 @@ pub struct ShownPassage {
     pub topic: String,
     /// Merkle root of the partition the text came from (re-verify with `nxdb verify`).
     pub partition_root: String,
-    /// The passage text as shown to the model (first [`PASSAGE_CHARS`] characters).
+    /// The passage text as shown to the model: the whole passage, or for a passage over [`PASSAGE_CHARS`]
+    /// characters the part [`window`] picks for the question (NXDB-91).
     pub text: String,
 }
 
@@ -365,8 +376,31 @@ pub fn attribute(answer: &str, shown: &[ShownPassage], question: &str) -> Vec<An
     out
 }
 
+/// Words for ranking (NXDB-91, catdb NTI-148): [`words`] plus the parts of hyphen and underscore words, so a
+/// question about "section" matches "per-section" and "records" matches `MAX_RECORDS`. The joined word is kept too,
+/// so an exact match still scores on top of its parts. One-character parts and stop words are dropped.
+///
+/// Security: used only to rank passages and to choose the shown part of a long one. Citations still come from
+/// [`attribute`], which keeps the stricter [`words`], so looser matching here can change WHICH stored text is
+/// shown but never makes an unsupported sentence look cited (OWASP LLM09).
+fn rank_words(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in words(text) {
+        if w.contains(['-', '_']) {
+            out.extend(
+                w.split(['-', '_'])
+                    .filter(|p| p.chars().count() > 1 && !STOP.contains(p))
+                    .map(str::to_string),
+            );
+        }
+        out.push(w);
+    }
+    out
+}
+
 /// BM25 ranking of candidate passages for a query (k1 1.2, b 0.75; catdb's settings; catdb NTI-114: words on a
-/// Markdown heading line count 3 times). Ties keep candidate order.
+/// Markdown heading line count 3 times; NXDB-91 / catdb NTI-148: words are [`rank_words`]). Ties keep candidate
+/// order.
 fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
     let tfs: Vec<HashMap<String, usize>> = cands
         .iter()
@@ -375,7 +409,7 @@ fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
             for line in c.text.lines() {
                 let t = line.trim_start();
                 let weight = if t.starts_with('#') { 3 } else { 1 };
-                for w in words(t) {
+                for w in rank_words(t) {
                     *m.entry(w).or_insert(0) += weight;
                 }
             }
@@ -391,7 +425,7 @@ fn bm25_top(cands: &[Candidate], query: &str, k: usize) -> Vec<usize> {
             *df.entry(w.as_str()).or_insert(0) += 1;
         }
     }
-    let q: Vec<String> = words(query);
+    let q: Vec<String> = rank_words(query);
     let mut scored: Vec<(f64, usize)> = tfs
         .iter()
         .enumerate()
@@ -559,8 +593,155 @@ pub fn passages(store: &Store, sources: &Sources) -> Result<Vec<Candidate>, Stri
     Ok(out)
 }
 
-/// Builds the shown passages (labels `S1`..) from candidate indexes.
-fn shown_from(cands: &[Candidate], idx: &[usize]) -> Vec<ShownPassage> {
+/// [`window`]: weight of a question word that exactly one sentence of the passage holds. A word that `n` sentences
+/// hold weighs this divided by `n` (whole numbers, never under 1), so a word in one sentence points at that
+/// sentence and a word in every sentence points nowhere. 60 keeps the weights of 1 to 6 sentences exact.
+const RARITY_SCALE: usize = 60;
+
+/// Byte length of the importer's label lines at the start of a passage: `title › heading` and `Source: name`, which
+/// `store import` and `store research-remember` write on every part of a document
+/// ([`crate::store_import::chunk_markdown`]). It is the first line, or the first two, when the last of them starts
+/// with `Source: `; 0 when the passage has no such line (a taught text, a corpus line).
+fn label_len(text: &str) -> usize {
+    let mut end = 0;
+    for line in text.split_inclusive('\n').take(2) {
+        end += line.len();
+        if line.starts_with("Source: ") {
+            return end;
+        }
+    }
+    0
+}
+
+/// The part of a long passage shown to the model (NXDB-91, catdb NTI-146). A passage over `max` characters used to
+/// be cut at its start, so the sentence holding the asked number or name could be dropped although the right
+/// passage was picked. Now the window is built around the sentence that shares the most words with the question (a
+/// word with a digit in it counts double), grows to the neighbouring sentences while they fit, keeps a leading
+/// Markdown heading line (when it is short), and stays in the original order. A short passage is returned unchanged; with no shared
+/// word the start is kept (the old behaviour).
+///
+/// Three NXDB rules on top of catdb's (measured in docs/research/nxdb91-notebook-retrieval.md):
+/// - sentences are scored with the ranking words ([`rank_words`]), so a passage that was picked because "section"
+///   matched "per-section" also shows that sentence;
+/// - a question word counts more the fewer sentences of the passage hold it ([`RARITY_SCALE`]), so the one
+///   sentence with the rare asked word wins over the many that repeat a common one;
+/// - the importer's label lines ([`label_len`]) are never the centre: they name the document on every part and
+///   never hold the asked fact, so a question that names the document would otherwise always show the start.
+///
+/// `text`: one stored passage (any length). `query`: the question. `max`: most characters returned.
+///
+/// Security: pure string work on already-stored text; no new text is made, so a citation still points at words
+/// the store holds. The output never exceeds `max` characters, and every sentence is scored once, so the cost is
+/// linear in the passage length whatever the text looks like (CWE-400). Slices are cut only next to ASCII bytes,
+/// so multi-byte text cannot cause a slice panic (CWE-135).
+pub fn window(text: &str, query: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    // Segments: lines, then sentences inside a line (split after ". ", "! ", "? "). `starts` holds each segment's
+    // byte offset in `text`, to tell the label lines from the body.
+    let mut segs: Vec<&str> = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
+    let mut line_at = 0;
+    for line in text.split_inclusive('\n') {
+        let mut start = 0;
+        for (i, pair) in line.as_bytes().windows(2).enumerate() {
+            // SECURITY: both bytes are ASCII here, so `i + 2` is a character boundary of `line`.
+            if matches!(pair[0], b'.' | b'!' | b'?') && pair[1] == b' ' {
+                segs.push(&line[start..i + 2]);
+                starts.push(line_at + start);
+                start = i + 2;
+            }
+        }
+        if start < line.len() {
+            segs.push(&line[start..]);
+            starts.push(line_at + start);
+        }
+        line_at += line.len();
+    }
+    // One score per segment, computed once. A question word counts more the fewer body segments hold it (a word in
+    // one sentence points at that sentence; a word in every sentence points nowhere), and double when it has a
+    // digit. Label lines score nothing.
+    let labels = label_len(text);
+    let q: BTreeSet<String> = rank_words(query).into_iter().collect();
+    let held: Vec<Vec<&String>> = segs
+        .iter()
+        .zip(&starts)
+        .map(|(seg, &at)| {
+            if at < labels {
+                return Vec::new();
+            }
+            let w: HashSet<String> = rank_words(seg).into_iter().collect();
+            q.iter().filter(|x| w.contains(*x)).collect()
+        })
+        .collect();
+    let mut spread: HashMap<&String, usize> = HashMap::new();
+    for x in held.iter().flatten() {
+        *spread.entry(*x).or_insert(0) += 1;
+    }
+    let scores: Vec<usize> = held
+        .iter()
+        .map(|xs| {
+            xs.iter()
+                .map(|x| (RARITY_SCALE / spread[*x]).max(1) * if x.chars().any(|c| c.is_ascii_digit()) { 2 } else { 1 })
+                .sum()
+        })
+        .collect();
+    // The first segment with the highest score is the centre.
+    let (best, top) = scores
+        .iter()
+        .enumerate()
+        .fold((0, 0), |a, (i, &s)| if s > a.1 { (i, s) } else { a });
+    if top == 0 {
+        return text.chars().take(max).collect();
+    }
+    let len = |i: usize| segs[i].chars().count();
+    // A leading heading line is kept as context, unless it would eat half the window (then it is no real heading).
+    let heading = segs
+        .first()
+        .filter(|s| s.trim_start().starts_with('#') && best > 0 && len(0) <= max / 2)
+        .copied();
+    let mut budget = max.saturating_sub(heading.map_or(0, |h| h.chars().count()));
+    if len(best) > budget {
+        let cut: String = segs[best].chars().take(budget).collect();
+        return format!("{}{cut}", heading.unwrap_or(""));
+    }
+    budget -= len(best);
+    let (mut lo, mut hi) = (best, best + 1);
+    loop {
+        // Grow towards the neighbour that fits, preferring the one that shares more words with the question.
+        let before = if lo > 0 && !(heading.is_some() && lo == 1) {
+            Some(lo - 1)
+        } else {
+            None
+        };
+        let after = if hi < segs.len() { Some(hi) } else { None };
+        match (before, after) {
+            (Some(b), Some(a)) if len(a) <= budget && (len(b) > budget || scores[a] >= scores[b]) => {
+                budget -= len(a);
+                hi += 1;
+            }
+            (Some(b), _) if len(b) <= budget => {
+                budget -= len(b);
+                lo -= 1;
+            }
+            (_, Some(a)) if len(a) <= budget => {
+                budget -= len(a);
+                hi += 1;
+            }
+            _ => break,
+        }
+    }
+    let body: String = segs[lo..hi].concat();
+    match heading {
+        Some(h) if lo > 0 => format!("{h}{body}"),
+        _ => body,
+    }
+}
+
+/// Builds the shown passages (labels `S1`..) from candidate indexes; `query` chooses the shown part of a passage
+/// over [`PASSAGE_CHARS`] characters ([`window`]).
+fn shown_from(cands: &[Candidate], idx: &[usize], query: &str) -> Vec<ShownPassage> {
     idx.iter()
         .enumerate()
         .map(|(n, &i)| {
@@ -571,7 +752,7 @@ fn shown_from(cands: &[Candidate], idx: &[usize]) -> Vec<ShownPassage> {
                 source: c.source.clone(),
                 topic: c.topic.clone(),
                 partition_root: c.partition_root.clone(),
-                text: c.text.chars().take(PASSAGE_CHARS).collect(),
+                text: window(&c.text, query, PASSAGE_CHARS),
             }
         })
         .collect()
@@ -588,7 +769,7 @@ fn prepared(question: &str, shown: Vec<ShownPassage>, model: &str) -> NotebookAn
     }
 }
 
-/// The database half of an answer: checks the question and picks the shown passages (BM25 top 4 of the picked
+/// The database half of an answer: checks the question and picks the shown passages (BM25 top [`SHOWN`] of the picked
 /// sources), without a model. Nothing shown = a refusal (no model call needed).
 ///
 /// Errors: `empty_question`, `question_too_long`, and the [`passages`] codes.
@@ -602,7 +783,7 @@ pub fn prepare_ask(store: &Store, sources: &Sources, question: &str, model: &str
     }
     let cands = passages(store, sources)?;
     let top = bm25_top(&cands, question, SHOWN);
-    Ok(prepared(question, shown_from(&cands, &top), model))
+    Ok(prepared(question, shown_from(&cands, &top, question), model))
 }
 
 /// The database half of an overview: the first passage of up to four picked documents (or of the first four).
@@ -619,7 +800,11 @@ pub fn prepare_overview(store: &Store, sources: &Sources, model: &str) -> Result
             break;
         }
     }
-    Ok(prepared(OVERVIEW_QUESTION, shown_from(&cands, &picked), model))
+    Ok(prepared(
+        OVERVIEW_QUESTION,
+        shown_from(&cands, &picked, OVERVIEW_QUESTION),
+        model,
+    ))
 }
 
 /// The model half, given the model's raw answer: cleans it and attaches system citations. Needs no store.
@@ -958,5 +1143,136 @@ mod tests {
         let spoken = overview_speech_text(&ans);
         assert!(spoken.contains("Pack estimates tokens."));
         assert!(spoken.contains("Not checked: This extra claim has no citation."));
+    }
+
+    /// Port of catdb `nti146_window_keeps_the_sentence_with_the_asked_number`, plus NXDB's own rules and bounds
+    /// (NXDB-91).
+    #[test]
+    fn nxdb91_window_keeps_the_sentence_with_the_asked_number() {
+        let filler = "Some general background about the tool. ".repeat(40);
+        let text = format!("# Limits\n{filler}The cap is 4096 tokens per request. {filler}");
+        let w = window(&text, "What is the cap in tokens per request?", 1000);
+        assert!(w.chars().count() <= 1000);
+        assert!(w.contains("4096 tokens"));
+        assert!(w.starts_with("# Limits"));
+        // The window is the passage's own text in its own order: nothing new is written.
+        assert!(text.contains(w.strip_prefix("# Limits\n").unwrap()));
+        // Short text and no-overlap questions behave as before.
+        assert_eq!(window("short text", "anything", 1000), "short text");
+        let w2 = window(&text, "zebra", 1000);
+        assert_eq!(w2, text.chars().take(1000).collect::<String>());
+
+        // NXDB rule 1: a part of a hyphen or underscore word centres the window, as it ranks the passage.
+        let text = format!("{filler}Bounded: per-section record counts (`MAX_RECORDS = 256`). {filler}");
+        let w = window(&text, "How many records per section does the parser allow?", 1000);
+        assert!(w.contains("MAX_RECORDS = 256") && w.chars().count() <= 1000);
+
+        // NXDB rule 2: the one sentence with the rare asked word wins over the many that repeat a common one.
+        let common = "The helper does general things. ".repeat(40);
+        let text = format!("{common}Input is capped at 32 MiB. {common}");
+        let w = window(&text, "What is the input cap of the helper?", 1000);
+        assert!(w.contains("32 MiB"), "{w}");
+
+        // NXDB rule 3: the importer's label lines name the document on every part; they are never the centre, so a
+        // question that names the document still shows the sentence with the fact.
+        let labels = "held-tool-calls.md › How it works\nSource: held-tool-calls.md\n";
+        assert_eq!(label_len(labels), labels.len());
+        assert_eq!(
+            label_len("Source: https://example.org/a\nbody"),
+            "Source: https://example.org/a\n".len()
+        );
+        assert_eq!(label_len("# Heading\nA line.\nSource: third line does not count\n"), 0);
+        let text = format!("{labels}{filler}The Activity view polls every 3 seconds. {filler}");
+        let w = window(
+            &text,
+            "How often does the Activity view poll for held tool calls?",
+            1000,
+        );
+        assert!(w.contains("every 3 seconds"), "{w}");
+
+        // SECURITY: multi-byte text, a sentence longer than the window and an over-long first line stay inside the
+        // cap and never panic (CWE-400, CWE-135).
+        let long = format!(
+            "# {}\n{}Ünïcödé résumé naïve 4096. {}",
+            "h".repeat(3000),
+            "é".repeat(50),
+            "ü ".repeat(2000)
+        );
+        for q in ["4096", "résumé", "h", "ü", ""] {
+            for max in [0, 1, 7, 1000] {
+                assert!(window(&long, q, max).chars().count() <= max, "{q} {max}");
+            }
+        }
+        assert!(window(&long, "4096 résumé", 1000).contains("4096"));
+        // The same passage and question always give the same window (the shown digest depends on it).
+        assert_eq!(
+            window(&text, "Activity view", 1000),
+            window(&text, "Activity view", 1000)
+        );
+    }
+
+    /// Port of catdb `nti148_hyphen_and_underscore_words_match_their_parts` (NXDB-91).
+    #[test]
+    fn nxdb91_hyphen_and_underscore_words_match_their_parts() {
+        let cand = |id: u64, src: &str, text: &str| Candidate {
+            id,
+            topic: "docs".into(),
+            source: src.into(),
+            partition_root: String::new(),
+            text: text.into(),
+        };
+        let cands = vec![
+            cand(1, "a.md", "General notes about parsing and caches and widgets."),
+            cand(
+                2,
+                "b.md",
+                "Bounded: per-section record counts (`MAX_RECORDS = 256`) before any allocation.",
+            ),
+        ];
+        let top = bm25_top(&cands, "How many records per section does the parser allow?", 2);
+        assert_eq!(top[0], 1); // index 1 = the passage holding per-section / MAX_RECORDS
+        assert_eq!(
+            rank_words("per-section MAX_RECORDS"),
+            ["section", "per-section", "max", "records", "max_records"]
+        );
+        // SECURITY: attribution keeps the strict words, so a part match alone never earns a citation (OWASP LLM09).
+        let shown = shown_from(&cands, &top, "How many records per section does the parser allow?");
+        let marked = attribute("The section records.", &shown, "What is bounded?");
+        assert!(marked.iter().all(|s| s.cite.is_none()));
+    }
+
+    /// NXDB-91 through a store: a fact past the first 1,000 characters of a long passage is shown, both halves
+    /// (`prompt` and `check`) derive the same shown text, and the citation opens the stored passage that holds it.
+    #[test]
+    fn nxdb91_long_passage_shows_the_asked_part_and_both_halves_agree() {
+        let (scratch, _) = db();
+        let dir = scratch.0.clone();
+        let filler = "Some general background about the tool. ".repeat(40);
+        let page = format!("# Limits\n\n{filler}Bounded: per-section record counts (`MAX_RECORDS = 256`). {filler}\n");
+        let mut st = Store::open(&dir.join("s"), 64).unwrap();
+        st.import_document("docs/features", "limits.md", &page, 4000).unwrap();
+        drop(st);
+        let st = open_store(&dir.join("s")).unwrap();
+        let src = Sources {
+            documents: vec!["limits.md".into()],
+            topics: vec![],
+        };
+        let q = "How many records per section does the parser allow?";
+        let p = prepare_ask(&st, &src, q, "m").unwrap();
+        assert_eq!(p.shown.len(), 1);
+        assert!(p.shown[0].text.contains("MAX_RECORDS = 256"), "{}", p.shown[0].text);
+        assert!(p.shown[0].text.chars().count() <= PASSAGE_CHARS);
+        // The stored passage is longer than what is shown, and holds every shown sentence.
+        let full = passage(&st, p.shown[0].id).unwrap().text;
+        assert!(full.chars().count() > PASSAGE_CHARS && full.contains("MAX_RECORDS = 256"));
+        // The check half re-derives the same shown set from the store and the question.
+        let again = prepare_ask(&st, &src, q, "m").unwrap();
+        assert_eq!(again.shown_digest, p.shown_digest);
+        let done = finish(again, "The bound is `MAX_RECORDS = 256`. [S1]");
+        assert_eq!(done.sentences[0].cite.as_deref(), Some("S1"));
+        // Another question about the same passage shows another part, so its digest differs (a prompt and its
+        // check must use the same question).
+        let other = prepare_ask(&st, &src, "What general background is there about the tool?", "m").unwrap();
+        assert_ne!(other.shown_digest, p.shown_digest);
     }
 }

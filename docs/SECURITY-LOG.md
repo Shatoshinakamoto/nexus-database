@@ -21,6 +21,32 @@
 - **Accepted risk:** the workflow token can write repository contents for the length of one short job. The Vercel project's Production Branch is a dashboard setting outside the repository; until it is `site-live`, new deployments are previews.
 - **Verification:** `node --test site/tools/site-live.test.mjs` (8 pass, 0 fail), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems). The workflow itself first runs when this change reaches `main`.
 
+## 2026-12-22 — Notebook: the shown part of a long passage is bounded, and citations stay strict (NXDB-91)
+- **Type:** hardening (changed retrieval code that handles untrusted document text)
+- **CVE / CWE / advisory:** none. CWE-400 (bounded work on stored text), CWE-135 (cuts in multi-byte text),
+  OWASP LLM09 (citations only from the system's own check), NIST SI-7 (prompt and check must see the same text).
+- **Severity:** not scored. No known exploit; a behaviour change reviewed for these risks before it was pushed.
+- **Affected:** `crates/nxdb/src/notebook.rs` (`rank_words`, `window`, `label_len`, `bm25_top`, `shown_from`).
+  No new third-party dependency, so no CVE lookup was needed.
+- **What changed:** the notebook ranks with parts of hyphen and underscore words and shows, of a passage over
+  1,000 characters, the part around the sentence that best matches the question instead of the first 1,000
+  characters.
+- **Why it is secure now:** the text of a stored document can come from anywhere, so choosing the shown part does
+  a fixed amount of work per character: each sentence is scored once, the result never passes the cap, and an
+  over-long first line is not kept as a heading (catdb's rule would return it whole). Cuts are made only next to
+  ASCII bytes, so multi-byte text cannot cause a slice panic. The shown part is the passage's own sentences in
+  their own order; no text is written by the system. Looser word matching is used only to rank and to choose the
+  part: a citation still needs the strict words and the exact spans in the shown text, so no sentence becomes
+  cited that the shown text does not support. The shown part is inside `shown_digest`, so a check made with
+  another question, or by another build, is refused (`sources_changed`) instead of citing against other text.
+- **Verification:** `cargo test --locked -p nxdb --tests --examples` (lib 508 passed, 2 ignored; all integration
+  suites ok) and `cargo clippy --locked -p nxdb --all-targets -- -D warnings` on 2026-12-22. Unit tests
+  `nxdb91_window_keeps_the_sentence_with_the_asked_number` (cap and no panic for multi-byte text, a sentence
+  longer than the window, an over-long first line, caps 0, 1, 7 and 1,000),
+  `nxdb91_hyphen_and_underscore_words_match_their_parts` (a part match alone earns no citation) and
+  `nxdb91_long_passage_shows_the_asked_part_and_both_halves_agree` (same digest from both halves, another
+  question gives another digest). `gitleaks protect --staged`: no leaks.
+
 ## 2026-12-22 — Gap counts hold menu words and numbers only; reports state only measured numbers (NXDB-67, NXDB-69)
 - **Type:** hardening (new store kind, three MCP tools, four CLI commands)
 - **CVE / CWE / advisory:** none. CWE-20 (allow-listed app, intent, reason and version; stored rows checked again

@@ -10,6 +10,10 @@ catdb reaches the mock over a loopback HTTP server (its only model path); NXDB g
 `notebook check --answer-file`. The script compares the shown passages (texts, in order), refusals and every
 sentence's citation, and times one ask per tool.
 
+NXDB-91 (2026-12-22): both tools now show a chosen part of a passage over 1,000 characters, and NXDB chooses it with
+three rules of its own. So the script also counts `same_passages` (the same paragraphs in the same order, whatever
+part of each is shown) next to `same_shown` (the same text), and `long_passages` (paragraphs over 1,000 characters).
+
 Inputs: two release binaries and Markdown files (prose paragraphs >= 80 characters, headings dropped, tables and
 code blocks skipped, become passages). Output: one JSON
 summary (stdout or --out FILE, created new). Work happens in a fresh mkdtemp folder.
@@ -133,8 +137,21 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     endpoint = f"http://127.0.0.1:{srv.server_address[1]}"
 
+    # Which paragraph a shown text came from: the text itself, or the one paragraph that contains it (a shown part
+    # of a long paragraph is a run of its own sentences). Unknown texts keep themselves as their identity.
+    all_paras = [p for _, _, paras in docs for p in paras]
+    index = {p: n for n, p in enumerate(all_paras)}
+
+    def ident(text):
+        t = text.strip()
+        if t in index:
+            return index[t]
+        hits = [n for n, p in enumerate(all_paras) if t and t in p]
+        return hits[0] if len(hits) == 1 else t
+
     res = {"questions": len(qs), "passages": sum(len(p) for _, _, p in docs), "topics": len(docs),
-           "same_shown": 0, "same_refused": 0, "same_citations": 0,
+           "long_passages": sum(len(p) > 1000 for p in all_paras),
+           "same_shown": 0, "same_passages": 0, "same_refused": 0, "same_citations": 0,
            "nxdb": {"supported_cited": 0, "made_up_cited": 0, "refused": 0},
            "catdb": {"supported_cited": 0, "made_up_cited": 0, "refused": 0}, "diffs": []}
     t_nx, t_cd = [], []
@@ -155,7 +172,9 @@ def main():
         shown_cd = [p["text"] for p in cd["shown"]]
         shown_nx = [p["text"] for p in nx["shown"]]
         same_shown = shown_cd == shown_nx
+        same_passages = [ident(t) for t in shown_cd] == [ident(t) for t in shown_nx]
         res["same_shown"] += same_shown
+        res["same_passages"] += same_passages
         res["same_refused"] += cd["refused"] == nx["refused"]
         res["same_citations"] += from_cd == from_nx
         for name, sents, refused in (("catdb", from_cd, cd["refused"]), ("nxdb", from_nx, nx["refused"])):
@@ -167,7 +186,8 @@ def main():
                 elif cite:
                     r["supported_cited"] += 1
         if (not same_shown or from_cd != from_nx) and len(res["diffs"]) < 8:
-            res["diffs"].append({"q": q, "catdb": from_cd, "nxdb": from_nx, "shown_equal": same_shown})
+            res["diffs"].append({"q": q, "catdb": from_cd, "nxdb": from_nx, "shown_equal": same_shown,
+                                 "passages_equal": same_passages})
     srv.shutdown()
     res["ask_ms_p50"] = {"nxdb_prompt_plus_check": round(statistics.median(t_nx) * 1e3, 2),
                          "catdb_ask_with_mock_http": round(statistics.median(t_cd) * 1e3, 2)}
