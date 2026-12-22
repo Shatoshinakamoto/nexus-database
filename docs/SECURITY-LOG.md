@@ -1,5 +1,17 @@
 # Security log
 
+## 2026-12-22 — Free-disk floor enforced on Windows instead of refusing every growth
+- **Type:** patch
+- **CVE / CWE / advisory:** none (CWE-636, CWE-158, CWE-400 considered)
+- **Severity:** low (availability: the control failed closed, so it blocked work rather than allowing harm)
+- **Affected:** crates/nxdb/src/growth_caps.rs (`free_disk_bytes`), Windows builds only
+- **What changed:** Windows reads free space with `GetDiskFreeSpaceExW` (UTF-16 path, NUL-terminated; a path with an
+  embedded NUL is refused rather than shortened); any failure returns None and a set floor refuses as before.
+- **Why it is secure now:** the owner's free-disk floor (NIST SC-5, CWE-400) is now checked on Windows rather than
+  replaced by a blanket refusal; fail-closed behaviour on errors is kept (CWE-636).
+- **Verification:** `cargo test --lib -p nxdb growth_caps` 4/4 on Linux; Windows cross-check of lib + tests clean;
+  PC rerun of `tests/nxdb47_lineage_real.rs` queued (PC-NXDB-47-1/2 as shipped).
+
 ## 2026-12-22 — Network records: adverts, consensus, witnessed done, reputation (NXDB-58.W2/W3/W5/W13)
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-294, CWE-345, CWE-347, CWE-359, CWE-770, OWASP LLM06

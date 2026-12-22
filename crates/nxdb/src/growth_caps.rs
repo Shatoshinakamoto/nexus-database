@@ -156,7 +156,7 @@ impl GrowthCaps {
 }
 
 /// Free bytes available to an unprivileged writer on the volume holding `path` (which must exist), `None` when the
-/// OS does not say. Unix: `statvfs` (f_bavail * f_frsize). Other platforms: `None` (callers inject a figure).
+/// OS does not say. Unix: `statvfs` (f_bavail * f_frsize). Windows: `GetDiskFreeSpaceExW`. Others: `None`.
 #[cfg(unix)]
 pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
@@ -176,9 +176,36 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     r
 }
 
-/// Non-Unix: the figure is not read here (TODO(security): Windows `GetDiskFreeSpaceExW`, a PC check); callers pass a
-/// figure in, and a floor with an unknown figure refuses.
-#[cfg(not(unix))]
+/// Windows: `GetDiskFreeSpaceExW` on `path` (a folder; the call reports the volume holding it), the bytes available
+/// to the calling user (quotas included). `None` on any failure, so a floor with an unknown figure refuses (fail
+/// closed, CWE-636). PC finding PC-NXDB-47 (2026-12-22): without this, every Grow / Merge with a floor was refused.
+///
+/// # Security
+/// The path is passed as a NUL-terminated UTF-16 string built from the `OsStr` (no truncation: an embedded NUL makes
+/// the read fail, CWE-158); only the out-parameter the call fills is read.
+#[cfg(windows)]
+pub fn free_disk_bytes(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    // SECURITY: an embedded NUL would silently shorten the path the OS sees (CWE-158): refuse instead.
+    if wide.contains(&0) {
+        return None;
+    }
+    let mut w = wide;
+    w.push(0);
+    let mut avail: u64 = 0;
+    // SAFETY: `w` is a valid NUL-terminated UTF-16 string that outlives the call; `avail` is a writable u64; the two
+    // other out-parameters are optional and passed as null. The value is used only when the call reports success.
+    let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) };
+    if ok == 0 {
+        return None;
+    }
+    Some(avail)
+}
+
+/// Neither Unix nor Windows: the figure is not read; callers pass one in, and a floor with an unknown figure refuses.
+#[cfg(not(any(unix, windows)))]
 pub fn free_disk_bytes(_path: &Path) -> Option<u64> {
     None
 }
@@ -186,6 +213,19 @@ pub fn free_disk_bytes(_path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_space_is_read_on_unix_and_windows() {
+        // PC-NXDB-47 finding: Windows returned None, so every Grow / Merge with a floor was refused.
+        let f = free_disk_bytes(&std::env::temp_dir());
+        if cfg!(any(unix, windows)) {
+            assert!(f.is_some_and(|n| n > 0), "free space of the temp folder is read");
+        }
+        assert!(
+            free_disk_bytes(Path::new("/nonexistent-nxdb-folder/x")).is_none(),
+            "missing path fails closed"
+        );
+    }
 
     #[test]
     fn each_cap_refuses_past_its_limit_and_only_its_own() {

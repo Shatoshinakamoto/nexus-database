@@ -18,6 +18,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - A body whose rules use `witnessed` is refused by older builds (unknown rule, fail closed).
 - `tests/nxdb41_adapter_routing_real.rs`: a type alias, so clippy 1.97 passes again.
 
+## 2026-12-22 — Growth caps read free disk space on Windows (PC-NXDB-47 finding)
+
+### Fixed
+- `growth_caps::free_disk_bytes` now reads `GetDiskFreeSpaceExW` on Windows (bytes available to the caller). Before,
+  it returned None there, so every Grow, Merge, Self-train generation and Distil page with a free-disk floor was
+  refused on the PC ("free disk space could not be read"). Failures still return None and the floor still refuses
+  (fail closed). Test `free_space_is_read_on_unix_and_windows`; Windows build checked with
+  `cargo check --target x86_64-pc-windows-gnu --lib --tests`.
+
 ## 2026-12-22 — NXDB-47/49: `nxdb lineage` CLI and soft-metadata merges
 
 ### Added
