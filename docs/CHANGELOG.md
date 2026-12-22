@@ -2,6 +2,28 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Visual Lab: labs run a model taken from the code
+
+### Added
+- A lab format with one file per lab (`site/assets/lab/specs/<id>.js`): title, summary, honest status, cited
+  source files, formula, sliders, cases, a `model` function and hand-worked examples. Docs:
+  [features/site-visual-lab.md](features/site-visual-lab.md), [files/site-lab-specs.md](files/site-lab-specs.md).
+- `site/assets/lab/studio-model.js` (shared rules), `scenes/_structure_studio.js` (steps view) and
+  `scenes-gemini/_chart_studio.js` (chart view). Both views of a lab now show the same numbers.
+- `site/tools/labs.mjs` and the command `site/tools/check-labs.mjs` (`--strict`, `--write`, `--json`, `--only`).
+  Docs: [commands/site-check-labs.md](commands/site-check-labs.md). `site/tools/check.mjs` runs the same checks.
+- `site/tools/labs.test.mjs` (13 tests) and `site/tools/fixtures/example-lab.js`.
+- First lab on the new format: `nxdb-wear-budget`, following `crates/nxdb/src/wear.rs`.
+
+### Changed
+- A lab page with a spec shows its status, its formula and links to the source files it follows.
+- The view switcher says "Claude view: the steps" and "Gemini view: the numbers" on every lab.
+- `site/assets/site.css`: long file paths and formulas in the lab side panel wrap on a phone.
+
+### Known limits
+- 55 labs still use the two old generic engines, which show numbers that come from no measurement. They are
+  converted or removed next. `check-labs.mjs` prints the count.
+
 ## 2026-12-22 — Public site: only real site changes are deployed
 
 ### Added

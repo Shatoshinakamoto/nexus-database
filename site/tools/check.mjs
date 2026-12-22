@@ -8,6 +8,8 @@
  *          (this site keeps the pages it promises, links only to pages the other sites
  *          promise, never links to a private repository) and that vercel.json still sends
  *          the strict Content-Security-Policy.
+ *          It also runs the Visual Lab checks from tools/labs.mjs (every lab's model, worked
+ *          examples and cited source files).
  * Inputs:  the built files under site/ (read only). Nothing is fetched from the network.
  * Security: read only; the header assertions keep a later edit from quietly loosening the
  *          policy the pages are written for (CWE-693, CWE-1021).
@@ -17,6 +19,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEcosystem } from './ecosystem.mjs';
+import { checkLabs } from './labs.mjs';
 
 const SITE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const htmlFiles = [];
@@ -81,6 +84,17 @@ if (existsSync(labIdx)) {
     console.error(`Duplicate lab cards on lab/index.html: ${cardHrefs.length} total vs ${uniq.size} unique`);
     errors += 1;
   }
+}
+
+// Visual Lab specs: shape, worked examples, live sliders and cases, generated scene files, and every cited
+// source file and name present in this repository (see labs.mjs). LAB_STRICT also refuses a lab that still
+// uses one of the two old generic engines, which showed made-up numbers.
+// SECURITY: a lab that cites code which does not exist, or whose model breaks, fails the build (SSDF PW.7).
+const LAB_STRICT = false;
+const labs = await checkLabs({ siteDir: SITE_DIR, repoDir: resolve(SITE_DIR, '..'), strict: LAB_STRICT });
+for (const p of labs.problems) {
+  console.error(`Lab ${p.lab}: ${p.message}`);
+  errors += 1;
 }
 
 // Links to the other NEXUS sites follow the shared manifest. SECURITY: a bad manifest throws and stops the check.

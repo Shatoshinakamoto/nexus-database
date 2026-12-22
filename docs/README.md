@@ -6,6 +6,9 @@
 | [commands/site-check-ecosystem.md](commands/site-check-ecosystem.md) | `site/tools/check-ecosystem.mjs`: checks the links between the NEXUS sites, offline or with `--live` |
 | [configuration/site-vercel.md](configuration/site-vercel.md) | `site/vercel.json`: which branches deploy, when a deployment is skipped, redirects and every security header |
 | [configuration/site-live-workflow.md](configuration/site-live-workflow.md) | `.github/workflows/site-live.yml`: moves the branch Vercel deploys, only when `site/` changed on `main` |
+| [features/site-visual-lab.md](features/site-visual-lab.md) | Visual Lab: labs that run a model taken from the code, with source links, an honest status and a checker |
+| [files/site-lab-specs.md](files/site-lab-specs.md) | `site/assets/lab/specs/<id>.js`: the lab spec format, every field and limit, and every lab that has a spec |
+| [commands/site-check-labs.md](commands/site-check-labs.md) | `site/tools/check-labs.mjs`: checks every lab's model, worked examples and cited source files |
 | [roadmap/NXDB-ARCHITECTURE-PLAN.md](roadmap/NXDB-ARCHITECTURE-PLAN.md) | The architecture, honest limits, science base, TwIL-8B track, NXDB and TWL rows, PC checks |
 | [`roadmap/OMASHEET-CONCEPTS.md`](./roadmap/OMASHEET-CONCEPTS.md) | Omasheet concepts plan (OMS, 2026-12-21): this repo's rows; full plan and `.nxs` format in nexus-engine. |
 | [features/knowledge-branches.md](features/knowledge-branches.md) | Persistent knowledge branches: zero-copy branch, store snapshot, diff, three-way merge (UNXDB-1) |

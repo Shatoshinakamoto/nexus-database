@@ -504,6 +504,8 @@ tr:target td { background: var(--accent-soft); }
 .lab-table td { font-family: var(--mono); }
 .lab-table td + td { white-space: nowrap; }
 .lab-table.is-wrap td + td { white-space: normal; font-family: var(--font); }
+/* Long file paths and code names in a wrapped table break inside the cell instead of being cut off on a phone. */
+.lab-table.is-wrap td { overflow-wrap: anywhere; }
 .lab-table tr.is-hot td { background: var(--accent-soft); color: var(--text); }
 .lab-table tr.is-good td { color: var(--green); } .lab-table tr.is-bad td { color: var(--red); } .lab-table tr.is-dim td { color: var(--muted); } .lab-table tr.is-warn td { color: var(--amber); }
 .lab-meter { margin: 2px 14px 10px; }
@@ -516,7 +518,7 @@ tr:target td { background: var(--accent-soft); }
 .lab-log { list-style: none; margin: 0; padding: 0 14px 12px; max-height: 190px; overflow-y: auto; font: .76rem/1.45 var(--mono); color: var(--text-2); }
 .lab-log li { padding: 2px 0; border-bottom: 1px dashed var(--border); }
 .lab-log li.is-hot { color: var(--text); } .lab-log li.is-good { color: var(--green); } .lab-log li.is-bad { color: var(--red); } .lab-log li.is-warn { color: var(--amber); }
-.lab-formula { margin: 2px 14px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); font: .78rem/1.5 var(--mono); color: var(--text); overflow-x: auto; white-space: pre; }
+.lab-formula { margin: 2px 14px 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); font: .78rem/1.5 var(--mono); color: var(--text); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lab-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: .78rem; color: var(--text-2); }
 .lab-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .sw-accent { background: var(--accent); } .sw-green { background: var(--green); } .sw-amber { background: var(--amber); } .sw-red { background: var(--red); }

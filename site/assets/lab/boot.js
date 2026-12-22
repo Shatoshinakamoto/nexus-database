@@ -204,20 +204,20 @@ async function start(host) {
   if (hasClaude && hasGemini) {
     switcher.append(el('span', 'lab-switcher-label', 'Visualizer:'));
     const grp = el('div', 'lab-switcher-group');
-    btnClaude = el('button', 'btn lab-sw-btn', 'Claude Visualizer (Original)');
+    btnClaude = el('button', 'btn lab-sw-btn', 'Claude view: the steps');
     btnClaude.type = 'button';
     btnClaude.dataset.engine = 'claude';
-    btnGemini = el('button', 'btn lab-sw-btn', 'Gemini Visualizer (3D Math & Runtime Sim)');
+    btnGemini = el('button', 'btn lab-sw-btn', 'Gemini view: the numbers');
     btnGemini.type = 'button';
     btnGemini.dataset.engine = 'gemini';
     grp.append(btnClaude, btnGemini);
-    statusBadge = el('span', 'lab-switcher-note', 'Original Claude visualizer preserved untouched · switch anytime');
+    statusBadge = el('span', 'lab-switcher-note', 'Two views of the same lab. Switch any time.');
     switcher.append(grp, statusBadge);
   } else if (hasGemini) {
     switcher.append(
       el('span', 'lab-switcher-label', 'Visualizer:'),
-      el('span', 'chip chip-req', 'Gemini 3D Math & Runtime Simulation'),
-      el('span', 'lab-switcher-note', 'Interactive Three.js simulation with live formulas and runtime telemetry'),
+      el('span', 'chip chip-req', 'Gemini view'),
+      el('span', 'lab-switcher-note', 'Interactive 3D scene. Its numbers are worked examples, not measurements.'),
     );
   }
 
@@ -245,7 +245,7 @@ async function start(host) {
       player = null;
     }
     stageHost.textContent = '';
-    stageHost.append(el('p', 'muted lab-loading', `Loading ${engine === 'gemini' ? 'Gemini 3D simulation' : 'Claude visualizer'} …`));
+    stageHost.append(el('p', 'muted lab-loading', `Loading the ${engine === 'gemini' ? 'Gemini' : 'Claude'} view …`));
     try {
       // SECURITY: fixed allow-listed relative module paths only (CWE-829).
       const modPath = engine === 'gemini' ? `./scenes-gemini/${id}.js` : `./scenes/${id}.js`;
