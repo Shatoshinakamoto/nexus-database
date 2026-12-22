@@ -33,6 +33,15 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Removed
 - The hand-written project lists on the home page, the credits page and in the footer.
+## 2026-12-22 — Plan: what the newer capabilities open up for NXDB (NXDB-67..96)
+
+### Added
+- Roadmap section 2.17 (owner ask 2026-12-22 11:41Z): 30 rows that connect NXDB to the sharing hub, benchmark
+  scores, distillation and LoRA records, the big-model kernels, the embodied network and the IDE, each with a
+  worth-it verdict on speed, accuracy and usage, plus parity and hardening rows. 18 judged worth building, 4 to
+  measure first, 4 for later (they wait on a licence label or another thread's row), 4 judged not worth it (kept
+  listed with the reason).
+
 ## 2026-12-22 — MCP write budget without a deprecated call
 
 ### Changed
