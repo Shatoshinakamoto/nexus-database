@@ -46,6 +46,7 @@ use std::time::Duration;
 const MAX_JSON: u64 = 64 << 20;
 
 const USAGE: &str = "usage:
+  nxdb help   (this text; also --help or -h after any command)
   nxdb detect <path>
   nxdb probe <existing-file> [--max-mb N] [--max-reads N] [--max-secs N]
   nxdb plan <placement-input.json>
@@ -76,6 +77,9 @@ const USAGE: &str = "usage:
   nxdb gguf info <model.gguf> [--tensors]
   nxdb gguf import <model.gguf> <new.nxdbp> [--chunk-kb 64..65536]
   nxdb gguf export <part.nxdbp> <new.gguf>
+  nxdb convert detect <file-or-folder>
+  nxdb convert import <model-file> <new.nxdbp> | export <part.nxdbp> <new-model-file> [--wear-ledger FILE]
+  nxdb convert tensor <part.nxdbp> <tensor-name>   (raw bytes on stdout)
   nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata] [caps]
   nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ... [caps]
   nxdb lineage export <dir> <new.gguf> --source DIR ...
@@ -86,12 +90,17 @@ const USAGE: &str = "usage:
   nxdb model verify <model-dir>
   nxdb model show <model-dir> [--tensors] [--metadata]
   nxdb model row <model-dir> <table> <row> [<row> ...] (at most 1024 rows)
+  nxdb model vocab|template <model-dir>
+  nxdb nxm pack <uuid> <new.nxm> <id=folder> [<id=folder> ...]
+  nxdb nxm verify <file.nxm>
+  nxdb nxm unpack <file.nxm> <id> <new-folder>
   nxdb decide-eval <decide-output.jsonl>
   nxdb compose <store-dir> <question | - (stdin, at most 64 KiB)> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
-               [--sliced auto|off|ram|disk|one-shot]
+               [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1]
   nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
   nxdb explain <store-dir> <question | -> [same flags as compose, without --render / --chat]
+  nxdb sweep-slices <store-dir> <question | -> [--max-docs N (2000)] [--max-bytes N (8 MiB)]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
   nxdb escalate eval <decide-output.jsonl> [more.jsonl ...] [--rates R,R,..] [--thresholds T,T,..]
@@ -102,6 +111,7 @@ const USAGE: &str = "usage:
            [--body BODY-DIR] [--code-root DIR [--code-index FILE]] [--allow-write]
            [--stores all|saga,prospective,affordance,rehearsal,preferences,receipts,effector,world,curiosity,vocal,body_schema,turn_taking,voice,gaps]
            [--vault-key-dir DIR] [--journal-root DIR] [--doctwin-root DIR]   (each needs --body)
+           [--lessons STORE_DIR]   (experience memory tools; the writing ones need --allow-write)
            [--pack-inbox DIR]   (needs --body and --allow-write: method nxdb/pack_import for the runtime's swarm share)
   nxdb db init <new-db-dir> --name NAME
   nxdb db commit <db-dir> [--add NAME=RELATIVE-PATH ...] [--remove NAME ...]
@@ -156,6 +166,10 @@ const USAGE: &str = "usage:
   nxdb body witness sign <body-dir> <statement.json> --key-dir DIR
   nxdb body witness attach <body-dir> <receipt-seq> <verdict.json>
   nxdb body witness list <body-dir> <receipt-seq>
+  nxdb body pack key <body-dir> --key-dir DIR [--no-pq]
+  nxdb body pack export <body-dir> --key-dir DIR --app APP ... --out FILE [--labels] [--no-skills] [--no-atlas] [--no-pq]
+  nxdb body pack verify <body-dir> --file PACK [--trust HEX ...] [--trust-file FILE] [--key-dir DIR]
+  nxdb body pack import <body-dir> --file PACK [--trust HEX ...] [--trust-file FILE] [--key-dir DIR] [--only atlas,skills]
   nxdb body saga list <body-dir> [--session S] [--limit 1..200]
   nxdb body saga record <body-dir> --session S --kind K --target T --reversibility undoable|compensable|irreversible
        [--comp-kind K [--comp-target T] [--comp-payload JSON]] [--approved-by-person]
@@ -171,8 +185,8 @@ const USAGE: &str = "usage:
   nxdb code undo <root> <edit-id> --body BODY-DIR [--index FILE]
   nxdb code edits <body-dir> [--limit 1..10000]
   nxdb code bench <root> [--index FILE]
-  nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32]
-  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
+  nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32] [--compress zstd[:1..19]]
+  nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--variants 0..32] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
   nxdb store slice <store-dir> [--max-groups 1..64]
@@ -190,6 +204,33 @@ const USAGE: &str = "usage:
   nxdb store log <store-dir> [--last N]
   nxdb store history <store-dir> [--at YYYY-MM-DDTHH:MM:SSZ | --at MILLISECONDS]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
+  nxdb store tiers <store-dir> init --warm DIR --archive DIR [policy]
+  nxdb store tiers <store-dir> policy [policy] | status | plan | verify
+  nxdb store tiers <store-dir> apply (--wear-ledger FILE | --dry-run)
+  nxdb store tiers <store-dir> move --to hot|warm|archive (--part FILE ... | --all) (--wear-ledger FILE | --dry-run)
+  nxdb store tiers <store-dir> detach <aNNNNNN.nxar> --to DIR | attach <archive-file> [--wear-ledger FILE]
+    policy: [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
+  nxdb tiers verify-seals <dir>
+  nxdb snapshot create <store-dir> <new-snapshot-dir> [--label TEXT] [--key-dir DIR]
+  nxdb snapshot verify <snapshot-dir> [--trust HEX ...]
+  nxdb snapshot serve <snapshot-dir> [--bind 127.0.0.1:PORT] [--users FILE] [--public] [--no-rate-limit]
+                      [--max-conns N] [--max-conns-per-ip N] [--max-inflight-per-user N]
+                      [--per-ip-per-min N] [--per-user-per-min N] [--client-ip-header NAME]
+  nxdb snapshot new-token
+  nxdb snapshot pull <url-or-dir> <new-dir> (--trust HEX ... | --pin-root HEX)   (token: NXDB_SNAPSHOT_TOKEN)
+  nxdb snapshot query <url-or-dir> <cache-dir> <question> (--trust HEX ... | --pin-root HEX)
+  nxdb snapshot bench <snapshot-dir> <questions.jsonl> --work NEW-DIR [--n N]
+  nxdb replica catalog <dir> [--gen N]
+  nxdb replica sync <primary-dir> <replica-dir>
+  nxdb replica pull-packs <store-dir> --from HOST:PORT [--tls-ca PEM [--server-name NAME]] [--revocations-key HEX]
+                          (token: NXDB_PULL_TOKEN)
+  nxdb lessons record-failure <store-dir> <tool> <error> [--context TEXT]
+  nxdb lessons record-fix <store-dir> <signature> <fix> [--source LABEL]
+  nxdb lessons lookup|similar <store-dir> <tool> <error>
+  nxdb lessons verify|fixes|delete <store-dir> <signature>
+  nxdb lessons list <store-dir> [--tool T] [--status S]
+  nxdb lessons stats|digest|compact|fold|merge-families <store-dir>
+  nxdb lessons import-history <store-dir> <runs-dir> | query <store-dir> <text>   (query: the older quick notes)
   --sliced MODE: auto (default: a present sliced sketch is used, in RAM if it fits the cap) | off | ram | disk |
                  one-shot (as auto, but sliced rows are read per query, not loaded: default of compose, store query,
                  teach, forget, research-remember and import)
@@ -197,6 +238,7 @@ const USAGE: &str = "usage:
   nxdb notebook check <store-dir> (<question> | --overview) --answer-file FILE|- [--doc NAME ...] [--topic TOPIC ...]
                       [--expect SHOWN-DIGEST] [--model NAME]
   nxdb notebook passage <store-dir> <id>
+  nxdb notebook pick-role <dir> <text>   (the older role table; new rosters: nxdb roles)
   nxdb roles import <roster-dir> <store-dir (new: built from the roster; existing: taught)> [--upstream LABEL]
                     [--out NEW-roster.json]
   nxdb roles pick <store-dir> <task | -> [--mode search|tree] [--k 1..50]
@@ -215,7 +257,7 @@ const USAGE: &str = "usage:
   nxdb catdb-bridge export <store-dir> <out-manifest.json> [--max-snippet 64..65536]
   nxdb catdb-bridge query <manifest.json> [--prefix CAT] [--keyword KW] [--store DIR]   (--store: check every entry against that verified store)
   nxdb bandwidth-plan <required-gb> [--devices devices.json]
-  nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b]
+  nxdb tools route <tools.json> --request TEXT [--mode lean|recall|all] [--called a,b] [--max-tools N (64; 0 = no cap)]
   nxdb topic-guard define <guards.json> <topic-id> <kw1,kw2,...> [--disabled]
   nxdb topic-guard toggle <guards.json> <topic-id> (--enable | --disable [--for-hours N])
       (every define / toggle is logged to <guards.json>.audit.jsonl first; child-safety cannot be disabled)

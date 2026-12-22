@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Merged and grown models by reference · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Making a new model out of models you already have, by pointing at their parts instead of copying them.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Merged and grown models by reference">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Making a new model out of models you already have, by pointing at their parts instead of copying them.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -45,15 +45,164 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Merged and grown models by reference</span></p>
 <article class="content prose">
 <h1 id="merged-and-grown-models-by-reference">Merged and grown models by reference</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Every command here was run with a 1.2 MB public test model in a Linux container. The quality figures come from recorded runs with real models; one of them, a merge of two 1.5B models, was made on a Windows computer.</span></p><p class="meta-links"><a class="pill" href="../reference/features/lineage.html">Full document: Merge, Grow, Self-train and Distil with the store</a><a class="pill" href="../reference/features/model-schema.html">Full document: Native model schema: a model converted into keyed records</a><a class="pill" href="../reference/research/nxdb49-build-from-existing.html">Full document: NXDB-49: build and train from existing models (study, with the store-side pieces a measurement justified)</a></p></div>
 
-<p>STUB</p>
+<aside class="callout plain"><p class="callout-title">In plain words</p><div class="callout-body">
+<p>Think of a cookbook you own and a second one you want to make out of it. One way is to photocopy every page. The other
+is to write a short note: chapters one to five from the first book, then its last two chapters again. The pages stay
+where they are, and the new book points at them. This part of the program does that with models. The catch is the same
+as with the cookbook: repeating chapters makes a longer book, not a better one, and if the first book is thrown away,
+the note is worth nothing.</p>
+</div></aside>
+<p>A <strong>layer</strong> is one of the many equal steps a language model is built from. <strong>Weights</strong> are the numbers inside those
+layers.</p>
+<h2 id="what-you-can-do-with-it">What you can do with it</h2>
+<p>There are two recipes. <strong>Growing</strong> stacks ranges of layers to make a deeper model. <strong>Merging</strong> averages two to eight
+models of the same shape, each with a share you give.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Stacking layers into a deeper model</td>
+<td>works</td>
+<td><code>nxdb lineage grow</code></td>
+</tr>
+<tr>
+<td>Averaging two to eight models</td>
+<td>works</td>
+<td><code>nxdb lineage merge</code></td>
+</tr>
+<tr>
+<td>Reading the record of how a model was made</td>
+<td>works</td>
+<td><code>nxdb lineage show</code></td>
+</tr>
+<tr>
+<td>Writing the result as one plain model file</td>
+<td>works</td>
+<td><code>nxdb lineage export</code></td>
+</tr>
+<tr>
+<td>Refusing when less than 10 GiB of disk would stay free</td>
+<td>on by default</td>
+<td><code>--min-free-bytes N</code> changes it</td>
+</tr>
+<tr>
+<td>Limits on the number of weights and on stored bytes</td>
+<td>off unless you ask</td>
+<td><code>--max-parameters N</code>, <code>--max-storage-bytes N</code></td>
+</tr>
+<tr>
+<td>Merging although chat template or context length differ</td>
+<td>off unless you ask</td>
+<td><code>--soft-metadata</code> with <code>merge</code></td>
+</tr>
+<tr>
+<td>Training or running the result</td>
+<td>not here</td>
+<td>another program must do it</td>
+</tr>
+</tbody>
+</table></div>
+<p>Both recipes start from <a href="model-schema.html">imported model folders</a>. That page says where to get the test file. The
+second folder is a second import of the same file:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model import stories260K.gguf tiny-stories
+nxdb model import stories260K.gguf tiny-stories-b</code></pre></div>
+<p>Now grow. <code>0:0:5</code> means &quot;source 0, layers 0 up to but not including 5&quot;, counting from zero. The second range repeats
+layers 3 and 4:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lineage grow deeper --<span class="hljs-built_in">source</span> tiny-stories --seg 0:0:5 --seg 0:3:5</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, last line shortened"><div class="code-title">answer, last line shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;method&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;grow_depth&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;layers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">7</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;parameters&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">383680</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes_written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">169756</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;tensor_bytes_written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensor_bytes_total&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1534720</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;bytes_shared&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1534720</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;full_copy_bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1549952</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shared_parts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">9</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;written_parts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;output_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;fe04c16d...&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Seven layers out of five, and not one weight written: all 1.5 MB are shared, and the 170 KB on disk are the new
+model's own records. A merge looks much the same:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lineage merge blend --<span class="hljs-built_in">source</span> tiny-stories --weight 0.5 --<span class="hljs-built_in">source</span> tiny-stories-b --weight 0.5</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;method&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;merge_linear&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;layers&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;parameters&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">292800</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensor_bytes_written&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;bytes_shared&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1171200</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;shared_parts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">7</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;output_root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;ff1279f5...&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Read that one with care. Nothing was written only because both sources are the <strong>same</strong> file. Two models from two
+different files share nothing, and merging them writes all the weights.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb lineage show blend --<span class="hljs-built_in">source</span> tiny-stories --<span class="hljs-built_in">source</span> tiny-stories-b
+nxdb lineage <span class="hljs-built_in">export</span> blend blend.gguf --<span class="hljs-built_in">source</span> tiny-stories --<span class="hljs-built_in">source</span> tiny-stories-b</code></pre></div>
+<p>The first prints the record, with the shares <code>[0.5, 0.5]</code> and <code>{&quot;source&quot;: 1, &quot;cosine&quot;: 1.0, &quot;tensors&quot;: 10}</code>, the
+closeness check described below. The second wrote a file with the same fingerprint as <code>stories260K.gguf</code>, as it should
+when a model is averaged with itself.</p>
+<p><strong>Keep the source folders.</strong> Every later command needs all of them, in the same order. If one is gone, the new model
+cannot be opened. <code>nxdb lineage export</code> gives you a file that stands on its own, and importing that file gives a
+folder that can be a source again.</p>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li>Every source is opened as an imported model folder. A merge needs the same architecture, layer shapes and
+vocabulary in all of them, or it answers
+<code>sources differ in shape or metadata: a linear merge needs the same architecture</code>.</li>
+<li>With more than one source, closeness is checked. Two tables from up to eight layers are compared with the first
+source, 256 rows of each. The mean cosine must be at least 0.8, where 1 means &quot;points the same way&quot; and 0 means
+&quot;nothing in common&quot;.</li>
+<li>The limits are checked, before anything is written.</li>
+<li>Growing writes no weights. The new model's list names each part of a source by its fingerprint.</li>
+<li>Merging scales your shares so that they add up to 1, averages in high precision, and rounds to the number format
+the model is stored in. Parts that are the same in every source are shared.</li>
+<li>A record, <code>lineage.nxdbp</code>, keeps the sources by fingerprint, the shares, the layer ranges and the closeness.</li>
+<li>Opening the result later checks that each source is still the one recorded. The weights are checked block by block
+when they are read.</li>
+</ol>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs#L63"><code>KINSHIP_MIN</code></a></td><td><code>0.8</code></td><td>Smallest mean weight cosine of a source with the first source (nexus-engine <code>KINSHIP_MIN</code>, measured there).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs#L60"><code>MAX_SOURCES</code></a></td><td><code>8</code></td><td></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs#L34"><code>DEFAULT_MIN_FREE_DISK_BYTES</code></a></td><td><code>10 * (1 &lt;&lt; 30)</code></td><td>Default free-disk floor: 10 GiB (the engine's default).</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs#L30"><code>MAX_PARAMETER_CAP</code></a></td><td><code>1_000_000_000_000_000</code></td><td>Largest parameter cap accepted (10^15, as in nexus-engine).</td></tr></tbody></table></div>
+<h2 id="how-good-are-the-results">How good are the results</h2>
+<p>Not better than what you started from, so far. <strong>Loss</strong> says how badly a model guesses the next word on text it has
+not seen; lower is better.</p>
+<div class="table-wrap"><table><thead><tr><th>What was measured</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Qwen2.5-0.5B grown from 24 to 30 layers, before and after one short training round</td><td>loss 4.90, then 2.65</td><td><a href="../reference/research/nxdb49-build-from-existing.html">research/nxdb49-build-from-existing</a></td></tr><tr><td>The model it was grown from, same round</td><td>loss 2.87, then 2.45: still better</td><td><a href="../reference/research/nxdb49-build-from-existing.html">research/nxdb49-build-from-existing</a></td></tr><tr><td>Random weights of the grown shape, same round</td><td>loss 12.10, then 11.32</td><td><a href="../reference/research/nxdb49-build-from-existing.html">research/nxdb49-build-from-existing</a></td></tr><tr><td>Half-and-half merge of a 1.5B base model and its tuned version, 40 easy coding problems</td><td>base 1 right, tuned 14, merged 10</td><td><a href="../reference/research/nxdb49-build-from-existing.html">research/nxdb49-build-from-existing</a></td></tr><tr><td>The same at 0.5B</td><td>tuned 1 right, merged none</td><td><a href="../reference/research/nxdb49-build-from-existing.html">research/nxdb49-build-from-existing</a></td></tr><tr><td>Bytes saved by merging models from two different files</td><td>none</td><td><a href="../reference/research/nxdb49-build-from-existing.html">research/nxdb49-build-from-existing</a></td></tr></tbody></table></div>
+<p>With only 40 problems, the gap between tuned and merged could be chance. The study's own conclusion is that the merge
+does not beat its best source.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Sources that are too far apart are refused. A source with nothing to compare counts as too far apart.</li>
+<li>If the program cannot read how much disk is free, it refuses to build, unless you set <code>--min-free-bytes 0</code>.</li>
+<li>Changing one byte inside a source layer made the export stop with
+<code>integrity check failed: segment chunk 0 does not match its hash</code>, and no file was written.</li>
+<li>A destination that exists is never overwritten.</li>
+<li>The record holds fingerprints, shares and counts. It holds no weights and no folder paths.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>Nothing here trains or runs a model.</strong> A grown model is a stack of repeated layers and needs training elsewhere
+before it is useful.</li>
+<li>Compressed (quantised) models mostly cannot be merged: a compressed table must be the same, byte for byte, in every
+source. The closeness check also reads uncompressed tables only, so compressed models usually count as too far
+apart. Growing from one compressed model works.</li>
+<li>A merged or grown folder cannot be a source itself. Export it and import the file first.</li>
+<li><code>nxdb model verify</code> does not work on such a folder, because it takes no sources. Use <code>nxdb lineage export</code>.</li>
+<li>The study tried one public pair of two different tunings of one model. It was refused, with a cosine of 0.52.</li>
+<li><code>nxdb lineage show</code> reads the record. It does not check every weight.</li>
+<li>On Windows, only the 1.5B merge above was made. Growing was not tried there.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Growing, merging, closeness and the record: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/lineage.rs" rel="noopener noreferrer" class="src-link">lineage.rs</a></li>
+<li>The limits: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/growth_caps.rs" rel="noopener noreferrer" class="src-link">growth_caps.rs</a></li>
+<li>The model folders it reads: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/model.rs" rel="noopener noreferrer" class="src-link">model.rs</a></li>
+<li>The feature document: <a href="../reference/features/lineage.html">lineage.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="model-schema.html">A model as records</a> explains the folders this page builds on.</li>
+<li><a href="speed-limits.html">How fast a model can run at best</a> says what reading a bigger model costs.</li>
+<li><a href="partition-files.html">Partition files</a> explains the fingerprints that make sharing safe.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/lineage.page"><code>site/content/learn/lineage.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/model-schema.html"><span>Previous</span>A model as records</a><a class="pager-next" href="../learn/speed-limits.html"><span>Next</span>How fast a model can run at best</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it">What you can do with it</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#how-good-are-the-results">How good are the results</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -61,7 +210,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

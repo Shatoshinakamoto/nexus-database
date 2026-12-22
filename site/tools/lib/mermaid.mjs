@@ -110,11 +110,43 @@ function normalise(svg) {
 }
 
 /**
- * Render the diagrams that have no SVG files yet and remove SVG files no page uses.
- * @param {Map<string,string>} diagrams  hash -> Mermaid source
- * @param {string} outDir                absolute path of site/diagrams
- * @returns {Promise<{rendered:number, cached:number, failed:Array<{hash:string,error:string}>}>}
+ * Write the `<` and `>` signs of flowchart labels as Mermaid entities (`#lt;`, `#gt;`).
+ *
+ * Why: with plain SVG labels Mermaid reads a label as light HTML. A `>` disappears, so "TLS >= 1.2" was drawn as
+ * "TLS = 1.2", and "<id>" is dropped as an unknown tag. The picture then says something else than the document.
+ * Only text inside quotes, brackets and `|...|` is touched, so the arrows between the boxes stay as they are, and
+ * `<br>` stays a line break. Other diagram types draw both signs correctly and are returned unchanged.
+ * SECURITY: the change only turns markup characters into text, it never creates markup (CWE-79).
+ *
+ * @param {string} code  Mermaid source
+ * @returns {string} the source to hand to Mermaid; the file name still comes from the hash of the original source
  */
+export function keepAngleSigns(code) {
+  if (!/^\s*(?:%%[^\n]*\n\s*)*(?:flowchart|graph)\b/.test(code)) return code;
+  const text = (t) => t.split(/(<br\s*\/?>)/i).map((part, i) => (i % 2 ? part : part.replace(/</g, '#lt;').replace(/>/g, '#gt;'))).join('');
+  // In order: a comment or style line (left alone), |"edge label"|, "any quoted text" (it may run over several
+  // lines), |edge label|, and the text of [box], (round) or {choice} without quotes.
+  const label = /^[ \t]*(?:%%|style\s|classDef\s|class\s|linkStyle\s|click\s)[^\n]*|\|\s*"[^"]*"\s*\||"[^"]*"|\|[^|"\n]*\||[[({][^[\](){}|"]+[\])}]/gm;
+  return code.replace(label, (m) => (/^[ \t]*(?:%%|style\s|classDef\s|class\s|linkStyle\s|click\s)/.test(m) ? m : text(m)));
+}
+
+/**
+ * Compare the signs a label should show with the signs in the drawn picture.
+ * @param {string} prepared  result of keepAngleSigns
+ * @param {string} svg       the drawing
+ * @returns {string|null} what was lost, or null when nothing was
+ */
+export function lostAngleSigns(prepared, svg) {
+  const drawn = svg.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '');
+  for (const [name, sign] of [['lt', '<'], ['gt', '>']]) {
+    const want = prepared.split(`#${name};`).length - 1;
+    // A bare > is legal in SVG text, so both spellings count.
+    const got = drawn.split(`&${name};`).length - 1 + (sign === '>' ? drawn.split('>').length - 1 : 0);
+    if (got < want) return `${want - got} "${sign}" sign(s) of its labels are missing in the drawing`;
+  }
+  return null;
+}
+
 /** Resolve Playwright and launch headless Chromium without downloading binaries. */
 async function launchChromium() {
   const candidates = ['playwright', 'playwright-core'];
@@ -144,6 +176,12 @@ async function launchChromium() {
   }
 }
 
+/**
+ * Render the diagrams that have no SVG files yet and remove SVG files no page uses.
+ * @param {Map<string,string>} diagrams  hash -> Mermaid source
+ * @param {string} outDir                absolute path of site/diagrams
+ * @returns {Promise<{rendered:number, cached:number, failed:Array<{hash:string,error:string}>}>}
+ */
 export async function renderDiagrams(diagrams, outDir) {
   mkdirSync(outDir, { recursive: true });
   const stamp = join(outDir, '.style-version');
@@ -185,12 +223,12 @@ export async function renderDiagrams(diagrams, outDir) {
               // eslint-disable-next-line no-undef
               const r = await mermaid.render(id, src);
               return r.svg;
-            }, [`d${hash}${theme}`, code]);
+            }, [`d${hash}${theme}`, keepAngleSigns(code)]);
           } catch (err) {
             if (theme === 'dark') failed.push({ hash, error: String(err && err.message ? err.message : err).split('\n')[0].slice(0, 300) });
             continue;
           }
-          const why = unsafe(svg);
+          const why = unsafe(svg) || lostAngleSigns(keepAngleSigns(code), svg);
           if (why) { if (theme === 'dark') failed.push({ hash, error: `rejected: ${why}` }); continue; }
           writeFileSync(join(outDir, `${hash}-${theme}.svg`), normalise(svg));
         }

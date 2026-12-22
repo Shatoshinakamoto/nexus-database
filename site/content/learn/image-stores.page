@@ -41,11 +41,11 @@ with open("style.safetensors", "wb") as f:
     f.write(struct.pack("<Q", len(head)) + head + struct.pack("<24f", *numbers))
 ```
 
-Run it with `python3 make-style.py`, then store the result as `style.nxdbp` with the program's
-`convert import style.safetensors style.nxdbp`. That family of commands works but is missing from the help text; the
-exact lines are in [convert.md](doc:docs/features/convert.md). Then:
+Run it with `python3 make-style.py`. Then store the file as a partition and check it. More about the first command is in
+[convert.md](doc:docs/features/convert.md).
 
 ```sh
+nxdb convert import style.safetensors style.nxdbp
 nxdb verify style.nxdbp
 ```
 

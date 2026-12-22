@@ -60,6 +60,8 @@ The handbook says 1.8 bar, so the second sentence lost its source. `nxdb noteboo
    least 60 % of the other telling words must be there. Words of your question do not count.
 4. A sentence without a source stays, with the note "not found in your sources".
 
+So a source tells you where to look. It is not a proof that a number or a "not" is right: open the passage to see.
+
 The model sees only passages of the sources that you named: the six that share the most words with the question. A long
 one is shortened to 1,000 characters around the best sentence. If nothing fits, `refused` is `true` and you need no
 model.

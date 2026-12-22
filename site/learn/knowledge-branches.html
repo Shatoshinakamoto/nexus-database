@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Branches for knowledge · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Record what a store holds, try changes on a copy, compare the two and bring back only what you want. It works like branches in git, but for the texts of a store.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Branches for knowledge">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Record what a store holds, try changes on a copy, compare the two and bring back only what you want. It works like branches in git, but for the texts of a store.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -45,15 +45,166 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Branches for knowledge</span></p>
 <article class="content prose">
 <h1 id="branches-for-knowledge">Branches for knowledge</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The commands and the merge rules have tests and were run on Linux for this page; no run on Windows is recorded for them.</span></p><p class="meta-links"><a class="pill" href="../tutorials/knowledge-branches.html">Follow along: Try a change on a branch first</a><a class="pill" href="../reference/features/knowledge-branches.html">Full document: Knowledge branches (nxdb branch, UNXDB-1)</a><a class="pill" href="../reference/commands/nxdb-branch.html">Full document: nxdb branch</a></p></div>
 
-<p>STUB</p>
+<aside class="callout plain"><p class="callout-title">Two copies of a cookbook</p><div class="callout-body">
+<p>Two friends start with the same cookbook. One tries out new recipes, the other keeps cooking from the old one. After a
+month they lay both books side by side. Recipes that only one of them changed are easy: take the new version. If both
+changed the same recipe in different ways, they have to talk. A branch is one of these two books, and the list of
+differences is made for you.</p>
+</div></aside>
+<h2 id="try-it">Try it</h2>
+<p>Make a new folder and copy <code>corpus.jsonl</code> with the four notes from the
+<a href="../tutorials/quickstart-store.html">first tutorial</a> into it. Build a fresh store, make a place for the history and
+record what the store holds now:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
+nxdb branch init <span class="hljs-built_in">history</span>
+nxdb branch snapshot <span class="hljs-built_in">history</span> main notes -m <span class="hljs-string">&quot;four notes&quot;</span>
+nxdb branch create <span class="hljs-built_in">history</span> try-oven</code></pre></div>
+<p><code>history</code> is a new folder. <code>main</code> is the first branch, and <code>snapshot</code> writes one <em>commit</em> on it: a dated list of every
+document in the store. <code>create</code> starts a second branch at the same commit. That copies no documents.</p>
+<p>Now copy the store folder, change the copy, and record it on the new branch:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-built_in">cp</span> -r notes trial
+<span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;The old oven needs 45 minutes for the bread.&quot;</span> | nxdb store teach trial --leaf home/kitchen/bread --file -
+nxdb store forget trial 3
+nxdb branch snapshot <span class="hljs-built_in">history</span> try-oven trial -m <span class="hljs-string">&quot;old oven, no tomatoes&quot;</span>
+nxdb branch diff <span class="hljs-built_in">history</span> main try-oven</code></pre></div>
+<div class="code" data-lang="json" data-title="answer to the last line"><div class="code-title">answer to the last line</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;added&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;home/kitchen/bread#5&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;modified&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;removed&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;home/garden/tomatoes#3&quot;</span><span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>Each name is the topic, then the number of the document. If you like the change, merge it and apply it to the real store:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch merge <span class="hljs-built_in">history</span> try-oven main
+nxdb branch apply <span class="hljs-built_in">history</span> main notes --from trial --dry-run
+nxdb branch apply <span class="hljs-built_in">history</span> main notes --from trial</code></pre></div>
+<p>The dry run prints the plan and writes nothing. The last line ends with <code>&quot;matches&quot;: true</code>: the store <code>notes</code> now holds
+exactly what <code>main</code> says. It knows about the old oven, and the tomatoes are gone.</p>
+<h2 id="how-it-works">How it works</h2>
+<figure class="diagram"><a class="only-dark" href="../diagrams/c2e7ab2c7b3e731d-dark.svg" title="Open the diagram at full size"><img src="../diagrams/c2e7ab2c7b3e731d-dark.svg" alt="The branch main starts with four notes. The branch try-oven starts at the same point and gets a new list. A merge brings the changes back to main, and apply changes the store so that it matches." loading="lazy"></a><a class="only-light" href="../diagrams/c2e7ab2c7b3e731d-light.svg" title="Open the diagram at full size"><img src="../diagrams/c2e7ab2c7b3e731d-light.svg" alt="The branch main starts with four notes. The branch try-oven starts at the same point and gets a new list. A merge brings the changes back to main, and apply changes the store so that it matches." loading="lazy"></a></figure>
+<ul>
+<li><strong>A commit</strong> is one small file. For each document it holds the name and the SHA-256 hash of its text, not the text. It
+also names the commit before it. The name of the file is the hash of its own content, so one commit id stands for the
+whole history behind it.</li>
+<li><strong>A branch</strong> is a file with one commit id in it.</li>
+<li><strong>A merge</strong> looks for the last commit that both branches share and compares both sides with it. If only one side
+changed a document, that change is taken, also if it was removed. If both made the same change, it is kept once.</li>
+<li><strong>A conflict</strong> is a document that both sides changed in different ways. Then nothing is merged, and you see the names:</li>
+</ul>
+<div class="code" data-lang="text" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">  "outcome": "conflicts",
+  "conflicts": [ "home/kitchen/bread#6" ]
+nxdb: 1 conflicting keys; nothing merged</code></pre></div>
+<p>You decide with <code>--strategy ours</code> (keep the side you merge into) or <code>--strategy theirs</code> (take the other side). It
+counts for every conflict of this merge, so read the list first. In our conflict the other branch was <code>new-oven</code>; the
+<a href="../tutorials/knowledge-branches.html">tutorial</a> makes one step by step:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch merge <span class="hljs-built_in">history</span> new-oven main --strategy theirs -m <span class="hljs-string">&quot;keep the new oven&quot;</span></code></pre></div>
+<ul>
+<li><strong>Apply</strong> compares the store with the commit, forgets what should go and teaches what is missing. It finds the texts
+by their hash, in the store itself or in the stores you name with <code>--from</code>. If one text is nowhere to be found, it
+stops before it writes anything.</li>
+</ul>
+<h2 id="like-git-and-not-like-git">Like git, and not like git</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>git</th>
+<th><code>nxdb branch</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A commit names its parents</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Making a branch copies nothing</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Three-way merge with a list of conflicts</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>The history holds the content</td>
+<td>yes</td>
+<td>no, only names and hashes; the texts stay in the stores</td>
+</tr>
+<tr>
+<td>Two edits inside one document are combined</td>
+<td>often</td>
+<td>never; a document is taken whole</td>
+</tr>
+<tr>
+<td>You switch a folder to a branch</td>
+<td><code>git checkout</code></td>
+<td><code>nxdb branch apply</code> changes a store to match</td>
+</tr>
+<tr>
+<td>Send a history to another computer</td>
+<td><code>git push</code></td>
+<td>no command; copy the folder</td>
+</tr>
+</tbody>
+</table></div>
+<p>You can also record a single file, here <code>rule.md</code>, under a name of your choice, without a store:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch commit <span class="hljs-built_in">history</span> try-oven --put rules/receipts rule.md -m <span class="hljs-string">&quot;draft rule&quot;</span>
+nxdb branch <span class="hljs-built_in">log</span> <span class="hljs-built_in">history</span> main
+nxdb branch verify <span class="hljs-built_in">history</span></code></pre></div>
+<p><code>log</code> lists the commits of a branch, newest first. For a merge it shows the merge itself and goes on with the branch
+that was merged into. <code>verify</code> reads all commits again and compares each with its name. We changed one word in a commit
+to see it fail; the answer says that the commit <code>does not match its hash (changed on disk)</code>.</p>
+<p>A branch with names like <code>rules/receipts</code> cannot be applied to a store, because a store needs a topic and a number.</p>
+<div class="code" data-lang="text" data-title="help text"><div class="code-title">Help text of the program</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb branch init|list|verify &lt;repo&gt;
+nxdb branch create &lt;repo&gt; &lt;name&gt; [--from BRANCH] | delete &lt;repo&gt; &lt;name&gt;
+nxdb branch commit &lt;repo&gt; &lt;branch&gt; [--put KEY FILE ...] [--delete KEY ...] [-m MSG]
+nxdb branch snapshot &lt;repo&gt; &lt;branch&gt; &lt;store&gt; [-m MSG]
+nxdb branch diff &lt;repo&gt; &lt;base&gt; &lt;head&gt; | log &lt;repo&gt; &lt;branch|commit&gt; [--limit N]
+nxdb branch merge &lt;repo&gt; &lt;from&gt; &lt;into&gt; [--strategy fail|ours|theirs] [-m MSG]
+nxdb branch apply &lt;repo&gt; &lt;branch|commit&gt; &lt;store&gt; [--from STORE ...] [--dry-run]</code></pre></div><p class="src-note">Read from <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs"><code>crates/nxdb/src/bin/nxdb.rs</code></a> when the site is built.</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs#L43"><code>MAX_DOCS</code></a></td><td><code>1_000_000</code></td><td>Most documents one catalog may name.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs#L45"><code>MAX_KEY</code></a></td><td><code>256</code></td><td>Longest document key, bytes.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs#L47"><code>MAX_BRANCH</code></a></td><td><code>64</code></td><td>Longest branch name, bytes.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs#L49"><code>MAX_MESSAGE</code></a></td><td><code>1024</code></td><td>Longest commit message, bytes.</td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Every commit is compared with its own name when it is read. A changed one is refused (CWE-345, NIST SI-7).</li>
+<li>Branch names may hold letters, digits, dot, underscore and dash, so a name cannot point outside the folder (CWE-22).</li>
+<li>One writer at a time. A branch moves only if it still stands where the command found it (CWE-362).</li>
+<li>Only your own account can open the folder and its files (NIST AC-3).</li>
+<li><code>apply</code> checks each text against its hash, and compares the store with the commit again at the end.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>The history cannot bring back a text that no store holds any more. Keep the store you recorded, or a copy of it.</li>
+<li>Two copies that learn on their own give their new texts the same numbers. Within one topic a merge then shows a
+conflict; in two topics the merge passes and <code>apply</code> refuses with a line like <code>two catalog keys use id 7</code>. Choose
+the numbers yourself with <code>--id</code> when you teach in two places.</li>
+<li><code>apply</code> makes the store match exactly: what is not on the branch is forgotten. Try <code>--dry-run</code> first.</li>
+<li><code>apply</code> makes many small edits, not one. If it is cut off, run it again; <code>&quot;matches&quot;</code> tells you when it is done.</li>
+<li>The source label of a text (<code>--source</code>) is not carried over by <code>apply</code>.</li>
+<li>Commits are not signed, and <code>nxdb sign</code> does not take them. Someone who can rewrite the whole folder can write a new history. Note the id of the last
+commit in another place, so you can compare it.</li>
+<li>A command that crashed can leave the file <code>lock</code> behind. Remove it when no other <code>nxdb branch</code> runs.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Commits, branches, merge: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/knowledge_branch.rs" rel="noopener noreferrer" class="src-link">knowledge_branch.rs</a></li>
+<li>Changing a store to match: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/branch_apply.rs" rel="noopener noreferrer" class="src-link">branch_apply.rs</a></li>
+<li>Every option and exit code: <a href="../reference/commands/nxdb-branch.html">command page</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Go through it with two stores and a conflict in the <a href="../tutorials/knowledge-branches.html">branches tutorial</a>, or read
+<a href="edits-and-history.html">how one edit works</a>.</p>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/knowledge-branches.page"><code>site/content/learn/knowledge-branches.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/edits-and-history.html"><span>Previous</span>Teach, forget and look back</a><a class="pager-next" href="../learn/sharing-and-serving.html"><span>Next</span>Serving and sharing a store</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#try-it">Try it</a></li><li class="toc-l2"><a href="#how-it-works">How it works</a></li><li class="toc-l2"><a href="#like-git-and-not-like-git">Like git, and not like git</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -61,7 +212,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

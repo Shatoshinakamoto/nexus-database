@@ -77,8 +77,8 @@ list of hashes; with thousands of notes this hardly counts.</p>
 
 [1] nxdb:home/kitchen/bread/s0#1
 Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.</code></pre></div>
-<p><code>--budget 200</code> allows about 200 tokens, which is about 800 characters. The three dots stand for a sentence that was
-left out because it shares no word with the question. <code>nxdb</code> writes no answer of its own: you give this text to a
+<p><code>--budget 200</code> allows about 200 tokens, which is about 800 characters. Sentences that share no word with the question
+can be left out, and three dots stand between the parts that were kept. <code>nxdb</code> writes no answer of its own: you give this text to a
 model, or read it yourself.</p>
 <p>Leave <code>--render</code> away and you get JSON with more detail, for example that one partition was read, and its hash.</p>
 </div></section>
@@ -98,12 +98,12 @@ in the budget. A small store shows more than you need; lower <code>--budget</cod
 <section class="step" id="step-5" data-step="5"><h3 class="step-title"><span class="step-num">5</span>Look at the history<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store <span class="hljs-built_in">log</span> notes --last 3</code></pre></div>
 <p>The answer lists what was taught or forgotten, when, and in which file. Each entry holds the hash of the entry before
-it, so a changed or missing entry shows: <code>&quot;chain_ok&quot;: true</code> means that the list is whole.</p>
+it, so a changed line inside the list shows up: <code>&quot;chain_ok&quot;</code> becomes <code>false</code>.</p>
 </div></section>
 <section class="step" id="step-6" data-step="6"><h3 class="step-title"><span class="step-num">6</span>Check a file<label class="step-done"><input type="checkbox" data-step-check> done</label></h3><div class="step-body">
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb verify notes/parts/p000001.nxdbp</code></pre></div>
-<p>The program reads every block again and compares it with its hash. If a single bit changed, it says so and ends with
-an error. The hash shows that the file is unchanged, not who made it. To show that as well, see
+<p>The program reads every block again and compares it with its hash. If a block was damaged, the command ends with an
+error. The hash shows that the file is unchanged, not who made it. To show that as well, see
 <a href="sign-and-verify.html">sign and verify</a>.</p>
 </div></section>
 <aside class="callout honest"><p class="callout-title">What this tutorial leaves out</p><div class="callout-body">
@@ -133,7 +133,7 @@ meaning in this path.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

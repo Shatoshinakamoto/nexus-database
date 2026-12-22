@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Teach, forget and look back · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Add one text to a store or remove one, without building it again. Every change is written to a log that shows later tampering, and you can ask what the store had learned at a moment in the past.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Teach, forget and look back">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Add one text to a store or remove one, without building it again. Every change is written to a log that shows later tampering, and you can ask what the store had learned at a moment in the past.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -45,15 +45,163 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Teach, forget and look back</span></p>
 <article class="content prose">
 <h1 id="teach-forget-and-look-back">Teach, forget and look back</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">Edits, the log and the look back have tests; recovery after a crash was tested on Linux and not yet on Windows.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-explain-timetravel.html">See it move: What a store had learned at an earlier moment</a><a class="pill pill-lab" href="../lab/nxdb-lazy-edit-tables.html">See it move: Checking only the blocks a question touches</a><a class="pill pill-lab" href="../lab/nxdb-fast-open-v2.html">See it move: Opening a store without parsing every word</a><a class="pill" href="../tutorials/quickstart-store.html">Follow along: Your first store</a><a class="pill" href="../reference/features/store-edits.html">Full document: Store edits: teach and forget one document</a><a class="pill" href="../reference/features/explain-and-history.html">Full document: Explain a context and look back in time</a><a class="pill" href="../reference/files/nxdb-store-edits.html">Full document: Store edit files: edits.journal, edits.nxdbp, ids.nxdbp, edits-log.jsonl, edit.lock, imports.nxdbp</a></p></div>
 
-<p>STUB</p>
+<aside class="callout plain"><p class="callout-title">A recipe binder with a diary</p><div class="callout-body">
+<p>Think of a ring binder full of recipes. To add one, you do not print the whole binder again: you take out one page, write
+a new one with the extra recipe on it, and put that in its place. Next to the binder lies a diary. Each line says when
+something was added or taken out, and each line also quotes a fingerprint of the line above it. So nobody can change an
+old line without breaking the ones after it.</p>
+</div></aside>
+<h2 id="add-one-text-remove-one-text">Add one text, remove one text</h2>
+<p>Start with a fresh store in a new folder. <code>corpus.jsonl</code> is the file with four notes from the
+<a href="../tutorials/quickstart-store.html">first tutorial</a>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build corpus.jsonl notes
+<span class="hljs-built_in">echo</span> <span class="hljs-string">&quot;The old oven needs 45 minutes for the bread.&quot;</span> | nxdb store teach notes --leaf home/kitchen/bread --file - --<span class="hljs-built_in">source</span> my-note</code></pre></div>
+<p><code>--leaf</code> is the topic, one to six names with slashes between them. A new topic is made if it does not exist. <code>--source</code>
+is a name or link that is shown with the text later.</p>
+<div class="code" data-lang="json" data-title="answer to the second line, shortened"><div class="code-title">answer to the second line, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;teach&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;partition&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;p000001.nxdbp&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;new_partition&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">false</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;generation&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>The next question finds it:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb compose notes <span class="hljs-string">&quot;How long does the old oven need for the bread?&quot;</span> --budget 200 --render</code></pre></div>
+<div class="code" data-lang="text" data-title="answer, only the first text"><div class="code-title">answer, only the first text</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">[1] my-note (nxdb:home/kitchen/bread/s0#5)
+The old oven needs 45 minutes for the bread.</code></pre></div>
+<p>Teach the same text again in the same topic and it is stored only once; the answer then says <code>&quot;duplicate_of&quot;: 5</code>. To
+remove a text you need its number. <code>nxdb store passages</code> lists what a topic holds:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store passages notes --topic home/kitchen
+nxdb store forget notes 5</code></pre></div>
+<p>After that, the question about the old oven no longer gets this text. A number that does not exist gives an error and
+changes nothing.</p>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_edit.rs#L117"><code>MAX_TEXT_BYTES</code></a></td><td><code>64 * 1024</code></td><td>Largest document taught at once.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_edit.rs#L125"><code>MAX_APPEND_BYTES</code></a></td><td><code>64 * 1024</code></td><td>Teach appends to a topic's smallest partition while its documents are under this size, else starts a new one. NXDB-38e: 64 KiB (was 512 KiB). Every teach rewrites its partition whole (copy-on-write), and a one-shot compose of a learned page reads and checks its whole partition, so small learned partitions are faster on both paths (measured in docs/research/nxdb38e-commit-journal.md). Built partitions (often larger than this) are no longer appended to; they keep their size.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_edit.rs#L131"><code>LOCK_WAIT</code></a></td><td><code>Duration::from_secs(5)</code></td><td>How long an editor waits for another one to finish.</td></tr></tbody></table></div>
+<h2 id="how-one-file-is-replaced">How one file is replaced</h2>
+<p>A store is a set of <a href="partition-files.html">sealed files</a>. A sealed file is never changed in place. An edit makes a new
+one:</p>
+<ol>
+<li>The program locks the store, so that only one edit runs at a time.</li>
+<li>It reads the one file that holds the topic and checks it.</li>
+<li>It writes the new version next to it, with the ending <code>.next</code>, and waits until the drive has it.</li>
+<li>It adds a line to the log and one record to the <em>journal</em>, the file <code>edits.journal</code>. Once the drive has that record,
+the edit counts.</li>
+<li>It gives the new version the place of the old one.</li>
+</ol>
+<p>What if the power fails in between? Before step 4 is done, the old store stays as it was. After it, the next start sees
+that the file does not fit the journal, finds the finished <code>.next</code> file and completes the swap. If neither fits, the store
+refuses to open and says that it is damaged. We tried this by putting an old file back:</p>
+<div class="code" data-lang="text" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb: p000001.nxdbp does not match the committed edit and no finished copy exists: the store is damaged (restore it from a backup or rebuild it)</code></pre></div>
+<p>The changes stay beside the router file until you fold them in with <code>compact</code>. It keeps the store quick to open after
+many edits, and a <a href="sharing-and-serving.html">shared copy</a> needs it:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store compact notes</code></pre></div>
+<p>Run it also after you forget something private. <code>forget</code> takes the text out of its file at once, but the journal still
+lists the single words of that text, with counts, until you compact.</p>
+<h2 id="look-back">Look back</h2>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store <span class="hljs-built_in">log</span> notes --last 3</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;entries&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;chain_ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;teach&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;forget&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;compact&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;tail&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;seq&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;teach&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;leaf&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;text_sha256&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;b9251c16...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;hash&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;784cfd40...&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;seq&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;forget&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">5</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;leaf&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;home/kitchen/bread&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;prev&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;784cfd40...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;hash&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cb3a8512...&quot;</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;seq&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;op&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;compact&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;prev&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cb3a8512...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;hash&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cba530a7...&quot;</span> <span class="hljs-punctuation">}</span>
+  <span class="hljs-punctuation">]</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p><code>prev</code> repeats the <code>hash</code> of the line before. If a line inside the log is changed, <code>chain_ok</code> becomes <code>false</code> and the
+command ends with an error. The log holds a hash of each text, never the text itself.</p>
+<p><code>nxdb store history</code> answers a different question: what had this store learned at some moment? Give a time in UTC, or
+leave <code>--at</code> away for now. Put in a moment between your own teach and your own forget:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store <span class="hljs-built_in">history</span> notes
+nxdb store <span class="hljs-built_in">history</span> notes --at 2026-12-22T15:09:21Z</code></pre></div>
+<p>At our moment the note was taught and not yet forgotten:</p>
+<div class="code" data-lang="json" data-title="answer to the second line, shortened"><div class="code-title">answer to the second line, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;taught_until&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;forgotten_until&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;learned_live&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;home/kitchen/bread&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span> <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;forgotten_since&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>And <code>nxdb store stats notes</code> counts what is there today, while <code>nxdb explain notes &quot;your question&quot;</code> shows why a question
+led to certain topics: which words the store knew, which topics were weighed and how close they were.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Teach, forget, compact</td>
+<td>always there</td>
+<td><code>nxdb store teach</code>, <code>nxdb store forget</code>, <code>nxdb store compact</code></td>
+</tr>
+<tr>
+<td>Log with a chain of hashes</td>
+<td>always written</td>
+<td><code>nxdb store log</code></td>
+</tr>
+<tr>
+<td>What was learned at a moment</td>
+<td>always there, counts and topics only</td>
+<td><code>nxdb store history --at</code></td>
+</tr>
+<tr>
+<td>Asking a question as of an old moment</td>
+<td>not built</td>
+<td>keep a copy of the folder, or see <a href="knowledge-branches.html">branches</a></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="what-was-measured">What was measured</h2>
+<div class="table-wrap"><table><thead><tr><th>A store of 240,942 texts</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Teach one text, middle and slowest</td><td>5.4 ms and 12.6 ms</td><td><a href="../reference/research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb</a></td></tr><tr><td>Forget one text, middle and slowest of 200 texts</td><td>7.9 ms and 20 ms</td><td><a href="../reference/research/nxdb34-vs-catdb.html">research/nxdb34-vs-catdb</a></td></tr><tr><td>Start the program, open the store, answer one question</td><td>0.046 s; it was 0.587 s before the router file was changed</td><td><a href="../reference/research/nxdb36-fast-open.html">research/nxdb36-fast-open</a></td></tr><tr><td>The same after learning 2,000 pages, a later test</td><td>slower: 24.82 ms, a fresh store needed 18.24 ms</td><td><a href="../reference/research/nxdb38j-lazy-edit-tables.html">research/nxdb38j-lazy-edit-tables</a></td></tr></tbody></table></div>
+<p>All of this ran on a Linux computer with 4 cores and the files already in memory.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Only one edit runs at a time (CWE-362). A question never sees half an edit: a file has either its old or its new
+content (CWE-367).</li>
+<li>An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).</li>
+<li>The log and the journal are chains of hashes, so a changed line shows (NIST AU-10).</li>
+<li>Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li>The log has no signature. Someone who can write to the folder can cut lines off its end or write a new log. Keep a
+copy elsewhere if that matters to you.</li>
+<li><em>Forget</em> changes the live file of this store. It does not reach older copies of that file: backups, other stores,
+snapshots, or a <a href="storage-physics.html">warm or archive folder</a>. A drive may also keep old blocks for a while. The log
+keeps the hash and the topic of the forgotten text.</li>
+<li><code>nxdb store history</code> gives numbers, not old texts. Texts that were in the store when it was built are not counted as
+learned.</li>
+<li>A program that already has the store open must open it again after an edit. Until then its answers can lack the texts
+of the changed file.</li>
+<li><code>nxdb</code> does not check whether a text you teach is true.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Teach, forget, compact: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_edit.rs" rel="noopener noreferrer" class="src-link">store_edit.rs</a></li>
+<li>Journal: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/store_journal.rs" rel="noopener noreferrer" class="src-link">store_journal.rs</a>, with the bytes in
+<a href="../reference/files/nxdb-store-edits.html">the edits format</a></li>
+<li>Why a question got its answer: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/explain.rs" rel="noopener noreferrer" class="src-link">explain.rs</a></li>
+<li>Every option: <a href="../api/cli.html">command page</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<p>Do it yourself in the <a href="../tutorials/quickstart-store.html">first tutorial</a>, try the
+<a href="../lab/nxdb-explain-timetravel.html">look back lab</a>, or go on to <a href="knowledge-branches.html">branches</a>.</p>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/edits-and-history.page"><code>site/content/learn/edits-and-history.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/wear-budgets.html"><span>Previous</span>A daily write budget for each drive</a><a class="pager-next" href="../learn/knowledge-branches.html"><span>Next</span>Branches for knowledge</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#add-one-text-remove-one-text">Add one text, remove one text</a></li><li class="toc-l2"><a href="#how-one-file-is-replaced">How one file is replaced</a></li><li class="toc-l2"><a href="#look-back">Look back</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -61,7 +209,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

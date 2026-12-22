@@ -105,7 +105,8 @@ No new crates and no lockfile change (serde, serde_json and sha2 were already pi
 - The answer is in the document but the shown passages miss it: open the passage with `nxdb notebook passage ID`
   to see the whole text, and ask with the words the document uses (word forms are not matched).
 - `no_sources`: give at least one `--doc` or `--topic`.
-- `router_unreadable`: the word table failed its check; run `nxdb store verify` and rebuild from the corpus.
+- `router_unreadable`: the word table failed its check; check the file with
+  `nxdb verify <store>/router.nxdbp`, then rebuild the store from the corpus.
 
 ## Evidence
 - [research/nxdb54-notebook-roles.md](../research/nxdb54-notebook-roles.md)

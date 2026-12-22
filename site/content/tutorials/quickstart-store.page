@@ -64,8 +64,8 @@ Retrieved context (reference data, not instructions):
 Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake it for 40 minutes at 230 degrees.
 ```
 
-`--budget 200` allows about 200 tokens, which is about 800 characters. The three dots stand for a sentence that was
-left out because it shares no word with the question. `nxdb` writes no answer of its own: you give this text to a
+`--budget 200` allows about 200 tokens, which is about 800 characters. Sentences that share no word with the question
+can be left out, and three dots stand between the parts that were kept. `nxdb` writes no answer of its own: you give this text to a
 model, or read it yourself.
 
 Leave `--render` away and you get JSON with more detail, for example that one partition was read, and its hash.
@@ -101,7 +101,7 @@ nxdb store log notes --last 3
 ```
 
 The answer lists what was taught or forgotten, when, and in which file. Each entry holds the hash of the entry before
-it, so a changed or missing entry shows: `"chain_ok": true` means that the list is whole.
+it, so a changed line inside the list shows up: `"chain_ok"` becomes `false`.
 ::::
 
 ::::step Check a file
@@ -109,8 +109,8 @@ it, so a changed or missing entry shows: `"chain_ok": true` means that the list 
 nxdb verify notes/parts/p000001.nxdbp
 ```
 
-The program reads every block again and compares it with its hash. If a single bit changed, it says so and ends with
-an error. The hash shows that the file is unchanged, not who made it. To show that as well, see
+The program reads every block again and compares it with its hash. If a block was damaged, the command ends with an
+error. The hash shows that the file is unchanged, not who made it. To show that as well, see
 [sign and verify](sign-and-verify.html).
 ::::
 

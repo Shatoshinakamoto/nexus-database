@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pictures and their embeddings · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Filing pictures under a fingerprint of their own bytes, keeping what a picture model worked out about them, and finding similar ones.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Pictures and their embeddings">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Filing pictures under a fingerprint of their own bytes, keeping what a picture model worked out about them, and finding similar ones.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -45,15 +45,175 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Pictures and their embeddings</span></p>
 <article class="content prose">
 <h1 id="pictures-and-their-embeddings">Pictures and their embeddings</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">The three commands shown were run with the real program in a Linux container. The picture parts are library code with no command, so they could not be tried from a terminal. Resuming a half-made picture was also tested on Windows, by NEXUS Engine; nothing else here was tried there.</span></p><p class="meta-links"><a class="pill" href="../reference/features/image-vision-stores.html">Full document: Image generation stores and vision inputs</a><a class="pill" href="../reference/research/nxdb41-42-image-vision.html">Full document: NXDB-41 / NXDB-42 measurements (synthetic data, Linux cloud box, release build, shared 4 cores)</a></p></div>
 
-<p>STUB</p>
+<aside class="callout plain"><p class="callout-title">In plain words</p><div class="callout-body">
+<p>Think of a shoebox of photographs where each photo is filed under a number worked out from the photo itself, so
+putting the same photo in twice gives you one copy, not two. Beside the box is a notebook. A picture model first turns
+a photo into a long row of numbers, which is slow work; the notebook keeps that row, so the next question about the
+same photo can start at once. And there is a card index that answers &quot;which photos look like this one?&quot; by comparing
+those rows. This part of the program is those three things, for programs that work with pictures.</p>
+</div></aside>
+<p>A row of numbers that stands for a picture is called an <strong>embedding</strong> or a <strong>vector</strong>. Pictures that look alike get
+rows that point in nearly the same direction.</p>
+<h2 id="what-you-can-do-with-it">What you can do with it</h2>
+<p>First the limit: <strong>none of the picture handling has a command.</strong> It is library code that another program links to.
+NEXUS Engine, a separate program, uses the notebook and the store for half-made pictures.</p>
+<p>What you can do from a terminal is check, list and read the file that holds a picture model's weights (the numbers a
+model is made of). Here is a tiny one to practise on, two small tables in the safetensors format that most picture
+models use:</p>
+<div class="code" data-lang="python" data-title="make-style.py"><div class="code-title">make-style.py</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-keyword">import</span> json, struct
+head = json.dumps({
+    <span class="hljs-string">&quot;lora.down.weight&quot;</span>: {<span class="hljs-string">&quot;dtype&quot;</span>: <span class="hljs-string">&quot;F32&quot;</span>, <span class="hljs-string">&quot;shape&quot;</span>: [<span class="hljs-number">4</span>, <span class="hljs-number">4</span>], <span class="hljs-string">&quot;data_offsets&quot;</span>: [<span class="hljs-number">0</span>, <span class="hljs-number">64</span>]},
+    <span class="hljs-string">&quot;lora.up.weight&quot;</span>: {<span class="hljs-string">&quot;dtype&quot;</span>: <span class="hljs-string">&quot;F32&quot;</span>, <span class="hljs-string">&quot;shape&quot;</span>: [<span class="hljs-number">8</span>], <span class="hljs-string">&quot;data_offsets&quot;</span>: [<span class="hljs-number">64</span>, <span class="hljs-number">96</span>]},
+}).encode()
+numbers = [i / <span class="hljs-number">10</span> <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">16</span>)] + [<span class="hljs-number">1.0</span>] * <span class="hljs-number">8</span>
+<span class="hljs-keyword">with</span> <span class="hljs-built_in">open</span>(<span class="hljs-string">&quot;style.safetensors&quot;</span>, <span class="hljs-string">&quot;wb&quot;</span>) <span class="hljs-keyword">as</span> f:
+    f.write(struct.pack(<span class="hljs-string">&quot;&lt;Q&quot;</span>, <span class="hljs-built_in">len</span>(head)) + head + struct.pack(<span class="hljs-string">&quot;&lt;24f&quot;</span>, *numbers))</code></pre></div>
+<p>Run it with <code>python3 make-style.py</code>. Then store the file as a partition and check it. More about the first command is in
+<a href="../reference/features/convert.html">convert.md</a>.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb convert import style.safetensors style.nxdbp
+nxdb verify style.nxdbp</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, fingerprint shortened"><div class="code-title">answer, fingerprint shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;bytes&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">260</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;ok&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;da261af4...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">3</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb <span class="hljs-built_in">ls</span> style.nxdbp</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, shortened"><div class="code-title">answer, shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;attrs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;import_mode&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tensor-aware&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source_format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;safetensors&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;source_len&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;260&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;file_len&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">86048</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;format&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;nxdb-partition-v1&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;root&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;da261af4...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;segments&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+   <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;meta&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;st/header&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;length&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">164</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+   <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;extent&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tensor/lora.down.weight&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;length&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">64</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;attrs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;dims&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;4x4&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;dtype&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;F32&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;tensor_name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;lora.down.weight&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+   <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;extent&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tensor/lora.up.weight&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;length&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">32</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;attrs&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;dims&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;8&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;dtype&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;F32&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>One piece for the header and one for each table, each with its own fingerprint. The 260 bytes became a file of 86,048
+bytes: a stored file has a fixed part that only matters when the content is this small.</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb <span class="hljs-built_in">cat</span> style.nxdbp tensor/lora.up.weight --out up.f32</code></pre></div>
+<p>This writes the 32 bytes of one table. After one byte of the stored table was changed, the same command answered
+<code>integrity check failed: segment chunk 0 does not match its hash</code>, and none of the bytes were written.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>Name in the library</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Filing a picture under a fingerprint of its bytes</td>
+<td>library code, no command</td>
+<td><code>ImageStore</code></td>
+</tr>
+<tr>
+<td>Keeping what a picture model made of a picture</td>
+<td>library code, no command</td>
+<td><code>EncoderCache</code></td>
+</tr>
+<tr>
+<td>Finding similar pictures</td>
+<td>library code, no command</td>
+<td><code>EmbeddingIndex</code></td>
+</tr>
+<tr>
+<td>Keeping those rows in a quarter of the space</td>
+<td>the calling program chooses</td>
+<td><code>Precision::Int8</code></td>
+</tr>
+<tr>
+<td>Keeping a half-made picture, to go on later</td>
+<td>library code, no command</td>
+<td><code>GenCache</code></td>
+</tr>
+<tr>
+<td>Choosing a style add-on from a written request</td>
+<td>library code; use the careful form</td>
+<td><code>pick_confident</code></td>
+</tr>
+<tr>
+<td>Storing and rebuilding a whole picture model folder</td>
+<td>library code, no command</td>
+<td><code>import_diffusers</code></td>
+</tr>
+<tr>
+<td>Checking, listing or reading one table</td>
+<td>works from the command line</td>
+<td><code>nxdb verify</code>, <code>nxdb ls</code>, <code>nxdb cat</code></td>
+</tr>
+<tr>
+<td>Decoding, showing or making a picture</td>
+<td>never happens here</td>
+<td>nothing to use</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li>A picture's name is the SHA-256 fingerprint of its bytes. The same bytes stored twice are one entry. The same
+photo saved again by another program has other bytes, so it is a new entry.</li>
+<li>The first few bytes must look like PNG, JPEG, GIF, WebP or BMP, or the picture is refused. Nothing after them is
+interpreted.</li>
+<li>The notebook files each row under a pair: which model asked, and which picture. Two models never read each
+other's rows. The model's written answer is not kept, only the numbers it works from.</li>
+<li>Searching compares the question with every row in the list. There is no shortcut, so more pictures take longer.</li>
+<li>A <strong>style add-on</strong> (also called an adapter or LoRA) is a small file that changes how a picture model draws. One is
+chosen by matching words of the request, where rare words count more. The careful form answers only when the best
+score is at least 1.5 times the second best.</li>
+</ol>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/vision.rs#L275"><code>MAX_VECTORS</code></a></td><td><code>4_000_000</code></td><td>Most vectors and most dimensions accepted.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/vision.rs#L276"><code>MAX_DIM</code></a></td><td><code>8192</code></td><td></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th>Value in the code</th><th>Meaning (comment in the source)</th></tr></thead><tbody><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/imagegen.rs#L647"><code>CONFIDENT_RATIO</code></a></td><td><code>1.5</code></td><td>Score ratio over the runner-up that [<code>AdapterTable::pick_confident</code>] asks for by default. Measured on 240 real labelled prompts of 40 safe-for-work Civitai LoRAs (NXDB-41, 2026-12-22, <code>tests/nxdb41_adapter_routing_real.rs</code>): a plain [<code>AdapterTable::pick</code>] picked the wrong LoRA for over half of them and picked one for 42 of 48 base-model prompts; at 1.5x the runner-up, 83 % of picks were right and 1 of 48 base prompts got an adapter.</td></tr><tr><td><a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/imagegen.rs#L556"><code>MAX_ADAPTERS</code></a></td><td><code>1024</code></td><td>Most adapters one table holds; most keywords per adapter.</td></tr></tbody></table></div>
+<h2 id="what-was-measured">What was measured</h2>
+<p>The first five rows used a real small picture model on eight generated pictures, on a computer without a graphics
+card. The next three used made-up rows of numbers in groups. The last two used 240 real requests for 40 public style
+add-ons, and 48 requests that wanted none.</p>
+<div class="table-wrap"><table><thead><tr><th>What was measured</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Working out one picture, against finding it in the notebook</td><td>1,543 ms against 0.4 ms</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>Answers with the notebook, against answers without it</td><td>all 16 identical</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>A second question after a restart</td><td>the slow step did not run at all</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>Every entry damaged on purpose, then asked again</td><td>noticed, worked out again, same answer</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>Finding a picture again after a little noise was added</td><td>8 of 8</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>Ten most similar of 10,000, long rows, clear groups</td><td>all ten from the right group</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>The same with short rows and overlapping groups</td><td>only a third from the right group</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>The same tests with rows in a quarter of the space</td><td>nearly the same: 1.000 down to 0.326</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>Choosing a style add-on, simple form with learned words</td><td>98 right, 131 wrong, 11 without a choice; 42 of the 48 that wanted none got one</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr><tr><td>The same, careful form</td><td>43 right, 9 wrong, 188 without a choice; 1 of the 48 got one</td><td><a href="../reference/research/nxdb41-42-image-vision.html">research/nxdb41-42-image-vision</a></td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>No picture is ever decoded here, so a picture built to attack a decoder has no decoder to attack (CWE-787). The
+program that shows the picture later still needs a safe one.</li>
+<li>A table's name inside a weight file never becomes a path on disk (CWE-22). When a model folder is stored, links in
+it are not followed (CWE-59), and weight files that could run code when opened are left out (CWE-502).</li>
+<li>The notebook has a limit per entry and a limit in total, set by the calling program. The oldest entries go first
+(CWE-400).</li>
+<li>A request text is kept as a fingerprint, not as text. Somebody who guesses the exact text can still check the guess.</li>
+<li>A damaged notebook entry is deleted and counted as missing, so the work is done again.</li>
+<li>Storing or rebuilding a model refuses a destination that exists. The notebook does replace and delete its own
+entries.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>There is no command for any of the picture parts.</strong> The three commands above are about weights, not pictures.</li>
+<li>Nothing here runs a model or makes a picture. It stores bytes, keeps results and compares rows of numbers.</li>
+<li>Pictures and results are not encrypted. Whoever can read the folder can read them.</li>
+<li>Search speed was tried with 10,000 rows only. The feature document expects it to be fine up to about a million; that
+was not measured. A faster kind of index was studied and not built.</li>
+<li>The two &quot;right group&quot; rows show that the comparing works. They do not show how well it finds your photographs.</li>
+<li>The simple way of choosing a style add-on is wrong more often than right. The careful form is mostly right, but
+leaves most requests without one.</li>
+<li>A picture model loaded from these files drew exactly the same pictures as from the original files, in tests of NEXUS
+Engine with one model, SD 2.1. Other picture models were not compared.</li>
+<li>The library's own reader for picture models does not open a file made with the <code>convert</code> commands. The two lay out
+the same tables under different names.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>Pictures, notebook and search: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/vision.rs" rel="noopener noreferrer" class="src-link">vision.rs</a></li>
+<li>Half-made pictures, style add-ons and model folders: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/imagegen.rs" rel="noopener noreferrer" class="src-link">imagegen.rs</a></li>
+<li>Storing safetensors files from the library: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safetensors.rs" rel="noopener noreferrer" class="src-link">safetensors.rs</a></li>
+<li>The <code>convert</code> commands used above: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/formats.rs" rel="noopener noreferrer" class="src-link">formats.rs</a></li>
+<li>The feature document: <a href="../reference/features/image-vision-stores.html">image-vision-stores.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="partition-files.html">Partition files</a> explains the checked file the commands above worked on.</li>
+<li><a href="model-schema.html">A model as records</a> does the same job for language models, with commands.</li>
+<li><a href="speed-limits.html">How fast a model can run at best</a> says what reading those weights costs.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/image-stores.page"><code>site/content/learn/image-stores.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/speed-limits.html"><span>Previous</span>How fast a model can run at best</a><a class="pager-next" href="../learn/embodied-faculties.html"><span>Next</span>What an agent can remember</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it">What you can do with it</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -61,7 +221,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

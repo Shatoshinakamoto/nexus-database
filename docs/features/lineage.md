@@ -100,7 +100,8 @@ scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 * TIES, widen, moe, Bundle, Bake, Carve not built (studied: `docs/research/nxdb49-build-from-existing.md`).
 * Per-layer metadata arrays refuse a depth grow. A grown model is untrained at its seams: Heal before trusting it.
 * Model hash is recomputed by streaming every partition once at build (reads, no writes).
-* Windows free-space figure is not read (callers pass it; a floor with an unknown figure refuses).
+* Free space is read with `statvfs` on Unix and `GetDiskFreeSpaceExW` on Windows. On other systems it is unknown, and a
+  floor with an unknown figure refuses.
 * Real logits, training and before / after scores are engine / PC checks: PC-NXDB-47-1, 47-2, 48-1 (score before vs
   after one round, rollback restores the earlier score), 48-2 (teach-journal examples train a category adapter),
   49-1..3.

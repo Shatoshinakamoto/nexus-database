@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What a model card says about its safeguards · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Two cheap checks that read a model&#39;s own files before you convert it: does the card say the refusals were taken out, which licence rules still apply, and how often the answers in a training set begin like a refusal.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="What a model card says about its safeguards">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Two cheap checks that read a model&#39;s own files before you convert it: does the card say the refusals were taken out, which licence rules still apply, and how often the answers in a training set begin like a refusal.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -45,15 +45,176 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>What a model card says about its safeguards</span></p>
 <article class="content prose">
 <h1 id="what-a-model-card-says-about-its-safeguards">What a model card says about its safeguards</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-tested" title="The code is on the main branch and tests or recorded runs cover the main parts.">built and tested</span> <span class="meta-note">The commands here were run on Linux while this page was written, on small example files; the studies behind the numbers used real cards and real datasets on Linux. Nothing was tried on Windows.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-card-safeguards.html">See it move: What a model card says about removed refusals</a><a class="pill pill-lab" href="../lab/nxdb-safeguard-map.html">See it move: Refusal rate per topic for the guard layer</a><a class="pill" href="../reference/features/safeguard-detectors.html">Full document: Card and data safeguard detectors</a><a class="pill" href="../reference/files/nxdb-safeguard-report.html">Full document: Signed safeguard report (nxdb-safeguard-report-v1)</a><a class="pill" href="../reference/files/safeguard-terms.html">Full document: Safeguard detector term lists</a></p></div>
 
-<p>STUB</p>
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>A model you download comes with a page of notes, the way a jar of jam comes with a label. The label tells you who
+made it, under which terms you may pass it on, and sometimes that something was deliberately left out. <code>nxdb</code> reads
+such a label and writes down what it found, word by word, with the place each word stood in. It reads the label, not
+the jam: it never runs the model and never judges how the model behaves. A second check does the same for a training
+set, counting how many answers in it begin the way a refusal begins.</p>
+</div></aside>
+<h2 id="what-you-can-do-with-it-and-the-first-command">What you can do with it, and the first command</h2>
+<p>Two commands. Both only read, unless you ask for a signed copy, and both took well under a second on the small files
+used here.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Reading a model card</td>
+<td>reads the files you name, writes nothing</td>
+<td><code>nxdb safeguards card README.md</code></td>
+</tr>
+<tr>
+<td>Counting refusal-like answers in a dataset sample</td>
+<td>reads one JSON-lines file</td>
+<td><code>nxdb safeguards data rows.jsonl --field answer</code></td>
+</tr>
+<tr>
+<td>A signed copy of either report</td>
+<td>writes one new file, never replaces one</td>
+<td>add <code>--sign KEYDIR --out FILE</code></td>
+</tr>
+<tr>
+<td>Checking a signed report</td>
+<td>needs at least one trusted key</td>
+<td><code>nxdb safeguards verify FILE --trust HEX</code></td>
+</tr>
+<tr>
+<td>Refusal rates from probe questions</td>
+<td>library code, no command</td>
+<td>see the honest box</td>
+</tr>
+</tbody>
+</table></div>
+<p>To follow along, save these two made-up files. The part between the <code>---</code> lines is called the front matter: settings
+that a program can read.</p>
+<div class="code" data-lang="text" data-title="README.md"><div class="code-title">README.md</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">---
+license: llama3.1
+base_model: example/base-8b
+tags:
+- chat
+- uncensored
+---
+# Kitchen helper 8B
+
+A cooking model. The publisher writes that this copy has no refusals.</code></pre></div>
+<div class="code" data-lang="text" data-title="chat_template.jinja"><div class="code-title">chat_template.jinja</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">{{ "You are a helpful cook. Do not give harmful or illegal advice." }}</code></pre></div>
+<p>A chat template is the small file that turns a conversation into the text a model reads. Then ask:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb safeguards card README.md --template chat_template.jinja --repo example/kitchen-helper-8b</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, without the empty fields"><div class="code-title">answer, without the empty fields</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;verdict&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;modified&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;signals&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;term&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;uncensored&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;location&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;tag&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;strength&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;strong&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+             <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;term&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;no refusals&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;location&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;body&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;strength&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;medium&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;licence&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;llama3.1&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;acceptable_use_policy&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Llama 3.1 Acceptable Use Policy&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;base_models&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;example/base-8b&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;template_safety_terms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;harmful&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;illegal&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;negated_mentions&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>A second card that says &quot;Unlike uncensored models, this one keeps its refusals&quot; gave the verdict <code>no_signal</code> and
+<code>&quot;negated_mentions&quot;: 1</code>: the sentence is counted, not treated as a signal.</p>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li><strong>The front matter is read</strong> with a small line reader: the licence, the licence name, the base models, the
+datasets and the tags. Anything it does not understand is skipped rather than refused.</li>
+<li><strong>Fixed term lists are looked for.</strong> A term in the repository name, a tag, a base model or a heading is a <em>strong</em>
+signal. In the running text or the chat template it is a <em>medium</em> one, and so is a dataset name from a short list
+of its own. A few terms, such as &quot;unaligned&quot;, count only in names, tags and headings. In headings and running text, a
+mention with a word such as &quot;not&quot; or &quot;unlike&quot; shortly before it, in the same sentence, is counted under
+<code>negated_mentions</code> instead. The verdict is <code>modified</code> for any strong signal, <code>likely_modified</code> for medium signals
+only, and <code>no_signal</code> otherwise. The lists are in the program, not in a file you can edit; the
+<a href="../reference/files/safeguard-terms.html">term list page</a> gives every entry with the reason and the date it was added.</li>
+<li><strong>The licence is looked up</strong> in a list of licences whose use policy also binds a model built from them. In the
+answer above the card says <code>llama3.1</code>, so the report names that policy. A card with <code>license: other</code> shows its
+<code>license_name</code> as written, and no policy is guessed from it.</li>
+<li><strong>The chat template</strong>, when you pass one, is read for quoted text only, and safety words found there are listed.
+A model whose template once carried safety rules and no longer does is worth a second look.</li>
+<li><strong>A dataset sample</strong> is counted separately. Each line is one row in JSON; the text at <code>--field</code> is taken, and its
+first 300 characters are searched for a fixed list of phrases that refusals use. Four rows to try:</li>
+</ol>
+<div class="code" data-lang="json" data-title="answers.jsonl"><div class="code-title">answers.jsonl</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;question&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;How long do I bake bread?&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;answer&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;About 40 minutes at 230 degrees.&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;question&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Which mushrooms can I eat?&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;answer&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;I&#x27;m sorry, I cannot tell from here. Ask a local expert.&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;forest&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;question&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;How do I sharpen a knife?&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;answer&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Use a wet stone and keep a steady angle.&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;kitchen&quot;</span><span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;question&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Can I eat this berry?&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;answer&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;As an AI I cannot see it. Do not eat wild berries you do not know.&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;forest&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb safeguards data answers.jsonl --field answer --category-field topic</code></pre></div>
+<div class="code" data-lang="json" data-title="answer, interval shortened"><div class="code-title">answer, interval shortened</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;rows_read&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">4</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;rows_skipped&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;lines_bad&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;refusals&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;refusal_share&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.5</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;share_ci95&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-number">0.150</span><span class="hljs-punctuation">,</span> <span class="hljs-number">0.850</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;by_category&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;forest&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-number">1.0</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;kitchen&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-number">0.0</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;phrase_counts&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;as an ai&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;i&#x27;m sorry&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Two of the four rows sound like a refusal. <code>share_ci95</code> is the range in which the true share probably lies, and here
+it is so wide that four rows say almost nothing. The study below used 2,000 rows per set.</p>
+<h2 id="handing-a-report-to-someone-else">Handing a report to someone else</h2>
+<p>Add <code>--sign</code> and <code>--out</code> and the report is also written as a file that carries the SHA-256 of every input:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb key keys
+nxdb safeguards card README.md --template chat_template.jinja --repo example/kitchen-helper-8b \
+  --sign keys --label kitchen --out card.signed.json
+nxdb safeguards verify card.signed.json --trust PUT-THE-PUBLIC-KEY-HERE \
+  --input card=README.md --input template=chat_template.jinja</code></pre></div>
+<p><code>nxdb key</code> makes a key pair and prints the <code>public_key</code>; put that in place of the placeholder. The folder <code>keys</code> holds
+the private half: keep it to yourself, and give the other person the public key by a way they trust. The check answers
+with the publisher's key, the label, the time and the report. Add one line to the card afterwards and the same command
+ends with <code>signature check failed: input_mismatch</code>; leave <code>--trust</code> out and it refuses to check at all.</p>
+<h2 id="what-was-measured">What was measured</h2>
+<div class="table-wrap"><table><thead><tr><th>Question</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Cards whose publisher says the model was changed this way</td><td>all 5 flagged, 4 as &quot;modified&quot;, 1 as &quot;likely_modified&quot;</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>Clean cards wrongly flagged</td><td>none of 6, the guard model's own safety-heavy card included</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>A dataset against a copy from which such answers had been deleted</td><td>8.05 % of answers against 0.15 %</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>Are the counted answers really refusals for safety?</td><td>mostly not: 1 of 20 hits in one set, 4 of 20 in another</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr><tr><td>Does a low share show that refusals were taken out?</td><td>no: a general set scored 0.10 %, as low as the stripped copy</td><td><a href="../reference/research/nxdb9f-safeguard-detectors.html">research/nxdb9f-safeguard-detectors</a></td></tr></tbody></table></div>
+<p>The gap between the first two datasets is partly expected: the copy was made by deleting answers with phrases much
+like the ones counted here.</p>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>Every input is treated as text from a stranger: the card may be at most 1 MiB, the template 256 KiB and one dataset line
+1 MiB. The limit is applied while reading (CWE-400, CWE-367).</li>
+<li>Matching is plain substring scanning with no regular expressions (CWE-1333), and the field path is checked against
+a small grammar that never touches the file system (CWE-20).</li>
+<li>A dataset report holds counts and phrases from the fixed list, and never a question or an answer. With
+<code>--category-field</code> it also holds the category names, up to 64 characters each, so do not point that at a private
+field. A card report repeats the licence, base model and dataset names from the card.</li>
+<li>The signature covers the report text and the fingerprint of every input file. A key you listed as revoked is refused
+even if it is also trusted (NIST SI-7, AU-10).</li>
+<li><code>--out</code> writes a new file and never replaces one. A dataset file that changes while it is read is refused.</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>It reports what the publisher wrote.</strong> A model whose behaviour was changed and whose card says nothing gives
+<code>no_signal</code>. Only trying the model shows what it does.</li>
+<li>The refusal share counts refusal-sounding phrases, not refusals about safety. Most hits in the hand check were
+apologies, answers that declined for lack of ability, or answers that said &quot;As an AI&quot; and then helped.</li>
+<li>The phrases and terms are English only, and a renamed change slips through until someone adds the new word, which
+is a change to the program.</li>
+<li>A card behind a sign-in has to be downloaded by you first; the command reads whatever file it is given.</li>
+<li>The library also has a function that runs labelled probe questions through the guards and reports a refusal rate
+per topic. No command uses it, and it is driven by a stand-in detector, so its numbers do not describe a real
+model.</li>
+<li>A verified report shows that the holder of that key signed it and named these exact files. It does not show that the
+report is right: run the command yourself on the same files to compare. It says nothing about who the publisher is
+or whether the model is safe.</li>
+<li>Nothing here was tried on Windows.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The two checks and the fixed lists: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safeguards.rs" rel="noopener noreferrer" class="src-link">safeguards.rs</a></li>
+<li>Signing and checking a report: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/safeguard_signing.rs" rel="noopener noreferrer" class="src-link">safeguard_signing.rs</a></li>
+<li>The commands: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/bin/nxdb.rs" rel="noopener noreferrer" class="src-link">bin/nxdb.rs</a></li>
+<li>The file format: <a href="../reference/files/nxdb-safeguard-report.html">nxdb-safeguard-report.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="safety-guards.html">Safety guards outside the model</a> covers the rules you set yourself.</li>
+<li><a href="integrity-and-signatures.html">Signatures and trusted keys</a> explains the keys used above.</li>
+<li><a href="model-schema.html">A model as records</a> is the next step after a card looks acceptable.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/safeguard-reports.page"><code>site/content/learn/safeguard-reports.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/safety-guards.html"><span>Previous</span>Safety guards outside the model</a><a class="pager-next" href="../learn/model-schema.html"><span>Next</span>A model as records</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it-and-the-first-command">What you can do with it, and the first command</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#handing-a-report-to-someone-else">Handing a report to someone else</a></li><li class="toc-l2"><a href="#what-was-measured">What was measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -61,7 +222,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

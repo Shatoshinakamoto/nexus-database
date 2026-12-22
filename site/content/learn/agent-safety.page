@@ -159,7 +159,7 @@ Space on the drive | 4.21 to 4.22 MB, against 1.25 to 1.47 MB in the older progr
   CWE-59).
 - No MCP tool can approve a step. A model that writes "the person said yes" into a saga is refused.
 - Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311).
-- The key file is kept outside the body and is readable for its owner alone (CWE-732).
+- The key file is kept outside the body and is made readable for its owner alone (CWE-732).
 - No command, MCP tool or error message shows a stored value (CWE-532).
 :::
 

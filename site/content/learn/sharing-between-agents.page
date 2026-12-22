@@ -166,10 +166,11 @@ The time a network needs is not included, and more packs make the consensus slow
 agents. A collection from many real people does not exist yet.
 
 :::secure How it is kept safe
-- Two signatures cover each pack: Ed25519, and ML-DSA-65, which is made to hold against quantum computers. With
-  `NEXUS_REQUIRE_PQ=1` set, `nxdb body pack` and the server refuse packs that have only the first (CWE-347).
+- `nxdb body pack export` puts two signatures on each pack, unless you add `--no-pq`: Ed25519, and ML-DSA-65, which is
+  made to hold against quantum computers (CWE-347).
 - No publisher is trusted until you list the key (NIST AC-3).
-- The key folder may not be inside the body, and the key files are readable for their owner alone (CWE-732).
+- The key folder may not be inside the body, and new key files are made readable for their owner
+  alone (CWE-732).
 - No MCP tool exports or reads in a pack, so a model cannot do it with its tools. Only if you start the
   [MCP server](../api/mcp.html) with `--pack-inbox` can the program that runs the model hand in packs. It takes them from
   that one folder, and names the trusted keys itself.

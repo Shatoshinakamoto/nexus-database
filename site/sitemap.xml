@@ -140,6 +140,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/notebook-and-roles.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/nxm-interop-and-bundles.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/partition-cache.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/features/partition-reader-web.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/partitions.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/research-cache.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/router.html</loc></url>
@@ -334,6 +335,5 @@
   <url><loc>https://nexus-database-docs.vercel.app/benchmarks/agent-memory.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/test-history/index.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/roadmap/index.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/examples/apps/guards-console/index.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/examples/apps/snapshot-explorer/index.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/examples/apps/partition-reader/index.html</loc></url>
 </urlset>

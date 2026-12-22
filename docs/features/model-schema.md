@@ -21,8 +21,9 @@ packed a GGUF into partition segments and kept the GGUF header as the descriptio
 * the source's **padding bytes** and hash, so `nxdb model export` rebuilds the source file byte for byte and proves
   it with SHA-256. A model run from NXDB therefore gives the same logits as the source by construction.
 
-What this row does not do yet: the runtime does not load from a model folder (NXDB-50 / 61), and only GGUF is
-converted (safetensors, `.nxm`, `.nexus`, `.dbrt`, ONNX are later steps of NXDB-60).
+`nxdb model import` takes GGUF only. Other files (safetensors, `.nxm`, `.nexus`, `.dbrt`, ONNX and more) go through
+[`nxdb convert`](convert.md), which stores each tensor in one partition instead of this folder schema. NEXUS Engine opens a
+model folder for inference (`open_nxdb_model` in its `direct_load.rs`, NXDB-50).
 
 ## 2. How it works
 
@@ -88,10 +89,9 @@ clean); element sizes come from `gguf::ggml_block` (TWL-4).
 
 ## 6. Limitations and known risks
 
-* **GGUF only.** safetensors (+ config and tokenizer), `.nxm`, `.nexus`, `.dbrt`, ONNX and image-model folders are
-  later steps of NXDB-60.
-* **The runtime does not load model folders yet** (NXDB-50, NXDB-61). Until then the folder proves conversion and
-  keyed reads, not faster inference.
+* **This folder schema takes GGUF only.** Other formats are stored tensor by tensor with [`nxdb convert`](convert.md).
+* **Loading is not faster by itself.** NEXUS Engine loads model folders with the same logits (NXDB-50), but the folder
+  proves conversion and keyed reads, not faster inference; the comparison with a memory map is NXDB-61.
 * **A verified row read costs more than a memory-mapped one.** Measured on the 1.5B model below: about 54 us per row
   (one 64 KiB chunk read and hashed) against about 0.5-0.9 us to read the same row straight from the GGUF in the page
   cache, which checks nothing. Fine per decoded token, costly for long prompts. NXDB-61 has to close this (a bounded

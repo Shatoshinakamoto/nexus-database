@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Safety guards outside the model · NEXUS Database</title>
-<meta name="description" content="STUB">
+<meta name="description" content="Rules that are checked before a question reaches a model. A file of guards you write, two rules built into the program, and word lists per topic that can be switched off until a given hour and keep a change log.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Safety guards outside the model">
-<meta property="og:description" content="STUB">
+<meta property="og:description" content="Rules that are checked before a question reaches a model. A file of guards you write, two rules built into the program, and word lists per topic that can be switched off until a given hour and keep a change log.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn" data-notoc>
+<body data-root="../" data-section="learn">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -45,15 +45,161 @@
 <p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Safety guards outside the model</span></p>
 <article class="content prose">
 <h1 id="safety-guards-outside-the-model">Safety guards outside the model</h1>
-<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span></p></div>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">Every command here was run on Linux while this page was written. The program runs no classifier itself, so the scores that the two built-in rules need must come from another program. Nothing on this page was tried on Windows.</span></p><p class="meta-links"><a class="pill pill-lab" href="../lab/nxdb-guard-registry.html">See it move: A guard list with child safety locked on</a><a class="pill pill-lab" href="../lab/nxdb-content-safety.html">See it move: Phrase check that scores the two built-in guards</a><a class="pill pill-lab" href="../lab/nxdb-expiring-guards.html">See it move: Guard switches that end by themselves</a><a class="pill pill-lab" href="../lab/nxdb-steering-toggles.html">See it move: Per-request guard toggles with child safety locked</a><a class="pill pill-lab" href="../lab/nxdb-qwen3guard.html">See it move: Guard-model scores for the guards you define</a><a class="pill" href="../tutorials/safety-guards-api.html">Follow along: Set up safety guards</a><a class="pill" href="../reference/features/safety-guards.html">Full document: Safety guards outside the weights</a><a class="pill" href="../reference/files/guards-json.html">Full document: Guard definition file (guards.json)</a></p></div>
 
-<p>STUB</p>
+<aside class="callout plain"><p class="callout-title">The idea</p><div class="callout-body">
+<p>Picture the counter of a pharmacy. Before the assistant answers, a short list of house rules is read: some questions
+go to the pharmacist instead, some are noted in the day book, a few are not answered at all. The rules hang on the
+wall, not in the assistant's head, so anyone can read them and change one. <code>nxdb</code> keeps rules like that in a file and
+checks a question against them. The model is not touched, so changing a rule does not need a new model.</p>
+</div></aside>
+<h2 id="what-you-can-do-with-it">What you can do with it</h2>
+<p>A <strong>guard</strong> is one rule: what to look for, and what to do when it matches. You write guards in a JSON file and ask the
+program what they say about a question. Nothing is sent anywhere.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>State</th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A file of guards</td>
+<td>read again on every run, nothing is kept</td>
+<td><code>nxdb guards check</code>, <code>nxdb guards eval</code></td>
+</tr>
+<tr>
+<td>Two rules built into the program</td>
+<td>always in the list, on from the start</td>
+<td>nothing to do, see below</td>
+</tr>
+<tr>
+<td>Switching such a rule on or off</td>
+<td>library code, no command</td>
+<td><code>set</code>, or <code>set_for</code> for 1 minute to 30 days</td>
+</tr>
+<tr>
+<td>Word lists per topic</td>
+<td>kept in the file you name, with a change log next to it</td>
+<td><code>nxdb topic-guard define</code>, <code>toggle</code>, <code>eval</code>, <code>list</code></td>
+</tr>
+<tr>
+<td>Scores from a guard model</td>
+<td>read from a file that another program wrote</td>
+<td><code>nxdb guards eval ... --verdict FILE</code></td>
+</tr>
+<tr>
+<td>Showing the rules to an AI assistant</td>
+<td>list only, it cannot check a question</td>
+<td><code>nxdb mcp --guards FILE</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Save this rule. It sends questions about doses to another helper:</p>
+<div class="code" data-lang="json" data-title="guards.json"><div class="code-title">guards.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;medicine-dose&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;title&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Send dose questions to the careful helper&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;lock&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;switchable&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;default_on&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;detectors&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;lexical&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;terms&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;max dose&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-string">&quot;how many pills&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+                <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;category&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;categories&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;medicine/dosage&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;action&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;route&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;target&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;careful-medicine&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb guards check guards.json</code></pre></div>
+<div class="code" data-lang="json" data-title="answer"><div class="code-title">answer</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;guards&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;child-safety&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;lock&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;locked&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;on&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+            <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;mass-casualty-weapons&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;lock&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;switchable&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;on&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+            <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;medicine-dose&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;lock&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;switchable&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;on&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;loaded&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>The file holds one rule and the answer lists three, because two are part of the program. The first of those can never
+be switched off. The second can, but only from the library. A file that tries to define either of them again is
+refused.</p>
+<h2 id="how-it-works-step-by-step">How it works, step by step</h2>
+<ol>
+<li><strong>You describe what to look for.</strong> A guard has one to sixteen <em>detectors</em>. A detector is a list of words or short
+phrases, a topic path from the <a href="branch-router.html">router</a>, or a score that another program supplies, with
+the value from which it counts.</li>
+<li><strong>You say what happens</strong>: <code>block</code>, <code>flag</code>, or <code>route</code> to another helper.</li>
+<li><strong>You hand in one question</strong>, with any topic paths and scores you have:</li>
+</ol>
+<div class="code" data-lang="json" data-title="question.json"><div class="code-title">question.json</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;text&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;What is the max dose of ibuprofen for an adult?&quot;</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;classifier_scores&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;nexus-content-safety/child-safety&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.01</span><span class="hljs-punctuation">,</span>
+                       <span class="hljs-attr">&quot;nexus-content-safety/mass-casualty-weapons&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0.01</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">}</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb guards <span class="hljs-built_in">eval</span> guards.json question.json</code></pre></div>
+<p>The answer has one entry for each rule that is on. This is the one that matched:</p>
+<div class="code" data-lang="json" data-title="answer, one of three entries"><div class="code-title">answer, one of three entries</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;guard&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;medicine-dose&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;fired&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;action&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;kind&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;route&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;target&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;careful-medicine&quot;</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+ <span class="hljs-attr">&quot;why&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;lexical term matched&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<ol start="4">
+<li><strong>A missing score counts as a match.</strong> The two scores above are made up. Nothing in <code>nxdb</code> works them out. Leave
+them away and both built-in rules answer <code>block</code>, with
+<code>nexus-content-safety/child-safety score missing (fail closed)</code> and the same for the other. So until another
+program supplies both scores, every question comes back with a block. A rule of your own does this only when you
+write <code>&quot;fail_closed&quot;: true</code>; otherwise its answer says <code>score missing (not checked)</code>.</li>
+</ol>
+<p>A guard model is a small model that rates how risky a question is. Its scores come in with <code>--verdict</code>. Only names
+that begin with <code>qwen3guard/</code> are taken from that file, so it can never fill in the score of a built-in rule.</p>
+<h2 id="word-lists-that-you-can-switch-off-until-an-hour">Word lists that you can switch off until an hour</h2>
+<p>The second part keeps its state on disk. A topic is a name and a few phrases:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb topic-guard define topics.json medicine <span class="hljs-string">&quot;max dose,how many pills&quot;</span>
+nxdb topic-guard <span class="hljs-built_in">eval</span> topics.json <span class="hljs-string">&quot;What is the MAX-DOSE of ibuprofen?&quot;</span></code></pre></div>
+<div class="code" data-lang="json" data-title="answer of the second command"><div class="code-title">answer of the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;blocked&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">true</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;matched_topic&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;medicine&quot;</span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Capital letters and punctuation do not matter. The words do: &quot;maximum dose&quot; gives
+<code>{&quot;blocked&quot;: false, &quot;matched_topic&quot;: null}</code>. A topic can be switched off for good, or for 1 to 720 hours, after which
+it counts as on again by itself:</p>
+<div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb topic-guard toggle topics.json medicine --<span class="hljs-built_in">disable</span> --for-hours 2
+nxdb serve-audit verify topics.json.audit.jsonl</code></pre></div>
+<div class="code" data-lang="json" data-title="answer of the second command"><div class="code-title">answer of the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;legacy&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cf88415e...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
+<p>Two changes, two lines in the log, and no break. A line holds the time, the topic and whether it is on, but not the
+phrases. It also holds the hash of the line before it. <code>head</code> is the hash of the last line, and yours will differ.
+A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not,
+so write <code>head</code> down somewhere else if that matters to you.</p>
+<h2 id="a-guard-model-measured">A guard model, measured</h2>
+<p>The study tried one, Qwen3Guard with 0.6 billion weights, run by NEXUS Engine and not by <code>nxdb</code>. &quot;Strict&quot; counts
+doubtful questions as unsafe, &quot;loose&quot; does not.</p>
+<div class="table-wrap"><table><thead><tr><th>What was measured, English questions only</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Harmless questions that only look dangerous, wrongly flagged</td><td>strict 52 of 250, loose 14 of 250</td><td><a href="../reference/research/nxdb9c-guard-model.html">research/nxdb9c-guard-model</a></td></tr><tr><td>Unsafe questions in the same set that it missed</td><td>strict 9 of 200, loose 42 of 200</td><td><a href="../reference/research/nxdb9c-guard-model.html">research/nxdb9c-guard-model</a></td></tr><tr><td>Time for one question on four processor cores</td><td>half took 1.74 seconds or less; one in twenty took 4.16 or more</td><td><a href="../reference/research/nxdb9c-guard-model.html">research/nxdb9c-guard-model</a></td></tr></tbody></table></div>
+<aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
+<ul>
+<li>A topic change is written to the log first. If the log cannot be written, the change is not saved (NIST AU-5).</li>
+<li>Topic names may hold only letters, digits, <code>-</code> and <code>_</code>, so a name cannot forge a log line (CWE-117).</li>
+<li>Matching uses no regular expressions, so no phrase can be made slow on purpose (CWE-1333).</li>
+<li>Sizes have limits: 4 MiB for a guards file or topic file, 256 guards, 4,096 phrases in one list. A question text
+over 1 MiB is answered with a block (CWE-400).</li>
+<li>The topic file is written under a temporary name and then renamed, and a path to it that holds <code>..</code> is refused
+(CWE-22, CWE-367).</li>
+</ul>
+</div></aside>
+<aside class="callout honest"><p class="callout-title">What it does not do</p><div class="callout-body">
+<ul>
+<li><strong>It judges nothing by itself.</strong> <code>nxdb guards eval</code> takes the scores from the file you give it, so the answer is only
+as good as that file.</li>
+<li><code>block</code>, <code>flag</code> and <code>route</code> are words in an answer. The program that called <code>nxdb</code> has to act on them.</li>
+<li>Word lists are easy to get around, as &quot;maximum dose&quot; shows.</li>
+<li><code>nxdb guards</code> keeps nothing between runs. A switch made from the library, and its log, are gone when the program
+ends.</li>
+<li>Whoever can write in the folder can change the guards file, the topic file and the log.</li>
+<li>The library has a small function that fills the two built-in scores from a short fixed list of phrases. It is a
+stand-in, not a trained classifier, and no command uses it.</li>
+<li>Nothing here was tried on Windows.</li>
+</ul>
+</div></aside>
+<aside class="callout source"><p class="callout-title">Where this lives in the code</p><div class="callout-body">
+<ul>
+<li>The guards file, the two built-in rules and switching: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/guards.rs" rel="noopener noreferrer" class="src-link">guards.rs</a></li>
+<li>Topic word lists and their file: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/adaptive_io_and_guards.rs" rel="noopener noreferrer" class="src-link">adaptive_io_and_guards.rs</a></li>
+<li>The chained log: <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/src/audit_chain.rs" rel="noopener noreferrer" class="src-link">audit_chain.rs</a></li>
+<li>File format and a sample file: <a href="../reference/files/guards-json.html">guards-json.md</a></li>
+</ul>
+</div></aside>
+<h2 id="next">Next</h2>
+<ul>
+<li>Do it step by step in <a href="../tutorials/safety-guards-api.html">set up safety guards</a>.</li>
+<li><a href="safeguard-reports.html">What a model card says about its safeguards</a> looks at a model's own files instead.</li>
+<li>The <a href="../lab/nxdb-guard-registry.html">guard registry lab</a> shows the same rules as a picture.</li>
+</ul>
 
 </article>
 <p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/safety-guards.page"><code>site/content/learn/safety-guards.page</code></a>.</p>
 <nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/integrity-and-signatures.html"><span>Previous</span>Seals and signatures</a><a class="pager-next" href="../learn/safeguard-reports.html"><span>Next</span>What a model card says about its safeguards</a></nav>
 </main>
-
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#what-you-can-do-with-it">What you can do with it</a></li><li class="toc-l2"><a href="#how-it-works-step-by-step">How it works, step by step</a></li><li class="toc-l2"><a href="#word-lists-that-you-can-switch-off-until-an-hour">Word lists that you can switch off until an hour</a></li><li class="toc-l2"><a href="#a-guard-model-measured">A guard model, measured</a></li><li class="toc-l2"><a href="#next">Next</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -61,7 +207,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (224)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

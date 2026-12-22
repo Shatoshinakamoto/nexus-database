@@ -3,9 +3,10 @@
 ## Overview
 A store's partitions live on one of three tiers: **hot** (the store's own `parts/` folder; put the store on the
 fastest drive), **warm** (`<warm>/<tag>/`, a bigger or slower drive, still read by queries) and **archive** (sealed
-`.nxar` files in `<archive>/<tag>/`, not read until restored). Queries count partition uses; a planner turns the
-counts into moves; every move is charged to the destination drive's wear budget. Archives form a hash chain and can
-be detached to offline media and re-attached after every byte is checked. Matches catdb / `.dbrt` DBA-2 and DBA-4.
+`.nxar` files in `<archive>/<tag>/`, not read until restored). `nxdb store query` counts partition uses (`compose`,
+`mcp` and `serve` do not yet); a planner turns the counts into moves; every move is charged to the destination drive's
+wear budget. Archives form a hash chain and can be detached to offline media and re-attached after every byte is
+checked. Matches catdb / `.dbrt` DBA-2 and DBA-4.
 Code: `crates/nxdb/src/store_tiers.rs` (module `nxdb::store::tiers`). (The separate `nxdb::tiers` module and the
 `nxdb tiers verify-seals` command are an earlier generic tier store and are unchanged.)
 

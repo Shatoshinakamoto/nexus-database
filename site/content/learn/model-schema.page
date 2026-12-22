@@ -150,7 +150,7 @@ The same cache when the table is larger than it | no gain in speed || Working se
   was not tried for this page.
 - Only GGUF files, versions 2 and 3, are taken apart this way. Other formats (safetensors, PyTorch files) are stored
   and rebuilt by the `convert` commands, which write no plan, no layers and no row tables. They are described in
-  [convert.md](doc:docs/features/convert.md) and are not in the program's help text yet.
+  [convert.md](doc:docs/features/convert.md) and are listed under `nxdb convert` in `nxdb help`.
 - An import that is cut off, for example by a power failure, can leave an unfinished folder. Delete it and import again.
 - Converting does not change what a licence allows. Do not pass on a converted copy of weights you may not share.
 - A checked read is much slower than an unchecked one and reads more bytes, because the smallest block a partition can

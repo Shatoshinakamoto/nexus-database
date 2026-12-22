@@ -32,7 +32,7 @@ flowchart LR
   S -->|0 or more than 64| T[naive Bayes over topics: top-20] --> P2[their partitions]
   P1 --> O[order by probability / read cost]
   P2 --> O
-  O --> R[read: NVMe first when equally likely]
+  O --> R[read: smaller partition first when equally likely]
 ```
 
 Code: `crates/nxdb/src/router.rs`.
