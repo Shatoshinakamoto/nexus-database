@@ -2,6 +2,19 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — A browser check for the documentation site
+
+### Added
+- `site/tools/browse.mjs`: opens every page of the site in Chromium, at desktop and at phone size, and reports errors, files
+  that do not load, pages wider than the screen, pictures without a description, layout marks left in the text, Visual
+  Labs that do not run or whose labels overlap, and a search, menu or theme button that does nothing. With `--live` it
+  looks at the public site. Command page: [commands/site-browse.md](commands/site-browse.md).
+- `site/tools/serve.mjs`: shows the built site on your own computer with the headers and redirects of the public one.
+
+### Changed
+- `site/tools/check-labs.mjs` counts every Visual Lab without a spec as old, also one that was drawn by hand.
+- The reference pages follow the new help text and documents of `nxdb`.
+
 ## 2026-12-22 — A mistyped option stops the command, and the network server logs what it refuses
 
 ### Fixed
