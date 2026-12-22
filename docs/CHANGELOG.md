@@ -18,6 +18,17 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Known limits
 - 26 labs still use the two old generic engines. `node site/tools/check-labs.mjs` prints the count.
 
+## 2026-12-22 — NXDB-49 PC results: the quick merged model does not beat its best source (49-1); distil savings hold with a 7B teacher (49-2)
+
+### Added
+- PC results in [research/nxdb49-build-from-existing.md](research/nxdb49-build-from-existing.md) and on plan row
+  NXDB-49. No code changed. 49-1 (Qwen2.5-1.5B, LiveCodeBench v6 easy 40): base 1/40, Instruct 14/40 (35.0 %), the
+  store's linear merge 0.5 / 0.5 of the two 10/40 (25.0 %); merged minus Instruct -10.0 points (95 % interval -22.5 to
+  +2.5). Decision: the linear merge stays a checked reference with lineage records and is not offered as a way to make
+  a better model. 49-2 (7B teacher): exact repeats 12/12 from distilled store pages in 1.04 ms instead of 115 teacher
+  tokens / 236 s; paraphrases 0/12; 0 wrong pages. Evidence: nexus-engine HistoryTest runs
+  `2026-12-22_135016Z_lcb-nxdb49-quick-model-pc_3a42f9f` and `2026-12-22_135016Z_runtime-nxdb49-distil-real-pc_3a42f9f`.
+
 ## 2026-12-22 — Visual Lab: labs run a model taken from the code
 
 ### Added
