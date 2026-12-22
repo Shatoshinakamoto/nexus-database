@@ -183,6 +183,7 @@ checks the same way.
 | `nodes` | u64 | tree nodes (0 for pictures) |
 | `label` | string | optional, printable, at most 128 bytes, unique per app |
 | `seen`, `first_ms`, `last_ms` | u64 | sightings and times |
+| `a11y` | `[u32; 4]` | optional (NXDB-58.W7, 2026-12-22): `[controls, unlabeled, unreachable, reach_reported]` of the last tree sighting that reported them; only for `tree` states, `unlabeled <= controls`, `reach_reported <= controls`, `unreachable <= reach_reported`, `controls` at most 20,000; absent in older states, which read unchanged |
 
 | Atlas edge key | Type | Meaning |
 |---|---|---|
@@ -346,7 +347,7 @@ journal").
 
 | `op.k` | Fields | Faculty rule applied on write and on every replay |
 |---|---|---|
-| `atlas_state` | `id, app, source, dhash?, nodes` | new state or one more sighting; id shape, app allow-list, source matches `dhash`, caps |
+| `atlas_state` | `id, app, source, dhash?, nodes`, optional `a11y` (NXDB-58.W7, 2026-12-22: `[controls, unlabeled, unreachable, reach_reported]`, written only when the state is new or the numbers changed; absent in older records, whose bytes are unchanged) | new state or one more sighting; id shape, app allow-list, source matches `dhash`, caps; `a11y` only with `tree`, `controls <= nodes`, parts never above the whole; a record without `a11y` keeps the state's stored numbers |
 | `atlas_edge` | `from, action, to, ok` | both states known, same app unless `open`, action allow-list; a peer edge's counts reset first |
 | `atlas_label` | `id, label` | state known, label printable and free in its app |
 | `atlas_peer` | `states?, edges?` | NXDB-58.14 part of a verified peer pack ([feature](../features/body-pack.md)): each state well-formed (id shape, app, source with its hash, nodes <= 20,000, label printable <= 128) and, when already known, of the same app and source (left as it is); new states get `seen = 0`; a label only where the state has none and the name is free; each edge's action canonical, counts not negative, both states known and in one app unless `open`; a known edge keeps its counts, a new one is marked peer with counts capped at 3. A record holds at most ~28 KiB of rows (a large pack is several records) |

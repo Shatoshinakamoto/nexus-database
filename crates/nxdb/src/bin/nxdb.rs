@@ -113,6 +113,7 @@ const USAGE: &str = "usage:
   nxdb body observe <body-dir> --app APP (--tree TREE.json | --frame GRAY.raw --width W --height H)
   nxdb body record <body-dir> --from ID --kind KIND [--target T] --to ID (--ok | --fail)
   nxdb body label <body-dir> <state-id> <label>
+  nxdb body a11y <body-dir> --app APP
   nxdb body plan <body-dir> --from ID (--to ID | --to-label LABEL) [--min-reliability 0..1]
   nxdb body task add <body-dir> <title> [--parent ID] [--check TEXT] [--max-attempts 1..20] [--done-type TYPE]
   nxdb body task dep <body-dir> <task> <needs>
@@ -1942,6 +1943,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let mut b = Body::open_rw(d).map_err(rt)?;
                     b.record(from, &a, to, ok).map_err(rt)?;
                     print(&b.atlas().map_err(rt)?.edge_counts(from, &a, to).map_err(rt)?).map_err(rt)
+                }
+                Some("a11y") => {
+                    // NXDB-58.W7 / ENW-30: read-only accessibility counts of one app (controls, unlabeled,
+                    // unreachable) from the stored per-screen counts: numbers and state ids only.
+                    let app = flag(args, "--app").ok_or_else(|| usage("body a11y needs --app"))?;
+                    print(&Body::open(d).map_err(rt)?.atlas().map_err(rt)?.a11y(&app).map_err(rt)?).map_err(rt)
                 }
                 Some("label") => {
                     let (id, label) = (pos(3, "a state id")?, pos(4, "a label")?);

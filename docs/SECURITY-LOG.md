@@ -9,6 +9,26 @@
 - **Why it is secure now:** repository links are denied by default (NIST AC-3); the manifest is the single checked input for cross-site links (NIST SI-10); unfinished work branches no longer get a public preview copy and cannot use up the deployment allowance that a security fix would need (NIST SC-5). No control was removed: the Content-Security-Policy and the other headers are unchanged.
 - **Accepted risk:** the three shared files are copies in four repositories and can drift; the command page gives the checksum comparison. Whether a deployment skipped by `ignoreCommand` counts toward Vercel's daily limit is not documented; the branch rule does not depend on it.
 - **Verification:** `node site/tools/build.mjs` (296 pages), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems); labs opened in headless Chromium at 1366 and 390 pixels wide. The live header check is recorded here once the next deployment is up.
+## 2026-12-22 — Accessibility counts are structure-only and bounded (NXDB-58.W7 / ENW-30)
+- **Type:** hardening (new optional field)
+- **CVE / CWE / advisory:** none. CWE-20 (counts checked against the tree they describe), CWE-359 / CWE-200 (no
+  screen text can ride with the counts), CWE-190 (sums cannot overflow).
+- **Severity:** not scored.
+- **Affected:** `crates/nxdb/src/body_atlas.rs`, `body.rs`, `mcp_body.rs`, `bin/nxdb.rs`.
+- **What changed:** the atlas keeps four numbers per tree state (controls, unlabeled, unreachable, reachability
+  reported) and answers per-app sums (`nxdb body a11y`, MCP `atlas_a11y`).
+- **Why it is secure now:** the counter reads only a node's role, whether its name is blank and the optional
+  `focusable` flag, after the tree passed the existing depth and 20,000-node caps; nothing but the four numbers is
+  stored or returned, and state ids are the existing hashes. A record or checkpoint whose counts are impossible
+  (more controls than nodes, parts above the whole, counts on a picture state) is refused on write, on every
+  journal replay and on checkpoint load. `unreachable` is counted only among controls whose reachability was
+  reported, and `reach_reported` says how many those are, so "never measured" cannot pass as "all reachable" in a
+  published gap report. Older `nxdb` builds refuse the new field instead of dropping it (fail closed).
+- **Verification:** `cargo test -p nxdb` (2026-12-22): lib 502 passed / 2 ignored incl.
+  `a11y_counts_from_structure`, `a11y_records_are_bounded` (forged records and a forged checkpoint refused);
+  `tests/body_faculties.rs::a11y_counts_per_screen_state` (no screen text beside the counts in the journal);
+  `tests/mcp_body.rs`. Not a formal accessibility or compliance assessment.
+
 ## 2026-12-22 — Skill intent tags are allow-listed and signed (ENW-29)
 - **Type:** hardening (new optional field)
 - **CVE / CWE / advisory:** none. CWE-20 (intent from a fixed 14-word menu with no pay, send, publish, delete or

@@ -312,6 +312,9 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
           schema(json!({"state": state}), &["state"])),
         d("atlas_stats", false, "atlas", "Counts of apps, screen states, action edges and labels in the atlas.",
           schema(json!({}), &[])),
+        d("atlas_a11y", false, "atlas",
+          "Accessibility counts of one app from the screens seen: controls, controls without a name, controls the keyboard cannot reach, and the worst screens. Numbers and state ids only.",
+          schema(json!({"app": app}), &["app"])),
         d("task_next", false, "ledger",
           "The next runnable steps of the plan (dependencies met), oldest first. Call after a restart or context cut to know exactly where the work is.",
           schema(json!({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &[])),
@@ -875,6 +878,13 @@ impl BodyTools {
                 .atlas()
                 .map_err(fail)?
                 .stats())),
+            // NXDB-58.W7 / ENW-30: read-only sums of the stored per-screen counts (no name or text exists to leak).
+            "atlas_a11y" => Ok(json!(body
+                .ok_or(McpError("not_configured"))?
+                .atlas()
+                .map_err(fail)?
+                .a11y(req_s("app")?)
+                .map_err(fail)?)),
             "atlas_observe" => {
                 let body = body.ok_or(McpError("not_configured"))?;
                 let tree: UiNode = serde_json::from_value(args.get("tree").cloned().unwrap_or(Value::Null))
@@ -1521,6 +1531,7 @@ mod tests {
                 "atlas_plan",
                 "atlas_affordances",
                 "atlas_stats",
+                "atlas_a11y",
                 "task_next",
                 "task_status",
                 "code_outline",

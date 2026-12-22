@@ -186,7 +186,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--keep BYTES` | number | 0 | 0..=2^40 | NXDB-58.33b: keep about the last BYTES of journal history (whole records, chain unchanged); 0 = drop all history as above. Moments before the kept history answer `history_trimmed` |
 | `body observe <body-dir>` | folder | path | required | | NXDB-58.1: records a screen; prints `{id, app, source, label, seen, new}` |
 | | `--app APP` | string | required | 1..64 of `A-Z a-z 0-9 . _ - :` | The app the screen belongs to |
-| | `--tree FILE` | path | one of tree / frame | JSON `{role, name?, children?}`, at most 64 MiB, depth < 64, at most 20,000 nodes | Accessibility tree; names are hashed (digit-masked), password names dropped |
+| | `--tree FILE` | path | one of tree / frame | JSON `{role, name?, children?, focusable?}`, at most 64 MiB, depth < 64, at most 20,000 nodes | Accessibility tree; names are hashed (digit-masked), password names dropped. `focusable` (boolean, optional, NXDB-58.W7): `false` = the keyboard cannot reach the control; never part of the state id, counted by `body a11y` |
 | | `--frame FILE --width W --height H` | path, ints | one of tree / frame | W 9..16,384, H 8..16,384, file = W x H bytes (8-bit gray), at most 16 MiB | Picture state: reduced to a 64-bit difference hash; the nearest known picture state within 6 bits is the same screen |
 | `body record <body-dir>` | folder | path | required | | Records an action's outcome; prints `[ok, fail]` of the edge |
 | | `--from ID` / `--to ID` | 32 hex | required | known states, same app unless `--kind open` | Where the action started and where it led |
@@ -194,6 +194,8 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--target T` | string | empty | at most 256 bytes, no `\|`, no control characters | Selector or key chord |
 | | `--ok` / `--fail` | switch | required | exactly one | Outcome |
 | `body label <body-dir> <state-id> <label>` | folder, id, text | | required | label printable, at most 128 bytes, unique per app | Names a state; prints the state |
+| `body a11y <body-dir>` | folder | path | required | | NXDB-58.W7 / ENW-30, read-only: accessibility counts of one app from the screens seen; prints `{app, states, states_counted, controls, unlabeled, unreachable, reach_reported, worst[{state, ...}]}` (numbers and state ids only, at most 50 worst screens) |
+| | `--app APP` | string | required | 1..64 of `A-Z a-z 0-9 . _ - :` | The app to count; an app never seen answers zeros |
 | `body plan <body-dir>` | folder | path | required | | Read-only: most reliable route; prints `{steps[{from, action, to, reliability}], probability}` or `null` |
 | | `--from ID` | 32 hex | required | | Start state |
 | | `--to ID` / `--to-label LABEL` | 32 hex / text | one required | label of the start state's app | Goal |

@@ -147,7 +147,7 @@ fn agent_flow_over_all_faculties() {
     Body::create(&b.0).unwrap();
     let s = server(Some(&b.0), Some(&root.0), true);
     let n = names(&s);
-    assert_eq!(n.len(), 36, "{n:?}");
+    assert_eq!(n.len(), 37, "{n:?}");
     // Code edits change source files: marked destructive so a client can ask the person.
     let tools = s
         .handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
@@ -210,6 +210,35 @@ fn agent_flow_over_all_faculties() {
         json!("bad_arguments")
     );
     assert_eq!(call(&s, "atlas_stats", json!({}))["states"], json!(2));
+    // NXDB-58.W7 / ENW-30: accessibility counts of the app from the two screens (numbers and state ids only).
+    let acc = call(&s, "atlas_a11y", json!({"app": "editor"}));
+    assert_eq!(
+        (
+            &acc["states_counted"],
+            &acc["controls"],
+            &acc["unlabeled"],
+            &acc["unreachable"]
+        ),
+        (&json!(2), &json!(2), &json!(0), &json!(0)),
+        "{acc}"
+    );
+    let bare = call(
+        &s,
+        "atlas_observe",
+        json!({"app": "editor", "tree": {"role": "window", "name": "Tools", "children": [
+            {"role": "button", "focusable": false}, {"role": "button", "name": "Run", "focusable": true}]}}),
+    );
+    let acc = call(&s, "atlas_a11y", json!({"app": "editor"}));
+    assert_eq!(
+        acc["worst"],
+        json!([{"state": bare["id"], "controls": 2, "unlabeled": 1, "unreachable": 1, "reach_reported": 2}]),
+        "{acc}"
+    );
+    assert_eq!(
+        call(&s, "atlas_a11y", json!({"app": "no such app"}))["error"],
+        json!("bad_arguments")
+    );
+    assert_eq!(call(&s, "atlas_stats", json!({}))["states"], json!(3));
 
     // Working brain: plan two steps, second after first.
     let fix = call(&s, "task_add", json!({"title": "Fix add()", "check": "cargo test"}))["id"]
@@ -386,6 +415,7 @@ fn cli_stdio_server() {
             "atlas_plan",
             "atlas_affordances",
             "atlas_stats",
+            "atlas_a11y",
             "task_next",
             "task_status",
             "skill_list",

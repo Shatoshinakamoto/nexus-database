@@ -262,6 +262,10 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dhash: Option<u64>,
         nodes: u64,
+        /// NXDB-58.W7: `[controls, unlabeled, unreachable, reach_reported]` of a tree sighting, written only when
+        /// the state is new or its counts changed; absent in older records (their bytes and hashes are unchanged).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a11y: Option<[u32; 4]>,
     },
     /// The outcome of an action (`action` = `kind|target`).
     AtlasEdge {
@@ -835,7 +839,8 @@ fn atlas_op(a: &mut Atlas, op: &Op, t: u64) -> Result<(), String> {
             source,
             dhash,
             nodes,
-        } => a.apply_state(id, app, source, *dhash, *nodes, t),
+            a11y,
+        } => a.apply_state(id, app, source, *dhash, *nodes, *a11y, t),
         Op::AtlasEdge { from, action, to, ok } => a.apply_edge(from, action, to, *ok, t),
         Op::AtlasLabel { id, label } => a.apply_label(id, label),
         Op::AtlasPeer { states, edges } => a.apply_peer(states, edges, t),
@@ -3472,7 +3477,10 @@ impl Body {
     /// `bad_app`, tree bounds (depth, nodes, name length), `read_only`, write failures.
     pub fn observe_tree(&mut self, app: &str, tree: &UiNode) -> Result<StateInfo, String> {
         let (id, nodes) = Atlas::tree_id(app, tree)?;
-        self.observe(id, app, "tree", None, nodes as u64)
+        // NXDB-58.W7: structure-only accessibility counts ride with the sighting (the tree was size-checked above);
+        // a sighting that reports no reachability keeps what an earlier one measured.
+        let counts = body_atlas::a11y_of(tree).keep_reach(self.fac.0.atlas()?.a11y_stored(&id));
+        self.observe(id, app, "tree", None, nodes as u64, Some(counts.stored()))
     }
 
     /// Records that the agent sees a grayscale frame in `app`; near-identical frames map to one state
@@ -3480,7 +3488,7 @@ impl Body {
     pub fn observe_pixels(&mut self, app: &str, gray: &[u8], width: usize, height: usize) -> Result<StateInfo, String> {
         let h = body_atlas::dhash(gray, width, height)?;
         let id = self.fac.0.atlas()?.pixel_id(app, h)?;
-        self.observe(id, app, "pixels", Some(h), 0)
+        self.observe(id, app, "pixels", Some(h), 0, None)
     }
 
     fn observe(
@@ -3490,14 +3498,19 @@ impl Body {
         source: &str,
         dhash: Option<u64>,
         nodes: u64,
+        a11y: Option<[u32; 4]>,
     ) -> Result<StateInfo, String> {
         let new = self.fac.0.atlas()?.app_of(&id).is_none();
+        // NXDB-58.W7: counts go into the journal only when they say something new, so a repeated sighting writes
+        // the same bytes as before this format (journal size and fold timing unchanged for known screens).
+        let a11y = a11y.filter(|c| self.fac.0.atlas().is_ok_and(|a| a.a11y_stored(&id) != Some(*c)));
         let op = Op::AtlasState {
             id: id.clone(),
             app: app.to_string(),
             source: source.to_string(),
             dhash,
             nodes,
+            a11y,
         };
         self.commit(&op, self.next_t())?;
         self.fac.0.atlas()?.info(&id, new).ok_or_else(|| "unknown_state".into())
@@ -5495,6 +5508,7 @@ mod tests {
             role: role.into(),
             name: (!name.is_empty()).then(|| name.into()),
             children,
+            focusable: None,
         }
     }
 
@@ -6687,6 +6701,7 @@ mod tests {
                 source: "tree".into(),
                 dhash: Some(1),
                 nodes: 1,
+                a11y: None,
             },
             Op::AtlasEdge {
                 from: "a".into(),

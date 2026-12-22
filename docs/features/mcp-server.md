@@ -78,7 +78,7 @@ may change files only inside the store folder (nexus-engine `isolation::pre_exec
 
 ### Body tools (NXDB-58.4)
 
-35 tools since NXDB-58.34, plus 41 store tools since NXDB-58.4b below (35; 6 more with wave 2 rows 58.7 / 58.28 / 58.29 / 58.33) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+37 tools since 2026-12-22 (35 since NXDB-58.34, `skill_resolve` with ENW-34, `atlas_a11y` with NXDB-58.W7), plus 41 store tools since NXDB-58.4b below (35; 6 more with wave 2 rows 58.7 / 58.28 / 58.29 / 58.33) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
 58.32, `explain_task` in 58.34). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
@@ -89,6 +89,7 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `atlas_plan` | body | | `from` (32 hex), `goal` (32 hex) or `goal_label` (<= 128) with `app`, `min_reliability` 0..1 (0.2) | `{goal, route: {steps[{from, action{kind, target}, to, reliability}], probability} or null}` |
 | `atlas_affordances` | body | | `state` | `{actions: [step]}`, most reliable first |
 | `atlas_stats` | body | | none | `{apps, states, edges, labelled}` |
+| `atlas_a11y` | body | | `app` | NXDB-58.W7 / ENW-30 (NXDB only, embodb has no such tool): `{app, states, states_counted, controls, unlabeled, unreachable, reach_reported, worst: [{state, controls, unlabeled, unreachable, reach_reported}]}`: accessibility counts from the screens seen, numbers and state ids only |
 | `task_next` | body | | `limit` 1..50 (5) | `{ready: [task]}`; a writing server first returns expired leases to pending (journaled), a read-only one cannot |
 | `task_status` | body | | none | `{checklist, progress{pending, running, done, failed, blocked}}` |
 | `code_outline` | code root | | `path` (<= 1,024) | `{symbols: [{name, kind, parent, lines, handle}]}` (compact: no bytes, path or hash) |

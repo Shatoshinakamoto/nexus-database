@@ -45,8 +45,10 @@ fn screen(title: &str, buttons: &[&str]) -> UiNode {
                 role: "button".into(),
                 name: Some((*b).into()),
                 children: vec![],
+                focusable: None,
             })
             .collect(),
+        focusable: None,
     }
 }
 

@@ -76,6 +76,7 @@ fn competence_seeded_from_atlas_and_skills() {
                 role: "window".into(),
                 name: Some(t.into()),
                 children: vec![],
+                focusable: None,
             },
         )
         .unwrap()

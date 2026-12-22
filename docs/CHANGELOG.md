@@ -33,6 +33,21 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Removed
 - The hand-written project lists on the home page, the credits page and in the footer.
+## 2026-12-22 — NXDB-58.W7 / ENW-30: accessibility counts per screen state in the atlas
+
+### Added
+- `body_atlas::A11y`, `a11y_of`, `CONTROL_ROLES`, `Atlas::a11y(app)` (`A11yReport`, `A11yState`), `Atlas::a11y_stored`;
+  optional `UiNode.focusable`; optional `a11y` (`[controls, unlabeled, unreachable, reach_reported]`) on the stored
+  state and on the journal record `atlas_state`. CLI `nxdb body a11y <body-dir> --app APP`, MCP tool `atlas_a11y`
+  (read-only; 37 body tools). Counts come from the tree's structure only and are what the P2P-AI gateway's `a11y`
+  gap report takes (ENW-7). Docs: features/embodied-body.md, features/mcp-server.md, files/nxdb-embodied.md,
+  commands/nxdb.md.
+
+### Changed
+- `Body::observe_tree` records the counts with a new state or when they change; a repeated sighting writes the
+  same bytes as before. The state id, packs and every other answer are unchanged. Bodies that carry counts need an
+  `nxdb` from this date or later to read (older builds refuse the unknown field).
+
 ## 2026-12-22 — ENW-29: optional intent tag per skill (packs)
 
 ### Added

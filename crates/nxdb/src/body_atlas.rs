@@ -75,6 +75,138 @@ pub struct UiNode {
     /// Child nodes in screen order.
     #[serde(default)]
     pub children: Vec<UiNode>,
+    /// NXDB-58.W7: can the keyboard reach this control (`false` = mouse only)? Absent = not reported. Never part of
+    /// the state id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focusable: Option<bool>,
+}
+
+/// NXDB-58.W7 / ENW-30: roles counted as controls for the accessibility counts (lower case; the secret-field roles
+/// count too).
+pub const CONTROL_ROLES: &[&str] = &[
+    "button",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "link",
+    "checkbox",
+    "radio",
+    "radiobutton",
+    "switch",
+    "edit",
+    "textbox",
+    "text_field",
+    "searchbox",
+    "combobox",
+    "listbox",
+    "option",
+    "tab",
+    "slider",
+    "spinbutton",
+    "treeitem",
+    "password",
+    "passwordtext",
+    "secure_text",
+    "securetextfield",
+];
+
+/// NXDB-58.W7 / ENW-30: accessibility counts of one screen state, from the tree's structure only (no names, no
+/// text): controls seen, controls without an accessible name, controls the keyboard cannot reach. The first three
+/// are the numbers the P2P-AI gateway's `a11y` gap report takes (ENW-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+pub struct A11y {
+    pub controls: u32,
+    pub unlabeled: u32,
+    pub unreachable: u32,
+    /// Controls whose keyboard reachability the agent reported at all (`focusable` present). `unreachable` counts
+    /// only among these, so 0 here means "not measured", not "every control is reachable".
+    pub reach_reported: u32,
+}
+
+impl A11y {
+    /// The stored form: `[controls, unlabeled, unreachable, reach_reported]` (four numbers, so a state record
+    /// grows by about 20 bytes, not by four field names).
+    pub fn stored(self) -> [u32; 4] {
+        [self.controls, self.unlabeled, self.unreachable, self.reach_reported]
+    }
+
+    /// Reads the stored form back.
+    pub fn from_stored(c: [u32; 4]) -> A11y {
+        A11y {
+            controls: c[0],
+            unlabeled: c[1],
+            unreachable: c[2],
+            reach_reported: c[3],
+        }
+    }
+
+    /// The counts to keep for a state seen again: the new tree's, except that a sighting which reported no
+    /// reachability at all keeps the reachability an earlier sighting measured (the state id fixes the roles, so
+    /// the control count is the same; clamped anyway so the parts never exceed the whole).
+    pub fn keep_reach(self, stored: Option<[u32; 4]>) -> A11y {
+        match stored.map(A11y::from_stored) {
+            Some(old) if self.reach_reported == 0 && old.reach_reported > 0 => {
+                let reach_reported = old.reach_reported.min(self.controls);
+                A11y {
+                    unreachable: old.unreachable.min(reach_reported),
+                    reach_reported,
+                    ..self
+                }
+            }
+            _ => self,
+        }
+    }
+}
+
+/// One screen state of an [`A11yReport`]: the state id and its counts (never a name or text).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct A11yState {
+    pub state: String,
+    #[serde(flatten)]
+    pub counts: A11y,
+}
+
+/// Counts the controls of `tree` (iterative; call after [`canonical_tree`] accepted the tree, which bounds its size
+/// and depth). A control is unlabeled when its name is missing or blank (the same blank test as the state id), and
+/// unreachable only when the agent reported `focusable: false` (an unreported control is not claimed unreachable).
+pub fn a11y_of(tree: &UiNode) -> A11y {
+    let mut a = A11y::default();
+    let mut stack = vec![tree];
+    while let Some(n) = stack.pop() {
+        if CONTROL_ROLES.contains(&n.role.trim().to_lowercase().as_str()) {
+            // At most MAX_NODES (20,000) nodes were accepted, so no u32 count can overflow (CWE-190).
+            a.controls += 1;
+            a.unlabeled += u32::from(n.name.as_deref().is_none_or(|x| x.trim().is_empty()));
+            a.unreachable += u32::from(n.focusable == Some(false));
+            a.reach_reported += u32::from(n.focusable.is_some());
+        }
+        stack.extend(n.children.iter());
+    }
+    a
+}
+
+/// SECURITY (CWE-20): stored counts `[controls, unlabeled, unreachable, reach_reported]` are plausible only for a
+/// tree state, with at most `max_controls` controls, no more unlabeled or reported controls than controls, and no
+/// more unreachable than reported ones.
+fn a11y_fits(source: &str, max_controls: u64, c: [u32; 4]) -> bool {
+    source == "tree" && u64::from(c[0]) <= max_controls && c[1] <= c[0] && c[3] <= c[0] && c[2] <= c[3]
+}
+
+/// NXDB-58.W7: accessibility counts of one app over the screen states that carry them.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct A11yReport {
+    pub app: String,
+    /// Tree states of the app, and how many of them carry counts (states seen before this format do not).
+    pub states: usize,
+    pub states_counted: usize,
+    /// Sums over the counted states (a control on two screens counts twice).
+    pub controls: u64,
+    pub unlabeled: u64,
+    pub unreachable: u64,
+    /// Controls whose reachability was reported at all; 0 means `unreachable` was never measured for this app.
+    pub reach_reported: u64,
+    /// The states with at least one unlabeled or unreachable control, worst first (at most 50): ids and counts only.
+    pub worst: Vec<A11yState>,
 }
 
 /// An action an agent took or plans to take on a screen.
@@ -167,6 +299,10 @@ pub struct StateRec {
     pub seen: u64,
     pub first_ms: u64,
     pub last_ms: u64,
+    /// NXDB-58.W7: accessibility counts of the last tree sighting that reported them, as
+    /// `[controls, unlabeled, unreachable, reach_reported]`; absent for picture states and older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a11y: Option<[u32; 4]>,
 }
 
 /// One stored edge (checkpoint form). `peer` marks counts that came from a peer pack (EMB-14/15): the first local
@@ -687,6 +823,11 @@ impl Atlas {
             if !is_state_id(&id) || check_app(&s.app).is_err() || !["tree", "pixels"].contains(&s.source.as_str()) {
                 return Err("atlas checkpoint: bad state".into());
             }
+            // NXDB-58.W7: the same plausibility test as a journal record, against the tree cap (a state first
+            // learned from a peer pack keeps the peer's node count, so that number is no bound here).
+            if s.a11y.is_some_and(|c| !a11y_fits(&s.source, MAX_NODES as u64, c)) {
+                return Err("atlas checkpoint: bad state".into());
+            }
             a.insert_state(id, s)?;
         }
         for e in c.edges {
@@ -804,9 +945,15 @@ impl Atlas {
         source: &str,
         dhash: Option<u64>,
         nodes: u64,
+        a11y: Option<[u32; 4]>,
         t: u64,
     ) -> Result<(), String> {
         if !is_state_id(id) || check_app(app).is_err() || !["tree", "pixels"].contains(&source) {
+            return Err("atlas_state: bad record".into());
+        }
+        // SECURITY (CWE-20): counts only for tree states, never above this tree's own node count, parts never
+        // above the whole; checked on write and on every replay, so a forged record cannot plant impossible counts.
+        if a11y.is_some_and(|c| !a11y_fits(source, nodes, c)) {
             return Err("atlas_state: bad record".into());
         }
         if (source == "pixels") != dhash.is_some() || nodes > MAX_NODES as u64 {
@@ -818,6 +965,11 @@ impl Atlas {
             }
             s.seen += 1;
             s.last_ms = t;
+            // The newest reported counts stand (the id fixes roles and names; reachability may be reported later).
+            // A record without counts (an older record, or a sighting whose counts did not change) keeps them.
+            if a11y.is_some() {
+                s.a11y = a11y;
+            }
             return Ok(());
         }
         if self.states.len() >= MAX_STATES {
@@ -834,6 +986,7 @@ impl Atlas {
                 seen: 1,
                 first_ms: t,
                 last_ms: t,
+                a11y,
             },
         )
     }
@@ -1431,6 +1584,7 @@ impl Atlas {
                     seen: 0,
                     first_ms: t,
                     last_ms: t,
+                    a11y: None,
                 },
             )?;
         }
@@ -1473,6 +1627,49 @@ impl Atlas {
             edges: self.edges.len(),
             labelled: self.labels.len(),
         }
+    }
+
+    /// NXDB-58.W7: the stored counts of one state (`None`: unknown state, picture state or never counted).
+    pub fn a11y_stored(&self, id: &str) -> Option<[u32; 4]> {
+        self.states.get(id).and_then(|s| s.a11y)
+    }
+
+    /// NXDB-58.W7 / ENW-30: accessibility counts of `app` from the stored per-state counts (structure only: no
+    /// name, text or picture is read or returned). The sums are what a node may send as the P2P-AI gateway's
+    /// `a11y` gap report (ENW-7); `worst` says which screens to fix first.
+    ///
+    /// # Errors
+    /// `bad_app`.
+    pub fn a11y(&self, app: &str) -> Result<A11yReport, String> {
+        check_app(app)?;
+        let mut r = A11yReport {
+            app: app.to_string(),
+            ..Default::default()
+        };
+        for (id, s) in self.states.iter().filter(|(_, s)| s.app == app && s.source == "tree") {
+            r.states += 1;
+            let Some(c) = s.a11y.map(A11y::from_stored) else {
+                continue;
+            };
+            r.states_counted += 1;
+            // u64 sums of at most MAX_STATES u32 counts cannot overflow (CWE-190).
+            r.controls += u64::from(c.controls);
+            r.unlabeled += u64::from(c.unlabeled);
+            r.unreachable += u64::from(c.unreachable);
+            r.reach_reported += u64::from(c.reach_reported);
+            if c.unlabeled > 0 || c.unreachable > 0 {
+                r.worst.push(A11yState {
+                    state: id.clone(),
+                    counts: c,
+                });
+            }
+        }
+        // Worst first, then by id, so equal atlases answer the same.
+        let bad = |s: &A11yState| u64::from(s.counts.unlabeled) + u64::from(s.counts.unreachable);
+        r.worst
+            .sort_by(|x, y| bad(y).cmp(&bad(x)).then_with(|| x.state.cmp(&y.state)));
+        r.worst.truncate(50);
+        Ok(r)
     }
 }
 
@@ -1610,7 +1807,7 @@ mod tests {
             .map(|i| sha256_hex(format!("s{i}").as_bytes())[..32].to_string())
             .collect();
         for (i, id) in ids.iter().enumerate() {
-            a.apply_state(id, "app", "tree", None, 1, i as u64).unwrap();
+            a.apply_state(id, "app", "tree", None, 1, None, i as u64).unwrap();
         }
         for k in 0..6_000u64 {
             let f = (next() % n as u64) as usize;
@@ -1651,7 +1848,7 @@ mod tests {
             .map(|i| sha256_hex(format!("t{i}").as_bytes())[..32].to_string())
             .collect();
         for (i, id) in ids.iter().enumerate() {
-            a.apply_state(id, "sim", "tree", None, 1, i as u64).unwrap();
+            a.apply_state(id, "sim", "tree", None, 1, None, i as u64).unwrap();
         }
         let mut t = 0u64;
         let mut edge = |a: &mut Atlas, f: usize, act: &str, to: usize, ok: bool| {
@@ -1743,5 +1940,132 @@ mod tests {
         assert_eq!(name_token("Inbox (12)"), name_token("inbox (3)"));
         assert_eq!(name_token("Inbox (12)"), sha256_hex(b"inbox (#)")[..16].to_string());
         assert_ne!(name_token("Inbox"), name_token("Outbox"));
+    }
+
+    fn ui(role: &str, name: Option<&str>, focusable: Option<bool>, children: Vec<UiNode>) -> UiNode {
+        UiNode {
+            role: role.into(),
+            name: name.map(str::to_string),
+            children,
+            focusable,
+        }
+    }
+
+    /// NXDB-58.W7 / ENW-30: counts follow roles, blank names and the reported flag only; older JSON still reads.
+    #[test]
+    fn a11y_counts_from_structure() {
+        let t = ui(
+            "window",
+            Some("w"),
+            None,
+            vec![
+                ui(" Button ", Some("ok"), Some(true), vec![]),
+                ui("menuitem", None, Some(false), vec![ui("LINK", Some(" "), None, vec![])]),
+                ui("password", Some("secret"), Some(false), vec![]),
+                ui("group", None, Some(false), vec![ui("text", None, None, vec![])]),
+            ],
+        );
+        let c = a11y_of(&t);
+        assert_eq!(c.stored(), [4, 2, 2, 3]);
+        assert_eq!(A11y::from_stored(c.stored()), c);
+        // A sighting without any flag keeps the measured reachability; one with a flag replaces it.
+        let silent = A11y {
+            controls: 4,
+            unlabeled: 1,
+            ..Default::default()
+        };
+        assert_eq!(silent.keep_reach(Some([4, 2, 2, 3])).stored(), [4, 1, 2, 3]);
+        assert_eq!(silent.keep_reach(None), silent);
+        assert_eq!(c.keep_reach(Some([4, 0, 0, 4])), c);
+        // Clamped if the stored record names more controls than the tree has now.
+        let small = A11y {
+            controls: 1,
+            ..Default::default()
+        };
+        assert_eq!(small.keep_reach(Some([4, 2, 2, 3])).stored(), [1, 0, 1, 1]);
+        // The flag is optional on the wire and absent when not set; a node from before this format still reads.
+        let old: UiNode = serde_json::from_str(r#"{"role":"button","name":"ok"}"#).unwrap();
+        assert_eq!(old.focusable, None);
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"role":"button","name":"ok","children":[]}"#
+        );
+        assert_eq!(
+            canonical_tree(&old).unwrap(),
+            canonical_tree(&ui("button", Some("ok"), Some(false), vec![])).unwrap()
+        );
+        // A stored state from before this format reads, and writes back without the field.
+        let rec =
+            r#"{"app":"a","source":"tree","dhash":null,"nodes":2,"label":null,"seen":1,"first_ms":5,"last_ms":5}"#;
+        let s: StateRec = serde_json::from_str(rec).unwrap();
+        assert_eq!(s.a11y, None);
+        assert!(!serde_json::to_string(&s).unwrap().contains("a11y"));
+    }
+
+    /// NXDB-58.W7: impossible or misplaced counts are refused when applied, so on every replay too (CWE-20).
+    #[test]
+    fn a11y_records_are_bounded() {
+        let mut a = Atlas::new();
+        let id = "0".repeat(32);
+        let pid = "1".repeat(32);
+        for bad in [
+            [3, 0, 0, 0],
+            [2, 3, 0, 0],
+            [2, 0, 0, 3],
+            [2, 0, 2, 1],
+            [u32::MAX, 0, 0, 0],
+        ] {
+            assert_eq!(
+                a.apply_state(&id, "app", "tree", None, 2, Some(bad), 1),
+                Err("atlas_state: bad record".into()),
+                "{bad:?}"
+            );
+        }
+        // Picture states carry no tree, so no counts.
+        assert!(a
+            .apply_state(&pid, "app", "pixels", Some(7), 0, Some([0, 0, 0, 0]), 1)
+            .is_err());
+        assert_eq!(a.stats().states, 0, "a refused record changes nothing");
+        a.apply_state(&id, "app", "tree", None, 2, Some([2, 1, 1, 2]), 1)
+            .unwrap();
+        // A record without counts (older writer, unchanged sighting) keeps them; a refused one changes nothing.
+        a.apply_state(&id, "app", "tree", None, 2, None, 2).unwrap();
+        assert!(a
+            .apply_state(&id, "app", "tree", None, 2, Some([3, 0, 0, 0]), 3)
+            .is_err());
+        assert_eq!(a.a11y_stored(&id), Some([2, 1, 1, 2]));
+        let r = a.a11y("app").unwrap();
+        assert_eq!(
+            (r.states, r.states_counted, r.controls, r.unlabeled, r.unreachable),
+            (1, 1, 2, 1, 1)
+        );
+        // An uncounted state is a state, not a counted one; worst lists problems only, worst first, at most 50.
+        for i in 0..60u32 {
+            let sid = format!("{:032x}", 0x1000 + i);
+            let counts = (i % 3 != 0).then_some([10, i % 7, 0, 0]);
+            a.apply_state(&sid, "big", "tree", None, 20, counts, 1).unwrap();
+        }
+        let r = a.a11y("big").unwrap();
+        assert_eq!((r.states, r.states_counted), (60, 40));
+        assert!(
+            r.worst.len() <= 50
+                && r.worst
+                    .windows(2)
+                    .all(|w| w[0].counts.unlabeled >= w[1].counts.unlabeled)
+        );
+        assert!(r.worst.iter().all(|w| w.counts.unlabeled > 0));
+        assert_eq!(a.a11y("no app").unwrap_err(), "bad_app");
+        // A checkpoint is checked the same way when it is loaded; a valid one round-trips with its counts.
+        let ok = Atlas::from_checkpoint(a.checkpoint()).unwrap();
+        assert_eq!(ok.a11y("big").unwrap(), r);
+        let mut forged = a.checkpoint();
+        forged.states.get_mut(&id).unwrap().a11y = Some([2, 3, 0, 0]);
+        assert_eq!(
+            Atlas::from_checkpoint(forged).err(),
+            Some("atlas checkpoint: bad state".into())
+        );
+        let mut forged = a.checkpoint();
+        forged.states.get_mut(&id).unwrap().source = "pixels".into();
+        assert!(Atlas::from_checkpoint(forged).is_err());
     }
 }

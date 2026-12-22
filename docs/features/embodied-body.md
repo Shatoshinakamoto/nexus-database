@@ -150,11 +150,38 @@ flowchart LR
 Format: [files/nxdb-embodied.md](../files/nxdb-embodied.md). Plan: section 2.16 of
 [roadmap/NXDB-ARCHITECTURE-PLAN.md](../roadmap/NXDB-ARCHITECTURE-PLAN.md).
 
+### Accessibility counts per screen (NXDB-58.W7 / ENW-30, 2026-12-22)
+
+Every tree sighting is also counted, from the tree's **structure only**: `controls` (nodes whose role is in
+`body_atlas::CONTROL_ROLES`: buttons, menu items, links, check boxes, radio buttons, switches, text and search
+fields, combo and list boxes, options, tabs, sliders, spin buttons, tree items and the password roles), `unlabeled`
+(controls whose name is missing or blank, the same blank test the state id uses), `unreachable` (controls the agent
+reported with `"focusable": false`, i.e. the keyboard cannot reach them) and `reach_reported` (controls that carry
+a `focusable` value at all). A tree node may now carry the optional boolean `focusable`; it is **not** part of the
+state id, so the same screen with or without it is the same state.
+
+* The four numbers are stored with the state as `"a11y": [controls, unlabeled, unreachable, reach_reported]`, in
+  the journal record `atlas_state` and in the checkpoint. A record carries them only when the state is new or the
+  numbers changed, so a repeated sighting writes byte for byte what it wrote before (about 20 more bytes per **new**
+  screen, none per repeat). Picture states and states learned from a pack carry none until a tree sighting.
+* A sighting that reports no `focusable` at all keeps the reachability an earlier sighting measured; one that
+  reports it replaces it (an app that fixes a control shows the fix). `reach_reported: 0` therefore means "never
+  measured", not "everything is reachable".
+* `Atlas::a11y(app)` (CLI `nxdb body a11y`, MCP `atlas_a11y`, both read-only) sums the stored numbers over the
+  app's tree states and lists the screens with a problem, worst first (at most 50): `{app, states, states_counted,
+  controls, unlabeled, unreachable, reach_reported, worst: [{state, controls, unlabeled, unreachable,
+  reach_reported}]}`. `controls`, `unlabeled` and `unreachable` are the numbers the P2P-AI gateway's accessibility
+  gap report takes (`POST /v1/embodied/gaps`, kind `a11y`, ENW-7); the caller adds the app version, and should not
+  send `unreachable` for an app whose `reach_reported` is 0. A control that appears on two screens counts twice.
+* nexus-embodb keeps no such counts (its atlas file has no field for them), so this is an NXDB-only answer; packs
+  are unchanged (the pack wire form carries no counts and stays readable by embodb and the Go reader).
+
 ## 3. How it is secure
 
 | Threat | Control | Reference |
 |---|---|---|
 | A changed, deleted, reordered or inserted record | Every line is chained by SHA-256 over its sequence, time, previous hash and operation; open checks the tail, verify the whole chain; a bad whole line is an error, never cut | NIST SI-7, AU-10, CWE-345, CWE-353 |
+| Impossible or misplaced accessibility counts planted in a record or checkpoint (NXDB-58.W7) | Counts are accepted only for a tree state, never above that tree's node count (the 20,000-node cap on checkpoint load), with `unlabeled <= controls`, `reach_reported <= controls`, `unreachable <= reach_reported`; checked on write, on every journal replay and on checkpoint load (`atlas_state: bad record`, `atlas checkpoint: bad state`). They are numbers only: no name, text or picture is stored, read or returned (the counting never sees more than role, "is the name blank" and the flag) | CWE-20, CWE-359, CWE-200 |
 | A checkpoint that disagrees with the journal | Checkpoints are chunk-verified partitions; verify re-applies the journal and compares the state byte for byte; the checkpoint must sit on the chain at its sequence and offset | NIST SI-7 |
 | A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused when its faculty is first used (`body_damaged`, on every use) and by verify. Skills read from a checkpoint or the journal tail get shape checks only (whether their screens are in the atlas was checked when written); verify replays in journal order with every check | CWE-20, CWE-639, CWE-835 |
 | A tail index (`body.tail`) that is stale, torn, swapped in from another body or edited | Used only when its SHA-256 header checks, it covers only keyed faculties that have tail records, it names the checkpoint just read (root, sequence, journal length) and the record it names lies at its offset with its sequence, time and hash; blocks hashed when read; each entry merged over the checkpoint's must pass that faculty's checkpoint checks (NXDB-58.5e); any failure = full tail scan; the records it skips are chain-checked whenever anything else reads them; `verify` compares it with a replay byte for byte and fails on a mismatch; written only after its record is synced, never by a poisoned writer, created new and owner-only | NIST SI-7, CWE-345, CWE-367, CWE-59, CWE-732 |
@@ -179,6 +206,8 @@ nxdb body init ~/agent-body
 nxdb body observe ~/agent-body --app editor --tree home.json        # -> {"id": "...", "new": true, ...}
 nxdb body observe ~/agent-body --app game --frame shot.gray --width 640 --height 360
 nxdb body record ~/agent-body --from HOME_ID --kind click --target button:File --to MENU_ID --ok
+# NXDB-58.W7: accessibility counts of the app (numbers and state ids only); a tree node may say "focusable": false
+nxdb body a11y ~/agent-body --app editor   # -> {"controls": 41, "unlabeled": 3, "unreachable": 1, "worst": [...]}
 nxdb body label ~/agent-body DIALOG_ID "export dialog"
 nxdb body plan ~/agent-body --from HOME_ID --to-label "export dialog"
 
@@ -260,6 +289,13 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
   the command runs; the token only finishes one step, and the MCP tools (58.4) will take it in the request body.
 * Time travel stops at the last `trim`.
 
+* **Accessibility counts need a newer reader (NXDB-58.W7)**: a body that has recorded a tree sighting with this
+  code carries `a11y` in that record and in the state; `nxdb` builds from before 2026-12-22 refuse the unknown field
+  (they fail closed, they do not drop it). Upgrade readers before writers, as for any body format step. Counts
+  exist only for screens seen as trees since this code; older states show under `states` but not `states_counted`
+  until they are seen again. The counts say what the accessibility tree reports, not what a person experiences: an
+  app that labels a control with a useless name ("button1") counts as labelled.
+
 ## 7. Troubleshooting
 
 | Message | Cause | Fix |
@@ -284,6 +320,10 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
   an_embodied_body_is_a_member_and_its_new_records_show_as_changes`.
 * Side by side with nexus-embodb (`scripts/bench/body_vs_embodb`, same inputs, same process, same drive):
   [research/nxdb58-body-wave1.md](../research/nxdb58-body-wave1.md).
+* Accessibility counts (NXDB-58.W7 / ENW-30, 2026-12-22): `body_atlas::tests::a11y_counts_from_structure` and
+  `a11y_records_are_bounded`, `tests/body_faculties.rs::a11y_counts_per_screen_state` (ids unchanged by the flag,
+  kept reachability, a fix shows, journal bytes of a repeat unchanged, reopen and fold keep the answer),
+  `tests/mcp_body.rs` (`atlas_a11y`); `cargo test -p nxdb`: lib 502 passed, every suite green.
 * Skills (NXDB-58.5): `tests/body_skills.rs` (7) and `body::tests::older_checkpoints_still_open_and_the_next_fold_writes_the_current_format`;
   bench J: [research/nxdb58-skills.md](../research/nxdb58-skills.md).
 * Competence (NXDB-58.10): `tests/body_competence.rs` (5); bench K:

@@ -36,6 +36,7 @@ fn node(role: &str, name: &str, children: Vec<UiNode>) -> UiNode {
         role: role.into(),
         name: if name.is_empty() { None } else { Some(name.into()) },
         children,
+        focusable: None,
     }
 }
 
@@ -108,6 +109,88 @@ fn password_names_do_not_change_state() {
         .observe_tree("app", &node("window", "Login", vec![node("password", "bbb", vec![])]))
         .unwrap();
     assert_eq!(x.id, y.id);
+}
+
+/// NXDB-58.W7 / ENW-30: a childless node with the given role, name ("" = none) and keyboard reachability.
+fn ctl(role: &str, name: &str, focusable: Option<bool>) -> UiNode {
+    UiNode {
+        focusable,
+        ..node(role, name, vec![])
+    }
+}
+
+/// NXDB-58.W7 / ENW-30: per-screen accessibility counts come from the tree's structure only, never change the
+/// state id, survive a reopen and a fold, and a repeated sighting writes the same bytes as before this format.
+#[test]
+fn a11y_counts_per_screen_state() {
+    let (t, mut a) = body("a11y");
+    a.set_auto_fold(0);
+    // Screen one: 4 controls; 2 without a name (one missing, one blank); reachability reported for 3 of them, 1 of
+    // those mouse-only. The text node is no control, whatever it says about focus.
+    let one = node(
+        "window",
+        "Editor",
+        vec![
+            ctl("button", "Save", Some(true)),
+            ctl("button", "", Some(true)),
+            ctl("Edit", "   ", Some(false)),
+            ctl("checkbox", "Wrap", None),
+            ctl("text", "", Some(false)),
+        ],
+    );
+    let s1 = a.observe_tree("editor", &one).unwrap();
+    // Screen two: every control named, reachability not reported. Another app and a picture state do not count.
+    let s2 = a.observe_tree("editor", &screen("Open", &["Ok", "Cancel"])).unwrap();
+    a.observe_tree("other", &screen("Main", &["Go"])).unwrap();
+    a.observe_pixels("editor", &frame(1, 0), 64, 48).unwrap();
+    assert_ne!(s1.id, s2.id);
+    let r = a.atlas().unwrap().a11y("editor").unwrap();
+    assert_eq!((r.states, r.states_counted), (2, 2));
+    assert_eq!((r.controls, r.unlabeled, r.unreachable, r.reach_reported), (6, 2, 1, 3));
+    assert_eq!(r.worst.len(), 1, "only screens with a problem are listed");
+    assert_eq!(
+        (r.worst[0].state.as_str(), r.worst[0].counts.stored()),
+        (s1.id.as_str(), [4, 2, 1, 3])
+    );
+
+    // The flag is no part of the state id: the same screen without it is the same state, and a sighting that
+    // reports no reachability keeps what the earlier one measured.
+    let mut plain = one.clone();
+    plain.children.iter_mut().for_each(|c| c.focusable = None);
+    assert_eq!(a.observe_tree("editor", &plain).unwrap().id, s1.id);
+    assert_eq!(a.atlas().unwrap().a11y("editor").unwrap(), r);
+    // The app is fixed (the mouse-only field takes the keyboard now): the newest reported counts stand.
+    let mut fixed = one.clone();
+    fixed.children[2].focusable = Some(true);
+    assert_eq!(a.observe_tree("editor", &fixed).unwrap().id, s1.id);
+    let r2 = a.atlas().unwrap().a11y("editor").unwrap();
+    assert_eq!(
+        (r2.controls, r2.unlabeled, r2.unreachable, r2.reach_reported),
+        (6, 2, 0, 3)
+    );
+    assert_eq!(a.atlas().unwrap().a11y("bad app!").unwrap_err(), "bad_app");
+    assert_eq!(a.atlas().unwrap().a11y("unseen").unwrap().states, 0);
+    drop(a);
+
+    // Journal: counts ride only with a new state or a change (3 new tree states + 1 change); the repeat and the
+    // picture state wrote records without them, byte for byte what older code wrote.
+    let j = String::from_utf8(std::fs::read(t.0.join("body-00000000000000000000.journal")).unwrap()).unwrap();
+    assert_eq!(j.matches("atlas_state").count(), 6, "{j}");
+    assert_eq!(j.matches("\"a11y\"").count(), 4, "{j}");
+    assert!(
+        j.contains("\"a11y\":[4,2,1,3]") && j.contains("\"a11y\":[4,2,0,3]"),
+        "{j}"
+    );
+    // Structure only: no screen text reached the disk with the counts.
+    assert!(!j.to_lowercase().contains("save") && !j.to_lowercase().contains("wrap"));
+
+    // Reopen (journal replay), then fold (checkpoint) and reopen: the same answer each time.
+    assert_eq!(Body::open(&t.0).unwrap().atlas().unwrap().a11y("editor").unwrap(), r2);
+    let mut rw = Body::open_rw(&t.0).unwrap();
+    rw.fold().unwrap();
+    drop(rw);
+    assert_eq!(Body::open(&t.0).unwrap().atlas().unwrap().a11y("editor").unwrap(), r2);
+    assert!(Body::verify(&t.0).is_ok());
 }
 
 #[cfg(unix)]
