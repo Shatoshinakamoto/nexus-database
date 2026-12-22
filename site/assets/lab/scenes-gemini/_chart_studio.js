@@ -15,7 +15,7 @@
  */
 
 import { THREE, snap } from '../core.js';
-import { validateSpec, cleanParams, runModel, sampleFirstControl, panelSections, fmt } from '../studio-model.js';
+import { validateSpec, cleanParams, runModel, sampleFirstControl, panelSections, fmt, withUnit, playerParams } from '../studio-model.js';
 
 const LEGEND = [
   ['cyan', 'The number at other settings'],
@@ -73,7 +73,7 @@ export function createChartScene(rawSpec) {
     camera: { pos: [0, 2.0, 10.4], target: [0, 0.35, 0], fov: 43 },
     legend: LEGEND,
     modes: { label: 'Case', value: spec.modes[0].id, options: spec.modes.map((m) => ({ id: m.id, label: m.label })) },
-    params: spec.controls,
+    params: playerParams(spec),
 
     /** Runs the model at the reader's setting and across the first slider's range. */
     simulate(p, modeId) {
@@ -125,7 +125,7 @@ export function createChartScene(rawSpec) {
       if (s0.metric.limit !== null) {
         const ly = FLOOR + heightOf(s0.metric.limit);
         g.add(ctx.line([[-WIDTH / 2 - 0.5, ly, 0.45], [WIDTH / 2 + 0.5, ly, 0.45]], 'red', 0.9));
-        ctx.label('limit').set(`Limit ${fmt(s0.metric.limit)}${unitOf(s0.metric.unit)}`, '', 'bad').at(WIDTH / 2 - 0.4, ly + 0.3, 0.45).show();
+        ctx.label('limit').set(`Limit ${withUnit(s0.metric.limit, s0.metric.unit)}`, '', 'bad').at(WIDTH / 2 - 0.4, ly + 0.3, 0.45).show();
       }
 
       // Step tiles along the front: one per step, lit as the walk-through reaches it.
@@ -137,12 +137,12 @@ export function createChartScene(rawSpec) {
         tiles.push(tile);
       }
 
-      ctx.label('lo').set(`${fmt(first.min)}${unitOf(first.unit)}`, first.label, 'plain').at(-WIDTH / 2, FLOOR - 0.35, 0).show();
-      ctx.label('hi').set(`${fmt(first.max)}${unitOf(first.unit)}`, first.label, 'plain').at(WIDTH / 2, FLOOR - 0.35, 0).show();
+      ctx.label('lo').set(withUnit(first.min, first.unit), first.label, 'plain').at(-WIDTH / 2, FLOOR - 0.35, 0).show();
+      ctx.label('hi').set(withUnit(first.max, first.unit), first.label, 'plain').at(WIDTH / 2, FLOOR - 0.35, 0).show();
       // The reader's number sits above the tallest bar, joined to the ball by a thin line, so it never hides a bar.
       const labelY = FLOOR + TALL + 0.55;
       g.add(ctx.line([[mx, FLOOR + mh, 0.75], [mx, labelY - 0.2, 0.75]], 'amber', 0.7));
-      ctx.label('you').set(`${fmt(s0.metric.value)}${unitOf(s0.metric.unit)}`, `${s0.metric.label} at ${fmt(s0.x)}${unitOf(first.unit)}`, 'hot').at(mx, labelY, 0.75).show();
+      ctx.label('you').set(withUnit(s0.metric.value, s0.metric.unit), `${s0.metric.label} at ${withUnit(s0.x, first.unit)}`, 'hot').at(mx, labelY, 0.75).show();
 
       return { ball, tiles, ballY: FLOOR + mh };
     },

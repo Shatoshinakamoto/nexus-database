@@ -30,8 +30,8 @@ export default {
   archetype: 'journal',
   nodes: ['Toggle request', 'Lock check', 'Request policy', 'Decision', 'Audit file'],
   controls: [
-    { id: 'ask', label: 'Wanted state', min: 0, max: 1, step: 1, value: 0, unit: '0 off, 1 on' },
-    { id: 'before', label: 'Weapons guard before', min: 0, max: 1, step: 1, value: 1, unit: '0 off, 1 on' },
+    { id: 'ask', label: 'Wanted state (1 = on)', min: 0, max: 1, step: 1, value: 0 },
+    { id: 'before', label: 'Weapons guard now (1 = on)', min: 0, max: 1, step: 1, value: 1 },
   ],
   modes: [
     { id: 'weapons', label: 'Topic: mass_casualty_weapons' },

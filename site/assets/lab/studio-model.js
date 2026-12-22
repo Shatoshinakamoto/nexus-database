@@ -74,6 +74,34 @@ export function fmt(v) {
 }
 
 /**
+ * A unit that is one plain English word in the plural: "slots", "files", "entries". Short units (s, ms), sizes
+ * (GiB) and rates (tokens/s) do not match. Anchored, no nested repeats, so it cannot run slowly (CWE-1333).
+ */
+const PLURAL_RE = /^[a-z]{2,}[a-rt-z]s$/;
+
+/**
+ * Writes a number with its unit and uses the singular for exactly one: "1 slot", "2 slots", "0 slots".
+ * @param {number} v Any finite number.
+ * @param {string} [unit] The unit of a control or of the result; empty for a plain number.
+ * @returns {string} For example withUnit(1, 'entries') is "1 entry" and withUnit(1024, 'bytes') is "1,024 bytes".
+ */
+export function withUnit(v, unit) {
+  if (!unit) return fmt(v);
+  let u = unit;
+  if (v === 1 && PLURAL_RE.test(u)) u = u.endsWith('ies') ? `${u.slice(0, -3)}y` : u.slice(0, -1);
+  return `${fmt(v)} ${u}`;
+}
+
+/**
+ * The sliders of a lab in the player's format. Both views use it, so a value reads the same in both.
+ * @param {object} spec A valid spec.
+ * @returns {object[]} The spec's controls, each with a `format` function that returns plain text.
+ */
+export function playerParams(spec) {
+  return spec.controls.map((c) => ({ ...c, format: (v) => withUnit(v, c.unit) }));
+}
+
+/**
  * Checks a spec against the format. Used by the checker for every lab and by the views before they draw.
  * @param {object} spec The default export of a spec file.
  * @returns {string[]} A list of plain problems. Empty when the spec is well formed.
@@ -294,13 +322,12 @@ export function panelSections(spec, run, index) {
   const i = Math.min(run.steps.length - 1, Math.max(0, index | 0));
   const step = run.steps[i];
   const last = run.steps[run.steps.length - 1];
-  const unit = run.metric.unit ? ` ${run.metric.unit}` : '';
   const sections = [{
     title: 'This step',
     // The result row comes first. A step may name the same number itself; that row is left out here so that the
     // reader does not see it twice. A row with the same name but another number is kept, because it says something new.
     kv: [
-      [run.metric.label, `${fmt(run.metric.value)}${unit}`, STATE_CLS[last.state]],
+      [run.metric.label, withUnit(run.metric.value, run.metric.unit), STATE_CLS[last.state]],
       ...step.kv.filter((row) => !repeatsResult(row, run.metric)),
     ],
   }];

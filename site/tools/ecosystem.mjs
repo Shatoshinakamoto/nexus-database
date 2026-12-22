@@ -29,6 +29,9 @@
  *     cannot turn the shared footer into a link to an arbitrary origin.
  *   - CWE-22: paths are relative, lower-case, without `..`, `//`, `?` or `#`.
  *   - CWE-79: every value written into markup goes through `esc` / `escAttr`.
+ *   - CWE-200: `hidePrivate` replaces the name of a private NEXUS repository, and
+ *     the paths written after it, in every page the builders write; the check
+ *     reports a page where one is left.
  *   - CWE-200: only public repositories may be listed. The manifest has no
  *     field for a private repository, and the check refuses any link to a repository that is not on the public allow-list.
  *
@@ -318,25 +321,45 @@ export function ecoCredits(eco, selfId, root) {
 }
 
 /**
- * List the HTML files of a built site.
+ * A private NEXUS repository named in text: its name, a path inside it, and a path in code marks right after it.
+ * The first part of the pattern is a link to a file on the source host. It is matched only so that it is kept as it
+ * is: a changed address would be a dead link, and rule 3 of the check already looks at such links.
+ * SECURITY: no nested repeats, so the time stays linear in the length of the page (CWE-1333).
+ */
+const PRIVATE_NAME = /(https:\/\/github\.com\/[^"'\s<>)]+)|\b(?:p2p-ai|nexus-p2p|nexus)-private\b(?:-main\.zip)?(?:\/[\w./-]*)?(?:<\/code> <code>[\w.-]+\/[\w./-]+(?=<\/code>)| <code>[\w.-]+\/[\w./-]+<\/code>)?/gi;
+
+/**
+ * Replace the name of a private NEXUS repository in text that is about to be published.
+ * The public repositories mention it in their own documents, and those documents become reference pages.
+ * @param {string} html finished page, or the text of a data file (search index, run list)
+ * @returns {string} the same text with "master-service" in place of the name and of any path inside that repository
+ * Security: information exposure (CWE-200). Heading ids and the links to them change in the same way, so anchors on
+ * one site keep working. Call it on every file a builder writes.
+ */
+export function hidePrivate(html) {
+  return String(html).replace(PRIVATE_NAME, (hit, link) => link ?? 'master-service');
+}
+
+/**
+ * List the published HTML and JSON files of a built site.
  * @param {string} dir folder to walk
  * @param {Set<string>} skip top-level folder names that are not published
  * @param {string} top the site root (for the top-level skip)
  * @param {string[]} [acc] accumulator
  * @returns {string[]} absolute paths
  */
-function htmlFiles(dir, skip, top, acc = []) {
+function publishedFiles(dir, skip, top, acc = []) {
   for (const name of readdirSync(dir)) {
     if (name.startsWith('.') || (dir === top && skip.has(name))) continue;
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) htmlFiles(p, skip, top, acc);
-    else if (name.endsWith('.html')) acc.push(p);
+    if (statSync(p).isDirectory()) publishedFiles(p, skip, top, acc);
+    else if (name.endsWith('.html') || name.endsWith('.json')) acc.push(p);
   }
   return acc;
 }
 
 /**
- * Check one built site against the manifest. Three rules:
+ * Check one built site against the manifest. Four rules:
  *
  *   1. promises   every path the manifest lists for THIS site exists here, so a
  *                 page other sites link to cannot be removed without this check
@@ -345,7 +368,9 @@ function htmlFiles(dir, skip, top, acc = []) {
  *                 site's root, to a path that site promised, or to a page inside
  *                 a promised folder, so links cannot point at sections that were
  *                 guessed;
- *   3. private    every link into the project's GitHub account names a repository on the public allow-list.
+ *   3. private    every link into the project's GitHub account names a repository on the public allow-list;
+ *   4. names      no page and no data file (search index, run list) names a private NEXUS repository in its text.
+ *                 `hidePrivate` in the builder is what keeps this true.
  *
  * @param {string} siteDir absolute path of the built site (the folder Vercel serves)
  * @param {string} selfId id of this site in the manifest
@@ -368,7 +393,14 @@ export function checkEcosystem(siteDir, selfId, opts = {}) {
 
   // 2 and 3. links
   const byHost = new Map(eco.sites.map((s) => [new URL(s.docs).hostname, s]));
-  const files = htmlFiles(top, new Set(opts.skip || ['tools', 'content', 'node_modules']), top);
+  const published = publishedFiles(top, new Set(opts.skip || ['tools', 'content', 'node_modules']), top);
+  // 4. names
+  for (const file of published) {
+    const body = readFileSync(file, 'utf8');
+    // SECURITY: the message says only that a name is there, it does not print it (CWE-200, CWE-532).
+    if (hidePrivate(body) !== body) add('ecosystem', relative(top, file).split(sep).join('/'), 'names a private repository: write this file through hidePrivate() in the builder');
+  }
+  const files = published.filter((f) => f.endsWith('.html'));
   let crossLinks = 0;
   /** Every distinct page on another NEXUS site that this site links to (for the live check). */
   const targets = new Set();

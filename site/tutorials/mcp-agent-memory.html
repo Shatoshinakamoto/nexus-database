@@ -40,32 +40,26 @@
 <h1>Connect NXDB as an MCP Server for AI Agents</h1>
 
 <section class="step" data-step="1">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Start nxdb mcp in read-only default mode</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">1</span> Start nxdb mcp in read-only default mode <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>By default, <code>nxdb mcp</code> exposes read-only retrieval tools (<code>nxdb_query</code>, <code>nxdb_compose</code>, <code>nxdb_explain</code>, <code>nxdb_stats</code>) and refuses mutations:</p>
-<div class="code" data-lang="sh" data-title="Read-Only MCP Server"><div class="code-bar"><span>Read-Only MCP Server</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb mcp --store ./demo-store</code></pre></div>
+<div class="code" data-lang="sh" data-title="Read-Only MCP Server"><div class="code-title">Read-Only MCP Server</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp --store ./demo-store</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="2">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Enable write &amp; embodied body tools explicitly</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">2</span> Enable write &amp; embodied body tools explicitly <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Pass <code>--allow-write</code> and <code>--body</code> when an agent session is authorized to record memories and trails (all writes still pass through locked <code>child_safety</code> guards and TBW wear caps):</p>
-<div class="code" data-lang="sh" data-title="Write + Embodied MCP"><div class="code-bar"><span>Write + Embodied MCP</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb mcp --store ./demo-store --body ./agent-body --allow-write</code></pre></div>
+<div class="code" data-lang="sh" data-title="Write + Embodied MCP"><div class="code-title">Write + Embodied MCP</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb mcp --store ./demo-store --body ./agent-body --allow-write</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="3">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Run the MCP conformance client check</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">3</span> Run the MCP conformance client check <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Verify handshake, tool listing, schema validation, and error codes:</p>
-<div class="code" data-lang="sh" data-title="Verify MCP Suite"><div class="code-bar"><span>Verify MCP Suite</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>cargo <span class="hljs-built_in">test</span> --manifest-path Cargo.toml --lib mcp</code></pre></div>
+<div class="code" data-lang="sh" data-title="Verify MCP Suite"><div class="code-title">Verify MCP Suite</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">cargo <span class="hljs-built_in">test</span> --manifest-path Cargo.toml --lib mcp</code></pre></div>
   </div>
 </section>
 </article>
@@ -80,7 +74,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

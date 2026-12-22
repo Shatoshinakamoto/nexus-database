@@ -40,31 +40,25 @@
 <h1>Serve Read-Only Merkle Snapshots Over HTTP (<code>NXDB-57</code>)</h1>
 
 <section class="step" data-step="1">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Start nxdb serve bound to loopback</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">1</span> Start nxdb serve bound to loopback <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p><code>nxdb serve</code> binds strictly to <code>127.0.0.1</code> by default so stores are never accidentally exposed to a LAN:</p>
-<div class="code" data-lang="sh" data-title="Start Snapshot Server"><div class="code-bar"><span>Start Snapshot Server</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb serve ./demo-store --listen 127.0.0.1:7440</code></pre></div>
+<div class="code" data-lang="sh" data-title="Start Snapshot Server"><div class="code-title">Start Snapshot Server</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb serve ./demo-store --listen 127.0.0.1:7440</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="2">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Query /v1/snapshot/query</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">2</span> Query /v1/snapshot/query <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Send a JSON query with a token budget and receive cited focal sentences plus partition Merkle roots:</p>
-<div class="code" data-lang="sh" data-title="Query Snapshot"><div class="code-bar"><span>Query Snapshot</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>curl -s -X POST http://127.0.0.1:7440/v1/snapshot/query \
+<div class="code" data-lang="sh" data-title="Query Snapshot"><div class="code-title">Query Snapshot</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -s -X POST http://127.0.0.1:7440/v1/snapshot/query \
   -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
   -d <span class="hljs-string">&#x27;{&quot;query&quot;:&quot;Tokio scheduler&quot;,&quot;budget&quot;:512}&#x27;</span> | jq .</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="3">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Open the browser Snapshot Explorer app</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">3</span> Open the browser Snapshot Explorer app <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Open <a href="../examples/apps/snapshot-explorer/index.html">Snapshot Server Explorer</a> right from this documentation site to test queries interactively against your local server.</p>
   </div>
@@ -81,7 +75,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>
