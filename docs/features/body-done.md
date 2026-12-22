@@ -13,6 +13,7 @@ report and MCP tool (`done_check`):
 | `command_exit_zero` | `exit_code`: the integer 0 | `command_exit_zero` |
 | `setting_readback` (`key`, `expected_value` optional) | `readback_key` equal to `key`, and `readback_value` equal to the expected value when one is given | `setting_readback:<key>` |
 | `receipt_present` | `receipt_seq`: an integer above 0 | `receipt_present` |
+| `witnessed` (`keys`, `min`; NXDB only, NXDB-58.W5) | the body holds `min` (1..3) verdicts `confirmed` by pinned keys (1..16) on the task's last receipt and none `rejected`; read from the body, never from the proof ([page](embodied-network.md)) | `witnessed` |
 | `custom_bool` (`field`) | `checks.<field>`: `true` | `custom:<field>` |
 
 A missing or wrongly typed field fails its rule. A report lists the rules met (`satisfied`) and not met (`missing`)

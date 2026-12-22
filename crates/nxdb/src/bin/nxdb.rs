@@ -59,7 +59,7 @@ const USAGE: &str = "usage:
   nxdb branch merge <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
   nxdb branch apply <repo> <branch|commit> <store> [--from STORE ...] [--dry-run]
   nxdb serve <store_dir> [--addr IP:PORT] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
-             [--packs] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
+             [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
   nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
   nxdb serve-tenants check <tenants.json> <store_dir>
   nxdb serve-audit verify <audit.jsonl>   (checks the hash chain; prints lines, legacy, head, broken_at)
@@ -146,6 +146,11 @@ const USAGE: &str = "usage:
   nxdb body journal pending|status|approve|undo <body-dir> [<saga-id> | <step-id>] --root DIR
   nxdb body vault put <body-dir> <name> --value-file FILE --allow TARGET ... [--ask-first] [--max-per-day 1..1000] --key-dir DIR
   nxdb body vault list|forget <body-dir> [<name>] --key-dir DIR
+  nxdb body advert <body-dir> --profile NAME --os OS --cap CAPABILITY ... --sandbox KIND ... [--app APP ...] [--device KIND:CLASS ...]
+       [--witness] [--ttl-s 60..28800 | --withdraw] --key-dir DIR
+  nxdb body witness sign <body-dir> <statement.json> --key-dir DIR
+  nxdb body witness attach <body-dir> <receipt-seq> <verdict.json>
+  nxdb body witness list <body-dir> <receipt-seq>
   nxdb body saga list <body-dir> [--session S] [--limit 1..200]
   nxdb body saga record <body-dir> --session S --kind K --target T --reversibility undoable|compensable|irreversible
        [--comp-kind K [--comp-target T] [--comp-payload JSON]] [--approved-by-person]
@@ -1848,7 +1853,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let sub = args.get(1).map(String::as_str);
             let (sub, d) = if let Some(
                 group @ ("task" | "skill" | "competence" | "trail" | "wait" | "done" | "journal" | "vault" | "saga"
-                | "pack"),
+                | "pack" | "witness"),
             ) = sub
             {
                 (
@@ -2452,6 +2457,54 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         }
                     }
                 }
+                // NXDB-58.W2: this machine's signed directory advert, printed for `POST /v1/bodies`. A person action
+                // (no MCP tool, OWASP LLM06): the owner names every app and sandbox that is shared (CWE-359).
+                Some("advert") => {
+                    use nxdb::body_directory::{build, Offer};
+                    let kd = flag(args, "--key-dir").ok_or_else(|| usage("body advert needs --key-dir DIR"))?;
+                    let name = flag(args, "--profile").ok_or_else(|| usage("body advert needs --profile NAME"))?;
+                    let all = |f: &str| flags_all(args, f).into_iter().map(str::to_string).collect::<Vec<_>>();
+                    let offer = Offer {
+                        os: flag(args, "--os").ok_or_else(|| usage("body advert needs --os OS"))?.to_string(),
+                        capabilities: all("--cap"),
+                        apps: all("--app"),
+                        sandboxes: all("--sandbox"),
+                        devices: all("--device"),
+                        witness: args.iter().any(|a| a == "--witness"),
+                    };
+                    // An advert that ends when it is issued takes the machine out of the directory.
+                    let ttl = if args.iter().any(|a| a == "--withdraw") {
+                        0
+                    } else {
+                        bounded("--ttl-s", 600, 60, 28_800)? as i64 * 1000
+                    };
+                    let p = nxdb::body_schema::get_profile(&Body::open(d).map_err(rt)?, name)
+                        .map_err(rt)?
+                        .ok_or_else(|| rt("unknown_profile".into()))?;
+                    let key = nxdb::body_pack::load_or_create_key(Path::new(kd), d).map_err(rt)?;
+                    print(&build(&p, &offer, &key, nxdb::body_receipts::now_ms(), ttl).map_err(rt)?).map_err(rt)
+                }
+                // NXDB-58.W5: a second machine's signed verdict over a receipt. Person actions (no MCP tool); files
+                // are untrusted: strict shapes, signature checked before anything is stored (CWE-347).
+                Some("witness sign") => {
+                    let kd = flag(args, "--key-dir").ok_or_else(|| usage("body witness sign needs --key-dir DIR"))?;
+                    let v = read_small_json(pos(4, "a statement file")?, "a statement file")?;
+                    let st = serde_json::from_value(v).map_err(|_| rt("bad_witness".into()))?;
+                    let key = nxdb::body_pack::load_or_create_key(Path::new(kd), d).map_err(rt)?;
+                    print(&nxdb::body_witness::sign(&key, st).map_err(rt)?).map_err(rt)
+                }
+                Some("witness attach") => {
+                    let seq = id_at(4, "a receipt number")? as i64;
+                    let v = read_small_json(pos(5, "a verdict file")?, "a verdict file")?;
+                    let w = serde_json::from_value(v).map_err(|_| rt("bad_witness".into()))?;
+                    let mut b = Body::open_rw(d).map_err(rt)?;
+                    nxdb::body_witness::attach(&mut b, seq, &w).map_err(rt)?;
+                    print(&nxdb::body_witness::list(&b, seq).map_err(rt)?).map_err(rt)
+                }
+                Some("witness list") => {
+                    let seq = id_at(4, "a receipt number")? as i64;
+                    print(&nxdb::body_witness::list(&Body::open(d).map_err(rt)?, seq).map_err(rt)?).map_err(rt)
+                }
                 // NXDB-58.14: signed embodied packs (nexus-embodb's format, so embodb and the P2P-AI Go reader read
                 // them). Person actions only (no MCP tool, OWASP LLM06). Keys live in --key-dir, never inside the
                 // body; trusted publisher keys come from --trust / --trust-file (deny by default, NIST AC-3);
@@ -2560,8 +2613,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                      task add|dep|next|start|finish|recover|list|checklist or \
                      skill list|compile|suggest|export|import|forget, competence assess|report|record|seed or \
                      trail touch|end|recall|save|get|forget, wait observe|recommend, done register|list|check, \
-                     journal pending|status|approve|undo, vault put|list|forget, saga list|record|rollback or \
-                     pack key|export|verify|import",
+                     journal pending|status|approve|undo, vault put|list|forget, saga list|record|rollback, \
+                     pack key|export|verify|import, advert or witness sign|attach|list",
                 )),
             }
         }
@@ -3088,6 +3141,8 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 max_conns,
                 // NXDB-58.40: pack commons only when asked for; NEXUS_REQUIRE_PQ refuses Ed25519-only packs.
                 packs: args.iter().any(|a| a == "--packs"),
+                // NXDB-58.W2 / W13: body directory and reputation book, only when asked for (NIST CM-7).
+                embodied: args.iter().any(|a| a == "--embodied"),
                 pack_policy: nxdb::body_pack::Policy::from_env(),
                 warn_k: match num::<usize>(args, "--warn-k").map_err(|e| usage(&e))? {
                     None => 0,

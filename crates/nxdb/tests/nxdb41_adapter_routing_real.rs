@@ -99,7 +99,8 @@ fn nxdb41_adapter_routing_on_real_prompts() {
         set.loras.len()
     );
 
-    let sources: [(&str, fn(&Model) -> Vec<String>); 3] = [
+    type Source = (&'static str, fn(&Model) -> Vec<String>);
+    let sources: [Source; 3] = [
         ("name", |m| vec![cut(&m.name)]),
         ("name+trigger", |m| {
             let mut k = vec![cut(&m.name)];

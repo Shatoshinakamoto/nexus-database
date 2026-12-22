@@ -1,0 +1,142 @@
+{
+  "consensus": {
+    "after_one_new_pack_us": 16268.0,
+    "agreed": 100,
+    "cold_ms": 280.5,
+    "entries": 100,
+    "index_rss_kb": 14532,
+    "pack_folder_bytes": 47648243,
+    "packs": 2000,
+    "warm_all": {
+      "n": 60,
+      "p50_us": 16274.6,
+      "p99_us": 16831.1
+    },
+    "warm_one_skill": {
+      "n": 60,
+      "p50_us": 2844.4,
+      "p99_us": 2967.2
+    }
+  },
+  "consensus_accuracy": [
+    {
+      "gateway_rule": {
+        "agreements_found": 16888,
+        "false_agreements": 0,
+        "shows_the_usual_route": 19607
+      },
+      "nxdb_rule": {
+        "agreements_found": 16888,
+        "false_agreements": 0,
+        "shows_the_usual_route": 19607
+      },
+      "real_agreements": 16888,
+      "skills": 20000,
+      "slip_percent": 0
+    },
+    {
+      "gateway_rule": {
+        "agreements_found": 11562,
+        "false_agreements": 444,
+        "shows_the_usual_route": 14663
+      },
+      "nxdb_rule": {
+        "agreements_found": 15210,
+        "false_agreements": 0,
+        "shows_the_usual_route": 19526
+      },
+      "real_agreements": 15210,
+      "skills": 20000,
+      "slip_percent": 10
+    },
+    {
+      "gateway_rule": {
+        "agreements_found": 6047,
+        "false_agreements": 929,
+        "shows_the_usual_route": 9576
+      },
+      "nxdb_rule": {
+        "agreements_found": 12023,
+        "false_agreements": 0,
+        "shows_the_usual_route": 19413
+      },
+      "real_agreements": 12023,
+      "skills": 20000,
+      "slip_percent": 25
+    },
+    {
+      "gateway_rule": {
+        "agreements_found": 1311,
+        "false_agreements": 1025,
+        "shows_the_usual_route": 4371
+      },
+      "nxdb_rule": {
+        "agreements_found": 4950,
+        "false_agreements": 0,
+        "shows_the_usual_route": 18687
+      },
+      "real_agreements": 4950,
+      "skills": 20000,
+      "slip_percent": 50
+    }
+  ],
+  "directory": {
+    "advert_bytes": 2012788,
+    "disk_bytes": 6528977,
+    "find": {
+      "n": 500,
+      "p50_us": 331.6,
+      "p99_us": 454.4
+    },
+    "machines": 4096,
+    "put": {
+      "n": 4096,
+      "p50_us": 131.2,
+      "p99_us": 577.7
+    },
+    "reopen_and_verify_ms": 192.4,
+    "rss_kb": 16600,
+    "wrong_answers": 0
+  },
+  "reputation": {
+    "disk_bytes": 4621791,
+    "log_proof": {
+      "n": 2967,
+      "p50_us": 103.2,
+      "p99_us": 208.2
+    },
+    "outcomes": 4096,
+    "per_machine": 512,
+    "read_score": {
+      "n": 400,
+      "p50_us": 96.6,
+      "p99_us": 161.6
+    },
+    "record": {
+      "n": 4096,
+      "p50_us": 110.6,
+      "p99_us": 246.0
+    },
+    "reopen_and_first_score_ms": 8.2,
+    "wrong_answers": 0
+  },
+  "seed": 61,
+  "witnessed_finish": {
+    "attach": {
+      "n": 300,
+      "p50_us": 171.0,
+      "p99_us": 357.4
+    },
+    "finish_with_witness_rule": {
+      "n": 300,
+      "p50_us": 179.3,
+      "p99_us": 1158.2
+    },
+    "finish_without_witness_rule": {
+      "n": 300,
+      "p50_us": 120.8,
+      "p99_us": 248.1
+    },
+    "unwitnessed_finishes_refused": "300/300"
+  }
+}

@@ -1,0 +1,390 @@
+{
+  "about": "NXDB-58.W2/W3/W5 vectors written by nexus-database crates/nxdb/tests/embodied_network.rs. Test seeds only.",
+  "advert": {
+    "hands_request": {
+      "apps": [
+        "autocad:2026"
+      ],
+      "capabilities": [
+        "browser.page",
+        "desktop.app"
+      ],
+      "devices": [
+        "camera:any",
+        "display:uhd",
+        "keyboard_mouse:any"
+      ],
+      "node_key": "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+      "os": "windows:11",
+      "sandboxes": [
+        "vm"
+      ],
+      "ttl_s": 3600,
+      "witness": true
+    },
+    "signed": {
+      "advert": "{\"v\":1,\"node_key\":\"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c\",\"os\":\"windows:11\",\"capabilities\":[\"browser.page\",\"desktop.app\"],\"apps\":[\"autocad:2026\"],\"sandboxes\":[\"vm\"],\"devices\":[\"camera:any\",\"display:uhd\",\"keyboard_mouse:any\"],\"witness\":true,\"issued_at\":1766000000000,\"expires_at\":1766003600000}",
+      "sig": "e8d4153fdd757b44b8d3c33137386efd2d13d5db789237045395fa188689d4a81a030d5979f51cd8b481acdbe994097467debdd181e8a4bcb8718b6a3aa7c809"
+    }
+  },
+  "consensus": {
+    "k": 5,
+    "packs": [
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"4137fb61417630b7fb380db6a7d79c60d6b99898982b7c29322095b070c5ac83\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"18642c14e34af42b1dbcaded5861983fcb03986d2b1835b5c362f01f3a21d41c\"}",
+        "public_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "c6833b2ffcbf2784f4fc95e9ff9bde050c0bc019e0450b88c597e731cd214352b2c374df29c39a01da065ace60b449a83b79e43da84008eb40b45ec19a56a200"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"4137fb61417630b7fb380db6a7d79c60d6b99898982b7c29322095b070c5ac83\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"18642c14e34af42b1dbcaded5861983fcb03986d2b1835b5c362f01f3a21d41c\"}",
+        "public_key": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "8f3eefee2baf0d871c10f2451478db11c62d5525f5a6e5f4153c38ee6b1eeaff1b13333dc3092b6fba2ffaf1c182ba9bdcadfd35c9016def1a26fc28c239860c"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"4137fb61417630b7fb380db6a7d79c60d6b99898982b7c29322095b070c5ac83\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"18642c14e34af42b1dbcaded5861983fcb03986d2b1835b5c362f01f3a21d41c\"}",
+        "public_key": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "295692891a1cbbbcd2091d6140cd0b744e9f4f4bf4f5e87b07f13028f05745065f55bbb3169b636baa880e47eac12ae00cb2a7648b30c58fc2ec5cf703d7770b"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"4137fb61417630b7fb380db6a7d79c60d6b99898982b7c29322095b070c5ac83\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"18642c14e34af42b1dbcaded5861983fcb03986d2b1835b5c362f01f3a21d41c\"}",
+        "public_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "a06f433d8f12c3b9c4ef7a2e4b392b3dfb57aceba7691a59ec0d885c7d4a62fed41d7ab493bba4c58ad90320545469372a331e8b3a3f73b77417e11408f42e05"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"4137fb61417630b7fb380db6a7d79c60d6b99898982b7c29322095b070c5ac83\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"18642c14e34af42b1dbcaded5861983fcb03986d2b1835b5c362f01f3a21d41c\"}",
+        "public_key": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "c047d8955c0d4a1b4b2bbc90a4fdcc1d1b6aaa54d7bf759f2e242bbaf15bd22a21ecc0a6a0ba222e95071c2728318d58cf54301ee0960ce51c672fb4ece10509"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"185b3fb5132f6844eb7d0c6a5fdb7a7c1ba6603e29bfc932134bf1f7495b2ca3\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"eaaa2efc84caea721f2a388064447103dbd942cd3925c295bc0216471c54625a\"}",
+        "public_key": "8a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:SaveAs\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "ad1096d3147c9d588a104a69274d5d1a29a201325f4aa60721e5488f3058d3dcd7c6ccc9b604d0b174607731f75c00cfb3a28d3d734dcaf2e1b2178a0a956906"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"3e3a8c183cef71f77b41912942486a593c1e02042f839e491a4fca5162cc73c4\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"c40f79d2daa3d69f92be8618c84aba7b4cbc97d0aef1d814bde636eac981c21d\"}",
+        "public_key": "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"find\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:Edit\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Find\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "58f9290146291fa3fb4a65448fe136d711ef78d78eddde32305a81041cffd96b5225e9a33758464e7496d255ecfb61b2f0468f45f31bd10db00e04e421a6630d"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"3e3a8c183cef71f77b41912942486a593c1e02042f839e491a4fca5162cc73c4\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"c40f79d2daa3d69f92be8618c84aba7b4cbc97d0aef1d814bde636eac981c21d\"}",
+        "public_key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"find\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:Edit\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Find\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "7e86c881c512b3ddf799d72e1ca588c7f2c35de1bc991065e7dc6e4a3ed2ab49886de8eeed8286e010d3a0b6f39a0a845fedac8695ea68549f66a6eed7fb250e"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"3e3a8c183cef71f77b41912942486a593c1e02042f839e491a4fca5162cc73c4\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"c40f79d2daa3d69f92be8618c84aba7b4cbc97d0aef1d814bde636eac981c21d\"}",
+        "public_key": "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"find\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:Edit\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Find\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "f2b163c307194003dfa1d5af78a6be29a9779cf796f25d3880356d9d7070359a77ee5404fd8597fa85fb7147e56f32352458dc5de3dee2123dbc11401087e50c"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"3e3a8c183cef71f77b41912942486a593c1e02042f839e491a4fca5162cc73c4\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"c40f79d2daa3d69f92be8618c84aba7b4cbc97d0aef1d814bde636eac981c21d\"}",
+        "public_key": "0beef5a9e679e6a3e134fe27837bff32c7cb5f5d44ea09bcb0e542bad6a4c0cc",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"find\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:Edit\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Find\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "0d440a8525010b2881afaeb714ea4b1ad14ed7f9a2c01f1cb17971a4bfd7f7172d76218d13945cc47f4d13d7d75085252a6a3ee3d17a4698153bb46c6f64ea04"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"3e3a8c183cef71f77b41912942486a593c1e02042f839e491a4fca5162cc73c4\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"c40f79d2daa3d69f92be8618c84aba7b4cbc97d0aef1d814bde636eac981c21d\"}",
+        "public_key": "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"find\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:Edit\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Find\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "d41d4e983958ca4178bd56e8b5121aaa06d07c4ce4a48f556ee79fb0884e85da51c1a20142d71de151dbca5ebf4da09e02f4d3755745a541453887937063530c"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":515,\"sha256\":\"3c86d2af1a887c6cf1f1e3ff8199f66674c91439e925e978cd1fb993aef8f57e\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"2406615a84b814820c0e9af9a88f5fce5e80c8db4877b232ec0899d201814f08\"}",
+        "public_key": "5c9c6df261c9cb840475776aaefcd944b405328fab28f9b3a95ef40490d3de84",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"find\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:Edit\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Find\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Next\"},\"expect_from\":\"s2\",\"expect_to\":\"s3\",\"param\":null}]}}]}"
+        },
+        "signature": "facc473a56be1cca8146dd55f26d5dcb24773839ada76916992d711e248c081971c1102867a4f8b60909789e3b5a47edcc79483e36d12dfe846e95f0b3309002"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"0d1dc7b7a5033b0a2d99a4fec58ca2b465c792f6e21775b76f1954dfd2f4df10\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"51cd34e702e27f3554c78f42f7aa89ba41f034c6371cb0fe4ba6250790298232\"}",
+        "public_key": "d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"zoom\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:View\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Zoom\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "3ade9f000d0b0cf829648bcb7509381a0a95e06e076d1d32c288cff5cca0a073018bce673a1aed6d08ff373f839416a8e5312d55ab5dfff9d976fc1c692cbb0b"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"0d1dc7b7a5033b0a2d99a4fec58ca2b465c792f6e21775b76f1954dfd2f4df10\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"51cd34e702e27f3554c78f42f7aa89ba41f034c6371cb0fe4ba6250790298232\"}",
+        "public_key": "511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"zoom\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:View\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Zoom\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "9c6eca878469548b334c543d60c0e07017d64b0f21d4f78e7860b8b973ee7eca8dca31c01ce4d156a6a815076d83fe1d3eb8c9757e52c41192bf80ae2240500f"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"0d1dc7b7a5033b0a2d99a4fec58ca2b465c792f6e21775b76f1954dfd2f4df10\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"51cd34e702e27f3554c78f42f7aa89ba41f034c6371cb0fe4ba6250790298232\"}",
+        "public_key": "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"zoom\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:View\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Zoom\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "b70dc2cc0221e9879fa2789e8f974a720b311d832befd7b3c3ec323cfdb232e305d0b82aa5d12748e353ca1ce8a1ca001f0f26a2ffa06cc0ddc8fac1667c4b0c"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":415,\"sha256\":\"0d1dc7b7a5033b0a2d99a4fec58ca2b465c792f6e21775b76f1954dfd2f4df10\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"51cd34e702e27f3554c78f42f7aa89ba41f034c6371cb0fe4ba6250790298232\"}",
+        "public_key": "53470962558a6e0839022ae65c6b2723b32772e5c0c5f4776cb8e6a3e10ba2f3",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"zoom\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:View\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Zoom\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "edc1456c4e96a1546198d390fe017387658a1b4f7fc4b8ab018fcf357a4b81e9cd76299aec0f1cd29f1e277955d6a354dd6f6dcd4866b2a68914d68a34ea690c"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"33f59f22d961a77b5cd3df755fda3d1be1b7083f142113c273e24e4c507f31fc\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"344ff9265e2d884413174935cbd4d58509af823ac5462b6dd9cdb9e6221fb35b\"}",
+        "public_key": "31f3322d4923d36c41c109bdb0099193187bed99942096e4926a24c77efd0d2f",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"zoom\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:View\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Plus\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "c14ace47b43137798c881a0b235e33c3c80bff4b35285477f1f04c8fd00aae5f544bf27e44a6ddc7709f45a6029c1eb46cf133c4686e19eac75cee6c41313500"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":417,\"sha256\":\"32b4670e4168b499b27a30fe7f037b20866ce843c9eee7467c731c0694b2a65a\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"36783904c78760544fe861fb87fe1bdd4e1721107002f1d4804bcc5dc47daab5\"}",
+        "public_key": "64c30815ff26d5c4aff8e11274a38ed6dd0553049da4c10372a9575b7a776909",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"zoom\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"button:Lens\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"menu:Zoom\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "1625fa1a1f9521392d861b3cc1a98cf9d2facc9ad3fe6f8c26e39be82e74a508be088af3ee4d35600b114e6efc37d28593972b6c116f793377b6f86480c6d60c"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":419,\"sha256\":\"3803283ee295a4e0dc4eeabcb8c3bfbe5021bff29295569b10c6bedace921d92\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"69edffb7ed056859969b9713b693de083a6c3507fa7eef32c4430648e6ad8dfe\"}",
+        "public_key": "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"print\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Print\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "a6bc92f592812ad90e165136873147fe0b65d7191fef25d1b045ca1b0693d8f02bc72b851d997924d61fec1db20357eb914033aad633155093dfd56ca5740100"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":419,\"sha256\":\"3803283ee295a4e0dc4eeabcb8c3bfbe5021bff29295569b10c6bedace921d92\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"69edffb7ed056859969b9713b693de083a6c3507fa7eef32c4430648e6ad8dfe\"}",
+        "public_key": "4ed32f63bf35f0eeefcb25f28a2e1fbdc873ae2835671b0c9460f5f12e4556a8",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"print\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Print\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "a36fad821832fdd7d7fc0eab99492102bfe32dc21ac9eb3cbaa085ceb3069b3a6395645e45786755eb0e3dfe892db8ea456a0147c3a6e0583b36f226e8720508"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":419,\"sha256\":\"3803283ee295a4e0dc4eeabcb8c3bfbe5021bff29295569b10c6bedace921d92\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"69edffb7ed056859969b9713b693de083a6c3507fa7eef32c4430648e6ad8dfe\"}",
+        "public_key": "884b8857f4eaa1613c61504db34d4beaf346517a0e31de3cddd4d9b4201d9d0b",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"print\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Print\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "d97116e43b5f838986559b2086e334f387cd1e62add9d835944e402df467ae3dbf2095fd6bd52a06007194af96a9380bc90070e82f4bcaa1572c7af0c1902706"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1766000000000,\"apps\":[\"notepad\"],\"segments\":[{\"name\":\"skills\",\"bytes\":419,\"sha256\":\"3803283ee295a4e0dc4eeabcb8c3bfbe5021bff29295569b10c6bedace921d92\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"69edffb7ed056859969b9713b693de083a6c3507fa7eef32c4430648e6ad8dfe\"}",
+        "public_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+        "segments": {
+          "skills": "{\"skills\":[{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"skill\":{\"app\":\"notepad\",\"goal_state\":\"g\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"print\",\"params\":[],\"start_state\":\"s0\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"menu:File\"},\"expect_from\":\"s0\",\"expect_to\":\"s1\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Print\"},\"expect_from\":\"s1\",\"expect_to\":\"s2\",\"param\":null}]}}]}"
+        },
+        "signature": "f110c1684b0826e8bc60026a966d0b392735daaa7198d73765902f0ce274cb4e9969b8b3946acc0b591972ce9dff1defac690fd1e8fe18d912b403dd6cf1d708"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v2\",\"created_at\":1766000000000,\"apps\":[\"forms\"],\"segments\":[{\"name\":\"recipes\",\"bytes\":257,\"sha256\":\"eb5bc811d3538389d890d7aafa55b1ce18b0b718f1f5dc0928c268fd678b8919\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8a3ef30b182264c484152890cea65802c9794c4567905ee8b24ad49ade2ce12e\"}",
+        "public_key": "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565",
+        "segments": {
+          "recipes": "{\"recipes\":[{\"app\":\"forms\",\"contributors\":3,\"doc_kinds\":[\"form\"],\"name\":\"renew-card\",\"steps\":[{\"checkpoint\":false,\"needs\":[],\"text\":\"Open the renewal form\"},{\"checkpoint\":false,\"needs\":[],\"text\":\"Check the summary before sending\"}],\"title\":\"Renew a card\"}]}"
+        },
+        "signature": "d0e168a4e410049d507c7055cbc6210f40642d9b105cd670be5fb131e07ce03eaf412df8eb9f86ea773981cd72ba1b3d8c577648eed4f29387023a935fa82604"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v2\",\"created_at\":1766000000000,\"apps\":[\"forms\"],\"segments\":[{\"name\":\"recipes\",\"bytes\":257,\"sha256\":\"eb5bc811d3538389d890d7aafa55b1ce18b0b718f1f5dc0928c268fd678b8919\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8a3ef30b182264c484152890cea65802c9794c4567905ee8b24ad49ade2ce12e\"}",
+        "public_key": "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
+        "segments": {
+          "recipes": "{\"recipes\":[{\"app\":\"forms\",\"contributors\":3,\"doc_kinds\":[\"form\"],\"name\":\"renew-card\",\"steps\":[{\"checkpoint\":false,\"needs\":[],\"text\":\"Open the renewal form\"},{\"checkpoint\":false,\"needs\":[],\"text\":\"Check the summary before sending\"}],\"title\":\"Renew a card\"}]}"
+        },
+        "signature": "88e5c336411997cc41c14635208f3dc511f4422a943318c8ef94d1ac9bf966b0dd5874422665c6806bfa18f19f59954fa9300c5dd6c342a3f19795e178ec8507"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v2\",\"created_at\":1766000000000,\"apps\":[\"forms\"],\"segments\":[{\"name\":\"recipes\",\"bytes\":257,\"sha256\":\"eb5bc811d3538389d890d7aafa55b1ce18b0b718f1f5dc0928c268fd678b8919\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8a3ef30b182264c484152890cea65802c9794c4567905ee8b24ad49ade2ce12e\"}",
+        "public_key": "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff",
+        "segments": {
+          "recipes": "{\"recipes\":[{\"app\":\"forms\",\"contributors\":3,\"doc_kinds\":[\"form\"],\"name\":\"renew-card\",\"steps\":[{\"checkpoint\":false,\"needs\":[],\"text\":\"Open the renewal form\"},{\"checkpoint\":false,\"needs\":[],\"text\":\"Check the summary before sending\"}],\"title\":\"Renew a card\"}]}"
+        },
+        "signature": "debbb61513d68ff6a9400505480e6f1d864daf58c414c4535580398e88ba5113787519552c26d81b22f74a66402d544c939d7a59e4af908453e2ab47fdb7c001"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v2\",\"created_at\":1766000000000,\"apps\":[\"forms\"],\"segments\":[{\"name\":\"recipes\",\"bytes\":242,\"sha256\":\"d914eef73548bd3e2191fa9c35fdb0f17236a31ec216fa1f43bcfa7f7be1d8d9\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"5e7c0911b2c4853ae26f820fbea0e37af9f984ad16cd18906635a532505f6646\"}",
+        "public_key": "9475c6cf0eda34057528d8694781ecc92ad639d7e2bd27761ed3ef74924beb07",
+        "segments": {
+          "recipes": "{\"recipes\":[{\"app\":\"forms\",\"contributors\":3,\"doc_kinds\":[\"form\"],\"name\":\"renew-card\",\"steps\":[{\"checkpoint\":false,\"needs\":[],\"text\":\"Open the renewal form\"},{\"checkpoint\":false,\"needs\":[],\"text\":\"Print the receipt\"}],\"title\":\"Renew a card\"}]}"
+        },
+        "signature": "1df90c30a98fc051474663180ea95f9a62b44da8115d6db0f873252ba81155ae0d182cb83f8c664004a8aa1f699d79133b269d243fbf2836bdc8c4312cafe30a"
+      },
+      {
+        "head": "{\"format\":\"nexus-embodb-pack-v2\",\"created_at\":1766000000000,\"apps\":[\"forms\"],\"segments\":[{\"name\":\"recipes\",\"bytes\":242,\"sha256\":\"d914eef73548bd3e2191fa9c35fdb0f17236a31ec216fa1f43bcfa7f7be1d8d9\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"5e7c0911b2c4853ae26f820fbea0e37af9f984ad16cd18906635a532505f6646\"}",
+        "public_key": "a87b8a99bd88a69686c994a80b629d8154871aa295540834c01d79f4f916502f",
+        "segments": {
+          "recipes": "{\"recipes\":[{\"app\":\"forms\",\"contributors\":3,\"doc_kinds\":[\"form\"],\"name\":\"renew-card\",\"steps\":[{\"checkpoint\":false,\"needs\":[],\"text\":\"Open the renewal form\"},{\"checkpoint\":false,\"needs\":[],\"text\":\"Print the receipt\"}],\"title\":\"Renew a card\"}]}"
+        },
+        "signature": "086b76cb79ddb646ac21a1349d338860ba6b035f393b25cd058f18440eee88e154b195208b1e16bd0cb23a3689c4d7733127919489ff1773a428cd2b06c54d06"
+      }
+    ],
+    "recipes": [
+      {
+        "agreed": false,
+        "agreeing": 3,
+        "app": "forms",
+        "k": 5,
+        "kind": "recipes",
+        "name": "renew-card",
+        "publishers": 5,
+        "score": 0.0,
+        "steps": [
+          {
+            "agree": 5,
+            "agreed": true,
+            "n": 1,
+            "of": 5,
+            "step": "Open the renewal form"
+          },
+          {
+            "agree": 3,
+            "agreed": false,
+            "disputed": true,
+            "n": 2,
+            "of": 5,
+            "step": "Check the summary before sending"
+          }
+        ]
+      }
+    ],
+    "skills": [
+      {
+        "agreed": true,
+        "agreeing": 5,
+        "app": "notepad",
+        "k": 5,
+        "kind": "skills",
+        "name": "find",
+        "publishers": 6,
+        "score": 0.0,
+        "steps": [
+          {
+            "agree": 6,
+            "agreed": true,
+            "n": 1,
+            "of": 6,
+            "step": "click menu:Edit"
+          },
+          {
+            "agree": 6,
+            "agreed": true,
+            "n": 2,
+            "of": 6,
+            "step": "click menu:Find"
+          }
+        ]
+      },
+      {
+        "agreed": true,
+        "agreeing": 5,
+        "app": "notepad",
+        "k": 5,
+        "kind": "skills",
+        "name": "save",
+        "publishers": 6,
+        "score": 0.0,
+        "steps": [
+          {
+            "agree": 6,
+            "agreed": true,
+            "n": 1,
+            "of": 6,
+            "step": "click menu:File"
+          },
+          {
+            "agree": 5,
+            "agreed": true,
+            "n": 2,
+            "of": 6,
+            "step": "click button:Save"
+          }
+        ]
+      },
+      {
+        "agreed": false,
+        "agreeing": 4,
+        "app": "notepad",
+        "k": 5,
+        "kind": "skills",
+        "name": "zoom",
+        "publishers": 6,
+        "score": 0.0,
+        "steps": [
+          {
+            "agree": 5,
+            "agreed": true,
+            "n": 1,
+            "of": 6,
+            "step": "click menu:View"
+          },
+          {
+            "agree": 5,
+            "agreed": true,
+            "n": 2,
+            "of": 6,
+            "step": "click menu:Zoom"
+          }
+        ]
+      }
+    ]
+  },
+  "witness": [
+    {
+      "node_key": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "sig": "7c7984b135b2e948cf25d4c4c00cc26bec91253ed1e9a8257af46f131de4a14785bd619eb8fa24fec6513153d2707a6b7f63faac2fae36e36db06e16ad9e210e",
+      "statement": {
+        "criterion": {
+          "kind": "page_contains",
+          "url": "https://example.org/status?a=1&b=2",
+          "value": "Order <saved> & \"ok\"   été"
+        },
+        "receipt": "de84f16f82e8cf8c184f7883460865481ba6f1fa5b48c3ae4e75b9e9786a6b03",
+        "task": "ht_0123456789abcdef",
+        "verdict": "confirmed"
+      }
+    },
+    {
+      "node_key": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+      "sig": "ff99f7fb80cff6abfe7c5d54227407ff951704f09639722427f1d6b3a73971cc75a62edfd60c6d79932ea0ddf8fb454eceef2a5c219ae96ebd5cf348e6f1b207",
+      "statement": {
+        "criterion": {
+          "kind": "page_contains",
+          "url": "https://example.org/status?a=1&b=2",
+          "value": "Order <saved> & \"ok\"   été"
+        },
+        "receipt": "de84f16f82e8cf8c184f7883460865481ba6f1fa5b48c3ae4e75b9e9786a6b03",
+        "task": "ht_0123456789abcdef",
+        "verdict": "rejected"
+      }
+    }
+  ]
+}

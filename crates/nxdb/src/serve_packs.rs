@@ -101,7 +101,7 @@ pub(crate) fn write_new(dir: &Path, dest: &Path, bytes: &[u8]) -> Result<(), &'s
 }
 
 /// Ids of the stored packs, sorted.
-fn ids(root: &Path) -> Vec<String> {
+pub(crate) fn ids(root: &Path) -> Vec<String> {
     let Ok(rd) = fs::read_dir(dir(root)) else {
         return Vec::new();
     };

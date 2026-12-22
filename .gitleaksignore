@@ -8,3 +8,8 @@ crates/nxdb/tests/data/receipt-log-vector.json:generic-api-key:14
 crates/nxdb/src/lessons_text.rs:generic-api-key:385
 60501eac5e502bf705e708578bb2139d3cf915f6:crates/nxdb/src/lessons_text.rs:generic-api-key:385
 2f5c3a412e45e364a257c422400b0b9a29bf73a4:crates/nxdb/src/lessons_text.rs:generic-api-key:375
+# embodied-network-vectors.json: `node_key` values are PUBLIC Ed25519 keys of fixed test seeds (7*32, 8*32) written by
+# crates/nxdb/tests/embodied_network.rs; a public key is not a secret (reviewed 2026-12-22, NXDB-58.W2/W5).
+crates/nxdb/tests/data/embodied-network-vectors.json:generic-api-key:17
+crates/nxdb/tests/data/embodied-network-vectors.json:generic-api-key:362
+crates/nxdb/tests/data/embodied-network-vectors.json:generic-api-key:376

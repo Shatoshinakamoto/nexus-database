@@ -88,6 +88,12 @@ pub mod body_doctwin;
 pub mod body_episodes;
 pub mod body_world;
 pub mod body_receipts;
+/// NXDB-58.W5: witness verdicts co-signing a body's receipts (P2P-AI ENW-5 bytes).
+pub mod body_witness;
+/// NXDB-58.W2: signed body adverts from the body schema, and the directory that finds them (ENW-2).
+pub mod body_directory;
+/// NXDB-58.W13: reputation from outcomes whose receipts are proven in the receipt log (ENW-13).
+pub mod body_reputation;
 pub mod body_effector;
 pub mod bundle;
 pub mod body_skills;
@@ -170,6 +176,10 @@ pub mod safeguard_signing;
 pub mod self_train;
 pub mod serve;
 pub mod serve_packs;
+/// NXDB-58.W3: skills and recipes k publishers agree on, over the pack commons (ENW-3).
+pub mod serve_consensus;
+/// NXDB-58.W2/W13 routes of `nxdb serve --embodied`: body directory and reputation.
+pub mod serve_embodied;
 /// Audit 2026-12-19: per-tenant isolation and quotas for `nxdb serve` (tenants file of token digests).
 pub mod serve_tenants;
 pub mod serve_votes;

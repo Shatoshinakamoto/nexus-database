@@ -118,7 +118,8 @@ pub fn valid_key(k: &str) -> bool {
     hex_bytes(k, 64).is_some()
 }
 
-fn ed25519_ok(key_hex: &str, msg: &[u8], sig_hex: &str) -> bool {
+/// Ed25519 check of a hex key and signature (lowercase, exact length); false on any malformed input.
+pub(crate) fn ed25519_ok(key_hex: &str, msg: &[u8], sig_hex: &str) -> bool {
     let (Some(pk), Some(sig)) = (hex_bytes(key_hex, 64), hex_bytes(sig_hex, 128)) else {
         return false;
     };
@@ -219,6 +220,75 @@ pub fn verify_consistency(
     fr == *first_root && sr == *second_root && sn == 0
 }
 
+/// RFC 9162 section 2.1.3.2: is receipt digest `digest` leaf `index` of the tree of `size` leaves with `root`?
+/// (NXDB-58.W13; same function as P2P-AI `receiptlog.VerifyInclusion`.)
+pub fn verify_inclusion(digest: &[u8; 32], index: u64, size: u64, root: &[u8; 32], proof: &[[u8; 32]]) -> bool {
+    if index >= size || proof.len() > MAX_PROOF {
+        return false;
+    }
+    let (mut fn_, mut sn) = (index, size - 1);
+    let mut r = merkle_root(std::slice::from_ref(digest));
+    for p in proof {
+        if sn == 0 {
+            return false;
+        }
+        if fn_ & 1 == 1 || fn_ == sn {
+            r = node(p, &r);
+            while fn_ & 1 == 0 && fn_ != 0 {
+                fn_ >>= 1;
+                sn >>= 1;
+            }
+        } else {
+            r = node(&r, p);
+        }
+        fn_ >>= 1;
+        sn >>= 1;
+    }
+    sn == 0 && r == *root
+}
+
+/// Decodes a list of 64-hex hashes (at most 64), as proofs are sent.
+pub(crate) fn proof_hashes(p: &[String]) -> Option<Vec<[u8; 32]>> {
+    (p.len() <= MAX_PROOF).then(|| p.iter().map(|h| hash32(h)).collect())?
+}
+
+/// One 64-hex hash as bytes.
+pub(crate) fn hash_of(s: &str) -> Option<[u8; 32]> {
+    hash32(s)
+}
+
+/// The root of the log at `size` leaves as THIS server witnessed it: from the held head or the kept history, each
+/// checked again with the pinned key. `None` when no head of that size was witnessed.
+///
+/// # Errors
+/// `io` (unreadable files), `bad_head` / `wrong_key` (a held head no longer verifies).
+pub fn root_at(root: &Path, size: u64, log_key: &str) -> Result<Option<[u8; 32]>, &'static str> {
+    if let Some(h) = latest_head(root)? {
+        if h.sth.size == size {
+            return verify_head(&h, log_key).map(Some);
+        }
+    }
+    let p = dir(root).join("receipt-heads.jsonl");
+    match std::fs::symlink_metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(m) if m.file_type().is_file() && m.len() <= MAX_HISTORY_BYTES + 4096 => {}
+        _ => return Err("io"),
+    }
+    let text = std::fs::read_to_string(&p).map_err(|_| "io")?;
+    let tag = format!("\"size\":{size},");
+    for line in text.lines().filter(|l| l.contains(&tag)) {
+        // A torn last line (crash while appending) does not parse and is skipped; it proves nothing.
+        let Ok(h) = serde_json::from_str::<SignedTreeHead>(line) else {
+            continue;
+        };
+        if h.sth.size == size {
+            // SECURITY: only heads the pinned key signed count, whatever is on disk (CWE-345).
+            return verify_head(&h, log_key).map(Some);
+        }
+    }
+    Ok(None)
+}
+
 fn read_json<T: for<'de> Deserialize<'de>>(p: &Path, cap: u64) -> Result<Option<T>, &'static str> {
     match std::fs::symlink_metadata(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -303,6 +373,24 @@ pub fn post_head(root: &Path, body: &[u8], log_key: &str) -> Result<(SignedTreeH
 /// `io`.
 pub fn revocations(root: &Path) -> Result<Option<RevocationDoc>, &'static str> {
     read_json(&dir(root).join("revocations.json"), (MAX_LIST_BODY + 1024) as u64)
+}
+
+/// Length and time of the held revocation file, to notice a newer list without reading it (NXDB-58.W2).
+pub(crate) fn revocations_stamp(root: &Path) -> (u64, Option<std::time::SystemTime>) {
+    std::fs::metadata(dir(root).join("revocations.json")).map_or((0, None), |m| (m.len(), m.modified().ok()))
+}
+
+/// The machine keys the held list revokes, after checking the master's signature (empty when no list is held).
+///
+/// # Errors
+/// `io`, `bad_list` (the held file does not verify: fail closed).
+pub fn revoked_keys(root: &Path, key: &str) -> Result<std::collections::BTreeSet<String>, &'static str> {
+    let Some(doc) = revocations(root)? else {
+        return Ok(Default::default());
+    };
+    verify_revocations(&doc, key)?;
+    let l: RevocationList = serde_json::from_str(&doc.list).map_err(|_| "bad_list")?;
+    Ok(l.keys.into_iter().collect())
 }
 
 /// Checks a revocation document against the pinned key; returns (issued_at, number of scopes, number of keys).
@@ -424,6 +512,16 @@ mod tests {
                 assert!(!verify_consistency(a, b, &ra, &rb, &bad));
             }
             assert!(a == b || !verify_consistency(a, b, &rb, &rb, &p));
+        }
+        // Inclusion (NXDB-58.W13): every proof holds for its own leaf and fails for another leaf, size or root.
+        for c in v["inclusion"].as_array().unwrap() {
+            let (i, n) = (c["index"].as_u64().unwrap(), c["size"].as_u64().unwrap());
+            let p = proof_hashes(&serde_json::from_value::<Vec<String>>(c["proof"].clone()).unwrap()).unwrap();
+            let (leaf, root) = (&leaves[i as usize], &roots[n as usize - 1]);
+            assert!(verify_inclusion(leaf, i, n, root, &p), "leaf {i} of {n}");
+            assert!(!verify_inclusion(&[7; 32], i, n, root, &p));
+            assert!(!verify_inclusion(leaf, i, n, &[7; 32], &p));
+            assert!(!verify_inclusion(leaf, n, n, root, &p));
         }
         // The vector's signed head verifies with its key only.
         let h: SignedTreeHead = serde_json::from_value(v["sth"].clone()).unwrap();

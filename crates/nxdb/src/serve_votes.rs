@@ -270,6 +270,17 @@ pub fn tally(root: &Path, id: &str) -> Result<Tally, &'static str> {
     Ok(tally_of(id, book.get(id)))
 }
 
+/// The score of every pack somebody voted on (NXDB-58.W3).
+///
+/// # Errors
+/// `io` (unreadable votes file).
+pub(crate) fn scores(root: &Path) -> Result<std::collections::HashMap<String, f64>, &'static str> {
+    Ok(load(root)?
+        .iter()
+        .map(|(id, v)| (id.clone(), tally_of(id, Some(v)).score))
+        .collect())
+}
+
 /// One early warning: the newest app version on which at least k distinct voters reported, at least half failing,
 /// while the pack worked (ok votes) on another version.
 #[derive(Debug, Clone, Serialize, PartialEq)]

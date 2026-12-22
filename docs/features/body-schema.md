@@ -54,6 +54,7 @@ serde and serde_json, already pinned; no new dependency (2026-12-19).
 
 ## 6. Limitations and known risks
 
+* A profile leaves the machine only as coarse classes in an advert the owner signs ([embodied-network.md](embodied-network.md)).
 * Disk on the bench (4,000 metrics): 723-732 KB against embodb's 53-57 KB; 168 KB after `Body::trim`.
 * Metrics are only as good as the executor's measurement of where a click landed.
 

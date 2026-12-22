@@ -3721,6 +3721,13 @@ impl Body {
         // As embodb: the proof is checked first; an unmet rule leaves the task running.
         body_done::check_type(&ty)?;
         let spec = self.fac.0.done_spec(&ty)?.ok_or("unknown_task_type")?;
+        // SECURITY: NXDB-58.W5 - witness verdicts come from this body's own checked records, never from the caller.
+        let supplied = if spec.needs_witness() {
+            crate::body_witness::supply(self.fac.0.records()?, id, &spec, proof)?
+        } else {
+            None
+        };
+        let proof = supplied.as_ref().unwrap_or(proof);
         let rep = body_done::evaluate_spec(&spec, proof);
         if !rep.passed {
             return Err("criteria_unmet".into());

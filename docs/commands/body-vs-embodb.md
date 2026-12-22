@@ -113,6 +113,12 @@ for s in 59 60 61; do p=$(mktemp -d); /tmp/bodybench-target/release/packs --seed
 
 Results: [research/nxdb58-packs.md](../research/nxdb58-packs.md).
 
+**Binary `network` (NXDB-58.W2/W3/W5/W13):** directory, consensus, witnessed finish and reputation (no embodb side; the
+gateway's old consensus rule is rebuilt for the accuracy part). Flags: `--dir NEW-FOLDER` (required, removed at the end),
+`--seed N` (59), `--bodies N` (4096, the most), `--packs N` (2000), `--outcomes N` (4096), `--trials N` (20000 per slip
+rate). `--index ROOT` is used by the program itself to read the index's memory in a fresh process. JSON on stdout.
+Results: [research/nxdb58-network-records.md](../research/nxdb58-network-records.md).
+
 **Security of `--code-tree`:** the tree is copied (regular files only) into the new scratch folder and every edit and
 undo runs on the copy; the output holds counts and timings only, never source text or symbol names.
 

@@ -62,6 +62,7 @@ ring (Ed25519), sha2, serde, serde_json: pinned nxdb dependencies. No new depend
 
 ## 6. Limitations and known risks
 
+* A receipt says what this machine did, not that it worked: a second machine can sign a verdict over it ([embodied-network.md](embodied-network.md)).
 * The signing key file is the trust root: protect it as nxdb's other keys (owner-only file).
 * `verify_all` reads every receipt (linear in the log).
 * Receipts count against the body's 500,000-entry cap; there is no rotation yet.

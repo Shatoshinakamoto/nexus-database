@@ -2,6 +2,22 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-58.W2, W3, W5, W13: network records of embodied bodies
+
+### Added
+- `body_directory.rs` (W2): signed, coarse machine adverts and a directory; `nxdb body advert`; `GET/POST /v1/bodies`.
+- `serve_consensus.rs` (W3): skills and recipes at least k publishers share, `GET /v1/pack-consensus` (with `--packs`).
+- `body_witness.rs` (W5): second-machine verdicts over receipts, `nxdb body witness sign|attach|list`, done rule `witnessed`.
+- `body_reputation.rs` (W13): counts and score from receipts proven in the witnessed log, `GET/POST /v1/reputation`.
+- `nxdb serve --embodied` (off by default), `NxdbClient::{advertise, find_bodies, pack_consensus, report, reputation}`,
+  `serve_witness::{verify_inclusion, root_at, revoked_keys}`.
+- Shared vector `crates/nxdb/tests/data/embodied-network-vectors.json`, tests `tests/embodied_network.rs`, bench binary
+  `network`, feature page embodied-network.md, study nxdb58-network-records.md.
+
+### Changed
+- A body whose rules use `witnessed` is refused by older builds (unknown rule, fail closed).
+- `tests/nxdb41_adapter_routing_real.rs`: a type alias, so clippy 1.97 passes again.
+
 ## 2026-12-22 — NXDB-47/49: `nxdb lineage` CLI and soft-metadata merges
 
 ### Added

@@ -1,5 +1,20 @@
 # Security log
 
+## 2026-12-22 — Network records: adverts, consensus, witnessed done, reputation (NXDB-58.W2/W3/W5/W13)
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-294, CWE-345, CWE-347, CWE-359, CWE-770, OWASP LLM06
+- **Severity:** new opt-in surface, no known vulnerability; no CVSS
+- **Affected:** `body_directory.rs`, `body_witness.rs`, `body_reputation.rs`, `serve_consensus.rs`, `serve_embodied.rs`, `serve.rs`, `serve_witness.rs`, `body_done.rs`, `body.rs`
+- **What changed:** new routes behind `--embodied` / `--packs`; a done rule that needs a second machine's signed verdict; a
+  score that counts a receipt only with a log inclusion proof and only once. Two faults of the P2P-AI gateway were found
+  while matching it and are not repeated here: a list reported as agreed that nobody published, and one logged receipt
+  counted for many tasks.
+- **Why it is secure now:** signatures over exact or rebuilt bytes, checked again by the reader; caller claims about
+  witnesses dropped; nothing below k publishers; admin-only reporting (NIST AC-3, AC-6, AU-10, CM-7).
+- **Verification:** `cargo test -p nxdb --tests --examples`, clippy `-D warnings`, `cargo audit`, gitleaks (2026-12-22, all
+  pass); shared vector also checked by P2P-AI Go tests. Accepted risk: distinct keys can be one person (Sybil), so both
+  consensus and score are signals, never trust.
+
 ## 2026-12-22 — Soft-metadata merge allow-list and `nxdb lineage` CLI
 - **Type:** hardening
 - **CVE / CWE / advisory:** none (CWE-20, CWE-682, CWE-345, CWE-400 considered)

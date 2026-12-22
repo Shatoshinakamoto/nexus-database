@@ -150,7 +150,8 @@ value = its spec `{"task_type": <the key>, "rules": [rule, ...]}` with 1..32 rul
 `{"kind": "file_hash_present", "expected_sha256": null | 64 hex}`, `{"kind": "command_exit_zero"}`,
 `{"kind": "setting_readback", "key": 1..128 printable bytes, "expected_value": null | 1..1024 printable bytes}`,
 `{"kind": "receipt_present"}`, `{"kind": "custom_bool", "field": 1..64 printable bytes}` (nexus-embodb's JSON;
-unknown fields refused). At most 1,000 keys. A keyed `done_check` (and the type lookup of `task_add` / a checked
+unknown fields refused) and, NXDB only (NXDB-58.W5), `{"kind": "witnessed", "keys": [1..16 Ed25519 keys], "min": 1..3}`.
+The format version did not change for it: a build that does not know the rule refuses the spec (fail closed). At most 1,000 keys. A keyed `done_check` (and the type lookup of `task_add` / a checked
 finish) reads the key's block and applies the waiting `done_register` records for that type (the last wins); a record
 whose text starts `{"k":"done_register","spec":{"task_type":"<t>"` with no escapes and names another type is
 skipped (serde refuses a second `k`, `spec` or `task_type`); any other form is parsed. Skipped records are checked when

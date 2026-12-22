@@ -83,6 +83,11 @@ A cron job on the operator's side posts the master's current head (`GET /v1/rece
 `/v1/receipts/consistency?first=<held size>&second=<new size>` on the master) and its list
 (`GET /v1/embodied/revocations`). The witness never contacts the master itself (no outbound requests, no SSRF).
 
+### Embodied network records (NXDB-58.W2, W3, W13)
+
+`--embodied` adds `/v1/bodies` and `/v1/reputation`; `--packs` adds `/v1/pack-consensus`. Routes, events and controls:
+[embodied-network.md](embodied-network.md).
+
 ### Tenants (audit 2026-12-19)
 
 `nxdb serve <store> --tenants tenants.json` serves several isolated tenants from one process
@@ -91,7 +96,7 @@ A cron job on the operator's side posts the master's current head (`GET /v1/rece
 1. Is admitted against the tenant's quotas: requests in flight, then requests per minute. Either refusal returns 429.
 2. Is routed only to the per-folder routes, `GET`/`POST /v1/snapshot/query`, `POST /v1/chat/completions` and
    `GET /v1/partitions/...`, inside the tenant's own folder. The folder comes from the token, never from the request.
-3. Gets `403 forbidden` on the server-wide routes (`/v1/packs*`, `/v1/pack-warnings`, `/v1/receipt-heads`,
+3. Gets `403 forbidden` on the server-wide routes (`/v1/packs*`, `/v1/pack-warnings`, `/v1/pack-consensus`, `/v1/bodies`, `/v1/reputation*`, `/v1/receipt-heads`,
    `/v1/revocations`), even with an admin tenant token. Other paths get 404.
 4. Is charged its response bytes. A response that would pass the hourly byte quota becomes `429 tenant byte quota
    exceeded`.

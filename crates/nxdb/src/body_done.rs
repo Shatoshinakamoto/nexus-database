@@ -3,7 +3,8 @@
 // Purpose: NXDB-58.32 (EMB-32 of nexus-embodb carried into NXDB, plan section 2.16): done criteria of an embodied
 //          agent, kept in the body spine (body.rs). A task type (`patch-file`, `app:settings`) gets a list of proof
 //          rules: a file hash present (optionally equal to an expected SHA-256), a command that exited 0, a setting
-//          read back (optionally with an expected value), a receipt present, or a named check true. A task is
+//          read back (optionally with an expected value), a receipt present, a named check true, or (NXDB-58.W5) the
+//          task's last receipt co-signed by pinned witness machines (body_witness.rs). A task is
 //          finished as done only when a proof meets every rule of its type (`Body::task_finish_checked`). The rules,
 //          labels, report and limits are nexus-embodb's `done_criteria.rs`; NXDB adds: a task can carry its type
 //          (`task_add` with a done type), and such a task can then never be finished as done without a passing
@@ -15,7 +16,7 @@
 //   - Allow-listed task types (1..64 of `A-Z a-z 0-9 . _ : -`), 1..32 rules, printable bounded keys, fields and
 //     expected values, expected hashes 64 hex (CWE-20); at most 1,000 types and a bounded evidence record (CWE-400).
 //   - A proof is data: only fixed keys are read (`file_sha256`, `exit_code`, `readback_key`, `readback_value`,
-//     `receipt_seq`, `checks.<field>`), never run, fetched or opened (CWE-94, CWE-918). Missing or wrongly typed
+//     `receipt_seq`, `checks.<field>`, `receipt_digest`, `witnesses`), never run, fetched or opened (CWE-94, CWE-918). Missing or wrongly typed
 //     fields fail their rule (fail closed).
 //   - Registering rules is an operator action (CLI), never a model tool: a model cannot define what "done" means
 //     for itself (NIST AC-6, OWASP LLM06).
@@ -58,6 +59,11 @@ pub enum CriterionRule {
     ReceiptPresent,
     /// `proof.checks.<field>` is `true`.
     CustomBool { field: String },
+    /// NXDB-58.W5: at least `min` (1..=3) of the pinned witness node `keys` (1..=16 Ed25519 keys, 64 lowercase hex)
+    /// signed `confirmed` over the task's last receipt and none of them `rejected`. A finish reads the verdicts from
+    /// the body (body_witness.rs), never from the caller's proof. Not in embodb; a build older than 2026-12-22 refuses
+    /// a body that uses it (unknown rule kind, fail closed).
+    Witnessed { keys: Vec<String>, min: u32 },
 }
 
 /// The rules of one task type, nexus-embodb's `DoneSpec`.
@@ -66,6 +72,13 @@ pub enum CriterionRule {
 pub struct DoneSpec {
     pub task_type: String,
     pub rules: Vec<CriterionRule>,
+}
+
+impl DoneSpec {
+    /// True when a rule reads witness verdicts (so a finish has to load the body's records).
+    pub(crate) fn needs_witness(&self) -> bool {
+        self.rules.iter().any(|r| matches!(r, CriterionRule::Witnessed { .. }))
+    }
 }
 
 /// The result of checking a proof, nexus-embodb's `DoneCheckReport`.
@@ -131,6 +144,7 @@ pub fn check_spec(spec: &DoneSpec) -> Result<(), String> {
                 printable(key, MAX_KEY_BYTES) && expected_value.as_deref().is_none_or(|v| printable(v, MAX_VALUE_BYTES))
             }
             CriterionRule::CustomBool { field } => printable(field, MAX_FIELD_BYTES),
+            CriterionRule::Witnessed { keys, min } => crate::body_witness::rule_ok(keys, *min),
             CriterionRule::CommandExitZero | CriterionRule::ReceiptPresent => true,
         };
         if !ok {
@@ -148,6 +162,7 @@ fn rule_label(r: &CriterionRule) -> String {
         CriterionRule::SettingReadback { key, .. } => format!("setting_readback:{key}"),
         CriterionRule::ReceiptPresent => "receipt_present".into(),
         CriterionRule::CustomBool { field } => format!("custom:{field}"),
+        CriterionRule::Witnessed { .. } => "witnessed".into(),
     }
 }
 
@@ -173,6 +188,7 @@ fn check_rule(rule: &CriterionRule, proof: &Value) -> bool {
         CriterionRule::CustomBool { field } => {
             proof.get("checks").and_then(|c| c.get(field)).and_then(Value::as_bool) == Some(true)
         }
+        CriterionRule::Witnessed { keys, min } => crate::body_witness::rule_met(keys, *min, proof),
     }
 }
 
@@ -202,6 +218,10 @@ pub(crate) fn evidence(spec: &DoneSpec, proof: &Value) -> Result<String, String>
                 if let Some(v) = proof.get("checks").and_then(|c| c.get(field)) {
                     checks.insert(field.clone(), v.clone());
                 }
+            }
+            CriterionRule::Witnessed { .. } => {
+                take("receipt_digest", &mut out);
+                take("witnesses", &mut out);
             }
         }
     }

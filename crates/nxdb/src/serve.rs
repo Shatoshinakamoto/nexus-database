@@ -89,6 +89,9 @@ pub struct ServeConfig {
     pub receipt_log_key: Option<String>,
     /// EMB-47: pinned master key of revocation lists (64 hex). Set = `/v1/revocations` routes on.
     pub revocations_key: Option<String>,
+    /// NXDB-58.W2 / W13: serve the body directory and the reputation book (`/v1/bodies`, `/v1/reputation`). Off by
+    /// default (NIST CM-7).
+    pub embodied: bool,
     /// Isolated tenants (validated by `serve_tenants::load`). Empty = single-root server as before.
     pub tenants: Vec<crate::serve_tenants::Tenant>,
 }
@@ -143,6 +146,10 @@ struct Shared {
     /// Per-tenant quota windows and in-flight counters.
     quotas: crate::serve_tenants::Quotas,
     active: AtomicUsize,
+    /// NXDB-58.W3: steps of the served packs, read once per pack.
+    consensus: Mutex<crate::serve_consensus::Index>,
+    /// NXDB-58.W2 / W13 books; `None` = off.
+    embodied: Option<crate::serve_embodied::Embodied>,
     /// Hash-chained audit logs: slot 0 = `<root>/audit.jsonl`, slot i + 1 = tenant i's (NIST AU-9 / AU-10).
     audits: Vec<crate::audit_chain::AuditChain>,
 }
@@ -487,11 +494,16 @@ fn route(req: &Req, sh: &Shared) -> (Resp, Option<AuditWho>) {
     let resp = if let Some(r) = store_route(req, sh, &scope, ts) {
         r
     } else if cfg.packs
-        && (req.path == "/v1/packs" || req.path.starts_with("/v1/packs/") || req.path == "/v1/pack-warnings")
+        && (req.path == "/v1/packs"
+            || req.path.starts_with("/v1/packs/")
+            || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/pack-consensus")
     {
         packs_route(req, sh, policy)
     } else if req.path == "/v1/receipt-heads" || req.path == "/v1/revocations" {
         witness_route(req, cfg, policy.role)
+    } else if let (Some(e), true) = (&sh.embodied, embodied_path(&req.path)) {
+        embodied_route(req, sh, e, policy)
     } else {
         Resp::err(404, "not found")
     };
@@ -521,6 +533,8 @@ fn tenant_route(req: &Req, sh: &Shared, i: usize, role: Role, ts: u64) -> (Resp,
         Some(r) => r,
         None if req.path.starts_with("/v1/packs")
             || req.path == "/v1/pack-warnings"
+            || req.path == "/v1/pack-consensus"
+            || embodied_path(&req.path)
             || req.path == "/v1/receipt-heads"
             || req.path == "/v1/revocations" =>
         {
@@ -593,7 +607,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
         "not_found" => 404,
         "stale_vote" | "limit_reached" => 409,
         "too_large" => 413,
-        "commons_full" => 503,
+        "commons_full" | "index_full" => 503,
         _ => 500,
     };
     match (req.method.as_str(), req.path.as_str()) {
@@ -622,14 +636,31 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
             if app.is_some_and(|a| !sv::valid_app(a)) {
                 return Resp::err(400, "bad_app");
             }
-            let k = if cfg.warn_k == 0 {
-                sv::DEFAULT_WARN_K
-            } else {
-                cfg.warn_k
-            }
-            .max(sv::MIN_WARN_K);
+            let k = min_publishers(cfg);
             match sv::warnings(&cfg.root, app, k) {
                 Ok(w) => Resp::json(200, &serde_json::json!({ "warnings": w, "min_reporters": k })),
+                Err(code) => Resp::err(status(code), code),
+            }
+        }
+        // NXDB-58.W3: skills / recipes at least k publishers have.
+        ("GET", "/v1/pack-consensus") => {
+            use crate::serve_consensus::Kind;
+            let kind = match parse_query_param(&req.query, "kind") {
+                Some("skills") => Kind::Skills,
+                Some("recipes") => Kind::Recipes,
+                _ => return Resp::err(400, "bad_kind"),
+            };
+            let (app, name) = (
+                parse_query_param(&req.query, "app"),
+                parse_query_param(&req.query, "name"),
+            );
+            if [app, name].iter().flatten().any(|s| !sv::valid_app(s)) {
+                return Resp::err(400, "bad_app");
+            }
+            let k = min_publishers(cfg);
+            let mut ix = sh.consensus.lock().unwrap_or_else(|e| e.into_inner());
+            match ix.consensus(&cfg.root, kind, app, name, k) {
+                Ok(e) => Resp::json(200, &serde_json::json!({ "consensus": e, "min_publishers": k })),
                 Err(code) => Resp::err(status(code), code),
             }
         }
@@ -641,21 +672,9 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
             let r = match m {
                 "GET" => sv::tally(&cfg.root, id),
                 "POST" => {
-                    // SECURITY: per-token hourly vote budget (CWE-770); keyed by the token's digest (CWE-316).
                     let now = now_ms();
-                    {
-                        let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
-                        let q = st
-                            .vote_windows
-                            .entry(hex(&Sha256::digest(policy.token.as_bytes())))
-                            .or_default();
-                        while q.front().is_some_and(|&t| t + 3_600_000 < now) {
-                            q.pop_front();
-                        }
-                        if q.len() >= VOTES_PER_HOUR {
-                            return Resp::err(429, "vote budget exceeded");
-                        }
-                        q.push_back(now);
+                    if !hourly_budget(sh, "vote", policy, now) {
+                        return Resp::err(429, "vote budget exceeded");
                     }
                     sv::record(&cfg.root, id, &req.body, now as i64)
                 }
@@ -676,6 +695,76 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
         },
         _ => Resp::err(404, "not found"),
     }
+}
+
+/// Takes one signed write (`what`: vote, advert) from the token's hourly budget; false when it is used up.
+///
+/// SECURITY: per token and kind (CWE-770), keyed by the token's digest (CWE-316).
+fn hourly_budget(sh: &Shared, what: &str, policy: &TokenPolicy, now: u64) -> bool {
+    let mut st = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+    let q = st
+        .vote_windows
+        .entry(format!("{what}:{}", hex(&Sha256::digest(policy.token.as_bytes()))))
+        .or_default();
+    while q.front().is_some_and(|&t| t + 3_600_000 < now) {
+        q.pop_front();
+    }
+    if q.len() >= VOTES_PER_HOUR {
+        return false;
+    }
+    q.push_back(now);
+    true
+}
+
+/// How many distinct voters / publishers a warning or consensus needs.
+fn min_publishers(cfg: &ServeConfig) -> usize {
+    use crate::serve_votes as sv;
+    match cfg.warn_k {
+        0 => sv::DEFAULT_WARN_K,
+        k => k.max(sv::MIN_WARN_K),
+    }
+}
+
+/// True for the routes of `--embodied`.
+fn embodied_path(p: &str) -> bool {
+    p == "/v1/bodies" || p == "/v1/reputation" || p.starts_with("/v1/reputation/")
+}
+
+/// NXDB-58.W2 / W13: the body directory and the reputation book (serve_embodied.rs).
+fn embodied_route(req: &Req, sh: &Shared, e: &crate::serve_embodied::Embodied, policy: &TokenPolicy) -> Resp {
+    let cfg = &sh.cfg;
+    let now = now_ms();
+    let rk = cfg.revocations_key.as_deref();
+    let (status, v) = match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/v1/bodies") => {
+            let p = |k: &str| parse_query_param(&req.query, k).filter(|v| !v.is_empty());
+            let after = p("after");
+            if after.is_some_and(|a| !crate::serve_witness::valid_key(a)) {
+                return Resp::err(400, "bad_filter");
+            }
+            let q = crate::body_directory::Query {
+                capability: p("capability"),
+                app: p("app"),
+                os: p("os"),
+                sandbox: p("sandbox"),
+                device: p("device"),
+            };
+            let limit = p("limit").and_then(|s| s.parse().ok()).unwrap_or(50);
+            e.find(&cfg.root, rk, &q, after, limit, now as i64)
+        }
+        ("POST", "/v1/bodies") => {
+            if !hourly_budget(sh, "advert", policy, now) {
+                return Resp::err(429, "advert budget exceeded");
+            }
+            e.advertise(&cfg.root, rk, &req.body, now as i64)
+        }
+        // SECURITY: what a task's outcome was is the reporter's word: admin only (NIST AC-3, AC-6).
+        ("POST", "/v1/reputation") if policy.role != Role::Admin => return Resp::err(403, "forbidden"),
+        ("POST", "/v1/reputation") => e.event(&cfg.root, cfg.receipt_log_key.as_deref(), &req.body, now as i64),
+        ("GET", p) if p.starts_with("/v1/reputation/") => e.reputation(&p["/v1/reputation/".len()..]),
+        _ => return Resp::err(404, "not found"),
+    };
+    Resp::json(status, &v)
 }
 
 /// EMB-46 / EMB-47 witness: `GET|POST /v1/receipt-heads` (latest master tree head; admin posts a newer head with a
@@ -1025,8 +1114,15 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
         .map(|r| crate::audit_chain::AuditChain::open(&r.join("audit.jsonl")))
         .collect::<std::io::Result<Vec<_>>>()
         .map_err(|e| format!("audit log: {e}"))?;
+    // SECURITY: a damaged or locked book stops the start instead of serving an empty one (CWE-636).
+    let embodied = match cfg.embodied {
+        true => Some(crate::serve_embodied::Embodied::open(&cfg.root)?),
+        false => None,
+    };
     let sh = Arc::new(Shared {
         audits,
+        consensus: Mutex::default(),
+        embodied,
         cfg,
         state: Mutex::new(ServerState::default()),
         stores: (0..=n_tenants).map(|_| Mutex::new(StoreCache::default())).collect(),
@@ -1074,6 +1170,9 @@ pub fn stop_server(addr: SocketAddr, stop: &AtomicBool) {
     stop.store(true, Ordering::Relaxed);
     let _ = TcpStream::connect_timeout(&addr, Duration::from_secs(1));
 }
+
+/// One page of [`NxdbClient::find_bodies`]: checked adverts, each with the server's reputation counts, and the cursor.
+pub type BodiesPage = (Vec<(crate::body_directory::Advert, serde_json::Value)>, Option<String>);
 
 /// NXDB-66 / NXDB-57: client for `nxdb serve`, plain HTTP (loopback) or TLS 1.3, with verified partition downloads.
 pub struct NxdbClient {
@@ -1273,6 +1372,101 @@ impl NxdbClient {
             return Err(format!("warnings status {st}"));
         }
         serde_json::from_slice(&body).map_err(|e| e.to_string())
+    }
+
+    /// Sends `body` (or a GET) and returns the JSON answer of a 200, else `<what>: <code>`.
+    fn json(&self, what: &str, target: &str, body: Option<Vec<u8>>) -> Result<serde_json::Value, String> {
+        let method = if body.is_some() { "POST" } else { "GET" };
+        let (st, resp) = self.request(method, target, body.as_deref())?;
+        let j: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| "malformed response".to_string())?;
+        if st != 200 {
+            return Err(format!("{what}: {}", j["error"].as_str().unwrap_or("?")));
+        }
+        Ok(j)
+    }
+
+    /// `GET /v1/pack-consensus`: skills or recipes at least k publishers have (NXDB-58.W3).
+    pub fn pack_consensus(
+        &self,
+        kind: crate::serve_consensus::Kind,
+        app: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let kind = match kind {
+            crate::serve_consensus::Kind::Skills => "skills",
+            crate::serve_consensus::Kind::Recipes => "recipes",
+        };
+        let app = match app {
+            Some(a) if crate::serve_votes::valid_app(a) => format!("&app={a}"),
+            Some(_) => return Err("bad_app".into()),
+            None => String::new(),
+        };
+        self.json("consensus", &format!("/v1/pack-consensus?kind={kind}{app}"), None)
+    }
+
+    /// `POST /v1/bodies`: this machine's signed advert or withdrawal (NXDB-58.W2).
+    pub fn advertise(&self, s: &crate::body_directory::SignedAdvert) -> Result<serde_json::Value, String> {
+        self.json(
+            "advert",
+            "/v1/bodies",
+            Some(serde_json::to_vec(s).map_err(|e| e.to_string())?),
+        )
+    }
+
+    /// `GET /v1/bodies`: one page of machines that match, with the cursor of the next page (NXDB-58.W2).
+    ///
+    /// Security: every advert's signature, menus and life are checked here again and it must match the query, so a
+    /// hostile server cannot invent or alter a machine (CWE-345). The reputation is the server's word.
+    pub fn find_bodies(&self, q: &crate::body_directory::Query<'_>, after: Option<&str>) -> Result<BodiesPage, String> {
+        q.check()?;
+        let mut target = "/v1/bodies?limit=200".to_string();
+        for (k, v) in [
+            ("capability", q.capability),
+            ("app", q.app),
+            ("os", q.os),
+            ("sandbox", q.sandbox),
+            ("device", q.device),
+            ("after", after),
+        ] {
+            if let Some(v) = v {
+                target.push_str(&format!("&{k}={v}"));
+            }
+        }
+        let j = self.json("bodies", &target, None)?;
+        let now = now_ms() as i64;
+        let rows = j["bodies"]
+            .as_array()
+            .ok_or("malformed response")?
+            .iter()
+            .map(|r| {
+                let s = crate::body_directory::SignedAdvert {
+                    advert: r["advert"].as_str().unwrap_or("").into(),
+                    sig: r["sig"].as_str().unwrap_or("").into(),
+                };
+                let a = crate::body_directory::verify(&s)?;
+                if !q.matches(&a) || a.expires_at <= now {
+                    return Err("bad_advert".to_string());
+                }
+                Ok((a, r["reputation"].clone()))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok((rows, j["next"].as_str().map(str::to_string)))
+    }
+
+    /// `POST /v1/reputation` (admin): one event about a finished task; returns the machine's counts (NXDB-58.W13).
+    pub fn report(&self, e: &crate::serve_embodied::Event) -> Result<serde_json::Value, String> {
+        self.json(
+            "reputation",
+            "/v1/reputation",
+            Some(serde_json::to_vec(e).map_err(|e| e.to_string())?),
+        )
+    }
+
+    /// `GET /v1/reputation/{node key}` (NXDB-58.W13).
+    pub fn reputation(&self, node: &str) -> Result<serde_json::Value, String> {
+        if !crate::serve_witness::valid_key(node) {
+            return Err("bad_node".into());
+        }
+        self.json("reputation", &format!("/v1/reputation/{node}"), None)
     }
 
     /// `POST /v1/receipt-heads` (admin): a newer master tree head plus the consistency proof from the held head.

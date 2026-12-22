@@ -1,0 +1,649 @@
+// =============================================================================
+// File: crates/nxdb/tests/embodied_network.rs
+// Purpose: End-to-end tests of NXDB-58.W2 (body directory), W3 (consensus skills and recipes), W5 (witnessed done) and
+//          W13 (reputation) over real sockets, packs and the CLI, and the vector shared with the P2P-AI Go gateway,
+//          tests/data/embodied-network-vectors.json (copied there as testdata; `NXDB_WRITE_NETWORK_VECTORS=1 cargo test
+//          -p nxdb --test embodied_network shared_vector` writes it again).
+// Inputs:  temporary folders, fixed test seeds (never real keys), the receipt-log and revocation vectors.
+// Security tests: reader tokens cannot report (AC-3), forged / revoked adverts (CWE-347), unwitnessed log heads (CWE-345),
+//          one receipt for two tasks (CWE-294), nothing below k publishers and no publisher keys (CWE-359), hostile
+//          queries (CWE-20), off by default (CM-7).
+// Dependencies: nxdb, ring, serde_json, sha2 (pinned).
+// =============================================================================
+
+use nxdb::body_directory::{self as bd, Offer, Query};
+use nxdb::body_pack::{Head, Pack, SegmentRef, FORMAT_V1, FORMAT_V2, MERKLE_SCHEME};
+use nxdb::body_schema::{DisplayInfo, HardwareProfile};
+use nxdb::body_witness::{self as bw, Criterion, Statement};
+use nxdb::serve::{run_server, stop_server, NxdbClient, Role, ServeConfig, TokenPolicy};
+use nxdb::serve_consensus::Kind;
+use nxdb::serve_embodied::Event;
+use ring::signature::{Ed25519KeyPair, KeyPair};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::sync::{atomic::AtomicBool, Arc};
+
+const VECTOR: &str = "tests/data/embodied-network-vectors.json";
+/// Creation time of the vector's packs and adverts (fixed, in the past).
+const T: i64 = 1_766_000_000_000;
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn key(seed: u8) -> Ed25519KeyPair {
+    Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap()
+}
+
+fn public(k: &Ed25519KeyPair) -> String {
+    hex(k.public_key().as_ref())
+}
+
+fn now() -> i64 {
+    nxdb::body_receipts::now_ms()
+}
+
+/// A folder removed when the test ends.
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+fn tmp(tag: &str) -> Tmp {
+    let d = std::env::temp_dir().join(format!("nxdb-embnet-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    Tmp(d)
+}
+
+/// A running server and its two clients.
+struct Srv {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<Result<(), String>>>,
+}
+impl Srv {
+    fn start(mut cfg: ServeConfig) -> Srv {
+        cfg.tokens = [("admin", Role::Admin), ("reader", Role::Reader)]
+            .map(|(t, role)| TokenPolicy {
+                token: t.into(),
+                role,
+                max_rpm: 10_000,
+            })
+            .into();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let s = Arc::clone(&stop);
+        Srv {
+            addr,
+            stop,
+            handle: Some(std::thread::spawn(move || run_server(l, cfg, s))),
+        }
+    }
+    fn client(&self, tok: &str) -> NxdbClient {
+        NxdbClient::new(self.addr, tok)
+    }
+}
+impl Drop for Srv {
+    fn drop(&mut self) {
+        stop_server(self.addr, &self.stop);
+        let r = self.handle.take().unwrap().join();
+        if !std::thread::panicking() {
+            r.unwrap().unwrap();
+        }
+    }
+}
+
+/// A signed pack with one segment (envelope v1), as any embodb / NXDB body would publish it.
+fn pack(seed: u8, created_at: i64, app: &str, segment: &str, text: &str) -> Vec<u8> {
+    let sha: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+    let head = serde_json::to_string(&Head {
+        format: if segment == "skills" { FORMAT_V1 } else { FORMAT_V2 }.into(),
+        created_at,
+        apps: vec![app.into()],
+        segments: vec![SegmentRef {
+            name: segment.into(),
+            bytes: text.len() as u64,
+            sha256: hex(&sha),
+        }],
+        merkle_scheme: MERKLE_SCHEME.into(),
+        merkle_root: hex(&nxdb::body_pack::merkle_root(&[(segment.into(), sha)])),
+        app_fps: Vec::new(),
+    })
+    .unwrap();
+    let k = key(seed);
+    serde_json::to_vec(&Pack {
+        public_key: public(&k),
+        signature: hex(k.sign(head.as_bytes()).as_ref()),
+        head,
+        segments: [(segment.to_string(), text.to_string())].into(),
+        pq_alg: None,
+        pq_public_key: None,
+        pq_signature: None,
+    })
+    .unwrap()
+}
+
+/// A skills segment with one skill that clicks `targets` in order.
+fn skill(app: &str, name: &str, targets: &[&str]) -> String {
+    let steps: Vec<Value> = targets
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            json!({"action": {"kind": "click", "target": t}, "expect_from": format!("s{i}"),
+                "expect_to": format!("s{}", i + 1), "param": null})
+        })
+        .collect();
+    json!({"skills": [{"sha256": "0".repeat(64), "skill": {"app": app, "goal_state": "g", "name": name,
+        "kind": "nexus-embodb-skill-v1", "params": [], "start_state": "s0", "steps": steps}}]})
+    .to_string()
+}
+
+fn recipe(name: &str, steps: &[&str]) -> String {
+    let steps: Vec<Value> = steps
+        .iter()
+        .map(|t| json!({"text": t, "needs": [], "checkpoint": false}))
+        .collect();
+    json!({"recipes": [{"name": name, "title": "Renew a card", "app": "forms", "doc_kinds": ["form"],
+        "steps": steps, "contributors": 3}]})
+    .to_string()
+}
+
+fn profile() -> HardwareProfile {
+    HardwareProfile {
+        name: "desk".into(),
+        displays: vec![DisplayInfo {
+            id: "main".into(),
+            width: 3840,
+            height: 2160,
+            dpi_scale: 1.5,
+            primary: true,
+        }],
+        has_keyboard: true,
+        has_mouse: true,
+        has_touch: false,
+        has_mic: false,
+        has_camera: true,
+        has_speakers: false,
+        gpu_name: None,
+        gpu_display_safe: false,
+    }
+}
+
+fn offer() -> Offer {
+    Offer {
+        os: "windows:11".into(),
+        capabilities: vec!["desktop.app".into(), "browser.page".into()],
+        apps: vec!["autocad:2026".into()],
+        sandboxes: vec!["vm".into()],
+        devices: Vec::new(),
+        witness: true,
+    }
+}
+
+fn statement(task: &str, receipt: &str, verdict: &str) -> Statement {
+    Statement {
+        task: task.into(),
+        receipt: receipt.into(),
+        criterion: Criterion {
+            kind: "page_contains".into(),
+            url: "https://example.org/status?a=1&b=2".into(),
+            value: "Order <saved> & \"ok\" \u{2028} été".into(),
+        },
+        verdict: verdict.into(),
+    }
+}
+
+/// The vector's packs: (publisher seed, pack bytes). k = 5.
+fn vector_packs() -> Vec<Vec<u8>> {
+    let mut v = Vec::new();
+    // notepad/save: five agree, one has a different second step.
+    for s in 1..=6 {
+        let second = if s == 6 { "menu:SaveAs" } else { "button:Save" };
+        v.push(pack(
+            s,
+            T,
+            "notepad",
+            "skills",
+            &skill("notepad", "save", &["menu:File", second]),
+        ));
+    }
+    // notepad/find: five agree, one goes on for one more step.
+    for s in 11..=16 {
+        let steps: &[&str] = if s == 16 {
+            &["menu:Edit", "menu:Find", "button:Next"]
+        } else {
+            &["menu:Edit", "menu:Find"]
+        };
+        v.push(pack(s, T, "notepad", "skills", &skill("notepad", "find", steps)));
+    }
+    // notepad/zoom: every position has five votes, but only four published one whole list.
+    for (s, a, b) in [
+        (21, "menu:View", "menu:Zoom"),
+        (22, "menu:View", "menu:Zoom"),
+        (23, "menu:View", "menu:Zoom"),
+        (24, "menu:View", "menu:Zoom"),
+        (25, "menu:View", "button:Plus"),
+        (26, "button:Lens", "menu:Zoom"),
+    ] {
+        v.push(pack(s, T, "notepad", "skills", &skill("notepad", "zoom", &[a, b])));
+    }
+    // notepad/print: four publishers, never listed.
+    for s in 31..=34 {
+        v.push(pack(
+            s,
+            T,
+            "notepad",
+            "skills",
+            &skill("notepad", "print", &["menu:File", "button:Print"]),
+        ));
+    }
+    // forms recipe: five publishers, three against two on the last step.
+    for s in 41..=45 {
+        let last = if s >= 44 {
+            "Print the receipt"
+        } else {
+            "Check the summary before sending"
+        };
+        v.push(pack(
+            s,
+            T,
+            "forms",
+            "recipes",
+            &recipe("renew-card", &["Open the renewal form", last]),
+        ));
+    }
+    v
+}
+
+fn publish_all(c: &NxdbClient, packs: &[Vec<u8>]) {
+    for p in packs {
+        c.publish_pack(p).unwrap();
+    }
+}
+
+fn entries(c: &NxdbClient, kind: Kind, app: Option<&str>) -> Vec<Value> {
+    c.pack_consensus(kind, app).unwrap()["consensus"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// The answer the vector pins: without pack ids (the gateway names packs differently).
+fn pinned(mut e: Value) -> Value {
+    e.as_object_mut().unwrap().remove("pack");
+    e
+}
+
+#[test]
+fn shared_vector_with_the_p2p_ai_gateway() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(VECTOR);
+    let d = tmp("vector");
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        packs: true,
+        warn_k: 5,
+        ..Default::default()
+    });
+    let c = srv.client("admin");
+    let packs = vector_packs();
+    publish_all(&c, &packs);
+    let signed = bd::build(&profile(), &offer(), &key(7), T, 3_600_000).unwrap();
+    let advert = bd::verify(&signed).unwrap();
+    let digest = hex(&Sha256::digest(b"receipt-3"));
+    let verdicts: Vec<_> = ["confirmed", "rejected"]
+        .iter()
+        .map(|v| bw::sign(&key(8), statement("ht_0123456789abcdef", &digest, v)).unwrap())
+        .collect();
+    let doc = json!({
+        "about": "NXDB-58.W2/W3/W5 vectors written by nexus-database crates/nxdb/tests/embodied_network.rs. Test seeds only.",
+        "witness": verdicts,
+        "advert": {"signed": signed, "hands_request": advert.hands_request()},
+        "consensus": {
+            "k": 5,
+            "packs": packs.iter().map(|p| serde_json::from_slice::<Value>(p).unwrap()).collect::<Vec<_>>(),
+            "skills": entries(&c, Kind::Skills, None).into_iter().map(pinned).collect::<Vec<_>>(),
+            "recipes": entries(&c, Kind::Recipes, None).into_iter().map(pinned).collect::<Vec<_>>(),
+        },
+    });
+    if std::env::var_os("NXDB_WRITE_NETWORK_VECTORS").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(held, doc, "the vector must be written again and copied to P2P-AI");
+    for w in held["witness"].as_array().unwrap() {
+        bw::verify(&serde_json::from_value(w.clone()).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn consensus_lists_what_k_publishers_really_share() {
+    let d = tmp("consensus");
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        packs: true,
+        warn_k: 5,
+        ..Default::default()
+    });
+    let (admin, reader) = (srv.client("admin"), srv.client("reader"));
+    assert!(entries(&reader, Kind::Skills, None).is_empty());
+    publish_all(&admin, &vector_packs());
+    let e = entries(&reader, Kind::Skills, Some("notepad"));
+    let names: Vec<_> = e.iter().map(|x| x["name"].as_str().unwrap()).collect();
+    // SECURITY: `print` has four publishers and is never listed (k-anonymity, CWE-359).
+    assert_eq!(names, ["find", "save", "zoom"]);
+    for x in &e[..2] {
+        assert_eq!(
+            (&x["publishers"], &x["agreeing"], &x["agreed"]),
+            (&json!(6), &json!(5), &json!(true))
+        );
+        assert_eq!(x["steps"].as_array().unwrap().len(), 2, "{x}");
+    }
+    // Majorities per position are not an agreement on a list.
+    assert_eq!((&e[2]["agreeing"], &e[2]["agreed"]), (&json!(4), &json!(false)));
+    assert!(e[2].get("pack").is_none());
+    // The agreed entry names a real pack with that list; no publisher key is in the answer.
+    let id = e[1]["pack"].as_str().unwrap();
+    let publishers: Vec<String> = (1..=45).map(|s| public(&key(s))).collect();
+    let p = reader.fetch_pack(id, &publishers, Default::default()).unwrap();
+    assert!(p.segments["skills"].contains("button:Save"));
+    let text = serde_json::to_string(&e).unwrap();
+    assert!(publishers.iter().all(|k| !text.contains(k)));
+    let r = entries(&reader, Kind::Recipes, None);
+    assert_eq!(
+        (r.len(), &r[0]["agreed"], &r[0]["steps"][1]["disputed"]),
+        (1, &json!(false), &json!(true))
+    );
+    // The newest pack of a publisher counts, once: publisher 6 now agrees, publisher 1 changes its mind.
+    let newer = |s, t: &[&str]| pack(s, T + 1, "notepad", "skills", &skill("notepad", "save", t));
+    admin.publish_pack(&newer(6, &["menu:File", "button:Save"])).unwrap();
+    let save = |c| {
+        entries(c, Kind::Skills, Some("notepad"))
+            .into_iter()
+            .find(|x| x["name"] == "save")
+    };
+    assert_eq!(save(&reader).unwrap()["agreeing"], 6);
+    admin.publish_pack(&newer(1, &["menu:File", "menu:SaveAs"])).unwrap();
+    assert_eq!(save(&reader).unwrap()["agreeing"], 5);
+    // A recipe that carries a value adds nothing (CWE-359).
+    let bad = recipe("renew-card", &["Call 555-123-4567 and ask for Anna", "Send it"]);
+    admin.publish_pack(&pack(46, T, "forms", "recipes", &bad)).unwrap();
+    assert_eq!(entries(&reader, Kind::Recipes, None)[0]["publishers"], 5);
+    assert_eq!(reader.pack_consensus(Kind::Skills, Some("a b")).unwrap_err(), "bad_app");
+}
+
+#[test]
+fn directory_over_the_network() {
+    let d = tmp("directory");
+    let off = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        ..Default::default()
+    });
+    let q = Query::default();
+    assert!(off.client("admin").find_bodies(&q, None).is_err(), "off by default");
+    drop(off);
+    let rv: Value = serde_json::from_str(include_str!("data/embodied-revocations-vector.json")).unwrap();
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        embodied: true,
+        revocations_key: Some(rv["public_key"].as_str().unwrap().into()),
+        ..Default::default()
+    });
+    let c = srv.client("reader");
+    let s = bd::build(&profile(), &offer(), &key(1), now(), 600_000).unwrap();
+    c.advertise(&s).unwrap();
+    let mut o = offer();
+    o.os = "linux".into();
+    o.apps = vec!["gimp".into()];
+    c.advertise(&bd::build(&profile(), &o, &key(2), now(), 600_000).unwrap())
+        .unwrap();
+    let find = |q: &Query<'_>| c.find_bodies(q, None).unwrap().0;
+    assert_eq!(find(&q).len(), 2);
+    let cad = Query {
+        app: Some("autocad"),
+        sandbox: Some("vm"),
+        device: Some("camera"),
+        ..Default::default()
+    };
+    let hit = find(&cad);
+    assert_eq!((hit.len(), hit[0].0.node_key.as_str()), (1, public(&key(1)).as_str()));
+    assert_eq!(hit[0].1["tasks"], 0);
+    // SECURITY: another machine's name on this advert does not verify (CWE-347); replays are refused (CWE-294).
+    let mut forged = s.clone();
+    forged.advert = forged.advert.replace(&public(&key(1)), &public(&key(2)));
+    assert!(c.advertise(&forged).unwrap_err().contains("bad_advert"));
+    assert!(c.advertise(&s).unwrap_err().contains("stale_advert"));
+    assert_eq!(
+        c.find_bodies(
+            &Query {
+                app: Some("a&b"),
+                ..q.clone()
+            },
+            None
+        )
+        .unwrap_err(),
+        "bad_filter"
+    );
+    // Withdrawing takes the machine out.
+    c.advertise(&bd::build(&profile(), &offer(), &key(1), now() + 1, 0).unwrap())
+        .unwrap();
+    assert!(find(&cad).is_empty());
+    assert_eq!(find(&q).len(), 1);
+    // The book is there again after a restart.
+    drop(srv);
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        embodied: true,
+        ..Default::default()
+    });
+    assert_eq!(srv.client("reader").find_bodies(&q, None).unwrap().0.len(), 1);
+}
+
+#[test]
+fn reputation_needs_a_witnessed_log_and_one_receipt_per_task() {
+    let d = tmp("reputation");
+    let lv: Value = serde_json::from_str(include_str!("data/receipt-log-vector.json")).unwrap();
+    let srv = Srv::start(ServeConfig {
+        root: d.0.clone(),
+        embodied: true,
+        receipt_log_key: Some(lv["log_key"].as_str().unwrap().into()),
+        ..Default::default()
+    });
+    let (admin, reader) = (srv.client("admin"), srv.client("reader"));
+    let node = public(&key(1));
+    let leaf = lv["leaves"][3].as_str().unwrap().to_string();
+    let inc = &lv["inclusion"][1];
+    let task = |i: u32| format!("ht_{i:016x}");
+    let outcome = |i: u32, receipt: Option<&str>| Event::Outcome {
+        node: node.clone(),
+        task: task(i),
+        receipt: receipt.map(str::to_string),
+        at_ms: now(),
+    };
+    // SECURITY: only an admin token reports (NIST AC-3).
+    assert!(reader.report(&outcome(1, None)).unwrap_err().contains("forbidden"));
+    admin.report(&outcome(1, Some(&leaf))).unwrap();
+    admin.report(&outcome(2, None)).unwrap();
+    assert!(admin
+        .report(&outcome(3, Some(&leaf)))
+        .unwrap_err()
+        .contains("receipt_reused"));
+    let logged = |i: u32| Event::Logged {
+        node: node.clone(),
+        task: task(i),
+        index: inc["index"].as_u64().unwrap(),
+        size: inc["size"].as_u64().unwrap(),
+        proof: serde_json::from_value(inc["proof"].clone()).unwrap(),
+    };
+    // The head must have been witnessed by this server first (CWE-345).
+    assert!(admin.report(&logged(1)).unwrap_err().contains("head_not_witnessed"));
+    let head = serde_json::from_value(lv["sth"].clone()).unwrap();
+    admin.post_receipt_head(&head, &[]).unwrap();
+    let r = admin.report(&logged(1)).unwrap()["reputation"].clone();
+    assert_eq!(
+        (&r["tasks"], &r["done"], &r["logged"], &r["good"]),
+        (&json!(2), &json!(1), &json!(1), &json!(1))
+    );
+    let score = r["score"].as_f64().unwrap();
+    assert!(score > 0.0);
+    let say = |seed, v: &str| Event::Witness {
+        node: node.clone(),
+        verdict: bw::sign(&key(seed), statement(&task(1), &leaf, v)).unwrap(),
+    };
+    assert!(admin
+        .report(&say(1, "confirmed"))
+        .unwrap_err()
+        .contains("not_independent"));
+    assert_eq!(
+        admin.report(&say(2, "confirmed")).unwrap()["reputation"]["witnessed"],
+        1
+    );
+    let r = admin.report(&say(3, "rejected")).unwrap()["reputation"].clone();
+    assert_eq!(
+        (&r["good"], &r["witness_rejected"], &r["score"]),
+        (&json!(0), &json!(1), &json!(0.0))
+    );
+    assert_eq!(reader.reputation(&node).unwrap()["reputation"], r);
+    assert_eq!(reader.reputation("../x").unwrap_err(), "bad_node");
+}
+
+/// Runs the CLI; returns its JSON or the exit failure text.
+fn cli(args: &[&str]) -> Result<Value, String> {
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_nxdb"))
+        .args(args)
+        .output()
+        .unwrap();
+    if o.status.success() {
+        Ok(serde_json::from_slice(&o.stdout).unwrap())
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).into_owned())
+    }
+}
+
+#[test]
+fn cli_advert_and_witness() {
+    let d = tmp("cli");
+    let p = |n: &str| d.0.join(n).to_str().unwrap().to_string();
+    let (body, keys, other, okeys) = (p("body"), p("keys"), p("other"), p("okeys"));
+    let mut b = nxdb::body::Body::create(Path::new(&body)).unwrap();
+    nxdb::body_schema::upsert_profile(&mut b, &profile()).unwrap();
+    let act = nxdb::body_receipts::Action {
+        day: "2026-12-22",
+        task_id: Some(1),
+        effector: "ui",
+        action: "save",
+        target: "Report",
+        outcome: "ok",
+        artifact_sha256: None,
+    };
+    let rec = nxdb::body_receipts::record(&mut b, &key(9), &act).unwrap();
+    drop(b);
+    nxdb::body::Body::create(Path::new(&other)).unwrap();
+    let base = [
+        "body",
+        "advert",
+        &body,
+        "--profile",
+        "desk",
+        "--os",
+        "windows:11",
+        "--key-dir",
+        &keys,
+    ];
+    let with = |extra: &[&str]| cli(&[&base[..], extra].concat());
+    let s = with(&[
+        "--cap",
+        "desktop.app",
+        "--sandbox",
+        "vm",
+        "--app",
+        "notepad",
+        "--ttl-s",
+        "600",
+    ])
+    .unwrap();
+    let a = bd::verify(&serde_json::from_value(s).unwrap()).unwrap();
+    assert_eq!(
+        (a.expires_at - a.issued_at, a.apps.as_slice()),
+        (600_000, &["notepad".to_string()][..])
+    );
+    let w = with(&["--cap", "desktop.app", "--sandbox", "vm", "--withdraw"]).unwrap();
+    let w = bd::verify(&serde_json::from_value(w).unwrap()).unwrap();
+    assert_eq!(w.expires_at, w.issued_at);
+    assert!(with(&["--cap", "bank.pay", "--sandbox", "vm"])
+        .unwrap_err()
+        .contains("bad_advert"));
+    // A second machine signs, this one attaches.
+    let st = p("st.json");
+    let v = statement("ht_0123456789abcdef", &rec.receipt_hash, "confirmed");
+    std::fs::write(&st, serde_json::to_string(&v).unwrap()).unwrap();
+    let signed = cli(&["body", "witness", "sign", &other, &st, "--key-dir", &okeys]).unwrap();
+    let vf = p("verdict.json");
+    std::fs::write(&vf, signed.to_string()).unwrap();
+    assert_eq!(
+        cli(&["body", "witness", "attach", &body, "1", &vf]).unwrap(),
+        json!([signed])
+    );
+    assert_eq!(cli(&["body", "witness", "list", &body, "1"]).unwrap(), json!([signed]));
+    std::fs::write(&vf, signed.to_string().replace("confirmed", "rejected")).unwrap();
+    let e = cli(&["body", "witness", "attach", &body, "1", &vf]).unwrap_err();
+    assert!(e.contains("bad_witness_signature"), "{e}");
+}
+
+/// Pages of one, the revoked machine hidden without using up a page, and a revoked machine refused.
+#[test]
+fn directory_pages_and_revocations() {
+    let d = tmp("pages");
+    let rv: Value = serde_json::from_str(include_str!("data/embodied-revocations-vector.json")).unwrap();
+    let list_key = key(0x6b);
+    let rk = public(&list_key);
+    assert_eq!(rk, rv["public_key"].as_str().unwrap());
+    let e = nxdb::serve_embodied::Embodied::open(&d.0).unwrap();
+    let t = now();
+    let put = |s: u8, at| {
+        let a = bd::build(&profile(), &offer(), &key(s), at, 600_000).unwrap();
+        e.advertise(&d.0, Some(&rk), &serde_json::to_vec(&a).unwrap(), at)
+    };
+    for s in 1..=5 {
+        assert_eq!(put(s, t).0, 200);
+    }
+    // The master revokes machine 3 (same document shape as the shared revocation vector).
+    let list = json!({"issued_at": t, "keys": [public(&key(3))], "scopes": [], "v": 1}).to_string();
+    let prefix = nxdb::serve_witness::REVOCATIONS_PREFIX;
+    let sig = hex(list_key.sign(format!("{prefix}{list}").as_bytes()).as_ref());
+    let doc = json!({"list": list, "sig": sig}).to_string();
+    nxdb::serve_witness::post_revocations(&d.0, doc.as_bytes(), &rk).unwrap();
+    let (mut after, mut seen) = (None::<String>, Vec::new());
+    loop {
+        let (st, v) = e.find(&d.0, Some(&rk), &Query::default(), after.as_deref(), 1, t);
+        assert_eq!((st, v["bodies"].as_array().unwrap().len()), (200, 1));
+        let a = v["bodies"][0]["advert"].as_str().unwrap();
+        seen.push(
+            serde_json::from_str::<Value>(a).unwrap()["node_key"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+        match v["next"].as_str() {
+            Some(n) => after = Some(n.into()),
+            None => break,
+        }
+    }
+    let mut want: Vec<_> = [1, 2, 4, 5].map(|s| public(&key(s))).into();
+    want.sort();
+    assert_eq!(seen, want);
+    let (st, v) = put(3, t + 1);
+    assert_eq!((st, &v["error"]), (403, &json!("revoked")));
+    // SECURITY: a damaged list stops the directory instead of hiding nobody (CWE-636).
+    let held = d.0.join("witness");
+    let f = [held.join("revocations.json"), d.0.join("revocations.json")]
+        .into_iter()
+        .find(|p| p.is_file())
+        .expect("the held list");
+    std::fs::write(f, "{}").unwrap();
+    assert_eq!(e.find(&d.0, Some(&rk), &Query::default(), None, 1, t).0, 500);
+}
