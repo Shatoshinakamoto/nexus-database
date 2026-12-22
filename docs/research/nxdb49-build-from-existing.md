@@ -55,3 +55,20 @@ real logits of a grown or merged model. Each is a PC check below.
 * PC-NXDB-47-1: logits of a depth-grown model read from the store equal nexus-runtime's own `grow` output for the same plan.
 * PC-NXDB-47-2: logits of a linear merge read from the store equal nexus-runtime's merge output (the engine rounds in
   its own way; if it differs from the rule in lineage.rs, record the difference, do not change the rule silently).
+
+## Cloud results (2026-12-22, Qwen2.5-0.5B, nexus-engine 8cf788721)
+
+Tests in nexus-engine: `tests/nxdb49_heal_vs_scratch_real.rs`, `tests/nxdb49_distil_savings_real.rs`,
+`scripts/research/nxdb49_quick_model.py`. Evidence in nexus-engine HistoryTest.
+
+| Check | Result | Run |
+|---|---|---|
+| 49-3 heal vs best source vs scratch (LoRA rank 8, 40 steps x 4 x 96 tokens, held-out code files) | grown (24 -> 30 layers, 0 tensor bytes written) 4.90 -> 2.65; source 2.87 -> 2.45; random same shape 12.10 -> 11.32 | 2026-12-22_083548Z_runtime-nxdb49-heal-real (pass) |
+| 49-2 distil savings (12 questions, 0.5B Q8 teacher, Qwen3Guard) | 12/12 stored, 0 refused; exact repeats 12/12 from store (0.35 ms vs 284 tokens / 26 s); paraphrases 0/12, 0 wrong pages | 2026-12-22_091357Z_runtime-nxdb49-distil-real (pass) |
+| 49-1 base + Instruct merge 0.5/0.5 on LCB v6 easy 40 | Instruct 1/40, merge 0/40 (36/40 hit 1000 tokens) | 2026-12-22_084535Z_lcb-nxdb49-quick-model (partial) |
+
+Reading: a grown model is a far better start than random weights (8.7 nats/token after the same round) but one
+short round does not catch up with its source (0.20 behind). Distilled pages save every teacher token for repeated
+questions; paraphrases miss because the router matches adjacent word pairs. Same-parent pairs: Qwen2.5 Coder-Instruct
+vs Instruct have cosine 0.52 (the store refuses, KINSHIP_MIN 0.8), so 49-1 merges base with Instruct (cosine 0.9975).
+The 1.5B pair on the PC is the real 49-1 score.
