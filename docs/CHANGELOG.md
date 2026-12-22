@@ -2,6 +2,24 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Public site: only real site changes are deployed
+
+### Added
+- `.github/workflows/site-live.yml`: when a push to `main` changed a file under `site/`, the branch `site-live` is
+  moved forward to that commit. Docs: [configuration/site-live-workflow.md](configuration/site-live-workflow.md).
+- `site/tools/site-live.test.mjs`: 8 tests that run the workflow's script against a stand-in for the GitHub command.
+
+### Changed
+- `site/vercel.json`: Vercel deploys `site-live` and `site-preview/...` branches, and no longer `main`. The Vercel
+  project's Production Branch has to be set to `site-live` in the dashboard.
+
+### Removed
+- `ignoreCommand` in `site/vercel.json`. A deployment it skips still counts toward Vercel's limit of 100 a day.
+
+### Fixed
+- [configuration/site-vercel.md](configuration/site-vercel.md) said it was not documented whether a skipped
+  deployment counts. Vercel documents it: it counts. On 2026-12-22 the allowance ran out and new deployments were
+  refused; of 134 first-parent commits on the four `main` branches in 24 hours, 3 changed a site.
 ## 2026-12-22 — "Cannot do yet" counts with gap reports (NXDB-67), skills found by intent (NXDB-69)
 
 ### Added

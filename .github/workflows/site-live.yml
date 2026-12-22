@@ -1,0 +1,92 @@
+# .github/workflows/site-live.yml -- moves the branch `site-live` to the newest commit on main that changed site/.
+#
+# Why: Vercel serves the public documentation site from this repository and makes one deployment for every push to
+# a branch it watches. Its free plan allows 100 deployments a day for the whole account, and a deployment that a
+# build rule skips still counts. Most pushes to main do not touch the site. So Vercel watches only `site-live`
+# (site/vercel.json, key git.deploymentEnabled), and this workflow moves that branch only when a push to main
+# changed something under site/.
+#
+# Inputs and trust boundary: the repository name and the pushed commit id, both supplied by GitHub, not by a
+# commit author. Nothing from a commit message, a branch name or a file is read. Output: one branch update through
+# the GitHub REST API.
+#
+# SECURITY: no checkout and no third-party action, so no code from the repository or from elsewhere runs with the
+#   write token (CWE-829, SLSA, NIST SP 800-161).
+# SECURITY: the token may write repository contents in this one job only (least privilege, NIST AC-6), and the
+#   branch is only ever moved forward: an update that is not a fast-forward is refused, so the history of
+#   `site-live` is never rewritten (CWE-345, NIST CM-3).
+# SECURITY: values reach the shell through `env`, never by text substitution into the script (CWE-78), and both are
+#   checked against a fixed pattern before use (CWE-20).
+# SECURITY: no secrets are used. The workflow protects the deployment allowance a real site fix needs (CWE-400,
+#   NIST SC-5).
+# Docs: docs/configuration/site-live-workflow.md. Test: node --test site/tools/site-live.test.mjs
+name: site-live
+
+on:
+  # A push to main that changed at least one file under site/.
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+  # By hand from the Actions tab, for example to publish again after a problem was fixed.
+  workflow_dispatch: {}
+
+# SECURITY: nothing is granted at the top level; the one job below asks for the one permission it needs.
+permissions: {}
+
+# One run at a time. A newer run waits for the current one instead of cancelling it, so a branch update is never
+# cut off half way.
+concurrency:
+  group: site-live
+  cancel-in-progress: false
+
+jobs:
+  move:
+    name: Move site-live to this commit
+    # SECURITY: only main can be published, also when the workflow is started by hand from another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # needed to move the branch; nothing else is granted
+    steps:
+      - name: Fast-forward site-live
+        env:
+          GH_TOKEN: ${{ github.token }} # the short-lived token GitHub creates for this run; never printed
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # SECURITY: accept only a full commit id and an owner/name pair without ".." (CWE-20, CWE-22). LC_ALL=C
+          # keeps the letter ranges exact, so an upper-case letter never passes as lower-case.
+          export LC_ALL=C
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::unexpected commit id"; exit 1; fi
+          if ! [[ "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$ ]] || [[ "$REPO" == *..* ]]; then
+            echo "::error::unexpected repository name"; exit 1
+          fi
+          api="repos/$REPO"
+          err="$(mktemp)"
+          # Where is site-live now? "Not found" means the branch does not exist yet. Any other failure stops the
+          # job, so a network problem is never mistaken for a missing branch (fail closed).
+          if current="$(gh api "$api/git/ref/heads/site-live" --jq .object.sha 2>"$err")"; then
+            if ! [[ "$current" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::unexpected answer for site-live"; exit 1; fi
+          elif grep -q "HTTP 404" "$err"; then
+            gh api --silent -X POST "$api/git/refs" -f ref=refs/heads/site-live -f sha="$SHA"
+            echo "site-live created at $SHA"
+            exit 0
+          else
+            echo "::error::could not read site-live"; exit 1
+          fi
+          # How does this commit relate to site-live? ahead = site-live can move forward to it.
+          status="$(gh api "$api/compare/$current...$SHA" --jq .status)"
+          case "$status" in
+            ahead)
+              # SECURITY: force=false makes GitHub refuse anything but a fast-forward.
+              gh api --silent -X PATCH "$api/git/refs/heads/site-live" -f sha="$SHA" -F force=false
+              echo "site-live moved from $current to $SHA" ;;
+            identical | behind)
+              echo "site-live already holds $SHA; nothing to do" ;;
+            *)
+              echo "::error::site-live is not an ancestor of this commit; refusing to rewrite it"
+              exit 1 ;;
+          esac
