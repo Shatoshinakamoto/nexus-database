@@ -200,6 +200,36 @@ impl Skills {
             .collect()
     }
 
+    /// NXDB-69: skills, optionally of one app and / or with one intent tag (ENW-29), sorted by name. An agent
+    /// that needs "print" reads the few skills tagged so instead of every skill name.
+    ///
+    /// # Errors
+    /// `bad_intent` when `intent` is not on the menu ([`SKILL_INTENTS`]): a typo answers an error, not an empty
+    /// list that reads as "no such skill" (CWE-20).
+    pub fn list_by(&self, app: Option<&str>, intent: Option<&str>) -> Result<Vec<Skill>, String> {
+        check_intent(intent)?;
+        Ok(self
+            .skills
+            .iter()
+            .filter(|(_, r)| app.is_none_or(|a| r.app == a) && intent.is_none_or(|i| r.intent.as_deref() == Some(i)))
+            .map(|(n, r)| skill_of(n, r))
+            .collect())
+    }
+
+    /// NXDB-67: the `(app, intent)` pairs at least one skill is tagged with, each with the time (ms) its newest
+    /// such skill was added (compiled here or imported). One pass, borrowed keys: the gap rows ask "does a skill
+    /// for this exist now, and since when" for every row.
+    pub fn tagged(&self) -> BTreeMap<(&str, &str), u64> {
+        let mut m = BTreeMap::new();
+        for r in self.skills.values() {
+            if let Some(i) = r.intent.as_deref() {
+                let t = m.entry((r.app.as_str(), i)).or_insert(0);
+                *t = r.created_ms.max(*t);
+            }
+        }
+        m
+    }
+
     /// True when the skill came from a peer pack.
     pub fn is_peer(&self, name: &str) -> bool {
         self.skills.get(name).is_some_and(|r| r.peer)

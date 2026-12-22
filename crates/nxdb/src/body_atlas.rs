@@ -209,6 +209,29 @@ pub struct A11yReport {
     pub worst: Vec<A11yState>,
 }
 
+/// What one sighting of a state measured: the changing part of an `atlas_state` journal record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Sighting {
+    /// Picture hash (pixel states only).
+    pub dhash: Option<u64>,
+    /// Nodes of the tree (0 for a pixel state and for a state planted by a peer pack).
+    pub nodes: u64,
+    /// NXDB-58.W7 accessibility counts, when the record carries them.
+    pub a11y: Option<[u32; 4]>,
+}
+
+/// NXDB-67: the accessibility counts a gap report may state as measured ([`Atlas::a11y_measured`]).
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub struct A11yMeasured {
+    /// Screens these sums cover: tree states with controls in which every control reported reachability.
+    pub states: usize,
+    /// Such screens left out because the sum of controls would have passed the caller's cap.
+    pub states_over_cap: usize,
+    pub controls: u64,
+    pub unlabeled: u64,
+    pub unreachable: u64,
+}
+
 /// An action an agent took or plans to take on a screen.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Action {
@@ -937,17 +960,17 @@ impl Atlas {
         })
     }
 
-    /// Applies an observation (journal record `atlas_state`): a new state, or one more sighting.
+    /// Applies an observation (journal record `atlas_state`): a new state, or one more sighting. `seen` is what
+    /// the sighting measured ([`Sighting`]).
     pub(crate) fn apply_state(
         &mut self,
         id: &str,
         app: &str,
         source: &str,
-        dhash: Option<u64>,
-        nodes: u64,
-        a11y: Option<[u32; 4]>,
+        seen: Sighting,
         t: u64,
     ) -> Result<(), String> {
+        let Sighting { dhash, nodes, a11y } = seen;
         if !is_state_id(id) || check_app(app).is_err() || !["tree", "pixels"].contains(&source) {
             return Err("atlas_state: bad record".into());
         }
@@ -1671,6 +1694,38 @@ impl Atlas {
         r.worst.truncate(50);
         Ok(r)
     }
+
+    /// NXDB-67: the counts a gap report may state as measured: sums over the app's tree states in which every
+    /// control reported reachability, so `unlabeled` and `unreachable` are counts over the same `controls`. A
+    /// state that reported reachability for only some controls is left out whole (its `unreachable` is a lower
+    /// bound, not a count). States are taken in id order (ids are digests, so the order favours neither good nor
+    /// bad screens) while the control sum stays within `max_controls`; one that does not fit is counted in
+    /// `states_over_cap`.
+    ///
+    /// # Errors
+    /// `bad_app`.
+    pub fn a11y_measured(&self, app: &str, max_controls: u64) -> Result<A11yMeasured, String> {
+        check_app(app)?;
+        let mut m = A11yMeasured::default();
+        for s in self.states.values().filter(|s| s.app == app && s.source == "tree") {
+            let Some(c) = s.a11y.map(A11y::from_stored) else {
+                continue;
+            };
+            if c.controls == 0 || c.reach_reported != c.controls {
+                continue;
+            }
+            // u64 sums of at most MAX_STATES u32 counts cannot overflow (CWE-190).
+            if m.controls + u64::from(c.controls) > max_controls {
+                m.states_over_cap += 1;
+                continue;
+            }
+            m.states += 1;
+            m.controls += u64::from(c.controls);
+            m.unlabeled += u64::from(c.unlabeled);
+            m.unreachable += u64::from(c.unreachable);
+        }
+        Ok(m)
+    }
 }
 
 #[cfg(test)]
@@ -1807,7 +1862,18 @@ mod tests {
             .map(|i| sha256_hex(format!("s{i}").as_bytes())[..32].to_string())
             .collect();
         for (i, id) in ids.iter().enumerate() {
-            a.apply_state(id, "app", "tree", None, 1, None, i as u64).unwrap();
+            a.apply_state(
+                id,
+                "app",
+                "tree",
+                Sighting {
+                    dhash: None,
+                    nodes: 1,
+                    a11y: None,
+                },
+                i as u64,
+            )
+            .unwrap();
         }
         for k in 0..6_000u64 {
             let f = (next() % n as u64) as usize;
@@ -1848,7 +1914,18 @@ mod tests {
             .map(|i| sha256_hex(format!("t{i}").as_bytes())[..32].to_string())
             .collect();
         for (i, id) in ids.iter().enumerate() {
-            a.apply_state(id, "sim", "tree", None, 1, None, i as u64).unwrap();
+            a.apply_state(
+                id,
+                "sim",
+                "tree",
+                Sighting {
+                    dhash: None,
+                    nodes: 1,
+                    a11y: None,
+                },
+                i as u64,
+            )
+            .unwrap();
         }
         let mut t = 0u64;
         let mut edge = |a: &mut Atlas, f: usize, act: &str, to: usize, ok: bool| {
@@ -2016,22 +2093,73 @@ mod tests {
             [u32::MAX, 0, 0, 0],
         ] {
             assert_eq!(
-                a.apply_state(&id, "app", "tree", None, 2, Some(bad), 1),
+                a.apply_state(
+                    &id,
+                    "app",
+                    "tree",
+                    Sighting {
+                        dhash: None,
+                        nodes: 2,
+                        a11y: Some(bad)
+                    },
+                    1
+                ),
                 Err("atlas_state: bad record".into()),
                 "{bad:?}"
             );
         }
         // Picture states carry no tree, so no counts.
         assert!(a
-            .apply_state(&pid, "app", "pixels", Some(7), 0, Some([0, 0, 0, 0]), 1)
+            .apply_state(
+                &pid,
+                "app",
+                "pixels",
+                Sighting {
+                    dhash: Some(7),
+                    nodes: 0,
+                    a11y: Some([0, 0, 0, 0])
+                },
+                1
+            )
             .is_err());
         assert_eq!(a.stats().states, 0, "a refused record changes nothing");
-        a.apply_state(&id, "app", "tree", None, 2, Some([2, 1, 1, 2]), 1)
-            .unwrap();
+        a.apply_state(
+            &id,
+            "app",
+            "tree",
+            Sighting {
+                dhash: None,
+                nodes: 2,
+                a11y: Some([2, 1, 1, 2]),
+            },
+            1,
+        )
+        .unwrap();
         // A record without counts (older writer, unchanged sighting) keeps them; a refused one changes nothing.
-        a.apply_state(&id, "app", "tree", None, 2, None, 2).unwrap();
+        a.apply_state(
+            &id,
+            "app",
+            "tree",
+            Sighting {
+                dhash: None,
+                nodes: 2,
+                a11y: None,
+            },
+            2,
+        )
+        .unwrap();
         assert!(a
-            .apply_state(&id, "app", "tree", None, 2, Some([3, 0, 0, 0]), 3)
+            .apply_state(
+                &id,
+                "app",
+                "tree",
+                Sighting {
+                    dhash: None,
+                    nodes: 2,
+                    a11y: Some([3, 0, 0, 0])
+                },
+                3
+            )
             .is_err());
         assert_eq!(a.a11y_stored(&id), Some([2, 1, 1, 2]));
         let r = a.a11y("app").unwrap();
@@ -2043,7 +2171,18 @@ mod tests {
         for i in 0..60u32 {
             let sid = format!("{:032x}", 0x1000 + i);
             let counts = (i % 3 != 0).then_some([10, i % 7, 0, 0]);
-            a.apply_state(&sid, "big", "tree", None, 20, counts, 1).unwrap();
+            a.apply_state(
+                &sid,
+                "big",
+                "tree",
+                Sighting {
+                    dhash: None,
+                    nodes: 20,
+                    a11y: counts,
+                },
+                1,
+            )
+            .unwrap();
         }
         let r = a.a11y("big").unwrap();
         assert_eq!((r.states, r.states_counted), (60, 40));

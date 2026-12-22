@@ -54,6 +54,13 @@ flowchart LR
   Lets the network decide from signed data that a pack's skill closes a published gap (ENW-29 gap bounties). Shared
   vector `tests/data/enw29-intent-pack-vectors.json`. An existing skill gets a tag only by forgetting and compiling it
   again.
+* **Found by intent** (NXDB-69, 2026-12-22): `skill_list` takes an optional `intent` (MCP argument, CLI
+  `--intent WORD`, Rust `body.skills().list_by(app, intent)`), so an agent that needs "print" reads the few skills
+  tagged so instead of every skill name; each listed skill shows its `intent` when it has one. A word off the menu
+  is refused (`bad_intent` from Rust and the CLI, `bad_arguments` over MCP) instead of answering an empty list that
+  would read as "no such skill". Suggestions (`skill_suggest`) are routes, not skills, and carry no intent yet.
+  `body.skills().tagged()` gives the `(app, intent)` pairs the library covers with the time each newest tagged
+  skill arrived; the gap counts ([body-gaps](body-gaps.md)) use it to tell when a gap may be closed.
 * **Resolve** (`skill_resolve`, ENW-34, 2026-12-22): the current step's control is not on the screen (an app update
   renamed it). The agent sends the visible control selectors; the body picks the one whose name is most similar
   (same role only; difflib-style ratio of the lower-cased names of the last selector element) when the ratio is at
@@ -98,6 +105,7 @@ The library never acts on the computer: it hands out steps; executors and their 
 nxdb body skill suggest ~/agent-body --app editor --min-successes 3
 nxdb body skill compile ~/agent-body export_pdf --from HOME_ID --goal SAVED_ID --min-successes 3
 nxdb body skill list ~/agent-body --app editor
+nxdb body skill list ~/agent-body --intent print        # NXDB-69: only skills tagged with that intent
 
 # Move it to another machine (nexus-embodb imports the same file):
 nxdb body skill export ~/agent-body export_pdf > export_pdf.json
@@ -144,6 +152,9 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 
 ## 8. Test evidence
 
+* 2026-12-22 NXDB-69: `tests/body_pack.rs` `enw29_intent_tag_in_packs` (`list_by` by app and intent, `bad_intent`
+  for an off-menu word, `skill_intents` of a pack) 11 / 11; `tests/mcp_body.rs` 4 / 4 (`skill_list {intent}`);
+  full CI command `cargo test --locked -p nxdb --tests --examples`: lib 505 pass, every suite passes.
 * 2026-12-22 ENW-34: `cargo test -p nxdb --lib body_resolve` 5 / 5 (ratio equals Python difflib, clear lead, unsure,
   irreversible stop, hostile input); `tests/body_skills.rs` `enw34_resolve_renamed_control_in_run_only` and
   `enw34_resolve_vectors` (shared vector `tests/data/enw34-resolve-vectors.json`: 156 picked, 0 wrong); lib 500 pass;

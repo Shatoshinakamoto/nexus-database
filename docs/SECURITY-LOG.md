@@ -11,6 +11,37 @@
 - **Accepted risk:** the workflow token can write repository contents for the length of one short job. The Vercel project's Production Branch is a dashboard setting outside the repository; until it is `site-live`, new deployments are previews.
 - **Verification:** `node --test site/tools/site-live.test.mjs` (8 pass, 0 fail), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems). The workflow itself first runs when this change reaches `main`.
 
+## 2026-12-22 — Gap counts hold menu words and numbers only; reports state only measured numbers (NXDB-67, NXDB-69)
+- **Type:** hardening (new store kind, three MCP tools, four CLI commands)
+- **CVE / CWE / advisory:** none. CWE-20 (allow-listed app, intent, reason and version; stored rows checked again
+  on read), CWE-359 / CWE-200 (no screen text in a row or a report), CWE-770 (row cap), CWE-190 (saturating
+  counts), CWE-682 (no number published that was not measured), OWASP LLM06 (write tool only with
+  `--allow-write`).
+- **Severity:** not scored. No known exploit; this is a new input surface built with its controls.
+- **Affected:** `crates/nxdb/src/body_gaps.rs` (new), `body_atlas.rs` (`a11y_measured`), `body_skills.rs`
+  (`list_by`, `tagged`), `body_pack.rs` (`skill_intents`), `mcp_body.rs`, `mcp.rs` (one more understood pattern),
+  `bin/nxdb.rs`. No new third-party dependency, so no CVE lookup was needed.
+- **What changed:** the body counts "could not do this" per app and intent and builds the report bodies the
+  P2P-AI gateway's gap board takes. Skills can be listed by intent, and a pack's intents read as one list.
+- **Why it is secure now:** a note takes an app id on the atlas' allow-list, one of 14 menu words (no pay, send,
+  publish, delete or credential word exists) and one of four reasons; anything else is refused with a fixed code
+  before a record is written (NIST SI-10). A row holds counts and two times, a report holds ids, menu words and
+  numbers, so screen text cannot leave through it. Stored rows are checked again on every read and a row no note
+  could have written refuses the list and the reports (`damaged_gap`) instead of reaching the network board. The
+  accessibility report sums only screens whose every control reported reachability, so "not measured" is never
+  published as "0 unreachable"; a gap is withheld once a tagged skill arrived after its last failure. The MCP
+  tools are off unless the operator names the store, the only write tool needs `--allow-write`, and no tool
+  sends a report or forgets a row (NIST AC-6). `body_pack::skill_intents` fails closed on a malformed segment or
+  an off-menu word, so an index built from it cannot carry a free word. Every note is a record of the
+  hash-chained journal (NIST AU-10).
+- **Accepted risk:** notes come from the agent and can be wrong or inflated by a confused model; they are counts
+  the person reads, `min_count` keeps single notes off the board, the row cap bounds the store, and sending stays
+  a separate step under the person's control. The gateway applies its own k-anonymity and daily caps.
+- **Verification:** 2026-12-22, rustc 1.97.0: `cargo test --locked -p nxdb --tests --examples` (the CI command):
+  lib 505 passed / 2 ignored, every integration suite passed, incl. `tests/body_gaps.rs` 3 / 3 (hostile input,
+  forged rows, the cap, no control name in a report) and
+  `tests/mcp_body_stores.rs::gap_tools_count_and_report_and_keep_the_gates`;
+  `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean. Not a formal compliance assessment.
 ## 2026-12-22 — Public site: one validated list of sister sites, a public allow-list for repository links, fewer deployments
 - **Type:** hardening and patch
 - **CVE / CWE / advisory:** none. CWE-200 (links to non-public repositories), CWE-601 and CWE-918 (hosts on a fixed allow-list; the live check follows no redirect), CWE-183 (allow-list instead of deny-list), CWE-20 (strict manifest validation), CWE-79 (values escaped on output), CWE-400 (deployment allowance, request caps).

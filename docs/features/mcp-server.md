@@ -78,7 +78,7 @@ may change files only inside the store folder (nexus-engine `isolation::pre_exec
 
 ### Body tools (NXDB-58.4)
 
-37 tools since 2026-12-22 (35 since NXDB-58.34, `skill_resolve` with ENW-34, `atlas_a11y` with NXDB-58.W7), plus 41 store tools since NXDB-58.4b below (35; 6 more with wave 2 rows 58.7 / 58.28 / 58.29 / 58.33) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
+37 tools since 2026-12-22 (35 since NXDB-58.34, `skill_resolve` with ENW-34, `atlas_a11y` with NXDB-58.W7), plus 44 store tools since NXDB-58.4b below (35; 6 more with wave 2 rows 58.7 / 58.28 / 58.29 / 58.33; 3 gap tools with NXDB-67) (skills and competence added in 58.5 / 58.10, trails in 58.11, waits in 58.30, `done_check` in
 58.32, `explain_task` in 58.34). With `--body BODY-DIR` (a folder from `nxdb body init`) and / or `--code-root DIR`, the server adds the tools of
 nexus-embodb's MCP server (EMB-4) under the **same names, descriptions, arguments and answer shapes**, so an agent
 that knows embodb's tools uses them unchanged ([embodied body](embodied-body.md), [code graph](code-graph.md)). Code
@@ -105,7 +105,7 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `task_finish` | body | yes | `id`, `token` (32 hex), `ok`, `result` (<= 8,192); NXDB-58.32 (NXDB only): `proof` (object) with `ok: true` and no `result`, `task_type` (only with `proof`, required for an untyped task) | `{task, next}`; with `proof`: `{task, check, next}`, `check` = the done report. A task with a done type answers `proof_required` without a proof |
 | `code_replace` | code root + body | yes, destructive | `handle`, `sha256` (64 hex), `text` (<= 1 MiB) | `{edit, path, symbol}`; journaled in the body |
 | `code_undo` | code root + body | yes, destructive | `edit` | `{restored: path}`; journaled |
-| `skill_list` | body | | `app` | `{skills: [{name, app, steps (count), params, reliability, ok, fail}]}` (NXDB-58.5) |
+| `skill_list` | body | | `app`, `intent` (one menu word, NXDB-69) | `{skills: [{name, app, steps (count), params, reliability, ok, fail, intent (when tagged)}]}` (NXDB-58.5); `intent` narrows the list to skills tagged so |
 | `skill_suggest` | body | | `app`, `min_successes` 1..1,000 (3) | `{candidates: [{from_label, to_label, steps}]}`; nothing stored |
 | `skill_compile` | body | yes | `name` (1..64 of `A-Z a-z 0-9 . _ -`), `from`, `goal` (32 hex), `min_successes` 1..1,000 (3) | `{name, steps (count), params}`; journaled |
 | `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory |
@@ -163,7 +163,7 @@ The code root is indexed at start (as embodb does), into memory or into `--code-
 ### Store tools (NXDB-58.4b, 2026-12-19)
 
 35 more tools of nexus-embodb's MCP server (its wave 3 stores; 6 more since wave 2 rows 58.7 / 58.28 / 58.29 / 58.33) under the **same names, descriptions, arguments and
-answer shapes**, served from the body's journal instead of one SQLite file per store. Each store is **off unless the
+answer shapes**, served from the body's journal instead of one SQLite file per store, and 3 gap tools of NXDB's own (NXDB-67, no embodb twin). Each store is **off unless the
 operator names it** at start; all need `--body`:
 
 | Flag | Turns on | Tools (write tools only with `--allow-write`) |
@@ -181,7 +181,8 @@ operator names it** at start; all need `--body`:
 | `--stores body_schema` | hardware profiles ([feature](body-schema.md)) | `body_profile`, `body_adapt` |
 | `--stores turn_taking` | turn-taking memory ([feature](body-turn-taking.md)) | `turn_classify`; write `turn_record` |
 | `--stores voice` | voice bank and scores ([feature](body-voice.md)) | `vox_check` |
-| `--stores all` | all thirteen above | |
+| `--stores gaps` | "cannot do yet" counts and gap reports ([feature](body-gaps.md), NXDB-67) | `gap_list` (`app`), `gap_reports` (`app`, `app_version`, `min_count` 1..1,000,000): ready report bodies, nothing is sent; write `gap_note` (`app`, `intent` and `reason` from fixed lists) |
+| `--stores all` | all fourteen above | |
 | `--vault-key-dir DIR` | fact vault ([feature](body-vault.md)); key file `nxdb-vault.key`, created owner-only, refused inside the body | `vault_list`, `vault_check` (names, policies, handle states; **never values**) |
 | `--journal-root DIR` | file journal ([feature](body-saga-fs.md)), confined to DIR | `journal_status`; write (destructive) `journal_begin`, `_write`, `_mkdir`, `_move`, `_delete`, `_set`, `_external`, `_undo`, `_compensated` |
 | `--doctwin-root DIR` | document twin ([feature](body-doctwin.md)), confined to DIR, indexed at start by a writer | `doctwin_outline`, `doctwin_read`; write (destructive) `doctwin_replace`, `doctwin_undo` |

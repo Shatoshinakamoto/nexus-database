@@ -319,6 +319,28 @@ fn agent_flow_over_all_faculties() {
         json!("unknown_symbol")
     );
 
+    // NXDB-69: a tagged skill is found by its intent; a word off the menu is refused by the schema.
+    let k = call(
+        &s,
+        "skill_compile",
+        json!({"name": "open-settings", "from": h, "goal": st, "min_successes": 1, "intent": "navigate"}),
+    );
+    assert_eq!(k["intent"], json!("navigate"), "{k}");
+    let l = call(&s, "skill_list", json!({"intent": "navigate"}));
+    assert_eq!(
+        (&l["skills"][0]["name"], &l["skills"][0]["intent"]),
+        (&json!("open-settings"), &json!("navigate"))
+    );
+    assert_eq!(
+        call(&s, "skill_list", json!({"app": "editor", "intent": "print"})),
+        json!({"skills": []})
+    );
+    assert_eq!(
+        call(&s, "skill_list", json!({"intent": "pay"}))["error"],
+        json!("bad_arguments")
+    );
+    assert_eq!(call(&s, "skill_list", json!({}))["skills"].as_array().unwrap().len(), 1);
+
     // NXDB: everything above is in the body's journal, and it verifies.
     drop(s);
     let v = Body::verify(&b.0).unwrap();

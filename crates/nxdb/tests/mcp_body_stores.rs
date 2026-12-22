@@ -109,7 +109,7 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
     let n = names(&one);
     assert!(n.contains(&"effector_record".to_string()) && !n.contains(&"pref_get".to_string()));
     drop(one);
-    // Everything, read-only: the 41 store tools minus the 17 write tools are listed; a write tool does not exist.
+    // Everything, read-only: the 44 store tools minus the 18 write tools are listed; a write tool does not exist.
     let ro = server(&body, false, &all(&t));
     let n = names(&ro);
     for w in [
@@ -141,7 +141,7 @@ fn stores_are_off_unless_named_and_writes_need_allow_write() {
     );
     drop(ro);
     let rw = server(&body, true, &all(&t));
-    assert_eq!(names(&rw).len(), plain_n + 41);
+    assert_eq!(names(&rw).len(), plain_n + 44);
     drop(rw);
     // An unknown store name and stores without a body are operator errors.
     let bad = StoreOptions {
@@ -311,6 +311,163 @@ fn store_tools_answer_like_embodb_and_keep_human_gates() {
         json!({"path": "a.json"})
     );
     drop(s);
+    // Every change above is a record of the body's hash-chained journal.
+    assert!(Body::verify(&body).is_ok());
+}
+
+/// NXDB-67: the gap tools exist only under `--stores gaps` and `gap_note` only with `--allow-write`; the schema
+/// refuses off-list words before the body is asked (CWE-20); the person's CLI reads and writes the same rows.
+#[test]
+fn gap_tools_count_and_report_and_keep_the_gates() {
+    let t = tmp("gaps");
+    let body = t.0.join("body");
+    Body::create(&body).unwrap();
+    let only = StoreOptions {
+        stores: vec!["gaps".into()],
+        ..Default::default()
+    };
+    // Not named: the tools are not configured.
+    let plain = server(&body, true, &StoreOptions::default());
+    assert_eq!(call(&plain, "gap_list", json!({})), json!({"error": "not_configured"}));
+    drop(plain);
+    let s = server(&body, true, &only);
+    let n = names(&s);
+    for tool in ["gap_note", "gap_list", "gap_reports"] {
+        assert!(n.contains(&tool.to_string()), "{tool}");
+    }
+    assert!(
+        !n.iter().any(|x| x.starts_with("saga_")),
+        "only the named store's tools"
+    );
+    let g = call(
+        &s,
+        "gap_note",
+        json!({"app": "ed", "intent": "print", "reason": "no_skill"}),
+    );
+    assert_eq!(
+        (&g["count"], &g["open"], &g["have_skill"]),
+        (&json!(1), &json!(true), &json!(false)),
+        "{g}"
+    );
+    call(
+        &s,
+        "gap_note",
+        json!({"app": "ed", "intent": "print", "reason": "diverged"}),
+    );
+    // SECURITY (CWE-20): off-menu intent or reason, a bad app, a missing or an extra field never reach the body.
+    for bad in [
+        json!({"app": "ed", "intent": "pay", "reason": "no_skill"}),
+        json!({"app": "ed", "intent": "print", "reason": "because"}),
+        json!({"app": "e d", "intent": "print", "reason": "no_skill"}),
+        json!({"app": "ed", "intent": "print"}),
+        json!({"app": "ed", "intent": "print", "reason": "no_skill", "note": "typed text"}),
+    ] {
+        assert_eq!(
+            call(&s, "gap_note", bad.clone()),
+            json!({"error": "bad_arguments"}),
+            "{bad}"
+        );
+    }
+    let l = call(&s, "gap_list", json!({"app": "ed"}));
+    assert_eq!(
+        (&l["gaps"][0]["count"], &l["gaps"][0]["diverged"]),
+        (&json!(2), &json!(1)),
+        "{l}"
+    );
+    let r = call(
+        &s,
+        "gap_reports",
+        json!({"app": "ed", "app_version": "17.4.1", "min_count": 2}),
+    );
+    assert_eq!(
+        r["reports"],
+        json!([{"kind": "cannot_do", "app": "ed", "app_version": "17.4.1", "intent": "print"}]),
+        "{r}"
+    );
+    assert_eq!(r["a11y_skipped"], json!("no_counted_screens"));
+    let r = call(
+        &s,
+        "gap_reports",
+        json!({"app": "ed", "app_version": "17.4.1", "min_count": 3}),
+    );
+    assert_eq!(r["reports"], json!([]), "below the asked count nothing is reported");
+    for bad in [
+        json!({"app": "ed", "app_version": ".1"}),
+        json!({"app": "ed", "app_version": "1", "min_count": 0}),
+        json!({"app": "ed"}),
+    ] {
+        assert_eq!(
+            call(&s, "gap_reports", bad.clone()),
+            json!({"error": "bad_arguments"}),
+            "{bad}"
+        );
+    }
+    drop(s);
+    // Read-only: the write tool does not exist for the model; the read tools answer.
+    let ro = server(&body, false, &only);
+    assert!(!names(&ro).contains(&"gap_note".to_string()));
+    assert_eq!(
+        call(
+            &ro,
+            "gap_note",
+            json!({"app": "ed", "intent": "print", "reason": "no_skill"})
+        ),
+        json!({"error": "unknown_tool"})
+    );
+    assert_eq!(call(&ro, "gap_list", json!({}))["gaps"][0]["count"], json!(2));
+    drop(ro);
+    // The person's CLI: same rows, same reports; a refused word is a runtime error (1), a missing flag is usage (2).
+    let exe = env!("CARGO_BIN_EXE_nxdb");
+    let run = |args: &[&str]| {
+        let out = Command::new(exe).args(args).output().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out.status.code(), v)
+    };
+    let b = body.to_str().unwrap();
+    let (code, v) = run(&[
+        "body", "gap", "note", b, "--app", "ed", "--intent", "print", "--reason", "gave_up",
+    ]);
+    assert_eq!(
+        (code, &v["count"], &v["gave_up"]),
+        (Some(0), &json!(3), &json!(1)),
+        "{v}"
+    );
+    let (code, v) = run(&["body", "gap", "list", b, "--app", "ed"]);
+    assert_eq!(
+        (code, &v[0]["intent"], &v[0]["count"]),
+        (Some(0), &json!("print"), &json!(3)),
+        "{v}"
+    );
+    let (code, v) = run(&[
+        "body",
+        "gap",
+        "reports",
+        b,
+        "--app",
+        "ed",
+        "--app-version",
+        "17.4.1",
+        "--min-count",
+        "3",
+    ]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        v["reports"],
+        json!([{"kind": "cannot_do", "app": "ed", "app_version": "17.4.1", "intent": "print"}]),
+        "{v}"
+    );
+    let (code, _) = run(&[
+        "body", "gap", "note", b, "--app", "ed", "--intent", "pay", "--reason", "no_skill",
+    ]);
+    assert_eq!(code, Some(1));
+    let (code, _) = run(&["body", "gap", "reports", b, "--app", "ed", "--app-version", "../1"]);
+    assert_eq!(code, Some(1));
+    let (code, _) = run(&["body", "gap", "note", b, "--app", "ed"]);
+    assert_eq!(code, Some(2));
+    let (code, v) = run(&["body", "gap", "forget", b, "--app", "ed", "--intent", "print"]);
+    assert_eq!((code, &v["forgotten"]), (Some(0), &json!(true)), "{v}");
+    let (code, v) = run(&["body", "gap", "list", b]);
+    assert_eq!((code, v), (Some(0), json!([])));
     // Every change above is a record of the body's hash-chained journal.
     assert!(Body::verify(&body).is_ok());
 }

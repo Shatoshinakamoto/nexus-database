@@ -69,10 +69,10 @@ fn longest(a: &[char], b: &[char], alo: usize, ahi: usize, blo: usize, bhi: usiz
     let mut best = (alo, blo, 0);
     // prev[j+1] = length of the common run ending at a[i-1], b[j].
     let mut prev = vec![0usize; b.len() + 1];
-    for i in alo..ahi {
+    for (i, ai) in a.iter().enumerate().take(ahi).skip(alo) {
         let mut cur = vec![0usize; b.len() + 1];
         for j in blo..bhi {
-            if a[i] == b[j] {
+            if *ai == b[j] {
                 let k = prev[j] + 1;
                 cur[j + 1] = k;
                 if k > best.2 {

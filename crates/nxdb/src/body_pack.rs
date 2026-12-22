@@ -1069,6 +1069,39 @@ pub fn target_irreversible(target: &str) -> bool {
     IRREVERSIBLE_WORDS.iter().any(|w| joined.contains(&format!(" {w} ")))
 }
 
+/// NXDB-69 / CSH-36: the intent tags (ENW-29) of a pack's `skills` segment, sorted and without repeats, so a hub
+/// listing can say what a pack does ("print", "create_file") and search can ask for it without opening the pack.
+///
+/// `segment` is the segment's JSON text (untrusted until the pack is verified; call this after
+/// [`verify`]). Returns at most [`crate::body_skills::SKILL_INTENTS`]`.len()` words.
+///
+/// # Errors
+/// `bad_skills_segment` for a malformed segment, more than 4,096 skills, an intent that is not a string or not on
+/// the menu (fail closed, CWE-20: a listing never shows a word the menu does not hold).
+pub fn skill_intents(segment: &str) -> Result<Vec<String>, String> {
+    let bad = || err("bad_skills_segment");
+    let v: Value = serde_json::from_str(segment).map_err(|_| bad())?;
+    let skills = match v.get("skills") {
+        Some(Value::Array(a)) => a.as_slice(),
+        None | Some(Value::Null) => &[],
+        _ => return Err(bad()),
+    };
+    if skills.len() > 4096 {
+        return Err(bad());
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for s in skills {
+        match s.get("skill").and_then(|k| k.get("intent")) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(i)) if crate::body_skills::SKILL_INTENTS.contains(&i.as_str()) => {
+                out.insert(i.clone());
+            }
+            _ => return Err(bad()),
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
 /// Names of the skills in a skills segment with a step whose target names an irreversible action (ENW-12). A
 /// segment that is not the expected shape, or has more than 4,096 skills or 512 steps in one skill, is an error
 /// (`bad_skills_segment`, fail closed, CWE-20).

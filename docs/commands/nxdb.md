@@ -221,9 +221,11 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body task list <body-dir>` / `body task checklist <body-dir>` | folder | path | required | | Read-only: every task (JSON), or the checklist text (✓ done, ✱ running, ✗ failed, ⊘ blocked, ○ pending) |
 | `body skill list <body-dir>` | folder | path | required | | NXDB-58.5, read-only: compiled skills (name, app, start / goal state, steps, params, ok, fail, reliability), sorted by name ([feature](../features/body-skills.md)) |
 | | `--app APP` | string | all apps | | Only this app's skills |
+| | `--intent WORD` | string | any | one word of the intent menu (`navigate`, `read`, `click`, `type_handle`, `select`, `scroll`, `edit_document`, `create_file`, `move_file`, `rename_file`, `print`, `capture`, `move_robot`, `wait`) | NXDB-69: only skills tagged with this intent (ENW-29). An off-menu word is refused with `bad_intent` (exit 1), not answered with an empty list |
 | `body skill compile <body-dir> <name>` | folder, name | | required | name 1..64 of `A-Z a-z 0-9 . _ -`, new | Compiles the most reliable proven route into a skill (journaled); prints it. Codes: `skill_exists`, `no_route`, `not_proven`, `already_there`, `too_long`, `too_many_skills`, `bad_name`, `bad_min` |
 | | `--from ID` / `--goal ID` | 32 hex | required | states of the same app | Start and goal screens |
 | | `--min-successes N` | int | 3 | 1..1,000 | Successes every edge of the route needs (and reliability >= 0.5) |
+| | `--intent WORD` | string | none | one word of the intent menu (as for `skill list`) | ENW-29: tags the skill with what it does; the tag is part of the export's digest. `bad_intent` for an off-menu word |
 | `body skill suggest <body-dir>` | folder | path | required | | Read-only: proven multi-step routes between labelled states; prints `[{from_label, to_label, steps}]`; stores nothing |
 | | `--app APP` | string | required | | The app |
 | | `--min-successes N` | int | 3 | 1..1,000 | As for `compile` |
@@ -231,6 +233,18 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | `body skill import <body-dir> <export.json>` | folder, file | | required | at most 1 MiB; untrusted | Checks the digest, names, caps, that the steps chain and that every state is known to this atlas; adds it with zero counts (journaled); prints it. Codes: `bad_export`, `digest_mismatch`, `unknown_state`, `skill_exists`, `too_long` |
 | | `--peer` | switch | off | | Marks it a peer skill (never re-shared by packs, EMB-15) |
 | `body skill forget <body-dir> <name>` | folder, name | | required | a known skill | Removes it (journaled; history keeps it); prints `{forgotten}` |
+| `body gap list <body-dir>` | folder | path | required | | NXDB-67, read-only: what the body could not do yet, per app and intent, most counted first: `[{app, intent, count, no_skill, no_route, diverged, gave_up, first_ms, last_ms, have_skill, open}]` ([feature](../features/body-gaps.md)). Codes: `bad_app`, `damaged_gap` |
+| | `--app APP` | string | all apps | 1..64 of `A-Z a-z 0-9 . _ : -` | Only this app's rows (the id is matched whole) |
+| `body gap note <body-dir>` | folder | path | required | | Counts one "could not do this" (one journal record) and prints the row. Codes: `bad_app`, `bad_intent`, `bad_reason`, `too_many_gaps` (4,096 rows), `damaged_gap` |
+| | `--app APP` | string | required | as above | The app |
+| | `--intent WORD` | string | required | one word of the intent menu (as for `skill list`) | What could not be done. No pay, send, publish, delete or credential word exists |
+| | `--reason WORD` | string | required | `no_skill`, `no_route`, `diverged`, `gave_up` | Why: no skill carries the intent, the atlas has no route, a replay left its path, or the agent gave up |
+| `body gap reports <body-dir>` | folder | path | required | | Read-only: prints `{reports: [...], closed: [intent], a11y_screens, a11y_screens_over_cap, a11y_skipped?}`. `reports` holds the ready bodies for the P2P-AI gateway's `POST /v1/embodied/gaps`: one `cannot_do` per open gap and one `a11y` summed over the screens whose every control reported reachability. **Prints only; sends nothing.** Codes: `bad_app`, `bad_app_version`, `damaged_gap` |
+| | `--app APP` | string | required | as above | The app |
+| | `--app-version VERSION` | string | required | 1..40 of `A-Z a-z 0-9 . _ + -`, starting with a letter or digit | The app's own version label, as the gateway takes it |
+| | `--min-count N` | int | 1 | 1..1,000,000 | Leave out gaps noted fewer times than this (keeps one stray note off the board) |
+| `body gap forget <body-dir>` | folder | path | required | | Removes one row (solved, or noise; journaled); prints `{forgotten}` (true when a row existed). Codes: `bad_app`, `bad_intent` |
+| | `--app APP` / `--intent WORD` | string | required | as above | The row |
 | `body competence assess <body-dir> <domain>` | folder, domain | | required | `kind:name`, <= 128 bytes of `A-Z a-z 0-9 . _ : / -` | NXDB-58.10, read-only: `{domain, successes, total, rate, lower, advice}` ([feature](../features/body-competence.md)) |
 | | `--at MOMENT` | time | now | `YYYY-MM-DDTHH:MM:SSZ` or ms since 1970 | Assess what the body knew at that moment (history replay), as of that moment |
 | `body competence report <body-dir>` | folder | path | required | | Read-only: every domain assessed now, weakest first |
@@ -319,7 +333,7 @@ read NXDB partition files, and split/join GGUF models through partitions, for th
 | | `--body BODY-DIR` | path | none | a body folder (`body init`) | NXDB-58.4: adds the atlas and task tools (embodb names); read-only and reopened on change unless `--allow-write` |
 | | `--code-root DIR` | path | none | a directory | NXDB-58.4: adds the code tools; the root is indexed at start |
 | | `--code-index FILE` | path | memory | a regular file, not a link; needs `--code-root` | Keeps the code index on disk (as `code --index`) |
-| | `--stores LIST` | comma list | none | `all` or names from saga, prospective, affordance, rehearsal, preferences, receipts, effector, world, curiosity, vocal, body_schema, turn_taking, voice; needs `--body` | NXDB-58.4b: adds those stores' embodb tools ([feature](../features/mcp-server.md#store-tools-nxdb-584b-2026-12-19)); an unknown name is an error (exit 1) |
+| | `--stores LIST` | comma list | none | `all` or names from saga, prospective, affordance, rehearsal, preferences, receipts, effector, world, curiosity, vocal, body_schema, turn_taking, voice, gaps; needs `--body` | NXDB-58.4b: adds those stores' tools (embodb's, and NXDB-67's gap tools under `gaps`) ([feature](../features/mcp-server.md#store-tools-nxdb-584b-2026-12-19)); an unknown name is an error (exit 1) |
 | | `--vault-key-dir DIR` | path | none | a folder outside the body (`key_in_body` otherwise); needs `--body` | Adds `vault_list` / `vault_check` (names and policies only). Creates `nxdb-vault.key` (32 bytes, owner-only) on first use: keep it off shared folders and backups that travel with the body |
 | | `--journal-root DIR` | path | none | a folder; needs `--body` | Adds `journal_status`, and with `--allow-write` the journal_* action and undo tools. **Dangerous**: an agent can change files under DIR (every change journaled and undoable; irreversible steps need `body journal approve`). Give the narrowest folder |
 | | `--doctwin-root DIR` | path | none | a folder; needs `--body` | Adds `doctwin_outline` / `doctwin_read`, and with `--allow-write` `doctwin_replace` / `doctwin_undo` (they rewrite parts of documents under DIR; hash preconditions, undoable) |

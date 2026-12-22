@@ -840,7 +840,17 @@ fn atlas_op(a: &mut Atlas, op: &Op, t: u64) -> Result<(), String> {
             dhash,
             nodes,
             a11y,
-        } => a.apply_state(id, app, source, *dhash, *nodes, *a11y, t),
+        } => a.apply_state(
+            id,
+            app,
+            source,
+            crate::body_atlas::Sighting {
+                dhash: *dhash,
+                nodes: *nodes,
+                a11y: *a11y,
+            },
+            t,
+        ),
         Op::AtlasEdge { from, action, to, ok } => a.apply_edge(from, action, to, *ok, t),
         Op::AtlasLabel { id, label } => a.apply_label(id, label),
         Op::AtlasPeer { states, edges } => a.apply_peer(states, edges, t),

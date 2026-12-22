@@ -95,6 +95,8 @@ pub mod body_directory;
 /// NXDB-58.W13: reputation from outcomes whose receipts are proven in the receipt log (ENW-13).
 pub mod body_reputation;
 pub mod body_effector;
+/// NXDB-67: "cannot do yet" counts per app and intent, and ready gap reports for the embodied network (ENW-8).
+pub mod body_gaps;
 pub mod bundle;
 pub mod body_skills;
 /// ENW-34: closest-name stand-in for a replayed skill step whose control is missing.
