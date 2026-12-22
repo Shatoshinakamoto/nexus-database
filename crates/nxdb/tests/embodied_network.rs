@@ -647,3 +647,75 @@ fn directory_pages_and_revocations() {
     std::fs::write(f, "{}").unwrap();
     assert_eq!(e.find(&d.0, Some(&rk), &Query::default(), None, 1, t).0, 500);
 }
+
+const REP_VECTOR: &str = "tests/data/embodied-reputation-vector.json";
+
+/// ENW-27: reputation steps shared with the P2P-AI gateway (`embodied_trust.go`). Each step is one
+/// `POST /v1/reputation` event body, the clock to apply it at (`now_ms`) and the exact answer (status + JSON). The log
+/// head and inclusion proofs are the shared receipt-log vector's. `NXDB_WRITE_NETWORK_VECTORS=1` writes it again.
+#[test]
+fn reputation_vector_with_the_p2p_ai_gateway() {
+    use nxdb::serve_embodied::Embodied;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REP_VECTOR);
+    let d = tmp("rep-vector");
+    let lv: Value = serde_json::from_str(include_str!("data/receipt-log-vector.json")).unwrap();
+    let log_key = lv["log_key"].as_str().unwrap();
+    let head = json!({"head": lv["sth"], "consistency": []});
+    nxdb::serve_witness::post_head(&d.0, head.to_string().as_bytes(), log_key).unwrap();
+    let book = Embodied::open(&d.0).unwrap();
+    let (a, b) = (public(&key(1)), public(&key(4)));
+    let leaf = |i: usize| lv["leaves"][i].as_str().unwrap().to_string();
+    let inc = |i: usize| lv["inclusion"][i].clone();
+    let task = |i: u32| format!("ht_{i:016x}");
+    let at = T;
+    let now = T + 3_600_000;
+    let outcome = |n: &str, t: u32, r: Option<String>| json!({"op": "outcome", "node": n, "task": task(t), "receipt": r, "at_ms": at});
+    let logged = |n: &str, t: u32, i: usize| {
+        let p = inc(i);
+        json!({"op": "logged", "node": n, "task": task(t), "index": p["index"], "size": p["size"], "proof": p["proof"]})
+    };
+    let verdict = |seed: u8, t: u32, r: String, v: &str| bw::sign(&key(seed), statement(&task(t), &r, v)).unwrap();
+    let mut steps: Vec<(&str, Value, i64)> = vec![
+        ("done task of A", outcome(&a, 1, Some(leaf(0))), now),
+        ("failed task of A", outcome(&a, 2, None), now),
+        ("same report again changes nothing", outcome(&a, 2, None), now),
+        ("one receipt counts for one task", outcome(&a, 3, Some(leaf(0))), now),
+        ("done task of B", outcome(&b, 4, Some(leaf(3))), now),
+        ("A's receipt proven in the log", logged(&a, 1, 0), now),
+        ("proof of another leaf", logged(&b, 4, 0), now),
+        ("B's receipt proven", logged(&b, 4, 1), now),
+        ("a failed task has no receipt", logged(&a, 2, 0), now),
+        ("a machine cannot witness itself", json!({"op": "witness", "node": a, "verdict": verdict(1, 1, leaf(0), "confirmed")}), now),
+        ("independent confirmation", json!({"op": "witness", "node": a, "verdict": verdict(2, 1, leaf(0), "confirmed")}), now),
+        ("verdict about another receipt", json!({"op": "witness", "node": a, "verdict": verdict(3, 1, leaf(3), "confirmed")}), now),
+        ("rejection of B's task", json!({"op": "witness", "node": b, "verdict": verdict(3, 4, leaf(3), "rejected")}), now),
+        ("third done task of A", outcome(&a, 5, Some(leaf(6))), now),
+        ("proven", logged(&a, 5, 2), now),
+        ("dispute words are a menu", json!({"op": "dispute", "node": a, "task": task(5), "reason": "rude"}), now),
+        ("dispute", json!({"op": "dispute", "node": a, "task": task(5), "reason": "wrong_result"}), now),
+        ("no second dispute", json!({"op": "dispute", "node": a, "task": task(5), "reason": "damage"}), now),
+        ("end time too far ahead", json!({"op": "outcome", "node": b, "task": task(6), "at_ms": now + 600_000}), now),
+        ("dispute window is 7 days", json!({"op": "dispute", "node": b, "task": task(4), "reason": "not_done"}), at + 7 * 24 * 3_600_000 + 1),
+        ("bad node key", outcome("../x", 7, None), now),
+    ];
+    let mut out = Vec::new();
+    for (what, ev, now_ms) in steps.drain(..) {
+        let (status, answer) = book.event(&d.0, Some(log_key), ev.to_string().as_bytes(), now_ms);
+        out.push(json!({"what": what, "event": ev, "now_ms": now_ms, "status": status, "answer": answer}));
+    }
+    let doc = json!({
+        "about": "ENW-27 reputation steps written by nexus-database crates/nxdb/tests/embodied_network.rs (body_reputation.rs, serve_embodied.rs). Apply each event in order on an empty book whose witnessed receipt-log head is receipt-log-vector.json's sth, with the clock at now_ms; the answer must be equal. Test seeds only.",
+        "log_key": log_key,
+        "head": lv["sth"],
+        "steps": out,
+        "final": {"a": book.reputation(&a).1, "b": book.reputation(&b).1},
+    });
+    if std::env::var_os("NXDB_WRITE_NETWORK_VECTORS").is_some() {
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let held: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(held, doc, "the vector must be written again and copied to P2P-AI");
+    // Pinned facts: A has 3 tasks (1 good), B one rejected task; every refusal is a short code.
+    assert_eq!(held["final"]["a"]["reputation"]["good"], 1);
+    assert_eq!(held["final"]["b"]["reputation"]["witness_rejected"], 1);
+}

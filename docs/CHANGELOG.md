@@ -2,6 +2,14 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — ENW-27: shared reputation vector for the P2P-AI gateway
+
+### Added
+- `crates/nxdb/tests/data/embodied-reputation-vector.json` + test `reputation_vector_with_the_p2p_ai_gateway`
+  (tests/embodied_network.rs): 21 reputation events with clocks and exact answers, so `nxdb serve --embodied` and the
+  gateway's `embodied_trust.go` cannot drift. `.gitleaksignore` lists its public test keys. Docs:
+  features/embodied-network.md.
+
 ## 2026-12-22 — ENW-34: closest name first when a skill step's control is missing
 
 ### Added

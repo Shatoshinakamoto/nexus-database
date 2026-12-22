@@ -16,6 +16,13 @@ Fields, signed bytes and answers match the P2P-AI gateway (`embodied_hands.go`, 
 `embodied_trust.go`), pinned by one vector checked in both repositories,
 `crates/nxdb/tests/data/embodied-network-vectors.json`. Everything here is off unless it is asked for.
 
+Reputation (ENW-27, 2026-12-22) has its own shared vector, `crates/nxdb/tests/data/embodied-reputation-vector.json`:
+21 `POST /v1/reputation` event bodies applied in order on an empty book whose witnessed receipt-log head is the
+receipt-log vector's, each with the clock to apply it at (`now_ms`) and the exact answer (status and JSON, including
+refusals such as `receipt_reused`, `bad_proof`, `not_independent`, `receipt_mismatch`, `already_disputed`,
+`dispute_closed`, `bad_time`). The gateway replays it to prove it gives the same counts and score.
+`NXDB_WRITE_NETWORK_VECTORS=1 cargo test -p nxdb --test embodied_network reputation_vector` writes it again.
+
 ## 2. How it works
 
 ```mermaid

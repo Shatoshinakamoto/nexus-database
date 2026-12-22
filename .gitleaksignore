@@ -13,3 +13,24 @@ crates/nxdb/src/lessons_text.rs:generic-api-key:385
 crates/nxdb/tests/data/embodied-network-vectors.json:generic-api-key:17
 crates/nxdb/tests/data/embodied-network-vectors.json:generic-api-key:362
 crates/nxdb/tests/data/embodied-network-vectors.json:generic-api-key:376
+# embodied-reputation-vector.json (ENW-27, 2026-12-22): node_key / log_key are PUBLIC Ed25519 keys of fixed test seeds
+# (1, 2, 3, 4 and the receipt-log test key); public keys are not secrets.
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:5
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:18
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:32
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:42
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:46
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:71
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:96
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:136
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:161
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:211
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:267
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:287
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:303
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:329
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:349
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:365
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:385
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:410
+crates/nxdb/tests/data/embodied-reputation-vector.json:generic-api-key:453
