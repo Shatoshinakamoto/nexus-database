@@ -1,0 +1,9 @@
+# Files the public site does not need at run time. Vercel uploads everything else in site/.
+# SECURITY: only what a reader needs is published (CWE-538, NIST SP 800-53 AC-22). Docs: docs/configuration/site-vercelignore.md.
+# The builder, its checks and its packages (build time only).
+tools
+# Page sources: they are already rendered into the HTML.
+content
+# Build aids.
+diagrams/*.failed
+diagrams/.style-version

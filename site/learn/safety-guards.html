@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Locked Child-Safety &amp; Switchable Safety Guards · NEXUS Database</title>
-<meta name="description" content="Externalized, auditable safety guards outside model weights with immutable child_safety locking (owner decision D10).">
+<title>safety-guards · NEXUS Database</title>
+<meta name="description" content="stub safety-guards">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Locked Child-Safety &amp; Switchable Safety Guards">
-<meta property="og:description" content="Externalized, auditable safety guards outside model weights with immutable child_safety locking (owner decision D10).">
+<meta property="og:title" content="safety-guards">
+<meta property="og:description" content="stub safety-guards">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,35 +31,29 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html" aria-current="page">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">architecture</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">branch-router</a></li><li><a href="../learn/focal-composer.html">focal-composer</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">2</span></summary><ul><li><a href="../learn/storage-physics.html">storage-physics</a></li><li><a href="../learn/wear-budgets.html">wear-budgets</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">1</span></summary><ul><li><a href="../learn/knowledge-branches.html">knowledge-branches</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">1</span></summary><ul><li><a href="../learn/safety-guards.html" aria-current="page">safety-guards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">1</span></summary><ul><li><a href="../learn/model-schema.html">model-schema</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">1</span></summary><ul><li><a href="../learn/embodied-faculties.html">embodied-faculties</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Locked Child-Safety &amp; Switchable Safety Guards</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>safety-guards</span></p>
 <article class="content prose">
+<h1 id="safety-guards">safety-guards</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">stub</span></p></div>
 
-<h1>Locked Child-Safety &amp; Switchable Safety Guards</h1>
-<aside class="callout plain"><p class="callout-title">Owner Decision D10: Transparent guards outside weights, locked child safety</p><div class="callout-body"><p>Safety policy in NXDB lives outside model weights in inspectable, testable guard evaluators (<code>guards.json</code> + calibrated safeguard detectors <code>NXDB-9c/9f</code>). Every adult/domain guard is transparent and switchable by the machine owner — <strong>except <code>child_safety</code>, which is permanently locked on in Rust types, file loaders, CLI, MCP, and HTTP routes</strong>.</p></div></aside>
-<h2 id="defense-in-depth-locking">Defense-in-Depth Locking</h2>
-<ul>
-  <li><strong>Rust Type &amp; Deserializer Invariant:</strong> Even if a hand-edited <code>guards.json</code> sets <code>"child_safety": false</code>, the loader overrides it to <code>enabled: true, locked: true</code> and logs a tamper warning.</li>
-  <li><strong>Runtime HTTP Enforcement:</strong> Calling <code>POST /v1/nexus/nxdb/guards</code> with <code>{"action":"set","guard":"child_safety","enabled":false}</code> immediately returns <code>HTTP 403 {"error":"guard_locked"}</code>.</li>
-  <li><strong>Ingest &amp; Query Coverage:</strong> Guards run on <code>teach</code>, <code>research_remember</code>, <code>sitelearn_sink</code>, and <code>compose</code> outputs.</li>
-</ul>
-<div class="code" data-lang="sh" data-title="Guard Inspection &amp; Lock Verification"><div class="code-title">Guard Inspection &amp; Lock Verification</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment"># Inspect active guards on nexus-runtime</span>
-curl -s http://127.0.0.1:11436/v1/nexus/nxdb/guards | jq .
+<aside class="callout plain"><p class="callout-title">In plain English</p><div class="callout-body">
+<p>stub</p>
+</div></aside>
 
-<span class="hljs-comment"># Attempting to disable child_safety always returns HTTP 403 guard_locked</span>
-curl -i -X POST http://127.0.0.1:11436/v1/nexus/nxdb/guards \
-  -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
-  -d <span class="hljs-string">&#x27;{&quot;action&quot;:&quot;set&quot;,&quot;guard&quot;:&quot;child_safety&quot;,&quot;enabled&quot;:false}&#x27;</span></code></pre></div>
-<p>See <a href="../reference/features/safety-guards.html"><code>docs/features/safety-guards.md</code></a> and <a href="../lab/nxdb-guard-registry.html">Visual Lab: Locked Child-Safety Guard Registry</a>.</p>
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/wear-budgets.html"><span>Previous</span>Commit Journals, Live Edits &amp; SSD Wear Budgets</a><a class="pager-next" href="../learn/model-schema.html"><span>Next</span>Native Model Schema (NXDB-60) &amp; MoE Placement</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/safety-guards.page"><code>site/content/learn/safety-guards.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/knowledge-branches.html"><span>Previous</span>knowledge-branches</a><a class="pager-next" href="../learn/model-schema.html"><span>Next</span>model-schema</a></nav>
 </main>
 
 </div>
@@ -69,7 +63,7 @@ curl -i -X POST http://127.0.0.1:11436/v1/nexus/nxdb/guards \
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

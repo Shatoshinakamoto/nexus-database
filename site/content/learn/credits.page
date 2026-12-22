@@ -1,0 +1,16 @@
+---
+title: credits
+description: stub credits
+group: Project
+order: 1
+status: partial
+status_note: stub
+---
+# credits
+
+:::plain
+stub
+:::
+
+```gen credits
+```

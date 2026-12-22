@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-22 — Public site: build tools no longer published, page sources checked, builder packages pinned
+- **Type:** hardening
+- **CVE / CWE / advisory:** none; CWE-538 (files published by mistake), CWE-79, CWE-22, CWE-59, CWE-601, CWE-200, CWE-798, CWE-1104; NIST SP 800-53 AC-22, SI-7; SSDF PW.4
+- **Severity:** not scored. The published scripts hold no secret and are public in the repository
+- **Affected:** `site/.vercelignore` (new), `site/tools/lib/`, `site/tools/build.mjs`, `site/tools/check.mjs`, `site/tools/package.json` and `package-lock.json` (new)
+- **What changed:** `site/tools/` and `site/content/` are left out of each deployment; `https://nexus-database-docs.vercel.app/tools/build.mjs` answered 200 before. Pages are rendered by one Markdown reader with raw HTML off for repository documents, a list of allowed link kinds and allow-listed file paths. The build no longer starts a shell to read the commit id (`execFileSync` with an argument list, CWE-78). Five build-time packages were added with exact versions and hashes: `markdown-it` 15.0.3, `markdown-it-container` 4.0.0, `highlight.js` 11.12.0, `katex` 0.19.1, `mermaid` 12.4.0
+- **Why it is secure now:** only what a reader needs is published (NIST AC-22). Page text cannot add script, and the site's policy would not run it (CWE-79). A wrong command, link or figure stops the build instead of reaching a reader (CWE-754)
+- **Accepted risk:** the packages run on the machine that builds the site. They are installed without install scripts. Newer versions of three of them exist; all NEXUS sites should move together
+- **Verification:** `npm audit` on 2026-12-22: 0 known vulnerabilities in 126 packages; `node --test site/tools/*.test.mjs`: 46 passed; `node site/tools/check.mjs`: see the pull request. The live address has to be checked after the next deployment
+
 ## 2026-12-22 — The name of a private repository no longer reaches the public site
 - **Type:** hardening
 - **CVE / CWE / advisory:** none; CWE-200 (exposure of internal information), CWE-1333 (the pattern has no nested repeats), CWE-532 (the check does not print the name); NIST AC-22 (publicly accessible content)

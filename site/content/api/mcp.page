@@ -1,0 +1,34 @@
+---
+title: mcp
+description: stub mcp
+group: Servers
+order: 1
+status: partial
+status_note: stub
+---
+# mcp
+
+:::plain
+stub
+:::
+
+```gen mcp set=store
+```
+
+```gen mcp set=body
+```
+
+```gen mcp set=lessons
+```
+
+```mermaid alt="test"
+flowchart LR
+  A["Question"] --> B["Router"]
+```
+
+```gen docs dir=docs/research match=nxdb58-
+```
+
+:::step First
+do it
+:::

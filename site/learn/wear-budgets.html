@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Commit Journals, Live Edits &amp; SSD Wear Budgets · NEXUS Database</title>
-<meta name="description" content="Sub-2 ms append-only commit journals, lazy edit tables, and per-physical-disk daily TBW wear ledgers.">
+<title>wear-budgets · NEXUS Database</title>
+<meta name="description" content="stub wear-budgets">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Commit Journals, Live Edits &amp; SSD Wear Budgets">
-<meta property="og:description" content="Sub-2 ms append-only commit journals, lazy edit tables, and per-physical-disk daily TBW wear ledgers.">
+<meta property="og:title" content="wear-budgets">
+<meta property="og:description" content="stub wear-budgets">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn">
+<body data-root="../" data-section="learn" data-notoc>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -31,32 +31,31 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html" aria-current="page">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html">architecture</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">branch-router</a></li><li><a href="../learn/focal-composer.html">focal-composer</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">2</span></summary><ul><li><a href="../learn/storage-physics.html">storage-physics</a></li><li><a href="../learn/wear-budgets.html" aria-current="page">wear-budgets</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">1</span></summary><ul><li><a href="../learn/knowledge-branches.html">knowledge-branches</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">1</span></summary><ul><li><a href="../learn/safety-guards.html">safety-guards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">1</span></summary><ul><li><a href="../learn/model-schema.html">model-schema</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">1</span></summary><ul><li><a href="../learn/embodied-faculties.html">embodied-faculties</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Commit Journals, Live Edits &amp; SSD Wear Budgets</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>wear-budgets</span></p>
 <article class="content prose">
+<h1 id="wear-budgets">wear-budgets</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">stub</span></p></div>
 
-<h1>Commit Journals, Live Edits &amp; SSD Wear Budgets</h1>
-<h2 id="1-from-rewrite-amplification-to-14-ms-journal-commits-nxdb-38ej-">1. From Rewrite Amplification to 1.4 ms Journal Commits (<code>NXDB-38e..j</code>)</h2>
-<p>Rebuilding an entire partition on every <code>teach</code> or <code>forget</code> call wastes SSD program/erase cycles. Through six measured optimization rounds (<code>NXDB-38e</code> commit journal &rarr; <code>38g</code> flat remember &rarr; <code>38h</code> lazy edit words &rarr; <code>38i</code> lazy router &rarr; <code>38j</code> lazy edit tables), NXDB reduced single-fact durable writes to <strong>1.4 ms p50</strong> while keeping read-after-write consistency exact.</p>
-<h2 id="2-per-physical-disk-tbw-wear-ledger-nxdb-16-">2. Per-Physical-Disk TBW Wear Ledger (<code>NXDB-16</code>)</h2>
-<p>Consumer NVMe drives carry finite Terabytes Written (TBW) endurance ratings. NXDB maintains an atomic wear ledger (<code>wear-ledger.json</code>) keyed by physical disk <code>pdN</code>:</p>
-<ul>
-  <li>Tracks cumulative bytes written per rolling 24-hour window across all stores sharing <code>pdN</code>.</li>
-  <li>Accounts for write amplification factor (fsync journal page rounding + compaction).</li>
-  <li><strong>Fails closed</strong> (refuses background compaction or bulk import) before crossing the configured daily byte ceiling, while keeping read queries 100% online.</li>
-</ul>
-<p>Inspect the format in <a href="../reference/files/nxdb-wear-ledger.html"><code>docs/files/nxdb-wear-ledger.md</code></a> and step through <a href="../lab/nxdb-wear-budget.html">Visual Lab: TBW Write-Wear Budget &amp; Ledger</a>.</p>
+<aside class="callout plain"><p class="callout-title">In plain English</p><div class="callout-body">
+<p>stub</p>
+</div></aside>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/focal-composer.html"><span>Previous</span>Focal Context Composer &amp; Calibrated Escalation</a><a class="pager-next" href="../learn/safety-guards.html"><span>Next</span>Locked Child-Safety &amp; Switchable Safety Guards</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/wear-budgets.page"><code>site/content/learn/wear-budgets.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/storage-physics.html"><span>Previous</span>storage-physics</a><a class="pager-next" href="../learn/knowledge-branches.html"><span>Next</span>knowledge-branches</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#1-from-rewrite-amplification-to-14-ms-journal-commits-nxdb-38ej-">1. From Rewrite Amplification to 1.4 ms Journal Commits ( NXDB-38e..j )</a></li><li class="toc-l2"><a href="#2-per-physical-disk-tbw-wear-ledger-nxdb-16-">2. Per-Physical-Disk TBW Wear Ledger ( NXDB-16 )</a></li></ul></nav>
+
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -64,7 +63,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -1,0 +1,36 @@
+---
+title: Tutorials
+description: Step-by-step tutorials for NEXUS Database. Every command was run with a real build, and your browser remembers which steps you finished.
+---
+# Tutorials
+
+Pick one and follow it from top to bottom. Every command on these pages was run with a build of this repository, and
+the answers shown are the real ones, sometimes shortened. Tick a step when it works; your browser remembers it.
+
+:::note What you need
+[Rust](https://rustup.rs) and a copy of the repository. Build the program once:
+
+```sh
+git clone https://github.com/Shatoshinakamoto/nexus-database
+cd nexus-database
+cargo build --release -p nxdb
+```
+
+The program is then `target/release/nxdb` (on Windows `target\release\nxdb.exe`). The tutorials write only `nxdb`, so
+put that folder on your `PATH` or type the full path.
+:::
+
+## Stores
+
+```gen pages section=tutorials group="Stores"
+```
+
+## Models and drives
+
+```gen pages section=tutorials group="Models and drives"
+```
+
+## Agents and servers
+
+```gen pages section=tutorials group="Agents and servers"
+```

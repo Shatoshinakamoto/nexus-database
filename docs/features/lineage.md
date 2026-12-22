@@ -17,14 +17,14 @@ Train, Distil, Fuse, Heal, Self-train (old names stay as aliases). Files: `crate
 
 ```mermaid
 flowchart LR
-  S[source model folders] -->|open + kinship| L[lineage.rs]
-  L -->|shared partitions by root| O[new folder: model.nxdbp + lineage.nxdbp (+ written partitions)]
+  S["source model folders"] -->|"open + kinship"| L["lineage.rs"]
+  L -->|"shared partitions by root"| O["new folder: model.nxdbp + lineage.nxdbp (+ written partitions)"]
   C[growth_caps] --> L
   C --> T[selftrain.rs]
   C --> D[distil.rs]
   W[wear ledger] --> T
   W --> D
-  G[guards + classifier scores] --> T
+  G["guards + classifier scores"] --> T
   G --> D
   T --> A[adapters/CAT/gNNNNN.nxdbp + .sig + log.jsonl]
   D --> P[store page via teach]

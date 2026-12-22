@@ -1,0 +1,62 @@
+---
+title: Learn NEXUS Database
+description: Guides to how NEXUS Database keeps knowledge, models and the memory of agents in files it can check, written in plain words first and with links to the code.
+---
+# Learn NEXUS Database
+
+Each guide explains one part: first in plain words, then how it works step by step, what is switched on and what is
+off, what does not work yet, and which source files it follows.
+
+:::plain What is NEXUS Database?
+NEXUS Database is one program, `nxdb`. You give it documents and it packs them into many small sealed files. When you
+ask a question, it works out which files can hold the answer, reads only those and hands back the few sentences that
+fit. The same kind of file can hold a whole language model, or what an agent wants to remember: its tasks, the screens
+it saw and the skills it learned. It runs on your own computer and needs no account.
+:::
+
+## Start here
+
+```gen pages section=learn group="Start here"
+```
+
+## Finding and choosing text
+
+```gen pages section=learn group="Finding and choosing text"
+```
+
+## Files, drives and wear
+
+```gen pages section=learn group="Files, drives and wear"
+```
+
+## History, branches and sharing
+
+```gen pages section=learn group="History, branches and sharing"
+```
+
+## Safety
+
+```gen pages section=learn group="Safety"
+```
+
+## Models
+
+```gen pages section=learn group="Models"
+```
+
+## Memory for agents
+
+```gen pages section=learn group="Memory for agents"
+```
+
+## Project
+
+```gen pages section=learn group="Project"
+```
+
+## If you prefer something else
+
+- [Tutorials](../tutorials/index.html): follow along with real commands.
+- [Visual Lab](../lab/index.html): {{labs.count}} small models to play with.
+- [Commands and API](../api/index.html): every command, tool and web route.
+- [All {{docs.count}} documents](../reference/index.html) of the repository, as they stand there.

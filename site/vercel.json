@@ -11,7 +11,7 @@
     { "source": "/wiki(\\.html)?", "destination": "/reference/", "permanent": false },
     { "source": "/visuals(\\.html)?", "destination": "/lab/", "permanent": false },
     { "source": "/status(\\.html)?", "destination": "/roadmap/", "permanent": false },
-    { "source": "/screenshots(\\.html)?", "destination": "/gallery/", "permanent": false },
+    { "source": "/screenshots(\\.html)?", "destination": "/lab/", "permanent": false },
     { "source": "/architecture(\\.html)?", "destination": "/learn/architecture.html", "permanent": false },
     { "source": "/whitepaper(\\.html)?", "destination": "/learn/", "permanent": false },
     { "source": "/(api|tutorials|examples)\\.html", "destination": "/$1/", "permanent": false },

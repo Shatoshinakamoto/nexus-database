@@ -9,8 +9,10 @@
  *          promise, never links to a private repository) and that vercel.json still sends
  *          the strict Content-Security-Policy.
  *          It also runs the Visual Lab checks from tools/labs.mjs (every lab's model, worked
- *          examples and cited source files).
- * Inputs:  the built files under site/ (read only). Nothing is fetched from the network.
+ *          examples and cited source files), the rules for the hand-written pages and a check that
+ *          every diagram was drawn (both from tools/lib/page-checks.mjs).
+ * Inputs:  the built files under site/, the page sources and the repository files they name (read only).
+ *          Nothing is fetched from the network. Needs `npm ci --ignore-scripts` in site/tools once.
  * Security: read only; the header assertions keep a later edit from quietly loosening the
  *          policy the pages are written for (CWE-693, CWE-1021).
  * Exit codes: 0 no problem; 1 at least one problem.
@@ -20,6 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEcosystem } from './ecosystem.mjs';
 import { checkLabs } from './labs.mjs';
+import { checkPages, diagramProblems } from './lib/page-checks.mjs';
 
 const SITE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const htmlFiles = [];
@@ -94,6 +97,18 @@ const LAB_STRICT = false;
 const labs = await checkLabs({ siteDir: SITE_DIR, repoDir: resolve(SITE_DIR, '..'), strict: LAB_STRICT });
 for (const p of labs.problems) {
   console.error(`Lab ${p.lab}: ${p.message}`);
+  errors += 1;
+}
+
+// Hand-written pages: every command, flag, link, constant and quoted measurement must exist (page-checks.mjs).
+// SECURITY: this also refuses a private name, a non-example address and a value that looks like a key (CWE-200, CWE-798).
+for (const p of checkPages({ siteDir: SITE_DIR, repoDir: resolve(SITE_DIR, '..') }).problems) {
+  console.error(`Page ${p.file}: ${p.msg}`);
+  errors += 1;
+}
+// A diagram that could not be drawn shows its source text on the page, so it counts as a fault.
+for (const p of diagramProblems(SITE_DIR)) {
+  console.error(`Diagram ${p.file}: ${p.msg}`);
   errors += 1;
 }
 

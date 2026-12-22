@@ -15,6 +15,7 @@ committed in this repository, so Vercel runs no build step and installs nothing.
 | Precedence | A key in this file wins over the same setting in the Vercel dashboard. Settings that are not in the file (Root Directory, the connected repository, the production branch, which must be `site-live`) live in the dashboard. |
 | Reload | Merge the change to `main`. The [`site-live` workflow](site-live-workflow.md) then moves the branch `site-live` to that commit and Vercel deploys it. Nothing is reloaded in place. |
 | Local preview | A local preview serves the files in `site/` and does not apply `redirects`. The header rules below are tested by `node site/tools/check.mjs`. |
+| Not published | The files named in [`site/.vercelignore`](site-vercelignore.md). |
 | Secrets | None. The file must never hold a token, a key or a private host name. |
 
 ## Keys
@@ -57,7 +58,7 @@ Branch Tracking). While it is still `main`, a deployment of `site-live` is a pre
 | `/wiki(\.html)?` | `/reference/` | `false` | An address of an earlier version of the site. |
 | `/visuals(\.html)?` | `/lab/` | `false` | An address of an earlier version of the site. |
 | `/status(\.html)?` | `/roadmap/` | `false` | An address of an earlier version of the site. |
-| `/screenshots(\.html)?` | `/gallery/` | `false` | An address of an earlier version of the site. |
+| `/screenshots(\.html)?` | `/lab/` | `false` | An address of an earlier version of the site. It led to `/gallery/`, which this site does not have, until 2026-12-22. |
 | `/architecture(\.html)?` | `/learn/architecture.html` | `false` | An address of an earlier version of the site. |
 | `/whitepaper(\.html)?` | `/learn/` | `false` | An address of an earlier version of the site. |
 | `/(api|tutorials|examples)\.html` | `/$1/` | `false` | An address of an earlier version of the site. |

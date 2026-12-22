@@ -1,0 +1,23 @@
+---
+title: Examples
+description: Small programs that work with NEXUS Database, each one run before it was published, and a page that opens a partition file in your browser.
+---
+# Examples
+
+Small, complete programs to copy and change. Each one was run against a real build before it was published. None of
+them needs an account or a cloud service.
+
+## In the browser
+
+```gen pages section=examples group="In the browser"
+```
+
+## Programs
+
+```gen pages section=examples group="Programs"
+```
+
+:::note Looking for single commands?
+The [tutorials](../tutorials/index.html) walk through whole tasks, and the
+[command reference](../api/cli.html) lists every command.
+:::

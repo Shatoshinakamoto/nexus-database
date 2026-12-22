@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Architecture &amp; NXDBPRT1 Partitions · NEXUS Database</title>
-<meta name="description" content="End-to-end architecture of NEXUS Database: catalog roots, NXDBPRT1 chunked SHA-256 Merkle partitions, Ed25519 manifests, and runtime adapters.">
+<title>architecture · NEXUS Database</title>
+<meta name="description" content="stub architecture">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="Architecture &amp; NXDBPRT1 Partitions">
-<meta property="og:description" content="End-to-end architecture of NEXUS Database: catalog roots, NXDBPRT1 chunked SHA-256 Merkle partitions, Ed25519 manifests, and runtime adapters.">
+<meta property="og:title" content="architecture">
+<meta property="og:description" content="stub architecture">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/theme.js"></script>
 </head>
-<body data-root="../" data-section="learn">
+<body data-root="../" data-section="learn" data-notoc>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="top-in">
@@ -31,41 +31,31 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Core Concepts <span class="count">3</span></summary><ul><li><a href="../learn/index.html">Learn NEXUS Database</a></li><li><a href="../learn/architecture.html" aria-current="page">Architecture &amp; NXDBPRT1 Partitions</a></li><li><a href="../learn/storage-physics.html">Storage Physics &amp; Strain-Guarded Tier Planner</a></li></ul></details>
-<details class="side-group" open><summary>Routing &amp; Retrieval <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">Hybrid Word-Pair Router &amp; Bit-Sliced Sketches</a></li><li><a href="../learn/focal-composer.html">Focal Context Composer &amp; Calibrated Escalation</a></li></ul></details>
-<details class="side-group" open><summary>Integrity &amp; Safety <span class="count">2</span></summary><ul><li><a href="../learn/wear-budgets.html">Commit Journals, Live Edits &amp; SSD Wear Budgets</a></li><li><a href="../learn/safety-guards.html">Locked Child-Safety &amp; Switchable Safety Guards</a></li></ul></details>
-<details class="side-group" open><summary>Models &amp; Embodied AI <span class="count">2</span></summary><ul><li><a href="../learn/model-schema.html">Native Model Schema (NXDB-60) &amp; MoE Placement</a></li><li><a href="../learn/embodied-faculties.html">Embodied AI Memory Faculties (NXDB-58.*)</a></li></ul></details>
-<details class="side-group" open><summary>Governance <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">Credits, Licences &amp; Citations</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Learn <span class="count">1</span></summary><ul><li><a href="../learn/index.html">Overview</a></li></ul></details>
+<details class="side-group" open><summary>Start here <span class="count">1</span></summary><ul><li><a href="../learn/architecture.html" aria-current="page">architecture</a></li></ul></details>
+<details class="side-group" open><summary>Finding and choosing text <span class="count">2</span></summary><ul><li><a href="../learn/branch-router.html">branch-router</a></li><li><a href="../learn/focal-composer.html">focal-composer</a></li></ul></details>
+<details class="side-group" open><summary>Files, drives and wear <span class="count">2</span></summary><ul><li><a href="../learn/storage-physics.html">storage-physics</a></li><li><a href="../learn/wear-budgets.html">wear-budgets</a></li></ul></details>
+<details class="side-group" open><summary>History, branches and sharing <span class="count">1</span></summary><ul><li><a href="../learn/knowledge-branches.html">knowledge-branches</a></li></ul></details>
+<details class="side-group" open><summary>Safety <span class="count">1</span></summary><ul><li><a href="../learn/safety-guards.html">safety-guards</a></li></ul></details>
+<details class="side-group" open><summary>Models <span class="count">1</span></summary><ul><li><a href="../learn/model-schema.html">model-schema</a></li></ul></details>
+<details class="side-group" open><summary>Memory for agents <span class="count">1</span></summary><ul><li><a href="../learn/embodied-faculties.html">embodied-faculties</a></li></ul></details>
+<details class="side-group" open><summary>Project <span class="count">1</span></summary><ul><li><a href="../learn/credits.html">credits</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>Architecture &amp; NXDBPRT1 Partitions</span></p>
+<p class="crumbs"><a href="../learn/index.html">Learn</a><span class="sep">/</span><span>architecture</span></p>
 <article class="content prose">
+<h1 id="architecture">architecture</h1>
+<div class="page-meta"><p class="meta-status"><span class="status status-partial" title="Some of it works. The note says what is missing.">partly built</span> <span class="meta-note">stub</span></p></div>
 
-<h1>Architecture &amp; <code>NXDBPRT1</code> Partitions</h1>
-<aside class="callout plain"><p class="callout-title">In plain English</p><div class="callout-body"><p>An NXDB store is a folder with a lightweight catalog root and many self-verifying partition files (<code>.nxp</code>). Queries never scan the whole folder: the router picks only the matching partitions, and every 64 KiB chunk read from disk is checked against its SHA-256 Merkle tree before a single byte reaches a prompt or model runtime.</p></div></aside>
-<h2 id="four-layer-stack">Four-Layer Stack</h2>
-<div class="table-wrap"><table>
-  <thead><tr><th>Layer</th><th>Crate Modules</th><th>Responsibility</th></tr></thead>
-  <tbody>
-    <tr><td><strong>1. Physical Storage &amp; Wear</strong></td><td><code>detect.rs</code>, <code>probe.rs</code>, <code>planner.rs</code>, <code>wear.rs</code>, <code>io_batch.rs</code></td><td>Maps paths to physical disks (<code>pdN</code>), measures random/sequential latency, assigns tiers (RAM, NVMe, HDD), and enforces daily TBW write budgets.</td></tr>
-    <tr><td><strong>2. Partition &amp; Journal Format</strong></td><td><code>partition.rs</code>, <code>signature.rs</code>, <code>catalog.rs</code>, <code>store_edit.rs</code>, <code>cache.rs</code></td><td>Writes <code>NXDBPRT1</code> chunked files with SHA-256 Merkle roots, optional Ed25519 detached signatures, 2Q+TinyLFU page cache, and sub-2 ms append-only commit journals.</td></tr>
-    <tr><td><strong>3. Routing, Composition &amp; Guards</strong></td><td><code>router.rs</code>, <code>sliced_sketch.rs</code>, <code>composer.rs</code>, <code>escalation.rs</code>, <code>guards.rs</code></td><td>Routes queries via bit-sliced word-pair Bloom sketches, composes token-budgeted cited passages, calibrates confidence, and runs fail-closed safety guards.</td></tr>
-    <tr><td><strong>4. Models, Embodied Memory &amp; Interfaces</strong></td><td><code>model_schema.rs</code>, <code>placement.rs</code>, <code>body_records.rs</code>, <code>mcp.rs</code>, <code>serve.rs</code></td><td>Stores GGUF/safetensors tensors by key (<code>NXDB-60</code>), places MoE experts (<code>NXDB-11</code>), tracks agent embodied faculties (<code>NXDB-58.*</code>), and serves CLI, MCP stdio, and HTTP snapshots.</td></tr>
-  </tbody>
-</table></div>
-<h2 id="binary-integrity-invariant">Binary Integrity Invariant</h2>
-<div class="code" data-lang="text" data-title="NXDBPRT1 Binary Layout"><div class="code-title">NXDBPRT1 Binary Layout</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">NXDBPRT1 File Layout:
-  [0..8]    Magic "NXDBPRT1" + format version (u32)
-  [Header]  Segment directory (meta, sketch, payload, index) + chunk_size (64 KiB)
-  [Chunks]  Aligned payload chunks C_0 .. C_{n-1}
-  [Merkle]  Leaf SHA-256 hashes + internal tree -&gt; 32-byte Merkle Root
-  [Sig]     Optional detached Ed25519 signature over (CatalogID || PartitionID || MerkleRoot)</code></pre></div>
-<p>See the full binary specification in <a href="../reference/files/nxdb-partition-format.html"><code>docs/files/nxdb-partition-format.md</code></a> and interactive 3D walkthrough in <a href="../lab/nxdb-partition-v1.html">Visual Lab: Partition v1 Segment &amp; Merkle Layout</a>.</p>
+<aside class="callout plain"><p class="callout-title">In plain English</p><div class="callout-body">
+<p>stub</p>
+</div></aside>
+
 </article>
-
-<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/index.html"><span>Previous</span>Learn NEXUS Database</a><a class="pager-next" href="../learn/storage-physics.html"><span>Next</span>Storage Physics &amp; Strain-Guarded Tier Planner</a></nav>
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/learn/architecture.page"><code>site/content/learn/architecture.page</code></a>.</p>
+<nav class="pager" aria-label="Previous and next page"><a class="pager-prev" href="../learn/index.html"><span>Previous</span>Learn NEXUS Database</a><a class="pager-next" href="../learn/branch-router.html"><span>Next</span>branch-router</a></nav>
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#four-layer-stack">Four-Layer Stack</a></li><li class="toc-l2"><a href="#binary-integrity-invariant">Binary Integrity Invariant</a></li></ul></nav>
+
 </div>
 <footer class="foot">
   <div class="foot-in">
@@ -73,7 +63,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TestHistory Verification Archive · NEXUS Database</title>
-<meta name="description" content="Complete verification ledger across Rust unit suites, Windows PC hardware checks, TwIL-8B parity, and DBpedia/embodied benchmarks.">
+<title>Tests · NEXUS Database</title>
+<meta name="description" content="x">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
-<meta property="og:title" content="TestHistory Verification Archive">
-<meta property="og:description" content="Complete verification ledger across Rust unit suites, Windows PC hardware checks, TwIL-8B parity, and DBpedia/embodied benchmarks.">
+<meta property="og:title" content="Tests">
+<meta property="og:description" content="x">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -31,39 +31,16 @@
 </header>
 <nav class="eco" aria-label="NEXUS projects"><div class="eco-in"><span class="eco-h">NEXUS projects</span><a class="eco-link" rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Engine</a><a class="eco-link is-here" aria-current="true" href="../index.html">Database</a><a class="eco-link" rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">P2P Network</a><a class="eco-link" rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">IDE</a></div></nav>
 <div class="shell">
-<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Verification Archive <span class="count">1</span></summary><ul><li><a href="../test-history/index.html" aria-current="page">TestHistory Ledger</a></li></ul></details></nav>
+<nav class="side" id="side" aria-label="Section"><details class="side-group" open><summary>Tests <span class="count">1</span></summary><ul><li><a href="../test-history/index.html" aria-current="page">Overview</a></li></ul></details></nav>
 <main id="main" class="main">
 <button class="btn side-toggle" type="button" aria-expanded="false" aria-controls="side">Pages in this section</button>
-<p class="crumbs"><span>TestHistory</span></p>
+<p class="crumbs"><span>Tests</span></p>
 <article class="content prose">
+<h1 id="tests">Tests</h1>
 
-<h1>TestHistory &amp; Verification Ledger</h1>
-<p>Archived verification runs across Rust unit suites, single-PC hardware gates (<code>NXDB-PC-*</code>), model container parity checks, and cross-repo runtime integration.</p>
-
-<div class="stats">
-  <span class="stat"><b>278 / 278</b> Rust unit tests passing</span>
-  <span class="stat"><b>244</b> JSON benchmark artifacts</span>
-  <span class="stat"><b>43 / 43</b> TwIL-8B partitions bit-exact</span>
-  <span class="stat"><b>0.0</b> RX 7900 XT Vulkan max_abs_error</span>
-</div>
-
-<h2 id="recorded-verification-runs">Recorded Verification Runs</h2>
-<div class="table-wrap"><table>
-  <thead><tr><th>Date</th><th>Area / Gate</th><th>Command Executed</th><th>Verdict &amp; Key Evidence</th></tr></thead>
-  <tbody>
-    <tr><td>2026-12-17</td><td>Full Workspace Unit Suite</td><td><code>cargo test --manifest-path Cargo.toml --lib</code></td><td><strong>PASS</strong> &middot; <strong>278 passed, 0 failed</strong> (includes <code>NXDB-11</code> MoE placement, <code>NXDB-38k</code> learned open fail-closed, <code>NXDB-58.*</code> waves 1–4).</td></tr>
-    <tr><td>2026-12-17</td><td>TwIL-8B Native Import &amp; Verify (<code>NXDB-50 / 60</code>)</td><td><code>nxdb model import ... &amp;&amp; nxdb model verify ...</code></td><td><strong>PASS</strong> &middot; 5,347,917,248 B &rarr; 43 partitions, 363 tensors in 56.18 s; verified <code>matches_source: true</code> in 5.66 s.</td></tr>
-    <tr><td>2026-12-17</td><td>TwIL-8B CPU Inference (<code>NXDB-PC-5</code>)</td><td><code>nexus-runtime run TwIL-8B-Q4_K_M-verbose.gguf</code></td><td><strong>PASS</strong> &middot; Ryzen 9 5900X AVX2: <code>1.93 tok/s</code>, <code>ttft_ms=2914.37</code>.</td></tr>
-    <tr><td>2026-12-17</td><td>RX 7900 XT Vulkan Parity (<code>NXDB-PC-4</code>)</td><td><code>nexus-runtime gpu-test</code></td><td><strong>PASS</strong> &middot; Vulkan compute shaders verified with <code>max_abs_error: 0.0</code>.</td></tr>
-    <tr><td>2026-12-17</td><td>Runtime HTTP Guards &amp; Ops (<code>NXDB-9b / 52 / 53</code>)</td><td><code>cargo test -p nexus-runtime nxdb_routes</code></td><td><strong>PASS</strong> &middot; <code>/v1/nexus/nxdb/guards</code> returns <code>403 guard_locked</code> on <code>child_safety</code> disable; <code>/v1/nexus/nxdb/op</code> round-trip verified.</td></tr>
-    <tr><td>2026-12-16</td><td>Windows Physical Disk &amp; Probe (<code>NXDB-PC-1 / 6</code>)</td><td><code>nxdb detect &amp;&amp; nxdb probe</code></td><td><strong>PASS</strong> &middot; Mapped <code>A:</code>/<code>C:</code> &rarr; <code>pd1</code> (NVMe 997 &mu;s p50) and <code>D:</code> &rarr; <code>pd0</code> (HDD 13.8 ms p95, random reads blocked).</td></tr>
-    <tr><td>2026-12-15</td><td>Embodied Faculties Waves 1–4 (<code>NXDB-58.*</code>)</td><td><code>docs/research/data/nxdb58/*.json</code></td><td><strong>PASS</strong> &middot; 25 JSON comparative runs across trails, code graph, competence, skills, folds, small-sample waits, done-gates, and explain.</td></tr>
-    <tr><td>2026-12-14</td><td>241k DBpedia &amp; Chat Hook (<code>NXDB-34 / 39</code>)</td><td><code>docs/research/data/nxdb39/*.json</code></td><td><strong>PASS</strong> &middot; 20 s build, 99.1% known-item hit, 94/100 chat eval accuracy.</td></tr>
-  </tbody>
-</table></div>
 
 </article>
-
+<p class="page-source">Found a mistake? The text of this page is <a class="src-link" rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/site/content/test-history/index.page"><code>site/content/test-history/index.page</code></a>.</p>
 
 </main>
 
@@ -74,7 +51,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (223)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

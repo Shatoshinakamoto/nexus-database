@@ -1,0 +1,20 @@
+---
+title: Commands and API
+description: The four ways to use NEXUS Database - the nxdb command, the MCP tool server for agents, the HTTP server for other programs, and the Rust library.
+---
+# Commands and API
+
+There are four ways in. They all work on the same files, and the checks on those files are the same.
+
+| Way in | For whom | Starts with |
+|---|---|---|
+| [Command line](cli.html) | You, in a terminal or a script. {{cli.commands}} commands | `nxdb ...` |
+| [MCP server](mcp.html) | An agent that speaks the Model Context Protocol. {{tools.store}} tools for stores and {{tools.body}} for an agent's own memory | `nxdb mcp --store notes=my-store` |
+| [HTTP server](http.html) | Another program or another computer | `nxdb serve my-store` |
+| [Rust library](rust-crate.html) | A Rust program that wants the functions directly | the `nxdb` crate |
+
+:::secure The defaults are the careful ones
+- The MCP server can only read until you add `--allow-store-write` or `--allow-write`.
+- The HTTP server refuses to start without a token, and listens on this computer unless you give another address.
+- Every block that is read from a partition file is checked against its hash first.
+:::
