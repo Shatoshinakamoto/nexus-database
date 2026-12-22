@@ -114,6 +114,8 @@ pub mod cache;
 pub mod catdb_bridge;
 /// NXDB-59: the database catalog, one root file over a database's split files.
 pub mod catalog;
+/// The options and words each command of the `nxdb` program takes, checked before a command starts.
+pub mod cli_options;
 /// NXDB-58.3: source scanners of the code graph (copy of nexus-engine `nexus-codescan`).
 pub mod codescan;
 /// Colibri 3-tier Hot-GPU / Warm-RAM / Cold-NVMe residency & NorthPole batch-amortization math.

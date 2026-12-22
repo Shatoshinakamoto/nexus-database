@@ -34,8 +34,8 @@
 
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
-    adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, compose, decision, engram_nvme_table,
-    escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement, replica, roles,
+    adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, cli_options, compose, decision,
+    engram_nvme_table, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement, replica, roles,
     router,
     safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
 };
@@ -59,7 +59,7 @@ const USAGE: &str = "usage:
   nxdb branch diff <repo> <base> <head> | log <repo> <branch|commit> [--limit N]
   nxdb branch merge <repo> <from> <into> [--strategy fail|ours|theirs] [-m MSG]
   nxdb branch apply <repo> <branch|commit> <store> [--from STORE ...] [--dry-run]
-  nxdb serve <store_dir> [--addr IP:PORT] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
+  nxdb serve <store_dir> [--addr IP:PORT] [--token TOKEN (tests only: other users see it)] [--tls-cert PEM --tls-key PEM] [--max-conns N] [--tenants FILE]
              [--packs] [--embodied] [--warn-k K] [--receipt-log-key HEX] [--revocations-key HEX]   (token: NXDB_SERVE_TOKEN)
   nxdb serve-tenants digest   (reads one token on stdin, prints its SHA-256 for a tenants file)
   nxdb serve-tenants check <tenants.json> <store_dir>
@@ -80,11 +80,12 @@ const USAGE: &str = "usage:
   nxdb convert detect <file-or-folder>
   nxdb convert import <model-file> <new.nxdbp> | export <part.nxdbp> <new-model-file> [--wear-ledger FILE]
   nxdb convert tensor <part.nxdbp> <tensor-name>   (raw bytes on stdout)
-  nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata] [caps]
-  nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ... [caps]
+  nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata]
+               [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
+  nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ...
+               [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage export <dir> <new.gguf> --source DIR ...
   nxdb lineage show <dir> --source DIR ...
-    caps: [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb model import <model.gguf> <new-model-dir> [--wear-ledger FILE]
   nxdb model export <model-dir> <new.gguf> [--wear-ledger FILE]
   nxdb model verify <model-dir>
@@ -98,8 +99,8 @@ const USAGE: &str = "usage:
   nxdb compose <store-dir> <question | - (stdin, at most 64 KiB)> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
                [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1]
-  nxdb compose-batch <store-dir> <questions.jsonl> [same flags as compose, without --render]
-  nxdb explain <store-dir> <question | -> [same flags as compose, without --render / --chat]
+  nxdb compose-batch <store-dir> <questions.jsonl> [flags of compose, but not render and chat]
+  nxdb explain <store-dir> <question | -> [flags of compose, but not render and chat]
   nxdb sweep-slices <store-dir> <question | -> [--max-docs N (2000)] [--max-bytes N (8 MiB)]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
@@ -188,14 +189,14 @@ const USAGE: &str = "usage:
   nxdb store build <corpus.jsonl> <new-store-dir> [--sketch-bits 1..32] [--compress zstd[:1..19]]
   nxdb store query <store-dir> <text> [--k N] [--max-sketch N] [--limit N] [--read-topics] [--variants 0..32] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
   nxdb store batch <store-dir> <known-queries.jsonl> [--limit-queries N] [--k N] [--max-sketch N] [--read-topics] [--sketch-ram-mb N] [--cache-mb N] [--sliced MODE]
-  nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
+  nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--sketch-ram-mb N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
   nxdb store slice <store-dir> [--max-groups 1..64]
   nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
-  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--wear-ledger FILE]
-  nxdb store forget <store-dir> <id> [--wear-ledger FILE]
+  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
+  nxdb store forget <store-dir> <id> [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
   nxdb store research-lookup <store-dir> <link> [--no-count]
-  nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--wear-ledger FILE]
-  nxdb store import <store-dir> <document | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--wear-ledger FILE]
+  nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
+  nxdb store import <store-dir> <document | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
   nxdb store op <store-dir> [--write]   (one JSON request on stdin, one nxdb-op-v1 JSON answer on stdout)
   nxdb store stats <store-dir>
   nxdb store passages <store-dir> [--topic TOPIC] [--limit 1..200] [--offset 0..1000000]
@@ -204,15 +205,17 @@ const USAGE: &str = "usage:
   nxdb store log <store-dir> [--last N]
   nxdb store history <store-dir> [--at YYYY-MM-DDTHH:MM:SSZ | --at MILLISECONDS]
   nxdb store edit-bench <store-dir-copy> <corpus.jsonl> [--n 1..10000] [--sketch-ram-mb N] [--sliced MODE]
-  nxdb store tiers <store-dir> init --warm DIR --archive DIR [policy]
-  nxdb store tiers <store-dir> policy [policy] | status | plan | verify | claim
+  nxdb store tiers <store-dir> init --warm DIR --archive DIR
+             [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
+  nxdb store tiers <store-dir> policy
+             [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
+  nxdb store tiers <store-dir> status | plan | verify | claim
       (claim: this store owns its tier folders; for a store that was moved, or whose tiers an older nxdb made)
   nxdb store tiers <store-dir> apply (--wear-ledger FILE | --dry-run)
   nxdb store tiers <store-dir> move --to hot|warm|archive (--part FILE ... | --all) (--wear-ledger FILE | --dry-run)
       (exit 1 when a move was refused)
   nxdb store tiers <store-dir> detach <aNNNNNN.nxar> --to DIR | attach <archive-file> [--wear-ledger FILE]
   nxdb store tiers <store-dir> deleted <aNNNNNN.nxar>   (you deleted this detached archive: it is no longer named)
-    policy: [--warm-after N (2000)] [--archive-after N (20000)] [--promote-uses N (3)] [--hot-max-bytes N (0 = no cap)]
   nxdb tiers verify-seals <dir>
   nxdb snapshot create <store-dir> <new-snapshot-dir> [--label TEXT] [--key-dir DIR]
   nxdb snapshot verify <snapshot-dir> [--trust HEX ...] [--pin-root HEX]
@@ -249,9 +252,9 @@ const USAGE: &str = "usage:
   nxdb probe-write <new-scratch-file> [--max-mib 1..64] [--appends 0..256] [--max-secs 1..60]
   nxdb wear status <ledger.json> <path>
   nxdb wear set <ledger.json> <path> [--endurance-tb N --over-years Y] [--share-pct P]
-  nxdb safeguards card <README.md> [--template FILE] [--repo ORG/NAME]
+  nxdb safeguards card <README.md> [--template FILE] [--repo ORG/NAME] [--sign KEYDIR --out FILE [--label L]]
   nxdb safeguards data <rows.jsonl> --field PATH [--after MARKER] [--category-field PATH] [--limit N]
-      (card | data: add --sign KEYDIR --out FILE [--label L] to also write a signed report)
+                         [--sign KEYDIR --out FILE [--label L]]   (card and data: --sign also writes a signed report)
   nxdb safeguards verify <signed.json> (--trust HEX ... | --trust-file F) [--revoke HEX ... | --revoke-file F]
                           [--input ROLE=FILE ...]
   nxdb engram put <store.nxengm> <key-hex-or-u64> <text-or-@file>
@@ -267,7 +270,9 @@ const USAGE: &str = "usage:
        define only adds words to it)
   nxdb topic-guard eval <guards.json> <query>
   nxdb topic-guard list <guards.json>
-  pack, gguf import/export, store build, store slice and probe-write also take [--wear-ledger FILE [--enforce-wear]]";
+  --wear-ledger FILE [--enforce-wear]: pack, gguf import, gguf export, store build, store slice and probe-write take it
+                 too; --enforce-wear (not for store tiers) refuses a job over the day's budget instead of warning
+  An option that a command does not have, an option without its value or a word too many stops the command (exit 2)";
 
 /// Largest range `cat --len` returns in one read (bigger reads stream the whole segment).
 const MAX_CAT_RANGE: u64 = 256 << 20;
@@ -360,49 +365,6 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1))
         .map(|s| s.as_str())
-}
-
-/// Checks the options of a command from position `from` on: each must be one of `with_value` (followed by a value) or
-/// `switches`, and nothing else may stand between them. The argument before `from` is the file or folder.
-///
-/// SECURITY: `flag` answers None both for "not given" and for "given without a value", it reads only the first of two
-/// equal options, the key parsers skip blank values, and unknown words are skipped. A check the person asked for could
-/// so be left out while the command still printed ok (CWE-347, CWE-754). A command that verifies or trusts something
-/// therefore refuses a line it does not fully understand (fail closed).
-fn check_options(args: &[String], from: usize, with_value: &[&str], switches: &[&str]) -> Result<(), String> {
-    // Every value of these is read (`flags_all`); of all other options only the first one would count.
-    const MAY_REPEAT: [&str; 5] = ["--trust", "--revoke", "--rotation", "--input", "--part"];
-    if from.checked_sub(1).and_then(|p| args.get(p)).is_some_and(|f| f.starts_with("--")) {
-        return Err("put the file or folder first, then the options".into());
-    }
-    let mut seen: Vec<&str> = Vec::new();
-    let mut i = from;
-    while let Some(a) = args.get(i) {
-        let a = a.as_str();
-        if with_value.contains(&a) {
-            // A key list may hold comment lines, so `#...` is no key either: `--revoke "$BAD"` must name one.
-            let is_key = matches!(a, "--trust" | "--revoke");
-            let usable = |v: &String| {
-                let t = v.trim();
-                !(v.starts_with("--") || t.is_empty() || (is_key && t.starts_with('#')))
-            };
-            if !args.get(i + 1).is_some_and(usable) {
-                return Err(format!("{a} needs a value"));
-            }
-            if seen.contains(&a) && !MAY_REPEAT.contains(&a) {
-                return Err(format!("{a} can be given only once: put everything into one file or value"));
-            }
-            seen.push(a);
-            i += 2;
-        } else if switches.contains(&a) {
-            i += 1;
-        } else if a.starts_with('-') {
-            return Err(format!("this command has no option {a}"));
-        } else {
-            return Err(format!("unexpected argument {a}: one file or folder per call, and a value with spaces needs quotes"));
-        }
-    }
-    Ok(())
 }
 
 fn num<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>, String> {
@@ -727,8 +689,6 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => {
             let f = args.get(2).ok_or_else(|| usage("safeguards verify needs a signed report file"))?;
-            check_options(args, 3, &["--trust", "--trust-file", "--revoke", "--revoke-file", "--input"], &[])
-                .map_err(|e| usage(&e))?;
             // Deny by default: at least one trusted key (same flags as `nxdb verify --sig`).
             let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
             if let Some(tf) = flag(args, "--trust-file") {
@@ -882,6 +842,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         println!("{USAGE}");
         return Ok(());
     }
+    // SECURITY: `flag` and its relatives below answer "not given" for a mistyped option, for one without its value and
+    // for a second one of the same name. So every line is held against the table of cli_options.rs first, and one that
+    // is not fully understood stops here, before anything is read or written (CWE-636, CWE-754, NIST SI-10).
+    cli_options::check(args)
+        .map_err(|r| (2u8, format!("{}\n{}", r.message, cli_options::help_lines(USAGE, r.command))))?;
     match args.first().map(|s| s.as_str()) {
         Some("detect") => {
             let p = args.get(1).ok_or_else(|| usage("detect needs a path"))?;
@@ -1173,7 +1138,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
         Some("verify") => {
             let p = args.get(1).ok_or_else(|| usage("verify needs a partition"))?;
             const TRUST: [&str; 5] = ["--trust", "--trust-file", "--revoke", "--revoke-file", "--rotation"];
-            check_options(args, 2, &[&["--sig"], &TRUST[..]].concat(), &[]).map_err(|e| usage(&e))?;
             // With --sig: check who signed it first (deny by default: at least one trusted key is required).
             let signed = match flag(args, "--sig") {
                 // SECURITY: who is trusted means nothing without the signature to check, so asking for one without
@@ -1273,6 +1237,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let mut r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
             let offset = num::<u64>(args, "--offset").map_err(|e| usage(&e))?;
             let len = num::<u64>(args, "--len").map_err(|e| usage(&e))?;
+            // Before the file is made: the corrected line would find it and stop.
+            if offset.is_some() && len.is_none() {
+                return Err(usage("--offset needs --len"));
+            }
             // SECURITY: --out must be a new file (create_new): cat never overwrites (CWE-367).
             let mut out: Box<dyn std::io::Write> = match flag(args, "--out") {
                 Some(o) => Box::new(
@@ -1906,8 +1874,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     print(&catalog::commit(d, &add, &remove).map_err(rt)?).map_err(rt)
                 }
                 Some("verify") => {
-                    // A mistyped --full must not quietly become the quick check.
-                    check_options(args, 3, &["--generation"], &["--full"]).map_err(|e| usage(&e))?;
                     let full = args.iter().any(|a| a == "--full");
                     let v = catalog::verify(d, gen_flag()?, full).map_err(rt)?;
                     print(&v).map_err(rt)?;
@@ -2738,9 +2704,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             .map_err(rt)
                         }
                         Some("pack verify") => {
-                            // SECURITY: an option that would do nothing here (`--revoke`) is refused (CWE-347).
-                            check_options(args, 4, &["--file", "--trust", "--trust-file", "--key-dir"], &[])
-                                .map_err(|e| usage(&e))?;
                             let p = pack_file()?;
                             let (h, v2) =
                                 body_pack::verify(&p, &trusted()?, own()?.as_deref(), Policy::from_env()).map_err(rt)?;
@@ -2751,13 +2714,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                             .map_err(rt)
                         }
                         _ => {
-                            check_options(
-                                args,
-                                4,
-                                &["--file", "--trust", "--trust-file", "--key-dir", "--only"],
-                                &[],
-                            )
-                            .map_err(|e| usage(&e))?;
                             let p = pack_file()?;
                             let only: Option<Vec<String>> =
                                 flag(args, "--only").map(|o| o.split(',').map(str::to_string).collect());
@@ -2867,15 +2823,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .get(3)
                         .ok_or_else(|| usage("store build needs a new store folder"))?;
                     let bits = bounded("--sketch-bits", router::DEFAULT_SKETCH_BITS as u64, 1, 32)? as u32;
-                    // Planned: documents, sketches and 4 KiB segment alignment came to 1.24x the corpus file on
-                    // DBpedia (183 MB -> 227 MB); 1.6x leaves room, and the charge is settled to the real size.
-                    let n = file_len(Path::new(c));
-                    let charge = wear_begin(args, Path::new(o), n.saturating_mul(8) / 5 + (16 << 20))?;
-                    // Audit 2026-12-19 item 14: `--compress zstd[:LEVEL]` stores document text per-chunk compressed.
+                    // Audit 2026-12-19 item 14: `--compress zstd[:LEVEL]` stores document text per-chunk compressed. Read
+                    // before the wear budget is charged, so a refused value costs nothing.
                     let codec = match flag(args, "--compress") {
                         None => None,
                         Some(v) => Some(store::parse_docs_codec(v).map_err(|e| usage(&e))?),
                     };
+                    // Planned: documents, sketches and 4 KiB segment alignment came to 1.24x the corpus file on
+                    // DBpedia (183 MB -> 227 MB); 1.6x leaves room, and the charge is settled to the real size.
+                    let n = file_len(Path::new(c));
+                    let charge = wear_begin(args, Path::new(o), n.saturating_mul(8) / 5 + (16 << 20))?;
                     let rep = store::build_with_codec(Path::new(c), Path::new(o), bits, codec).map_err(rt)?;
                     wear_end(charge, store_bytes(Path::new(o)));
                     print(&rep).map_err(rt)
@@ -3293,6 +3250,14 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 tokens.push(serve::TokenPolicy { token: r, role: serve::Role::Reader, max_rpm: 600 });
             }
+            // SECURITY: a token that can be guessed is refused where other machines can reach the server and warned
+            // about on this machine (CWE-521); the address is the bound one, whatever name --addr was given as.
+            let bound = listener.local_addr().map_err(|e| rt(format!("listener: {e}")))?;
+            for (t, name) in tokens.iter().zip(["the admin token", "the reader token"]) {
+                if let Some(w) = serve::check_token(&bound, name, &t.token).map_err(|e| usage(&e))? {
+                    eprintln!("nxdb serve: warning: {w}");
+                }
+            }
             // Audit 2026-12-19 multi-tenant: each tenant token reaches only its own folder, with its own quotas.
             // SECURITY: the file holds token digests, never tokens (CWE-256); validated before the server starts.
             let tenants = match flag(args, "--tenants") {
@@ -3363,6 +3328,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 if tok.is_empty() {
                     return Err(usage("serve-tenants digest reads one non-empty token on stdin"));
                 }
+                // SECURITY: the server sees only the digest later, so this is the one place where a token that can be
+                // guessed can still be noticed (CWE-521). The digest is printed all the same: stdout stays as it was.
+                if tok.chars().count() < serve::MIN_TOKEN_CHARS {
+                    eprintln!(
+                        "nxdb serve-tenants: warning: this token has fewer than {} characters and can be guessed; \
+                         make one with: openssl rand -hex 32",
+                        serve::MIN_TOKEN_CHARS
+                    );
+                }
                 println!("{}", nxdb::serve_tenants::token_digest_hex(tok));
                 Ok(())
             }
@@ -3410,6 +3384,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     .map_err(|e| rt(format!("--from {from}: {e}")))?
                     .next()
                     .ok_or_else(|| usage("--from resolves to no address"))?;
+                // Before the first pack is copied, so that a refused line has done nothing.
+                let list_key = flag(args, "--revocations-key");
+                if list_key.is_some_and(|k| !nxdb::serve_witness::valid_key(k)) {
+                    return Err(usage("--revocations-key needs 64 lowercase hex characters"));
+                }
                 // SECURITY: token from the environment only (CWE-214).
                 let tok = std::env::var("NXDB_PULL_TOKEN")
                     .ok()
@@ -3427,10 +3406,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 };
                 let rep = nxdb::serve_packs::pull(&cli, dest, nxdb::body_pack::Policy::from_env()).map_err(rt)?;
                 let mut out = serde_json::to_value(&rep).map_err(|e| rt(e.to_string()))?;
-                if let Some(k) = flag(args, "--revocations-key") {
-                    if !nxdb::serve_witness::valid_key(k) {
-                        return Err(usage("--revocations-key needs 64 lowercase hex characters"));
-                    }
+                if let Some(k) = list_key {
                     let (doc, issued_at) = cli.revocations(k).map_err(rt)?;
                     let body = serde_json::to_vec(&doc).map_err(|e| rt(e.to_string()))?;
                     let kept = match nxdb::serve_witness::post_revocations(dest, &body, k) {
@@ -3622,8 +3598,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard define needs <guards.json> <topic-id> <kw1,kw2>"))?);
                 let topic_id = args.get(3).ok_or_else(|| usage("topic-guard define needs <topic-id>"))?;
                 let kw_csv = args.get(4).ok_or_else(|| usage("topic-guard define needs <kw1,kw2>"))?;
-                // SECURITY: a second word list or a mistyped option is refused, not dropped without a word (CWE-636).
-                check_options(args, 5, &[], &["--disabled"]).map_err(|e| usage(&e))?;
                 let enabled = !args.iter().any(|a| a == "--disabled");
                 let keywords: Vec<String> = kw_csv.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                 // SECURITY: held until the change is saved, so that no other command writes an older list back (CWE-362).
@@ -3650,8 +3624,6 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             Some("toggle") => {
                 let gpath = Path::new(args.get(2).ok_or_else(|| usage("topic-guard toggle needs <guards.json> <topic-id> (--enable|--disable)"))?);
                 let topic_id = args.get(3).ok_or_else(|| usage("topic-guard toggle needs <topic-id>"))?;
-                // SECURITY: `--for-hours` without a number, or misspelled, would switch the topic off with no end (CWE-636).
-                check_options(args, 4, &["--for-hours"], &["--enable", "--disable"]).map_err(|e| usage(&e))?;
                 let enable = if args.iter().any(|a| a == "--enable") {
                     true
                 } else if args.iter().any(|a| a == "--disable") {
@@ -4338,9 +4310,8 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
     let pos = |i: usize, what: &str| -> Result<&str, (u8, String)> {
         args.get(i).map(String::as_str).ok_or_else(|| usage(&format!("snapshot: missing {what}")))
     };
-    // Trust options of `pull` (options from position 4) and `query` (from 5).
-    let trust = |from: usize| -> Result<snapshot::Trust, (u8, String)> {
-        check_options(args, from, &["--trust", "--pin-root"], &[]).map_err(|e| usage(&e))?;
+    // Trust options of `pull` and `query`.
+    let trust = || -> Result<snapshot::Trust, (u8, String)> {
         if let Some(r) = flag(args, "--pin-root") {
             // SECURITY: only one of the two can be checked here, so asking for both is refused, not half done (CWE-347).
             if args.iter().any(|a| a == "--trust") {
@@ -4373,7 +4344,6 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
         }
         Some("verify") => {
             let d = pos(2, "<snapshot-dir>")?;
-            check_options(args, 3, &["--trust", "--pin-root"], &[]).map_err(|e| usage(&e))?;
             let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
             let pin = flag(args, "--pin-root");
             if pin.is_some_and(|p| sign::unhex::<32>(p).is_none()) {
@@ -4433,7 +4403,7 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
         Some("pull") => {
             let src = source(pos(2, "<url-or-dir>")?)?;
             let out = pos(3, "<new-dir>")?;
-            print(&snapshot::pull(src.as_ref(), Path::new(out), &trust(4)?).map_err(rt)?).map_err(rt)
+            print(&snapshot::pull(src.as_ref(), Path::new(out), &trust()?).map_err(rt)?).map_err(rt)
         }
         Some("query") => {
             let src = source(pos(2, "<url-or-dir>")?)?;
@@ -4442,7 +4412,7 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
             if q.len() > 64 * 1024 {
                 return Err(usage("question longer than 64 KiB"));
             }
-            let (st, mirror, rep) = snapshot::open_remote(src, Path::new(cache), &trust(5)?, false).map_err(rt)?;
+            let (st, mirror, rep) = snapshot::open_remote(src, Path::new(cache), &trust()?, false).map_err(rt)?;
             let r = st.query(q, 64, 20, 10, false);
             print(&serde_json::json!({"open": rep, "query": r, "fetched": mirror.stats()})).map_err(rt)
         }

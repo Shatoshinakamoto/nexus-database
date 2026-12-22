@@ -14,6 +14,8 @@ flowchart LR
   L --> CAP{connections < max-conns?}
   CAP -- no --> R503[503 or drop]
   CAP -- yes --> P[request parser: 16 KiB header, 256 KiB body]
+  R503 --> AU
+  P -- refused --> R4xx[400 / 413 + audit]
   P --> A{bearer token?}
   A -- no --> R401[401 + audit]
   A -- yes --> RL{rate limit}
@@ -122,6 +124,8 @@ flowchart LR
 | Threat | Control | Reference |
 |---|---|---|
 | Token or data read on the network | TLS 1.3 only (rustls, ring provider; TLS 1.2 not compiled in); plain HTTP refused unless bound to 127.0.0.1 / ::1 | NIST SC-8, SC-13, SP 800-52r2, CWE-319 |
+| Token sent to another machine in clear text | `NxdbClient::new` (no TLS) works with loopback addresses only and refuses any other before it connects; use `with_tls` | CWE-319, NIST SC-8 |
+| Token that can be guessed | the admin and reader tokens under 16 characters are refused on an address other machines can reach and warned about on loopback. Of a tenant's token the server knows only the digest, so `serve-tenants digest` warns when it is made | CWE-521, NIST IA-5 |
 | Wrong server | client verifies the certificate chain and name against the roots it was given; no insecure mode | CWE-295 |
 | Unauthenticated access | deny by default; only `/health` without a token | NIST AC-3, AC-6 |
 | Token guessing by timing | fixed-length digest comparison, every token checked | CWE-208, IA-5 |
@@ -129,6 +133,9 @@ flowchart LR
 | Path traversal | partition names `[A-Za-z0-9._-]`, no dot-only names | CWE-22 |
 | Request smuggling | `Transfer-Encoding` refused; `Content-Length` only | CWE-444 |
 | Log forgery | audit lines are JSON (control characters escaped) | CWE-117, AU-3 |
+| Attacks that leave no trace | a request refused while it is read, or a TLS handshake that was begun and broke off, is logged with `"role":"none"`, its status, and `-` for a method or path that was not read; connections refused as busy are counted | CWE-778, AU-2 |
+| A client that makes the log unreadable | method and path cut to 16 and 512 characters (`...[N bytes]` gives the full length); no line over 16 KiB is written; busy refusals take one line per 10 seconds at most, with `count`. Other requests take a line each: see section 6 | CWE-400, CWE-779, AU-4 |
+| A log that cannot be written stops the server | a line for stderr that cannot be written is dropped, and the server goes on; `audit.jsonl` follows the stricter rule below | CWE-248 |
 | Audit log edited, lines deleted or reordered | every line carries `prev` = SHA-256 of the line before (`audit_chain.rs`); `nxdb serve-audit verify` names the first broken line | AU-9, AU-10 |
 | Audit log cannot be written | the line is written before the answer; on failure the client gets 503 `audit_unavailable`; logs that cannot be opened stop the server at start | AU-5 |
 | Information leaks | fixed error strings; OS errors and paths stay on the server | CWE-209 |
@@ -166,7 +173,20 @@ Browser pages cannot call `nxdb serve` directly: it sends no CORS headers and ne
 server-side proxy on the same origin.
 
 Behind a Cloudflare Tunnel connector on the same machine, plain HTTP on loopback is allowed
-(`nxdb serve ./store --addr 127.0.0.1:8787`); the tunnel provides TLS to the outside.
+(`nxdb serve ./store --addr 127.0.0.1:8787`); the tunnel provides TLS to the outside. A short token only gives a warning
+there, so make a long one before you open the tunnel.
+
+What the audit log holds (`<store>/audit.jsonl`, one JSON object per line):
+
+| Event | `role` | `method`, `path` | `status` | More |
+|---|---|---|---|---|
+| Answered request | `reader` or `admin` | as sent, without the part after `?` | the answer's | `tenant` for a tenant's token |
+| Missing or wrong token | `none` | as sent | 401 | |
+| Refused while being read | `none` | as sent, or `-` when the first line could not be read (also a TLS handshake that failed or broke off) | 400 or 413 | |
+| Server full | `none` | `-` | 503 | `count`: connections this line stands for |
+
+`GET /health`, a connection that sends nothing, and one that ends after a complete TLS handshake without a request are not
+logged.
 
 Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_config(Path::new("cert.pem"))?)?`, then
 `query`, `chat_completion`, `fetch_verified_partition`. Flags: [commands/nxdb.md](../commands/nxdb.md) (`serve` rows).
@@ -186,6 +206,13 @@ Rust: `NxdbClient::with_tls(addr, "nxdb.example", token, serve::tls_client_confi
   host, a signed note) and compare later. Lines written before chaining are reported as `legacy`. A 503
   `audit_unavailable` can follow a write that already happened (teach, forget); the stderr line tells the operator.
 
+* The log does not hold client addresses, and wrong tokens are not slowed down beyond the connection cap.
+* Every request takes a line of up to about 3.3 KB, also one without a token. A client that can connect can therefore make
+  the log grow without a limit, and `serve-audit verify` reads at most 1 GiB. Watch the size, limit requests per client in
+  the proxy or tunnel in front, and move the log away in time: stop the server, verify the log, note its `head`, rename
+  the file, start again.
+* Connections refused as busy are counted for up to 10 seconds before their line is written. A server that is stopped with
+  Ctrl-C or killed loses that last count.
 * One request per connection: each HTTPS request pays a handshake (about 0.4 ms on loopback,
   [research](../research/nxdb64b-https-cost.md)). Keep-alive is the next measured lever, not built.
 * HTTP/1.1 only (the plan named HTTP/2; nothing measured needs it yet). No streamed tokens: no model runs in the server.
