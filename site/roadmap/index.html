@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Roadmap &amp; Status · NEXUS Database</title>
-<meta name="description" content="Live roadmap status across 190 NXDB-*, NXDB-58.*, TWL-*, and NXDB-PC-* engineering rows.">
+<meta name="description" content="Live roadmap status across 192 NXDB-*, NXDB-58.*, TWL-*, and NXDB-PC-* engineering rows.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Roadmap &amp; Status">
-<meta property="og:description" content="Live roadmap status across 190 NXDB-*, NXDB-58.*, TWL-*, and NXDB-PC-* engineering rows.">
+<meta property="og:description" content="Live roadmap status across 192 NXDB-*, NXDB-58.*, TWL-*, and NXDB-PC-* engineering rows.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -41,8 +41,8 @@
 <p>Parsed at build time directly from <a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html"><code>docs/roadmap/NXDB-ARCHITECTURE-PLAN.md</code></a> and <a href="../reference/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.html"><code>docs/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.md</code></a>.</p>
 
 <div class="stats">
-  <span class="stat"><b>190</b> tracked <code>NXDB-*</code> / <code>TWL-*</code> rows</span>
-  <span class="stat"><b>98</b> proven / built / verified</span>
+  <span class="stat"><b>192</b> tracked <code>NXDB-*</code> / <code>TWL-*</code> rows</span>
+  <span class="stat"><b>99</b> proven / built / verified</span>
   <span class="stat"><b>5</b> prototype / active</span>
   <span class="stat"><b>297</b> passing Rust tests (296 lib + 1 CLI E2E)</span>
   <span class="stat"><b>1,652,200</b> Universal Expansion goals (<code>8,261,000</code> ecosystem)</span>
@@ -65,7 +65,7 @@
   <tbody><tr><td><code>crates/nxdb/src/branch_proof.rs</code></td><td>336</td><td><code>1c85c5ac174df85e</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/autopilot_redact.rs</code></td><td>176</td><td><code>6e7608f5be4e2fe0</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/lightning_route.rs</code></td><td>151</td><td><code>a65a960d7f3ebb1a</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/universal_matrix.rs</code></td><td>125</td><td><code>42439349a954dff5</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/adaptive_io_and_guards.rs</code></td><td>362</td><td><code>05cf3d5c62b1b424</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/catdb_bridge.rs</code></td><td>380</td><td><code>d3c8b1446e558185</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/decentralized_sync_and_interop.rs</code></td><td>82</td><td><code>f7fe3021a899c25c</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/polyglot_replication_and_dream_store.rs</code></td><td>75</td><td><code>677df3af5f11e860</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/colibri_northpole_tiering.rs</code></td><td>55</td><td><code>0aaf8bc11021866a</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/bandwidth_aware_planner.rs</code></td><td>153</td><td><code>0935375faa548541</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/src/engram_nvme_table.rs</code></td><td>520</td><td><code>a7da66d313882248</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr><tr><td><code>crates/nxdb/tests/fullstack_cli_persistence.rs</code></td><td>110</td><td><code>a04def17baa2da14</code></td><td>0 secrets, 0 unsafe calls, tests verified</td></tr></tbody>
 </table></div>
 
-<h2 id="all-tracked-nxdb-architecture-rows-190">All Tracked NXDB Architecture Rows (190)</h2>
+<h2 id="all-tracked-nxdb-architecture-rows-192">All Tracked NXDB Architecture Rows (192)</h2>
 <div class="table-wrap"><table>
   <thead><tr><th>Row ID</th><th>Subsystem / Scope</th><th>Recorded Status</th></tr></thead>
   <tbody>
@@ -167,12 +167,14 @@
 <tr><td><code>NXDB-88</code></td><td>Body read replicas inside one owner's fleet by journal shipping</td><td>Signed fleet list (SHP-N1), "one fleet, one body" (ENW-26)</td></tr>
 <tr><td><code>NXDB-89</code></td><td>Repository memory index on NXDB</td><td>SHP-5</td></tr>
 <tr><td><code>NXDB-90</code></td><td>Dispatch ranking from nxdb bound</td><td>SHP-N6 "where should this run?"</td></tr>
-<tr><td><code>NXDB-91</code></td><td>**Notebook ranking keeps pace with catdb** (NTI-148: "section" finds "per-section", "records" finds MAX_RECORDS)</td><td>NTI-148</td></tr>
+<tr><td><code>NXDB-91</code></td><td>**Notebook ranking keeps pace with catdb** (NTI-148: "section" finds "per-section", "records" finds MAX_RECORDS)</td><td>NTI-148, and NTI-146 (found by the check: catdb also shows the asked part of a long passage)</td></tr>
 <tr><td><code>NXDB-92</code></td><td>**Fuzz the network record parsers** added since 2026-12-20 (packs, skill exports, embodied events, votes, witness heads, trees) with the existing seeded harness</td><td>tests/fuzz_untrusted_bytes.rs</td></tr>
 <tr><td><code>NXDB-93</code></td><td>A "needs" list in a body, so a reader that lacks a feature says which one instead of reporting an unknown field</td><td>58.W7 made a format step</td></tr>
 <tr><td><code>NXDB-94</code></td><td>Windows cross-check of the whole crate (mingw target) as one script, run before PC rows are sent</td><td>Two Windows-only findings this week (free disk, lookup bench)</td></tr>
 <tr><td><code>NXDB-95</code></td><td>Atlas bench re-run after 58.W7 (journal bytes, write p99 against embodb)</td><td>scripts/bench/body_vs_embodb</td></tr>
 <tr><td><code>NXDB-96</code></td><td>**Merge sanity probe**: held-out loss and a "does it stop" check written as evidence when a merge is made</td><td>NXDB-73, the NXDB-49 heal test's loss code</td></tr>
+<tr><td><code>NXDB-97</code></td><td>Notebook ranking finds other word forms ("importer" finds "import", "polls" finds "poll"), with the inflection rules store query --variants already has</td><td>NXDB-91's one ranking miss, store_variants.rs</td></tr>
+<tr><td><code>NXDB-98</code></td><td>A notebook gate with a real model on NXDB: the engine's gate questions through nxdb notebook prompt, a local model, then check</td><td>catdb's gate (nti107_notebook_gate.py, 23 of 24 on set 148), NXDB-91</td></tr>
 <tr><td><code>TWL-1</code></td><td>Download verbose Q4_K_M GGUF, verify SHA-256 against the HF LFS id</td><td>cloud</td></tr>
 <tr><td><code>TWL-2</code></td><td>Native NEXUS load + generate on CPU (llama.cpp comparison dropped: the owner counts it as a mock, and TWL-3 is stronger)</td><td>cloud CPU</td></tr>
 <tr><td><code>TWL-3</code></td><td>Pack into current .dbrt (nexus-ollama dbrt-pack), verify, logits bit-identical to the GGUF path</td><td>cloud</td></tr>
@@ -265,8 +267,8 @@
 <h2 id="build">Site Build Stamp</h2>
 <ul>
   <li><strong>Repository:</strong> <a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">https://github.com/Shatoshinakamoto/nexus-database</a></li>
-  <li><strong>Git Commit:</strong> <code>8f84f40</code> (2026-12-22)</li>
-  <li><strong>Generated Pages:</strong> 301 HTML pages + 2 loopback browser apps + <code>assets/search-index.json</code> + <code>sitemap.xml</code></li>
+  <li><strong>Git Commit:</strong> <code>734f107</code> (2026-12-22)</li>
+  <li><strong>Generated Pages:</strong> 303 HTML pages + 2 loopback browser apps + <code>assets/search-index.json</code> + <code>sitemap.xml</code></li>
   <li><strong>Content-Security-Policy:</strong> <code>default-src 'self'; script-src 'self'; style-src 'self'</code> (verified by <code>site/tools/check.mjs</code>)</li>
 </ul>
 
@@ -274,15 +276,15 @@
 
 
 </main>
-<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#universal-expansion-matrices-amp-wave-15-full-stack-additions-1652200-goals">Universal Expansion Matrices &amp;amp; Wave 1–5 Full-Stack Additions (1,652,200 goals)</a></li><li class="toc-l2"><a href="#audited-wave-15-production-modules-universal-source-traceabilitymd-">Audited Wave 1–5 Production Modules ( UNIVERSAL-SOURCE-TRACEABILITY.md )</a></li><li class="toc-l2"><a href="#all-tracked-nxdb-architecture-rows-190">All Tracked NXDB Architecture Rows (190)</a></li><li class="toc-l2"><a href="#build">Site Build Stamp</a></li></ul></nav>
+<nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ul><li class="toc-l2"><a href="#universal-expansion-matrices-amp-wave-15-full-stack-additions-1652200-goals">Universal Expansion Matrices &amp;amp; Wave 1–5 Full-Stack Additions (1,652,200 goals)</a></li><li class="toc-l2"><a href="#audited-wave-15-production-modules-universal-source-traceabilitymd-">Audited Wave 1–5 Production Modules ( UNIVERSAL-SOURCE-TRACEABILITY.md )</a></li><li class="toc-l2"><a href="#all-tracked-nxdb-architecture-rows-192">All Tracked NXDB Architecture Rows (192)</a></li><li class="toc-l2"><a href="#build">Site Build Stamp</a></li></ul></nav>
 </div>
 <footer class="foot">
   <div class="foot-in">
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (56)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (215)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

@@ -62,6 +62,7 @@ Branch Tracking). While it is still `main`, a deployment of `site-live` is a pre
 | `/whitepaper(\.html)?` | `/learn/` | `false` | An address of an earlier version of the site. |
 | `/(api|tutorials|examples)\.html` | `/$1/` | `false` | An address of an earlier version of the site. |
 | `/example/(.*)` | `/examples/` | `false` | An address of an earlier version of the site. |
+| `/lab/nxdb-runtime-guards(\.html)?` | `/lab/nxdb-guard-registry.html` | `false` | The lab was removed on 2026-12-22 because the routes it showed are not in this repository. The guard registry lab shows the guards that are. |
 
 `permanent: false` answers 307, so a redirect can be changed later without browsers remembering the old one.
 

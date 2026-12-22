@@ -270,6 +270,20 @@ export function sampleFirstControl(spec, p, modeId) {
 const STATE_CLS = { ok: 'good', warn: 'warn', bad: 'bad' };
 
 /**
+ * Says whether a step's own row only repeats the lab's main number.
+ * @param {string[]} row One label and value pair of the step (already cleaned, plain text).
+ * @param {{label:string, value:number}} metric The lab's main number.
+ * @returns {boolean} True when the label is the same and the value starts with the same number.
+ * Security: compares short, already bounded text; builds no markup and uses no regular expression on long input.
+ */
+function repeatsResult(row, metric) {
+  if (String(row[0]).trim().toLowerCase() !== metric.label.trim().toLowerCase()) return false;
+  const n = parseFloat(String(row[1]).replaceAll(',', ''));
+  // Half of the third decimal: rows are written with a rounded value.
+  return Number.isFinite(n) && Math.abs(n - metric.value) <= 0.0005;
+}
+
+/**
  * Builds the side panel for one step. Both views show the same panel.
  * @param {object} spec A valid spec.
  * @param {object} run The result of runModel.
@@ -283,7 +297,12 @@ export function panelSections(spec, run, index) {
   const unit = run.metric.unit ? ` ${run.metric.unit}` : '';
   const sections = [{
     title: 'This step',
-    kv: [[run.metric.label, `${fmt(run.metric.value)}${unit}`, STATE_CLS[last.state]], ...step.kv],
+    // The result row comes first. A step may name the same number itself; that row is left out here so that the
+    // reader does not see it twice. A row with the same name but another number is kept, because it says something new.
+    kv: [
+      [run.metric.label, `${fmt(run.metric.value)}${unit}`, STATE_CLS[last.state]],
+      ...step.kv.filter((row) => !repeatsResult(row, run.metric)),
+    ],
   }];
   if (step.meter) sections.push({ title: step.meter.title, meter: step.meter });
   if (step.table) sections.push({ title: step.table.title, table: { head: step.table.head, rows: step.table.rows, wrap: true } });
