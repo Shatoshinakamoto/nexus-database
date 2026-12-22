@@ -1,10 +1,169 @@
 ---
 title: Pictures and their embeddings
-description: STUB
+description: Filing pictures under a fingerprint of their own bytes, keeping what a picture model worked out about them, and finding similar ones.
 group: Models
 order: 40
 status: partial
+status_note: The three commands shown were run with the real program in a Linux container. The picture parts are library code with no command, so they could not be tried from a terminal. Resuming a half-made picture was also tested on Windows, by NEXUS Engine; nothing else here was tried there.
+ref: docs/features/image-vision-stores.md, docs/research/nxdb41-42-image-vision.md
 ---
+
 # Pictures and their embeddings
 
-STUB
+:::plain In plain words
+Think of a shoebox of photographs where each photo is filed under a number worked out from the photo itself, so
+putting the same photo in twice gives you one copy, not two. Beside the box is a notebook. A picture model first turns
+a photo into a long row of numbers, which is slow work; the notebook keeps that row, so the next question about the
+same photo can start at once. And there is a card index that answers "which photos look like this one?" by comparing
+those rows. This part of the program is those three things, for programs that work with pictures.
+:::
+
+A row of numbers that stands for a picture is called an **embedding** or a **vector**. Pictures that look alike get
+rows that point in nearly the same direction.
+
+## What you can do with it
+
+First the limit: **none of the picture handling has a command.** It is library code that another program links to.
+NEXUS Engine, a separate program, uses the notebook and the store for half-made pictures.
+
+What you can do from a terminal is check, list and read the file that holds a picture model's weights (the numbers a
+model is made of). Here is a tiny one to practise on, two small tables in the safetensors format that most picture
+models use:
+
+```python title="make-style.py"
+import json, struct
+head = json.dumps({
+    "lora.down.weight": {"dtype": "F32", "shape": [4, 4], "data_offsets": [0, 64]},
+    "lora.up.weight": {"dtype": "F32", "shape": [8], "data_offsets": [64, 96]},
+}).encode()
+numbers = [i / 10 for i in range(16)] + [1.0] * 8
+with open("style.safetensors", "wb") as f:
+    f.write(struct.pack("<Q", len(head)) + head + struct.pack("<24f", *numbers))
+```
+
+Run it with `python3 make-style.py`, then store the result as `style.nxdbp` with the program's
+`convert import style.safetensors style.nxdbp`. That family of commands works but is missing from the help text; the
+exact lines are in [convert.md](doc:docs/features/convert.md). Then:
+
+```sh
+nxdb verify style.nxdbp
+```
+
+```json title="answer, fingerprint shortened"
+{"bytes": 260, "ok": true, "root": "da261af4...", "segments": 3}
+```
+
+```sh
+nxdb ls style.nxdbp
+```
+
+```json title="answer, shortened"
+{"attrs": {"import_mode": "tensor-aware", "source_format": "safetensors", "source_len": "260"},
+ "file_len": 86048, "format": "nxdb-partition-v1", "root": "da261af4...", "segments": [
+   {"kind": "meta", "name": "st/header", "length": 164},
+   {"kind": "extent", "name": "tensor/lora.down.weight", "length": 64,
+    "attrs": {"dims": "4x4", "dtype": "F32", "tensor_name": "lora.down.weight"}},
+   {"kind": "extent", "name": "tensor/lora.up.weight", "length": 32, "attrs": {"dims": "8", "dtype": "F32"}}]}
+```
+
+One piece for the header and one for each table, each with its own fingerprint. The 260 bytes became a file of 86,048
+bytes: a stored file has a fixed part that only matters when the content is this small.
+
+```sh
+nxdb cat style.nxdbp tensor/lora.up.weight --out up.f32
+```
+
+This writes the 32 bytes of one table. After one byte of the stored table was changed, the same command answered
+`integrity check failed: segment chunk 0 does not match its hash`, and none of the bytes were written.
+
+| Part | State | Name in the library |
+|---|---|---|
+| Filing a picture under a fingerprint of its bytes | library code, no command | `ImageStore` |
+| Keeping what a picture model made of a picture | library code, no command | `EncoderCache` |
+| Finding similar pictures | library code, no command | `EmbeddingIndex` |
+| Keeping those rows in a quarter of the space | the calling program chooses | `Precision::Int8` |
+| Keeping a half-made picture, to go on later | library code, no command | `GenCache` |
+| Choosing a style add-on from a written request | library code; use the careful form | `pick_confident` |
+| Storing and rebuilding a whole picture model folder | library code, no command | `import_diffusers` |
+| Checking, listing or reading one table | works from the command line | `nxdb verify`, `nxdb ls`, `nxdb cat` |
+| Decoding, showing or making a picture | never happens here | nothing to use |
+
+## How it works, step by step
+
+1. A picture's name is the SHA-256 fingerprint of its bytes. The same bytes stored twice are one entry. The same
+   photo saved again by another program has other bytes, so it is a new entry.
+2. The first few bytes must look like PNG, JPEG, GIF, WebP or BMP, or the picture is refused. Nothing after them is
+   interpreted.
+3. The notebook files each row under a pair: which model asked, and which picture. Two models never read each
+   other's rows. The model's written answer is not kept, only the numbers it works from.
+4. Searching compares the question with every row in the list. There is no shortcut, so more pictures take longer.
+5. A **style add-on** (also called an adapter or LoRA) is a small file that changes how a picture model draws. One is
+   chosen by matching words of the request, where rare words count more. The careful form answers only when the best
+   score is at least 1.5 times the second best.
+
+```gen consts names=MAX_VECTORS,MAX_DIM file=crates/nxdb/src/vision.rs
+```
+
+```gen consts names=CONFIDENT_RATIO,MAX_ADAPTERS file=crates/nxdb/src/imagegen.rs
+```
+
+## What was measured
+
+The first five rows used a real small picture model on eight generated pictures, on a computer without a graphics
+card. The next three used made-up rows of numbers in groups. The last two used 240 real requests for 40 public style
+add-ons, and 48 requests that wanted none.
+
+```gen measured head="What was measured|Result"
+Working out one picture, against finding it in the notebook | 1,543 ms against 0.4 ms || 1,543 ms vs 0.4 ms || docs/research/nxdb41-42-image-vision.md
+Answers with the notebook, against answers without it | all 16 identical || 16/16 answers identical || docs/research/nxdb41-42-image-vision.md
+A second question after a restart | the slow step did not run at all || 8 hits, 0 puts || docs/research/nxdb41-42-image-vision.md
+Every entry damaged on purpose, then asked again | noticed, worked out again, same answer || counted as corrupt, re-encoded, same answer || docs/research/nxdb41-42-image-vision.md
+Finding a picture again after a little noise was added | 8 of 8 || recall@1 8/8 f32, 8/8 int8 || docs/research/nxdb41-42-image-vision.md
+Ten most similar of 10,000, long rows, clear groups | all ten from the right group || d512 s0.8: 1.000 || docs/research/nxdb41-42-image-vision.md
+The same with short rows and overlapping groups | only a third from the right group || d16 s1.2: 0.328 || docs/research/nxdb41-42-image-vision.md
+The same tests with rows in a quarter of the space | nearly the same: 1.000 down to 0.326 || 1.000 / 0.982 / 0.701 / 0.326 (4x fewer vector bytes) || docs/research/nxdb41-42-image-vision.md
+Choosing a style add-on, simple form with learned words | 98 right, 131 wrong, 11 without a choice; 42 of the 48 that wanted none got one || 98 (40.8 %) | 131 | 11 | 42 || docs/research/nxdb41-42-image-vision.md
+The same, careful form | 43 right, 9 wrong, 188 without a choice; 1 of the 48 got one || 43 (17.9 %) | 9 | 188 | 1 || docs/research/nxdb41-42-image-vision.md
+```
+
+:::secure How it is kept safe
+- No picture is ever decoded here, so a picture built to attack a decoder has no decoder to attack (CWE-787). The
+  program that shows the picture later still needs a safe one.
+- A table's name inside a weight file never becomes a path on disk (CWE-22). When a model folder is stored, links in
+  it are not followed (CWE-59), and weight files that could run code when opened are left out (CWE-502).
+- The notebook has a limit per entry and a limit in total, set by the calling program. The oldest entries go first
+  (CWE-400).
+- A request text is kept as a fingerprint, not as text. Somebody who guesses the exact text can still check the guess.
+- A damaged notebook entry is deleted and counted as missing, so the work is done again.
+- Storing or rebuilding a model refuses a destination that exists. The notebook does replace and delete its own
+  entries.
+:::
+
+:::honest What it does not do
+- **There is no command for any of the picture parts.** The three commands above are about weights, not pictures.
+- Nothing here runs a model or makes a picture. It stores bytes, keeps results and compares rows of numbers.
+- Pictures and results are not encrypted. Whoever can read the folder can read them.
+- Search speed was tried with 10,000 rows only. The feature document expects it to be fine up to about a million; that
+  was not measured. A faster kind of index was studied and not built.
+- The two "right group" rows show that the comparing works. They do not show how well it finds your photographs.
+- The simple way of choosing a style add-on is wrong more often than right. The careful form is mostly right, but
+  leaves most requests without one.
+- A picture model loaded from these files drew exactly the same pictures as from the original files, in tests of NEXUS
+  Engine with one model, SD 2.1. Other picture models were not compared.
+- The library's own reader for picture models does not open a file made with the `convert` commands. The two lay out
+  the same tables under different names.
+:::
+
+:::code Where this lives in the code
+- Pictures, notebook and search: [vision.rs](repo:crates/nxdb/src/vision.rs)
+- Half-made pictures, style add-ons and model folders: [imagegen.rs](repo:crates/nxdb/src/imagegen.rs)
+- Storing safetensors files from the library: [safetensors.rs](repo:crates/nxdb/src/safetensors.rs)
+- The `convert` commands used above: [formats.rs](repo:crates/nxdb/src/formats.rs)
+- The feature document: [image-vision-stores.md](doc:docs/features/image-vision-stores.md)
+:::
+
+## Next
+
+- [Partition files](partition-files.html) explains the checked file the commands above worked on.
+- [A model as records](model-schema.html) does the same job for language models, with commands.
+- [How fast a model can run at best](speed-limits.html) says what reading those weights costs.

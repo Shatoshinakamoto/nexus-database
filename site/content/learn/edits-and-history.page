@@ -1,10 +1,195 @@
 ---
 title: Teach, forget and look back
-description: STUB
+description: Add one text to a store or remove one, without building it again. Every change is written to a log that shows later tampering, and you can ask what the store had learned at a moment in the past.
 group: History, branches and sharing
 order: 10
-status: partial
+status: tested
+status_note: Edits, the log and the look back have tests; recovery after a crash was tested on Linux and not yet on Windows.
+ref: docs/features/store-edits.md, docs/features/explain-and-history.md, docs/files/nxdb-store-edits.md
+lab: nxdb-explain-timetravel, nxdb-lazy-edit-tables, nxdb-fast-open-v2
+tutorial: quickstart-store
 ---
 # Teach, forget and look back
 
-STUB
+:::plain A recipe binder with a diary
+Think of a ring binder full of recipes. To add one, you do not print the whole binder again: you take out one page, write
+a new one with the extra recipe on it, and put that in its place. Next to the binder lies a diary. Each line says when
+something was added or taken out, and each line also quotes a fingerprint of the line above it. So nobody can change an
+old line without breaking the ones after it.
+:::
+
+## Add one text, remove one text
+
+Start with a fresh store in a new folder. `corpus.jsonl` is the file with four notes from the
+[first tutorial](../tutorials/quickstart-store.html).
+
+```sh
+nxdb store build corpus.jsonl notes
+echo "The old oven needs 45 minutes for the bread." | nxdb store teach notes --leaf home/kitchen/bread --file - --source my-note
+```
+
+`--leaf` is the topic, one to six names with slashes between them. A new topic is made if it does not exist. `--source`
+is a name or link that is shown with the text later.
+
+```json title="answer to the second line, shortened"
+{
+  "op": "teach",
+  "id": 5,
+  "partition": "p000001.nxdbp",
+  "new_partition": false,
+  "generation": 1
+}
+```
+
+The next question finds it:
+
+```sh
+nxdb compose notes "How long does the old oven need for the bread?" --budget 200 --render
+```
+
+```text title="answer, only the first text"
+[1] my-note (nxdb:home/kitchen/bread/s0#5)
+The old oven needs 45 minutes for the bread.
+```
+
+Teach the same text again in the same topic and it is stored only once; the answer then says `"duplicate_of": 5`. To
+remove a text you need its number. `nxdb store passages` lists what a topic holds:
+
+```sh
+nxdb store passages notes --topic home/kitchen
+nxdb store forget notes 5
+```
+
+After that, the question about the old oven no longer gets this text. A number that does not exist gives an error and
+changes nothing.
+
+```gen consts names=MAX_TEXT_BYTES,MAX_APPEND_BYTES,LOCK_WAIT file=crates/nxdb/src/store_edit.rs
+```
+
+## How one file is replaced
+
+A store is a set of [sealed files](partition-files.html). A sealed file is never changed in place. An edit makes a new
+one:
+
+1. The program locks the store, so that only one edit runs at a time.
+2. It reads the one file that holds the topic and checks it.
+3. It writes the new version next to it, with the ending `.next`, and waits until the drive has it.
+4. It adds a line to the log and one record to the *journal*, the file `edits.journal`. Once the drive has that record,
+   the edit counts.
+5. It gives the new version the place of the old one.
+
+What if the power fails in between? Before step 4 is done, the old store stays as it was. After it, the next start sees
+that the file does not fit the journal, finds the finished `.next` file and completes the swap. If neither fits, the store
+refuses to open and says that it is damaged. We tried this by putting an old file back:
+
+```text title="answer"
+nxdb: p000001.nxdbp does not match the committed edit and no finished copy exists: the store is damaged (restore it from a backup or rebuild it)
+```
+
+The changes stay beside the router file until you fold them in with `compact`. It keeps the store quick to open after
+many edits, and a [shared copy](sharing-and-serving.html) needs it:
+
+```sh
+nxdb store compact notes
+```
+
+Run it also after you forget something private. `forget` takes the text out of its file at once, but the journal still
+lists the single words of that text, with counts, until you compact.
+
+## Look back
+
+```sh
+nxdb store log notes --last 3
+```
+
+```json title="answer, shortened"
+{
+  "entries": 3,
+  "chain_ok": true,
+  "teach": 1,
+  "forget": 1,
+  "compact": 1,
+  "tail": [
+    { "seq": 0, "op": "teach", "id": 5, "leaf": "home/kitchen/bread", "text_sha256": "b9251c16...", "hash": "784cfd40..." },
+    { "seq": 1, "op": "forget", "id": 5, "leaf": "home/kitchen/bread", "prev": "784cfd40...", "hash": "cb3a8512..." },
+    { "seq": 2, "op": "compact", "prev": "cb3a8512...", "hash": "cba530a7..." }
+  ]
+}
+```
+
+`prev` repeats the `hash` of the line before. If a line inside the log is changed, `chain_ok` becomes `false` and the
+command ends with an error. The log holds a hash of each text, never the text itself.
+
+`nxdb store history` answers a different question: what had this store learned at some moment? Give a time in UTC, or
+leave `--at` away for now. Put in a moment between your own teach and your own forget:
+
+```sh
+nxdb store history notes
+nxdb store history notes --at 2026-12-22T15:09:21Z
+```
+
+At our moment the note was taught and not yet forgotten:
+
+```json title="answer to the second line, shortened"
+{
+  "taught_until": 1,
+  "forgotten_until": 0,
+  "learned_live": { "home/kitchen/bread": 1 },
+  "forgotten_since": 1
+}
+```
+
+And `nxdb store stats notes` counts what is there today, while `nxdb explain notes "your question"` shows why a question
+led to certain topics: which words the store knew, which topics were weighed and how close they were.
+
+| Part | State | How to use it |
+|---|---|---|
+| Teach, forget, compact | always there | `nxdb store teach`, `nxdb store forget`, `nxdb store compact` |
+| Log with a chain of hashes | always written | `nxdb store log` |
+| What was learned at a moment | always there, counts and topics only | `nxdb store history --at` |
+| Asking a question as of an old moment | not built | keep a copy of the folder, or see [branches](knowledge-branches.html) |
+
+## What was measured
+
+```gen measured head="A store of 240,942 texts|Result"
+Teach one text, middle and slowest | 5.4 ms and 12.6 ms || 5.4 / 8.0 / 12.6 ms || docs/research/nxdb34-vs-catdb.md
+Forget one text, middle and slowest of 200 texts | 7.9 ms and 20 ms || 7.9 / 11.1 / 20 ms || docs/research/nxdb34-vs-catdb.md
+Start the program, open the store, answer one question | 0.046 s; it was 0.587 s before the router file was changed || **0.046 s** ;; 0.587 s || docs/research/nxdb36-fast-open.md
+The same after learning 2,000 pages, a later test | slower: 24.82 ms, a fresh store needed 18.24 ms || 24.82 ;; 18.24 || docs/research/nxdb38j-lazy-edit-tables.md
+```
+
+All of this ran on a Linux computer with 4 cores and the files already in memory.
+
+:::secure How it is kept safe
+- Only one edit runs at a time (CWE-362). A question never sees half an edit: a file has either its old or its new
+  content (CWE-367).
+- An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).
+- The log and the journal are chains of hashes, so a changed line shows (NIST AU-10).
+- Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).
+:::
+
+:::honest What it does not do
+- The log has no signature. Someone who can write to the folder can cut lines off its end or write a new log. Keep a
+  copy elsewhere if that matters to you.
+- *Forget* changes the live file of this store. It does not reach older copies of that file: backups, other stores,
+  snapshots, or a [warm or archive folder](storage-physics.html). A drive may also keep old blocks for a while. The log
+  keeps the hash and the topic of the forgotten text.
+- `nxdb store history` gives numbers, not old texts. Texts that were in the store when it was built are not counted as
+  learned.
+- A program that already has the store open must open it again after an edit. Until then its answers can lack the texts
+  of the changed file.
+- `nxdb` does not check whether a text you teach is true.
+:::
+
+:::code Where this lives in the code
+- Teach, forget, compact: [store_edit.rs](repo:crates/nxdb/src/store_edit.rs)
+- Journal: [store_journal.rs](repo:crates/nxdb/src/store_journal.rs), with the bytes in
+  [the edits format](doc:docs/files/nxdb-store-edits.md)
+- Why a question got its answer: [explain.rs](repo:crates/nxdb/src/explain.rs)
+- Every option: [command page](../api/cli.html)
+:::
+
+## Next
+
+Do it yourself in the [first tutorial](../tutorials/quickstart-store.html), try the
+[look back lab](../lab/nxdb-explain-timetravel.html), or go on to [branches](knowledge-branches.html).

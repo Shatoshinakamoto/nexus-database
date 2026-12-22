@@ -1,10 +1,193 @@
 ---
 title: Undo, secrets and receipts for agents
-description: STUB
+description: Let an agent change files in a way you can take back, use an address or a card number without seeing it, and ask you before a step that cannot be undone.
 group: Memory for agents
 order: 30
 status: partial
+status_note: Undo steps, the file journal and the vault work from the command line and over MCP on Linux. Filling in a secret, signed receipts and rehearsals are library code. Nothing on this page was tried on Windows.
+ref: docs/features/body-saga.md, docs/features/body-saga-fs.md, docs/features/body-vault.md, docs/features/body-receipts.md, docs/features/body-effector.md, docs/features/body-rehearsal.md, docs/features/body-affordance.md
+tutorial: embodied-body-ledger
 ---
 # Undo, secrets and receipts for agents
 
-STUB
+:::plain The idea
+Imagine you lend your house keys to a helper. You would like three things. The helper takes a photo of each shelf
+before moving anything, so it can be put back. The safe stays shut, and they only learn that there is a safe with
+"address" written on it. And they phone you before they do something final, such as posting a letter. The parts on
+this page do these three things for an agent.
+:::
+
+| Part | State | How to use it |
+|---|---|---|
+| File journal: change files, undo exactly | Ready | MCP with `--journal-root`; `nxdb body journal` for you |
+| Undo list for other actions (*saga*) | Ready; it hands back what to do, your program does it | `nxdb body saga`; MCP with `--stores saga` |
+| Vault for secrets | Storing, listing and checking are ready. Filling in a value is Rust library code | `nxdb body vault`; MCP with `--vault-key-dir` |
+| Signed receipts | Written by the Rust library | MCP can list and check them with `--stores receipts` |
+| Rehearsal of many changes | Rust library | MCP can read the reports with `--stores rehearsal` |
+| Which way to act, and what a button does | Advice | MCP with `--stores effector,affordance` |
+
+## Files that can be put back
+
+Make a body and a folder with one file, `files/list.txt`, that says `Milk, bread`. Then start a tool server for the
+agent:
+
+```sh
+nxdb body init my-agent
+nxdb mcp --body my-agent --allow-write --journal-root files
+```
+
+The agent now has journal tools for files in that folder. These are real calls and answers, shortened:
+
+```text title="calls and answers over MCP"
+journal_begin  {"label": "tidy the shopping list"}
+               {"saga":1}
+journal_write  {"saga": 1, "path": "list.txt", "text": "Milk, bread, apples"}
+               {"class":"undoable","id":1,"op":"write","status":"done"}
+journal_move   {"saga": 1, "from": "list.txt", "to": "shopping.txt"}
+               {"class":"undoable","id":2,"op":"move","status":"done"}
+journal_external {"saga": 1, "intent": "send the list by mail", "class": "irreversible"}
+               {"error":"needs_approval"}
+journal_write  {"saga": 1, "path": "../x.txt", "text": "x"}
+               {"error":"bad_path"}
+```
+
+The program keeps the earlier text before it changes a file. The step that cannot be undone waits for you. Stop the
+server first, because only one program can write to a body, then look and decide:
+
+```sh
+nxdb body journal pending my-agent --root files
+nxdb body journal approve my-agent 3 --root files
+nxdb body journal undo my-agent 1 --root files
+```
+
+```json title="answer to the last command"
+{
+  "restored": [
+    2,
+    1
+  ],
+  "compensations_due": [],
+  "irreversible": [],
+  "stopped_at": null
+}
+```
+
+`list.txt` is back with its old text.
+
+An approval sends nothing. Start the server again; the agent repeats the call with `"approval": 3`, is told to go
+ahead, and only then sends the mail with its own mail tool. The approval is good for that one step, with exactly those
+words, and only once.
+
+If *you* changed a file after the agent did, the undo stops there and leaves your text alone. Steps from before that
+point are then not undone either. A mail that was sent stays sent; the undo only lists it.
+
+```gen consts names=MAX_COPY,MAX_TOTAL_COPIES file=crates/nxdb/src/body_saga_fs.rs
+```
+
+## An undo list for everything else
+
+A calendar entry or a renamed photo is not a file in that folder. For such things the agent writes down each action
+and how to reverse it. This list is called a *saga*.
+
+```sh
+nxdb body saga record my-agent --session s1 --kind copy --target photo.jpg --reversibility undoable --comp-kind delete --comp-target photo-copy.jpg
+nxdb body saga rollback my-agent s1
+```
+
+```json title="answer to the last command"
+{
+  "undone_seqs": [
+    1
+  ],
+  "skipped_irreversible": [],
+  "stopped_at_irreversible": false,
+  "actions": [
+    {
+      "kind": "delete",
+      "target": "photo-copy.jpg",
+      "payload_json": "{}"
+    }
+  ]
+}
+```
+
+The rollback deletes nothing itself. It gives your program the list, newest first, and stops at a step that cannot be
+undone. It marks these steps as undone and hands them out only once, so the program has to carry them out.
+
+## Secrets the model is not given
+
+Put the value in a file, store it, and delete the file afterwards:
+
+```sh
+nxdb body vault put my-agent address.street --value-file street.txt --allow 'site:*.shop.example' --key-dir keys
+nxdb body vault list my-agent --key-dir keys
+```
+
+`list` prints the name, where it may be used and how often a day, and never the value. An agent whose server was
+started with `--vault-key-dir keys` can ask whether a text with a placeholder could be filled in:
+
+```text title="calls and answers over MCP"
+vault_check  {"template": "{vault:address.street}", "target": "site:www.shop.example"}
+             {"needs_approval":[],"ready":["address.street"],"refused":[]}
+vault_check  {"template": "{vault:address.street}", "target": "site:other.example"}
+             {"needs_approval":[],"ready":[],"refused":[["address.street","not_allowed"]]}
+```
+
+The model writes the placeholder. The program that types into the web page calls `fill` in the Rust library, which
+checks the target again and puts the real value in. With `--ask-first` that program has to confirm that a person
+agreed. `nxdb` has no command that prints a stored value.
+
+## Receipts, rehearsals and advice
+
+- **Receipts.** Your program can write a signed note for each action: when, what, how it ended, and a hash of the
+  result. Each note holds the hash of the one before, and one signed total can be made for each day.
+- **Rehearsal.** Your program hands over a list of changes and a picture of the present state. It gets back what would
+  change and where two changes collide. An approval counts only for exactly that result.
+- **Which way to act.** A command costs less than looking at a screen. The agent reports what worked, and the program
+  names the cheapest of five ways that is likely to succeed: command, programming interface (API), MCP tool, screen
+  reader data, screenshot.
+- **What a button does.** `affordance_predict` answers `needs_confirmation: true` for a button it does not know, has
+  seen only once, has often seen do something final, or has seen open a network connection.
+
+```gen measured head="Check of the file journal|Result"
+2,000 random actions, compared with an older program for the same job | same answers and the same files at the end || 2,000 seeded actions ;; equal final trees || docs/research/nxdb58-stores-wave3c.md
+Space on the drive | 4.21 to 4.22 MB, against 1.25 to 1.47 MB in the older program || NXDB 4.21-4.22 MB ;; 1.25-1.47 MB || docs/research/nxdb58-stores-wave3c.md
+```
+
+:::secure How it is kept safe
+- The file journal works in one folder. Paths that lead out of it, links and the body itself are refused (CWE-22,
+  CWE-59).
+- No MCP tool can approve a step. A model that writes "the person said yes" into a saga is refused.
+- Secrets are encrypted with AES-256-GCM, and each value is tied to its name, so two cannot be swapped (CWE-311).
+- The key file is kept outside the body and is readable for its owner alone (CWE-732).
+- No command, MCP tool or error message shows a stored value (CWE-532).
+:::
+
+:::honest What it does not do
+- It cannot stop an agent that has other ways to act. If the model also has a normal terminal, it can change files
+  without the journal, and it could type the approve command itself. Give it only the tools you mean.
+- The key for the vault is a plain file on Linux and macOS, unless the system hands it over as a systemd credential.
+  Anyone who can read your files can open the vault, also an agent with a terminal. On Windows the code seals the key
+  to your account; that was not tried for this page.
+- `nxdb body vault forget` removes a value from use. The sealed text stays in the journal until you run
+  `nxdb body trim`.
+- Once your program has typed a value into a page, a model that looks at that page can read it there.
+- The advice on tools and buttons blocks nothing. It is only as good as what was reported before: a button that did
+  something final only now and then can still count as safe.
+- A receipt says what your program reported. It does not prove that the action happened.
+:::
+
+:::code Where this lives in the code
+- File journal: [body_saga_fs.rs](repo:crates/nxdb/src/body_saga_fs.rs); undo list:
+  [body_saga.rs](repo:crates/nxdb/src/body_saga.rs)
+- Vault: [body_vault.rs](repo:crates/nxdb/src/body_vault.rs)
+- Receipts and rehearsal: [body_receipts.rs](repo:crates/nxdb/src/body_receipts.rs),
+  [body_rehearsal.rs](repo:crates/nxdb/src/body_rehearsal.rs)
+- Advice: [body_effector.rs](repo:crates/nxdb/src/body_effector.rs),
+  [body_affordance.rs](repo:crates/nxdb/src/body_affordance.rs)
+:::
+
+## Next
+
+See [everything a body can hold](embodied-faculties.html), or how an agent can change [code](code-graph.html) and
+take that back too.

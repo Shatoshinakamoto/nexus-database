@@ -1,10 +1,199 @@
 ---
 title: Seals and signatures
-description: STUB
+description: A hash shows that a file was not changed. A signature shows who sealed it. Learn what each one proves, what it does not prove, and how to make a key, sign, check, replace a key and stop trusting one.
 group: History, branches and sharing
 order: 40
-status: partial
+status: tested
+status_note: Signing, checking, revoking and replacing a key have tests and were run on Linux for this page; keeping the key file for your account alone was also checked on Windows.
+ref: docs/files/nxdb-partition-signature.md, docs/features/partitions.md
+tutorial: sign-and-verify
 ---
 # Seals and signatures
 
-STUB
+:::plain Wax seal and handwriting
+A jar with an unbroken lid tells you that nobody opened it since it was closed. It does not tell you who filled it. For
+that you look at the label and ask if you know the handwriting. In `nxdb` the lid is a *hash* and the handwriting is a
+*signature*. The lid is on every file without your doing. The handwriting is only there if someone signs, and it helps
+only if you know whose handwriting to expect.
+:::
+
+## Try both
+
+Take any partition file. This one comes from [the guide about partition files](partition-files.html); with your own
+files inside, your numbers differ:
+
+```sh
+nxdb verify recipes.nxdbp
+```
+
+```json title="answer, root shortened"
+{
+  "bytes": 200071,
+  "ok": true,
+  "root": "f503c864...",
+  "segments": 2
+}
+```
+
+Nobody damaged this file. To add who made it, make a key and sign:
+
+```sh
+nxdb key keys
+nxdb sign recipes.nxdbp --key-dir keys --label "from my laptop"
+```
+
+`nxdb key` makes a pair of keys in the folder `keys` and prints the *public* one, 64 letters and digits. The *private*
+key stays in the file `keys/nxdb-signing.key` and is never shown. Whoever has that file can sign as you, so keep it to
+yourself. `nxdb sign` writes the small file `recipes.nxdbp.sig` and leaves `recipes.nxdbp` as it is. If that `.sig` file
+is already there, it stops with `exists`: delete the old one, or choose another name with `--out`.
+
+Send both files to a friend, and the public key by another way, for example by phone. They put your public key at the end
+of this line:
+
+```sh
+nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust PUBLIC-KEY-HERE
+```
+
+```json title="answer, shortened"
+{
+  "ok": true,
+  "root": "f503c864...",
+  "signature": {
+    "label": "from my laptop",
+    "publisher": "85849ccf..."
+  }
+}
+```
+
+Look for the part named `signature`. Only `--sig` makes the program check who signed. A plain `nxdb verify` checks the
+lid, not the handwriting.
+
+## How one hash covers a whole file
+
+```mermaid alt="Four blocks of a file each give a hash. Two hashes together give a new hash, and so on, until one root is left. The key signs the root."
+flowchart TB
+  B1["Block 1"] --> H1["Hash"]
+  B2["Block 2"] --> H2["Hash"]
+  B3["Block 3"] --> H3["Hash"]
+  B4["Block 4"] --> H4["Hash"]
+  H1 --> P1["Hash of two hashes"]
+  H2 --> P1
+  H3 --> P2["Hash of two hashes"]
+  H4 --> P2
+  P1 --> R["Root: one hash for all"]
+  P2 --> R
+  R --> S["Signature over the root, the time and the label"]
+```
+
+A *hash* is a short number computed from data; the program uses SHA-256. A partition file is cut into blocks and each
+block has one. Two hashes together give a new hash, and this goes on until one is left: the *root*. This is called a
+Merkle tree. The names, kinds and sizes of the parts go into it as well. So one short root stands for the whole content,
+and still a reader can check a single block without reading the others.
+
+A *signature* is computed from the root with the private key. Everyone can check it with the public key, but nobody can
+make it without the private one. The program uses Ed25519, a common method. The time and the label are signed too, so
+they cannot be changed later.
+
+## What each one proves
+
+| Question | Hash | Signature from a key you trust |
+|---|---|---|
+| Did the drive or the transfer damage the file? | yes, it shows | yes, it shows |
+| Did someone change the file on purpose? | only if you know the right root from somewhere else | yes, it shows |
+| Who sealed it? | no answer | the holder of that private key |
+| Is the text in it true or harmless? | no answer | no answer |
+| When was it sealed? | no answer | the time the signer wrote down |
+
+The second line matters. A person who changes a file can compute all hashes again, and the new file is fine by itself. We
+made another file and checked it against the old signature:
+
+```text title="answer"
+nxdb: signature check failed: root_mismatch
+```
+
+| Answer | Meaning |
+|---|---|
+| `untrusted_key` | The signature may be fine, but you did not list this key |
+| `root_mismatch` | The signature belongs to another file, or to an earlier state of this one |
+| `bad_signature` | Someone changed the signature file, for example the label |
+| `revoked_key` | You listed this key as no longer valid |
+| `segment chunk 0 does not match its hash` | The file is damaged or was changed |
+
+## Keep a list of keys
+
+With more than one friend, write the public keys into a text file, one on each line. A line that starts with `#` is a
+note: whose key it is and since when.
+
+```text title="trusted.txt"
+# a friend, since December 2026
+PUBLIC-KEY-HERE
+```
+
+```sh
+nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust-file trusted.txt
+```
+
+**A key was stolen.** Put it into a second file and name that too. A key on this list is refused, also if it is still on
+the first one:
+
+```sh
+nxdb verify recipes.nxdbp --sig recipes.nxdbp.sig --trust-file trusted.txt --revoke-file revoked.txt
+```
+
+**You want a new key.** This makes one, removes the old one and writes a note that both keys signed:
+
+```sh
+nxdb key rotate keys --out rotation.json
+```
+
+Give `rotation.json` to your friends. They still list the old key and add the note. Here `new.nxdbp` stands for a file
+that you signed with the new key:
+
+```sh
+nxdb verify new.nxdbp --sig new.nxdbp.sig --trust OLD-PUBLIC-KEY-HERE --rotation rotation.json
+```
+
+New files are then accepted, and so are old files signed before the change. A signature by the old key with a later date
+is refused with `retired_key`. The note does not work for a stolen key: once your friends have revoked the old key, they
+must put the new one into their list themselves.
+
+```gen consts names=MAX_LABEL,MAX_TRUSTED,MAX_TRUST_FILE file=crates/nxdb/src/sign.rs
+```
+
+## Sign more than one file
+
+A signature belongs to one file. For a whole store, make a signed snapshot: it holds a signed list of all files. The
+[sharing guide](sharing-and-serving.html) shows how. For several stores, sign the list that `nxdb db` keeps, the file
+`catalog.nxdbp`; `nxdb db verify FOLDER --full` then compares the stores with that list. After every change the lists and
+files are written again, and the old signature no longer fits. Then you sign again.
+
+:::secure How it is kept safe
+- Without a key you list, no signature is accepted (CWE-347).
+- The private key file is made for your account only, on Linux and on Windows (CWE-732). It is never printed (CWE-522).
+- A signature dated more than five minutes in the future is refused.
+- Signature files and notes are only written under new names, never over an old file (CWE-367).
+- After the full read the program compares the signed root once more with the file it has just read.
+:::
+
+:::honest What it does not do
+- Nothing is encrypted. Signed files can be read by everyone who has them.
+- The private key has no password. Protect the folder and keep a backup in a safe place.
+- The signer writes the time. A thief with your key can write an earlier one. So a stolen key must be revoked; making a
+  new one is not enough.
+- Your friends learn about a stolen key only when you send them the new list. The program asks nobody on the internet.
+- There is no end date for a signature.
+- `nxdb sign` checks the list in the file, not every block. Run `nxdb verify` before you sign.
+- Ed25519 is not made to withstand future quantum computers.
+:::
+
+:::code Where this lives in the code
+- Hashes and the root: [partition.rs](repo:crates/nxdb/src/partition.rs)
+- Keys, signatures, lists: [sign.rs](repo:crates/nxdb/src/sign.rs)
+- Replacing a key: [key_rotation.rs](repo:crates/nxdb/src/key_rotation.rs)
+- Owner-only files on Windows: [winacl.rs](repo:crates/nxdb/src/winacl.rs)
+- All fields of the files: [signature, key and trust files](doc:docs/files/nxdb-partition-signature.md)
+:::
+
+## Next
+
+Do it with two folders that play two computers in the [signing tutorial](../tutorials/sign-and-verify.html).

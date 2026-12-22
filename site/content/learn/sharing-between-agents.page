@@ -1,10 +1,198 @@
 ---
 title: Sharing experience between agents
-description: STUB
+description: One agent learns the way through a program. It can hand that knowledge to others as one signed file, and a small server can collect such files and warn when they stop working.
 group: Memory for agents
 order: 60
 status: partial
+status_note: Making, checking and reading packs works from the command line on Linux, and so does the server that collects them. Votes are sent by library code. Making packs with the second signature was not checked on Windows.
+ref: docs/features/body-pack.md, docs/features/embodied-network.md
 ---
 # Sharing experience between agents
 
-STUB
+:::plain The idea
+Think of hikers who draw a map of the paths they walked and sign it. You can use the map of someone you trust and save
+yourself the search. You still look where you put your feet, because a path may have changed. If several hikers tell
+the hut "the bridge is gone", the hut puts up a notice. A *pack* is such a map for a computer program: which screens
+there are, which click leads where, and which routes worked.
+:::
+
+## Make a pack and read it in
+
+You need a [body folder](embodied-faculties.html) in which an agent has learned something about an app, here `notes`.
+The example in [Tasks and skills](agent-tasks-and-skills.html) makes such a folder. First make a key. With it you
+sign your packs, and it stays in its own folder:
+
+```sh
+nxdb body pack key my-agent --key-dir pack-keys
+nxdb body pack export my-agent --key-dir pack-keys --app notes --out notes.pack.json
+```
+
+```json title="answer to the second command, shortened"
+{
+  "post_quantum": true,
+  "publisher": "95026c21...",
+  "segments": [
+    "atlas",
+    "skills"
+  ],
+  "written": "notes.pack.json"
+}
+```
+
+On the other computer, make the body that will learn from the pack. Trust comes first. Without it nothing is read in:
+
+```sh
+nxdb body init other-agent
+nxdb body pack verify other-agent --file notes.pack.json
+```
+
+```text title="answer to the second command"
+nxdb: untrusted_publisher
+```
+
+Ask the person who made the pack for the public key that `pack key` printed, over a way you trust. Put it in
+`trusted-keys.txt`, one key on each line. Then:
+
+```sh
+nxdb body pack import other-agent --file notes.pack.json --trust-file trusted-keys.txt
+```
+
+```json title="answer, shortened"
+{
+  "post_quantum": true,
+  "atlas": {
+    "states_added": 2,
+    "edges_added": 1,
+    "edges_kept_local": 0,
+    "labels_added": 0
+  },
+  "skills_added": [
+    "open-menu"
+  ],
+  "skills_skipped": []
+}
+```
+
+*States* are screens and *edges* are the steps between them.
+
+## What goes into a pack, and what stays
+
+| Goes into the pack | Never goes into the pack |
+|---|---|
+| Names of the apps you chose with `--app` | Text on the screens, and text that was typed |
+| Screens, as hashes; for a screen saved as a picture, a small fingerprint of it | Tasks, trails, lessons, waiting times and track record |
+| The steps, with the names of the buttons that were clicked | Secrets from the vault |
+| How often each step worked | Anything this agent got from someone else's pack |
+| Skills with their names, and your names for screens if you add `--labels` | Your private key |
+| Your public key and the time the pack was made | |
+
+Button names can tell something. If an agent clicked an entry with a person's name in it, that name is in the step.
+A pack is a readable text file, so look through it before you give it away.
+
+## How others' experience is treated
+
+1. The program checks the signatures, whether you trust the key, and the hash of every part. A single changed letter
+   gives `bad_pack`.
+2. For a step from outside, at most three successes and three failures are counted. So a plan may use it, but it does
+   not look like long experience.
+3. The first time your own agent takes that step, its own result replaces the numbers from outside.
+4. An imported skill starts at zero runs, and each step is compared with the real screen when it runs.
+5. A skill with a step on a button called Send, Pay, Delete or the like is left out, with the note
+   `irreversible_step`. A server refuses the whole pack that holds such a skill.
+
+## A server that collects packs
+
+`nxdb serve` can hold packs for a group. This is off until you add `--packs`:
+
+```sh
+export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
+nxdb serve notes --packs
+```
+
+`notes` is a store, as in the [first tutorial](../tutorials/quickstart-store.html). In a second terminal, with the
+same token set, publish the pack and list what is there:
+
+```sh
+curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" --data-binary @notes.pack.json http://127.0.0.1:8787/v1/packs
+curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/packs
+```
+
+```json title="answer to the second command, shortened"
+{
+  "next": null,
+  "packs": [
+    {
+      "apps": ["notes"],
+      "bytes": 12226,
+      "publisher": "95026c21...",
+      "segments": ["atlas", "skills"],
+      "sha256": "f49a1407..."
+    }
+  ]
+}
+```
+
+`GET /v1/packs/` followed by the full `sha256` gives the file back. Set `NXDB_SERVE_READER_TOKEN` to a second token
+for people who may read and vote, but not publish. The server checks that a pack is whole and signed. Whether to trust
+its maker is up to each reader.
+
+| Question to the server | What it answers |
+|---|---|
+| `GET /v1/packs/ID/votes` | How many keys, one for each voting computer, reported that the pack worked or failed, for each version of the app, and a careful score |
+| `GET /v1/pack-warnings` | Packs that worked on one version of an app and now fail on another |
+| `GET /v1/pack-consensus?kind=skills&app=notes` | Skills that several publishers have, and whether they agree on every step |
+
+A **vote** is a signed count such as "five times fine, never failed, on version 1.0". The library has the code that
+signs and sends it; there is no command for it. For each version, a newer vote from the same key replaces the older
+one. The key that signed a pack cannot vote on it.
+
+A **warning** appears when at least five keys voted on a version and at least half of them saw failures, while the pack
+worked on another version. In a trial for this page, three keys reported success on 1.0 and five reported failure on
+2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth report. `--warn-k` changes the number
+five; three is the smallest. The same number holds for the consensus.
+
+With `--embodied`, the server also keeps a list of computers that offer to do work, and a **reputation** for each. It
+rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the
+administrator can add results.
+
+```gen measured head="Test on a Linux server|Result"
+Sign and write a pack with 3,000 screens and 50 skills | 22.4 to 25.1 thousandths of a second || 22.4 / 31.8 ;; 25.1 / 33.3 || docs/research/nxdb58-packs.md
+Read such a pack in | 125 to 153 thousandths of a second || NXDB 125-153 ms || docs/research/nxdb58-packs.md
+Consensus over 2,000 packs, all skills, first question after a start | 272 to 281 thousandths of a second || 272-281 ms (once) || docs/research/nxdb58-network-records.md
+The same question after that | 13.8 to 16.3 thousandths of a second || 13.8-16.3 ms || docs/research/nxdb58-network-records.md
+```
+
+The time a network needs is not included, and more packs make the consensus slower. These packs came from simulated
+agents. A collection from many real people does not exist yet.
+
+:::secure How it is kept safe
+- Two signatures cover each pack: Ed25519, and ML-DSA-65, which is made to hold against quantum computers. With
+  `NEXUS_REQUIRE_PQ=1` set, `nxdb body pack` and the server refuse packs that have only the first (CWE-347).
+- No publisher is trusted until you list the key (NIST AC-3).
+- The key folder may not be inside the body, and the key files are readable for their owner alone (CWE-732).
+- No MCP tool exports or reads in a pack, so a model cannot do it with its tools. Only if you start the
+  [MCP server](../api/mcp.html) with `--pack-inbox` can the program that runs the model hand in packs. It takes them from
+  that one folder, and names the trusted keys itself.
+- The server stores a pack under its own hash and checks it again each time it hands it out (NIST SI-7).
+:::
+
+:::honest What it does not do
+- A signature shows who made a pack and that it is unchanged. It does not show that the routes are good.
+- One person can make many keys. Votes, consensus and reputation are hints, not proof.
+- The check for buttons such as Send knows English words only and looks at names, so an icon without a name passes.
+- An app update can make a pack useless, because its screens no longer match.
+:::
+
+:::code Where this lives in the code
+- Packs: [body_pack.rs](repo:crates/nxdb/src/body_pack.rs)
+- The collection and the votes: [serve_packs.rs](repo:crates/nxdb/src/serve_packs.rs),
+  [serve_votes.rs](repo:crates/nxdb/src/serve_votes.rs)
+- Consensus and reputation: [serve_consensus.rs](repo:crates/nxdb/src/serve_consensus.rs),
+  [body_reputation.rs](repo:crates/nxdb/src/body_reputation.rs)
+- The study: [network records, measured](doc:docs/research/nxdb58-network-records.md)
+:::
+
+## Next
+
+Read how to [run the server for other computers](sharing-and-serving.html), with encryption, or how
+[signatures on files](integrity-and-signatures.html) work.

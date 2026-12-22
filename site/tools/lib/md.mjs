@@ -79,7 +79,12 @@ export function highlight(code, lang) {
 
 /** Typeset TeX to MathML. A TeX error fails the build (the page author must fix it). */
 function tex(src, display) {
-  return katex.renderToString(src, { output: 'mathml', displayMode: display, throwOnError: true, strict: 'ignore' });
+  const out = katex.renderToString(src, { output: 'mathml', displayMode: display, throwOnError: true, strict: 'ignore' });
+  if (display) return out;
+  // A formula inside a sentence cannot break over two lines. A long one gets its own small scroll box, so it does
+  // not make the whole page wider than a phone. The length is counted on the visible signs, without the TeX copy.
+  const shown = out.replace(/<annotation[\s\S]*?<\/annotation>/g, '').replace(/<[^>]+>/g, '').replace(/&[a-z0-9#]+;/gi, 'x');
+  return shown.length > 26 ? `<span class="math-wide">${out}</span>` : out;
 }
 
 /**

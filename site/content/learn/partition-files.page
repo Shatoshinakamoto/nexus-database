@@ -1,10 +1,201 @@
 ---
 title: Partition files and the memory cache
-description: STUB
+description: What is inside a .nxdbp file, how to make, list, read and check one, when compression helps, and how several questions can share files that are already in memory.
 group: Files, drives and wear
 order: 20
-status: partial
+status: tested
+status_note: The file format, compression and the cache have tests and recorded studies on Linux; format and compression tests also passed on Windows.
+ref: docs/features/partitions.md, docs/files/nxdb-partition-format.md, docs/features/partition-cache.md
+tutorial: sign-and-verify
 ---
 # Partition files and the memory cache
 
-STUB
+:::plain A parcel with a packing list
+Picture a parcel. On top lies a packing list with everything inside, and next to each item stands a fingerprint of that
+item. At the bottom of the list is one fingerprint of the list itself. If someone swaps an item, its fingerprint no
+longer fits. If someone changes the list, the last one no longer fits. A partition file, ending in `.nxdbp`, is packed in
+the same way, and the program looks at the fingerprints whenever it takes something out.
+:::
+
+## Make one and look inside
+
+You need two files of your own. Ours were a picture, `photo.jpg`, of 200,000 bytes, and this line in `bread.txt`:
+
+```text title="bread.txt"
+Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast.
+```
+
+```sh
+nxdb pack recipes.nxdbp --seg table notes/bread bread.txt --seg extent photos/loaf photo.jpg --chunk-kb 64
+nxdb ls recipes.nxdbp
+```
+
+Each `--seg` adds one part, called a *segment*: first its kind, then a name, then the file. `nxdb ls` prints the
+packing list:
+
+```json title="answer, shortened"
+{
+  "chunk_bytes": 65536,
+  "file_len": 273728,
+  "root": "f503c864...",
+  "segments": [
+    { "name": "notes/bread", "kind": "table", "length": 71, "chunk_count": 1, "offset": 69632 },
+    { "name": "photos/loaf", "kind": "extent", "length": 200000, "chunk_count": 4, "offset": 73728 }
+  ]
+}
+```
+
+Take a part out again, whole or only a piece:
+
+```sh
+nxdb cat recipes.nxdbp notes/bread
+nxdb cat recipes.nxdbp notes/bread --offset 4 --len 14
+```
+
+```text title="answer to the second line"
+500 g of flour
+```
+
+With `--out FILE` the part goes to a new file and not to the screen. To check everything at once:
+
+```sh
+nxdb verify recipes.nxdbp
+```
+
+```json title="answer, root shortened"
+{
+  "bytes": 200071,
+  "ok": true,
+  "root": "f503c864...",
+  "segments": 2
+}
+```
+
+We changed one character of the text inside the file and asked again. Both `nxdb verify` and `nxdb cat` refused:
+
+```text title="answer"
+nxdb: integrity check failed: segment chunk 0 does not match its hash
+```
+
+## What is in the file
+
+```mermaid alt="A partition file from start to end: a short header, a list of the segments, then the segments cut into blocks. Each block has a hash, the hashes of a segment give one root for the segment, and the segments together give one root for the file."
+flowchart LR
+  H["Header: 24 bytes, says what the file is"] --> M["List: names, kinds, sizes and hashes"]
+  M --> S1["Segment 1, cut into blocks"]
+  M --> S2["Segment 2, cut into blocks"]
+  S1 --> R["One root for the whole file"]
+  S2 --> R
+```
+
+- **Header.** 24 bytes: the letters `NXDBPRT1`, a version number and the length of the list.
+- **List** (the *manifest*). Text in JSON form: the name, kind, size and place of each segment and the hash of each
+  block.
+- **Segments.** The content, cut into blocks of equal size. Each segment starts at a multiple of 4,096 bytes, which suits
+  drives and memory. Some room is also kept free for the list. That is why small files take more room than their text.
+- **Hashes.** A *hash* is a short number computed from data; other data gives another number. The program uses SHA-256.
+  The hashes of the blocks give one hash per segment, and those give one for the file: the *root*. Two files with the
+  same root hold the same segments.
+
+The kinds are `extent` (plain bytes), `table`, `postings`, `vectors`, `graph`, `spatial`, `cache`, `tool` and `meta`.
+They tell a reader what to expect.
+
+```gen consts names=DEFAULT_CHUNK,MIN_CHUNK,MAX_CHUNK,MAX_SEGMENTS,MAX_MANIFEST_BYTES file=crates/nxdb/src/partition.rs
+```
+
+A store is a folder of such files. Look into one from the [first tutorial](../tutorials/quickstart-store.html):
+
+```sh
+nxdb cat notes/parts/p000002.nxdbp docs/jsonl
+```
+
+```json title="answer"
+{"id":2,"text":"Use 60 g of coffee for one litre of water. The water should be just below boiling. Wait four minutes, then press the filter down."}
+```
+
+## Make the files smaller
+
+Compression is off by default. Switch it on when you build a store:
+
+```sh
+nxdb store build corpus.jsonl small --compress zstd
+```
+
+The text is then packed with zstd, a common compression method. A block that would not get at least an eighth smaller is
+kept as it is. Hashes are taken from the text before it is packed, so a check works the same way. Later changes keep the
+choice. `nxdb pack` has no such option.
+
+```gen measured head="13,188 paragraphs of documentation|Result"
+Size of the store | 19.36 MB became 10.95 MB || 19.36 MB ;; 10.95 MB (-43 %) || docs/research/nxdb-chunk-compression.md
+Same answers as the store without compression | 300 of 300 || 300/300 || docs/research/nxdb-chunk-compression.md
+Middle time for a question after emptying the memory | 53.5 ms, without compression 52.3 ms || 53.5 / 121.3 ms ;; 52.3 / 132.4 ms || docs/research/nxdb-chunk-compression.md
+A language model with 8-bit numbers | no use: 98.2 % of the size was left || 98.2 % || docs/research/nxdb-chunk-compression.md
+```
+
+For the four notes of the tutorial nothing is saved: both stores take 172,223 bytes, because the segments still start at
+multiples of 4,096. An `nxdb` from before compression cannot read a compressed store.
+
+## Keep parsed files in memory
+
+When many questions need the same files, the program can keep files that it has already checked and taken apart. This
+cache is off by default. Give it a size in MiB:
+
+```sh
+nxdb store query notes "shop server" --cache-mb 64
+```
+
+One single question gains nothing; the cache starts empty with each start of the program. It helps in a program that keeps
+running, such as the [tool server for agents](../api/mcp.html) with `--cache-mb`, or your own Rust program. It serves the
+word search: `nxdb store query`, and the tool `nxdb_store_query` of the tool server. `nxdb compose` reads its files
+without it. If several questions want the same file at the same moment, one reads it and the others wait. When the cache
+is full, a new file is kept only if it is asked for more often than the one it would push out.
+
+```gen measured head="4 agents asking 240,942 texts|Questions per second"
+Exact words, no cache | 1,053 || 1,053 || docs/research/nxdb18-partition-cache.md
+Exact words, 64 MiB cache | 3,190 || 3,190 (3.0x) || docs/research/nxdb18-partition-cache.md
+Broad topics, no cache | 8.9 || 8.9 || docs/research/nxdb18-partition-cache.md
+Broad topics, 64 MiB cache | 14.8 || 14.8 (1.7x) || docs/research/nxdb18-partition-cache.md
+Broad topics, 64 MiB, first version of the cache | 6.7, slower than no cache; the rule for a full cache fixed it || 6.7 || docs/research/nxdb18-partition-cache.md
+```
+
+These runs used a Linux computer with 4 cores, and the files were already in memory. The gain is saved computing, not a
+faster drive.
+
+| Part | State | How to use it |
+|---|---|---|
+| Pack, list, read, check | always there | `nxdb pack`, `nxdb ls`, `nxdb cat`, `nxdb verify` |
+| Checking blocks when reading | always on | nothing to do |
+| Compression of text in a store | off | `--compress zstd` when building |
+| Cache of parsed files, for word search | off | `--cache-mb` with `nxdb store query`, `nxdb store batch` and `nxdb mcp` |
+| Reading through a memory map | library code, no command | `VerifiedMap` in Rust |
+
+:::secure How it is kept safe
+- The reader sets limits for the list, the names and the sizes before it takes memory (CWE-400).
+- A block is compared with its hash before it is handed out (NIST SI-7).
+- A new file is written under another name, synced to the drive and only then given its real name. `nxdb pack` and
+  `nxdb cat --out` refuse a name that is already taken.
+- Only checked files enter the cache, and nobody can change them there.
+:::
+
+:::honest What it does not do
+- A hash shows that content changed. It does not show who made the file, and a person who changes a file can also compute
+  new hashes. For that you need [a signature](integrity-and-signatures.html).
+- The check covers the list and every block. The empty space between segments is never read and not checked.
+- `nxdb cat` checks block by block. If a later block is damaged, it ends with an error, but the good ones before it were
+  already written. With `--out`, delete that unfinished file.
+- Nothing is encrypted. Anyone who can open the file can read it.
+- The cache counts the text it holds, not every byte of memory around it. `nxdb serve` has no such option.
+:::
+
+:::code Where this lives in the code
+- File format, writer and reader: [partition.rs](repo:crates/nxdb/src/partition.rs), described byte by byte in
+  [the format document](doc:docs/files/nxdb-partition-format.md)
+- Cache: [cache.rs](repo:crates/nxdb/src/cache.rs)
+- Memory map with checks: [partition_map.rs](repo:crates/nxdb/src/partition_map.rs)
+- Compression of a store: [store.rs](repo:crates/nxdb/src/store.rs)
+:::
+
+## Next
+
+[Sign a file](../tutorials/sign-and-verify.html) so others can see that it came from you, or read
+[which file belongs on which drive](storage-physics.html).

@@ -1,10 +1,171 @@
 ---
 title: What an agent can remember
-description: STUB
+description: A body folder is the memory of one agent. It holds its tasks, the screens it has seen, its skills, its waiting times and more, in one small set of files that only grows.
 group: Memory for agents
 order: 10
-status: partial
+status: tested
+status_note: The parts in the table have automatic tests and recorded studies on Linux. The commands on this page were run on Linux, not on Windows.
+ref: docs/features/embodied-body.md, docs/files/nxdb-embodied.md
+tutorial: embodied-body-ledger
 ---
 # What an agent can remember
 
-STUB
+:::plain The idea
+Think of a ship's logbook. The crew writes one line for each thing that happens and never rubs out an old line. From
+time to time someone writes a summary, so nobody has to read the whole book to know where the ship is. A *body
+folder* is such a logbook for an agent, that is a program that lets a language model do work with tools. When the
+agent stops and starts again, it opens the book and knows which task was next.
+:::
+
+## Make one
+
+You need one folder for each agent. These commands make it, write down three tasks and ask what can be done now:
+
+```sh
+nxdb body init my-agent
+nxdb body task add my-agent "Send the monthly bill" --check "the mail is in the Sent folder"
+nxdb body task add my-agent "Write the bill as a PDF" --parent 1
+nxdb body task add my-agent "Attach it to a mail" --parent 1
+nxdb body task dep my-agent 3 2
+nxdb body task next my-agent
+```
+
+```json title="answer to the last command"
+[
+  {
+    "id": 2,
+    "parent": 1,
+    "title": "Write the bill as a PDF",
+    "check": null,
+    "status": "pending",
+    "attempts": 0,
+    "max_attempts": 3,
+    "result": null,
+    "waiting_on": [],
+    "blocked": false
+  }
+]
+```
+
+Task 3 waits for task 2, and task 1 waits for both, so only task 2 is offered.
+
+## The parts
+
+Every body has all parts. They are empty until something is written.
+
+| Part | What it remembers | How to use it |
+|---|---|---|
+| Tasks | Steps, their order, who works on them, what came out | `nxdb body task`, MCP |
+| Proof rules | What must be shown before a kind of task counts as done | `nxdb body done`; MCP can only check |
+| Screens | Which screen follows which click in an app | `nxdb body observe`, `record`, `plan`; MCP |
+| Skills | Ways through those screens that worked | `nxdb body skill`; MCP to run one, with `--allow-write` |
+| Track record | How often a kind of work went well | `nxdb body competence`, MCP |
+| Trails | Which files, links and tasks were used together | `nxdb body trail`, MCP |
+| Waiting times | How long an app needs after a click | `nxdb body wait`, MCP |
+| Code edits | Each change to a source file, and the file as it was before | `nxdb code`; MCP with `--code-root` |
+| Undo steps | What was done in the world, and how to take it back | `nxdb body saga`, `nxdb body journal`; MCP with `--stores saga` or `--journal-root` |
+| Secrets | Encrypted values; no command and no tool shows them | `nxdb body vault`; MCP with `--vault-key-dir` |
+| Gaps | What it could not do yet | `nxdb body gap`; MCP with `--stores gaps` |
+| Tool choice, side effects of buttons, preferences, speaking pauses | Counts from earlier tries | MCP with `--stores`; no command |
+| Promises for later, receipts, rehearsals, machine profiles | See the [safety guide](agent-safety.html) and the [task guide](agent-tasks-and-skills.html) | Written by the Rust library; MCP can read them |
+
+MCP is the Model Context Protocol, a common way to offer tools to a language model. A few more parts cover
+[maps of devices](doc:docs/features/body-world.md), [exploring in a sandbox](doc:docs/features/body-curiosity.md) and
+[voice](doc:docs/features/body-voice.md).
+
+## How it works
+
+```mermaid alt="An agent or a person writes a record at the end of the journal. A fold turns the journal into a checkpoint. Opening reads the checkpoint's list of contents and the newest records, and loads a part only when it is asked for."
+flowchart LR
+  W["A person or an agent"] --> J["Journal: one line for each change"]
+  J --> F["Fold: write a summary"]
+  F --> C["Checkpoint: the state of every part"]
+  C --> O["Open: list of contents plus the newest lines"]
+  J --> O
+  O --> A["Load only the part that is asked for"]
+```
+
+1. **Writing.** Each change is one line at the end of the *journal*, on the drive before the command answers. Every
+   line carries a SHA-256 hash, a kind of fingerprint, made from its own text and the hash of the line before.
+2. **Folding.** After a while the program writes the present state into a *checkpoint*, `body.nxdbp`. This happens by
+   itself. `nxdb body fold` does it at once.
+3. **Opening.** The program reads the checkpoint's list of contents and the lines written since. Tasks, screens and
+   the other parts are loaded when they are first asked for.
+4. **Trimming.** The journal keeps the full history. `nxdb body trim` folds and then drops the old lines. After that
+   you can no longer look back to a time before the trim.
+
+```gen measured head="Question|Middle value of 7 fresh openings, lowest and highest run"
+Open and answer one trail question, after a fold | 34 to 45 millionths of a second || 35 / 39 / 45 | 34 / 40 / 45 || docs/research/nxdb58-trails.md
+The same, while a writer has about 100 unfolded lines | 47 to 106 millionths of a second. An older store it was compared with was faster in 1 or 2 of the 15 runs || live tail is 47-106 us, at or under embodb's as-left reopen on 14 of 15 || docs/research/nxdb58-trails.md
+```
+
+That test used 600 items on a shared Linux server, with the files already in memory. Bodies with far more data were not
+part of it.
+
+## Check it, and what happens after a crash
+
+```sh
+nxdb body verify my-agent
+```
+
+```json title="answer, shortened"
+{
+  "format": "nxdb-embodied-v12",
+  "records": 4,
+  "checkpoint_matches": true,
+  "torn_tail": false
+}
+```
+
+If the power fails in the middle of a line, `torn_tail` is true. The next write cuts the half line off; all whole
+lines stay. That is the only repair of the journal the program makes. If a finished line or the checkpoint was
+changed, `verify` stops with a message such as `journal record 1 does not match its hash`, and a part that needs the
+damaged piece refuses to answer. Then you need a copy. Any backup tool can copy the folder while nothing writes to it.
+
+## Give it to an agent
+
+```sh
+nxdb mcp --body my-agent
+nxdb mcp --body my-agent --allow-write
+```
+
+An MCP client starts one of these lines and talks to it through standard input and output. The first is **read only**:
+15 body tools that ask, and none that write. An agent that calls `task_add` anyway gets `unknown_tool`. The second
+line offers 30 body tools. More parts are switched on by name with `--stores`, for example
+`--stores saga,gaps`, or all with `--stores all`. The [MCP page](../api/mcp.html) lists every tool.
+
+:::secure How it is kept safe
+- Agents can only read until a person adds `--allow-write` (OWASP LLM06).
+- The folder and its files are made for their owner alone (CWE-732). This was checked on Linux. On Windows the code
+  sets an access list for the owner; that was not tried for this page.
+- Each line is tied to the one before, so `verify` notices a line that was changed, moved or taken out of the middle
+  (CWE-345, NIST SI-7).
+- Names on screens are hashed and typed text is not stored. A line holds at most 32 KiB, so a runaway program cannot
+  write one huge record (CWE-400).
+- One program writes at a time. A second one waits five seconds and then gives up with
+  `another process is writing this body`. Readers do not have to wait.
+:::
+
+:::honest What it does not do
+- The hashes show damage and careless edits. They use no secret key, so someone who can write to the folder could
+  build a new, valid journal. If the newest whole lines are lost before a fold, the journal just looks shorter, and
+  `verify` cannot tell. Keep copies elsewhere.
+- Only values in the vault are encrypted. Task titles, results, file names, links and the names of clicked buttons are
+  plain text in the journal.
+- While an MCP server runs with `--allow-write`, it is the one writer. Commands that change the body fail until it
+  stops.
+- It does not decide anything. The parts give an agent facts and advice; whether it listens is up to the program
+  around the model.
+:::
+
+:::code Where this lives in the code
+- The folder, journal, folding and opening: [body.rs](repo:crates/nxdb/src/body.rs)
+- Fast lookups inside a checkpoint: [body_kb.rs](repo:crates/nxdb/src/body_kb.rs)
+- The tools for agents: [mcp_body.rs](repo:crates/nxdb/src/mcp_body.rs)
+- Every file and record: [file format](doc:docs/files/nxdb-embodied.md)
+:::
+
+## Next
+
+Walk through a [task list from start to end](../tutorials/embodied-body-ledger.html), or read how
+[tasks, skills and waiting times](agent-tasks-and-skills.html) work.

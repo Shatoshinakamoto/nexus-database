@@ -1,10 +1,195 @@
 ---
 title: Which data goes on which drive
-description: STUB
+description: Find out what kind of drive you have, measure how fast it really is, and get a plan that puts the most used data on the fastest drive. A store can also move files it no longer uses to a slower drive.
 group: Files, drives and wear
 order: 10
-status: partial
+status: tested
+status_note: Finding, measuring, planning and moving have tests and ran on Linux and on a Windows computer; how much speed the faster drive brings to a store was not shown, because the files were still in memory during that test.
+ref: docs/features/storage-planner.md, docs/features/tiers.md, docs/files/placement-input.md
+lab: nxdb-tier-planner, nxdb-bounded-probe, nxdb-write-probe, nxdb-detect-windisk
+tutorial: storage-tier-plan
 ---
 # Which data goes on which drive
 
-STUB
+:::plain The kitchen, the cellar and the storage unit
+Salt stands next to the stove, because you need it every day. Jam for the winter stands in the cellar. The camping gear
+is in a storage unit across town. All three places work, but you would not want to drive across town for salt. Drives
+are the same: a fast one is small or costly, a slow one is large and cheap. These commands tell you which place is
+which and what belongs there.
+:::
+
+## Ask what kind of drive it is
+
+`nxdb detect` names the kind of drive under a file or folder. It asks the operating system and reads none of your data.
+
+```sh
+nxdb detect /dev/shm
+```
+
+`/dev/shm` is a folder that Linux keeps in memory. On Windows, name any folder of yours. The answer, shortened:
+
+```json title="answer, shortened"
+{
+  "fs_traits": { "note": "RAM: lost on reboot; hot tier only" },
+  "profile": {
+    "class": "ram",
+    "avoid_random": false,
+    "source": "typical"
+  }
+}
+```
+
+The class is one of `ram`, `nvme` (a fast flash drive), `ssd` (an ordinary flash drive), `hdd` (a drive with turning
+disks), `network` or `unknown`. A rented computer often hides its real drive; the program then says `network` and
+plans with care. `"source": "typical"` means that the speeds in the full answer are planning defaults for that class.
+Nothing was measured.
+
+## Measure it
+
+`nxdb probe` reads a file that is already there and times it. Take one of a few hundred MB; we made one and called it
+`big.bin`. It never writes.
+
+```sh
+nxdb probe big.bin --max-mb 64 --max-reads 200 --max-secs 5
+```
+
+```json title="answer, shortened"
+{
+  "probe": {
+    "direct_io": true,
+    "random_read_us_p50": 31.3,
+    "random_read_us_p95": 84.1,
+    "seq_read_mb_s": 1671.8
+  },
+  "profile": { "source": "measured_direct" }
+}
+```
+
+`seq_read_mb_s` is the speed when reading one long piece. `random_read_us_p50` is the time for a small read at a random
+place, in millionths of a second: half of the reads were faster. Expect other numbers on each run, and slower ones while
+other programs use the drive. `direct_io` says that the reads went to the drive and not to a copy in memory. Linux can do
+that on most drives. On Windows it is always `false`, so a file that was read before can make the drive look too fast.
+Such numbers never remove the mark `avoid_random`, which keeps small random reads away from a drive.
+
+`nxdb probe-write` writes a scratch file, times it and deletes it. It refuses a file name that already exists. Writing
+wears flash drives a little, so it is never run for you, and its size is capped:
+
+```sh
+nxdb probe-write scratch.bin --max-mib 4 --appends 8
+```
+
+```gen consts names=MAX_WRITE_PROBE_BYTES,MAX_APPENDS,MAX_WRITE_PROBE_TIME file=crates/nxdb/src/write_probe.rs
+```
+
+## Get a plan
+
+`nxdb plan` reads a JSON file with your drives (called *tiers*) and your pieces of data, and prints where each piece
+should go. `heat` says how often a piece is read per question. This example has a small fast drive and a large slow one:
+
+```json title="home.json"
+{
+  "tiers": [
+    {"name": "ssd", "capacity_bytes": 1000000000,
+     "profile": {"class": "ssd", "seq_read_mb_s": 500, "random_read_us": 100, "avoid_random": false, "source": "typical", "device": null}},
+    {"name": "hdd", "capacity_bytes": 2000000000000,
+     "profile": {"class": "hdd", "seq_read_mb_s": 150, "random_read_us": 8000, "avoid_random": true, "source": "typical", "device": null}}
+  ],
+  "partitions": [
+    {"id": "recipes", "bytes": 600000000, "heat": 0.5, "bytes_per_touch": 262144, "reads_per_touch": 8, "pattern": "random"},
+    {"id": "old-mail", "bytes": 900000000, "heat": 0.01, "bytes_per_touch": 262144, "reads_per_touch": 8, "pattern": "random"},
+    {"id": "photo-archive", "bytes": 5000000000, "heat": 0.001, "bytes_per_touch": 5000000000, "pattern": "sequential"}
+  ]
+}
+```
+
+```sh
+nxdb plan home.json
+```
+
+| Piece | Goes to | Reason in the answer |
+|---|---|---|
+| recipes | ssd | fastest tier with room |
+| photo-archive | hdd | fastest tier with room |
+| old-mail | hdd | only tier with room (seek-bound) |
+
+The answer also warns that `old-mail` is read in small random pieces but only fits on the drive that is bad at that. The
+planner takes the piece with the most time saved per byte first and gives it the fastest drive with room. That is a
+good rule of thumb, not a proof that no better plan exists.
+
+**The load cap.** Write `"queries_per_sec": 400,` as the first line inside the outer brackets, and the planner also plans
+at most half of each drive's time. Reading the whole photo archive again and again would need more than that, so
+`photo-archive` is then listed as `unplaced`. `"max_tier_load"` between 0.05 and 1.0 changes the half. Without
+`"queries_per_sec"` there is no load cap.
+
+## Let a store move files it no longer uses
+
+A store can have three places: *hot* (its own folder), *warm* (a folder on a slower drive, still read by questions) and
+*archive* (sealed files that hold many partitions and are not read by questions). This is off until you set it up, and
+nothing moves by itself. `init` makes the two folders. We use the store `notes` from the
+[first tutorial](../tutorials/quickstart-store.html):
+
+```sh
+nxdb store tiers notes init --warm warm --archive archive --warm-after 3
+nxdb store query notes "shop server"
+nxdb store query notes "shop server"
+nxdb store query notes "shop server"
+nxdb store tiers notes plan
+nxdb store tiers notes apply --wear-ledger wear.json
+nxdb store tiers notes status
+```
+
+`nxdb store query` notes which files each question needed. With `--warm-after 3`, a file that three questions in a row
+did not need is planned for the warm folder; the normal value is 2,000 questions. After three questions `apply` moved
+three of four files, and the bread question from the first tutorial got the same answer as before. `apply` needs a
+[write ledger](wear-budgets.html), or `--dry-run` to only look. A warm file that is used three times again goes back to
+hot with the next `apply`.
+
+:::warn Archived text is not found
+Files that 20,000 questions did not need are planned for the archive. Questions do not read archives: their text is
+missing from answers until you bring the files back. Set `--archive-after 0` with `init` or `policy` to never archive.
+This brings everything back:
+
+```sh
+nxdb store tiers notes move --to hot --all --wear-ledger wear.json
+```
+:::
+
+```gen measured head="Moving 60 files of a store|Result"
+Files moved from hot to warm | 37 of 60, so the fast drive held 62 % fewer bytes || 37 of 60 ;; -62 % || docs/research/nxdb56-tiers.md
+Answers before and after the move | 40 of 40 the same || 40 / 40 || docs/research/nxdb56-tiers.md
+Middle time for one question from the command line | became slower, from 3.4 to 4.5 ms, because uses are counted || 3.4 -> 4.5 ms || docs/research/nxdb56-tiers.md
+```
+
+This ran on one Linux computer with one drive, with folders playing the three places. It shows the space and the answers,
+not the speed of a slower drive.
+
+:::secure How it is kept safe
+- Probes stop at limits for bytes, number of reads or writes, and time (CWE-400).
+- `nxdb probe-write` only creates a new file, never writes over one, and removes it also after an error (CWE-59).
+- A move copies the file, checks every block and the hash over all of them, and only then removes the old one. A copy
+  that does not fit its hash is refused.
+:::
+
+:::honest What it does not do
+- `nxdb plan` moves nothing. It prints a plan, and its times are predictions.
+- The write figures are for a short burst. A flash drive that is written for minutes can be much slower.
+- Detection knows Linux and Windows. On other systems the class is `unknown`.
+- Age is counted in questions, not in days, and only `nxdb store query` counts. Questions asked with `nxdb compose`, by
+  an agent or through the web server do not. For a store used that way, look at the plan before you apply it.
+- On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
+  files were still in memory. A test with empty memory is open.
+:::
+
+:::code Where this lives in the code
+- Drive classes and the read probe: [storage.rs](repo:crates/nxdb/src/storage.rs), for Windows
+  [windisk.rs](repo:crates/nxdb/src/windisk.rs)
+- Write probe: [write_probe.rs](repo:crates/nxdb/src/write_probe.rs)
+- Planner: [placement.rs](repo:crates/nxdb/src/placement.rs), with every field in
+  [the input format](doc:docs/files/placement-input.md)
+- Hot, warm and archive: [store_tiers.rs](repo:crates/nxdb/src/store_tiers.rs)
+:::
+
+## Next
+
+Make a plan for your own drives in the [tier tutorial](../tutorials/storage-tier-plan.html), try the
+[planner lab](../lab/nxdb-tier-planner.html), or read how the program [limits its writes](wear-budgets.html).

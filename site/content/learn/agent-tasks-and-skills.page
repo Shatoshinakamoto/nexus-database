@@ -1,10 +1,209 @@
 ---
 title: Tasks, skills and waiting times
-description: STUB
+description: How an agent's memory keeps a task list with proof, replays routes through an app that worked before, and learns how long to wait after a click.
 group: Memory for agents
 order: 20
 status: partial
+status_note: Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. Promises for later are library code without a command. Nothing on this page was tried on Windows.
+ref: docs/features/body-done.md, docs/features/body-skills.md, docs/features/body-competence.md, docs/features/body-trails.md, docs/features/body-waits.md, docs/features/body-prospective.md
+tutorial: embodied-body-ledger
 ---
 # Tasks, skills and waiting times
 
-STUB
+:::plain The idea
+A good new colleague keeps a list, ticks something off only when it is really finished, and notes "in this program,
+click File first, then Print". After a week they also know that the mail program needs a moment after Send. An agent
+forgets all of this when its conversation ends. The *body folder* keeps these notes for it, in a form that can be
+counted and checked.
+:::
+
+The [overview](embodied-faculties.html) explains the folder itself. The examples here use a new, empty body made with
+`nxdb body init my-agent`.
+
+| Part | State | How to use it |
+|---|---|---|
+| Task list | Ready | `nxdb body task`, and MCP tools for agents |
+| Proof before "done" | Ready | `nxdb body done` sets the rules; over MCP an agent can only check |
+| Skills | Ready | `nxdb body skill` makes them; an agent runs them over MCP, which needs `--allow-write` |
+| Track record | Ready | `nxdb body competence`, MCP |
+| Trails | Ready | `nxdb body trail`, MCP |
+| Waiting times | Ready | `nxdb body wait`, MCP |
+| Promises for later | Rust library; MCP can list them with `--stores prospective` | No command |
+
+## Finished means proven
+
+Agents like to say "done". For a kind of task that matters you can write down what must be shown first. Save this as
+`bill-rule.json`:
+
+```json
+{"task_type": "send-bill", "rules": [
+  {"kind": "file_hash_present", "expected_sha256": null},
+  {"kind": "custom_bool", "field": "mail_in_sent_folder"}
+]}
+```
+
+```sh
+nxdb body done register my-agent bill-rule.json
+nxdb body task add my-agent "Send the bill" --done-type send-bill
+nxdb body task start my-agent 1
+nxdb body task finish my-agent 1 --token TOKEN --ok
+```
+
+```text title="answer to the last command"
+nxdb: proof_required
+```
+
+`TOKEN` stands for the *lease token* that `task start` prints: a random word that says "this run holds the task". A
+finish needs it. The proof is a small file, here `proof.json`. It has the fingerprint (SHA-256) of the bill, but says
+nothing about the mail:
+
+```json
+{"file_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}
+```
+
+```sh
+nxdb body done check my-agent send-bill proof.json
+```
+
+```json title="answer"
+{
+  "task_type": "send-bill",
+  "passed": false,
+  "satisfied": [
+    "file_hash"
+  ],
+  "missing": [
+    "custom:mail_in_sent_folder"
+  ]
+}
+```
+
+Add `"checks": {"mail_in_sent_folder": true}` to the file, and this closes the task and keeps the proof in the journal:
+
+```sh
+nxdb body task finish my-agent 1 --token TOKEN --ok --proof proof.json
+```
+
+Other rules ask for a command that ended with code 0, a setting read back, a receipt, or the signed word of a second
+computer.
+
+A run that fails goes back to the list. After three failed tries, the default, the task counts as failed. If a program
+dies while it holds a task, the lease runs out, after 10 minutes from the command line and 30 minutes over MCP unless
+you say otherwise. Then `nxdb body task recover` puts the task back.
+
+## Skills: routes that worked
+
+A body keeps a map of screens. The agent reports each screen as a list of its controls, and reports what a click did.
+When every step has worked three times, a route can become a *skill*. Save two screens as `main.json` and `menu.json`:
+
+```json
+{"role": "window", "name": "Notes", "children": [{"role": "button", "name": "File"}]}
+```
+
+```json
+{"role": "window", "name": "Notes", "children": [{"role": "menuitem", "name": "Print"}]}
+```
+
+```sh
+nxdb body observe my-agent --app notes --tree main.json
+nxdb body observe my-agent --app notes --tree menu.json
+nxdb body record my-agent --from MAIN --kind click --target button:File --to MENU --ok
+nxdb body skill compile my-agent open-menu --from MAIN --goal MENU
+```
+
+`MAIN` and `MENU` stand for the ids that `observe` prints. After one or two recorded clicks the last command answers
+`not_proven`. Run `record` three times and it prints the skill with its steps.
+
+An agent runs a skill over MCP, one step at a time. `skill_begin` gives the first click. The agent does it, looks at
+the screen and calls `skill_observe`. The answer is the next click, `done`, or `diverged` when a different screen
+came up, together with a new route if the map has one. Each whole run counts for or against the skill.
+
+## Track record: when to ask a person
+
+```sh
+nxdb body competence record my-agent tool:pdf-export --ok
+nxdb body competence assess my-agent tool:pdf-export
+```
+
+After one success the advice is `ask_person`. From the fourth in a row it is `act_with_checks`, and from the sixteenth
+it is `act`. One good try proves little, so the program uses a careful lower limit (the Wilson bound) instead of the
+plain share of successes. Old results count less; after 30 days half as much.
+
+```gen consts names=ACT_AT,CHECKS_AT file=crates/nxdb/src/body_competence.rs
+```
+
+## Trails: what belongs together
+
+```sh
+nxdb body trail touch my-agent monday file:bill-12.pdf
+nxdb body trail touch my-agent monday url:https://example.org/tax
+nxdb body trail recall my-agent file:bill-12.pdf
+```
+
+The last command names the tax page, because both were used in the session `monday`. Links get weaker with time: half
+as strong after 14 days. `nxdb body trail save` keeps a named list of steps.
+
+## Waiting times
+
+After a click, an app needs a moment. Too short a wait and the agent clicks into nothing; too long and it is slow.
+
+```sh
+nxdb body wait observe my-agent mail click:button:Send 180
+nxdb body wait recommend my-agent mail click:button:Send
+```
+
+The advice is a time that covered about 95 of 100 earlier waits, plus 15 milliseconds. It uses the last 64 waits.
+Without any measurement it says 250. With few measurements it covers less: fed with 180, 210, 195, 640 and 205, it says
+225, so one slow case among five does not raise it.
+
+```gen measured head="Simulated clicks|Result"
+Too early with the learned wait | 29, 35 and 29 of 400 || | flaky steps, learned | 29 / 35 / 29 | || docs/research/nxdb58-waits.md
+Too early with a fixed 150 ms | 190, 201 and 211 of 400 || | flaky steps, fixed 150 ms | 190 / 201 / 211 | || docs/research/nxdb58-waits.md
+Too early with a fixed 500 ms | none, but 200 seconds of waiting against 116 to 123 with the learned wait || | flaky steps, fixed 500 ms | 0 / 0 / 0 | ;; 116 / 118 / 123 s ;; 60 / 200 s || docs/research/nxdb58-waits.md
+Too early with the learned wait, about 20 measurements for each button | 13 percent || 13 % of steps are still flaky || docs/research/nxdb58-waits.md
+The same with 4 measurements for each button, times that vary more | 36 percent || | sparse (4 per edge) | 35.81 % at 219 ms || docs/research/nxdb58-small-sample-waits.md
+```
+
+The first three lines are three runs of 400 clicks each. The [second study](doc:docs/research/nxdb58-small-sample-waits.md)
+tried other formulas and found none that is better for every kind of app.
+
+## Promises for later
+
+"When a new file arrives, make a task to read it" is a *trigger*. The Rust library stores such triggers and checks
+their signature each time. A trigger that fires only adds a task to the list. The program does not watch for events:
+your own program must report each one.
+
+:::secure How it is kept safe
+- No MCP tool can add or change a proof rule (NIST AC-6, OWASP LLM06). A task with a rule cannot be closed as done
+  without a proof that fits.
+- Only a hash of the lease token is stored, so the files do not give it away.
+- Skills hold no typed text. A step that types asks for the text each time.
+- Triggers are signed with Ed25519, checked at every event and may fire at most once a second (CWE-347, CWE-770).
+:::
+
+:::honest What it does not do
+- The proof is what the agent reports. The program checks that the hash or the "yes" is there and fits. It does not
+  open the mail program to look. A rule also covers only tasks that were added with its type.
+- Advice such as `ask_person` stops nobody. The program around the model has to follow it.
+- A skill may contain a click on a button named Send or Delete. Nothing on this page stops that. The
+  [safety guide](agent-safety.html) shows what can.
+- A skill run is kept in memory. If the MCP server stops, the run is gone and starts again from the first screen.
+- After an app update, screens can look new. Then the old skill does not start (`wrong_start`) and has to be learned
+  again.
+- The waiting test used made-up times for simulated buttons, not real apps.
+:::
+
+:::code Where this lives in the code
+- Tasks and leases: [body_ledger.rs](repo:crates/nxdb/src/body_ledger.rs)
+- Proof rules: [body_done.rs](repo:crates/nxdb/src/body_done.rs)
+- Map of screens and skills: [body_atlas.rs](repo:crates/nxdb/src/body_atlas.rs),
+  [body_skills.rs](repo:crates/nxdb/src/body_skills.rs)
+- Track record, trails, waiting times: [body_competence.rs](repo:crates/nxdb/src/body_competence.rs),
+  [body_trails.rs](repo:crates/nxdb/src/body_trails.rs), [body_waits.rs](repo:crates/nxdb/src/body_waits.rs)
+- Triggers: [body_prospective.rs](repo:crates/nxdb/src/body_prospective.rs)
+:::
+
+## Next
+
+Do it step by step in the [task list tutorial](../tutorials/embodied-body-ledger.html), or read how an agent can
+[undo its work and keep secrets out of sight](agent-safety.html).

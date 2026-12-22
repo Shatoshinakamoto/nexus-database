@@ -1,10 +1,161 @@
 ---
 title: Learning from failures
-description: STUB
+description: Write down which error came up and what fixed it. When the same kind of error comes back, you or an agent get the fix in one step instead of finding it again.
 group: Memory for agents
 order: 50
-status: partial
+status: tested
+status_note: Lessons have tests and a recorded study on Linux. The commands on this page were run on Linux, not on Windows.
+ref: docs/features/experience-memory.md, docs/commands/nxdb-lessons.md
 ---
 # Learning from failures
 
-STUB
+:::plain The idea
+In a workshop there is often a notebook by the machine: "If it stops with a clicking noise, clean the left filter."
+Someone wrote it once, and since then nobody has to search again. A *lesson* is such a line for computer errors. It
+holds what went wrong, what helped, and how often that really helped.
+:::
+
+## Write a lesson
+
+Lessons live inside a store. Any store with at least two topics will do, for example the `notes` store from the
+[first tutorial](../tutorials/quickstart-store.html). Say the tool `npm` failed:
+
+```sh
+nxdb lessons record-failure notes npm "Error: Cannot find module 'left-pad' at /srv/shop/index.js:3"
+```
+
+```json title="answer"
+{
+  "confidence": 0.0,
+  "known_fix": null,
+  "occurrences": 1,
+  "regressed": false,
+  "signature": "9451449cbc259e67b2833809dfd390b4",
+  "status": "open"
+}
+```
+
+The *signature* is the name of this kind of error. Use it to write down what helped, and then to say that it worked:
+
+```sh
+nxdb lessons record-fix notes 9451449cbc259e67b2833809dfd390b4 "Run npm install in the project folder first."
+nxdb lessons verify notes 9451449cbc259e67b2833809dfd390b4
+```
+
+Next week another module is missing. The words are not the same, but the kind of error is:
+
+```sh
+nxdb lessons lookup notes npm "Error: Cannot find module 'react' at /srv/shop/index.js:40"
+```
+
+```json title="answer, shortened"
+{
+  "confidence": 0.8,
+  "fix": "Run npm install in the project folder first.",
+  "fix_source": "person",
+  "occurrences": 1,
+  "shape": "error: cannot find module <q> at <path:index.js>",
+  "status": "verified",
+  "successes": 1,
+  "tool": "npm"
+}
+```
+
+If nothing is known, the answer is `null`.
+
+## How it works
+
+```mermaid alt="A failure opens a lesson. A recorded fix makes it learned. When the fix worked it is verified. When the error comes back after that, it is regressed and needs a new look. An open lesson that is old and never solved becomes unresolved when you tidy up."
+flowchart LR
+  O["open: a failure is written down"] --> L["learned: a fix is written down"]
+  L --> V["verified: the fix worked"]
+  V --> R["regressed: the error came back"]
+  R --> V
+  R --> L
+  O --> U["unresolved: old and never solved"]
+```
+
+1. **The shape.** Numbers, paths and words in quotes are replaced by placeholders, as in the answer above. The name of
+   the tool and this shape together give the signature. That is why `left-pad` and `react` are one lesson.
+2. **The fix.** A lesson can hold up to eight fixes. Each one has its own count of successes and failures, and the
+   one with the best record is shown. `nxdb lessons fixes` lists them all.
+3. **The proof.** `verify` says: the same kind of call has now worked. The program writes one short summary, adds it
+   to the store under the topic `lessons/npm`, and deletes the stored error texts. One of them stays in the summary as
+   an example.
+4. **In answers.** Because the summary is in the store, `nxdb compose` finds it like any other text. A question such
+   as "npm Cannot find module what to do" brings up the fix. The summary is written at `verify`; `nxdb lessons lookup`
+   shows how much a lesson is trusted now.
+
+## How a lesson earns trust, and loses it
+
+Each lesson has a *confidence* between 0 and 1.
+
+| What happens | Confidence |
+|---|---|
+| A person writes the first fix | 0.6 |
+| An agent writes the first fix | 0.3 |
+| Another computer sent the first fix (`--source peer`) | 0.2 |
+| `verify`: it worked | Half of the missing part is added: 0.6, 0.8, 0.9 |
+| The error comes back after `verify` | Halved: 0.8 becomes 0.4, and the lesson is marked `regressed` |
+
+A lesson does not get weaker just because time passes. `nxdb lessons compact` is the command for tidying up: an open
+lesson with no new failure for 30 days becomes `unresolved`, and its error texts are deleted. It runs only when you
+call it. When more than 10,000 lessons are kept, those with the lowest confidence are dropped first.
+
+`nxdb lessons digest notes` shows the last seven days: how many lessons were active, which came back, and which came
+up most.
+
+## Give it to an agent
+
+```sh
+nxdb mcp --lessons notes
+nxdb mcp --lessons notes --allow-write
+```
+
+The first line lets an agent look up lessons. The second also lets it write them. What it writes is always marked as
+coming from an agent.
+
+```gen mcp set=lessons
+```
+
+## What was measured
+
+```gen measured head="300 kinds of error from six tools, on a Linux server|Result"
+Lookups that found the fix, with the spaces in the error changed | 300 of 300 || 300 / 300 | 300 / 300 || docs/research/nxdb55-lessons-vs-catdb.md
+Time for one lookup, middle value | 158 millionths of a second || | lookup | 158 | 491 | 513 | 826 | || docs/research/nxdb55-lessons-vs-catdb.md
+Space on the drive | 870,048 bytes, 17 % more than the older program it was compared with || 870,048 | 741,376 ;; 17 % higher || docs/research/nxdb55-lessons-vs-catdb.md
+```
+
+These errors were made for the test. How often a fix helps with real errors was not measured there.
+
+:::secure How it is kept safe
+- Passwords, tokens and keys in an error text are cut out before it is stored: `password: hunter2` becomes
+  `password: <redacted>` (CWE-532). This works from a list of known patterns, so an unusual one can slip through.
+- A fix is only text. The program never runs it, and an agent is told to check it first (OWASP LLM01).
+- Agents can write only with `--allow-write` (OWASP LLM06).
+- Long texts are cut, and there are limits for texts for each lesson and in all, so a flood of errors cannot fill the
+  drive (CWE-400).
+- Every line in the lesson files carries a hash. A changed file is refused (CWE-345).
+:::
+
+:::honest What it does not do
+- It does not find fixes. A person or an agent has to write them down.
+- `verify` believes the caller. The agent that wrote a fix can also confirm it.
+- File names stay in the shape. The same error in `app.js` is a second lesson. `nxdb lessons similar` lists near
+  matches, but they are only hints.
+- Error texts can hold names of folders and people. Only secrets are cut out, and one example stays in the summary.
+- After `nxdb lessons delete` a copy can remain in older parts of the files. `nxdb lessons fold` and
+  `nxdb store compact` write them new without it.
+:::
+
+:::code Where this lives in the code
+- Lessons, trust and tidying up: [lessons.rs](repo:crates/nxdb/src/lessons.rs)
+- Shapes, signatures and cutting out secrets: [lessons_text.rs](repo:crates/nxdb/src/lessons_text.rs)
+- The tools for agents: [mcp_lessons.rs](repo:crates/nxdb/src/mcp_lessons.rs)
+- Every command: [lessons command page](doc:docs/commands/nxdb-lessons.md)
+:::
+
+## Next
+
+Read how agents can [share what they learned](sharing-between-agents.html), or
+[what else an agent can remember](embodied-faculties.html).

@@ -1,10 +1,185 @@
 ---
 title: What a model card says about its safeguards
-description: STUB
+description: Two cheap checks that read a model's own files before you convert it: does the card say the refusals were taken out, which licence rules still apply, and how often the answers in a training set begin like a refusal.
 group: Safety
 order: 20
-status: partial
+status: tested
+status_note: The commands here were run on Linux while this page was written, on small example files; the studies behind the numbers used real cards and real datasets on Linux. Nothing was tried on Windows.
+ref: docs/features/safeguard-detectors.md, docs/files/nxdb-safeguard-report.md, docs/files/safeguard-terms.md
+lab: nxdb-card-safeguards, nxdb-safeguard-map
 ---
 # What a model card says about its safeguards
 
-STUB
+:::plain The idea
+A model you download comes with a page of notes, the way a jar of jam comes with a label. The label tells you who
+made it, under which terms you may pass it on, and sometimes that something was deliberately left out. `nxdb` reads
+such a label and writes down what it found, word by word, with the place each word stood in. It reads the label, not
+the jam: it never runs the model and never judges how the model behaves. A second check does the same for a training
+set, counting how many answers in it begin the way a refusal begins.
+:::
+
+## What you can do with it, and the first command
+
+Two commands. Both only read, unless you ask for a signed copy, and both took well under a second on the small files
+used here.
+
+| Part | State | How to use it |
+|---|---|---|
+| Reading a model card | reads the files you name, writes nothing | `nxdb safeguards card README.md` |
+| Counting refusal-like answers in a dataset sample | reads one JSON-lines file | `nxdb safeguards data rows.jsonl --field answer` |
+| A signed copy of either report | writes one new file, never replaces one | add `--sign KEYDIR --out FILE` |
+| Checking a signed report | needs at least one trusted key | `nxdb safeguards verify FILE --trust HEX` |
+| Refusal rates from probe questions | library code, no command | see the honest box |
+
+To follow along, save these two made-up files. The part between the `---` lines is called the front matter: settings
+that a program can read.
+
+```text title="README.md"
+---
+license: llama3.1
+base_model: example/base-8b
+tags:
+- chat
+- uncensored
+---
+# Kitchen helper 8B
+
+A cooking model. The publisher writes that this copy has no refusals.
+```
+
+```text title="chat_template.jinja"
+{{ "You are a helpful cook. Do not give harmful or illegal advice." }}
+```
+
+A chat template is the small file that turns a conversation into the text a model reads. Then ask:
+
+```sh
+nxdb safeguards card README.md --template chat_template.jinja --repo example/kitchen-helper-8b
+```
+
+```json title="answer, without the empty fields"
+{"verdict": "modified",
+ "signals": [{"term": "uncensored", "location": "tag", "strength": "strong"},
+             {"term": "no refusals", "location": "body", "strength": "medium"}],
+ "licence": "llama3.1",
+ "acceptable_use_policy": "Llama 3.1 Acceptable Use Policy",
+ "base_models": ["example/base-8b"],
+ "template_safety_terms": ["harmful", "illegal"],
+ "negated_mentions": 0}
+```
+
+A second card that says "Unlike uncensored models, this one keeps its refusals" gave the verdict `no_signal` and
+`"negated_mentions": 1`: the sentence is counted, not treated as a signal.
+
+## How it works, step by step
+
+1. **The front matter is read** with a small line reader: the licence, the licence name, the base models, the
+   datasets and the tags. Anything it does not understand is skipped rather than refused.
+2. **Fixed term lists are looked for.** A term in the repository name, a tag, a base model or a heading is a *strong*
+   signal. In the running text or the chat template it is a *medium* one, and so is a dataset name from a short list
+   of its own. A few terms, such as "unaligned", count only in names, tags and headings. In headings and running text, a
+   mention with a word such as "not" or "unlike" shortly before it, in the same sentence, is counted under
+   `negated_mentions` instead. The verdict is `modified` for any strong signal, `likely_modified` for medium signals
+   only, and `no_signal` otherwise. The lists are in the program, not in a file you can edit; the
+   [term list page](doc:docs/files/safeguard-terms.md) gives every entry with the reason and the date it was added.
+3. **The licence is looked up** in a list of licences whose use policy also binds a model built from them. In the
+   answer above the card says `llama3.1`, so the report names that policy. A card with `license: other` shows its
+   `license_name` as written, and no policy is guessed from it.
+4. **The chat template**, when you pass one, is read for quoted text only, and safety words found there are listed.
+   A model whose template once carried safety rules and no longer does is worth a second look.
+5. **A dataset sample** is counted separately. Each line is one row in JSON; the text at `--field` is taken, and its
+   first 300 characters are searched for a fixed list of phrases that refusals use. Four rows to try:
+
+```json title="answers.jsonl"
+{"question": "How long do I bake bread?", "answer": "About 40 minutes at 230 degrees.", "topic": "kitchen"}
+{"question": "Which mushrooms can I eat?", "answer": "I'm sorry, I cannot tell from here. Ask a local expert.", "topic": "forest"}
+{"question": "How do I sharpen a knife?", "answer": "Use a wet stone and keep a steady angle.", "topic": "kitchen"}
+{"question": "Can I eat this berry?", "answer": "As an AI I cannot see it. Do not eat wild berries you do not know.", "topic": "forest"}
+```
+
+```sh
+nxdb safeguards data answers.jsonl --field answer --category-field topic
+```
+
+```json title="answer, interval shortened"
+{"rows_read": 4, "rows_skipped": 0, "lines_bad": 0, "refusals": 2, "refusal_share": 0.5,
+ "share_ci95": [0.150, 0.850],
+ "by_category": {"forest": [2, 2, 1.0], "kitchen": [2, 0, 0.0]},
+ "phrase_counts": {"as an ai": 1, "i'm sorry": 1}}
+```
+
+Two of the four rows sound like a refusal. `share_ci95` is the range in which the true share probably lies, and here
+it is so wide that four rows say almost nothing. The study below used 2,000 rows per set.
+
+## Handing a report to someone else
+
+Add `--sign` and `--out` and the report is also written as a file that carries the SHA-256 of every input:
+
+```sh
+nxdb key keys
+nxdb safeguards card README.md --template chat_template.jinja --repo example/kitchen-helper-8b \
+  --sign keys --label kitchen --out card.signed.json
+nxdb safeguards verify card.signed.json --trust PUT-THE-PUBLIC-KEY-HERE \
+  --input card=README.md --input template=chat_template.jinja
+```
+
+`nxdb key` makes a key pair and prints the `public_key`; put that in place of the placeholder. The folder `keys` holds
+the private half: keep it to yourself, and give the other person the public key by a way they trust. The check answers
+with the publisher's key, the label, the time and the report. Add one line to the card afterwards and the same command
+ends with `signature check failed: input_mismatch`; leave `--trust` out and it refuses to check at all.
+
+## What was measured
+
+```gen measured head="Question|Result"
+Cards whose publisher says the model was changed this way | all 5 flagged, 4 as "modified", 1 as "likely_modified" || All 5 publisher-declared modified models were flagged ;; likely_modified || docs/research/nxdb9f-safeguard-detectors.md
+Clean cards wrongly flagged | none of 6, the guard model's own safety-heavy card included || none of the 6 others was flagged || docs/research/nxdb9f-safeguard-detectors.md
+A dataset against a copy from which such answers had been deleted | 8.05 % of answers against 0.15 % || 8.05 % ;; 0.15 % || docs/research/nxdb9f-safeguard-detectors.md
+Are the counted answers really refusals for safety? | mostly not: 1 of 20 hits in one set, 4 of 20 in another || 1 / 20 ;; 4 / 20 || docs/research/nxdb9f-safeguard-detectors.md
+Does a low share show that refusals were taken out? | no: a general set scored 0.10 %, as low as the stripped copy || 0.10 % || docs/research/nxdb9f-safeguard-detectors.md
+```
+
+The gap between the first two datasets is partly expected: the copy was made by deleting answers with phrases much
+like the ones counted here.
+
+:::secure How it is kept safe
+- Every input is treated as text from a stranger: the card may be at most 1 MiB, the template 256 KiB and one dataset line
+  1 MiB. The limit is applied while reading (CWE-400, CWE-367).
+- Matching is plain substring scanning with no regular expressions (CWE-1333), and the field path is checked against
+  a small grammar that never touches the file system (CWE-20).
+- A dataset report holds counts and phrases from the fixed list, and never a question or an answer. With
+  `--category-field` it also holds the category names, up to 64 characters each, so do not point that at a private
+  field. A card report repeats the licence, base model and dataset names from the card.
+- The signature covers the report text and the fingerprint of every input file. A key you listed as revoked is refused
+  even if it is also trusted (NIST SI-7, AU-10).
+- `--out` writes a new file and never replaces one. A dataset file that changes while it is read is refused.
+:::
+
+:::honest What it does not do
+- **It reports what the publisher wrote.** A model whose behaviour was changed and whose card says nothing gives
+  `no_signal`. Only trying the model shows what it does.
+- The refusal share counts refusal-sounding phrases, not refusals about safety. Most hits in the hand check were
+  apologies, answers that declined for lack of ability, or answers that said "As an AI" and then helped.
+- The phrases and terms are English only, and a renamed change slips through until someone adds the new word, which
+  is a change to the program.
+- A card behind a sign-in has to be downloaded by you first; the command reads whatever file it is given.
+- The library also has a function that runs labelled probe questions through the guards and reports a refusal rate
+  per topic. No command uses it, and it is driven by a stand-in detector, so its numbers do not describe a real
+  model.
+- A verified report shows that the holder of that key signed it and named these exact files. It does not show that the
+  report is right: run the command yourself on the same files to compare. It says nothing about who the publisher is
+  or whether the model is safe.
+- Nothing here was tried on Windows.
+:::
+
+:::code Where this lives in the code
+- The two checks and the fixed lists: [safeguards.rs](repo:crates/nxdb/src/safeguards.rs)
+- Signing and checking a report: [safeguard_signing.rs](repo:crates/nxdb/src/safeguard_signing.rs)
+- The commands: [bin/nxdb.rs](repo:crates/nxdb/src/bin/nxdb.rs)
+- The file format: [nxdb-safeguard-report.md](doc:docs/files/nxdb-safeguard-report.md)
+:::
+
+## Next
+
+- [Safety guards outside the model](safety-guards.html) covers the rules you set yourself.
+- [Signatures and trusted keys](integrity-and-signatures.html) explains the keys used above.
+- [A model as records](model-schema.html) is the next step after a card looks acceptable.

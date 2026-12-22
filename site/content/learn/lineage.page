@@ -1,10 +1,161 @@
 ---
 title: Merged and grown models by reference
-description: STUB
+description: Making a new model out of models you already have, by pointing at their parts instead of copying them.
 group: Models
 order: 20
 status: partial
+status_note: Every command here was run with a 1.2 MB public test model in a Linux container. The quality figures come from recorded runs with real models; one of them, a merge of two 1.5B models, was made on a Windows computer.
+ref: docs/features/lineage.md, docs/features/model-schema.md, docs/research/nxdb49-build-from-existing.md
 ---
+
 # Merged and grown models by reference
 
-STUB
+:::plain In plain words
+Think of a cookbook you own and a second one you want to make out of it. One way is to photocopy every page. The other
+is to write a short note: chapters one to five from the first book, then its last two chapters again. The pages stay
+where they are, and the new book points at them. This part of the program does that with models. The catch is the same
+as with the cookbook: repeating chapters makes a longer book, not a better one, and if the first book is thrown away,
+the note is worth nothing.
+:::
+
+A **layer** is one of the many equal steps a language model is built from. **Weights** are the numbers inside those
+layers.
+
+## What you can do with it
+
+There are two recipes. **Growing** stacks ranges of layers to make a deeper model. **Merging** averages two to eight
+models of the same shape, each with a share you give.
+
+| Part | State | How to use it |
+|---|---|---|
+| Stacking layers into a deeper model | works | `nxdb lineage grow` |
+| Averaging two to eight models | works | `nxdb lineage merge` |
+| Reading the record of how a model was made | works | `nxdb lineage show` |
+| Writing the result as one plain model file | works | `nxdb lineage export` |
+| Refusing when less than 10 GiB of disk would stay free | on by default | `--min-free-bytes N` changes it |
+| Limits on the number of weights and on stored bytes | off unless you ask | `--max-parameters N`, `--max-storage-bytes N` |
+| Merging although chat template or context length differ | off unless you ask | `--soft-metadata` with `merge` |
+| Training or running the result | not here | another program must do it |
+
+Both recipes start from [imported model folders](model-schema.html). That page says where to get the test file. The
+second folder is a second import of the same file:
+
+```sh
+nxdb model import stories260K.gguf tiny-stories
+nxdb model import stories260K.gguf tiny-stories-b
+```
+
+Now grow. `0:0:5` means "source 0, layers 0 up to but not including 5", counting from zero. The second range repeats
+layers 3 and 4:
+
+```sh
+nxdb lineage grow deeper --source tiny-stories --seg 0:0:5 --seg 0:3:5
+```
+
+```json title="answer, last line shortened"
+{"method": "grow_depth", "layers": 7, "parameters": 383680, "bytes_written": 169756,
+ "tensor_bytes_written": 0, "tensor_bytes_total": 1534720, "bytes_shared": 1534720,
+ "full_copy_bytes": 1549952, "shared_parts": 9, "written_parts": 3, "output_root": "fe04c16d..."}
+```
+
+Seven layers out of five, and not one weight written: all 1.5 MB are shared, and the 170 KB on disk are the new
+model's own records. A merge looks much the same:
+
+```sh
+nxdb lineage merge blend --source tiny-stories --weight 0.5 --source tiny-stories-b --weight 0.5
+```
+
+```json title="answer, shortened"
+{"method": "merge_linear", "layers": 5, "parameters": 292800, "tensor_bytes_written": 0,
+ "bytes_shared": 1171200, "shared_parts": 7, "output_root": "ff1279f5..."}
+```
+
+Read that one with care. Nothing was written only because both sources are the **same** file. Two models from two
+different files share nothing, and merging them writes all the weights.
+
+```sh
+nxdb lineage show blend --source tiny-stories --source tiny-stories-b
+nxdb lineage export blend blend.gguf --source tiny-stories --source tiny-stories-b
+```
+
+The first prints the record, with the shares `[0.5, 0.5]` and `{"source": 1, "cosine": 1.0, "tensors": 10}`, the
+closeness check described below. The second wrote a file with the same fingerprint as `stories260K.gguf`, as it should
+when a model is averaged with itself.
+
+**Keep the source folders.** Every later command needs all of them, in the same order. If one is gone, the new model
+cannot be opened. `nxdb lineage export` gives you a file that stands on its own, and importing that file gives a
+folder that can be a source again.
+
+## How it works, step by step
+
+1. Every source is opened as an imported model folder. A merge needs the same architecture, layer shapes and
+   vocabulary in all of them, or it answers
+   `sources differ in shape or metadata: a linear merge needs the same architecture`.
+2. With more than one source, closeness is checked. Two tables from up to eight layers are compared with the first
+   source, 256 rows of each. The mean cosine must be at least 0.8, where 1 means "points the same way" and 0 means
+   "nothing in common".
+3. The limits are checked, before anything is written.
+4. Growing writes no weights. The new model's list names each part of a source by its fingerprint.
+5. Merging scales your shares so that they add up to 1, averages in high precision, and rounds to the number format
+   the model is stored in. Parts that are the same in every source are shared.
+6. A record, `lineage.nxdbp`, keeps the sources by fingerprint, the shares, the layer ranges and the closeness.
+7. Opening the result later checks that each source is still the one recorded. The weights are checked block by block
+   when they are read.
+
+```gen consts names=KINSHIP_MIN,MAX_SOURCES file=crates/nxdb/src/lineage.rs
+```
+
+```gen consts names=DEFAULT_MIN_FREE_DISK_BYTES,MAX_PARAMETER_CAP file=crates/nxdb/src/growth_caps.rs
+```
+
+## How good are the results
+
+Not better than what you started from, so far. **Loss** says how badly a model guesses the next word on text it has
+not seen; lower is better.
+
+```gen measured head="What was measured|Result"
+Qwen2.5-0.5B grown from 24 to 30 layers, before and after one short training round | loss 4.90, then 2.65 || 4.90 -> 2.65 || docs/research/nxdb49-build-from-existing.md
+The model it was grown from, same round | loss 2.87, then 2.45: still better || 2.87 -> 2.45 || docs/research/nxdb49-build-from-existing.md
+Random weights of the grown shape, same round | loss 12.10, then 11.32 || 12.10 -> 11.32 || docs/research/nxdb49-build-from-existing.md
+Half-and-half merge of a 1.5B base model and its tuned version, 40 easy coding problems | base 1 right, tuned 14, merged 10 || base 1/40 ;; Instruct 14/40 ;; merged 10/40 || docs/research/nxdb49-build-from-existing.md
+The same at 0.5B | tuned 1 right, merged none || Instruct 1/40, merge 0/40 || docs/research/nxdb49-build-from-existing.md
+Bytes saved by merging models from two different files | none || writes 100 % of its tensor bytes || docs/research/nxdb49-build-from-existing.md
+```
+
+With only 40 problems, the gap between tuned and merged could be chance. The study's own conclusion is that the merge
+does not beat its best source.
+
+:::secure How it is kept safe
+- Sources that are too far apart are refused. A source with nothing to compare counts as too far apart.
+- If the program cannot read how much disk is free, it refuses to build, unless you set `--min-free-bytes 0`.
+- Changing one byte inside a source layer made the export stop with
+  `integrity check failed: segment chunk 0 does not match its hash`, and no file was written.
+- A destination that exists is never overwritten.
+- The record holds fingerprints, shares and counts. It holds no weights and no folder paths.
+:::
+
+:::honest What it does not do
+- **Nothing here trains or runs a model.** A grown model is a stack of repeated layers and needs training elsewhere
+  before it is useful.
+- Compressed (quantised) models mostly cannot be merged: a compressed table must be the same, byte for byte, in every
+  source. The closeness check also reads uncompressed tables only, so compressed models usually count as too far
+  apart. Growing from one compressed model works.
+- A merged or grown folder cannot be a source itself. Export it and import the file first.
+- `nxdb model verify` does not work on such a folder, because it takes no sources. Use `nxdb lineage export`.
+- The study tried one public pair of two different tunings of one model. It was refused, with a cosine of 0.52.
+- `nxdb lineage show` reads the record. It does not check every weight.
+- On Windows, only the 1.5B merge above was made. Growing was not tried there.
+:::
+
+:::code Where this lives in the code
+- Growing, merging, closeness and the record: [lineage.rs](repo:crates/nxdb/src/lineage.rs)
+- The limits: [growth_caps.rs](repo:crates/nxdb/src/growth_caps.rs)
+- The model folders it reads: [model.rs](repo:crates/nxdb/src/model.rs)
+- The feature document: [lineage.md](doc:docs/features/lineage.md)
+:::
+
+## Next
+
+- [A model as records](model-schema.html) explains the folders this page builds on.
+- [How fast a model can run at best](speed-limits.html) says what reading a bigger model costs.
+- [Partition files](partition-files.html) explains the fingerprints that make sharing safe.
