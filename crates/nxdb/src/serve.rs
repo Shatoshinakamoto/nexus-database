@@ -23,7 +23,7 @@
 //   - NIST AU-2 / AU-3: every authenticated or refused request is appended to `audit.jsonl` (JSON-encoded, so a
 //     client-chosen path cannot forge log lines, CWE-117), also one refused while it was being read; connections
 //     refused because the server is full are counted in one line per 10 s (CWE-778, CWE-779). A client's method and
-//     path are shortened first, so nobody can fill the log or make it unreadable (CWE-400). `/health` is not logged.
+//     path are shortened first, so no single line can make the log unreadable (CWE-400). `/health` is not logged.
 //     NIST AU-9 / AU-10: each line carries `prev`, the SHA-256 of
 //     the line before (audit_chain.rs; `nxdb serve-audit verify`). NIST AU-5: a line that cannot be written turns the
 //     answer into 503 `audit_unavailable`.
@@ -36,6 +36,7 @@
 // Dependencies: rustls =0.23.46 (ring provider, TLS 1.3 only), serde / serde_json, sha2; partition.rs, store.rs.
 // =============================================================================
 
+use crate::audit_chain::stderr_line;
 use crate::partition::{hex, PartitionReader};
 use crate::store::Store;
 use rustls::pki_types::pem::PemObject;
@@ -166,6 +167,8 @@ struct Shared {
     consensus: Mutex<crate::serve_consensus::Index>,
     /// NXDB-58.W2 / W13 books; `None` = off.
     embodied: Option<crate::serve_embodied::Embodied>,
+    /// Connections refused because the server is full that still wait for their audit line.
+    busy: Mutex<crate::audit_chain::Counted>,
     /// Hash-chained audit logs: slot 0 = `<root>/audit.jsonl`, slot i + 1 = tenant i's (NIST AU-9 / AU-10).
     audits: Vec<crate::audit_chain::AuditChain>,
 }
@@ -302,12 +305,15 @@ fn audit_text(s: &str, max: usize) -> String {
     }
 }
 
-/// Writes the connections that `busy` says are due as one audit line.
+/// Writes the connections refused as busy as one audit line: those that are due, or at the `end` of the server all that
+/// still wait.
 ///
 /// Such a connection got no result, so a line that cannot be written withholds nothing: the count is kept for the next
 /// line and the operator sees the error on stderr (NIST AU-5).
-fn log_busy(sh: &Shared, busy: &mut crate::audit_chain::Counted, due: Option<u64>) {
-    let Some(n) = due else {
+fn log_busy(sh: &Shared, end: bool) {
+    let mut busy = sh.busy.lock().unwrap_or_else(|e| e.into_inner());
+    let waiting = if end { busy.rest() } else { busy.due(Instant::now()) };
+    let Some(n) = waiting else {
         return;
     };
     let entry = AuditEntry {
@@ -320,7 +326,7 @@ fn log_busy(sh: &Shared, busy: &mut crate::audit_chain::Counted, due: Option<u64
         count: Some(n),
     };
     if let Err(e) = append_audit(sh, &entry, None) {
-        eprintln!("nxdb serve: audit log write failed: {}", e.kind());
+        stderr_line(format_args!("nxdb serve: audit log write failed: {}", e.kind()));
         busy.put_back(n);
     }
 }
@@ -392,11 +398,24 @@ struct Req {
     body: Vec<u8>,
 }
 
+/// Method, path and query of a request line, or None when it is not one.
+///
+/// SECURITY: the part after `?` can hold a question, so callers log the path only (CWE-532).
+fn request_line(line: &str) -> Option<(&str, &str, &str)> {
+    let mut words = line.split_whitespace();
+    let (method, target, version) = (words.next()?, words.next()?, words.next()?);
+    if words.next().is_some() || !version.starts_with("HTTP/1.") {
+        return None;
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    Some((method, path, query))
+}
+
 /// Reads one request with hard caps. Err carries the response to send (malformed or too large). Ok(None): the client
 /// left, or stayed silent until the timeout, without sending anything.
 ///
-/// `seen` is set to the method and path as soon as the request line is known, so that a request refused later can
-/// still be named in the audit log (NIST AU-3).
+/// `seen` is set to the method and path as soon as the request line was read, so that a request refused later, also for
+/// one of its headers, can still be named in the audit log (NIST AU-3).
 ///
 /// The body cap is `MAX_BODY_BYTES`, except `POST /v1/packs` from an admin token when the pack commons is on: that
 /// route may send one pack of up to `serve_packs::MAX_UPLOAD_BYTES`. The token is checked BEFORE the larger body is
@@ -406,13 +425,14 @@ fn read_request<R: BufRead>(
     cfg: &ServeConfig,
     seen: &mut Option<(String, String)>,
 ) -> Result<Option<Req>, Resp> {
-    let mut head_lines = Vec::new();
+    let mut head_lines: Vec<String> = Vec::new();
     let mut total_hdr = 0usize;
     loop {
-        let mut line = String::new();
+        // Bytes, not text: what arrived before a client went silent is known then, even if it is no text.
+        let mut line = Vec::new();
         // SECURITY: read at most the remaining header budget + 1 byte, so one endless line cannot grow memory.
         let budget = (MAX_HEADER_BYTES - total_hdr + 1) as u64;
-        match rd.by_ref().take(budget).read_line(&mut line) {
+        match rd.by_ref().take(budget).read_until(b'\n', &mut line) {
             Ok(0) if head_lines.is_empty() => return Ok(None),
             Ok(0) => return Err(Resp::err(400, "truncated header")),
             Ok(n) => {
@@ -420,9 +440,13 @@ fn read_request<R: BufRead>(
                 if total_hdr > MAX_HEADER_BYTES {
                     return Err(Resp::err(413, "header too large"));
                 }
+                let line = std::str::from_utf8(&line).map_err(|_| Resp::err(400, "unreadable header"))?;
                 let trimmed = line.trim_end_matches(['\r', '\n']);
                 if trimmed.is_empty() {
                     break;
+                }
+                if head_lines.is_empty() {
+                    *seen = request_line(trimmed).map(|(method, path, _)| (method.to_string(), path.to_string()));
                 }
                 head_lines.push(trimmed.to_string());
             }
@@ -430,19 +454,15 @@ fn read_request<R: BufRead>(
             Err(e) if head_lines.is_empty() && line.is_empty() && e.kind() != std::io::ErrorKind::InvalidData => {
                 return Ok(None)
             }
-            // SECURITY: a request that broke off, is not text, or whose TLS handshake failed is answered and logged
-            // like every other refused one, not dropped without a trace (CWE-778).
+            // SECURITY: a request that broke off is answered and logged like every other refused one, not dropped
+            // without a trace (CWE-778).
             Err(_) => return Err(Resp::err(400, "unreadable header")),
         }
     }
-    let parts: Vec<&str> = head_lines[0].split_whitespace().collect();
-    if parts.len() != 3 || !parts[2].starts_with("HTTP/1.") {
+    // SECURITY: a request may begin with an empty line and then has no request line at all (CWE-129, CWE-248).
+    let Some((method, path, query)) = head_lines.first().and_then(|l| request_line(l)) else {
         return Err(Resp::err(400, "malformed request line"));
-    }
-    let (method, target) = (parts[0].to_string(), parts[1]);
-    // SECURITY: the part after `?` can hold a question, so it is never logged (CWE-532).
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    *seen = Some((method.clone(), path.to_string()));
+    };
     let mut auth = None;
     let mut content_len: Option<usize> = None;
     for h in &head_lines[1..] {
@@ -483,7 +503,7 @@ fn read_request<R: BufRead>(
         return Err(Resp::err(400, "truncated body"));
     }
     Ok(Some(Req {
-        method,
+        method: method.to_string(),
         path: path.to_string(),
         query: query.to_string(),
         auth,
@@ -491,11 +511,65 @@ fn read_request<R: BufRead>(
     }))
 }
 
+/// A client's connection, plain or TLS.
+trait Peer: Read + Write {
+    /// The TLS handshake is not complete, so no answer can be sent.
+    fn handshaking(&self) -> bool {
+        false
+    }
+    /// The client sent at least one byte of that handshake.
+    fn began_handshake(&self) -> bool {
+        false
+    }
+}
+
+impl Peer for TcpStream {}
+
+impl Peer for rustls::StreamOwned<rustls::ServerConnection, Heard> {
+    fn handshaking(&self) -> bool {
+        self.conn.is_handshaking()
+    }
+    fn began_handshake(&self) -> bool {
+        self.sock.any
+    }
+}
+
+/// A TCP stream that remembers whether the client sent anything: under TLS the bytes of a broken handshake never reach
+/// the reader of requests.
+struct Heard {
+    stream: TcpStream,
+    any: bool,
+}
+
+impl Read for Heard {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.stream.read(buf)?;
+        self.any |= n > 0;
+        Ok(n)
+    }
+}
+
+impl Write for Heard {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 /// Handles one connection: one request, one response, then close.
-fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
+fn serve_one<S: Peer>(rd: &mut BufReader<S>, sh: &Shared) {
     let mut seen = None;
-    let (mut resp, who) = match read_request(rd, &sh.cfg, &mut seen) {
+    let read = read_request(rd, &sh.cfg, &mut seen);
+    let peer = rd.get_ref();
+    let (mut resp, who) = match read {
         Ok(Some(req)) => route(&req, sh),
+        // SECURITY: a TLS handshake that was begun and then broken off or left open is a refused request, not a port
+        // check (CWE-778).
+        Ok(None) if peer.handshaking() && peer.began_handshake() => {
+            (Resp::err(400, "unreadable header"), Some(("none".into(), None)))
+        }
         Ok(None) => return,
         // SECURITY: a request refused while it was being read is logged too: broken and oversized requests are what an
         // attack looks like (CWE-778, NIST AU-2).
@@ -516,11 +590,15 @@ fn serve_one<S: Read + Write>(rd: &mut BufReader<S>, sh: &Shared) {
         // SECURITY: NIST AU-5 — the line is written BEFORE the answer; if it cannot be written the client gets 503
         // and no result (a write it asked for may already have happened; the operator sees the stderr line).
         if let Err(e) = append_audit(sh, &entry, tenant) {
-            eprintln!("nxdb serve: audit log write failed: {}", e.kind());
+            stderr_line(format_args!("nxdb serve: audit log write failed: {}", e.kind()));
             resp = Resp::err(503, "audit_unavailable");
         }
     }
-    write_resp(rd.get_mut(), &resp);
+    // SECURITY: without a finished handshake nobody could read the answer, and the attempt to send it would wait for
+    // the client and hold a connection place meanwhile (CWE-400).
+    if !rd.get_ref().handshaking() {
+        write_resp(rd.get_mut(), &resp);
+    }
 }
 
 /// Who to audit a request as: (role, tenant index).
@@ -1164,12 +1242,15 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
             let Ok(conn) = rustls::ServerConnection::new(Arc::clone(tls)) else {
                 return;
             };
-            let mut rd = BufReader::new(rustls::StreamOwned::new(conn, stream));
+            let mut rd = BufReader::new(rustls::StreamOwned::new(conn, Heard { stream, any: false }));
             serve_one(&mut rd, sh);
-            // Close cleanly (close_notify) so the client can tell a complete response from a cut one.
+            // Close cleanly (close_notify) so the client can tell a complete response from a cut one. Without a finished
+            // handshake there was no response, and closing would wait for the client once more.
             let mut s = rd.into_inner();
-            s.conn.send_close_notify();
-            let _ = s.flush();
+            if !s.conn.is_handshaking() {
+                s.conn.send_close_notify();
+                let _ = s.flush();
+            }
         }
         None => {
             let mut rd = BufReader::new(stream);
@@ -1183,7 +1264,8 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
 /// Errors: plain HTTP on a non-loopback listener (see `check_listener`), or a listener that cannot be polled.
 /// Security: deny by default (tokens), TLS 1.3 when `cfg.tls` is set, at most `max_conns` connections at once (a
 /// connection over the cap is closed at once: plain HTTP gets a 503, TLS is dropped before the handshake). Such
-/// connections are counted in the audit log, one line per 10 s at most.
+/// connections are counted in the audit log, one line per 10 s at most. A program that is killed loses what was counted
+/// since the last line, so about 10 s.
 pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>) -> Result<(), String> {
     let addr = listener.local_addr().map_err(|e| format!("listener: {e}"))?;
     check_listener(&addr, cfg.tls.is_some())?;
@@ -1212,12 +1294,23 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
         consensus: Mutex::default(),
         embodied,
         cfg,
+        busy: Mutex::new(crate::audit_chain::Counted::new(BUSY_LINE_EVERY)),
         state: Mutex::new(ServerState::default()),
         stores: (0..=n_tenants).map(|_| Mutex::new(StoreCache::default())).collect(),
         quotas: crate::serve_tenants::Quotas::new(n_tenants),
         active: AtomicUsize::new(0),
     });
-    let mut busy = crate::audit_chain::Counted::new(BUSY_LINE_EVERY);
+    // `accept` below waits without a limit, so another thread writes the refusals that waited for the interval.
+    let ended = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let (sh, ended) = (Arc::clone(&sh), Arc::clone(&ended));
+        std::thread::spawn(move || {
+            while !ended.load(Ordering::Acquire) {
+                std::thread::park_timeout(Duration::from_secs(1));
+                log_busy(&sh, false);
+            }
+        })
+    };
     let end = loop {
         if stop.load(Ordering::Relaxed) {
             break Ok(());
@@ -1227,9 +1320,6 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
                 if stop.load(Ordering::Relaxed) {
                     break Ok(());
                 }
-                // Refusals that waited for the interval are written with the next connection, whatever it is.
-                let due = busy.due(Instant::now());
-                log_busy(&sh, &mut busy, due);
                 if sh.active.fetch_add(1, Ordering::AcqRel) >= cap {
                     sh.active.fetch_sub(1, Ordering::AcqRel);
                     if sh.cfg.tls.is_none() {
@@ -1237,9 +1327,8 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
                         write_resp(&mut stream, &Resp::err(503, "server busy"));
                     }
                     // SECURITY: a full server is a sign of an attack or of a limit set too low (CWE-778).
-                    busy.note();
-                    let due = busy.due(Instant::now());
-                    log_busy(&sh, &mut busy, due);
+                    sh.busy.lock().unwrap_or_else(|e| e.into_inner()).note();
+                    log_busy(&sh, false);
                     continue;
                 }
                 let guard = ConnGuard(Arc::clone(&sh));
@@ -1261,8 +1350,10 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
             Err(e) => break Err(format!("accept: {e}")),
         }
     };
-    let rest = busy.rest();
-    log_busy(&sh, &mut busy, rest);
+    ended.store(true, Ordering::Release);
+    writer.thread().unpark();
+    let _ = writer.join();
+    log_busy(&sh, true);
     end
 }
 
@@ -1345,8 +1436,9 @@ impl NxdbClient {
                 self.addr
             ));
         }
-        // SECURITY: a line break in the token would add header lines of its own (CWE-113).
-        if !self.token.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+        // SECURITY: a line break in the token would add header lines of its own (CWE-113). Letters outside ASCII pass:
+        // `nxdb serve` takes such a token.
+        if self.token.chars().any(char::is_control) {
             return Err("the token has characters that cannot be sent".into());
         }
         let tcp = TcpStream::connect_timeout(&self.addr, IO_TIMEOUT).map_err(|e| format!("connect: {e}"))?;
@@ -2371,6 +2463,17 @@ mod tests {
         let body_route = "POST /v1/chat/completions?q=my-question HTTP/1.1\r\n";
         let cases: Vec<(Vec<u8>, u64, &str, &str)> = vec![
             (b"GARBAGE\r\n\r\n".to_vec(), 400, "-", "-"),
+            // Empty lines only, and one before the request: there is no request line to read.
+            (b"\r\n\r\n".to_vec(), 400, "-", "-"),
+            (b"\r\nGET /x HTTP/1.1\r\n\r\n".to_vec(), 400, "-", "-"),
+            // The request line was read and a header is wrong: the line names what was asked for.
+            (b"GET /known HTTP/1.1\r\nX: \xff\r\n\r\n".to_vec(), 400, "GET", "/known"),
+            (
+                format!("GET /known HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(20_000)).into_bytes(),
+                413,
+                "GET",
+                "/known",
+            ),
             (b"GET /x\xff\xfe HTTP/1.1\r\n\r\n".to_vec(), 400, "-", "-"),
             (
                 format!("GET {} HTTP/1.1\r\n\r\n", "a".repeat(20_000)).into_bytes(),
@@ -2429,6 +2532,91 @@ mod tests {
         stop_server(addr, &stop);
         handle.join().unwrap().unwrap();
         assert_eq!(audit_lines(&d).len(), cases.len() + 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Bytes that are no text count as something sent: a client that goes silent after them leaves a line.
+    #[test]
+    fn a_request_that_breaks_off_is_logged_whatever_its_bytes() {
+        let d = tmp("cut-log");
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.clone(),
+            ..Default::default()
+        });
+        let started = Instant::now();
+        // Kept open and silent, so the server ends each at its own timeout.
+        let mut held: Vec<TcpStream> = [&b"\x16\x03\x01\xff\xfe"[..], b"GET /\xc3", b"GET /x HTTP/1.1\r\nHost:"]
+            .into_iter()
+            .map(|sent| {
+                let mut c = TcpStream::connect(addr).unwrap();
+                c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                c.write_all(sent).unwrap();
+                c
+            })
+            .collect();
+        for c in &mut held {
+            let mut out = String::new();
+            c.read_to_string(&mut out).unwrap();
+            assert!(out.contains(" 400 "), "{out:?}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(15));
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let mut paths: Vec<String> = audit_lines(&d)
+            .iter()
+            .map(|l| l["path"].as_str().unwrap().to_string())
+            .collect();
+        paths.sort();
+        assert_eq!(paths, ["-", "-", "/x"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A TLS handshake that is broken or left open is logged and gives its place back soon; a port check
+    /// is not logged.
+    #[test]
+    fn broken_tls_handshakes_are_logged_and_end_soon() {
+        let d = tmp("tls-log");
+        let (cert, key) = self_signed(&d);
+        let (addr, stop, handle) = start(ServeConfig {
+            root: d.clone(),
+            tls: Some(tls_server_config(&cert, &key).unwrap()),
+            ..Default::default()
+        });
+        drop(TcpStream::connect(addr).unwrap());
+        let started = Instant::now();
+        // Plain HTTP to the TLS port; one that says nothing; the start of a ClientHello. All are kept open. The TLS
+        // library waits a second time for the rest of a handshake that has begun.
+        let cases = [
+            (&b"GET / HTTP/1.1\r\n\r\n"[..], 3),
+            (b"", 8),
+            (b"\x16\x03\x01\x02\x00\x01", 14),
+        ];
+        let mut held: Vec<(TcpStream, u64)> = cases
+            .into_iter()
+            .map(|(sent, limit)| {
+                let mut c = TcpStream::connect(addr).unwrap();
+                c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                c.write_all(sent).unwrap();
+                (c, limit)
+            })
+            .collect();
+        for (c, limit) in &mut held {
+            let _ = c.read_to_end(&mut Vec::new());
+            // SECURITY regression: no more waiting for the client to take an answer or a goodbye.
+            assert!(
+                started.elapsed() < Duration::from_secs(*limit),
+                "{:?}",
+                started.elapsed()
+            );
+        }
+        stop_server(addr, &stop);
+        handle.join().unwrap().unwrap();
+        let lines = audit_lines(&d);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines.iter().all(|l| l["status"] == 400 && l["path"] == "-"),
+            "{lines:?}"
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -2508,6 +2696,8 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(NxdbClient::new(addr, "tok").health().unwrap()["ok"], true);
+        // Letters outside ASCII can be sent, as the server takes them.
+        assert_eq!(NxdbClient::new(addr, "Schl\u{fc}ssel").health().unwrap()["ok"], true);
         let e = NxdbClient::new(addr, "tok\r\nX-Extra: 1").health().unwrap_err();
         assert!(e.contains("cannot be sent") && !e.contains("X-Extra"), "{e}");
         stop_server(addr, &stop);

@@ -38,6 +38,7 @@
 // Dependencies: snapshot.rs, store.rs, compose.rs; serde, serde_json, sha2 (pinned); std::net only.
 // =============================================================================
 
+use crate::audit_chain::stderr_line;
 use crate::compose::{self, ComposeCfg};
 use crate::partition;
 use crate::snapshot::{self, Manifest, SnapFile, MANIFEST_FILE, MAX_RANGE, SIG_FILE};
@@ -652,15 +653,17 @@ fn handle(st: &State, mut s: TcpStream, peer: SocketAddr) {
                 t
             }
         };
-        eprintln!(
+        // SECURITY: the part after `?` can hold a question or a token typed in the wrong place (CWE-532).
+        let route = req.target.split('?').next().unwrap_or("");
+        stderr_line(format_args!(
             "{} {ip_key} {user} {} {} {} {}B {:.1}ms",
             snapshot_now(),
             part(&req.method, 8, |c| c.is_ascii_uppercase()),
-            part(&req.target, 80, |c| c.is_ascii_graphic()),
+            part(route, 80, |c| c.is_ascii_graphic()),
             resp.status,
             resp.body.len(),
             t0.elapsed().as_secs_f64() * 1e3
-        );
+        ));
     }
 }
 
@@ -672,7 +675,7 @@ fn snapshot_now() -> u64 {
 /// is not known (such a connection is closed before anything is read), then how many the line stands for.
 fn log_busy(st: &State, due: Option<u64>) {
     if let (true, Some(n)) = (st.cfg.log, due) {
-        eprintln!("{} - - - - 503 - - refused_busy={n}", snapshot_now());
+        stderr_line(format_args!("{} - - - - 503 - - refused_busy={n}", snapshot_now()));
     }
 }
 

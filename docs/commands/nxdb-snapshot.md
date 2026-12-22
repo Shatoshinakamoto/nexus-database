@@ -34,8 +34,10 @@ partition files under `parts/`; other extra files in the folder are not looked a
 
 `serve` prints its start report on stdout and one access line per request on stderr:
 `TIME CLIENT USER METHOD ROUTE STATUS SIZE DURATION` (for example `... GET /v1/snapshot/manifest 200 5120B 0.4ms`), with `-`
-for what is not known. Tokens and questions are never in it. A request refused while it was being read (400, 413, 431, 501) has its line too, with the address of the socket when
-its headers could not be read. Connections refused because `--max-conns` is reached are counted: at most every 10 seconds
-one line `TIME - - - - 503 - - refused_busy=N`. A connection that sends nothing gives no line.
+for what is not known. Headers, request bodies and the part of an address after `?` are never in it, so tokens and
+questions stay out. A request refused while it was being read (400, 413, 431, 501) has its line too, with the address of
+the socket when its headers could not be read. Connections refused because `--max-conns` is reached are counted: at most
+every 10 seconds one line `TIME - - - - 503 - - refused_busy=N`. A connection that sends nothing gives no line. When
+stderr cannot be written, the lines are dropped and the server goes on.
 
 `<url-or-dir>`: `http://127.0.0.1:PORT` (loopback only) or a local folder (a peer's disk or a USB copy).

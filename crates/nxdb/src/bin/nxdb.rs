@@ -99,8 +99,8 @@ const USAGE: &str = "usage:
   nxdb compose <store-dir> <question | - (stdin, at most 64 KiB)> [--budget 64..32768] [--partitions 1..256] [--per-leaf 1..64] [--chunks 1..256]
                [--scoring bm25|read-order] [--no-compress] [--dedupe] [--k N] [--max-sketch N] [--sketch-stop 1..64] [--render | --chat] [--sketch-ram-mb N]
                [--sliced auto|off|ram|disk|one-shot] [--span-reads 0..64] [--min-overlap 0..1]
-  nxdb compose-batch <store-dir> <questions.jsonl> [flags of compose, without its output forms]
-  nxdb explain <store-dir> <question | -> [flags of compose, without its output forms]
+  nxdb compose-batch <store-dir> <questions.jsonl> [flags of compose, but not render and chat]
+  nxdb explain <store-dir> <question | -> [flags of compose, but not render and chat]
   nxdb sweep-slices <store-dir> <question | -> [--max-docs N (2000)] [--max-bytes N (8 MiB)]
   nxdb compose-bench --store STORE_DIR --dir <prepared-dataset-dir> [--queries 1..100000] [--budget 64..32768]
   nxdb escalate fit <decide-output.jsonl> --model NAME --temps FILE [--kind choice|score|yes_no]
@@ -192,11 +192,11 @@ const USAGE: &str = "usage:
   nxdb store concurrency <store-dir> <queries.jsonl> [--threads 1..64] [--per-thread N] [--pool N] [--zipf 0..3] [--seed N] [--sketch-ram-mb N] [--cache-mb N] [--read-topics] [--k N] [--max-sketch N] [--sliced MODE]
   nxdb store slice <store-dir> [--max-groups 1..64]
   nxdb store slice-check <store-dir> <queries.jsonl> [--limit-queries N]
-  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--sliced MODE] [--wear-ledger FILE]
-  nxdb store forget <store-dir> <id> [--sliced MODE] [--wear-ledger FILE]
+  nxdb store teach <store-dir> --leaf TOPIC (1-6 levels, a/b/c) --file TEXT-FILE|- [--id N] [--source LINK-OR-NAME] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
+  nxdb store forget <store-dir> <id> [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
   nxdb store research-lookup <store-dir> <link> [--no-count]
-  nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--sliced MODE] [--wear-ledger FILE]
-  nxdb store import <store-dir> <document | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sliced MODE] [--wear-ledger FILE]
+  nxdb store research-remember <store-dir> <link> --leaf TOPIC --file TEXT-FILE|- [--title T] [--ttl-days 0..3650] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
+  nxdb store import <store-dir> <document | - (Markdown on stdin, needs --name)> --leaf TOPIC [--name NAME] [--chunk-chars 500..12000] [--timeout 1..600] [--sketch-ram-mb N] [--sliced MODE] [--wear-ledger FILE]
   nxdb store op <store-dir> [--write]   (one JSON request on stdin, one nxdb-op-v1 JSON answer on stdout)
   nxdb store stats <store-dir>
   nxdb store passages <store-dir> [--topic TOPIC] [--limit 1..200] [--offset 0..1000000]
@@ -1237,6 +1237,10 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
             let mut r = PartitionReader::open(Path::new(p)).map_err(|e| rt(e.to_string()))?;
             let offset = num::<u64>(args, "--offset").map_err(|e| usage(&e))?;
             let len = num::<u64>(args, "--len").map_err(|e| usage(&e))?;
+            // Before the file is made: the corrected line would find it and stop.
+            if offset.is_some() && len.is_none() {
+                return Err(usage("--offset needs --len"));
+            }
             // SECURITY: --out must be a new file (create_new): cat never overwrites (CWE-367).
             let mut out: Box<dyn std::io::Write> = match flag(args, "--out") {
                 Some(o) => Box::new(
@@ -2819,15 +2823,16 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                         .get(3)
                         .ok_or_else(|| usage("store build needs a new store folder"))?;
                     let bits = bounded("--sketch-bits", router::DEFAULT_SKETCH_BITS as u64, 1, 32)? as u32;
-                    // Planned: documents, sketches and 4 KiB segment alignment came to 1.24x the corpus file on
-                    // DBpedia (183 MB -> 227 MB); 1.6x leaves room, and the charge is settled to the real size.
-                    let n = file_len(Path::new(c));
-                    let charge = wear_begin(args, Path::new(o), n.saturating_mul(8) / 5 + (16 << 20))?;
-                    // Audit 2026-12-19 item 14: `--compress zstd[:LEVEL]` stores document text per-chunk compressed.
+                    // Audit 2026-12-19 item 14: `--compress zstd[:LEVEL]` stores document text per-chunk compressed. Read
+                    // before the wear budget is charged, so a refused value costs nothing.
                     let codec = match flag(args, "--compress") {
                         None => None,
                         Some(v) => Some(store::parse_docs_codec(v).map_err(|e| usage(&e))?),
                     };
+                    // Planned: documents, sketches and 4 KiB segment alignment came to 1.24x the corpus file on
+                    // DBpedia (183 MB -> 227 MB); 1.6x leaves room, and the charge is settled to the real size.
+                    let n = file_len(Path::new(c));
+                    let charge = wear_begin(args, Path::new(o), n.saturating_mul(8) / 5 + (16 << 20))?;
                     let rep = store::build_with_codec(Path::new(c), Path::new(o), bits, codec).map_err(rt)?;
                     wear_end(charge, store_bytes(Path::new(o)));
                     print(&rep).map_err(rt)
@@ -3379,6 +3384,11 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     .map_err(|e| rt(format!("--from {from}: {e}")))?
                     .next()
                     .ok_or_else(|| usage("--from resolves to no address"))?;
+                // Before the first pack is copied, so that a refused line has done nothing.
+                let list_key = flag(args, "--revocations-key");
+                if list_key.is_some_and(|k| !nxdb::serve_witness::valid_key(k)) {
+                    return Err(usage("--revocations-key needs 64 lowercase hex characters"));
+                }
                 // SECURITY: token from the environment only (CWE-214).
                 let tok = std::env::var("NXDB_PULL_TOKEN")
                     .ok()
@@ -3396,10 +3406,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 };
                 let rep = nxdb::serve_packs::pull(&cli, dest, nxdb::body_pack::Policy::from_env()).map_err(rt)?;
                 let mut out = serde_json::to_value(&rep).map_err(|e| rt(e.to_string()))?;
-                if let Some(k) = flag(args, "--revocations-key") {
-                    if !nxdb::serve_witness::valid_key(k) {
-                        return Err(usage("--revocations-key needs 64 lowercase hex characters"));
-                    }
+                if let Some(k) = list_key {
                     let (doc, issued_at) = cli.revocations(k).map_err(rt)?;
                     let body = serde_json::to_vec(&doc).map_err(|e| rt(e.to_string()))?;
                     let kept = match nxdb::serve_witness::post_revocations(dest, &body, k) {

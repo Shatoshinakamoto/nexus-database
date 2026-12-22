@@ -770,7 +770,7 @@ fn snapshot_serve_logs_what_it_refuses() {
     };
     // A port check sends nothing: no line.
     drop(TcpStream::connect(addr).unwrap());
-    let cases: [(&[u8], &str, &str, &str); 3] = [
+    let cases: [(&[u8], &str, &str, &str); 4] = [
         (b"GARBAGE\r\n\r\n", "-", "-", "400"),
         (
             b"POST /v1/query HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n",
@@ -783,6 +783,13 @@ fn snapshot_serve_logs_what_it_refuses() {
             "GET",
             "/v1/snapshot/manifest",
             "501",
+        ),
+        // SECURITY regression: what follows the `?` may be a question or a token and stays out of the log (CWE-532).
+        (
+            b"GET /v1/query?q=my-question HTTP/1.1\r\n\r\n",
+            "GET",
+            "/v1/query",
+            "404",
         ),
     ];
     let access = |log: &Receiver<String>| loop {
@@ -819,4 +826,76 @@ fn snapshot_serve_counts_connections_refused_as_busy() {
     assert!(first.contains(" 503 ") && first.ends_with("refused_busy=1"), "{first}");
     assert!(log.try_recv().is_err(), "the others wait for one counted line");
     drop(held);
+}
+
+/// `nxdb serve` writes the counted refusals by itself once the interval is over, without a further connection: the
+/// program has no orderly end, so what waits longer would be lost with it.
+#[test]
+fn serve_writes_the_busy_count_without_another_connection() {
+    let t = tmp("serve-busy");
+    let st = small_store(&t);
+    // The port is chosen here, because `nxdb serve` does not print the one that the system chose.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .unwrap()
+        .port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let _srv = serve(
+        &["serve", s(&st), "--addr", &addr.to_string(), "--max-conns", "1"],
+        &"t".repeat(32),
+    );
+    let held = (0..200)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            TcpStream::connect(addr).ok()
+        })
+        .expect("the server starts");
+    let refused = (0..8).filter(|_| send(addr, b"").contains(" 503 ")).count();
+    assert_eq!(refused, 8);
+    let log = st.join("audit.jsonl");
+    let counted = || -> u64 {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                l.split_once("\"count\":")?
+                    .1
+                    .split([',', '}'])
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .sum()
+    };
+    assert_eq!(counted(), 1, "the first at once");
+    let all = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        counted() == 8
+    });
+    assert!(all, "only {} of 8 are in the log", counted());
+    drop(held);
+}
+
+/// SECURITY regression: a server goes on when nobody reads its log any more (CWE-248). Before, the first line that
+/// could not be written ended the thread that accepts connections.
+#[test]
+fn snapshot_serve_survives_a_closed_log() {
+    let t = tmp("snap-closed-log");
+    let (st, snap) = (small_store(&t), t.0.join("snap"));
+    ok(&["snapshot", "create", s(&st), s(&snap)]);
+    let (_srv, addr, log) = snapshot_serve(&snap);
+    // The reader of the log ends at the first line it cannot pass on, which closes the pipe.
+    drop(log);
+    assert!(send(addr, b"GARBAGE\r\n\r\n").contains(" 400 "));
+    std::thread::sleep(Duration::from_millis(300));
+    // The line about a refused connection is the one that the accepting thread writes itself.
+    let held = TcpStream::connect(addr).unwrap();
+    assert!(send(addr, b"").contains(" 503 "));
+    drop(held);
+    let answers = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        send(addr, b"GET /v1/snapshot/manifest HTTP/1.1\r\n\r\n").contains(" 200 ")
+    });
+    assert!(answers, "the server stopped");
+    assert!(send(addr, b"GARBAGE\r\n\r\n").contains(" 400 "), "and it still accepts");
 }

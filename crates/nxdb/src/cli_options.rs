@@ -304,21 +304,26 @@ const COMMANDS: &[Command] = &[
         "store teach",
         1,
         1,
-        "--leaf= --file= --id= --source~ --sliced= --wear-ledger= --enforce-wear",
+        "--leaf= --file= --id= --source~ --sketch-ram-mb= --sliced= --wear-ledger= --enforce-wear",
     ),
-    c("store forget", 2, 2, "--sliced= --wear-ledger= --enforce-wear"),
+    c(
+        "store forget",
+        2,
+        2,
+        "--sketch-ram-mb= --sliced= --wear-ledger= --enforce-wear",
+    ),
     c("store research-lookup", 2, 2, "--no-count"),
     c(
         "store research-remember",
         2,
         2,
-        "--leaf= --file= --title~ --ttl-days= --sliced= --wear-ledger= --enforce-wear",
+        "--leaf= --file= --title~ --ttl-days= --sketch-ram-mb= --sliced= --wear-ledger= --enforce-wear",
     ),
     c(
         "store import",
         2,
         2,
-        "--leaf= --name= --chunk-chars= --timeout= --sliced= --wear-ledger= --enforce-wear",
+        "--leaf= --name= --chunk-chars= --timeout= --sketch-ram-mb= --sliced= --wear-ledger= --enforce-wear",
     ),
     c("store op", 1, 1, "--write"),
     c("store stats", 1, 1, ""),
@@ -441,9 +446,22 @@ const COMMANDS: &[Command] = &[
     c("topic-guard list", 1, 1, ""),
 ];
 
-/// Options that do nothing without another one. Said out loud, because each of them is asked for as a safeguard: a
-/// budget that is enforced, the name a certificate must carry.
-const NEEDS: &[(&str, &str)] = &[("--enforce-wear", "--wear-ledger"), ("--server-name", "--tls-ca")];
+/// Options that do nothing without another one: how the command's name begins (empty: every command), the option, and
+/// its partners, of which one is enough. Said out loud, because the person asked for something that would not happen: a
+/// budget that is enforced, the name a certificate must carry, the undo action of a step.
+///
+/// Commands that check such a pair themselves (`--tls-cert` with `--tls-key`, `--out` with `--sign`) are not listed.
+const NEEDS: &[(&str, &str, &[&str])] = &[
+    ("", "--enforce-wear", &["--wear-ledger"]),
+    ("", "--server-name", &["--tls-ca"]),
+    ("safeguards", "--label", &["--sign"]),
+    ("body saga record", "--comp-target", &["--comp-kind"]),
+    ("body saga record", "--comp-payload", &["--comp-kind"]),
+    ("serve", "--warn-k", &["--packs", "--embodied"]),
+];
+
+/// The two lines at the end of the help text about the wear options, which many commands take.
+const WEAR_HELP: &str = "  --wear-ledger FILE [--enforce-wear]";
 
 /// One option of a command, read from the table.
 struct Opt {
@@ -542,8 +560,11 @@ fn shown(word: &str) -> String {
 /// each with its value. A command that is not in the table is left to the program, which answers that it does not know
 /// it.
 ///
-/// `args` is the line without the program's own name. A word that begins with `--` is an option unless it holds a
-/// space, so that a question like `--what does this do` can still be asked; `-` alone is stdin.
+/// `args` is the line without the program's own name. A word that begins with `--` and a letter is an option unless it
+/// holds a space, so that a question like `--what does this do` can still be asked; `-` alone is stdin.
+///
+/// SECURITY: a value, or a word that is one too many, can be a token or a password typed in the wrong place. A refusal
+/// names options only, and tells the place of any other word instead of the word (CWE-209, CWE-532).
 ///
 /// SECURITY: the look-up functions of the program answer "not given" for a mistyped option, for one without its value
 /// and for a second one of the same name. A limit, a trust key or an address would be lost and the command would still
@@ -559,34 +580,40 @@ pub fn check(args: &[String]) -> Result<(), Refused> {
         })
     };
     let options: Vec<Opt> = cmd.options.split_whitespace().map(Opt::parse).collect();
-    let dashed = |w: &str| w.starts_with("--") && !w.contains(char::is_whitespace);
+    let dashed = |w: &str| {
+        w.strip_prefix("--")
+            .is_some_and(|r| r.starts_with(|c: char| c.is_alphabetic()))
+            && !w.contains(char::is_whitespace)
+    };
     let mut seen: Vec<&str> = Vec::new();
     let mut words = 0;
     let mut i = from;
     while let Some(w) = args.get(i) {
         let w = w.as_str();
         let Some(opt) = options.iter().find(|o| o.name == w) else {
+            // SECURITY: what follows a `=` is not repeated: it may be a token.
+            let name = w.split_once('=').map_or(w, |(name, _)| name);
             if dashed(w) {
-                // The value is not repeated: it may be a token.
-                return refuse(match w.split_once('=') {
-                    Some((name, _)) if options.iter().any(|o| o.name == name && o.values > 0) => {
+                return refuse(match options.iter().find(|o| o.name == name) {
+                    Some(o) if o.values > 0 => {
                         format!("write {name} and its value as two words, with a space instead of the =")
                     }
-                    Some((name, _)) => format!("this command has no option {}", shown(name)),
-                    None => format!("this command has no option {}", shown(w)),
+                    Some(_) => format!("{name} is a switch: write it alone, without = and a value"),
+                    None => format!("this command has no option {}", shown(name)),
                 });
             }
             words += 1;
             if !seen.is_empty() || words > cmd.words.1 {
                 return refuse(
-                    if w.starts_with('-') && w.len() > 1 && !w.contains(char::is_whitespace) {
-                        format!("this command has no option {}", shown(w))
+                    if w.len() > 1 && w.starts_with('-') && !w.starts_with("--") && !name.contains(char::is_whitespace)
+                    {
+                        format!("this command has no option {}", shown(name))
                     } else {
                         format!(
-                        "unexpected argument {}: files, folders and texts come before the options, and a value with \
-                         spaces needs quotes",
-                        shown(w)
-                    )
+                            "word {} after nxdb is one too many: files, folders and texts come before the options, and \
+                             a text with spaces needs quotes",
+                            i + 1
+                        )
                     },
                 );
             }
@@ -619,10 +646,14 @@ pub fn check(args: &[String]) -> Result<(), Refused> {
         seen.push(w);
         i += 1 + opt.values;
     }
-    for (option, other) in NEEDS {
-        if seen.contains(option) && !seen.contains(other) {
-            return refuse(format!("{option} does nothing without {other}"));
+    for (command, option, partners) in NEEDS {
+        if cmd.name.starts_with(command) && seen.contains(option) && !partners.iter().any(|p| seen.contains(p)) {
+            return refuse(format!("{option} does nothing without {}", partners.join(" or ")));
         }
+    }
+    // The question of a notebook is the one word that an option replaces.
+    if cmd.name.starts_with("notebook ") && seen.contains(&"--overview") && words > 1 {
+        return refuse("give a question or --overview, not both".into());
     }
     Ok(())
 }
@@ -633,7 +664,8 @@ pub fn help_lines(usage: &str, command: &str) -> String {
     let mut entries: Vec<String> = Vec::new();
     for line in usage.lines() {
         match entries.last_mut() {
-            Some(e) if !line.starts_with("  nxdb ") => {
+            // Further lines of an entry are set in by three spaces or more.
+            Some(e) if line.starts_with("   ") => {
                 e.push('\n');
                 e.push_str(line);
             }
@@ -662,7 +694,19 @@ pub fn help_lines(usage: &str, command: &str) -> String {
                 .filter(|e| e.starts_with("  nxdb compose ")),
         );
     }
-    format!("usage:\n{}\n  (all commands: nxdb help)", found.join("\n"))
+    let mut text = found.join("\n");
+    // Many commands take the wear options, so the help names them once, at its end: shown here as well, because a
+    // mistyped `--enforce-wear` is looked up in these lines.
+    let takes = |o: &str| table().any(|(name, options)| name == command && options.contains(&o));
+    if takes("--wear-ledger") && takes("--enforce-wear") {
+        if let Some(at) = usage.find(WEAR_HELP) {
+            for line in usage[at..].lines().take(2) {
+                text.push('\n');
+                text.push_str(line);
+            }
+        }
+    }
+    format!("usage:\n{text}\n  (all commands: nxdb help)")
 }
 
 /// Name and options of every command, for tests that compare the table with the help text and the documents.
@@ -740,6 +784,12 @@ mod tests {
             // A text or number of its own may begin with one dash.
             &["lessons", "lookup", "s", "tool", "-1"],
             &["cat", "p", "seg", "--offset", "0", "--len", "-1"],
+            // Dashes alone are a text, for example the line that ends the header of a file.
+            &["safeguards", "data", "f", "--after", "---"],
+            // Documented for the editors of a store, although only the readers use it.
+            &["store", "forget", "s", "3", "--sketch-ram-mb", "64"],
+            &["serve", "s", "--embodied", "--warn-k", "5"],
+            &["snapshot", "create", "s", "d", "--label", "nightly"],
             // The program itself answers for a command it does not have and for words that are missing.
             &["no-such-command", "--x"],
             &["store", "query"],
@@ -790,32 +840,61 @@ mod tests {
                 &["pack", "p", "--enforce-wear"],
                 "--enforce-wear does nothing without --wear-ledger",
             ),
+            (
+                &["safeguards", "card", "c.md", "--label", "me"],
+                "--label does nothing without --sign",
+            ),
+            (
+                &["body", "saga", "record", "b", "--comp-target", "t"],
+                "--comp-target does nothing without --comp-kind",
+            ),
+            (
+                &["serve", "s", "--warn-k", "5"],
+                "--warn-k does nothing without --packs or --embodied",
+            ),
+            (
+                &["db", "verify", "d", "--full=true"],
+                "--full is a switch: write it alone, without = and a value",
+            ),
+            (
+                &["notebook", "prompt", "s", "a question", "--overview"],
+                "give a question or --overview, not both",
+            ),
         ] {
             assert_eq!(line(bad), Err(says.to_string()), "{bad:?}");
         }
-        for extra in [
-            &["ls", "a", "b"][..],
-            &["store", "query", "s", "two", "words"],
-            &["ls", "p", "--chunks", "x"],
+        for (extra, at) in [
+            (&["ls", "a", "b"][..], 3),
+            (&["store", "query", "s", "two", "words"], 5),
+            (&["ls", "p", "--chunks", "x"], 4),
         ] {
+            let e = line(extra).unwrap_err();
             assert!(
-                line(extra).unwrap_err().starts_with("unexpected argument "),
-                "{extra:?}"
+                e.starts_with(&format!("word {at} after nxdb is one too many")),
+                "{extra:?}: {e}"
             );
         }
     }
 
-    /// The refusal does not repeat a value (it may be a token) and shows no control characters.
+    /// The refusal does not repeat a value or a word too many (it may be a token) and shows no control characters.
     #[test]
     fn a_refusal_is_safe_to_print() {
-        let e = line(&["serve", "s", "--token=HUSH-7"]).unwrap_err();
-        assert!(e.contains("--token") && !e.contains("HUSH"), "{e}");
-        let e = line(&["serve", "s", "--tokn=HUSH-7"]).unwrap_err();
-        assert!(e.contains("--tokn") && !e.contains("HUSH"), "{e}");
-        let e = line(&["ls", "p", "\u{1b}[2J\nok"]).unwrap_err();
-        assert!(!e.chars().any(char::is_control), "{e:?}");
-        let e = line(&["ls", "p", &"x".repeat(5000)]).unwrap_err();
-        assert!(e.len() < 300, "{}", e.len());
+        for secret in [
+            &["serve", "s", "--token=HUSH-7"][..],
+            &["serve", "s", "--tokn=HUSH-7"],
+            &["serve", "s", "-token=HUSH-7"],
+            &["serve", "s", "--token=HUSH 7"],
+            &["serve", "s", "--token", "a", "HUSH-7"],
+            &["serve-tenants", "digest", "HUSH-7"],
+            &["body", "vault", "put", "b", "pin", "HUSH-7", "--key-dir", "k"],
+        ] {
+            let e = line(secret).unwrap_err();
+            assert!(!e.contains("HUSH"), "{secret:?}: {e}");
+        }
+        let e = line(&["ls", "p", "--\u{fc}\u{1b}[2Jok"]).unwrap_err();
+        assert!(e.contains("no option") && !e.chars().any(char::is_control), "{e:?}");
+        let e = line(&["ls", "p", &format!("--{}", "x".repeat(5000))]).unwrap_err();
+        assert!(e.contains("no option") && e.len() < 300, "{}", e.len());
     }
 
     #[test]
@@ -824,6 +903,12 @@ mod tests {
         let h = help_lines(usage, "store query");
         assert!(h.contains("nxdb store query <s>\n     [--k N]"), "{h}");
         assert!(!h.contains("log") && !h.contains("ls <p>"), "{h}");
+        // The wear options are named once for all commands that take them, and shown with each of these.
+        let usage =
+            "usage:\n  nxdb pack <p>\n  nxdb ls <p>\n  --wear-ledger FILE [--enforce-wear]: pack\n      too\n  more";
+        let h = help_lines(usage, "pack");
+        assert!(h.contains("--enforce-wear]: pack\n      too\n  (all"), "{h}");
+        assert!(!help_lines(usage, "ls").contains("wear"));
         // A command without a line of its own gets the whole text.
         assert_eq!(help_lines(usage, "nothing"), usage);
     }

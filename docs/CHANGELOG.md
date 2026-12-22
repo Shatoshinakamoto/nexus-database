@@ -7,11 +7,20 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Fixed
 - **Every `nxdb` command** refuses an option it does not have, an option without its value, and a word too many, with
   exit code 2, one line that says what is wrong, and the help of that command only. Before, most commands skipped such a
-  word silently, so a mistyped safety option was lost while the command still said it was done. An option that only
-  works together with another one is refused without it (`--enforce-wear` needs `--wear-ledger`, `--server-name` needs
-  `--tls-ca`).
+  word silently, so a mistyped safety option was lost while the command still said it was done. Six options that do
+  nothing on their own are refused without their partner: `--enforce-wear`, `--server-name`, `--label` of `safeguards`,
+  `--comp-target` and `--comp-payload` of `body saga record`, and `--warn-k`. A message never repeats a value or a word
+  too many, because it may be a password.
+- **`cat --offset` without `--len`, `store build --compress` and `replica pull-packs --revocations-key` with a wrong
+  value** are refused before anything is written. Before, an empty file, a charge to the wear ledger or copied packs were
+  left behind.
 - **`nxdb serve` and `nxdb snapshot serve`** log requests that they refuse while they read them (broken, too large, no
-  text) and connections refused because the server is full. The second kind is counted: at most one line per 10 seconds.
+  text, a TLS handshake that breaks off) and connections refused because the server is full. The second kind is counted:
+  at most one line per 10 seconds.
+- **`nxdb serve`** answers a request that begins with an empty line. Before, its thread ended without an answer or a line
+  in the log. A broken TLS handshake no longer holds a connection place while the server waits to say goodbye.
+- **`nxdb snapshot serve`** no longer writes the part of an address after `?` to its log, as `nxdb serve` already did not.
+  Both servers go on when stderr cannot be written.
 - **`nxdb serve`:** the method and the path in an audit line are cut to 16 and 512 characters. Before, a client without a
   token could make a line so long that `serve-audit verify` reported a broken chain and the server did not start again
   with that log. Logs that hold such a line are read and continued now.
@@ -23,13 +32,14 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   can reach, and it prints a warning on this machine. `serve-tenants digest` warns too.
 - One table of all commands and their options (`crates/nxdb/src/cli_options.rs`,
   [features/command-options.md](features/command-options.md)). Tests compare it with `nxdb help` in both directions.
-- The help names options it left out before: `--sliced` of the store editors, `--sketch-ram-mb` of `store concurrency`,
-  `--sign`, `--out` and `--label` of `safeguards`, and the caps of `lineage merge` and `lineage grow` in full.
+- The help names options it left out before: `--sliced` and `--sketch-ram-mb` of the store editors, `--sketch-ram-mb` of
+  `store concurrency`, and `--token` of `serve`. The options of `safeguards` and the caps of `lineage` moved to the lines
+  of their commands.
 
 ### Upgrade notes
 - A script with a mistyped or unknown option stops now with exit code 2. Look at the message, then correct or remove the
-  option; it had no effect before. The scripts, tests and documents of the NEXUS repositories were checked: none relied
-  on it.
+  option; it had no effect before. The scripts, tests and documents of the NEXUS repositories were checked: none has such
+  an option.
 - A server on a LAN address with a token shorter than 16 characters does not start after the upgrade. Make a new token
   with `openssl rand -hex 32` and give it to the clients.
 - `audit.jsonl` has new kinds of lines: `"role":"none"` with status 400 or 413, `-` for a method or path that was not

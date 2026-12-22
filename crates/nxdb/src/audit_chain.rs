@@ -134,6 +134,14 @@ fn last_line_hash(f: &mut File) -> std::io::Result<[u8; 32]> {
     }
 }
 
+/// Writes one line to stderr; when that fails (the reader of the log is gone, its disk is full) the line is dropped.
+///
+/// Security: `eprintln!` ends the thread in that case. In a server's accept loop one refused connection would then stop
+/// the whole server (CWE-248, CWE-703, NIST AU-5).
+pub(crate) fn stderr_line(line: std::fmt::Arguments<'_>) {
+    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+}
+
 /// Counts equal events (connections refused because the server is full) so that a flood of them becomes one log line
 /// per interval: the first is written at once, the later ones are added up.
 ///
