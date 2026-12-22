@@ -2,6 +2,37 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Public site: served from its root, linked with the other NEXUS sites
+
+### Added
+- One list of the public NEXUS sites, `site/tools/ecosystem.json`, read by `site/tools/ecosystem.mjs`. The same
+  files are kept in the four repositories that publish a site. The builder writes from it: a project bar under the
+  page header, the "NEXUS projects" row of the footer, the project cards and table on the home page and the
+  repository table on the credits page. Docs: [files/site-ecosystem.md](files/site-ecosystem.md).
+- `site/tools/check-ecosystem.mjs` and the same rules inside `site/tools/check.mjs`: this site keeps the pages it
+  promises to the other sites, links only to pages they promise, and links to no repository outside a public
+  allow-list. `--live` asks the other sites over HTTPS. Docs:
+  [commands/site-check-ecosystem.md](commands/site-check-ecosystem.md).
+- [configuration/site-vercel.md](configuration/site-vercel.md): every key of `site/vercel.json`.
+
+### Changed
+- `site/vercel.json`: Vercel deploys only `main` and branches named `site-preview/...`, and skips a deployment
+  when nothing under `site/` changed. On 2026-12-22 the four site projects had made 76 deployments in 24 hours,
+  against an account limit of 100 a day.
+- Visual Lab (`site/assets/lab/core.js`, `site/assets/site.css`): labels are placed each frame so they do not cover
+  each other or leave the stage (a label first drops its second line, then moves a little, and is hidden only when
+  no place is free); a narrow stage fits the scene by its shape instead of its width; smaller label type on phones.
+- The date in the page footer is the date of the last commit, not a fixed text.
+- The Vercel project's root folder is `site` (was the repository root). Old `/site/...` addresses redirect.
+
+### Fixed
+- The site's home address answered "not found": pages were only reachable under `/site/`, and the headers in
+  `site/vercel.json` were not sent. Fixed by the root folder setting above; it takes effect with the next
+  deployment.
+- Phone layout: wide tables and code blocks scroll inside their own box instead of widening the page. The home page was 146 pixels wider than a 390 pixel screen.
+
+### Removed
+- The hand-written project lists on the home page, the credits page and in the footer.
 ## 2026-12-22 — ENW-29: optional intent tag per skill (packs)
 
 ### Added
