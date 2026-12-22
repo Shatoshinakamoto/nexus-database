@@ -33,7 +33,6 @@
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-escalation-policy.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-focal-vs-large.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-guard-registry.html</loc></url>
-  <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-runtime-guards.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-qwen3guard.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-safeguard-map.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/lab/nxdb-steering-toggles.html</loc></url>
@@ -109,7 +108,9 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb38b-scale.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb38c-plain.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb39-chat-forms.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb54-notebook-vs-catdb.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb58-30b-waits-study.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb91-notebook-retrieval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-dbpedia.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-fact-eval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-ecosystem.html</loc></url>
@@ -262,6 +263,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb61-lookup-native.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb64b-https-cost.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb7-escalation.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb91-notebook-retrieval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb9c-guard-model.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb9f-safeguard-detectors.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/perspectives/01-ask-inventory.html</loc></url>

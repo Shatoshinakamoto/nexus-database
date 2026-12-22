@@ -168,6 +168,7 @@ export function createChartScene(rawSpec) {
         table: {
           head: [`${first.label}${unitOf(first.unit)}`, `${run.metric.label}${unitOf(run.metric.unit)}`],
           rows: series.map((b) => ({ cells: [fmt(b.x), fmt(b.value)], cls: b.state === 'bad' ? 'bad' : b.state === 'warn' ? 'warn' : '' })),
+          wrap: true, // a long number name wraps in the narrow side panel instead of being cut off
         },
       });
       return sections;

@@ -55,7 +55,7 @@ flowchart LR
 | Chart view ("Gemini view") | `site/assets/lab/scenes-gemini/_chart_studio.js` | Charts the lab's main number across the whole range of the first slider and marks the reader's setting |
 | Build support | `site/tools/labs.mjs` | Loads the specs, writes the two generated scene files of each lab, gives the site builder the page text, and holds every check |
 | Checker command | `site/tools/check-labs.mjs` | Runs the checks from the command line. `site/tools/check.mjs` runs the same checks on every site check |
-| Tests | `site/tools/labs.test.mjs`, `site/tools/fixtures/example-lab.js` | 13 tests, including hostile and broken specs |
+| Tests | `site/tools/labs.test.mjs`, `site/tools/fixtures/example-lab.js` | 14 tests, including hostile and broken specs |
 
 Data flow for one slider move: the reader moves a slider, the view passes the raw value to `runModel`,
 `cleanParams` forces it into the slider's range and onto its step, the model gets a frozen copy, and its answer is
@@ -126,7 +126,7 @@ kept as a picture.
 
 - The numbers are worked examples from a formula. They are not measurements and not benchmarks. Every lab says
   so.
-- A model is written by hand from the Rust source. If a constant changes in the source, the lab does not follow
+- A model is written by hand from the source code. If a constant changes in the source, the lab does not follow
   on its own. The checker catches a cited name that disappears, and a wrong worked example, but not a constant
   whose value changed. Mitigation: name the constant in `sources`, quote it in a comment in the spec, and review
   the lab when the cited file changes.

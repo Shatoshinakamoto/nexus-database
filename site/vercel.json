@@ -7,6 +7,7 @@
   },
   "redirects": [
     { "source": "/site/:path*", "destination": "/:path*", "permanent": false },
+    { "source": "/lab/nxdb-runtime-guards(\\.html)?", "destination": "/lab/nxdb-guard-registry.html", "permanent": false },
     { "source": "/wiki(\\.html)?", "destination": "/reference/", "permanent": false },
     { "source": "/visuals(\\.html)?", "destination": "/lab/", "permanent": false },
     { "source": "/status(\\.html)?", "destination": "/roadmap/", "permanent": false },

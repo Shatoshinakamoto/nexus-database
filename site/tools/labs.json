@@ -72,12 +72,6 @@
     "formula": "allow = all(g.score < g.tau for g in enabled)"
   },
   {
-    "slug": "nxdb-runtime-guards",
-    "title": "NXDB-9b \u00b7 Runtime /v1/nexus/nxdb/guards",
-    "desc": "Owner-only HTTP routes refusing child_safety disable (403 guard_locked).",
-    "formula": "disable(child_safety) => HTTP 403 guard_locked"
-  },
-  {
     "slug": "nxdb-qwen3guard",
     "title": "NXDB-9c \u00b7 Qwen3Guard-0.6B Native Detector",
     "desc": "Evaluates switchable guards with token-identical Qwen3Guard-Gen-0.6B scores.",

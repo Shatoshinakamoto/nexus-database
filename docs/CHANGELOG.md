@@ -2,6 +2,22 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Visual Lab: 28 more labs follow the code, one removed
+
+### Changed
+- 28 labs moved from the old generic engines to the spec format, so their numbers are worked out from a rule in a
+  named source file. The full list with files and names: [files/site-lab-specs.md](files/site-lab-specs.md). Each
+  spec was written from the source and then checked against it a second time.
+- The lab side panel no longer shows the main number twice, and long table heads wrap instead of being cut off
+  (`site/assets/lab/studio-model.js`, `scenes-gemini/_chart_studio.js`, `site/assets/site.css`).
+
+### Removed
+- The lab `nxdb-runtime-guards`. It showed guard routes of a web server that are not in this repository. Its address
+  now leads to the guard registry lab, which shows the guards that are in the code.
+
+### Known limits
+- 26 labs still use the two old generic engines. `node site/tools/check-labs.mjs` prints the count.
+
 ## 2026-12-22 — Visual Lab: labs run a model taken from the code
 
 ### Added

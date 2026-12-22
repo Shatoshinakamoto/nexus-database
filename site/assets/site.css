@@ -506,6 +506,8 @@ tr:target td { background: var(--accent-soft); }
 .lab-table.is-wrap td + td { white-space: normal; font-family: var(--font); }
 /* Long file paths and code names in a wrapped table break inside the cell instead of being cut off on a phone. */
 .lab-table.is-wrap td { overflow-wrap: anywhere; }
+/* A long number name in the head wraps between words too; the site's own rule keeps table heads on one line. */
+.lab-table.is-wrap th { white-space: normal; }
 .lab-table tr.is-hot td { background: var(--accent-soft); color: var(--text); }
 .lab-table tr.is-good td { color: var(--green); } .lab-table tr.is-bad td { color: var(--red); } .lab-table tr.is-dim td { color: var(--muted); } .lab-table tr.is-warn td { color: var(--amber); }
 .lab-meter { margin: 2px 14px 10px; }

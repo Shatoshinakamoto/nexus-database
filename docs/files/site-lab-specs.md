@@ -83,13 +83,41 @@ export default {
 
 ## Every lab that has a spec
 
-1 lab(s). Each was written for the owner's request of 2026-12-22 to go through every visual lab and
+29 lab(s). Each was written for the owner's request of 2026-12-22 to go through every visual lab and
 replace made-up numbers with models taken from the code (project thread "Update all project sites and visual
 labs"). The cited files are why each lab exists: the lab explains that code.
 
 | Lab id | Title | Status | Follows | Added |
 |---|---|---|---|---|
+| `nxdb-batched-reads` | Reading many file ranges in one batch, with caps | experimental | `crates/nxdb/src/storage.rs`, `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` | 2026-12-22 |
+| `nxdb-bounded-probe` | Read probe with caps on bytes, reads and time | opt-in | `crates/nxdb/src/storage.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-branch-router` | Hybrid router: word-pair sketch first, topics second | on | `crates/nxdb/src/router.rs`, `crates/nxdb/src/compose.rs`, `crates/nxdb/src/store.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-card-safeguards` | What a model card says about removed refusals | opt-in | `crates/nxdb/src/safeguards.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-content-safety` | Phrase check that scores the two built-in guards | experimental | `crates/nxdb/src/guards.rs` | 2026-12-22 |
+| `nxdb-count-min-sketch` | Count-Min sketch: a count that is never too low | experimental | `crates/nxdb/src/words.rs` | 2026-12-22 |
+| `nxdb-decision-primitives` | Checking whether a model's confidence can be trusted | opt-in | `crates/nxdb/src/decision.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-detect-windisk` | Finding the physical disk under a Windows path | on | `crates/nxdb/src/windisk.rs`, `crates/nxdb/src/storage.rs`, `crates/nxdb/src/wear.rs` | 2026-12-22 |
+| `nxdb-escalation-policy` | When a small model's answer goes to a larger model | opt-in | `crates/nxdb/src/escalate.rs`, `crates/nxdb/src/decision.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-expiring-guards` | Guard switches that end by themselves | experimental | `crates/nxdb/src/guards.rs` | 2026-12-22 |
+| `nxdb-explain-timetravel` | What a store had learned at an earlier moment | opt-in | `crates/nxdb/src/store_edit.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-fast-open-v2` | Opening a store without parsing every word | on | `crates/nxdb/src/store.rs`, `crates/nxdb/src/words.rs`, `crates/nxdb/src/router.rs`, `crates/nxdb/src/store_edit.rs` | 2026-12-22 |
+| `nxdb-focal-composer` | Fitting ranked documents into a token budget | on | `crates/nxdb/src/compose.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-focal-vs-large` | Scoring which answers to send to a larger model | experimental | `crates/nxdb/src/escalate.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-guard-registry` | A guard list with child safety locked on | opt-in | `crates/nxdb/src/guards.rs`, `crates/nxdb/src/bin/nxdb.rs`, `examples/guard-input-sample.json` | 2026-12-22 |
+| `nxdb-lazy-edit-tables` | Checking only the blocks a question touches | on | `crates/nxdb/src/words.rs`, `crates/nxdb/src/router.rs`, `crates/nxdb/src/edit_table.rs`, `crates/nxdb/src/partition.rs`, `crates/nxdb/src/store.rs`, `crates/nxdb/src/store_edit.rs` | 2026-12-22 |
+| `nxdb-learned-cdf` | Learned index: guess a key's place with one straight line | experimental | `crates/nxdb/src/tiers.rs` | 2026-12-22 |
+| `nxdb-moe-hit-placement` | Placing model experts by how often they are used | experimental | `crates/nxdb/src/placement.rs`, `crates/nxdb/src/storage.rs` | 2026-12-22 |
+| `nxdb-partition-sketches` | Word-pair sketches per partition and their RAM cap | on | `crates/nxdb/src/router.rs`, `crates/nxdb/src/store.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-physics-bounds` | Least possible time per token on a given machine | opt-in | `crates/nxdb/src/feasibility.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-qwen3guard` | Guard-model scores for the guards you define | opt-in | `crates/nxdb/src/guards.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-safeguard-map` | Refusal rate per topic for the guard layer | experimental | `crates/nxdb/src/guards.rs` | 2026-12-22 |
+| `nxdb-sliced-sketches` | Sliced sketch: filter rows read from disk when RAM is short | opt-in | `crates/nxdb/src/sliced.rs`, `crates/nxdb/src/store.rs`, `crates/nxdb/src/router.rs`, `crates/nxdb/src/bin/nxdb.rs`, `crates/nxdb/src/partition.rs` | 2026-12-22 |
+| `nxdb-span-and-trim` | Finding a page from a plain question, then cutting it to fit | on | `crates/nxdb/src/compose.rs`, `crates/nxdb/src/router.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-steering-toggles` | Per-request guard toggles with child safety locked | experimental | `crates/nxdb/src/self_train.rs` | 2026-12-22 |
+| `nxdb-tier-planner` | Placing partitions on drives under a load cap | opt-in | `crates/nxdb/src/placement.rs`, `crates/nxdb/src/storage.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-tool-router` | Offering a model only the tools a request needs | opt-in | `crates/nxdb/src/tools.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
 | `nxdb-wear-budget` | Daily write budget for a drive | opt-in | `crates/nxdb/src/wear.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
+| `nxdb-write-probe` | Write probe with fixed caps and automatic cleanup | opt-in | `crates/nxdb/src/write_probe.rs`, `crates/nxdb/src/bin/nxdb.rs` | 2026-12-22 |
 
 `site/tools/fixtures/example-lab.js` is a copy of one spec used only by the tests. It is not a lab of this site.
 

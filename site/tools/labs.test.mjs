@@ -146,6 +146,14 @@ test('text that is too long for the page is reported instead of being cut silent
   assert.ok(validateSpec({ ...good, status: 'verified' }).length > 0);
 });
 
+test('a step row that only repeats the main number is shown once, a different number stays', () => {
+  const run = structuredClone(runModel(good, {}, good.modes[0].id));
+  const { label, value } = run.metric;
+  run.steps[0].kv = [[label, String(value)], [label.toUpperCase(), String(value + 5)], ['Something else', '1']];
+  const { kv } = panelSections(good, run, 0)[0];
+  assert.deepEqual(kv.map((row) => row[0]), [label, label.toUpperCase(), 'Something else']);
+});
+
 test('the chart samples, the panel and the page data come from the spec only', () => {
   const run = runModel(good, {}, good.modes[0].id);
   const series = sampleFirstControl(good, run.p, run.mode);
