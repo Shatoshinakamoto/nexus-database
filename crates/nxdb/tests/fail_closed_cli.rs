@@ -691,9 +691,14 @@ fn snapshot_serve(snap: &Path) -> (Server, SocketAddr, Receiver<String>) {
         "1",
     ];
     let mut srv = serve(&args, "");
-    // The start report on stdout names the address with the port the system chose.
+    // The start report on stdout names the address with the port the system chose. It is read to its last line: a pipe
+    // that closes in the middle of the report ends the program.
     let out = lines_of(srv.0.stdout.take().unwrap());
-    let addr = std::iter::from_fn(|| Some(next_line(&out)))
+    let report: Vec<String> = std::iter::from_fn(|| Some(next_line(&out)))
+        .take_while(|l| l != "}")
+        .collect();
+    let addr = report
+        .iter()
         .find_map(|l| Some(l.split_once("\"addr\"")?.1.split('"').nth(1)?.parse().unwrap()))
         .unwrap();
     let log = lines_of(srv.0.stderr.take().unwrap());
