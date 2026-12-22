@@ -37,6 +37,8 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   [features/storage-planner.md](features/storage-planner.md), and three comments in the source.
 - The error text for an unknown `nxdb store` command names `history` and `tiers` too.
 - The old address `/screenshots` led to a page that does not exist. It now leads to the Visual Lab.
+- Long file paths in the previous and next links made five reference pages scroll sideways on a phone. They wrap now.
+  All 336 pages were opened in Chromium at desktop and phone size.
 
 ### Security
 - The builder's scripts and the page sources are no longer published with the site
