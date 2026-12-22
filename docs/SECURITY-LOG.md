@@ -1,5 +1,14 @@
 # Security log
 
+## 2026-12-22 — Shared skills may not pay, send, publish, delete or touch credentials (NXDB-58.W12)
+- **Type:** hardening
+- **CVE / CWE / advisory:** CWE-20, CWE-636 (fail closed); OWASP LLM06 (excessive agency)
+- **Severity:** none known exploited; closes a gap where an NXDB body imported or served a pack skill the P2P-AI gateway refuses
+- **Affected:** `crates/nxdb/src/body_pack.rs` (`import`), `crates/nxdb/src/serve_packs.rs` (`publish`), `serve.rs` status map
+- **What changed:** a skill step whose target's visible name contains an irreversible verb is skipped at import and refuses the whole pack on `nxdb serve --packs`; an unreadable skills segment fails closed (`bad_pack`). Bounded: at most 4,096 skills, 512 steps, 32 words per label.
+- **Why it is secure now:** the same deny list and matching as the P2P-AI gateway, pinned by a shared vector in both repos, so no path admits a replayable irreversible step; executors and remote hands keep their own reversibility checks (defence in depth).
+- **Verification:** `cargo test -p nxdb --test body_pack` (10 pass), Go `go test ./embodiedpack/ -run TestNXDB` (pass), full `cargo test -p nxdb --lib`.
+
 ## 2026-12-22 — Automatic adapter picks need a confident margin (NXDB-41)
 - **Type:** hardening
 - **CVE / CWE / advisory:** CWE-20 (ratio input), none otherwise

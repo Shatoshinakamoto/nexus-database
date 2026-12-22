@@ -2,6 +2,15 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — NXDB-58.W12: irreversible skill steps refused at pack import and on the commons server
+
+### Added
+- `body_pack::IRREVERSIBLE_WORDS`, `target_irreversible`, `irreversible_skills` (same rule as P2P-AI `embodiedpack.IrreversibleSkills`).
+- Shared vector `crates/nxdb/tests/data/enw12-irreversible-vectors.json` and tests `enw12_irreversible_vectors_match`, `import_skips_a_skill_with_an_irreversible_step`.
+
+### Changed
+- `body_pack::import` skips a skill with an irreversible step (`irreversible_step`); `serve_packs::publish` refuses such a pack (HTTP 400 `irreversible_step`).
+
 ## 2026-12-22 — NXDB-45 done on real models
 
 ### Changed

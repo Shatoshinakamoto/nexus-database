@@ -588,7 +588,7 @@ fn packs_route(req: &Req, sh: &Shared, policy: &TokenPolicy) -> Resp {
     use crate::serve_votes as sv;
     let (cfg, role) = (&sh.cfg, policy.role);
     let status = |code: &str| match code {
-        "bad_pack" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
+        "bad_pack" | "irreversible_step" | "pq_required" | "bad_id" | "bad_vote" | "bad_app" => 400,
         "own_pack" => 403,
         "not_found" => 404,
         "stale_vote" | "limit_reached" => 409,

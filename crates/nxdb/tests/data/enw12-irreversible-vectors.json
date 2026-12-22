@@ -1,0 +1,222 @@
+{
+  "about": "NXDB-58.W12 / ENW-12 vectors: whole-word match of the last selector element's name against the irreversible verb list (nexus-database body_pack::target_irreversible, P2P-AI embodiedpack.IrreversibleSkills). `segment` is a skills segment; `segment_irreversible` its offending skill names in order.",
+  "bad_segments": [
+    "{",
+    "{\"skills\":{}}",
+    "{\"skills\":[{\"skill\":{\"steps\":{}}}]}"
+  ],
+  "segment": "{\"skills\":[{\"skill\":{\"name\":\"save-as\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"button:Save As\"}}]}},{\"skill\":{\"name\":\"mail-out\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"button:Compose\"}},{\"action\":{\"kind\":\"click\",\"target\":\"window:Mail/button:Send\"}}]}},{\"skill\":{\"name\":\"no-steps\"}}]}",
+  "segment_irreversible": [
+    "mail-out"
+  ],
+  "targets": [
+    {
+      "irreversible": true,
+      "target": "button:Send"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Sender"
+    },
+    {
+      "irreversible": false,
+      "target": "menuitem:File/menuitem:Format"
+    },
+    {
+      "irreversible": true,
+      "target": "menuitem:File/button:Format Disk"
+    },
+    {
+      "irreversible": false,
+      "target": "textbox:Postcode"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Place Order"
+    },
+    {
+      "irreversible": true,
+      "target": "button:SEND NOW"
+    },
+    {
+      "irreversible": true,
+      "target": "link:Share"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Shared folder"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Delete"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Delete-all"
+    },
+    {
+      "irreversible": true,
+      "target": "menuitem:Edit/menuitem:Remove line"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Sénd"
+    },
+    {
+      "irreversible": true,
+      "target": "button:2FA setup"
+    },
+    {
+      "irreversible": false,
+      "target": "button:"
+    },
+    {
+      "irreversible": true,
+      "target": "Send"
+    },
+    {
+      "irreversible": true,
+      "target": "a/b/c:Pay now:extra"
+    },
+    {
+      "irreversible": false,
+      "target": "menuitem:File/menuitem:Save As"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Open"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Sort order"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Empty Trash"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Empty"
+    },
+    {
+      "irreversible": false,
+      "target": "tab:Payments"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Pay"
+    },
+    {
+      "irreversible": true,
+      "target": "listitem:Post-it notes"
+    },
+    {
+      "irreversible": true,
+      "target": "button:post"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Unsubscribe me"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Close Account"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Close"
+    },
+    {
+      "irreversible": false,
+      "target": "button:x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x send"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Change Password"
+    },
+    {
+      "irreversible": true,
+      "target": "link:Publish"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Buy"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Buyer info"
+    },
+    {
+      "irreversible": false,
+      "target": "window:Mail/button:Send/text:Draft"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Transfer files"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Withdraw"
+    },
+    {
+      "irreversible": true,
+      "target": "menuitem:Tools/menuitem:Uninstall"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Wipe"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Erase"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Submit"
+    },
+    {
+      "irreversible": true,
+      "target": "button:MFA"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Tweet"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Donate"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Checkout"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Deactivate"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Format Drive"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Empty Recycle Bin"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Passcode"
+    },
+    {
+      "irreversible": true,
+      "target": "button:Credentials"
+    },
+    {
+      "irreversible": false,
+      "target": "button:Kill switch"
+    },
+    {
+      "irreversible": false,
+      "target": "button:PAYİ"
+    }
+  ]
+}

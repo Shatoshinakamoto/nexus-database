@@ -1044,6 +1044,75 @@ pub fn verify(p: &Pack, trusted: &[String], own_key: Option<&str>, policy: Polic
     Ok((h, v2))
 }
 
+/// ENW-12 / NXDB-58.W12: verbs a shared skill step may not target (pay, send, publish, delete, credentials). The SAME
+/// list and matching as P2P-AI `embodiedpack.IrreversibleWords` (Go), pinned by the shared vector
+/// `tests/data/enw12-irreversible-vectors.json`. Common harmless menu words are listed only as phrases.
+pub const IRREVERSIBLE_WORDS: &[&str] = &[
+    "send", "pay", "payment", "purchase", "buy", "checkout", "place order", "donate", "transfer", "withdraw",
+    "publish", "post", "tweet", "share", "submit",
+    "delete", "erase", "wipe", "remove", "uninstall", "format disk", "format drive", "empty trash", "empty recycle bin",
+    "password", "passcode", "credentials", "2fa", "mfa", "unsubscribe", "close account", "deactivate",
+];
+
+/// True when the visible name of the LAST selector element of `target` (`role:Name/role:Name`) contains an
+/// [`IRREVERSIBLE_WORDS`] entry as whole words ("Sender" and "Postcode" do not match). At most 32 words are read.
+pub fn target_irreversible(target: &str) -> bool {
+    let last = target.rsplit('/').next().unwrap_or(target);
+    let last = last.split_once(':').map_or(last, |(_, n)| n);
+    let lower = last.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit()))
+        .filter(|w| !w.is_empty())
+        .take(32)
+        .collect();
+    let joined = format!(" {} ", words.join(" "));
+    IRREVERSIBLE_WORDS.iter().any(|w| joined.contains(&format!(" {w} ")))
+}
+
+/// Names of the skills in a skills segment with a step whose target names an irreversible action (ENW-12). A
+/// segment that is not the expected shape, or has more than 4,096 skills or 512 steps in one skill, is an error
+/// (`bad_skills_segment`, fail closed, CWE-20).
+///
+/// # Security
+/// A shared skill is replayed by other people's agents: it must never pay, send, publish, delete or touch
+/// credentials (OWASP LLM06). This is a label check: icon-only buttons and other languages are not caught, so
+/// executors still classify each step's reversibility (sagas) and remote hands refuse irreversible steps.
+pub fn irreversible_skills(segment: &str) -> Result<Vec<String>, String> {
+    let bad = || err("bad_skills_segment");
+    let v: Value = serde_json::from_str(segment).map_err(|_| bad())?;
+    let skills = match v.get("skills") {
+        Some(Value::Array(a)) => a.as_slice(),
+        None | Some(Value::Null) => &[],
+        _ => return Err(bad()),
+    };
+    if skills.len() > 4096 {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    for s in skills {
+        let skill = s.get("skill");
+        let steps = match skill.and_then(|k| k.get("steps")) {
+            Some(Value::Array(a)) => a.as_slice(),
+            None | Some(Value::Null) => &[],
+            _ => return Err(bad()),
+        };
+        if steps.len() > 512 {
+            return Err(bad());
+        }
+        let hit = steps.iter().any(|st| {
+            st.get("action")
+                .and_then(|a| a.get("target"))
+                .and_then(Value::as_str)
+                .is_some_and(target_irreversible)
+        });
+        if hit {
+            let name = skill.and_then(|k| k.get("name")).and_then(Value::as_str).unwrap_or("");
+            out.push(name.to_string());
+        }
+    }
+    Ok(out)
+}
+
 /// Verifies and imports a pack into `body`. Segments absent from `p.segments` are skipped; `only` narrows further.
 /// The atlas goes first so imported skills find their screens.
 ///
@@ -1100,6 +1169,13 @@ pub fn import(
                 .is_some_and(|x| h.apps.iter().any(|a| a == x));
             if !app_ok {
                 rep.skills_skipped.push((name, err("bad_pack")));
+                continue;
+            }
+            // SECURITY: ENW-12 - a skill with a step that pays, sends, publishes, deletes or touches credentials is
+            // never imported from a pack (it would be replayed without the person).
+            let one = serde_json::json!({ "skills": [v] }).to_string();
+            if !irreversible_skills(&one).map(|b| b.is_empty()).unwrap_or(false) {
+                rep.skills_skipped.push((name, err("irreversible_step")));
                 continue;
             }
             match body.skill_import(v, true) {

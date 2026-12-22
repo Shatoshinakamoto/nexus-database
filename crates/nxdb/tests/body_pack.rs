@@ -590,3 +590,96 @@ fn nxdb_pack_vectors_verify_and_import() {
         assert_eq!((at.states_added, at.edges_added, rep.skills_added.len()), (5, 4, 1), "{name}");
     }
 }
+
+/// NXDB-58.W12 (ENW-12): the irreversible-step rule matches P2P-AI's Go `embodiedpack.IrreversibleSkills` on a shared
+/// vector (`tests/data/enw12-irreversible-vectors.json`, copied to P2P-AI `embodiedpack/testdata`). Regenerate with
+/// `NXDB_WRITE_ENW12_VECTORS=1 cargo test -p nxdb --test body_pack enw12` and copy the file when it changes.
+#[test]
+fn enw12_irreversible_vectors_match() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/enw12-irreversible-vectors.json");
+    if std::env::var_os("NXDB_WRITE_ENW12_VECTORS").is_some() {
+        let targets = [
+            "button:Send", "button:Sender", "menuitem:File/menuitem:Format", "menuitem:File/button:Format Disk",
+            "textbox:Postcode", "button:Place Order", "button:SEND NOW", "link:Share", "button:Shared folder",
+            "button:Delete", "button:Delete-all", "menuitem:Edit/menuitem:Remove line", "button:S\u{e9}nd",
+            "button:2FA setup", "button:", "Send", "a/b/c:Pay now:extra", "menuitem:File/menuitem:Save As",
+            "button:Open", "button:Sort order", "button:Empty Trash", "button:Empty", "tab:Payments", "button:Pay",
+            "listitem:Post-it notes", "button:post", "button:Unsubscribe me", "button:Close Account", "button:Close",
+            "button:x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x send", "button:Change Password",
+            "link:Publish", "button:Buy", "button:Buyer info", "window:Mail/button:Send/text:Draft",
+            "button:Transfer files", "button:Withdraw", "menuitem:Tools/menuitem:Uninstall", "button:Wipe",
+            "button:Erase", "button:Submit", "button:MFA", "button:Tweet", "button:Donate", "button:Checkout",
+            "button:Deactivate", "button:Format Drive", "button:Empty Recycle Bin", "button:Passcode",
+            "button:Credentials", "button:\u{212a}ill switch", "button:PAY\u{0130}",
+        ];
+        let rows: Vec<serde_json::Value> = targets
+            .iter()
+            .map(|t| serde_json::json!({"target": t, "irreversible": body_pack::target_irreversible(t)}))
+            .collect();
+        let seg = serde_json::json!({"skills": [
+            {"skill": {"name": "save-as", "steps": [{"action": {"kind": "click", "target": "button:Save As"}}]}},
+            {"skill": {"name": "mail-out", "steps": [
+                {"action": {"kind": "click", "target": "button:Compose"}},
+                {"action": {"kind": "click", "target": "window:Mail/button:Send"}}]}},
+            {"skill": {"name": "no-steps"}}
+        ]})
+        .to_string();
+        let doc = serde_json::json!({
+            "about": "NXDB-58.W12 / ENW-12 vectors: whole-word match of the last selector element's name against the \
+                      irreversible verb list (nexus-database body_pack::target_irreversible, P2P-AI \
+                      embodiedpack.IrreversibleSkills). `segment` is a skills segment; `segment_irreversible` its \
+                      offending skill names in order.",
+            "targets": rows,
+            "segment": seg,
+            "segment_irreversible": body_pack::irreversible_skills(&seg).unwrap(),
+            "bad_segments": ["{", "{\"skills\":{}}", "{\"skills\":[{\"skill\":{\"steps\":{}}}]}"],
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let rows = doc["targets"].as_array().unwrap();
+    assert!(rows.len() >= 50);
+    for r in rows {
+        let t = r["target"].as_str().unwrap();
+        assert_eq!(body_pack::target_irreversible(t), r["irreversible"].as_bool().unwrap(), "{t}");
+    }
+    let names = body_pack::irreversible_skills(doc["segment"].as_str().unwrap()).unwrap();
+    let want: Vec<String> = serde_json::from_value(doc["segment_irreversible"].clone()).unwrap();
+    assert_eq!(names, want);
+    assert_eq!(want, vec!["mail-out".to_string()]);
+    for b in doc["bad_segments"].as_array().unwrap() {
+        assert!(body_pack::irreversible_skills(b.as_str().unwrap()).is_err());
+    }
+}
+
+/// NXDB-58.W12: a pack whose skill sends something is signed and valid, but import skips that skill
+/// (`irreversible_step`) and keeps the rest; the atlas still imports.
+#[test]
+fn import_skips_a_skill_with_an_irreversible_step() {
+    let t = tmp("enw12-import");
+    let da = t.0.join("a");
+    let mut a = Body::create(&da).unwrap();
+    let ids: Vec<String> = [("Mail", vec!["Compose"]), ("Draft", vec!["Send"]), ("Sent", vec![])]
+        .iter()
+        .map(|(ti, bt)| a.observe_tree("ed", &screen(ti, bt)).unwrap().id)
+        .collect();
+    let steps = [act("click", "button:Compose"), act("click", "button:Send")];
+    for _ in 0..4 {
+        for (k, s) in steps.iter().enumerate() {
+            a.record(&ids[k], s, &ids[k + 1], true).unwrap();
+        }
+    }
+    a.skill_compile("mail-out", &ids[0], &ids[2], 3).unwrap();
+    let (k, _) = keys(&t.0.join("keys"), &da);
+    let p = body_pack::export(&a, &apps(), ExportOptions::default(), &k, None).unwrap();
+    let pk = vec![body_pack::public_key_hex(&k)];
+    let mut b = Body::create(&t.0.join("b")).unwrap();
+    let rep = body_pack::import(&mut b, &p, &pk, None, None, OFF).unwrap();
+    assert!(rep.skills_added.is_empty());
+    assert_eq!(rep.skills_skipped, vec![("mail-out".to_string(), "irreversible_step".to_string())]);
+    assert_eq!(rep.atlas.unwrap().states_added, 3);
+    // The commons server refuses the whole pack, as the P2P-AI gateway does.
+    let root = t.0.join("serve");
+    let body = serde_json::to_vec(&p).unwrap();
+    assert_eq!(nxdb::serve_packs::publish(&root, &body, OFF).unwrap_err(), "irreversible_step");
+}

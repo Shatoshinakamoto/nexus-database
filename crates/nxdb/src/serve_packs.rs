@@ -142,6 +142,15 @@ pub fn publish(root: &Path, body: &[u8], policy: Policy) -> Result<(PackSummary,
     if p.segments.is_empty() {
         return Err("bad_pack");
     }
+    // SECURITY: ENW-12 (NXDB-58.W12) - the commons serves packs that others replay automatically: a skill step that
+    // targets an irreversible action refuses the whole pack, as the P2P-AI gateway does (OWASP LLM06, fail closed).
+    if let Some(seg) = p.segments.get("skills") {
+        match body_pack::irreversible_skills(seg) {
+            Ok(bad) if bad.is_empty() => {}
+            Ok(_) => return Err("irreversible_step"),
+            Err(_) => return Err("bad_pack"),
+        }
+    }
     let sha = hex(&Sha256::digest(body));
     let summary = PackSummary {
         sha256: sha.clone(),

@@ -126,6 +126,21 @@ packs (flipped signatures, stripped or partial post-quantum fields, uppercase he
 extra keys), and the gateway's federation heads carry `pq_alg`, `pq_public_key`, `pq_signature` all together or not
 at all. Change the vector in both repos at the same time.
 
+### Irreversible steps are never imported or served (NXDB-58.W12, ENW-12)
+
+A shared skill is replayed by other people's agents without them. `body_pack::irreversible_skills` reads each skill
+step's target (`role:Name/role:Name`), takes the visible name of the LAST element and refuses the skill when a whole
+word or phrase of it is on `IRREVERSIBLE_WORDS` (send, pay, purchase, publish, post, share, submit, delete, remove,
+uninstall, password, credentials, 2fa, mfa, close account, deactivate, ...; harmless menu words such as "Format" only
+as phrases like "format disk"). `import` skips such a skill with `irreversible_step` (the atlas and other skills still
+import); `nxdb serve --packs` refuses the whole pack with HTTP 400 `irreversible_step`, as the P2P-AI gateway commons
+does. The list and matching are the same as P2P-AI `embodiedpack.IrreversibleSkills`, pinned by the shared vector
+`crates/nxdb/tests/data/enw12-irreversible-vectors.json` (52 targets incl. "Sender", "Postcode", Unicode case folds;
+regenerate with `NXDB_WRITE_ENW12_VECTORS=1 cargo test -p nxdb --test body_pack enw12`; P2P-AI copy in
+`P2P-AI-Nodes/Go/embodiedpack/testdata/`, Go test `TestNXDBIrreversibleVectors`). Limit: a label check only (icon-only
+buttons and other languages pass); executors still classify each step's reversibility from the saga journal and
+remote hands refuse irreversible steps.
+
 ## 3. How it is secure
 
 | Threat | Control | Standard |
