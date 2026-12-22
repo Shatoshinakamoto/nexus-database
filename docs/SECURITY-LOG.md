@@ -1,5 +1,15 @@
 # Security log
 
+## 2026-12-22 — Visual Lab: numbers come from a checked model, reader input is cleaned, bad models fail closed
+- **Type:** hardening
+- **CVE / CWE / advisory:** none (no CVE). CWE-20, CWE-22, CWE-79, CWE-209, CWE-400, CWE-754, CWE-829
+- **Severity:** not scored. No exploitable flaw was found. The old generic lab engines showed numbers that came from no measurement and no code, which misled readers
+- **Affected:** `site/assets/lab/studio-model.js`, `site/assets/lab/scenes/_structure_studio.js`, `site/assets/lab/scenes-gemini/_chart_studio.js`, `site/assets/lab/specs/`, `site/tools/labs.mjs`, `site/tools/check-labs.mjs`, `site/tools/check.mjs`, `site/tools/build.mjs`, `site/assets/lab/boot.js`
+- **What changed:** a lab is now one spec file with a model taken from the cited source code. Slider values are clamped to the slider's range and snapped to its step before the model sees them. Model output is type checked and cut to fixed limits. A model that throws or returns a wrong shape gives one fixed message with no error text. The checker refuses a spec that cites a path outside the repository, a file or name that does not exist, a wrong hand-worked example, a slider or case that changes nothing, or a spec that imports anything or names page, network, clock or random-number APIs. The command's `--only` value must be a plain lab id
+- **Why it is secure now:** input validation at the one place reader input enters a model (CWE-20, NIST SI-10, ASVS V5.1); text-only output under the site's same-origin script policy (CWE-79); confined, size-limited reads of cited files (CWE-22, CWE-400); fail closed without error detail (CWE-754, CWE-209); allow-listed lab ids and generated scene files compared byte for byte (CWE-829, SSDF PW.7). The purity check on specs is a lint, not a sandbox: specs stay reviewed repository code
+- **Accepted risk:** 55 labs still run on the old engines until they are converted or removed. A model is translated by hand, so a changed constant in the source is not detected automatically
+- **Verification:** `node --test site/tools/labs.test.mjs` (13 pass, 0 fail), `node site/tools/check-labs.mjs` (1 lab with a spec, 55 on an old engine, 0 problems), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems), gitleaks on the staged change (no leaks). Both views of the lab were opened in a headless browser at 1440 and 390 pixels wide: 5 steps each, no console errors, no overlapping labels, no sideways scrolling
+
 ## 2026-12-22 — Public site: deployments only for site changes (branch `site-live`), new workflow with a write token
 - **Type:** hardening
 - **CVE / CWE / advisory:** none. CWE-400 (deployment allowance used up by unrelated pushes), CWE-829 and CWE-78 (what may run with a write token), CWE-20 and CWE-22 (shape of the two inputs), CWE-345 (no rewrite of the published branch).

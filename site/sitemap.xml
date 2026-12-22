@@ -113,6 +113,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-dbpedia.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-fact-eval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-ecosystem.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-labs.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-live-workflow.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-vercel.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/body-affordance.html</loc></url>
@@ -166,6 +167,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/router.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/safeguard-detectors.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/safety-guards.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/features/site-visual-lab.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/sliced-sketch.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/snapshot-sharing.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/storage-planner.html</loc></url>
@@ -191,6 +193,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/placement-input.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/safeguard-terms.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/files/site-ecosystem.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/files/site-lab-specs.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-chunk-compression.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-physics-bounds.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/research/nxdb-relevance-floor.html</loc></url>

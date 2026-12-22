@@ -18,6 +18,8 @@ import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadEcosystem, ecoBar, ecoFooter, ecoHome, ecoCredits } from './ecosystem.mjs';
+import { loadSpecs, writeWrappers, labPageData } from './labs.mjs';
+import { validateSpec } from '../assets/lab/studio-model.js';
 
 const TOOLS_DIR = dirname(fileURLToPath(import.meta.url));
 const SITE_DIR = resolve(TOOLS_DIR, '..');
@@ -33,6 +35,17 @@ const hljs = req('highlight.js');
 const katex = req('katex');
 
 const LABS = JSON.parse(readFileSync(join(TOOLS_DIR, 'labs.json'), 'utf8'));
+
+// Visual Lab specs (site/assets/lab/specs/<id>.js): one file per lab holds its words, its sliders and a model
+// taken from the real source code. The two scene files of each lab are generated from it here, and the lab's
+// page text below comes from it too, so the page, both views and the checker (check-labs.mjs) cannot disagree.
+// SECURITY: only spec files with an allow-listed name are loaded (CWE-22, see labs.mjs); a spec that fails the
+// shape rules is ignored here and reported by check-labs.mjs, which check.mjs runs and fails on.
+writeWrappers(SITE_DIR);
+const LAB_SPECS = new Map();
+for (const entry of await loadSpecs(SITE_DIR)) {
+  if (entry.spec && validateSpec(entry.spec).length === 0) LAB_SPECS.set(entry.id, labPageData(entry.spec, REPO_URL));
+}
 
 let BUILD_COMMIT = 'HEAD';
 try {
@@ -149,10 +162,19 @@ const LAB_GROUP_ORDER = [
 // Deduplicate LABS defensively by slug while preserving order
 const seenLabSlugs = new Set();
 const UNIQUE_LABS = [];
+// A lab that has a spec takes its title, summary and formula from the spec; labs.json only keeps the order.
+const labEntry = (l) => {
+  const page = LAB_SPECS.get(l.slug) || null;
+  return { ...l, ...(page ? { title: page.title, desc: page.summary, formula: page.formula } : {}), page, group: classifyLab(l) };
+};
 for (const l of LABS) {
   if (seenLabSlugs.has(l.slug)) continue;
   seenLabSlugs.add(l.slug);
-  UNIQUE_LABS.push({ ...l, group: classifyLab(l) });
+  UNIQUE_LABS.push(labEntry(l));
+}
+// A spec with no row in labs.json is a new lab: it is listed after the others.
+for (const slug of LAB_SPECS.keys()) {
+  if (!seenLabSlugs.has(slug)) { seenLabSlugs.add(slug); UNIQUE_LABS.push(labEntry({ slug })); }
 }
 
 // Discover all Markdown files in nexus-database/docs/** + CLAUDE.md + README.md
@@ -1183,8 +1205,36 @@ ${groupedLabSectionsHtml}
 `;
 const labIdxEnriched = enrichHandHtml(labIndexBody);
 
+/**
+ * Page body for a lab that has a spec. Every word comes from the spec (escaped here, CWE-79) and every source
+ * link points at a file that check-labs.mjs has confirmed exists in this repository.
+ * @param {object} l One UNIQUE_LABS entry with a `page` (from labPageData).
+ * @returns {string} HTML for the page body.
+ */
+function specLabBody(l) {
+  const pg = l.page;
+  const chip = pg.status === 'on' ? 'chip-real' : (pg.status === 'planned' ? 'chip-req' : 'chip-warn');
+  const sources = pg.sources.map((src) =>
+    `<li><a rel="noopener noreferrer" href="${escAttr(src.url)}"><code>${esc(src.path)}</code></a>: ${src.symbols.map((y) => `<code>${esc(y)}</code>`).join(', ')}</li>`,
+  ).join('\n');
+  return `
+<h1>${esc(pg.title)}</h1>
+<p class="lead">${esc(pg.summary)}</p>
+<p><span class="chip ${chip}">${esc(pg.statusLabel)}</span> ${esc(pg.statusNote)}</p>
+<div class="lab-embed" data-lab-scene="${escAttr(l.slug)}"></div>
+${callout('plain', 'How to read this lab', `<p>The <strong>Claude view</strong> walks through the steps one at a time. The <strong>Gemini view</strong> charts the main number across the whole range of the first slider and marks your setting. Move a slider or pick another case and both views work the result out again. ${esc(pg.note)}</p>`)}
+<h2>Formula</h2>
+${codeBlock(pg.formula, 'text', 'Formula')}
+<h2>Where this is in the code</h2>
+<p>The model in this lab follows these files. The names after each file are the functions, types or constants it uses.</p>
+<ul>
+${sources}
+</ul>
+`;
+}
+
 const labScenePages = UNIQUE_LABS.map((l) => {
-  const body = `
+  const body = l.page ? specLabBody(l) : `
 <h1>${esc(l.title)}</h1>
 <p class="lead">${esc(l.desc)}</p>
 <div class="lab-embed" data-lab-scene="${escAttr(l.slug)}"></div>
