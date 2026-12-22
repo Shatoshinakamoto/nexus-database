@@ -40,34 +40,28 @@
 <h1>Detect Physical Disks, Probe Latency &amp; Plan Tiers</h1>
 
 <section class="step" data-step="1">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Map paths to physical disks (pdN)</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">1</span> Map paths to physical disks (pdN) <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Confirm whether two folders share the same underlying NVMe or sit on separate physical drives:</p>
-<div class="code" data-lang="sh" data-title="Physical Disk Detection"><div class="code-bar"><span>Physical Disk Detection</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb detect A:\nexus-tests
+<div class="code" data-lang="sh" data-title="Physical Disk Detection"><div class="code-title">Physical Disk Detection</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb detect A:\nexus-tests
 nxdb detect C:\Users
 nxdb detect D:\archive</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="2">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Run a bounded 64 MiB latency probe</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">2</span> Run a bounded 64 MiB latency probe <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Measure random 4 KiB p50/p95 seek latency and sequential throughput without exhausting SSD wear:</p>
-<div class="code" data-lang="sh" data-title="Bounded Latency Probe"><div class="code-bar"><span>Bounded Latency Probe</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb probe A:\nexus-tests\nxdb-probe.tmp</code></pre></div>
+<div class="code" data-lang="sh" data-title="Bounded Latency Probe"><div class="code-title">Bounded Latency Probe</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb probe A:\nexus-tests\nxdb-probe.tmp</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="3">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Generate a strain-guarded placement plan</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">3</span> Generate a strain-guarded placement plan <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Feed your workload datasets and discovered tiers into <code>nxdb plan</code> so random-access sketches never land on HDDs:</p>
-<div class="code" data-lang="sh" data-title="Tier Placement Plan"><div class="code-bar"><span>Tier Placement Plan</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb plan docs/fixtures/placement-input.json</code></pre></div>
+<div class="code" data-lang="sh" data-title="Tier Placement Plan"><div class="code-title">Tier Placement Plan</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb plan docs/fixtures/placement-input.json</code></pre></div>
   </div>
 </section>
 </article>
@@ -82,7 +76,7 @@ nxdb detect D:\archive</code></pre></div>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

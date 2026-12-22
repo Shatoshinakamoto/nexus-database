@@ -14,7 +14,7 @@
  */
 
 import { THREE, lerp, snap } from '../core.js';
-import { ARCHETYPES, validateSpec, cleanParams, runModel, panelSections } from '../studio-model.js';
+import { ARCHETYPES, validateSpec, cleanParams, runModel, panelSections, playerParams } from '../studio-model.js';
 
 /** The same four meanings on every lab, so colour always tells the reader the same thing. */
 const LEGEND = [
@@ -175,7 +175,7 @@ export function createStructureScene(rawSpec) {
     camera: { pos: [0, 1.9, 10.8], target: [0, 0.1, 0], fov: 43 },
     legend: LEGEND,
     modes: { label: 'Case', value: spec.modes[0].id, options: spec.modes.map((m) => ({ id: m.id, label: m.label })) },
-    params: spec.controls,
+    params: playerParams(spec),
 
     /**
      * Runs the model for the current sliders and returns one snapshot per step.

@@ -6,6 +6,7 @@
 | [commands/site-check-ecosystem.md](commands/site-check-ecosystem.md) | `site/tools/check-ecosystem.mjs`: checks the links between the NEXUS sites, offline or with `--live` |
 | [configuration/site-vercel.md](configuration/site-vercel.md) | `site/vercel.json`: which branches deploy, when a deployment is skipped, redirects and every security header |
 | [configuration/site-live-workflow.md](configuration/site-live-workflow.md) | `.github/workflows/site-live.yml`: moves the branch Vercel deploys, only when `site/` changed on `main` |
+| [features/site-home-and-roadmap.md](features/site-home-and-roadmap.md) | Home and roadmap pages of the documentation site: read from the plan, the studies and the sources, with a build that stops when a figure loses its source |
 | [features/site-visual-lab.md](features/site-visual-lab.md) | Visual Lab: labs that run a model taken from the code, with source links, an honest status and a checker |
 | [files/site-lab-specs.md](files/site-lab-specs.md) | `site/assets/lab/specs/<id>.js`: the lab spec format, every field and limit, and every lab that has a spec |
 | [commands/site-check-labs.md](commands/site-check-labs.md) | `site/tools/check-labs.mjs`: checks every lab's model, worked examples and cited source files |

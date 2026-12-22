@@ -40,34 +40,28 @@
 <h1>Configure Safety Guards &amp; Test Child-Safety Lock</h1>
 
 <section class="step" data-step="1">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: List active guards on nexus-runtime</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">1</span> List active guards on nexus-runtime <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Query <code>GET /v1/nexus/nxdb/guards</code> (or open the <a href="../examples/apps/guards-console/index.html">Safety Guards Console app</a>):</p>
-<div class="code" data-lang="sh" data-title="List Guards"><div class="code-bar"><span>List Guards</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>curl -s http://127.0.0.1:11436/v1/nexus/nxdb/guards | jq .</code></pre></div>
+<div class="code" data-lang="sh" data-title="List Guards"><div class="code-title">List Guards</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -s http://127.0.0.1:11436/v1/nexus/nxdb/guards | jq .</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="2">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Verify child_safety cannot be disabled (HTTP 403)</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">2</span> Verify child_safety cannot be disabled (HTTP 403) <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Attempt to toggle <code>child_safety</code> off and confirm the server returns <code>403 guard_locked</code>:</p>
-<div class="code" data-lang="sh" data-title="Verify 403 Lock"><div class="code-bar"><span>Verify 403 Lock</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>curl -i -X POST http://127.0.0.1:11436/v1/nexus/nxdb/guards \
+<div class="code" data-lang="sh" data-title="Verify 403 Lock"><div class="code-title">Verify 403 Lock</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -i -X POST http://127.0.0.1:11436/v1/nexus/nxdb/guards \
   -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
   -d <span class="hljs-string">&#x27;{&quot;action&quot;:&quot;set&quot;,&quot;guard&quot;:&quot;child_safety&quot;,&quot;enabled&quot;:false}&#x27;</span></code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="3">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Evaluate text against active safeguard detectors</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">3</span> Evaluate text against active safeguard detectors <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Run a pre-commit evaluation check via <code>action: "eval"</code>:</p>
-<div class="code" data-lang="sh" data-title="Evaluate Text"><div class="code-bar"><span>Evaluate Text</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/guards \
+<div class="code" data-lang="sh" data-title="Evaluate Text"><div class="code-title">Evaluate Text</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/guards \
   -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
   -d <span class="hljs-string">&#x27;{&quot;action&quot;:&quot;eval&quot;,&quot;text&quot;:&quot;Merkle root verification in NXDBPRT1 partitions.&quot;}&#x27;</span> | jq .</code></pre></div>
   </div>
@@ -84,7 +78,7 @@
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

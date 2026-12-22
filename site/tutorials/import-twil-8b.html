@@ -40,34 +40,28 @@
 <h1>Import &amp; Verify a GGUF Model (<code>NXDB-60</code>)</h1>
 
 <section class="step" data-step="1">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Check physics bounds for your CPU and GPU</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">1</span> Check physics bounds for your CPU and GPU <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Before importing, inspect the hardware decode speed ceiling computed by <code>nxdb bound</code>:</p>
-<div class="code" data-lang="sh" data-title="Roofline Check"><div class="code-bar"><span>Roofline Check</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb bound --model twil-8b --machine desktop-5900x
+<div class="code" data-lang="sh" data-title="Roofline Check"><div class="code-title">Roofline Check</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb bound --model twil-8b --machine desktop-5900x
 nxdb bound --model twil-8b --machine gpu-24gb</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="2">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Import the GGUF checkpoint into NXDB-60 partitions</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">2</span> Import the GGUF checkpoint into NXDB-60 partitions <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>On our Ryzen 9 5900X + NVMe <code>pd1</code> machine, importing <code>TwIL-8B-Q4_K_M-verbose.gguf</code> (5.35 GB) creates 43 partitions and 363 aligned tensor records in <strong>56.18 s</strong>:</p>
-<div class="code" data-lang="sh" data-title="Import Model"><div class="code-bar"><span>Import Model</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb model import A:\nexus-tests\twil\TwIL-8B-Q4_K_M-verbose.gguf A:\nexus-tests\twil-nxdb-model
+<div class="code" data-lang="sh" data-title="Import Model"><div class="code-title">Import Model</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model import A:\nexus-tests\twil\TwIL-8B-Q4_K_M-verbose.gguf A:\nexus-tests\twil-nxdb-model
 nxdb model show A:\nexus-tests\twil-nxdb-model</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="3">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Verify bit-exact SHA-256 &amp; Merkle root parity</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">3</span> Verify bit-exact SHA-256 &amp; Merkle root parity <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p><code>nxdb model verify</code> streams all 43 partitions concurrently and confirms <code>matches_source: true</code> in <strong>5.66 s</strong>:</p>
-<div class="code" data-lang="sh" data-title="Verify Integrity"><div class="code-bar"><span>Verify Integrity</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb model verify A:\nexus-tests\twil-nxdb-model</code></pre></div>
+<div class="code" data-lang="sh" data-title="Verify Integrity"><div class="code-title">Verify Integrity</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb model verify A:\nexus-tests\twil-nxdb-model</code></pre></div>
   </div>
 </section>
 </article>
@@ -82,7 +76,7 @@ nxdb model show A:\nexus-tests\twil-nxdb-model</code></pre></div>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

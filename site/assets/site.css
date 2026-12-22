@@ -53,6 +53,8 @@ code { font-size: .875em; background: var(--surface-2); border-radius: 5px; padd
 pre code { background: none; padding: 0; font-size: .86rem; overflow-wrap: normal; }
 /* A code block never makes the page wider than the screen: it scrolls inside its own box. A bare <pre> (one that
    is not inside a .code frame) also gets the code-block look. */
+/* A long file path in a link or a list breaks instead of making the page wider than a phone. */
+.prose li, .prose p { overflow-wrap: break-word; }
 .prose pre { max-width: 100%; overflow-x: auto; }
 .prose > pre { padding: 14px 16px; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.55; }
 kbd { font-size: .78em; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; padding: .05em .4em; background: var(--surface); }

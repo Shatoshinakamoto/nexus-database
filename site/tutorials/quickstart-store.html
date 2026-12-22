@@ -41,44 +41,36 @@
 <p>Tick each step below as you run it on your machine. Progress is stored locally in your browser.</p>
 
 <section class="step" data-step="1">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 1: Build the nxdb CLI in release mode</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">1</span> Build the nxdb CLI in release mode <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Compile the workspace binary (keep temporary build artifacts on a non-OS scratch directory if desired):</p>
-<div class="code" data-lang="sh" data-title="Build nxdb"><div class="code-bar"><span>Build nxdb</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>cargo build --release -p nxdb
+<div class="code" data-lang="sh" data-title="Build nxdb"><div class="code-title">Build nxdb</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">cargo build --release -p nxdb
 ./target/release/nxdb --<span class="hljs-built_in">help</span></code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="2">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 2: Create a sample JSONL corpus &amp; build partitions</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">2</span> Create a sample JSONL corpus &amp; build partitions <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Each input line provides a category/topic key, title, and text body. <code>nxdb store build</code> chunks, hashes, and indexes word-pair Bloom sketches:</p>
-<div class="code" data-lang="sh" data-title="Build Store"><div class="code-bar"><span>Build Store</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb store build docs/fixtures/sample-corpus.jsonl ./demo-store
+<div class="code" data-lang="sh" data-title="Build Store"><div class="code-title">Build Store</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store build docs/fixtures/sample-corpus.jsonl ./demo-store
 nxdb store stats ./demo-store</code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="3">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 3: Teach a live fact without rebuilding partitions</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">3</span> Teach a live fact without rebuilding partitions <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p><code>store teach</code> appends to the durable commit journal in ~1.4 ms and updates lazy edit tables immediately:</p>
-<div class="code" data-lang="sh" data-title="Live Teach"><div class="code-bar"><span>Live Teach</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb store teach ./demo-store <span class="hljs-string">&quot;systems/tokio&quot;</span> <span class="hljs-string">&quot;Tokio uses a multi-threaded work-stealing scheduler for async Rust tasks.&quot;</span></code></pre></div>
+<div class="code" data-lang="sh" data-title="Live Teach"><div class="code-title">Live Teach</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb store teach ./demo-store <span class="hljs-string">&quot;systems/tokio&quot;</span> <span class="hljs-string">&quot;Tokio uses a multi-threaded work-stealing scheduler for async Rust tasks.&quot;</span></code></pre></div>
   </div>
 </section>
 
 <section class="step" data-step="4">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step 4: Compose a cited 512-token context &amp; inspect routing</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">4</span> Compose a cited 512-token context &amp; inspect routing <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     <p>Run focal composition under a strict token budget and inspect why specific partitions were chosen:</p>
-<div class="code" data-lang="sh" data-title="Compose &amp; Explain"><div class="code-bar"><span>Compose &amp; Explain</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>nxdb compose ./demo-store <span class="hljs-string">&quot;How does Tokio schedule async Rust tasks?&quot;</span> --budget 512 --render
+<div class="code" data-lang="sh" data-title="Compose &amp; Explain"><div class="code-title">Compose &amp; Explain</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb compose ./demo-store <span class="hljs-string">&quot;How does Tokio schedule async Rust tasks?&quot;</span> --budget 512 --render
 nxdb explain ./demo-store <span class="hljs-string">&quot;How does Tokio schedule async Rust tasks?&quot;</span></code></pre></div>
   </div>
 </section>
@@ -94,7 +86,7 @@ nxdb explain ./demo-store <span class="hljs-string">&quot;How does Tokio schedul
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

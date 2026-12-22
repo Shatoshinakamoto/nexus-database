@@ -6,18 +6,22 @@
  *          `/` search dialog (`assets/search-index.json`), copyable/tabbed code blocks,
  *          interactive tutorial checklists, 56 grouped Dual-Engine 3D Visual Labs,
  *          rendered repository Markdown docs (docs/.../*.md), benchmarks, TestHistory,
- *          and live-parsed Roadmap of `nexus-engine-docs` and `p2p-ai-docs`.
+ *          and a Roadmap page made from the plan (roadmap.mjs). The home page text is in home.mjs.
  * Security:
  *   - CWE-79: repository Markdown renders with `html: false`; all attributes/titles escaped.
  *   - Strict CSP (`script-src 'self'; style-src 'self'`): zero inline `<script>`, zero
  *     `<style>`, zero `style="..."`, zero inline event handlers; math renders to MathML.
+ *   - CWE-200: every page and the search index are written through hidePrivate() (ecosystem.mjs), so the name of a
+ *     private repository in a source document does not reach the public site.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadEcosystem, ecoBar, ecoFooter, ecoHome, ecoCredits } from './ecosystem.mjs';
+import { loadEcosystem, ecoBar, ecoFooter, ecoHome, ecoCredits, hidePrivate } from './ecosystem.mjs';
+import { loadPlan, countRows, planHtml, LIBRARY_ONLY } from './roadmap.mjs';
+import { homeHtml, checkMeasured, countRustTests } from './home.mjs';
 import { loadSpecs, writeWrappers, labPageData } from './labs.mjs';
 import { validateSpec } from '../assets/lab/studio-model.js';
 
@@ -66,7 +70,7 @@ const ECO_ID = 'database';
 
 const SITE_CFG = {
   name: 'NEXUS Database',
-  description: 'Storage-aware Rust knowledge, model-container, and embodied-memory database (nxdb) with Merkle partitions, physical-disk wear budgets, locked child-safety guards, and 56 interactive 3D Visual Labs.',
+  description: 'NEXUS Database (nxdb) keeps documents, language models and the memory of agents in partition files, reads only the files a question needs and checks every block it reads against a hash.',
   repo: REPO_URL,
   nav: [
     { title: 'Learn', url: 'learn/index.html', match: 'learn' },
@@ -117,9 +121,11 @@ function highlightCode(code, lang) {
 }
 function codeBlock(code, lang = 'sh', title = '') {
   const label = title || lang || 'code';
-  return `<div class="code" data-lang="${escAttr(lang)}"${title ? ` data-title="${escAttr(title)}"` : ''}>` +
-    `<div class="code-bar"><span>${esc(label)}</span><button class="btn btn-small" type="button" data-copy>Copy</button></div>` +
-    `<pre><code>${highlightCode(code.trim(), lang)}</code></pre></div>`;
+  // Same markup as the NEXUS Engine site, so the shared style sheet and copy button fit (assets/site.css, site.js).
+  return `<div class="code" data-lang="${escAttr(lang)}" data-title="${escAttr(label)}">` +
+    (title ? `<div class="code-title">${esc(title)}</div>` : '') +
+    `<button class="copy" type="button" data-copy aria-label="Copy code">Copy</button>` +
+    `<pre><code class="hljs">${highlightCode(code.trim(), lang)}</code></pre></div>`;
 }
 function callout(kind, title, bodyHtml) {
   return `<aside class="callout ${escAttr(kind)}"><p class="callout-title">${esc(title)}</p><div class="callout-body">${bodyHtml}</div></aside>`;
@@ -475,19 +481,11 @@ ${scripts}
 `;
 }
 
-// Parse roadmap rows from docs/roadmap/NXDB-ARCHITECTURE-PLAN.md for live Roadmap & stats
-const roadmapMd = readFileSync(join(REPO_DIR, 'docs/roadmap/NXDB-ARCHITECTURE-PLAN.md'), 'utf8');
-const roadmapRows = [];
-for (const line of roadmapMd.split(/\r?\n/)) {
-  const m = line.match(/^\|\s*`?((?:NXDB|TWL)-[A-Za-z0-9._*-]+)`?\s*\|\s*([^|]+)\|\s*([^|]+)\|/);
-  if (m) {
-    roadmapRows.push({
-      id: m[1].trim(),
-      scope: m[2].replace(/`/g, '').trim(),
-      status: m[3].replace(/\*\*/g, '').replace(/`/g, '').trim(),
-    });
-  }
-}
+// The rows of the plan, read by column name and with remarks where a part has no caller yet (roadmap.mjs).
+const roadmapRows = loadPlan(REPO_DIR);
+const PLAN_COUNTS = countRows(roadmapRows);
+// Every measured figure of the home page must still stand in the document it comes from, or the build stops here.
+checkMeasured(REPO_DIR);
 
 // Count benchmark JSON files under docs/research/data
 function countJsonFiles(dir) {
@@ -515,9 +513,7 @@ function linkPrevNext(list) {
 function tutorialSteps(steps) {
   return steps.map((st, i) => `
 <section class="step" data-step="${i + 1}">
-  <div class="step-head">
-    <label class="step-check"><input type="checkbox" data-step-check> <span>Step ${i + 1}: ${esc(st.title)}</span></label>
-  </div>
+  <h3 class="step-title"><span class="step-num">${i + 1}</span> ${esc(st.title)} <label class="step-done"><input type="checkbox" data-step-check> done</label></h3>
   <div class="step-body">
     ${st.body}
   </div>
@@ -528,101 +524,20 @@ const ALL_PAGES = [];
 const SIDEBARS = {};
 
 /* ============================================================================
- * 1. HOME PAGE (Wide layout, hero, stats bar, cards, invariants, ecosystem)
+ * 1. HOME PAGE (text and measured figures: home.mjs)
  * ========================================================================== */
 ALL_PAGES.push({
   url: 'index.html',
-  title: 'Storage-Aware Knowledge, Model & Embodied Memory Engine',
+  title: 'A database for knowledge, models and the memory of agents',
   description: SITE_CFG.description,
   layout: 'wide',
   section: '',
-  keywords: 'nxdb nexus database merkle partition wear budget router sketch composer twil-8b',
-  html: `
-<div class="hero">
-  <h1>Route millions of facts and multi-gigabyte models at storage-physics speed</h1>
-  <p class="lead"><strong>NEXUS Database (<code>nxdb</code>)</strong> is a standalone Rust knowledge, model-container, and embodied-memory engine built from disk physics up: queries branch across Merkle-verified <code>NXDBPRT1</code> partitions in milliseconds, physical-disk wear budgets protect your NVMe TBW, and locked child-safety guards sit outside model weights.</p>
-  <div class="hero-actions">
-    <a href="tutorials/quickstart-store.html">Start tutorial</a>
-    <a href="examples/index.html">Run a browser example</a>
-    <a href="lab/index.html">Explore ${UNIQUE_LABS.length} 3D Visual Labs</a>
-    <a href="api/index.html">CLI, MCP &amp; HTTP API</a>
-  </div>
-</div>
-
-<div class="stats">
-  <span class="stat"><b>297</b> Rust tests passing (296 lib + 1 CLI E2E, 0 failed)</span>
-  <span class="stat"><b>1,652,200</b> Universal Expansion goals (<code>8,261,000</code> across 5 repos)</span>
-  <span class="stat"><b>${UNIQUE_LABS.length}</b> interactive 3D Visual Labs</span>
-  <span class="stat"><b>${REPO_DOC_SOURCES.length}</b> published repo documents</span>
-  <span class="stat"><b>${BENCH_JSON_COUNT}</b> archived benchmark data files</span>
-  <span class="stat"><b>105&times;</b> faster 241k DBpedia build vs catdb</span>
-  <span class="stat"><b>99.1%</b> known-item routed hit rate</span>
-</div>
-
-${callout('plain', 'What NEXUS Database is, in plain English', '<p>Instead of loading a giant monolithic index into RAM or hammering spinning disks with random reads, <code>nxdb</code> splits knowledge corpora, model tensors (<code>NXDB-60</code>), and agent embodied memory (<code>NXDB-58.*</code>) into compact, SHA-256 Merkle-verified partition files. A bit-sliced word-pair sketch routes each question straight to the handful of partitions that matter, composes cited sentences within your exact token budget, and enforces per-physical-disk daily write-wear limits.</p>')}
-
-<h2>Choose your path</h2>
-<div class="cards">
-  <a class="card" href="tutorials/quickstart-store.html"><span class="card-kicker">New here</span><span class="card-title">Build, teach, compose &amp; explain a store</span><span class="card-text">Create your first Merkle-verified store, teach live edits without full rebuilds, and compose token-budgeted citations.</span></a>
-  <a class="card" href="learn/index.html"><span class="card-kicker">Architecture</span><span class="card-title">Learn how NXDB works</span><span class="card-text">Deep guides on storage physics rooflines, bit-sliced NVMe sketches, calibrated escalation, wear ledgers, and safety guards.</span></a>
-  <a class="card" href="lab/index.html"><span class="card-kicker">Dual 3D Engine</span><span class="card-title">Visual Lab (${UNIQUE_LABS.length} 3D scenes)</span><span class="card-text">Step through 8 distinct Three.js 3D archetypes — storage tiers, branch trees, tensor grids, hash-chain journals, and torus guard shields — in Claude &amp; Gemini modes.</span></a>
-  <a class="card" href="api/index.html"><span class="card-kicker">Integrator</span><span class="card-title">CLI, MCP &amp; HTTP API</span><span class="card-text">Complete reference for <code>nxdb</code> subcommands, <code>nxdb mcp</code> JSON-RPC tools, <code>nxdb serve</code> snapshots, and <code>/v1/nexus/nxdb/*</code> routes.</span></a>
-  <a class="card" href="examples/index.html"><span class="card-kicker">Runnable Code</span><span class="card-title">Examples &amp; Browser Apps</span><span class="card-text">Copy-paste workflows for TwIL-8B GGUF import, MCP stdio integration, and live loopback web consoles.</span></a>
-  <a class="card" href="benchmarks/index.html"><span class="card-kicker">Measured</span><span class="card-title">Benchmarks (${BENCH_JSON_COUNT} JSON runs)</span><span class="card-text">241k DBpedia (20 s build, 94/100 chat eval), 1.4 ms commit journal writes, TwIL-8B 5.66 s SHA-256 verify, and RX 7900 XT GPU parity.</span></a>
-  <a class="card" href="reference/index.html"><span class="card-kicker">Full Specs</span><span class="card-title">Reference (${REPO_DOC_SOURCES.length} docs)</span><span class="card-text">Every feature spec, binary file format, CLI benchmark doc, research report, and 12 design perspectives rendered directly from the repo.</span></a>
-  <a class="card" href="roadmap/index.html"><span class="card-kicker">Status</span><span class="card-title">Roadmap (${roadmapRows.length} rows + 1,652,200 Universal)</span><span class="card-text">Live status table parsed from <code>NXDB-ARCHITECTURE-PLAN.md</code> (<code>NXDB-0..66</code>, <code>NXDB-20</code>, <code>NXDB-58.*</code>, <code>TWL-1..10</code>) plus Wave 1–3 &amp; Bandwidth/NorthPole Universal Expansion matrices.</span></a>
-</div>
-
-<h2>What makes NEXUS Database different</h2>
-<table>
-  <thead><tr><th>Capability</th><th>What it does for you</th><th>Measured proof in this repository</th></tr></thead>
-  <tbody>
-    <tr><td><a href="learn/storage-physics.html">Storage-physics tier planner</a></td><td>Detects shared physical disks (<code>pdN</code>), benchmarks random p95 latency, and keeps random seeks off spinning HDDs</td><td>Windows PC check: NVMe <code>pd1</code> <code>997 &mu;s</code> p50 vs HDD <code>pd0</code> <code>13,815.9 &mu;s</code> p95 (<code>avoid_random: true</code>)</td></tr>
-    <tr><td><a href="learn/branch-router.html">Bit-sliced NVMe sketch router</a></td><td>Routes across thousands of partitions in milliseconds even when sketches spill out of RAM</td><td>241k DBpedia: <strong>99.1%</strong> known-item hit (vs 54.9% catdb), <strong>4.9 ms</strong> p50 NVMe bit-sliced lookup</td></tr>
-    <tr><td><a href="learn/focal-composer.html">Focal context composer</a></td><td>Selects high-signal sentences within exact token budgets with Merkle root citations + 1-shot calibrated escalation</td><td>Chat hook evaluation (<code>NXDB-39</code>): <strong>94/100</strong> accuracy vs 57/100 baseline</td></tr>
-    <tr><td><a href="learn/wear-budgets.html">Commit journal &amp; TBW wear ledger</a></td><td>Appends sub-2 ms durable journal edits and refuses unbudgeted disk amplification before SSD wear limits are exceeded</td><td><code>NXDB-38e..j</code>: <strong>1.4 ms</strong> p50 one-shot <code>teach</code> / <code>remember</code> commit</td></tr>
-    <tr><td><a href="learn/model-schema.html">Native model container (<code>NXDB-60</code>)</a></td><td>Losslessly imports GGUF / safetensors into aligned, key-addressed, SHA-256 Merkle-verified partitions</td><td><code>TwIL-8B-Q4_K_M</code> (5.35 GB &rarr; 43 partitions, 363 tensors): imported in <strong>56.18 s</strong>, verified bit-exact in <strong>5.66 s</strong></td></tr>
-    <tr><td><a href="learn/safety-guards.html">Locked child-safety &amp; switchable guards</a></td><td>Keeps safety policy transparent and inspectable outside model weights while permanently locking <code>child_safety</code></td><td><code>POST /v1/nexus/nxdb/guards</code> returns <code>403 guard_locked</code> on any attempt to disable child safety</td></tr>
-  </tbody>
-</table>
-
-<h2>Talk to NXDB from CLI, MCP, or HTTP</h2>
-<div data-tabs>
-${codeBlock(`# 1. Detect physical disk class & build a routed Merkle store
-nxdb detect A:\\nexus-tests
-nxdb store build corpus.jsonl ./my-store
-
-# 2. Teach live knowledge & compose a cited 512-token focal context
-nxdb store teach ./my-store "rust/tokio" "Tokio schedules async tasks across a work-stealing thread pool."
-nxdb compose ./my-store "How does Tokio schedule tasks?" --budget 512 --render
-
-# 3. Import & bit-exact verify a 5.35 GB GGUF model in NXDB-60 format
-nxdb model import TwIL-8B-Q4_K_M-verbose.gguf ./twil-nxdb
-nxdb model verify ./twil-nxdb`, 'sh', 'CLI (nxdb)')}
-${codeBlock(`# Launch JSON-RPC 2.0 MCP server over stdio (read-only by default; pass --allow-write for edits)
-nxdb mcp --store ./my-store --body ./agent-body
-
-# Example JSON-RPC request on stdin:
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nxdb_compose","arguments":{"query":"Tokio scheduler","budget":512}}}`, 'sh', 'MCP Server (stdio)')}
-${codeBlock(`// Query NXDB guards & operations mounted on local nexus-runtime (port 11436)
-const guards = await fetch('http://127.0.0.1:11436/v1/nexus/nxdb/guards', {
-  headers: { Authorization: 'Bearer ' + localToken },
-}).then((r) => r.json());
-
-// Or query a read-only NXDB snapshot server (nxdb serve --listen 127.0.0.1:7440)
-const snap = await fetch('http://127.0.0.1:7440/v1/snapshot/query', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ query: 'Tokio work-stealing runtime', budget: 512 }),
-}).then((r) => r.json());`, 'js', 'HTTP (Runtime & Snapshot)')}
-</div>
-
-${callout('honest', 'About the numbers on this site', `<p>Built from commit <code>${esc(BUILD_COMMIT)}</code> (${BUILD_DATE}). Every benchmark figure on this site comes from repeatable measurements stored in <a href="reference/index.html"><code>docs/research/</code></a> (${BENCH_JSON_COUNT} JSON runs) and live Windows PC hardware checks (Ryzen 9 5900X, 96 GB RAM, Radeon RX 7900 XT Vulkan, NVMe <code>pd1</code> + HDD <code>pd0</code>). As documented in <a href="learn/storage-physics.html">Storage Physics</a>, splitting files never violates memory-bandwidth physics — <code>nxdb bound</code> prints the exact mathematical speed ceiling for every machine and model.</p>`)}
-
-<h2>The NEXUS Ecosystem</h2>
-<p>NEXUS Database is the storage, knowledge and memory layer of the NEXUS family. Each sister project has its own documentation site with its own visual lab, tutorials and roadmap, and its own public repository. The list below is built from one shared file, so all four sites show the same links.</p>
-${ecoHome(ECO, ECO_ID, '')}
-`,
+  keywords: 'nxdb nexus database partition hash store compose teach router mcp gguf agent memory wear guard',
+  html: homeHtml({
+    labs: UNIQUE_LABS.length, docs: REPO_DOC_SOURCES.length, benchFiles: BENCH_JSON_COUNT, rustTests: countRustTests(REPO_DIR),
+    plan: PLAN_COUNTS, libraryOnly: Object.keys(LIBRARY_ONLY).length, commit: BUILD_COMMIT, date: BUILD_DATE,
+    eco: ecoHome(ECO, ECO_ID, ''), callout, codeBlock,
+  }),
 });
 
 /* ============================================================================
@@ -1634,80 +1549,36 @@ ALL_PAGES.push(
 );
 
 /* ============================================================================
- * 10. ROADMAP SECTION (Live parsed from docs/roadmap/NXDB-ARCHITECTURE-PLAN.md)
+ * 10. ROADMAP SECTION (rows of docs/roadmap/NXDB-ARCHITECTURE-PLAN.md, read by roadmap.mjs)
  * ========================================================================== */
-const doneCount = roadmapRows.filter((r) => /proven|built|done|verified|pass|complete/i.test(r.status)).length;
-const protoCount = roadmapRows.filter((r) => /prototype|partial|active|in progress/i.test(r.status)).length;
-
-const roadmapTableHtml = roadmapRows.map((r) =>
-  `<tr><td><code>${esc(r.id)}</code></td><td>${esc(r.scope)}</td><td>${esc(r.status)}</td></tr>`,
-).join('\n');
-
-const traceFile = join(REPO_DIR, 'docs/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.md');
-let traceRowsHtml = '';
-if (existsSync(traceFile)) {
-  const txt = readFileSync(traceFile, 'utf8').replace(/\r\n/g, '\n');
-  for (const line of txt.split('\n')) {
-    const m = /^\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|\s*`([0-9a-f]+)`\s*\|\s*([^|]+?)\s*\|$/.exec(line);
-    if (m) {
-      traceRowsHtml += `<tr><td><code>${esc(m[1])}</code></td><td>${esc(m[2])}</td><td><code>${esc(m[3])}</code></td><td>${esc(m[4])}</td></tr>`;
-    }
-  }
-}
-
+const PLAN_URL = '../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html';
+// The generated idea lists. They are linked without a number: a number would look like finished work.
+const IDEA_LISTS = REPO_DOC_SOURCES.filter((f) => /^docs\/roadmap\/UNIVERSAL-(?!SOURCE)[A-Z0-9-]+\.md$/.test(f));
 const roadmapBody = `
-<h1>Roadmap &amp; Build Status</h1>
-<p>Parsed at build time directly from <a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html"><code>docs/roadmap/NXDB-ARCHITECTURE-PLAN.md</code></a> and <a href="../reference/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.html"><code>docs/roadmap/UNIVERSAL-SOURCE-TRACEABILITY.md</code></a>.</p>
+<h1>Roadmap and status</h1>
+<p>This page is made from the <a href="${PLAN_URL}">architecture plan</a> each time the site is built. "Built" means that the plan marks the row as built. Where the code shows less than the plan says, a remark stands under the row.</p>
+${planHtml(roadmapRows, PLAN_URL)}
 
-<div class="stats">
-  <span class="stat"><b>${roadmapRows.length}</b> tracked <code>NXDB-*</code> / <code>TWL-*</code> rows</span>
-  <span class="stat"><b>${doneCount}</b> proven / built / verified</span>
-  <span class="stat"><b>${protoCount}</b> prototype / active</span>
-  <span class="stat"><b>297</b> passing Rust tests (296 lib + 1 CLI E2E)</span>
-  <span class="stat"><b>1,652,200</b> Universal Expansion goals (<code>8,261,000</code> ecosystem)</span>
-</div>
+<h2 id="idea-lists">Generated idea lists</h2>
+${callout('honest', 'These lists are not finished work', `<p>The repository also holds long lists of ideas that a program wrote by combining topics. An <strong>audit of 2026-12-19</strong> found that "verified" in them only means that the rows were counted, not that anything was built. This page therefore shows no totals of them. What is really built is in the tables above.</p>`)}
+<ul>${IDEA_LISTS.map((f) => `<li><a href="../${escAttr(DOC_URL_MAP.get(f))}"><code>${esc(f)}</code></a></li>`).join('\n')}</ul>
 
-<h2>Universal Expansion Matrices &amp; Wave 1–5 Full-Stack Additions (1,652,200 goals)</h2>
-<table>
-  <thead><tr><th>Expansion Wave / Matrix</th><th>Goals</th><th>Key Capabilities &amp; CLI Wiring</th><th>Status</th></tr></thead>
-  <tbody>
-    <tr><td><strong>Wave 1 · 10K / 100K / 500K Matrices</strong></td><td>622,200</td><td>Domains D01–D12 verified by <code>universal_matrix.rs</code>, <code>NXDB-20</code> on-disk <code>catdb-bridge</code>, atomic <code>topic-guard</code></td><td>Verified (<code>0</code> failures)</td></tr>
-    <tr><td><strong>Wave 2 · Ecosystem Failsafe Mesh</strong></td><td>510,000</td><td>Decentralized Merkle sync with mutual opt-in central fallback (<code>decentralized_sync_and_interop.rs</code>)</td><td>Implemented &amp; Tested</td></tr>
-    <tr><td><strong>Wave 3 · Polyglot Replication &amp; Dream Store</strong></td><td>510,000</td><td>Zero-port-forward Merkle replication &amp; TandemForge Dreaming checkpoints (<code>polyglot_replication_and_dream_store.rs</code>)</td><td>Implemented &amp; Tested</td></tr>
-    <tr><td><strong>Bandwidth Physics &amp; NorthPole/Colibri (Rounds 1–2)</strong></td><td>10,000</td><td>4 KiB page-aligned <code>NXENGM01</code> Cold-NVMe Engram store (<code>engram_nvme_table.rs</code>), <code>bandwidth-plan</code>, <code>nxdb engram put|get|inspect</code></td><td>Implemented &amp; CLI-Wired (<code>v0.1.0-alpha.5</code>)</td></tr>
-  </tbody>
-</table>
-
-${traceRowsHtml ? `<h2>Audited Wave 1–5 Production Modules (<code>UNIVERSAL-SOURCE-TRACEABILITY.md</code>)</h2>
-<table>
-  <thead><tr><th>Module</th><th>LOC</th><th>SHA-256 (16)</th><th>Audit Status</th></tr></thead>
-  <tbody>${traceRowsHtml}</tbody>
-</table>` : ''}
-
-<h2>All Tracked NXDB Architecture Rows (${roadmapRows.length})</h2>
-<table>
-  <thead><tr><th>Row ID</th><th>Subsystem / Scope</th><th>Recorded Status</th></tr></thead>
-  <tbody>
-    ${roadmapTableHtml}
-  </tbody>
-</table>
-
-<h2 id="build">Site Build Stamp</h2>
+<h2 id="build">Site build</h2>
 <ul>
-  <li><strong>Repository:</strong> <a rel="noopener noreferrer" href="${REPO_URL}">${REPO_URL}</a></li>
-  <li><strong>Git Commit:</strong> <code>${esc(BUILD_COMMIT)}</code> (${BUILD_DATE})</li>
-  <li><strong>Generated Pages:</strong> ${ALL_PAGES.length + 1} HTML pages + 2 loopback browser apps + <code>assets/search-index.json</code> + <code>sitemap.xml</code></li>
-  <li><strong>Content-Security-Policy:</strong> <code>default-src 'self'; script-src 'self'; style-src 'self'</code> (verified by <code>site/tools/check.mjs</code>)</li>
+  <li>Repository: <a rel="noopener noreferrer" href="${REPO_URL}">${REPO_URL}</a></li>
+  <li>Commit: <code>${esc(BUILD_COMMIT)}</code> (${BUILD_DATE})</li>
+  <li>Pages: ${ALL_PAGES.length + 1}, with a search index that runs in your browser</li>
+  <li>The site loads nothing from other servers and runs no inline script. <code>site/tools/check.mjs</code> checks this before each merge.</li>
 </ul>
 `;
 const roadmapEnriched = enrichHandHtml(roadmapBody);
 SIDEBARS.roadmap = [
   {
-    title: 'Roadmap & Plans',
+    title: 'Roadmap',
     open: true,
     items: [
-      { title: 'Roadmap Status Summary', url: 'roadmap/index.html' },
-      { title: 'Full NXDB Architecture Plan', url: 'reference/roadmap/NXDB-ARCHITECTURE-PLAN.html' },
+      { title: 'Status of every row', url: 'roadmap/index.html' },
+      { title: 'Full plan', url: 'reference/roadmap/NXDB-ARCHITECTURE-PLAN.html' },
       { title: 'Changelog', url: 'reference/CHANGELOG.html' },
       { title: 'Security Log', url: 'reference/SECURITY-LOG.html' },
     ],
@@ -1716,7 +1587,7 @@ SIDEBARS.roadmap = [
 ALL_PAGES.push({
   url: 'roadmap/index.html',
   title: 'Roadmap & Status',
-  description: `Live roadmap status across ${roadmapRows.length} NXDB-*, NXDB-58.*, TWL-*, and NXDB-PC-* engineering rows.`,
+  description: `What is built, partly built and open in NEXUS Database: ${PLAN_COUNTS.total} rows of the plan with their status.`,
   section: 'roadmap',
   layout: 'doc',
   crumbs: [{ title: 'Roadmap' }],
@@ -1751,7 +1622,8 @@ for (const pg of ALL_PAGES) {
   const fullOut = join(SITE_DIR, pg.url);
   mkdirSync(dirname(fullOut), { recursive: true });
   const groups = SIDEBARS[pg.section] || [];
-  writeFileSync(fullOut, renderPage(pg, groups), 'utf8');
+  // SECURITY: every page goes through hidePrivate(), so no source document can put a private name on the site (CWE-200).
+  writeFileSync(fullOut, hidePrivate(renderPage(pg, groups)), 'utf8');
 
   const headings = (pg.toc || []).map((e) => e.text).join(' ');
   const bodyPlain = pg.plainText || stripTags(pg.html);
@@ -1766,7 +1638,7 @@ for (const pg of ALL_PAGES) {
   });
 }
 
-writeFileSync(join(SITE_DIR, 'assets/search-index.json'), JSON.stringify(searchIndex), 'utf8');
+writeFileSync(join(SITE_DIR, 'assets/search-index.json'), hidePrivate(JSON.stringify(searchIndex)), 'utf8');
 
 const allUrls = [
   ...ALL_PAGES.map((p) => p.url),

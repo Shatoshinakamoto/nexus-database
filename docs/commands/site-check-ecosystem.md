@@ -12,6 +12,7 @@ Fails when this site and its sister sites no longer fit together:
 | promises | a page this site promises in the manifest is missing from `site/` |
 | targets | a link to another NEXUS site goes to a page that site did not promise (its home page, a promised page and pages inside a promised folder are allowed), or a page links to this site by its full address instead of a relative link |
 | private | a link goes to a repository of the project's GitHub account that is not on the public allow-list |
+| names | a published page or data file (`.html`, `.json`) names a private NEXUS repository in its text. The message names the file, not the name |
 | live (only with `--live`) | another site answers anything but 200 for a page this site links to, or for a page it promises |
 
 ## Synopsis
@@ -33,7 +34,7 @@ There are no short forms. An unknown flag is ignored.
 | Exit code | Meaning |
 |---|---|
 | 0 | no problem |
-| 1 | at least one problem, each printed as `kind<TAB>file<TAB>message`; `kind` is `ecosystem` for the three offline rules and `live` for a network answer |
+| 1 | at least one problem, each printed as `kind<TAB>file<TAB>message`; `kind` is `ecosystem` for the four offline rules and `live` for a network answer |
 | 2 | `--site` is missing or not a valid id |
 
 Environment variables: none are read. Output: one line per problem, then a summary line such as
@@ -62,7 +63,10 @@ node site/tools/check-ecosystem.mjs --site database --live
 
 # Advanced: machine-readable result, and proof that the shared files match the other repositories
 node site/tools/check-ecosystem.mjs --site database --json > ecosystem-check.json
-sha256sum site/tools/ecosystem.json site/tools/ecosystem.mjs site/tools/check-ecosystem.mjs
+sha256sum site/tools/ecosystem.json site/tools/ecosystem.mjs site/tools/ecosystem.test.mjs site/tools/check-ecosystem.mjs
+
+# Tests of the four rules and of the name rule (no network, writes only to a temporary folder)
+node --test site/tools/ecosystem.test.mjs
 ```
 
 ## Troubleshooting
@@ -73,6 +77,7 @@ sha256sum site/tools/ecosystem.json site/tools/ecosystem.mjs site/tools/check-ec
 | `links to a page the ... site does not promise in ecosystem.json` | Link to a promised page instead, or add the page to that site's `paths`. |
 | `absolute link to this site itself (use a relative link)` | Use a relative link, so the page also works in a local preview. |
 | `links to a repository that is not on the public list` | Remove the link. If the repository is public and should be linked, add it to `PUBLIC_REPOS` (see the manifest page). |
+| `names a private repository: write this file through hidePrivate() in the builder` | A builder writes this file without the shared rule. Pass its text through `hidePrivate()` from `ecosystem.mjs`, or remove the name from a page written by hand. |
 | `<address> answered 404` | The other site has not deployed that page yet, or its Vercel Root Directory is wrong. |
 | `<address> answered unreachable` or `timeout` | No outbound HTTPS from this machine. Run it where the sites can be reached. |
 

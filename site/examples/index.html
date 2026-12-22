@@ -47,7 +47,7 @@
 </div>
 
 <h2 id="1-end-to-end-corpus-build-live-teach-forget-amp-compact">1. End-to-End Corpus Build, Live Teach, Forget &amp; Compact</h2>
-<div class="code" data-lang="sh" data-title="Store Lifecycle"><div class="code-bar"><span>Store Lifecycle</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Build from JSONL, teach a new passage, verify hit, forget by doc id, and compact</span>
+<div class="code" data-lang="sh" data-title="Store Lifecycle"><div class="code-title">Store Lifecycle</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment"># Build from JSONL, teach a new passage, verify hit, forget by doc id, and compact</span>
 nxdb store build corpus.jsonl ./kb-store
 nxdb store teach ./kb-store <span class="hljs-string">&quot;security/merkle&quot;</span> <span class="hljs-string">&quot;Every 64 KiB NXDBPRT1 chunk is verified against its SHA-256 Merkle branch.&quot;</span>
 nxdb compose ./kb-store <span class="hljs-string">&quot;What chunk size does NXDBPRT1 verify?&quot;</span> --budget 256 --render
@@ -55,14 +55,14 @@ nxdb store <span class="hljs-built_in">history</span> ./kb-store
 nxdb store compact ./kb-store</code></pre></div>
 
 <h2 id="2-lossless-gguf-import-inspection-amp-export-nxdb-60-">2. Lossless GGUF Import, Inspection &amp; Export (<code>NXDB-60</code>)</h2>
-<div class="code" data-lang="sh" data-title="Model Container Lifecycle"><div class="code-bar"><span>Model Container Lifecycle</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Convert GGUF -&gt; key-addressed NXDB partitions -&gt; verify -&gt; export byte-identical GGUF</span>
+<div class="code" data-lang="sh" data-title="Model Container Lifecycle"><div class="code-title">Model Container Lifecycle</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment"># Convert GGUF -&gt; key-addressed NXDB partitions -&gt; verify -&gt; export byte-identical GGUF</span>
 nxdb model import TwIL-8B-Q4_K_M-verbose.gguf ./twil-nxdb
 nxdb model show ./twil-nxdb
 nxdb model verify ./twil-nxdb
 nxdb model <span class="hljs-built_in">export</span> ./twil-nxdb ./TwIL-8B-restored.gguf</code></pre></div>
 
 <h2 id="3-runtime-http-knowledge-operations-v1nexusnxdbop-">3. Runtime HTTP Knowledge Operations (<code>/v1/nexus/nxdb/op</code>)</h2>
-<div class="code" data-lang="sh" data-title="Runtime HTTP Operations"><div class="code-bar"><span>Runtime HTTP Operations</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-comment"># Store a research memory through nexus-runtime (guarded by child_safety + wear ledger)</span>
+<div class="code" data-lang="sh" data-title="Runtime HTTP Operations"><div class="code-title">Runtime HTTP Operations</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-comment"># Store a research memory through nexus-runtime (guarded by child_safety + wear ledger)</span>
 curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/op \
   -H <span class="hljs-string">&quot;Authorization: Bearer <span class="hljs-variable">$NEXUS_TOKEN</span>&quot;</span> \
   -H <span class="hljs-string">&#x27;Content-Type: application/json&#x27;</span> \
@@ -75,7 +75,7 @@ curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/op \
   -d <span class="hljs-string">&#x27;{&quot;op&quot;:&quot;research_lookup&quot;,&quot;query&quot;:&quot;AVX2 ternary dot-product&quot;,&quot;limit&quot;:5}&#x27;</span> | jq .</code></pre></div>
 
 <h2 id="4-embedding-nxdb-directly-in-rust">4. Embedding <code>nxdb</code> Directly in Rust</h2>
-<div class="code" data-lang="rust" data-title="Rust Crate Usage"><div class="code-bar"><span>Rust Crate Usage</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code><span class="hljs-keyword">use</span> nxdb::placement::{plan_moe_experts, ExpertProfile, TierCap};
+<div class="code" data-lang="rust" data-title="Rust Crate Usage"><div class="code-title">Rust Crate Usage</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-keyword">use</span> nxdb::placement::{plan_moe_experts, ExpertProfile, TierCap};
 
 <span class="hljs-keyword">let</span> <span class="hljs-variable">experts</span> = <span class="hljs-built_in">vec!</span>[
     ExpertProfile { layer: <span class="hljs-number">0</span>, expert_id: <span class="hljs-number">0</span>, bytes: <span class="hljs-number">16</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>, hits: <span class="hljs-number">940</span> },
@@ -96,7 +96,7 @@ curl -s -X POST http://127.0.0.1:11436/v1/nexus/nxdb/op \
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (218)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (219)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

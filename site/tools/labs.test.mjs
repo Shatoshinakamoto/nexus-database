@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkSpec, checkLabs, wrapperText, labPageData } from './labs.mjs';
-import { validateSpec, cleanParams, runModel, sampleFirstControl, panelSections, fmt, LIMITS } from '../assets/lab/studio-model.js';
+import { validateSpec, cleanParams, runModel, sampleFirstControl, panelSections, fmt, withUnit, playerParams, LIMITS } from '../assets/lab/studio-model.js';
 
 const SITE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_DIR = resolve(SITE_DIR, '..');
@@ -168,4 +168,12 @@ test('the chart samples, the panel and the page data come from the spec only', (
   assert.equal(page.sources[0].url, `https://example.invalid/owner/repo/blob/main/${good.sources[0].path}`);
   assert.equal(fmt(1234567), '1,234,567');
   assert.equal(fmt(NaN), 'n/a');
+  // A unit is singular for exactly one, and only when it is a plain plural word.
+  assert.equal(withUnit(1, 'slots'), '1 slot');
+  assert.equal(withUnit(1, 'entries'), '1 entry');
+  assert.equal(withUnit(0, 'slots'), '0 slots');
+  assert.equal(withUnit(1024, 'bytes'), '1,024 bytes');
+  for (const same of ['s', 'ms', 'GiB', 'tokens/s', '%', 'of 5']) assert.equal(withUnit(1, same), `1 ${same}`);
+  assert.equal(withUnit(3, ''), '3');
+  assert.deepEqual(playerParams(good).map((c) => c.id), good.controls.map((c) => c.id));
 });

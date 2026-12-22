@@ -2,6 +2,33 @@
 
 All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newest first.
 
+## 2026-12-22 — Public site: home and roadmap pages from checked sources, and no private repository names
+
+### Changed
+- The home page is rewritten. Every measured figure names its study and the build stops when the study no longer holds
+  it. The commands on it were run with a real build. Removed from it: a guards web route that does not exist, two
+  timings without a source, "297 tests passing" from an old run, and the idea-list totals
+  ([features/site-home-and-roadmap.md](features/site-home-and-roadmap.md)).
+- The roadmap page reads the status from the column with that name. It used to take the third column of every table, so
+  several rows showed another column as their status. It now also says which built parts no command uses yet (14 rows)
+  and which rows missed their goal. The totals of the generated idea lists ("1,652,200 goals") are gone: the audit note
+  of 2026-12-19 in those lists says that "verified" there only means that the rows were counted.
+- Code blocks, code tabs and tutorial steps on all pages use the markup that the style sheet knows. Before, the title
+  bar, the copy button, the tabs and the step numbers had no style.
+- Visual Labs show a unit in the singular for exactly 1, and slider values with thousands separators. The steering
+  toggles lab says "1 = on" in the label.
+
+### Security
+- Pages and data files of the public site no longer name a private NEXUS repository. The shared file
+  `site/tools/ecosystem.mjs` has a new function `hidePrivate()`; the builder writes every page through it, and the
+  site check fails when such a name is left ([files/site-ecosystem.md](files/site-ecosystem.md)). The documents in
+  the repository are unchanged.
+
+### Added
+- `site/tools/ecosystem.test.mjs`: 8 tests of the shared cross-site rules (all spellings, paths, anchors, a long
+  hostile text, and a stand-in site that breaks each rule).
+- `site/tools/roadmap.mjs`, `site/tools/home.mjs` and `site/tools/roadmap.test.mjs` (8 tests).
+
 ## 2026-12-22 — FocusQueue planning rows corrected: ideas only, no licence (FQK-1)
 
 ### Fixed

@@ -15,8 +15,8 @@ Before this file, each site kept its own hand-written list. They had drifted apa
 another site did not have, one footer listed a private repository, and one site said its own public repository was
 private.
 
-The same three files are kept, byte for byte, in the four repositories that publish a site (`nexus-engine`,
-`nexus-database`, `nexus-p2p-network`, `nexus-p2p-ide`): `ecosystem.json`, `ecosystem.mjs` and
+The same four files are kept, byte for byte, in the four repositories that publish a site (`nexus-engine`,
+`nexus-database`, `nexus-p2p-network`, `nexus-p2p-ide`): `ecosystem.json`, `ecosystem.mjs`, `ecosystem.test.mjs` and
 `check-ecosystem.mjs`, all in `site/tools/`. This repository is the site with id `database`.
 
 ## Format
@@ -106,10 +106,23 @@ against the account's repository list on 2026-12-22: all seven were public.
 A link to any other repository of that account fails the check. This is how private repositories stay off the
 public sites without being named in public code (CWE-200; allow-list instead of deny-list, CWE-183).
 
+## Names of private repositories in page text
+
+The public repositories mention a private one in their own documents, and those documents are published as reference
+pages. `hidePrivate(text)` in `ecosystem.mjs` replaces such a name, a path written inside that repository, and a path
+in code marks right after the name with the words `master-service`. Every page and data file goes through it when it is
+written, so heading ids and the links to them change together. Links to files on `github.com` are left alone, because a
+changed address would be a dead link; they are covered by the allow-list above. The check fails when a name is left
+(CWE-200). The documents in the repository itself are not changed.
+
+The pattern covers three spellings of the name. If a private repository gets a new name, add it to `PRIVATE_NAME`
+in all four copies and add a case to `ecosystem.test.mjs`.
+
 ## How to change it
 
 1. Edit the copy in `nexus-engine/site/tools/`.
-2. Copy the three files unchanged to `site/tools/` of the other three repositories.
+2. Copy the four files (`ecosystem.json`, `ecosystem.mjs`, `ecosystem.test.mjs`,
+   `check-ecosystem.mjs`) unchanged to `site/tools/` of the other three repositories.
 3. In each repository: rebuild (`node site/tools/build.mjs`), then run `node site/tools/check.mjs` and
    `node site/tools/check-ecosystem.mjs --site <id>`.
 4. Update the tables on this page in all four repositories.
@@ -125,6 +138,6 @@ on GitHub that it is public.
 | A wrong host in `docs` | Every page of every site would link to a stranger's site | The host allow-list in `ecosystem.mjs`: the build fails (CWE-601) |
 | A private repository in `repo` or in a page link | A dead link that also names internal work | The public allow-list: build and check fail (CWE-200) |
 | A promised path that does not exist | Dead links on the other sites | Rule "promises" of the check fails in the repository that broke it |
-| The copies drift apart | Sites disagree about each other again | Compare the SHA-256 of the three files across the repositories before a release (see the command page) |
+| The copies drift apart | Sites disagree about each other again | Compare the SHA-256 of the four files across the repositories before a release (see the command page) |
 | Markup in a text value | Script or broken layout on every page | Values are escaped on output; the Content-Security-Policy allows no inline script (CWE-79) |
 
