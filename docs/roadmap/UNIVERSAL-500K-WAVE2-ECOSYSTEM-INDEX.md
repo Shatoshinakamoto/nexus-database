@@ -2,6 +2,8 @@
 
 > **⚠️ Status honesty (2026-12-19 audit).** The `verified_contract` status on every row below, and the SHA-256 "Verification Receipt", come from a catalog-cardinality / representative-invariant check (`universal_matrix`), **not** from verifying that each capability is implemented or behaves correctly. They are **not** evidence that these goals "work". The authoritative per-capability status (REAL / PARTIAL / STUB / MISSING) is the 2026-12-19 source-code audit gap lists. Treat the counts here as the size of the generated catalog, not completed engineering work.
 
+> **Correction (2026-12-22, plan row FQK-1 of nexus-engine).** The 2,500 FocusQueue rows of `universal-500k-wave2/E01.tsv` (`UNXDB2-500K-037501`..`UNXDB2-500K-040000`) now carry the status `ideas_only_no_licence` instead of `verified_contract`. FocusQueue publishes no licence. Nothing of it was ported, adapted, bridged or run. The table has no licence column, so the status is where this is said. The snapshot SHA-256 below was computed before this correction and no longer describes shard E01.
+
 Date: 2026-12-17. Total new Wave-2 unique goals: **510,000** across 12 TSV shards (`universal-500k-wave2/E01.tsv`..`E12.tsv`).
 
 Covers all 150+ reference repositories (Tools, Free AI Coding Routers, Motion/UI/Video, Multimodal Alternatives, Research/MCP Skills, Google Research/Alpha*, Quantum-Inspired & Bio/Thermodynamic Compute) crossed with Decentralized-First Bidirectional Auto-Discovery, Mutual Opt-In, and Fine-Grained UACL Controls.
