@@ -447,11 +447,17 @@ fn enw34_resolve_renamed_control_in_run_only() {
     let next = next.unwrap();
     assert_eq!((next.index, next.action.target.as_str()), (0, "button:File..."));
     // The run continues with the same expected screen.
-    assert!(matches!(b.skill_observe(&step.run, &ids[1]).unwrap(), RunStatus::Next(_)));
+    assert!(matches!(
+        b.skill_observe(&step.run, &ids[1]).unwrap(),
+        RunStatus::Next(_)
+    ));
     // The journaled skill keeps its recorded target.
     let k = b.skills().unwrap().get("save-as").unwrap();
     assert_eq!(k.steps[0].action.target, "button:File");
-    assert_eq!(b.skill_resolve("0".repeat(32).as_str(), &vis).unwrap_err(), "unknown_run");
+    assert_eq!(
+        b.skill_resolve("0".repeat(32).as_str(), &vis).unwrap_err(),
+        "unknown_run"
+    );
 }
 
 /// ENW-34 vectors: the 217 ENW-23 renamed-control items. Pins how many a pick takes and that none is wrong.
@@ -461,7 +467,12 @@ fn enw34_resolve_vectors() {
     let v: serde_json::Value = serde_json::from_str(include_str!("data/enw34-resolve-vectors.json")).unwrap();
     let (mut taken, mut wrong, mut stopped) = (0u64, 0u64, 0u64);
     for it in v["items"].as_array().unwrap() {
-        let vis: Vec<String> = it["visible"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        let vis: Vec<String> = it["visible"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect();
         match resolve("click", it["missing"].as_str().unwrap(), &vis).unwrap() {
             Resolution::Matched { target, .. } => {
                 taken += 1;
@@ -472,5 +483,8 @@ fn enw34_resolve_vectors() {
         }
     }
     eprintln!("ENW34 taken {taken} wrong {wrong} stopped {stopped}");
-    assert_eq!((taken, wrong), (v["taken"].as_u64().unwrap(), v["wrong"].as_u64().unwrap()));
+    assert_eq!(
+        (taken, wrong),
+        (v["taken"].as_u64().unwrap(), v["wrong"].as_u64().unwrap())
+    );
 }

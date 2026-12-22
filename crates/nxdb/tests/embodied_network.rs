@@ -685,17 +685,53 @@ fn reputation_vector_with_the_p2p_ai_gateway() {
         ("proof of another leaf", logged(&b, 4, 0), now),
         ("B's receipt proven", logged(&b, 4, 1), now),
         ("a failed task has no receipt", logged(&a, 2, 0), now),
-        ("a machine cannot witness itself", json!({"op": "witness", "node": a, "verdict": verdict(1, 1, leaf(0), "confirmed")}), now),
-        ("independent confirmation", json!({"op": "witness", "node": a, "verdict": verdict(2, 1, leaf(0), "confirmed")}), now),
-        ("verdict about another receipt", json!({"op": "witness", "node": a, "verdict": verdict(3, 1, leaf(3), "confirmed")}), now),
-        ("rejection of B's task", json!({"op": "witness", "node": b, "verdict": verdict(3, 4, leaf(3), "rejected")}), now),
+        (
+            "a machine cannot witness itself",
+            json!({"op": "witness", "node": a, "verdict": verdict(1, 1, leaf(0), "confirmed")}),
+            now,
+        ),
+        (
+            "independent confirmation",
+            json!({"op": "witness", "node": a, "verdict": verdict(2, 1, leaf(0), "confirmed")}),
+            now,
+        ),
+        (
+            "verdict about another receipt",
+            json!({"op": "witness", "node": a, "verdict": verdict(3, 1, leaf(3), "confirmed")}),
+            now,
+        ),
+        (
+            "rejection of B's task",
+            json!({"op": "witness", "node": b, "verdict": verdict(3, 4, leaf(3), "rejected")}),
+            now,
+        ),
         ("third done task of A", outcome(&a, 5, Some(leaf(6))), now),
         ("proven", logged(&a, 5, 2), now),
-        ("dispute words are a menu", json!({"op": "dispute", "node": a, "task": task(5), "reason": "rude"}), now),
-        ("dispute", json!({"op": "dispute", "node": a, "task": task(5), "reason": "wrong_result"}), now),
-        ("no second dispute", json!({"op": "dispute", "node": a, "task": task(5), "reason": "damage"}), now),
-        ("end time too far ahead", json!({"op": "outcome", "node": b, "task": task(6), "at_ms": now + 600_000}), now),
-        ("dispute window is 7 days", json!({"op": "dispute", "node": b, "task": task(4), "reason": "not_done"}), at + 7 * 24 * 3_600_000 + 1),
+        (
+            "dispute words are a menu",
+            json!({"op": "dispute", "node": a, "task": task(5), "reason": "rude"}),
+            now,
+        ),
+        (
+            "dispute",
+            json!({"op": "dispute", "node": a, "task": task(5), "reason": "wrong_result"}),
+            now,
+        ),
+        (
+            "no second dispute",
+            json!({"op": "dispute", "node": a, "task": task(5), "reason": "damage"}),
+            now,
+        ),
+        (
+            "end time too far ahead",
+            json!({"op": "outcome", "node": b, "task": task(6), "at_ms": now + 600_000}),
+            now,
+        ),
+        (
+            "dispute window is 7 days",
+            json!({"op": "dispute", "node": b, "task": task(4), "reason": "not_done"}),
+            at + 7 * 24 * 3_600_000 + 1,
+        ),
         ("bad node key", outcome("../x", 7, None), now),
     ];
     let mut out = Vec::new();

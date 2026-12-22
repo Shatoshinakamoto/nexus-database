@@ -50,8 +50,20 @@ pub const MAX_RUNS: usize = 256;
 /// list in the same order). There is deliberately no pay, send, publish, delete or credential intent (ENW-12). A
 /// skill may carry none; exports and packs without it verify exactly as before.
 pub const SKILL_INTENTS: &[&str] = &[
-    "navigate", "read", "click", "type_handle", "select", "scroll", "edit_document", "create_file", "move_file",
-    "rename_file", "print", "capture", "move_robot", "wait",
+    "navigate",
+    "read",
+    "click",
+    "type_handle",
+    "select",
+    "scroll",
+    "edit_document",
+    "create_file",
+    "move_file",
+    "rename_file",
+    "print",
+    "capture",
+    "move_robot",
+    "wait",
 ];
 
 /// Checks an optional skill intent against [`SKILL_INTENTS`] (CWE-20 allow-list).

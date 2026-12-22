@@ -1060,7 +1060,11 @@ impl BodyTools {
             }
             "skill_resolve" => {
                 let mut vis = Vec::new();
-                for v in args.get("visible").and_then(Value::as_array).ok_or(McpError("bad_argument"))? {
+                for v in args
+                    .get("visible")
+                    .and_then(Value::as_array)
+                    .ok_or(McpError("bad_argument"))?
+                {
                     vis.push(v.as_str().ok_or(McpError("bad_argument"))?.to_string());
                 }
                 let (res, next) = body
