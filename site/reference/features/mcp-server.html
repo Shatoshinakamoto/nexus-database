@@ -355,6 +355,13 @@ lives in <code>crates/nxdb/src/mcp_body.rs</code>.</p>
 <td><code>{status: next, ...step}</code>, <code>{status: done, run, skill}</code> or <code>{status: diverged, run, expected, observed, replan}</code>; the end of a run is journaled as a count</td>
 </tr>
 <tr>
+<td><code>skill_resolve</code></td>
+<td>body</td>
+<td>yes</td>
+<td><code>run</code> (32 hex), <code>visible</code> (&lt;= 512 selectors of &lt;= 256 bytes)</td>
+<td><code>{resolution: matched, target, ratio, runner_up, next}</code>, <code>{resolution: ask_model, reason, candidates}</code> or <code>{resolution: stop, reason}</code> (ENW-34; never picks an irreversible control; nothing journaled)</td>
+</tr>
+<tr>
 <td><code>skill_abort</code></td>
 <td>body</td>
 <td>yes</td>

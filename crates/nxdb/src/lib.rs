@@ -97,6 +97,8 @@ pub mod body_reputation;
 pub mod body_effector;
 pub mod bundle;
 pub mod body_skills;
+/// ENW-34: closest-name stand-in for a replayed skill step whose control is missing.
+pub mod body_resolve;
 /// NXDB-58.11: associative trails of a body (EMB-11): learned links and named trails.
 pub mod body_trails;
 /// NXDB-58.30: learned settle waits of a body (EMB-30): per (app, edge) settle samples, p95 + margin.

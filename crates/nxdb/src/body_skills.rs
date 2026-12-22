@@ -46,6 +46,36 @@ pub const MAX_PARAMS: usize = 16;
 pub const MAX_SKILLS: usize = 10_000;
 /// Most runs open at once.
 pub const MAX_RUNS: usize = 256;
+/// ENW-29: what a whole skill does, one word of the P2P-AI remote-hands intent menu (`embodiedscope.Intents`, the same
+/// list in the same order). There is deliberately no pay, send, publish, delete or credential intent (ENW-12). A
+/// skill may carry none; exports and packs without it verify exactly as before.
+pub const SKILL_INTENTS: &[&str] = &[
+    "navigate",
+    "read",
+    "click",
+    "type_handle",
+    "select",
+    "scroll",
+    "edit_document",
+    "create_file",
+    "move_file",
+    "rename_file",
+    "print",
+    "capture",
+    "move_robot",
+    "wait",
+];
+
+/// Checks an optional skill intent against [`SKILL_INTENTS`] (CWE-20 allow-list).
+///
+/// # Errors
+/// `bad_intent`.
+pub fn check_intent(i: Option<&str>) -> Result<(), String> {
+    match i {
+        Some(x) if !SKILL_INTENTS.contains(&x) => Err("bad_intent".into()),
+        _ => Ok(()),
+    }
+}
 /// Largest run argument (bytes).
 pub const MAX_ARGUMENT_BYTES: usize = 4096;
 
@@ -78,6 +108,9 @@ pub struct SkillRec {
     /// Came from a peer pack: never re-shared (EMB-15). Absent = false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub peer: bool,
+    /// ENW-29: what the skill does, one of [`SKILL_INTENTS`]. Absent = untagged (older bodies and packs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 /// A skill as returned to callers.
@@ -93,6 +126,9 @@ pub struct Skill {
     pub fail: u64,
     /// Laplace reliability (ok+1)/(ok+fail+2) of whole runs.
     pub reliability: f64,
+    /// ENW-29 intent tag, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 /// What the agent must do next in a run.
@@ -201,6 +237,7 @@ impl Skills {
         if r.steps.is_empty() {
             return Err("bad_export".into());
         }
+        check_intent(r.intent.as_deref())?;
         if r.steps.len() > MAX_STEPS || r.params.len() > MAX_PARAMS {
             return Err("too_long".into());
         }
@@ -358,6 +395,7 @@ impl Skills {
             created_ms: 0,
             updated_ms: 0,
             peer: false,
+            intent: None,
         })
     }
 
@@ -399,8 +437,12 @@ impl Skills {
     /// `unknown_skill`.
     pub fn export(&self, name: &str) -> Result<Value, String> {
         let s = self.skills.get(name).ok_or("unknown_skill")?;
-        let body = serde_json::json!({"kind": EXPORT_KIND, "name": name, "app": s.app, "start_state": s.start_state,
+        let mut body = serde_json::json!({"kind": EXPORT_KIND, "name": name, "app": s.app, "start_state": s.start_state,
             "goal_state": s.goal_state, "steps": s.steps, "params": s.params});
+        // ENW-29: the intent is part of the signed content only when present, so untagged exports keep their digest.
+        if let Some(i) = &s.intent {
+            body["intent"] = Value::from(i.as_str());
+        }
         let digest = sha256_hex(canonical(&body).as_bytes());
         Ok(serde_json::json!({"skill": body, "sha256": digest}))
     }
@@ -423,11 +465,17 @@ impl Skills {
             goal_state: String,
             steps: Vec<SkillStep>,
             params: Vec<String>,
+            #[serde(default)]
+            intent: Option<String>,
         }
         let b: Body = serde_json::from_value(body.clone()).map_err(|_| "bad_export".to_string())?;
-        // SECURITY: digest over the canonical re-serialisation of the typed content (CWE-345).
-        let canon = serde_json::json!({"kind": b.kind, "name": b.name, "app": b.app, "start_state": b.start_state,
+        // SECURITY: digest over the canonical re-serialisation of the typed content (CWE-345); the intent is covered
+        // when present (a peer cannot add or change it without breaking the digest).
+        let mut canon = serde_json::json!({"kind": b.kind, "name": b.name, "app": b.app, "start_state": b.start_state,
             "goal_state": b.goal_state, "steps": b.steps, "params": b.params});
+        if let Some(i) = &b.intent {
+            canon["intent"] = Value::from(i.as_str());
+        }
         if sha256_hex(canonical(&canon).as_bytes()) != want {
             return Err("digest_mismatch".into());
         }
@@ -435,6 +483,7 @@ impl Skills {
             return Err("bad_export".into());
         }
         check_name(&b.name)?;
+        check_intent(b.intent.as_deref())?;
         if b.steps.len() > MAX_STEPS || b.params.len() > MAX_PARAMS {
             return Err("too_long".into());
         }
@@ -451,6 +500,7 @@ impl Skills {
                 created_ms: 0,
                 updated_ms: 0,
                 peer: false,
+                intent: b.intent,
             },
         ))
     }
@@ -467,6 +517,7 @@ fn skill_of(name: &str, r: &SkillRec) -> Skill {
         ok: r.ok,
         fail: r.fail,
         reliability: (r.ok as f64 + 1.0) / ((r.ok + r.fail) as f64 + 2.0),
+        intent: r.intent.clone(),
     }
 }
 

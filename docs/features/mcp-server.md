@@ -109,6 +109,7 @@ lives in `crates/nxdb/src/mcp_body.rs`.
 | `skill_compile` | body | yes | `name` (1..64 of `A-Z a-z 0-9 . _ -`), `from`, `goal` (32 hex), `min_successes` 1..1,000 (3) | `{name, steps (count), params}`; journaled |
 | `skill_begin` | body | yes | `name` (<= 64), `current` (32 hex), `args` (object of strings, each <= 4,096) | `{run, index, of, action{kind, target}, text, expect}`; the run and its typed text stay in memory |
 | `skill_observe` | body | yes | `run` (32 hex), `observed` (32 hex) | `{status: next, ...step}`, `{status: done, run, skill}` or `{status: diverged, run, expected, observed, replan}`; the end of a run is journaled as a count |
+| `skill_resolve` | body | yes | `run` (32 hex), `visible` (<= 512 selectors of <= 256 bytes) | `{resolution: matched, target, ratio, runner_up, next}`, `{resolution: ask_model, reason, candidates}` or `{resolution: stop, reason}` (ENW-34; never picks an irreversible control; nothing journaled) |
 | `skill_abort` | body | yes | `run` (32 hex) | `{aborted: true}`; counted as a failure |
 | `competence_assess` | body | | `domain` (<= 128) | `{domain, successes, total, rate, lower, advice}` (NXDB-58.10); advice `act`, `act_with_checks` or `ask_person` |
 | `competence_report` | body | | none | `{domains: [assessment]}`, weakest first |

@@ -83,6 +83,25 @@ The run id is 128 bits from the OS random source. At most 256 runs at once.</li>
 <li><strong>Observe</strong> (<code>skill_observe</code>): the expected screen -&gt; the next step (or <code>done</code> at the goal, counted as a success);
 another screen -&gt; <code>diverged</code> with <code>expected</code>, <code>observed</code> and <code>replan</code> (a fresh route to the goal, or <code>null</code>),
 counted as a failure. <strong>Abort</strong> (<code>skill_abort</code>) ends a run as a failure.</li>
+<li><strong>Intent tag</strong> (ENW-29, 2026-12-22): <code>skill_compile</code> (MCP <code>intent</code>, CLI <code>--intent</code>, Rust
+<code>Body::skill_compile_tagged</code>) can tag a skill with what it does, one word of the P2P-AI remote-hands intent menu
+(<code>navigate, read, click, type_handle, select, scroll, edit_document, create_file, move_file, rename_file, print, capture, move_robot, wait</code>; no pay, send, publish, delete or credential intent). The export carries <code>intent</code> inside
+the digested content only when present, so untagged exports and packs keep their bytes and digests, and a peer
+cannot add or change a tag without <code>digest_mismatch</code>. Imports keep the tag; a word off the menu is <code>bad_intent</code>.
+Lets the network decide from signed data that a pack's skill closes a published gap (ENW-29 gap bounties). Shared
+vector <code>tests/data/enw29-intent-pack-vectors.json</code>. An existing skill gets a tag only by forgetting and compiling it
+again.</li>
+<li><strong>Resolve</strong> (<code>skill_resolve</code>, ENW-34, 2026-12-22): the current step's control is not on the screen (an app update
+renamed it). The agent sends the visible control selectors; the body picks the one whose name is most similar
+(same role only; difflib-style ratio of the lower-cased names of the last selector element) when the ratio is at
+least 0.6 <strong>and</strong> at least 0.15 ahead of the runner-up. The run then continues with that target; the stored skill
+is not changed. Otherwise the answer is <code>ask_model</code> with the best five candidates, or <code>stop</code> when the missing step
+or the best candidate names an irreversible action (the ENW-12 list: send, pay, delete, ...) or the step is not a
+control (keys, waits). Measured on the 217 ENW-23 renamed-control items (P2P-AI
+<code>docs/research/enw23-hands-benchmark-measurement.md</code>): closest name alone solved 88 % against 42 % (3B model) and
+32 % (1.5B) but was wrong on 12 %; with the two thresholds it picks 156 items with 0 wrong, stops 1 (&quot;Print&quot; -&gt;
+&quot;Send to printer&quot;) and hands the other 60 to the model. The thresholds were chosen on that same set, so a wrong
+pick is still possible: the screen check after the step ends such a run as <code>diverged</code>.</li>
 <li><strong>Export / import</strong>: <code>{skill: {kind: &quot;nexus-embodb-skill-v1&quot;, name, app, start_state, goal_state, steps, params}, sha256}</code> where <code>sha256</code> is over the canonical JSON of <code>skill</code> (keys sorted at every level, as serde_json writes it
 in nexus-embodb). Import checks the digest, names, caps, that steps chain from start to goal, that <code>param</code> appears
 only on <code>type</code> steps, and that every state is known to this atlas; counts start at zero; <code>--peer</code> marks a skill
@@ -120,6 +139,11 @@ from a peer pack so packs never re-share it.</li>
 <td>An unproven or flaky route replayed blindly</td>
 <td>Compile needs <code>min_successes</code> successes and reliability &gt;= 0.5 on every edge; whole-run counts lower a skill that stops working</td>
 <td>NIST SI-10</td>
+</tr>
+<tr>
+<td>A guessed control pressing something irreversible (ENW-34)</td>
+<td><code>skill_resolve</code> never picks when the step or the candidate names an irreversible action, below similarity 0.6 or without a 0.15 lead; only the same role; at most 512 controls of &lt;= 256 bytes, no control characters</td>
+<td>OWASP LLM06, CWE-20, CWE-400</td>
 </tr>
 <tr>
 <td>Guessing or taking over another run</td>
@@ -160,8 +184,10 @@ nxdb body skill <span class="hljs-built_in">export</span> ~/agent-body export_pd
 nxdb body skill import ~/other-body export_pdf.json --peer
 nxdb body skill forget ~/agent-body export_pdf</code></pre></div><p>Runs are agent work and go through the MCP tools (<code>nxdb mcp --body ~/agent-body --allow-write</code>):
 <code>skill_begin {name, current, args: {text_1: &quot;report.pdf&quot;}}</code> -&gt; first step; after each action
-<code>skill_observe {run, observed}</code> -&gt; next step, <code>done</code> or <code>diverged</code> (+ <code>replan</code>); <code>skill_abort {run}</code>. From Rust:
-<code>Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_abort}</code> and
+<code>skill_observe {run, observed}</code> -&gt; next step, <code>done</code> or <code>diverged</code> (+ <code>replan</code>); when the step's control is missing,
+<code>skill_resolve {run, visible: [&quot;button:Export...&quot;, ...]}</code> -&gt; <code>{resolution: matched, target, ratio, runner_up, next}</code>,
+<code>{resolution: ask_model, reason, candidates}</code> or <code>{resolution: stop, reason}</code>; <code>skill_abort {run}</code>. From Rust:
+<code>Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_resolve, skill_abort}</code> and
 <code>body.skills().{list, get, export}</code>.</p>
 <h2 id="5-dependencies">5. Dependencies</h2>
 <p>No new dependency: <code>serde</code> / <code>serde_json</code> (=1.0.157), <code>sha2</code> (=0.10.9), <code>ring</code> (<code>SystemRandom</code>) as pinned in
@@ -239,6 +265,10 @@ screens; packs that carry atlas and skills together come with NXDB-58.14.</li>
 </table></div>
 <h2 id="8-test-evidence">8. Test evidence</h2>
 <ul>
+<li>2026-12-22 ENW-34: <code>cargo test -p nxdb --lib body_resolve</code> 5 / 5 (ratio equals Python difflib, clear lead, unsure,
+irreversible stop, hostile input); <code>tests/body_skills.rs</code> <code>enw34_resolve_renamed_control_in_run_only</code> and
+<code>enw34_resolve_vectors</code> (shared vector <code>tests/data/enw34-resolve-vectors.json</code>: 156 picked, 0 wrong); lib 500 pass;
+<code>tests/mcp_body.rs</code> 4 / 4 (36 tools).</li>
 <li><code>cargo test --release -p nxdb</code> (2026-12-13): <code>tests/body_skills.rs</code> 7 / 7 (embodb's skill tests mirrored: compile
 only proven routes, a full run with the typed text absent from every body file, divergence + replan + abort,
 export / import digest and peer flag, skills in the journal with verify and time travel, the six MCP tools, and

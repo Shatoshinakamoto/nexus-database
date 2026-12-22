@@ -45,6 +45,26 @@ flowchart LR
 * **Observe** (`skill_observe`): the expected screen -> the next step (or `done` at the goal, counted as a success);
   another screen -> `diverged` with `expected`, `observed` and `replan` (a fresh route to the goal, or `null`),
   counted as a failure. **Abort** (`skill_abort`) ends a run as a failure.
+* **Intent tag** (ENW-29, 2026-12-22): `skill_compile` (MCP `intent`, CLI `--intent`, Rust
+  `Body::skill_compile_tagged`) can tag a skill with what it does, one word of the P2P-AI remote-hands intent menu
+  (`navigate, read, click, type_handle, select, scroll, edit_document, create_file, move_file, rename_file, print,
+  capture, move_robot, wait`; no pay, send, publish, delete or credential intent). The export carries `intent` inside
+  the digested content only when present, so untagged exports and packs keep their bytes and digests, and a peer
+  cannot add or change a tag without `digest_mismatch`. Imports keep the tag; a word off the menu is `bad_intent`.
+  Lets the network decide from signed data that a pack's skill closes a published gap (ENW-29 gap bounties). Shared
+  vector `tests/data/enw29-intent-pack-vectors.json`. An existing skill gets a tag only by forgetting and compiling it
+  again.
+* **Resolve** (`skill_resolve`, ENW-34, 2026-12-22): the current step's control is not on the screen (an app update
+  renamed it). The agent sends the visible control selectors; the body picks the one whose name is most similar
+  (same role only; difflib-style ratio of the lower-cased names of the last selector element) when the ratio is at
+  least 0.6 **and** at least 0.15 ahead of the runner-up. The run then continues with that target; the stored skill
+  is not changed. Otherwise the answer is `ask_model` with the best five candidates, or `stop` when the missing step
+  or the best candidate names an irreversible action (the ENW-12 list: send, pay, delete, ...) or the step is not a
+  control (keys, waits). Measured on the 217 ENW-23 renamed-control items (P2P-AI
+  `docs/research/enw23-hands-benchmark-measurement.md`): closest name alone solved 88 % against 42 % (3B model) and
+  32 % (1.5B) but was wrong on 12 %; with the two thresholds it picks 156 items with 0 wrong, stops 1 ("Print" ->
+  "Send to printer") and hands the other 60 to the model. The thresholds were chosen on that same set, so a wrong
+  pick is still possible: the screen check after the step ends such a run as `diverged`.
 * **Export / import**: `{skill: {kind: "nexus-embodb-skill-v1", name, app, start_state, goal_state, steps, params},
   sha256}` where `sha256` is over the canonical JSON of `skill` (keys sorted at every level, as serde_json writes it
   in nexus-embodb). Import checks the digest, names, caps, that steps chain from start to goal, that `param` appears
@@ -62,6 +82,7 @@ flowchart LR
 | A tampered or forged export | SHA-256 over canonical content must match; strict fields (unknown keys refused); every state must already be known to this atlas; steps must chain from start to goal | CWE-345, CWE-20 |
 | A skill that clicks on in the wrong place | Steps are handed out one at a time and the screen is checked after each; a different screen ends the run | CWE-841 |
 | An unproven or flaky route replayed blindly | Compile needs `min_successes` successes and reliability >= 0.5 on every edge; whole-run counts lower a skill that stops working | NIST SI-10 |
+| A guessed control pressing something irreversible (ENW-34) | `skill_resolve` never picks when the step or the candidate names an irreversible action, below similarity 0.6 or without a 0.15 lead; only the same role; at most 512 controls of <= 256 bytes, no control characters | OWASP LLM06, CWE-20, CWE-400 |
 | Guessing or taking over another run | Run ids are 128 bits from the OS CSPRNG (ring `SystemRandom`) | CWE-330 |
 | A forged journal record (a skill over unknown states, a slot on a click) | Every `skill_*` record is re-checked on open, `verify` and `history --at`; the body refuses to open | CWE-20, NIST SI-7 |
 | Hostile sizes | <= 64 steps, <= 16 parameters, argument <= 4 KiB, <= 10,000 skills, <= 256 open runs, record <= 32 KiB, export file <= 1 MiB (CLI) | CWE-400, CWE-770 |
@@ -86,8 +107,10 @@ nxdb body skill forget ~/agent-body export_pdf
 
 Runs are agent work and go through the MCP tools (`nxdb mcp --body ~/agent-body --allow-write`):
 `skill_begin {name, current, args: {text_1: "report.pdf"}}` -> first step; after each action
-`skill_observe {run, observed}` -> next step, `done` or `diverged` (+ `replan`); `skill_abort {run}`. From Rust:
-`Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_abort}` and
+`skill_observe {run, observed}` -> next step, `done` or `diverged` (+ `replan`); when the step's control is missing,
+`skill_resolve {run, visible: ["button:Export...", ...]}` -> `{resolution: matched, target, ratio, runner_up, next}`,
+`{resolution: ask_model, reason, candidates}` or `{resolution: stop, reason}`; `skill_abort {run}`. From Rust:
+`Body::{skill_compile, skill_import, skill_forget, skill_suggest, skill_begin, skill_observe, skill_resolve, skill_abort}` and
 `body.skills().{list, get, export}`.
 
 ## 5. Dependencies
@@ -121,6 +144,10 @@ No new dependency: `serde` / `serde_json` (=1.0.157), `sha2` (=0.10.9), `ring` (
 
 ## 8. Test evidence
 
+* 2026-12-22 ENW-34: `cargo test -p nxdb --lib body_resolve` 5 / 5 (ratio equals Python difflib, clear lead, unsure,
+  irreversible stop, hostile input); `tests/body_skills.rs` `enw34_resolve_renamed_control_in_run_only` and
+  `enw34_resolve_vectors` (shared vector `tests/data/enw34-resolve-vectors.json`: 156 picked, 0 wrong); lib 500 pass;
+  `tests/mcp_body.rs` 4 / 4 (36 tools).
 * `cargo test --release -p nxdb` (2026-12-13): `tests/body_skills.rs` 7 / 7 (embodb's skill tests mirrored: compile
   only proven routes, a full run with the typed text absent from every body file, divergence + replan + abort,
   export / import digest and peer flag, skills in the journal with verify and time travel, the six MCP tools, and

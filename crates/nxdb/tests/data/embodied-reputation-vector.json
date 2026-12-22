@@ -1,0 +1,533 @@
+{
+  "about": "ENW-27 reputation steps written by nexus-database crates/nxdb/tests/embodied_network.rs (body_reputation.rs, serve_embodied.rs). Apply each event in order on an empty book whose witnessed receipt-log head is receipt-log-vector.json's sth, with the clock at now_ms; the answer must be equal. Test seeds only.",
+  "final": {
+    "a": {
+      "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "reputation": {
+        "disputed": 1,
+        "done": 2,
+        "good": 1,
+        "logged": 2,
+        "score": 0.061,
+        "tasks": 3,
+        "witness_rejected": 0,
+        "witnessed": 1
+      }
+    },
+    "b": {
+      "node_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+      "reputation": {
+        "disputed": 0,
+        "done": 1,
+        "good": 0,
+        "logged": 1,
+        "score": 0.0,
+        "tasks": 1,
+        "witness_rejected": 1,
+        "witnessed": 0
+      }
+    }
+  },
+  "head": {
+    "log_key": "0d7550754e0800a5d237eef5826035766b9b3e5a15868a940ab289958788e3b0",
+    "sig": "8620540bda52ac740e751f38e5fc61c844d726455096b00660340f43ef447efeee156eb6ff51af92d5574c28d920c1b1f755486f11fb0e27319106db3e2d7708",
+    "sth": {
+      "kind": "receipt_log_sth",
+      "root": "9e735ab0b704452cd53346cc67ef46f40719a6de710ba00fb0357b5eaac8ff50",
+      "size": 7,
+      "timestamp": 1800000000,
+      "v": 1
+    }
+  },
+  "log_key": "0d7550754e0800a5d237eef5826035766b9b3e5a15868a940ab289958788e3b0",
+  "steps": [
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 0,
+          "logged": 0,
+          "score": 0.0,
+          "tasks": 1,
+          "witness_rejected": 0,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "outcome",
+        "receipt": "f39f0abf1b8b3bf488787ca4e20fcaa09e1b3c43faba53b3cc8058052ccdf21b",
+        "task": "ht_0000000000000001"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "done task of A"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 0,
+          "logged": 0,
+          "score": 0.0,
+          "tasks": 2,
+          "witness_rejected": 0,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "outcome",
+        "receipt": null,
+        "task": "ht_0000000000000002"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "failed task of A"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 0,
+          "logged": 0,
+          "score": 0.0,
+          "tasks": 2,
+          "witness_rejected": 0,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "outcome",
+        "receipt": null,
+        "task": "ht_0000000000000002"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "same report again changes nothing"
+    },
+    {
+      "answer": {
+        "error": "receipt_reused"
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "outcome",
+        "receipt": "f39f0abf1b8b3bf488787ca4e20fcaa09e1b3c43faba53b3cc8058052ccdf21b",
+        "task": "ht_0000000000000003"
+      },
+      "now_ms": 1766003600000,
+      "status": 409,
+      "what": "one receipt counts for one task"
+    },
+    {
+      "answer": {
+        "node_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 0,
+          "logged": 0,
+          "score": 0.0,
+          "tasks": 1,
+          "witness_rejected": 0,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "op": "outcome",
+        "receipt": "de84f16f82e8cf8c184f7883460865481ba6f1fa5b48c3ae4e75b9e9786a6b03",
+        "task": "ht_0000000000000004"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "done task of B"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 1,
+          "logged": 1,
+          "score": 0.095,
+          "tasks": 2,
+          "witness_rejected": 0,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "index": 0,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "logged",
+        "proof": [
+          "29534994a3ad2af6dd418f46d4093897971cd14bea312167ad82c4b31dbbfcec",
+          "f1eb9e6a6e0ddde11727c13c6a8556eac75ae5667d54aa0f7e9111919e92252e",
+          "7ba72e6efadd9295c70cc5b8a7f7db8c4045256d03b48e25110ca42f49c2ca86"
+        ],
+        "size": 7,
+        "task": "ht_0000000000000001"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "A's receipt proven in the log"
+    },
+    {
+      "answer": {
+        "error": "bad_proof"
+      },
+      "event": {
+        "index": 0,
+        "node": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "op": "logged",
+        "proof": [
+          "29534994a3ad2af6dd418f46d4093897971cd14bea312167ad82c4b31dbbfcec",
+          "f1eb9e6a6e0ddde11727c13c6a8556eac75ae5667d54aa0f7e9111919e92252e",
+          "7ba72e6efadd9295c70cc5b8a7f7db8c4045256d03b48e25110ca42f49c2ca86"
+        ],
+        "size": 7,
+        "task": "ht_0000000000000004"
+      },
+      "now_ms": 1766003600000,
+      "status": 400,
+      "what": "proof of another leaf"
+    },
+    {
+      "answer": {
+        "node_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 1,
+          "logged": 1,
+          "score": 0.207,
+          "tasks": 1,
+          "witness_rejected": 0,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "index": 3,
+        "node": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "op": "logged",
+        "proof": [
+          "70cd9dc55d5eb8e95d7678e9e63850bf6eab82e4c8320bd921189cf33650a6dd",
+          "36c933ef15dc0852c9b5c1b43a1e433df6048cb213e0bc5e324a3c2a08576bcd",
+          "7ba72e6efadd9295c70cc5b8a7f7db8c4045256d03b48e25110ca42f49c2ca86"
+        ],
+        "size": 7,
+        "task": "ht_0000000000000004"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "B's receipt proven"
+    },
+    {
+      "answer": {
+        "error": "not_done"
+      },
+      "event": {
+        "index": 0,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "logged",
+        "proof": [
+          "29534994a3ad2af6dd418f46d4093897971cd14bea312167ad82c4b31dbbfcec",
+          "f1eb9e6a6e0ddde11727c13c6a8556eac75ae5667d54aa0f7e9111919e92252e",
+          "7ba72e6efadd9295c70cc5b8a7f7db8c4045256d03b48e25110ca42f49c2ca86"
+        ],
+        "size": 7,
+        "task": "ht_0000000000000002"
+      },
+      "now_ms": 1766003600000,
+      "status": 409,
+      "what": "a failed task has no receipt"
+    },
+    {
+      "answer": {
+        "error": "not_independent"
+      },
+      "event": {
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "witness",
+        "verdict": {
+          "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+          "sig": "f7fdb792cc6ba4f85913e477d3273615676696c38b6e7040a0790ce1d5f8d0c94e8c35f5e29e8e52868c25f2c798fc7372a7fbf001ff8ca0d21f8bfb102a9006",
+          "statement": {
+            "criterion": {
+              "kind": "page_contains",
+              "url": "https://example.org/status?a=1&b=2",
+              "value": "Order <saved> & \"ok\"   été"
+            },
+            "receipt": "f39f0abf1b8b3bf488787ca4e20fcaa09e1b3c43faba53b3cc8058052ccdf21b",
+            "task": "ht_0000000000000001",
+            "verdict": "confirmed"
+          }
+        }
+      },
+      "now_ms": 1766003600000,
+      "status": 400,
+      "what": "a machine cannot witness itself"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 1,
+          "logged": 1,
+          "score": 0.095,
+          "tasks": 2,
+          "witness_rejected": 0,
+          "witnessed": 1
+        }
+      },
+      "event": {
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "witness",
+        "verdict": {
+          "node_key": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394",
+          "sig": "eb34c31a8c4caff9c03bc0f2182240b83515fe6a34482cb0ac5ba92c53f1a9f574bb8943ba75c6a690a9da937ea0374b9455379867065b32524bafb6d0326607",
+          "statement": {
+            "criterion": {
+              "kind": "page_contains",
+              "url": "https://example.org/status?a=1&b=2",
+              "value": "Order <saved> & \"ok\"   été"
+            },
+            "receipt": "f39f0abf1b8b3bf488787ca4e20fcaa09e1b3c43faba53b3cc8058052ccdf21b",
+            "task": "ht_0000000000000001",
+            "verdict": "confirmed"
+          }
+        }
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "independent confirmation"
+    },
+    {
+      "answer": {
+        "error": "receipt_mismatch"
+      },
+      "event": {
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "witness",
+        "verdict": {
+          "node_key": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+          "sig": "783396935f4f5fd21d5ed1686601210098b4fd6f60f45b4914627621304f7091e60b905051360a77f36463606582eba8827e26d38184fd9c43d073b3aa5f650a",
+          "statement": {
+            "criterion": {
+              "kind": "page_contains",
+              "url": "https://example.org/status?a=1&b=2",
+              "value": "Order <saved> & \"ok\"   été"
+            },
+            "receipt": "de84f16f82e8cf8c184f7883460865481ba6f1fa5b48c3ae4e75b9e9786a6b03",
+            "task": "ht_0000000000000001",
+            "verdict": "confirmed"
+          }
+        }
+      },
+      "now_ms": 1766003600000,
+      "status": 400,
+      "what": "verdict about another receipt"
+    },
+    {
+      "answer": {
+        "node_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "reputation": {
+          "disputed": 0,
+          "done": 1,
+          "good": 0,
+          "logged": 1,
+          "score": 0.0,
+          "tasks": 1,
+          "witness_rejected": 1,
+          "witnessed": 0
+        }
+      },
+      "event": {
+        "node": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "op": "witness",
+        "verdict": {
+          "node_key": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+          "sig": "c29fbcbd95267af09e23a099e1f68837cfa3cdcf49db4fba4c79011a5518b509a18214bab962bb417ef62dde8a9681a330830186bc8b318bc8d31b4597cbf205",
+          "statement": {
+            "criterion": {
+              "kind": "page_contains",
+              "url": "https://example.org/status?a=1&b=2",
+              "value": "Order <saved> & \"ok\"   été"
+            },
+            "receipt": "de84f16f82e8cf8c184f7883460865481ba6f1fa5b48c3ae4e75b9e9786a6b03",
+            "task": "ht_0000000000000004",
+            "verdict": "rejected"
+          }
+        }
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "rejection of B's task"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 2,
+          "good": 1,
+          "logged": 1,
+          "score": 0.061,
+          "tasks": 3,
+          "witness_rejected": 0,
+          "witnessed": 1
+        }
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "outcome",
+        "receipt": "1f88814ff1d5f5300396ba391fd12fc9e46cea4f68d1e70b3b219ab3dbcd480c",
+        "task": "ht_0000000000000005"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "third done task of A"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 0,
+          "done": 2,
+          "good": 2,
+          "logged": 2,
+          "score": 0.208,
+          "tasks": 3,
+          "witness_rejected": 0,
+          "witnessed": 1
+        }
+      },
+      "event": {
+        "index": 6,
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "logged",
+        "proof": [
+          "5a55104288d380ebaca7655888669d29550e4ef5eb5f7204d97a8810d2fca9a9",
+          "1614edb40b15f33f90778340bd9eb5e3e65b95fab8a15b972a16b3490008295a"
+        ],
+        "size": 7,
+        "task": "ht_0000000000000005"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "proven"
+    },
+    {
+      "answer": {
+        "error": "bad_reason"
+      },
+      "event": {
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "dispute",
+        "reason": "rude",
+        "task": "ht_0000000000000005"
+      },
+      "now_ms": 1766003600000,
+      "status": 400,
+      "what": "dispute words are a menu"
+    },
+    {
+      "answer": {
+        "node_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "reputation": {
+          "disputed": 1,
+          "done": 2,
+          "good": 1,
+          "logged": 2,
+          "score": 0.061,
+          "tasks": 3,
+          "witness_rejected": 0,
+          "witnessed": 1
+        }
+      },
+      "event": {
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "dispute",
+        "reason": "wrong_result",
+        "task": "ht_0000000000000005"
+      },
+      "now_ms": 1766003600000,
+      "status": 200,
+      "what": "dispute"
+    },
+    {
+      "answer": {
+        "error": "already_disputed"
+      },
+      "event": {
+        "node": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "op": "dispute",
+        "reason": "damage",
+        "task": "ht_0000000000000005"
+      },
+      "now_ms": 1766003600000,
+      "status": 409,
+      "what": "no second dispute"
+    },
+    {
+      "answer": {
+        "error": "bad_time"
+      },
+      "event": {
+        "at_ms": 1766004200000,
+        "node": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "op": "outcome",
+        "task": "ht_0000000000000006"
+      },
+      "now_ms": 1766003600000,
+      "status": 400,
+      "what": "end time too far ahead"
+    },
+    {
+      "answer": {
+        "error": "dispute_closed"
+      },
+      "event": {
+        "node": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "op": "dispute",
+        "reason": "not_done",
+        "task": "ht_0000000000000004"
+      },
+      "now_ms": 1766604800001,
+      "status": 409,
+      "what": "dispute window is 7 days"
+    },
+    {
+      "answer": {
+        "error": "bad_node"
+      },
+      "event": {
+        "at_ms": 1766000000000,
+        "node": "../x",
+        "op": "outcome",
+        "receipt": null,
+        "task": "ht_0000000000000007"
+      },
+      "now_ms": 1766003600000,
+      "status": 400,
+      "what": "bad node key"
+    }
+  ]
+}

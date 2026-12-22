@@ -683,3 +683,70 @@ fn import_skips_a_skill_with_an_irreversible_step() {
     let body = serde_json::to_vec(&p).unwrap();
     assert_eq!(nxdb::serve_packs::publish(&root, &body, OFF).unwrap_err(), "irreversible_step");
 }
+
+/// ENW-29: an optional intent tag per skill. A pack with one tagged and one untagged skill, shared with nexus-embodb
+/// and the P2P-AI Go reader (`tests/data/enw29-intent-pack-vectors.json`). Untagged exports keep their old digest; the
+/// tag is inside the digest, so changing or adding it breaks the export. Regenerate with
+/// `NXDB_WRITE_ENW29_VECTORS=1 cargo test -p nxdb --test body_pack enw29` and copy the file when it changes.
+#[test]
+fn enw29_intent_tag_in_packs() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/enw29-intent-pack-vectors.json");
+    if std::env::var_os("NXDB_WRITE_ENW29_VECTORS").is_some() {
+        let t = tmp("enw29-w");
+        let da = t.0.join("a");
+        let mut a = Body::create(&da).unwrap();
+        let ids = learn(&mut a, 4);
+        let k = a.skill_compile_tagged("save-as", &ids[0], &ids[4], 3, Some("create_file")).unwrap();
+        assert_eq!(k.intent.as_deref(), Some("create_file"));
+        a.skill_compile("open-save", &ids[0], &ids[2], 3).unwrap();
+        let key = body_pack::load_or_create_key(&t.0.join("keys"), &da).unwrap();
+        let opt = ExportOptions {
+            created_at: Some(1_766_000_000_000),
+            ..Default::default()
+        };
+        let pack = body_pack::export(&a, &apps(), opt, &key, None).unwrap();
+        let doc = serde_json::json!({
+            "about": "ENW-29 vectors: a pack (envelope v1) with skill `save-as` tagged intent `create_file` and \
+                      skill `open-save` untagged, written by nexus-database crates/nxdb/tests/body_pack.rs. The intent \
+                      is one word of the remote-hands menu (embodiedscope.Intents) and sits inside the skill export's \
+                      digest only when present. `tampered` is the tagged export with another intent: digest_mismatch.",
+            "publisher": body_pack::public_key_hex(&key),
+            "intents": {"save-as": "create_file", "open-save": null},
+            "exports": {"save-as": a.skills().unwrap().export("save-as").unwrap(),
+                        "open-save": a.skills().unwrap().export("open-save").unwrap()},
+            "pack": pack,
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let pk = vec![doc["publisher"].as_str().unwrap().to_string()];
+    let p: Pack = serde_json::from_value(doc["pack"].clone()).unwrap();
+    body_pack::verify(&p, &pk, None, OFF).unwrap();
+    let t = tmp("enw29-r");
+    let mut b = Body::create(&t.0.join("b")).unwrap();
+    let rep = body_pack::import(&mut b, &p, &pk, None, None, OFF).unwrap();
+    assert_eq!(rep.skills_added.len(), 2);
+    for (name, want) in doc["intents"].as_object().unwrap() {
+        let got = b.skills().unwrap().get(name).unwrap().intent;
+        assert_eq!(got.as_deref(), want.as_str(), "{name}");
+        // The import re-exports byte for byte (same digest), tagged or not.
+        assert_eq!(b.skills().unwrap().export(name).unwrap(), doc["exports"][name], "{name}");
+    }
+    // An untagged export has no `intent` key at all (older readers keep working).
+    assert!(doc["exports"]["open-save"]["skill"].get("intent").is_none());
+    // SECURITY: the intent is signed content: changing it breaks the digest (CWE-345); a word off the menu is refused.
+    let mut tampered = doc["exports"]["save-as"].clone();
+    tampered["skill"]["intent"] = "read".into();
+    let t2 = tmp("enw29-t");
+    let mut c = Body::create(&t2.0.join("c")).unwrap();
+    learn(&mut c, 1);
+    assert_eq!(c.skill_import(&tampered, true).unwrap_err(), "digest_mismatch");
+    let ids = learn(&mut c, 3);
+    assert_eq!(
+        c.skill_compile_tagged("x", &ids[0], &ids[4], 3, Some("pay")).unwrap_err(),
+        "bad_intent"
+    );
+    drop(c);
+    drop(b);
+    Body::verify(&t.0.join("b")).unwrap();
+}

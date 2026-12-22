@@ -9,6 +9,33 @@
 - **Why it is secure now:** repository links are denied by default (NIST AC-3); the manifest is the single checked input for cross-site links (NIST SI-10); unfinished work branches no longer get a public preview copy and cannot use up the deployment allowance that a security fix would need (NIST SC-5). No control was removed: the Content-Security-Policy and the other headers are unchanged.
 - **Accepted risk:** the three shared files are copies in four repositories and can drift; the command page gives the checksum comparison. Whether a deployment skipped by `ignoreCommand` counts toward Vercel's daily limit is not documented; the branch rule does not depend on it.
 - **Verification:** `node site/tools/build.mjs` (296 pages), `node site/tools/check.mjs` (no problems), `node site/tools/check-ecosystem.mjs --site database` (0 problems); labs opened in headless Chromium at 1366 and 390 pixels wide. The live header check is recorded here once the next deployment is up.
+## 2026-12-22 — Skill intent tags are allow-listed and signed (ENW-29)
+- **Type:** hardening (new optional field)
+- **CVE / CWE / advisory:** none. CWE-20 (intent from a fixed 14-word menu with no pay, send, publish, delete or
+  credential word), CWE-345 (the tag is inside the skill export's SHA-256 and the pack's signed segments).
+- **Severity:** not scored.
+- **Affected:** `crates/nxdb/src/body_skills.rs`, `body.rs`, `mcp_body.rs`, `bin/nxdb.rs`.
+- **What changed:** skills may carry an intent word; it is checked on compile, import, every journal replay and
+  checkpoint load; untagged skills, exports and packs are unchanged.
+- **Why it is secure now:** a peer cannot relabel a skill without breaking its digest; an off-menu word is refused
+  (`bad_intent`), so a tag can never claim an irreversible intent (ENW-12).
+- **Verification:** `cargo test -p nxdb` all suites pass; `tests/body_pack.rs` `enw29_intent_tag_in_packs` (import,
+  byte-identical re-export, tampered tag `digest_mismatch`, `pay` refused, `Body::verify`).
+
+## 2026-12-22 — A guessed stand-in control can never press an irreversible action (ENW-34)
+- **Type:** hardening (new feature)
+- **CVE / CWE / advisory:** none. OWASP LLM06 (excessive agency), CWE-20, CWE-400.
+- **Severity:** not scored.
+- **Affected:** `crates/nxdb/src/body_resolve.rs` (new), `body.rs` (`skill_resolve`), `mcp_body.rs` (`skill_resolve`).
+- **What changed:** when a skill step's control is missing, the body may pick a similarly named control. It answers
+  `stop` when the missing step or the best candidate names an irreversible action (the ENW-12 verb list shared with
+  P2P-AI), `ask_model` below similarity 0.6 or without a 0.15 lead over the runner-up, and only matches the same
+  role. Input capped at 512 selectors of 256 bytes without control characters. The pick changes only the in-memory
+  run, never the journaled skill or its digest; the MCP tool needs `--allow-write`.
+- **Why it is secure now:** a wrong guess cannot send, pay or delete; an unsure guess is never pressed (NIST SI-10);
+  the screen check after every step still ends a run that went somewhere else.
+- **Verification:** `cargo test -p nxdb --lib` 500 pass; `tests/body_skills.rs` 9 / 9 (vector: 156 picked, 0 wrong,
+  1 stopped); `tests/mcp_body.rs` 4 / 4.
 
 ## 2026-12-22 — Free-disk floor enforced on Windows instead of refusing every growth
 - **Type:** patch

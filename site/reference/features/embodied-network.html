@@ -81,6 +81,12 @@ and 13 of the P2P-AI embodied network, carried into NXDB (plan section 2.16):</p
 <p>Fields, signed bytes and answers match the P2P-AI gateway (<code>embodied_hands.go</code>, <code>embodied_consensus.go</code>,
 <code>embodied_trust.go</code>), pinned by one vector checked in both repositories,
 <code>crates/nxdb/tests/data/embodied-network-vectors.json</code>. Everything here is off unless it is asked for.</p>
+<p>Reputation (ENW-27, 2026-12-22) has its own shared vector, <code>crates/nxdb/tests/data/embodied-reputation-vector.json</code>:
+21 <code>POST /v1/reputation</code> event bodies applied in order on an empty book whose witnessed receipt-log head is the
+receipt-log vector's, each with the clock to apply it at (<code>now_ms</code>) and the exact answer (status and JSON, including
+refusals such as <code>receipt_reused</code>, <code>bad_proof</code>, <code>not_independent</code>, <code>receipt_mismatch</code>, <code>already_disputed</code>,
+<code>dispute_closed</code>, <code>bad_time</code>). The gateway replays it to prove it gives the same counts and score.
+<code>NXDB_WRITE_NETWORK_VECTORS=1 cargo test -p nxdb --test embodied_network reputation_vector</code> writes it again.</p>
 <h2 id="2-how-it-works">2. How it works</h2>
 <div class="code" data-lang="mermaid"><div class="code-bar"><span>mermaid</span><button class="btn btn-small" type="button" data-copy>Copy</button></div><pre><code>flowchart LR
   P[body schema profile] --&gt;|nxdb body advert| A[signed advert]

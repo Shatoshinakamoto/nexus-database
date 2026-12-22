@@ -33,6 +33,30 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 
 ### Removed
 - The hand-written project lists on the home page, the credits page and in the footer.
+## 2026-12-22 — ENW-29: optional intent tag per skill (packs)
+
+### Added
+- `body_skills::SKILL_INTENTS` / `check_intent`, `SkillRec.intent`, `Skill.intent`, `Op::SkillAdd.intent` (all
+  optional), `Body::skill_compile_tagged`, MCP `skill_compile` `intent`, CLI `body skill compile --intent`. Exports and
+  packs carry the tag inside the skill digest only when present; untagged ones are byte-identical to before. Shared
+  vector `crates/nxdb/tests/data/enw29-intent-pack-vectors.json` (test `enw29_intent_tag_in_packs`). Docs:
+  features/body-skills.md, files/nxdb-embodied.md.
+
+## 2026-12-22 — ENW-27: shared reputation vector for the P2P-AI gateway
+
+### Added
+- `crates/nxdb/tests/data/embodied-reputation-vector.json` + test `reputation_vector_with_the_p2p_ai_gateway`
+  (tests/embodied_network.rs): 21 reputation events with clocks and exact answers, so `nxdb serve --embodied` and the
+  gateway's `embodied_trust.go` cannot drift. `.gitleaksignore` lists its public test keys. Docs:
+  features/embodied-network.md.
+
+## 2026-12-22 — ENW-34: closest name first when a skill step's control is missing
+
+### Added
+- `crates/nxdb/src/body_resolve.rs` + `Body::skill_resolve` + MCP tool `skill_resolve`: a replayed skill step whose
+  control was renamed tries the visible control with the most similar name (same role, ratio >= 0.6, lead >= 0.15)
+  before a model is asked; irreversible steps or candidates stop for a person. 156 of 217 ENW-23 items picked with 0
+  wrong (shared vector `tests/data/enw34-resolve-vectors.json`). Docs: features/body-skills.md, features/mcp-server.md.
 
 ## 2026-12-22 — NXDB-58.W2, W3, W5, W13: network records of embodied bodies
 

@@ -358,7 +358,7 @@ journal").
 | `task_recover` | `ids, now` | every id running with a lease that expired before `now` |
 | `code_edit` | `id, root, path, handle, before_sha, after_sha, before_len` | `id` = next edit id; hash shapes; path relative and confined; handle printable; `before_len` <= 2 MiB (v2) |
 | `code_undo` | `id` | edit known and not undone (v2) |
-| `skill_add` | `name, app, start_state, goal_state, steps, params, peer` | name free and valid, under 10,000 skills, steps / params caps, `app` = the start state's app, steps chain through states the atlas knows, actions allow-listed, `param` only on `type` steps (v3) |
+| `skill_add` | `name, app, start_state, goal_state, steps, params, peer`, optional `intent` (ENW-29, 2026-12-22; absent in older records, whose bytes are unchanged) | `intent`, when present, one of the 14 remote-hands intent words; name free and valid, under 10,000 skills, steps / params caps, `app` = the start state's app, steps chain through states the atlas knows, actions allow-listed, `param` only on `type` steps (v3) |
 | `skill_count` | `name, ok` | skill known; one more whole run that succeeded (`ok: true`) or failed (v3) |
 | `skill_forget` | `name` | skill known; removed (history keeps it) (v3) |
 | `competence_record` | `domain, ok, weight, at` | domain valid; weight 1..1000; a new domain only under 10,000 domains; under 5,000,000 outcomes unless the domain is at its 100,000 cap (then its oldest outcome is dropped) (v4) |

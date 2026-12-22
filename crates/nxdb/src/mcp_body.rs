@@ -378,7 +378,8 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
         d("skill_compile", true, "skills",
           "Compile the proven route from one screen state to another into a named skill (every step must have succeeded at least min_successes times).",
           schema(json!({"name": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}, "from": state, "goal": state,
-                        "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000}}), &["name", "from", "goal"])),
+                        "min_successes": {"type": "integer", "minimum": 1, "maximum": 1000},
+                        "intent": {"type": "string", "enum": crate::body_skills::SKILL_INTENTS}}), &["name", "from", "goal"])),
         d("skill_begin", true, "skills",
           "Start a skill from the current screen state; returns the first action (and text to type, from args). Report the screen after each action with skill_observe. Replay step by step in the executor; do not paste whole skills into a prompt (small models skip ahead: ENW-10).",
           schema(json!({"name": {"type": "string", "maxLength": 64}, "current": state,
@@ -387,6 +388,10 @@ pub(crate) fn defs() -> Vec<BodyToolDef> {
         d("skill_observe", true, "skills",
           "Report the screen state seen after the current skill action: returns the next action, done, or diverged with a fresh route.",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}, "observed": state}), &["run", "observed"])),
+        d("skill_resolve", true, "skills",
+          "The current skill action's control is not on the screen (renamed by an update). Give the visible controls; returns a stand-in with the most similar name when it is clearly ahead (the run continues with it), ask_model with the best candidates when unsure, or stop for irreversible actions (send, pay, delete: ask the person). Try this before asking a model (ENW-34).",
+          schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                        "visible": {"type": "array", "maxItems": 512, "items": {"type": "string", "maxLength": 256}}}), &["run", "visible"])),
         d("skill_abort", true, "skills", "Abandon a skill run (counted as a failure).",
           schema(json!({"run": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}), &["run"])),
         // NXDB-58.10 (EMB-10): competence.
@@ -1025,14 +1030,15 @@ impl BodyTools {
             "skill_compile" => {
                 let k = body
                     .ok_or(McpError("not_configured"))?
-                    .skill_compile(
+                    .skill_compile_tagged(
                         req_s("name")?,
                         req_s("from")?,
                         req_s("goal")?,
                         u("min_successes").unwrap_or(3),
+                        args.get("intent").and_then(Value::as_str),
                     )
                     .map_err(fail)?;
-                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params}))
+                Ok(json!({"name": k.name, "steps": k.steps.len(), "params": k.params, "intent": k.intent}))
             }
             "skill_begin" => {
                 let mut map = std::collections::BTreeMap::new();
@@ -1051,6 +1057,23 @@ impl BodyTools {
                     .skill_observe(req_s("run")?, req_s("observed")?)
                     .map_err(fail)?;
                 Ok(json!(st))
+            }
+            "skill_resolve" => {
+                let mut vis = Vec::new();
+                for v in args
+                    .get("visible")
+                    .and_then(Value::as_array)
+                    .ok_or(McpError("bad_argument"))?
+                {
+                    vis.push(v.as_str().ok_or(McpError("bad_argument"))?.to_string());
+                }
+                let (res, next) = body
+                    .ok_or(McpError("not_configured"))?
+                    .skill_resolve(req_s("run")?, &vis)
+                    .map_err(fail)?;
+                let mut out = json!(res);
+                out["next"] = json!(next);
+                Ok(out)
             }
             "skill_abort" => {
                 body.ok_or(McpError("not_configured"))?
@@ -1518,6 +1541,7 @@ mod tests {
                 "skill_compile",
                 "skill_begin",
                 "skill_observe",
+                "skill_resolve",
                 "skill_abort",
                 "competence_assess",
                 "competence_report",

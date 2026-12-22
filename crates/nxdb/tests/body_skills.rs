@@ -430,3 +430,61 @@ fn cli_skill_commands() {
     assert_eq!(ok(&["body", "skill", "list", dir]), json!([]));
     assert!(ok(&["body", "verify", dir])["checkpoint_matches"].as_bool().unwrap());
 }
+
+/// ENW-34: a renamed control is resolved by closest name in the run only; the stored skill is unchanged.
+#[test]
+fn enw34_resolve_renamed_control_in_run_only() {
+    use nxdb::body_resolve::Resolution;
+    let (_t, mut b) = new_body("resolve");
+    let ids = app(&mut b, 3);
+    b.skill_compile("save-as", &ids[0], &ids[4], 3).unwrap();
+    let args = BTreeMap::from([("text_1".to_string(), "a.txt".to_string())]);
+    let step = b.skill_begin("save-as", &ids[0], args).unwrap();
+    assert_eq!(step.action.target, "button:File");
+    let vis = vec!["button:File...".to_string(), "button:Help".to_string()];
+    let (res, next) = b.skill_resolve(&step.run, &vis).unwrap();
+    assert!(matches!(res, Resolution::Matched { ref target, .. } if target == "button:File..."));
+    let next = next.unwrap();
+    assert_eq!((next.index, next.action.target.as_str()), (0, "button:File..."));
+    // The run continues with the same expected screen.
+    assert!(matches!(
+        b.skill_observe(&step.run, &ids[1]).unwrap(),
+        RunStatus::Next(_)
+    ));
+    // The journaled skill keeps its recorded target.
+    let k = b.skills().unwrap().get("save-as").unwrap();
+    assert_eq!(k.steps[0].action.target, "button:File");
+    assert_eq!(
+        b.skill_resolve("0".repeat(32).as_str(), &vis).unwrap_err(),
+        "unknown_run"
+    );
+}
+
+/// ENW-34 vectors: the 217 ENW-23 renamed-control items. Pins how many a pick takes and that none is wrong.
+#[test]
+fn enw34_resolve_vectors() {
+    use nxdb::body_resolve::{resolve, Resolution};
+    let v: serde_json::Value = serde_json::from_str(include_str!("data/enw34-resolve-vectors.json")).unwrap();
+    let (mut taken, mut wrong, mut stopped) = (0u64, 0u64, 0u64);
+    for it in v["items"].as_array().unwrap() {
+        let vis: Vec<String> = it["visible"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap().to_string())
+            .collect();
+        match resolve("click", it["missing"].as_str().unwrap(), &vis).unwrap() {
+            Resolution::Matched { target, .. } => {
+                taken += 1;
+                wrong += u64::from(target != it["answer"].as_str().unwrap());
+            }
+            Resolution::Stop { .. } => stopped += 1,
+            Resolution::AskModel { .. } => {}
+        }
+    }
+    eprintln!("ENW34 taken {taken} wrong {wrong} stopped {stopped}");
+    assert_eq!(
+        (taken, wrong),
+        (v["taken"].as_u64().unwrap(), v["wrong"].as_u64().unwrap())
+    );
+}
