@@ -113,6 +113,34 @@ pub struct SkillRec {
     pub intent: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillExportBody {
+    kind: String,
+    name: String,
+    app: String,
+    start_state: String,
+    goal_state: String,
+    steps: Vec<SkillStep>,
+    params: Vec<String>,
+    #[serde(default)]
+    intent: Option<String>,
+}
+
+// Serde structs accept positional JSON arrays. The Go reader accepts objects only,
+// so enforce object shape before typed decoding to keep both readers in lockstep.
+fn parse_skill_body(body: &Value) -> Result<SkillExportBody, String> {
+    let object = body.as_object().ok_or("bad_export")?;
+    let steps = object.get("steps").and_then(Value::as_array).ok_or("bad_export")?;
+    for step in steps {
+        let step = step.as_object().ok_or("bad_export")?;
+        if !step.get("action").is_some_and(Value::is_object) {
+            return Err("bad_export".into());
+        }
+    }
+    serde_json::from_value(body.clone()).map_err(|_| "bad_export".into())
+}
+
 /// A skill as returned to callers.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Skill {
@@ -493,20 +521,7 @@ impl Skills {
     pub(crate) fn parse_import(v: &Value) -> Result<(String, SkillRec), String> {
         let body = v.get("skill").ok_or("bad_export")?;
         let want = v.get("sha256").and_then(Value::as_str).ok_or("bad_export")?;
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Body {
-            kind: String,
-            name: String,
-            app: String,
-            start_state: String,
-            goal_state: String,
-            steps: Vec<SkillStep>,
-            params: Vec<String>,
-            #[serde(default)]
-            intent: Option<String>,
-        }
-        let b: Body = serde_json::from_value(body.clone()).map_err(|_| "bad_export".to_string())?;
+        let b = parse_skill_body(body)?;;
         // SECURITY: digest over the canonical re-serialisation of the typed content (CWE-345); the intent is covered
         // when present (a peer cannot add or change it without breaking the digest).
         let mut canon = serde_json::json!({"kind": b.kind, "name": b.name, "app": b.app, "start_state": b.start_state,
