@@ -521,7 +521,7 @@ impl Skills {
     pub(crate) fn parse_import(v: &Value) -> Result<(String, SkillRec), String> {
         let body = v.get("skill").ok_or("bad_export")?;
         let want = v.get("sha256").and_then(Value::as_str).ok_or("bad_export")?;
-        let b = parse_skill_body(body)?;;
+        let b = parse_skill_body(body)?;
         // SECURITY: digest over the canonical re-serialisation of the typed content (CWE-345); the intent is covered
         // when present (a peer cannot add or change it without breaking the digest).
         let mut canon = serde_json::json!({"kind": b.kind, "name": b.name, "app": b.app, "start_state": b.start_state,
@@ -635,4 +635,17 @@ mod tests {
         // Equal to serde_json's own output when its maps are sorted (the default build), as nexus-embodb hashes.
         assert_eq!(canonical(&v), v.to_string());
     }
+    #[test]
+    fn skill_body_shape_matches_shared_cross_language_vectors() {
+        let doc: Value = serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
+        for case in doc["skill_body_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let raw = case["body"].as_str().unwrap();
+            let body: Value = serde_json::from_str(raw).unwrap();
+            let expected = case["valid"].as_bool().unwrap();
+            assert_eq!(parse_skill_body(&body).is_ok(), expected, "{name}");
+        }
+    }
+
+
 }
