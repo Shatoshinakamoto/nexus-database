@@ -1,0 +1,82 @@
+{
+  "format": "nexus-embodb-cross-language-v1",
+  "source": "nexus-p2p-network/P2P-AI-Nodes/Go/embodiedpack/testdata/pack-vector.json",
+  "segments": {
+    "atlas": "{\"states\":[{\"id\":\"6e0982497acfe00cebc0faed19072009\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":3,\"label\":null},{\"id\":\"720a07065f45512df7440cb850bb255a\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":3,\"label\":null},{\"id\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":2,\"label\":null},{\"id\":\"af7c642383ea068ad90a1767b18b39d7\",\"app\":\"ed\",\"source\":\"tree\",\"dhash\":null,\"nodes\":1,\"label\":null}],\"edges\":[{\"from\":\"6e0982497acfe00cebc0faed19072009\",\"action\":\"click|button:Export\",\"to\":\"720a07065f45512df7440cb850bb255a\",\"ok\":3,\"fail\":0},{\"from\":\"720a07065f45512df7440cb850bb255a\",\"action\":\"click|button:OK\",\"to\":\"af7c642383ea068ad90a1767b18b39d7\",\"ok\":3,\"fail\":0},{\"from\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"action\":\"click|button:File\",\"to\":\"6e0982497acfe00cebc0faed19072009\",\"ok\":3,\"fail\":0}]}",
+    "skills": "{\"skills\":[{\"sha256\":\"139eb4dd4841873b2404e21fbaf6cf96cb9223e65fe5cec47e8c3adf838f5b8f\",\"skill\":{\"app\":\"ed\",\"goal_state\":\"af7c642383ea068ad90a1767b18b39d7\",\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"export\",\"params\":[],\"start_state\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"steps\":[{\"action\":{\"kind\":\"click\",\"target\":\"button:File\"},\"expect_from\":\"ab3131c7070365172bbcd464b1dc0e5e\",\"expect_to\":\"6e0982497acfe00cebc0faed19072009\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:Export\"},\"expect_from\":\"6e0982497acfe00cebc0faed19072009\",\"expect_to\":\"720a07065f45512df7440cb850bb255a\",\"param\":null},{\"action\":{\"kind\":\"click\",\"target\":\"button:OK\"},\"expect_from\":\"720a07065f45512df7440cb850bb255a\",\"expect_to\":\"af7c642383ea068ad90a1767b18b39d7\",\"param\":null}]}}]}"
+  },
+  "head_cases": [
+    {
+      "name": "canonical",
+      "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1796804889982,\"apps\":[\"ed\"],\"segments\":[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\"}",
+      "valid": true
+    },
+    {
+      "name": "leading-whitespace",
+      "head": " {\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1796804889982,\"apps\":[\"ed\"],\"segments\":[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\"}",
+      "valid": false
+    },
+    {
+      "name": "reordered-keys",
+      "head": "{\"merkle_root\":\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\",\"merkle_scheme\":\"sha256-rfc6962-v1\",\"segments\":[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"apps\":[\"ed\"],\"created_at\":1796804889982,\"format\":\"nexus-embodb-pack-v1\"}",
+      "valid": false
+    },
+    {
+      "name": "unknown-head-key",
+      "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":1796804889982,\"apps\":[\"ed\"],\"segments\":[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\",\"untrusted_note\":\"x\"}",
+      "valid": false
+    },
+    {
+      "name": "head-array",
+      "head": "[\"nexus-embodb-pack-v1\",1796804889982,[\"ed\"],[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"sha256-rfc6962-v1\",\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\"]",
+      "valid": false
+    },
+    {
+      "name": "created-at-zero",
+      "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":0,\"apps\":[\"ed\"],\"segments\":[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\"}",
+      "valid": false
+    },
+    {
+      "name": "created-at-negative",
+      "head": "{\"format\":\"nexus-embodb-pack-v1\",\"created_at\":-1,\"apps\":[\"ed\"],\"segments\":[{\"name\":\"atlas\",\"bytes\":829,\"sha256\":\"4c31ea1dccac82caa3f6ff8139536cf5ddbc6ae5181fbafe3a17559de1d86982\"},{\"name\":\"skills\",\"bytes\":757,\"sha256\":\"0585b1da11558409d8d9e2a6b98b1ec02b0352551cb826bc7e1414097410d5d5\"}],\"merkle_scheme\":\"sha256-rfc6962-v1\",\"merkle_root\":\"8b42d1a0f236d8392dcd50440220e98504a41cf4cc6b6d62d7cdb1bc33ee276a\"}",
+      "valid": false
+    }
+  ],
+  "skill_body_cases": [
+    {
+      "name": "valid-object",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_to\":\"s:saved\"}],\"params\":[]}",
+      "valid": true
+    },
+    {
+      "name": "body-array",
+      "body": "[\"nexus-embodb-skill-v1\",\"save-as\",\"ed\",\"s:home\",\"s:saved\",[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_to\":\"s:saved\"}],[]]",
+      "valid": false
+    },
+    {
+      "name": "step-array",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[[\"s:home\",{\"kind\":\"click\",\"target\":\"button:Save\"},\"s:saved\"]],\"params\":[]}",
+      "valid": false
+    },
+    {
+      "name": "action-array",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":[\"click\",\"button:Save\"],\"expect_to\":\"s:saved\"}],\"params\":[]}",
+      "valid": false
+    },
+    {
+      "name": "unknown-action-key",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":\"button:Save\",\"hint\":\"x\"},\"expect_to\":\"s:saved\"}],\"params\":[]}",
+      "valid": false
+    },
+    {
+      "name": "unknown-step-key",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_to\":\"s:saved\",\"wait_ms\":5}],\"params\":[]}",
+      "valid": false
+    },
+    {
+      "name": "unknown-body-key",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_to\":\"s:saved\"}],\"params\":[],\"note\":\"x\"}",
+      "valid": false
+    }
+  ]
+}
