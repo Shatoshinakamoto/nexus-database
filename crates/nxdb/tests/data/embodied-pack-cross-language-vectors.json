@@ -77,6 +77,16 @@
       "name": "unknown-body-key",
       "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":\"button:Save\"},\"expect_to\":\"s:saved\"}],\"params\":[],\"note\":\"x\"}",
       "valid": false
+    },
+    {
+      "name": "action-target-missing",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\"},\"expect_to\":\"s:saved\"}],\"params\":[]}",
+      "valid": true
+    },
+    {
+      "name": "action-target-null",
+      "body": "{\"kind\":\"nexus-embodb-skill-v1\",\"name\":\"save-as\",\"app\":\"ed\",\"start_state\":\"s:home\",\"goal_state\":\"s:saved\",\"steps\":[{\"expect_from\":\"s:home\",\"action\":{\"kind\":\"click\",\"target\":null},\"expect_to\":\"s:saved\"}],\"params\":[]}",
+      "valid": false
     }
   ]
 }
