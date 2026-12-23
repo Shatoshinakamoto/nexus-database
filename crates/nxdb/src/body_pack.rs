@@ -638,6 +638,16 @@ pub fn verify_signatures(p: &Pack, policy: Policy) -> Result<(String, bool), Str
     }
 }
 
+fn parse_canonical_head(text: &str) -> Result<Head, String> {
+    const BAD: &str = "bad_pack";
+    let head: Head = serde_json::from_str(text).map_err(|_| err(BAD))?;
+    let canonical = serde_json::to_string(&head).map_err(|_| err(BAD))?;
+    if canonical != text || head.created_at <= 0 {
+        return Err(err(BAD));
+    }
+    Ok(head)
+}
+
 /// Verifies the head: signatures, publisher, format, time, segment list and Merkle root.
 ///
 /// * `trusted` - publisher keys (hex) the person listed; `own_key` - this machine's key, always trusted.
@@ -655,7 +665,7 @@ pub fn verify_head(p: &Pack, trusted: &[String], own_key: Option<&str>, policy: 
     if !trusted.iter().any(|k| k.eq_ignore_ascii_case(&pk)) && own_key.is_none_or(|o| !o.eq_ignore_ascii_case(&pk)) {
         return Err(err("untrusted_publisher"));
     }
-    let h: Head = serde_json::from_str(&p.head).map_err(|_| err(BAD))?;
+    let h = parse_canonical_head(&p.head)?;
     let names: &[&str] = match h.format.as_str() {
         FORMAT_V1 if h.app_fps.is_empty() => SEGMENTS_V1,
         FORMAT_V2 => SEGMENTS_V2,
@@ -1245,4 +1255,21 @@ pub fn import(
         }
     }
     Ok(rep)
+}
+
+#[cfg(test)]
+mod cross_language_vectors {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn signed_head_text_matches_shared_cross_language_vectors() {
+        let doc: Value = serde_json::from_str(include_str!("../tests/data/embodied-pack-cross-language-vectors.json")).unwrap();
+        for case in doc["head_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let text = case["head"].as_str().unwrap();
+            let expected = case["valid"].as_bool().unwrap();
+            assert_eq!(parse_canonical_head(text).is_ok(), expected, "{name}");
+        }
+    }
 }
