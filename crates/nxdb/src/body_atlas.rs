@@ -234,6 +234,7 @@ pub struct A11yMeasured {
 
 /// An action an agent took or plans to take on a screen.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Action {
     /// One of [`ACTION_KINDS`].
     pub kind: String,
