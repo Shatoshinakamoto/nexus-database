@@ -79,7 +79,8 @@ const USAGE: &str = "usage:
   nxdb convert detect <file-or-folder>
   nxdb convert import <model-file> <new.nxdbp> | export <part.nxdbp> <new-model-file> [--wear-ledger FILE]
   nxdb convert tensor <part.nxdbp> <tensor-name>   (raw bytes on stdout)
-  nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata]
+  nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata] [--recipe-only]
+  nxdb lineage materialize <recipe-dir> <new-dir> --source DIR ...
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ...
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
@@ -1399,6 +1400,7 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     }
                     let opts = nxdb::lineage::MergeOptions {
                         soft_metadata: args.iter().any(|a| a == "--soft-metadata"),
+                        recipe_only: args.iter().any(|a| a == "--recipe-only"),
                     };
                     let rep = nxdb::lineage::merge_linear_with(&sources, &weights, dest, &lim, &opts).map_err(rt)?;
                     print(&rep).map_err(rt)
@@ -1452,7 +1454,15 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let rep = nxdb::lineage::kinship_folders(dest, dir_b).map_err(rt)?;
                     print(&rep).map_err(rt)
                 }
-                _ => Err(usage("lineage needs merge, grow, export, show or kinship")),
+                Some("materialize") => {
+                    let out_dir = args
+                        .get(3)
+                        .map(Path::new)
+                        .ok_or_else(|| usage("lineage materialize needs <recipe-dir> <new-dir> --source DIR ..."))?;
+                    let rep = nxdb::lineage::materialize_recipe(dest, &sources, out_dir, &lim).map_err(rt)?;
+                    print(&rep).map_err(rt)
+                }
+                _ => Err(usage("lineage needs merge, grow, export, show, kinship or materialize")),
             }
         }
         Some("model") => {
