@@ -2596,11 +2596,32 @@ fn open_plain(p: &Path, write: bool) -> Result<(File, u64), String> {
 }
 
 /// Reads a checkpoint partition: its attributes now, each faculty on first use (every chunk checked when read).
+/// NXDB-93: Features this reader understands in a body's `body_needs` manifest attribute.
+pub const SUPPORTED_NEEDS: &[&str] = &["peer_labels"];
+
+/// Checks a comma-separated `body_needs` attribute; returns an error naming the first missing feature.
+pub fn check_needs(raw: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(s) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for item in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        if !SUPPORTED_NEEDS.contains(&item) {
+            return Err(format!(
+                "body_needs_missing: this body requires feature '{item}' which this reader lacks"
+            ));
+        }
+        out.push(item.to_string());
+    }
+    Ok(out)
+}
+
 fn read_checkpoint(path: &Path) -> Result<(Ckpt, Faculties, u64), String> {
     let (f, _) = open_plain(path, false)?;
     let r = PartitionReader::from_file(f).map_err(|_| "the body checkpoint does not open".to_string())?;
     let a = &r.manifest().attrs;
     let get = |k: &str| a.get(k).map(String::as_str);
+    check_needs(get("body_needs"))?;
     // Format version, 1-based (FORMATS lists every format this code reads).
     let version = get("body_format")
         .and_then(|f| FORMATS.iter().position(|x| *x == f))
@@ -8700,5 +8721,13 @@ mod tests {
         Body::verify(&dst).expect("forked body hash chain verifies");
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    #[test]
+    fn nxdb93_needs_list_reports_missing_feature_by_name() {
+        assert!(check_needs(None).unwrap().is_empty());
+        assert_eq!(check_needs(Some("peer_labels")).unwrap(), vec!["peer_labels"]);
+        let err = check_needs(Some("peer_labels, future_quantum_sync")).unwrap_err();
+        assert!(err.contains("future_quantum_sync"), "{err}");
     }
 }
