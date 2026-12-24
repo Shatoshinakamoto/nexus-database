@@ -1,0 +1,475 @@
+{
+ "format": "nxdb97-heldout-v1",
+ "results": {
+  "before": {
+   "passages": 48,
+   "in_scope": 12,
+   "answerable": 12,
+   "picked": 11,
+   "readable": 10,
+   "readable_first": 8,
+   "mean_reciprocal_rank": 0.7083,
+   "prompt_ms_p50": 19.5,
+   "rows": [
+    {
+     "q": "What maximum size limit applies when unpacking exported skills segments from a pack?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-pack.md",
+     "answerable": true,
+     "picked_rank": null,
+     "readable_rank": null,
+     "shown": [
+      "body-pack.md#part-3",
+      "body-pack.md#part-7",
+      "body-pack.md",
+      "body-pack.md#part-2",
+      "body-skills.md",
+      "body-gaps.md#part-5"
+     ]
+    },
+    {
+     "q": "How many milliseconds does NXDB take when exporting an embodied pack against embodb?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-pack.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-pack.md",
+      "body-pack.md#part-15",
+      "body-skills.md#part-5",
+      "body-skills.md",
+      "body-done.md#part-7",
+      "body-gaps.md"
+     ]
+    },
+    {
+     "q": "What threshold does the skill resolver require over the runner up before picking a renamed control?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-skills.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-skills.md#part-4",
+      "body-pack.md#part-10",
+      "body-skills.md#part-9",
+      "body-skills.md#part-12",
+      "body-skills.md#part-7",
+      "body-gaps.md#part-2"
+     ]
+    },
+    {
+     "q": "How many open skill runs can the skill executor keep active simultaneously?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-skills.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-skills.md#part-11",
+      "body-done.md#part-5",
+      "body-skills.md#part-3",
+      "body-gaps.md#part-2",
+      "body-skills.md#part-10",
+      "body-gaps.md#part-10"
+     ]
+    },
+    {
+     "q": "What proof rule checks an exited command in done criteria?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-done.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-done.md",
+      "body-done.md#part-3",
+      "body-done.md#part-8",
+      "body-done.md#part-9",
+      "body-done.md#part-5",
+      "body-done.md#part-6"
+     ]
+    },
+    {
+     "q": "How many microseconds did checked finishes take when recorded against embodb?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-done.md",
+     "answerable": true,
+     "picked_rank": 4,
+     "readable_rank": 4,
+     "shown": [
+      "body-done.md#part-7",
+      "body-pack.md#part-15",
+      "body-done.md#part-4",
+      "body-done.md#part-2",
+      "body-skills.md#part-8",
+      "body-pack.md#part-3"
+     ]
+    },
+    {
+     "q": "What minimum count flag keeps one stray failure note from publishing to the gap board?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-gaps.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-gaps.md#part-8",
+      "body-gaps.md#part-6",
+      "body-gaps.md",
+      "body-gaps.md#part-2",
+      "body-gaps.md#part-4",
+      "body-gaps.md#part-7"
+     ]
+    },
+    {
+     "q": "What accessibility skip code reports when no screen recorded keyboard focusability?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-gaps.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-gaps.md#part-3",
+      "body-gaps.md",
+      "body-gaps.md#part-2",
+      "body-skills.md#part-8",
+      "body-gaps.md#part-4",
+      "body-gaps.md#part-8"
+     ]
+    },
+    {
+     "q": "What hash-chained record type closes a typed task in the journal?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-done.md",
+     "answerable": true,
+     "picked_rank": 4,
+     "readable_rank": 4,
+     "shown": [
+      "body-done.md#part-4",
+      "body-done.md#part-2",
+      "body-gaps.md#part-5",
+      "body-done.md#part-3",
+      "body-done.md#part-8",
+      "body-done.md#part-6"
+     ]
+    },
+    {
+     "q": "What JSON-RPC method imports packs into the body inbox?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-pack.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-pack.md#part-5",
+      "body-skills.md#part-10",
+      "body-pack.md#part-15",
+      "body-pack.md",
+      "body-pack.md#part-4",
+      "body-skills.md#part-5"
+     ]
+    },
+    {
+     "q": "What error code refuses a skill compile attempt over an unproven edge?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-skills.md",
+     "answerable": true,
+     "picked_rank": 4,
+     "readable_rank": null,
+     "shown": [
+      "body-skills.md#part-6",
+      "body-skills.md#part-2",
+      "body-pack.md#part-8",
+      "body-skills.md#part-11",
+      "body-skills.md#part-7",
+      "body-skills.md#part-5"
+     ]
+    },
+    {
+     "q": "How many reasons can explain why a gap note was recorded?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-gaps.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-gaps.md#part-2",
+      "body-gaps.md#part-5",
+      "body-gaps.md#part-3",
+      "body-gaps.md#part-9",
+      "body-gaps.md#part-8",
+      "body-gaps.md"
+     ]
+    },
+    {
+     "q": "What maximum bitrate does the desktop Opus encoder use?",
+     "group": "out_of_scope",
+     "in_scope": false,
+     "nothing_shown": false
+    },
+    {
+     "q": "Which SQLite pragma sets synchronous mode on container shutdown?",
+     "group": "out_of_scope",
+     "in_scope": false,
+     "nothing_shown": false
+    }
+   ]
+  },
+  "after": {
+   "passages": 48,
+   "in_scope": 12,
+   "answerable": 12,
+   "picked": 11,
+   "readable": 10,
+   "readable_first": 8,
+   "mean_reciprocal_rank": 0.7292,
+   "prompt_ms_p50": 20.0,
+   "rows": [
+    {
+     "q": "What maximum size limit applies when unpacking exported skills segments from a pack?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-pack.md",
+     "answerable": true,
+     "picked_rank": null,
+     "readable_rank": null,
+     "shown": [
+      "body-pack.md",
+      "body-pack.md#part-2",
+      "body-pack.md#part-3",
+      "body-pack.md#part-7",
+      "body-skills.md",
+      "body-gaps.md#part-5"
+     ]
+    },
+    {
+     "q": "How many milliseconds does NXDB take when exporting an embodied pack against embodb?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-pack.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-pack.md",
+      "body-pack.md#part-15",
+      "body-skills.md#part-5",
+      "body-skills.md",
+      "body-gaps.md",
+      "body-done.md#part-2"
+     ]
+    },
+    {
+     "q": "What threshold does the skill resolver require over the runner up before picking a renamed control?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-skills.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-skills.md#part-4",
+      "body-pack.md#part-10",
+      "body-skills.md#part-9",
+      "body-skills.md#part-12",
+      "body-skills.md#part-7",
+      "body-gaps.md#part-9"
+     ]
+    },
+    {
+     "q": "How many open skill runs can the skill executor keep active simultaneously?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-skills.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-skills.md#part-11",
+      "body-done.md#part-5",
+      "body-skills.md#part-3",
+      "body-gaps.md#part-2",
+      "body-skills.md#part-7",
+      "body-skills.md#part-10"
+     ]
+    },
+    {
+     "q": "What proof rule checks an exited command in done criteria?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-done.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-done.md",
+      "body-done.md#part-8",
+      "body-done.md#part-3",
+      "body-done.md#part-9",
+      "body-done.md#part-6",
+      "body-done.md#part-5"
+     ]
+    },
+    {
+     "q": "How many microseconds did checked finishes take when recorded against embodb?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-done.md",
+     "answerable": true,
+     "picked_rank": 2,
+     "readable_rank": 2,
+     "shown": [
+      "body-done.md#part-7",
+      "body-done.md#part-2",
+      "body-pack.md#part-15",
+      "body-done.md#part-4",
+      "body-pack.md#part-3",
+      "body-skills.md#part-8"
+     ]
+    },
+    {
+     "q": "What minimum count flag keeps one stray failure note from publishing to the gap board?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-gaps.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-gaps.md#part-8",
+      "body-gaps.md#part-6",
+      "body-gaps.md",
+      "body-gaps.md#part-2",
+      "body-gaps.md#part-4",
+      "body-skills.md#part-3"
+     ]
+    },
+    {
+     "q": "What accessibility skip code reports when no screen recorded keyboard focusability?",
+     "group": "inflection",
+     "in_scope": true,
+     "file": "body-gaps.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-gaps.md#part-3",
+      "body-gaps.md",
+      "body-gaps.md#part-2",
+      "body-gaps.md#part-4",
+      "body-skills.md#part-8",
+      "body-gaps.md#part-8"
+     ]
+    },
+    {
+     "q": "What hash-chained record type closes a typed task in the journal?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-done.md",
+     "answerable": true,
+     "picked_rank": 4,
+     "readable_rank": 4,
+     "shown": [
+      "body-done.md#part-2",
+      "body-done.md#part-4",
+      "body-gaps.md#part-5",
+      "body-done.md#part-3",
+      "body-done.md#part-8",
+      "body-done.md#part-6"
+     ]
+    },
+    {
+     "q": "What JSON-RPC method imports packs into the body inbox?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-pack.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-pack.md#part-5",
+      "body-skills.md#part-10",
+      "body-pack.md#part-15",
+      "body-pack.md#part-4",
+      "body-pack.md",
+      "body-skills.md#part-5"
+     ]
+    },
+    {
+     "q": "What error code refuses a skill compile attempt over an unproven edge?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-skills.md",
+     "answerable": true,
+     "picked_rank": 4,
+     "readable_rank": null,
+     "shown": [
+      "body-skills.md#part-6",
+      "body-skills.md#part-2",
+      "body-pack.md#part-8",
+      "body-skills.md#part-7",
+      "body-skills.md#part-11",
+      "body-pack.md#part-11"
+     ]
+    },
+    {
+     "q": "How many reasons can explain why a gap note was recorded?",
+     "group": "exact_guard",
+     "in_scope": true,
+     "file": "body-gaps.md",
+     "answerable": true,
+     "picked_rank": 1,
+     "readable_rank": 1,
+     "shown": [
+      "body-gaps.md#part-2",
+      "body-gaps.md#part-3",
+      "body-gaps.md#part-5",
+      "body-gaps.md#part-9",
+      "body-gaps.md#part-4",
+      "body-gaps.md#part-8"
+     ]
+    },
+    {
+     "q": "What maximum bitrate does the desktop Opus encoder use?",
+     "group": "out_of_scope",
+     "in_scope": false,
+     "nothing_shown": false
+    },
+    {
+     "q": "Which SQLite pragma sets synchronous mode on container shutdown?",
+     "group": "out_of_scope",
+     "in_scope": false,
+     "nothing_shown": false
+    }
+   ]
+  }
+ },
+ "changed": [
+  {
+   "q": "How many microseconds did checked finishes take when recorded against embodb?",
+   "group": "inflection",
+   "before": [
+    4,
+    4
+   ],
+   "after": [
+    2,
+    2
+   ]
+  }
+ ]
+}
