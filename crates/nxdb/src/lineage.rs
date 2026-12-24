@@ -116,6 +116,52 @@ pub struct DepthSeg {
     pub to: u32,
 }
 
+/// Maximum number of evidence records stored on one lineage record (CWE-400).
+pub const MAX_EVIDENCE_RECORDS: usize = 256;
+
+/// NXDB-73 / NXDB-78: Evidence record attached to an output model or one of its sources.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceRec {
+    pub kind: String,
+    pub subject: String,
+    pub record_sha256: String,
+    pub signer: String,
+    pub benchmark: String,
+    pub score: u32,
+    pub items: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distillation_id: Option<String>,
+}
+
+/// Side-by-side comparison of output vs best source per benchmark (NXDB-73).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BenchmarkComparison {
+    pub benchmark: String,
+    pub output_score: Option<u32>,
+    pub output_items: Option<u32>,
+    pub best_source_score: Option<u32>,
+    pub best_source_items: Option<u32>,
+    pub regressed_below_best_source: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EvidenceComparison {
+    pub regressed_below_best_source: bool,
+    pub benchmarks: Vec<BenchmarkComparison>,
+}
+
+/// Report returned by `nxdb lineage kinship A B` (NXDB-84).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KinshipFolderReport {
+    pub model_a_root: String,
+    pub model_b_root: String,
+    pub cosine: f64,
+    pub tensors: usize,
+    pub min_cosine: f64,
+    pub compatible: bool,
+}
+
 /// The lineage record of a composed model (`lineage.nxdbp`, segment `lineage/json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,6 +184,52 @@ pub struct Lineage {
     /// written before 2026-12-22 read unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub metadata_from_first: Vec<String>,
+    /// NXDB-73 / NXDB-78: Bounded evidence records (benchmarks, host cards, distillation IDs) for output and sources.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<EvidenceRec>,
+}
+
+impl Lineage {
+    /// Compares output evidence scores against the best source score per benchmark (NXDB-73).
+    pub fn evaluate_evidence(&self) -> EvidenceComparison {
+        let mut by_bench: BTreeMap<String, (Option<(u32, u32)>, Option<(u32, u32)>)> = BTreeMap::new();
+        for ev in &self.evidence {
+            let entry = by_bench.entry(ev.benchmark.clone()).or_insert((None, None));
+            if ev.subject == "output" {
+                entry.0 = Some((ev.score, ev.items));
+            } else if ev.subject.starts_with("source:") {
+                let replace = match entry.1 {
+                    None => true,
+                    Some((best_s, _)) => ev.score > best_s,
+                };
+                if replace {
+                    entry.1 = Some((ev.score, ev.items));
+                }
+            }
+        }
+        let mut regressed_any = false;
+        let benchmarks = by_bench
+            .into_iter()
+            .map(|(benchmark, (out, src))| {
+                let regressed = matches!((out, src), (Some((os, _)), Some((ss, _))) if os < ss);
+                if regressed {
+                    regressed_any = true;
+                }
+                BenchmarkComparison {
+                    benchmark,
+                    output_score: out.map(|x| x.0),
+                    output_items: out.map(|x| x.1),
+                    best_source_score: src.map(|x| x.0),
+                    best_source_items: src.map(|x| x.1),
+                    regressed_below_best_source: regressed,
+                }
+            })
+            .collect();
+        EvidenceComparison {
+            regressed_below_best_source: regressed_any,
+            benchmarks,
+        }
+    }
 }
 
 /// Options of [`merge_linear_with`].
@@ -477,6 +569,51 @@ pub fn kinship(base: &Model, other: &Model) -> (f64, usize) {
     }
 }
 
+/// Measures weight kinship between two NXDB model folders before a merge (NXDB-84).
+pub fn kinship_folders(a: &Path, b: &Path) -> Result<KinshipFolderReport, String> {
+    let ma = Model::open(a)?;
+    let mb = Model::open(b)?;
+    let (cosine, tensors) = kinship(&ma, &mb);
+    Ok(KinshipFolderReport {
+        model_a_root: ma.root,
+        model_b_root: mb.root,
+        cosine,
+        tensors,
+        min_cosine: KINSHIP_MIN,
+        compatible: tensors > 0 && cosine >= KINSHIP_MIN,
+    })
+}
+
+/// Validates bounded evidence records before attaching them to a lineage record (NXDB-73, NXDB-78).
+pub fn validate_evidence(records: &[EvidenceRec]) -> Result<(), String> {
+    if records.len() > MAX_EVIDENCE_RECORDS {
+        return Err(format!("too many evidence records (max {MAX_EVIDENCE_RECORDS})"));
+    }
+    for r in records {
+        if r.kind.trim().is_empty() || r.kind.len() > 64 {
+            return Err("invalid evidence kind".into());
+        }
+        if r.subject != "output" && !r.subject.starts_with("source:") {
+            return Err("evidence subject must be 'output' or 'source:<idx>'".into());
+        }
+        if r.record_sha256.len() != 64 || !r.record_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("evidence record_sha256 must be 64 hex chars".into());
+        }
+        if r.benchmark.trim().is_empty() || r.benchmark.len() > 128 {
+            return Err("invalid evidence benchmark".into());
+        }
+        if r.score > r.items {
+            return Err("evidence score cannot exceed items".into());
+        }
+        if let Some(d) = r.distillation_id.as_deref() {
+            if d.trim().is_empty() || d.len() > 128 {
+                return Err("invalid distillation_id".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn kinship_all(ms: &[Model]) -> Result<Vec<KinshipRec>, String> {
     let mut out = Vec::new();
     for (i, m) in ms.iter().enumerate().skip(1) {
@@ -804,6 +941,7 @@ pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limit
             written: vec![MODEL_FILE.into()],
             parameters,
             metadata_from_first: Vec::new(),
+            evidence: Vec::new(),
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
@@ -975,6 +1113,7 @@ pub fn merge_linear_with(
             written,
             parameters,
             metadata_from_first: soft.iter().cloned().collect(),
+            evidence: Vec::new(),
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
@@ -1631,6 +1770,55 @@ mod tests {
             "output_model_root":"r","shared":[],"written":[],"parameters":0}"#;
         let l: Lineage = serde_json::from_str(old).unwrap();
         assert!(l.metadata_from_first.is_empty());
+        assert!(l.evidence.is_empty());
         assert!(!serde_json::to_string(&l).unwrap().contains("metadata_from_first"));
+        assert!(!serde_json::to_string(&l).unwrap().contains("evidence"));
+    }
+
+    #[test]
+    fn nxdb73_78_evidence_flags_regression_and_carries_distillation_id() {
+        let ev = vec![
+            EvidenceRec {
+                kind: "bench_score".into(),
+                subject: "source:0".into(),
+                record_sha256: "a".repeat(64),
+                signer: "host-1".into(),
+                benchmark: "nexus-eval-40".into(),
+                score: 1,
+                items: 40,
+                distillation_id: None,
+            },
+            EvidenceRec {
+                kind: "distillation".into(),
+                subject: "output".into(),
+                record_sha256: "b".repeat(64),
+                signer: "host-1".into(),
+                benchmark: "nexus-eval-40".into(),
+                score: 0,
+                items: 40,
+                distillation_id: Some("dst-20261224-01".into()),
+            },
+        ];
+        validate_evidence(&ev).expect("valid evidence");
+        let l = Lineage {
+            format: LINEAGE_FORMAT.into(),
+            method: Method::MergeLinear,
+            sources: Vec::new(),
+            weights: Vec::new(),
+            segments: Vec::new(),
+            kinship: Vec::new(),
+            output_model_root: "root-out".into(),
+            shared: Vec::new(),
+            written: Vec::new(),
+            parameters: 0,
+            metadata_from_first: Vec::new(),
+            evidence: ev,
+        };
+        let cmp = l.evaluate_evidence();
+        assert!(cmp.regressed_below_best_source);
+        assert_eq!(cmp.benchmarks.len(), 1);
+        assert_eq!(cmp.benchmarks[0].output_score, Some(0));
+        assert_eq!(cmp.benchmarks[0].best_source_score, Some(1));
+        assert_eq!(l.evidence[1].distillation_id.as_deref(), Some("dst-20261224-01"));
     }
 }

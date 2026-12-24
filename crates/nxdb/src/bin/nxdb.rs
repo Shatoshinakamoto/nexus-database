@@ -35,9 +35,8 @@
 use nxdb::partition::{PartitionReader, PartitionWriter, SegmentKind};
 use nxdb::{
     adaptive_io_and_guards, bandwidth_aware_planner, catalog, catdb_bridge, cli_options, compose, decision,
-    engram_nvme_table, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement, replica, roles,
-    router,
-    safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
+    engram_nvme_table, escalate, explain, feasibility, formats, gguf, guards, lessons, mcp, model, notebook, placement,
+    replica, roles, router, safeguards, serve, sign, sliced, storage, store, tiers, wear, write_probe,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -86,6 +85,7 @@ const USAGE: &str = "usage:
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage export <dir> <new.gguf> --source DIR ...
   nxdb lineage show <dir> --source DIR ...
+  nxdb lineage kinship <dir-a> <dir-b>
   nxdb model import <model.gguf> <new-model-dir> [--wear-ledger FILE]
   nxdb model export <model-dir> <new.gguf> [--wear-ledger FILE]
   nxdb model verify <model-dir>
@@ -656,7 +656,11 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
                 None => None,
             };
             let r = safeguards::card_report(&card, tpl.as_deref(), flag(args, "--repo")).map_err(|e| usage(&e))?;
-            emit("card", serde_json::to_string_pretty(&r).map_err(|e| rt(e.to_string()))?, inputs)
+            emit(
+                "card",
+                serde_json::to_string_pretty(&r).map_err(|e| rt(e.to_string()))?,
+                inputs,
+            )
         }
         Some("data") => {
             let p = args
@@ -683,12 +687,21 @@ fn safeguards_cmd(args: &[String]) -> Result<(), (u8, String)> {
             if before != after {
                 return Err(rt("the rows file changed while it was read".into()));
             }
-            let inputs =
-                vec![nxdb::safeguard_signing::InputDigest { role: "rows".into(), sha256: after.0, bytes: after.1 }];
-            emit("data", serde_json::to_string_pretty(&r).map_err(|e| rt(e.to_string()))?, inputs)
+            let inputs = vec![nxdb::safeguard_signing::InputDigest {
+                role: "rows".into(),
+                sha256: after.0,
+                bytes: after.1,
+            }];
+            emit(
+                "data",
+                serde_json::to_string_pretty(&r).map_err(|e| rt(e.to_string()))?,
+                inputs,
+            )
         }
         Some("verify") => {
-            let f = args.get(2).ok_or_else(|| usage("safeguards verify needs a signed report file"))?;
+            let f = args
+                .get(2)
+                .ok_or_else(|| usage("safeguards verify needs a signed report file"))?;
             // Deny by default: at least one trusted key (same flags as `nxdb verify --sig`).
             let mut trusted = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
             if let Some(tf) = flag(args, "--trust-file") {
@@ -845,8 +858,12 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
     // SECURITY: `flag` and its relatives below answer "not given" for a mistyped option, for one without its value and
     // for a second one of the same name. So every line is held against the table of cli_options.rs first, and one that
     // is not fully understood stops here, before anything is read or written (CWE-636, CWE-754, NIST SI-10).
-    cli_options::check(args)
-        .map_err(|r| (2u8, format!("{}\n{}", r.message, cli_options::help_lines(USAGE, r.command))))?;
+    cli_options::check(args).map_err(|r| {
+        (
+            2u8,
+            format!("{}\n{}", r.message, cli_options::help_lines(USAGE, r.command)),
+        )
+    })?;
     match args.first().map(|s| s.as_str()) {
         Some("detect") => {
             let p = args.get(1).ok_or_else(|| usage("detect needs a path"))?;
@@ -1420,9 +1437,22 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                 }
                 Some("show") => {
                     let (_, l) = nxdb::lineage::open_composed(dest, &sources).map_err(rt)?;
-                    print(&l).map_err(rt)
+                    let evidence_comparison = l.evaluate_evidence();
+                    let out = serde_json::json!({
+                        "lineage": l,
+                        "evidence_comparison": evidence_comparison,
+                    });
+                    print(&out).map_err(rt)
                 }
-                _ => Err(usage("lineage needs merge, grow, export or show")),
+                Some("kinship") => {
+                    let dir_b = args
+                        .get(3)
+                        .map(Path::new)
+                        .ok_or_else(|| usage("lineage kinship needs two model folders: <dir-a> <dir-b>"))?;
+                    let rep = nxdb::lineage::kinship_folders(dest, dir_b).map_err(rt)?;
+                    print(&rep).map_err(rt)
+                }
+                _ => Err(usage("lineage needs merge, grow, export, show or kinship")),
             }
         }
         Some("model") => {
@@ -2424,6 +2454,26 @@ fn run(args: &[String]) -> Result<(), (u8, String)> {
                     let b = Body::history_at(d, at).map_err(rt)?;
                     print(&serde_json::json!({
                         "at": at, "status": b.status().map_err(rt)?, "checklist": b.ledger().map_err(rt)?.render_checklist(),
+                    }))
+                    .map_err(rt)
+                }
+                Some("fork") => {
+                    // NXDB-87: Fork a body at a past moment into a new body directory with an intact hash chain.
+                    let new_dir = args
+                        .get(3)
+                        .map(Path::new)
+                        .ok_or_else(|| usage("body fork needs <body-dir> <new-dir> --at MOMENT"))?;
+                    let at = match flag(args, "--at") {
+                        None => return Err(usage("body fork needs --at MOMENT")),
+                        Some(v) => store::parse_moment(v).ok_or_else(|| {
+                            usage("--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970")
+                        })?,
+                    };
+                    let b = Body::fork_at(d, new_dir, at).map_err(rt)?;
+                    print(&serde_json::json!({
+                        "forked_to": new_dir.display().to_string(),
+                        "at": at,
+                        "status": b.status().map_err(rt)?,
                     }))
                     .map_err(rt)
                 }
@@ -3737,10 +3787,10 @@ fn run_notebook(args: &[String]) -> Result<(), (u8, String)> {
     let question = if overview {
         None
     } else {
-        let q = args
-            .get(3)
-            .filter(|q| !q.starts_with("--"))
-            .ok_or((2u8, "notebook needs a question (or - for stdin, or --overview)".to_string()))?;
+        let q = args.get(3).filter(|q| !q.starts_with("--")).ok_or((
+            2u8,
+            "notebook needs a question (or - for stdin, or --overview)".to_string(),
+        ))?;
         if q == "-" && answer_src == Some("-") {
             return Err((2, "the question and the answer cannot both come from stdin".into()));
         }
@@ -3795,8 +3845,12 @@ fn write_new_private(path: &str, bytes: &[u8]) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    let mut f = o.open(path).map_err(|_| format!("cannot create {path} (it must not exist)"))?;
-    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|_| format!("cannot write {path}"))
+    let mut f = o
+        .open(path)
+        .map_err(|_| format!("cannot create {path} (it must not exist)"))?;
+    f.write_all(bytes)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| format!("cannot write {path}"))
 }
 
 /// Parses `--mode` (allow-list) and `--k` (1..=50) of `roles pick|eval`.
@@ -3822,8 +3876,12 @@ fn run_roles(args: &[String]) -> Result<(), (u8, String)> {
     let rt = |m: String| (1u8, m);
     match args.get(1).map(String::as_str) {
         Some("import") => {
-            let from = args.get(2).ok_or((2u8, "roles import needs a roster folder".to_string()))?;
-            let dir = args.get(3).ok_or((2u8, "roles import needs a store folder".to_string()))?;
+            let from = args
+                .get(2)
+                .ok_or((2u8, "roles import needs a roster folder".to_string()))?;
+            let dir = args
+                .get(3)
+                .ok_or((2u8, "roles import needs a store folder".to_string()))?;
             let upstream = flag(args, "--upstream").unwrap_or("");
             let roster = roles::import_dir(Path::new(from), upstream).map_err(rt)?;
             let d = Path::new(dir);
@@ -3862,7 +3920,9 @@ fn run_roles(args: &[String]) -> Result<(), (u8, String)> {
             .map_err(rt)
         }
         Some("pick") => {
-            let dir = args.get(2).ok_or((2u8, "roles pick needs a store folder".to_string()))?;
+            let dir = args
+                .get(2)
+                .ok_or((2u8, "roles pick needs a store folder".to_string()))?;
             let task = args.get(3).ok_or((2u8, "roles pick needs a task (or -)".to_string()))?;
             let task = if task == "-" {
                 read_text_capped("-", roles::MAX_TASK_BYTES).map_err(rt)?
@@ -3875,7 +3935,9 @@ fn run_roles(args: &[String]) -> Result<(), (u8, String)> {
             print(&serde_json::json!({"division": division, "picks": picks})).map_err(rt)
         }
         Some("eval") => {
-            let dir = args.get(2).ok_or((2u8, "roles eval needs a store folder".to_string()))?;
+            let dir = args
+                .get(2)
+                .ok_or((2u8, "roles eval needs a store folder".to_string()))?;
             let file = args.get(3).ok_or((2u8, "roles eval needs a tasks file".to_string()))?;
             let mode = roles_mode(args)?;
             let text = read_json_file(file).map_err(rt)?;
@@ -3928,7 +3990,10 @@ fn warn_text_remains(store: &Path, left: &[String]) {
     if left.is_empty() {
         return;
     }
-    eprintln!("nxdb: warning: the forgotten text may still be readable in: {}", left.join(", "));
+    eprintln!(
+        "nxdb: warning: the forgotten text may still be readable in: {}",
+        left.join(", ")
+    );
     for line in store::tiers::forget_advice(store, left) {
         eprintln!("  {line}");
     }
@@ -3945,7 +4010,8 @@ const VAULT_NO_KEY: &str = "no_key: no vault key in the key folder (or credentia
 
 /// What to do about a vault key that other accounts can use. Not the text for signing keys: a vault key has no readers
 /// who could revoke it, and a new key does not open the old fields.
-const VAULT_KEY_NOT_PRIVATE: &str = "key_not_private: other accounts can read or change the vault key file, or another \
+const VAULT_KEY_NOT_PRIVATE: &str =
+    "key_not_private: other accounts can read or change the vault key file, or another \
     account owns it, so it was not used. If another account owns it, run nxdb as that account. If it is yours, run \
     `chmod 600` on it (on a disk without Unix file modes, move the key folder to one that has them), so that the vault \
     opens again. If someone may have read the key, then change the stored secrets where they are used, `body vault \
@@ -3988,7 +4054,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, msg)) => {
             // The library answers with the bare code (stable for MCP and tests); a person needs the next step.
-            let msg = if msg == "key_not_private" { sign::KEY_NOT_PRIVATE_HELP.to_string() } else { msg };
+            let msg = if msg == "key_not_private" {
+                sign::KEY_NOT_PRIVATE_HELP.to_string()
+            } else {
+                msg
+            };
             // SECURITY: one-line message, no internals (CWE-209).
             eprintln!("nxdb: {msg}");
             ExitCode::from(code)
@@ -4126,8 +4196,14 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
         Some("apply") => {
             // The store becomes exactly the catalog of BRANCH|COMMIT (branch_apply.rs): texts it lacks come from the
             // `--from` stores, found by digest; refused before any write if one is missing.
-            let rev = arg(3, "branch apply needs REPO BRANCH|COMMIT STORE [--from STORE ...] [--dry-run]")?;
-            let sdir = arg(4, "branch apply needs REPO BRANCH|COMMIT STORE [--from STORE ...] [--dry-run]")?;
+            let rev = arg(
+                3,
+                "branch apply needs REPO BRANCH|COMMIT STORE [--from STORE ...] [--dry-run]",
+            )?;
+            let sdir = arg(
+                4,
+                "branch apply needs REPO BRANCH|COMMIT STORE [--from STORE ...] [--dry-run]",
+            )?;
             let froms: Vec<&Path> = args
                 .windows(2)
                 .filter(|w| w[0] == "--from")
@@ -4144,7 +4220,10 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
             print(&rep).map_err(rt)?;
             warn_text_remains(Path::new(sdir), &rep.text_may_remain_in);
             if !dry && !rep.matches {
-                return Err((1, "the store does not match the catalog after the apply; run it again".into()));
+                return Err((
+                    1,
+                    "the store does not match the catalog after the apply; run it again".into(),
+                ));
             }
             Ok(())
         }
@@ -4157,7 +4236,11 @@ fn branch_cmd(args: &[String]) -> Result<(), (u8, String)> {
 fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
     use nxdb::lessons::{LessonLimits, Lessons};
     let dir = args.get(2).map(Path::new).ok_or("lessons: missing <store-dir>")?;
-    let pos = |i: usize, what: &str| args.get(i).map(String::as_str).ok_or(format!("lessons {sub}: missing {what}"));
+    let pos = |i: usize, what: &str| {
+        args.get(i)
+            .map(String::as_str)
+            .ok_or(format!("lessons {sub}: missing {what}"))
+    };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -4173,18 +4256,32 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
     };
     let out = match sub {
         "record-failure" => serde_json::to_value(
-            l.lesson_record_failure(pos(3, "<tool>")?, pos(4, "<error>")?, flag(args, "--context").unwrap_or(""), now, &lim)
-                .map_err(e)?,
+            l.lesson_record_failure(
+                pos(3, "<tool>")?,
+                pos(4, "<error>")?,
+                flag(args, "--context").unwrap_or(""),
+                now,
+                &lim,
+            )
+            .map_err(e)?,
         ),
         "record-fix" => serde_json::to_value(
-            l.lesson_record_fix(pos(3, "<signature>")?, pos(4, "<fix>")?, flag(args, "--source").unwrap_or("person"), now)
-                .map_err(e)?,
+            l.lesson_record_fix(
+                pos(3, "<signature>")?,
+                pos(4, "<fix>")?,
+                flag(args, "--source").unwrap_or("person"),
+                now,
+            )
+            .map_err(e)?,
         ),
         "verify" => serde_json::to_value(l.lesson_verify(pos(3, "<signature>")?, now).map_err(e)?),
         "lookup" => serde_json::to_value(l.lesson_lookup(pos(3, "<tool>")?, pos(4, "<error>")?).map_err(e)?),
         "similar" => serde_json::to_value(l.lessons_similar(pos(3, "<tool>")?, pos(4, "<error>")?, 5).map_err(e)?),
         "fixes" => serde_json::to_value(l.lesson_fixes(pos(3, "<signature>")?).map_err(e)?),
-        "list" => serde_json::to_value(l.lessons_list(flag(args, "--tool"), flag(args, "--status"), 200).map_err(e)?),
+        "list" => serde_json::to_value(
+            l.lessons_list(flag(args, "--tool"), flag(args, "--status"), 200)
+                .map_err(e)?,
+        ),
         "stats" => serde_json::to_value(l.lessons_stats()),
         "digest" => serde_json::to_value(l.lessons_digest(now - 7 * 86_400, 20)),
         "compact" => serde_json::to_value(l.lessons_compact(now, &lim).map_err(e)?),
@@ -4199,11 +4296,17 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), String> {
             l.fold_now().map_err(e)?;
             Ok(serde_json::json!({"folded": true}))
         }
-        "import-history" => serde_json::to_value(l.lessons_import_history(Path::new(pos(3, "<runs-dir>")?), &lim).map_err(e)?),
+        "import-history" => serde_json::to_value(
+            l.lessons_import_history(Path::new(pos(3, "<runs-dir>")?), &lim)
+                .map_err(e)?,
+        ),
         _ => return Err("lessons: unknown subcommand".into()),
     }
     .map_err(|_| "lessons: cannot encode the answer".to_string())?;
-    println!("{}", serde_json::to_string_pretty(&out).map_err(|_| "lessons: cannot encode the answer".to_string())?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&out).map_err(|_| "lessons: cannot encode the answer".to_string())?
+    );
     Ok(())
 }
 
@@ -4246,14 +4349,18 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
                 .map_err(rt)
         }
         Some("policy") => {
-            let cur = tiers::TierState::load(d).map_err(rt)?.ok_or_else(|| rt("store has no tiers (run init)".into()))?;
+            let cur = tiers::TierState::load(d)
+                .map_err(rt)?
+                .ok_or_else(|| rt("store has no tiers (run init)".into()))?;
             print(&tiers::set_policy(d, policy(cur.policy.clone())?).map_err(rt)?).map_err(rt)
         }
         Some("status") => print(&tiers::status(d).map_err(rt)?).map_err(rt),
         Some("plan") => print(&tiers::plan(d).map_err(rt)?).map_err(rt),
         Some("apply") => print(&tiers::apply(d, &opts()?).map_err(rt)?).map_err(rt),
         Some("move") => {
-            let to = flag(args, "--to").and_then(tiers::Tier::parse).ok_or_else(|| usage("--to hot|warm|archive"))?;
+            let to = flag(args, "--to")
+                .and_then(tiers::Tier::parse)
+                .ok_or_else(|| usage("--to hot|warm|archive"))?;
             let all = args.iter().any(|a| a == "--all");
             let files: Vec<String> = flags_all(args, "--part").into_iter().map(str::to_string).collect();
             if !all && files.is_empty() {
@@ -4264,13 +4371,19 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
             // The person named these partitions, so a move that did not happen is a failure of the command: a script
             // that goes on to delete an archive must stop here (CWE-754). `apply` tries again another day.
             if rep.refused > 0 {
-                return Err(rt(format!("{} of {} moves were refused (see \"refused\" above)", rep.refused, rep.moves.len())));
+                return Err(rt(format!(
+                    "{} of {} moves were refused (see \"refused\" above)",
+                    rep.refused,
+                    rep.moves.len()
+                )));
             }
             Ok(())
         }
         Some("claim") => print(&tiers::claim(d).map_err(rt)?).map_err(rt),
         Some("detach") => {
-            let a = args.get(4).ok_or_else(|| usage("store tiers detach needs <archive-file-name> --to DIR"))?;
+            let a = args
+                .get(4)
+                .ok_or_else(|| usage("store tiers detach needs <archive-file-name> --to DIR"))?;
             let to = flag(args, "--to").ok_or_else(|| usage("store tiers detach needs --to DIR"))?;
             let rep = tiers::detach(d, a, Path::new(to)).map_err(rt)?;
             print(&rep).map_err(rt)?;
@@ -4284,11 +4397,15 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
             Ok(())
         }
         Some("deleted") => {
-            let a = args.get(4).ok_or_else(|| usage("store tiers deleted needs <archive-file-name>"))?;
+            let a = args
+                .get(4)
+                .ok_or_else(|| usage("store tiers deleted needs <archive-file-name>"))?;
             print(&tiers::deleted(d, a).map_err(rt)?).map_err(rt)
         }
         Some("attach") => {
-            let f = args.get(4).ok_or_else(|| usage("store tiers attach needs <archive-file>"))?;
+            let f = args
+                .get(4)
+                .ok_or_else(|| usage("store tiers attach needs <archive-file>"))?;
             print(&tiers::attach(d, Path::new(f), flag(args, "--wear-ledger").map(Path::new)).map_err(rt)?).map_err(rt)
         }
         Some("verify") => print(&tiers::verify(d).map_err(rt)?).map_err(rt),
@@ -4310,7 +4427,9 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
     let usage = |m: &str| (2u8, format!("{m}\n{USAGE}"));
     let rt = |m: String| (1u8, m);
     let pos = |i: usize, what: &str| -> Result<&str, (u8, String)> {
-        args.get(i).map(String::as_str).ok_or_else(|| usage(&format!("snapshot: missing {what}")))
+        args.get(i)
+            .map(String::as_str)
+            .ok_or_else(|| usage(&format!("snapshot: missing {what}")))
     };
     // Trust options of `pull` and `query`.
     let trust = || -> Result<snapshot::Trust, (u8, String)> {
@@ -4323,7 +4442,9 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
         }
         let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
         if keys.is_empty() {
-            return Err(usage("snapshot pull/query need --trust HEX or --pin-root HEX (deny by default)"));
+            return Err(usage(
+                "snapshot pull/query need --trust HEX or --pin-root HEX (deny by default)",
+            ));
         }
         Ok(snapshot::Trust::Keys(keys))
     };
@@ -4341,7 +4462,12 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
             let st = pos(2, "<store-dir>")?;
             let out = pos(3, "<new-snapshot-dir>")?;
             let label = flag(args, "--label").unwrap_or("snapshot");
-            let r = snapshot::create(Path::new(st), Path::new(out), label, flag(args, "--key-dir").map(Path::new));
+            let r = snapshot::create(
+                Path::new(st),
+                Path::new(out),
+                label,
+                flag(args, "--key-dir").map(Path::new),
+            );
             print(&r.map_err(rt)?).map_err(rt)
         }
         Some("verify") => {
@@ -4349,9 +4475,12 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
             let keys = sign::parse_trusted(flags_all(args, "--trust")).map_err(|e| usage(&e.to_string()))?;
             let pin = flag(args, "--pin-root");
             if pin.is_some_and(|p| sign::unhex::<32>(p).is_none()) {
-                return Err(usage("--pin-root needs the snapshot_root its maker gave you (64 lowercase hex characters)"));
+                return Err(usage(
+                    "--pin-root needs the snapshot_root its maker gave you (64 lowercase hex characters)",
+                ));
             }
-            let mut r = snapshot::verify_dir(Path::new(d), (!keys.is_empty()).then_some(keys.as_slice())).map_err(rt)?;
+            let mut r =
+                snapshot::verify_dir(Path::new(d), (!keys.is_empty()).then_some(keys.as_slice())).map_err(rt)?;
             if let Some(want) = pin {
                 // SECURITY: the root binds every listed name, size, hash and partition root, so a root that came from
                 // the maker another way proves the same as a signature (CWE-345).
@@ -4422,9 +4551,14 @@ fn snapshot_cli(args: &[String]) -> Result<(), (u8, String)> {
             let snap = pos(2, "<snapshot-dir>")?;
             let qs = pos(3, "<questions.jsonl>")?;
             let work = flag(args, "--work").ok_or_else(|| usage("snapshot bench needs --work NEW-DIR"))?;
-            let n = num::<usize>(args, "--n").map_err(|e| usage(&e))?.unwrap_or(200).clamp(1, 100_000);
+            let n = num::<usize>(args, "--n")
+                .map_err(|e| usage(&e))?
+                .unwrap_or(200)
+                .clamp(1, 100_000);
             print(&snapshot_bench::bench(Path::new(snap), Path::new(qs), n, Path::new(work)).map_err(rt)?).map_err(rt)
         }
-        _ => Err(usage("snapshot needs create, verify, serve, new-token, pull, query or bench")),
+        _ => Err(usage(
+            "snapshot needs create, verify, serve, new-token, pull, query or bench",
+        )),
     }
 }
