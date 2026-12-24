@@ -80,6 +80,7 @@ const USAGE: &str = "usage:
   nxdb convert import <model-file> <new.nxdbp> | export <part.nxdbp> <new-model-file> [--wear-ledger FILE]
   nxdb convert tensor <part.nxdbp> <tensor-name>   (raw bytes on stdout)
   nxdb lineage merge <new-dir> --source DIR --weight W (2..8 times) [--soft-metadata] [--recipe-only]
+               [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage materialize <recipe-dir> <new-dir> --source DIR ...
                [--max-parameters N] [--max-storage-bytes N] [--min-free-bytes N (default 10 GiB)]
   nxdb lineage grow <new-dir> --source DIR ... --seg SOURCE:FROM:TO ...
