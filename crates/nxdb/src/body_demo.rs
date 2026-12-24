@@ -332,9 +332,9 @@ mod tests {
         assert_eq!(s.steps[0].binding.as_deref(), Some("{vault:card.number}"));
         assert_eq!(s.steps[1].binding.as_deref(), Some("{param:text_1}"));
         assert_eq!(args["text_1"], "blue shoes");
-        // The literal never reaches a body file.
+        // The literal never reaches a body file (skip the active Windows lock file while `b` is open, then verify all files after drop).
         for e in std::fs::read_dir(&t.0).unwrap().flatten() {
-            if e.path().is_file() {
+            if e.path().is_file() && e.file_name() != crate::body::LOCK_FILE {
                 let bytes = std::fs::read(e.path()).unwrap();
                 assert!(!String::from_utf8_lossy(&bytes).contains("4111 2222"), "{:?}", e.path());
             }
@@ -348,6 +348,12 @@ mod tests {
         assert_eq!(sk.name, "checkout");
         assert_eq!(compile_to_skill(&mut b, "nope", "x").unwrap_err(), "unknown_demo");
         drop(b);
+        for e in std::fs::read_dir(&t.0).unwrap().flatten() {
+            if e.path().is_file() {
+                let bytes = std::fs::read(e.path()).unwrap();
+                assert!(!String::from_utf8_lossy(&bytes).contains("4111 2222"), "{:?}", e.path());
+            }
+        }
         let b = Body::open(&t.0).unwrap();
         let g = get(&b, "d1").unwrap().unwrap();
         assert_eq!((g.compiled_skill.as_deref(), g.steps.len()), (Some("checkout"), 2));
