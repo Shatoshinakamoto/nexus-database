@@ -1,0 +1,86 @@
+[
+ {
+  "q": "What maximum size limit applies when unpacking exported skills segments from a pack?",
+  "key": ["4,096"],
+  "file": "body-pack.md",
+  "group": "inflection"
+ },
+ {
+  "q": "How many milliseconds does NXDB take when exporting an embodied pack against embodb?",
+  "key": ["22-25 ms"],
+  "file": "body-pack.md",
+  "group": "inflection"
+ },
+ {
+  "q": "What threshold does the skill resolver require over the runner up before picking a renamed control?",
+  "key": ["0.15"],
+  "file": "body-skills.md",
+  "group": "inflection"
+ },
+ {
+  "q": "How many open skill runs can the skill executor keep active simultaneously?",
+  "key": ["256"],
+  "file": "body-skills.md",
+  "group": "inflection"
+ },
+ {
+  "q": "What proof rule checks an exited command in done criteria?",
+  "key": ["command_exit_zero"],
+  "file": "body-done.md",
+  "group": "inflection"
+ },
+ {
+  "q": "How many microseconds did checked finishes take when recorded against embodb?",
+  "key": ["109-113 us"],
+  "file": "body-done.md",
+  "group": "inflection"
+ },
+ {
+  "q": "What minimum count flag keeps one stray failure note from publishing to the gap board?",
+  "key": ["min_count"],
+  "file": "body-gaps.md",
+  "group": "inflection"
+ },
+ {
+  "q": "What accessibility skip code reports when no screen recorded keyboard focusability?",
+  "key": ["reachability_not_measured"],
+  "file": "body-gaps.md",
+  "group": "inflection"
+ },
+ {
+  "q": "What hash-chained record type closes a typed task in the journal?",
+  "key": ["task_finish_checked"],
+  "file": "body-done.md",
+  "group": "exact_guard"
+ },
+ {
+  "q": "What JSON-RPC method imports packs into the body inbox?",
+  "key": ["nxdb/pack_import"],
+  "file": "body-pack.md",
+  "group": "exact_guard"
+ },
+ {
+  "q": "What error code refuses a skill compile attempt over an unproven edge?",
+  "key": ["not_proven"],
+  "file": "body-skills.md",
+  "group": "exact_guard"
+ },
+ {
+  "q": "How many reasons can explain why a gap note was recorded?",
+  "key": ["four reasons"],
+  "file": "body-gaps.md",
+  "group": "exact_guard"
+ },
+ {
+  "q": "What maximum bitrate does the desktop Opus encoder use?",
+  "key": [],
+  "file": "",
+  "group": "out_of_scope"
+ },
+ {
+  "q": "Which SQLite pragma sets synchronous mode on container shutdown?",
+  "key": [],
+  "file": "",
+  "group": "out_of_scope"
+ }
+]

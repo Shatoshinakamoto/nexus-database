@@ -53,6 +53,17 @@ pub fn inflections(w: &str) -> Vec<String> {
         add(stem.to_string());
         add(format!("{stem}e"));
         add(format!("{stem}s"));
+    } else if let Some(stem) = w.strip_suffix("ers").filter(|s| s.len() >= 4) {
+        add(stem.to_string());
+        add(format!("{stem}e"));
+        add(format!("{stem}s"));
+    } else if let Some(stem) = w.strip_suffix("er").filter(|s| s.len() >= 4) {
+        // Require stem length >= 4 so short words like "user", "her", "other", "over" are not over-stripped.
+        add(stem.to_string());
+        add(format!("{stem}e"));
+        add(format!("{stem}s"));
+        add(format!("{stem}ed"));
+        add(format!("{stem}ing"));
     }
     if !w.ends_with('s') || w.ends_with("ss") {
         if let Some(stem) = w.strip_suffix('y') {
@@ -62,12 +73,24 @@ pub fn inflections(w: &str) -> Vec<String> {
         } else {
             add(format!("{w}s"));
         }
-        if let Some(stem) = w.strip_suffix('e') {
-            add(format!("{stem}ing"));
-            add(format!("{w}d"));
-        } else if !w.ends_with("ing") && !w.ends_with("ed") {
-            add(format!("{w}ing"));
-            add(format!("{w}ed"));
+        if !w.ends_with("er") {
+            if w.ends_with('e') {
+                if w.len() >= 4 {
+                    add(format!("{w}r"));
+                }
+                if let Some(stem) = w.strip_suffix('e') {
+                    add(format!("{stem}ing"));
+                    add(format!("{w}d"));
+                }
+            } else {
+                if w.len() >= 4 {
+                    add(format!("{w}er"));
+                }
+                if !w.ends_with("ing") && !w.ends_with("ed") {
+                    add(format!("{w}ing"));
+                    add(format!("{w}ed"));
+                }
+            }
         }
     }
     out.truncate(MAX_FORMS);
@@ -172,11 +195,16 @@ mod tests {
         assert!(has("boxes", "box") && has("box", "boxes"));
         assert!(has("joining", "join") && has("join", "joining") && has("joined", "join"));
         assert!(has("making", "make") && has("make", "making") && has("make", "makes"));
+        assert!(has("importer", "import") && has("importers", "import") && has("import", "importer"));
+        assert!(has("resolver", "resolve") && has("resolve", "resolver"));
+        assert!(!has("user", "us") && !has("her", "h") && !has("other", "oth"));
         assert!(has("glass", "glasses") && !has("glass", "glas"));
         // Non-ASCII, short, mixed case and digits are left alone; never more than MAX_FORMS.
         assert!(inflections("über").is_empty() && inflections("ab").is_empty() && inflections("X1").is_empty());
-        assert!(["running", "cities", "joined", "make"]
-            .iter()
-            .all(|w| inflections(w).len() <= super::MAX_FORMS));
+        assert!(
+            ["running", "cities", "joined", "make", "importer", "import", "resolver"]
+                .iter()
+                .all(|w| inflections(w).len() <= super::MAX_FORMS)
+        );
     }
 }
