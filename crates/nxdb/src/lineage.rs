@@ -187,6 +187,9 @@ pub struct Lineage {
     /// NXDB-73 / NXDB-78: Bounded evidence records (benchmarks, host cards, distillation IDs) for output and sources.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<EvidenceRec>,
+    /// NXDB-83: True when this folder is a recipe-only package (blended tensor partitions omitted until materialized).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recipe_only: bool,
 }
 
 impl Lineage {
@@ -240,6 +243,8 @@ pub struct MergeOptions {
     /// merges, rope, norms, heads) must still be equal. Off by default. Real same-parent pairs need it: Qwen2.5 0.5B
     /// Instruct and Qwen2.5 Coder 0.5B Instruct differ only in their chat template and context length.
     pub soft_metadata: bool,
+    /// NXDB-83: Write only the recipe (`lineage.nxdbp` + `output_model_root`) without writing blended tensor partitions.
+    pub recipe_only: bool,
 }
 
 /// Caps and the numbers a growth step is checked with.
@@ -942,6 +947,7 @@ pub fn grow_depth(sources: &[&Path], segs: &[DepthSeg], dest: &Path, lim: &Limit
             parameters,
             metadata_from_first: Vec::new(),
             evidence: Vec::new(),
+            recipe_only: false,
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
@@ -1085,15 +1091,62 @@ pub fn merge_linear_with(
             }
         }
     }
-    let new_bytes: u64 = to_write.iter().map(|p| part_bytes(&base.schema, p)).sum::<u64>()
-        + serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64)
-        + 4096 * (base.schema.tensors.len() as u64 + 16)
-        + (1 << 20);
+    let new_bytes: u64 = if opts.recipe_only {
+        serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64) + (1 << 20)
+    } else {
+        to_write.iter().map(|p| part_bytes(&base.schema, p)).sum::<u64>()
+            + serde_json::to_vec(&base.metadata).map_or(0, |v| v.len() as u64)
+            + 4096 * (base.schema.tensors.len() as u64 + 16)
+            + (1 << 20)
+    };
     let parameters = parameters_of(&base.schema.tensors);
     check_caps(lim, dest, parameters, new_bytes)?;
     in_new_folder(dest, || {
         if base.schema.layers > 0 {
             std::fs::create_dir(dest.join("layers")).map_err(|_| "cannot create layers/")?;
+        }
+        if opts.recipe_only {
+            // Compute the deterministic output_model_root by materializing into a temporary folder,
+            // verify it, and record only the recipe (`lineage.nxdbp`) without keeping tensor bytes.
+            let stage = dest.join(".recipe-stage");
+            std::fs::create_dir_all(&stage).map_err(|_| "cannot create recipe stage")?;
+            if base.schema.layers > 0 {
+                std::fs::create_dir_all(stage.join("layers")).map_err(|_| "cannot create stage layers")?;
+            }
+            for p in &to_write {
+                write_blended_part(&ms, p, &w, &stage)?;
+            }
+            let expected_root = finish_model(&stage, base.schema.clone(), &base.metadata, &refs)?;
+            let _ = std::fs::remove_dir_all(&stage);
+            let l = Lineage {
+                format: LINEAGE_FORMAT.into(),
+                method: Method::MergeLinear,
+                sources: ms.iter().map(source_rec).collect(),
+                weights: w.clone(),
+                segments: Vec::new(),
+                kinship: kin,
+                output_model_root: expected_root.clone(),
+                shared,
+                written: Vec::new(),
+                parameters,
+                metadata_from_first: soft.iter().cloned().collect(),
+                evidence: Vec::new(),
+                recipe_only: true,
+            };
+            write_lineage(dest, &l)?;
+            return Ok(BuildReport {
+                method: Method::MergeLinear,
+                layers: base.schema.layers,
+                parameters,
+                bytes_written: std::fs::metadata(dest.join(LINEAGE_FILE)).map(|m| m.len()).unwrap_or(0),
+                tensor_bytes_written: 0,
+                tensor_bytes_total: base.schema.tensors.iter().map(|t| t.bytes).sum(),
+                bytes_shared: shared_bytes,
+                full_copy_bytes: base.schema.source.bytes,
+                shared_parts: l.shared.len(),
+                written_parts: 0,
+                output_root: expected_root,
+            });
         }
         for p in &to_write {
             write_blended_part(&ms, p, &w, dest)?;
@@ -1114,11 +1167,40 @@ pub fn merge_linear_with(
             parameters,
             metadata_from_first: soft.iter().cloned().collect(),
             evidence: Vec::new(),
+            recipe_only: false,
         };
         write_lineage(dest, &l)?;
         let m = open_composed(dest, sources)?.0;
         report(dest, &l, &m, shared_bytes)
     })
+}
+
+/// NXDB-83: Recomputes a recipe-only merge from local `sources` into `dest` and verifies `output_model_root`.
+pub fn materialize_recipe(
+    recipe_dir: &Path,
+    sources: &[&Path],
+    dest: &Path,
+    lim: &Limits<'_>,
+) -> Result<BuildReport, String> {
+    let l = read_lineage(recipe_dir)?;
+    if !l.recipe_only || l.method != Method::MergeLinear {
+        return Err("not a recipe-only linear merge".into());
+    }
+    let rep = merge_linear_with(
+        sources,
+        &l.weights,
+        dest,
+        lim,
+        &MergeOptions {
+            soft_metadata: !l.metadata_from_first.is_empty(),
+            recipe_only: false,
+        },
+    )?;
+    if rep.output_root != l.output_model_root {
+        let _ = std::fs::remove_dir_all(dest);
+        return Err("materialized output_model_root does not match recipe".into());
+    }
+    Ok(rep)
 }
 
 /// Writes one partition of the merged model: every tensor segment blended (or copied when quantised and identical).
@@ -1813,6 +1895,7 @@ mod tests {
             parameters: 0,
             metadata_from_first: Vec::new(),
             evidence: ev,
+            recipe_only: false,
         };
         let cmp = l.evaluate_evidence();
         assert!(cmp.regressed_below_best_source);
@@ -1820,5 +1903,39 @@ mod tests {
         assert_eq!(cmp.benchmarks[0].output_score, Some(0));
         assert_eq!(cmp.benchmarks[0].best_source_score, Some(1));
         assert_eq!(l.evidence[1].distillation_id.as_deref(), Some("dst-20261224-01"));
+    }
+
+    #[test]
+    fn nxdb83_recipe_only_merge_and_materialize() {
+        let d = tmp("nxdb83-recipe");
+        let la: Vec<Layer> = (0..2).map(|l| layer_vals(0, 0.0, l)).collect();
+        let lb: Vec<Layer> = (0..2)
+            .map(|l| if l == 0 { la[0].clone() } else { layer_vals(3, 0.05, l) })
+            .collect();
+        let g = globals(1);
+        let a = model(&d, "a", &la, &g, T_F32, None);
+        let b = model(&d, "b", &lb, &g, T_F32, None);
+        let recipe_dir = d.join("recipe");
+        let mat_dir = d.join("mat");
+        let caps = GrowthCaps::default();
+        let lim = open_lim(&caps);
+        let recipe_rep = merge_linear_with(
+            &[&a, &b],
+            &[0.5, 0.5],
+            &recipe_dir,
+            &lim,
+            &MergeOptions {
+                soft_metadata: false,
+                recipe_only: true,
+            },
+        )
+        .expect("recipe_only merge");
+        assert_eq!(recipe_rep.tensor_bytes_written, 0);
+        assert_eq!(recipe_rep.written_parts, 0);
+        assert!(!recipe_dir.join(MODEL_FILE).exists());
+
+        let mat_rep = materialize_recipe(&recipe_dir, &[&a, &b], &mat_dir, &lim).expect("materialize");
+        assert_eq!(mat_rep.output_root, recipe_rep.output_root);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
