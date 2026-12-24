@@ -195,7 +195,8 @@ pub struct Lineage {
 impl Lineage {
     /// Compares output evidence scores against the best source score per benchmark (NXDB-73).
     pub fn evaluate_evidence(&self) -> EvidenceComparison {
-        let mut by_bench: BTreeMap<String, (Option<(u32, u32)>, Option<(u32, u32)>)> = BTreeMap::new();
+        type ScorePair = Option<(u32, u32)>;
+        let mut by_bench: BTreeMap<String, (ScorePair, ScorePair)> = BTreeMap::new();
         for ev in &self.evidence {
             let entry = by_bench.entry(ev.benchmark.clone()).or_insert((None, None));
             if ev.subject == "output" {
