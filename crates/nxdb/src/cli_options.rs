@@ -84,7 +84,13 @@ const COMMANDS: &[Command] = &[
         "lineage merge",
         1,
         1,
-        "--source=* --weight=* --soft-metadata --max-parameters= --max-storage-bytes= --min-free-bytes=",
+        "--source=* --weight=* --soft-metadata --recipe-only --max-parameters= --max-storage-bytes= --min-free-bytes=",
+    ),
+    c(
+        "lineage materialize",
+        2,
+        2,
+        "--source=* --max-parameters= --max-storage-bytes= --min-free-bytes=",
     ),
     c(
         "lineage grow",
@@ -94,6 +100,7 @@ const COMMANDS: &[Command] = &[
     ),
     c("lineage export", 2, 2, "--source=*"),
     c("lineage show", 1, 1, "--source=*"),
+    c("lineage kinship", 2, 2, ""),
     c("model import", 2, 2, "--wear-ledger= --enforce-wear"),
     c("model export", 2, 2, "--wear-ledger= --enforce-wear"),
     c("model verify", 1, 1, ""),
