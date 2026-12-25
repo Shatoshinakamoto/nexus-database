@@ -732,7 +732,8 @@ fn finish_model(
 
 fn write_lineage(dest: &Path, l: &Lineage) -> Result<(), String> {
     let json = serde_json::to_vec(l).map_err(|e| e.to_string())?;
-    let mut w = PartitionWriter::create(&dest.join(LINEAGE_FILE), 64 << 10, 65_536).map_err(|e| e.to_string())?;
+    let mut w =
+        PartitionWriter::create_replacing(&dest.join(LINEAGE_FILE), 64 << 10, 65_536).map_err(|e| e.to_string())?;
     w.set_attr("lineage_format", LINEAGE_FORMAT);
     w.add_segment(
         LINEAGE_SEGMENT,
@@ -744,6 +745,28 @@ fn write_lineage(dest: &Path, l: &Lineage) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     w.finish().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Validates and attaches evidence records onto an existing composed model's `lineage.nxdbp`,
+/// updating matching `(kind, subject, benchmark)` entries or appending within `MAX_EVIDENCE_RECORDS`
+/// (`NXDB-73` / `NXDB-96`).
+pub fn attach_evidence(dest: &Path, new_records: &[EvidenceRec]) -> Result<Vec<EvidenceRec>, String> {
+    validate_evidence(new_records)?;
+    let mut l = read_lineage(dest)?;
+    for rec in new_records {
+        if let Some(existing) = l
+            .evidence
+            .iter_mut()
+            .find(|e| e.kind == rec.kind && e.subject == rec.subject && e.benchmark == rec.benchmark)
+        {
+            *existing = rec.clone();
+        } else {
+            l.evidence.push(rec.clone());
+        }
+    }
+    validate_evidence(&l.evidence)?;
+    write_lineage(dest, &l)?;
+    Ok(l.evidence)
 }
 
 fn report(dest: &Path, l: &Lineage, m: &Model, shared_bytes: u64) -> Result<BuildReport, String> {
@@ -1937,6 +1960,19 @@ mod tests {
 
         let mat_rep = materialize_recipe(&recipe_dir, &[&a, &b], &mat_dir, &lim).expect("materialize");
         assert_eq!(mat_rep.output_root, recipe_rep.output_root);
+        let probe = vec![EvidenceRec {
+            kind: "merge-sanity-probe".into(),
+            subject: "output".into(),
+            record_sha256: "c".repeat(64),
+            signer: "nexus-runtime".into(),
+            benchmark: "nxdb96-sanity".into(),
+            score: 1,
+            items: 1,
+            distillation_id: None,
+        }];
+        let attached = attach_evidence(&mat_dir, &probe).expect("attach_evidence");
+        assert_eq!(attached.len(), 1);
+        assert_eq!(read_lineage(&mat_dir).unwrap().evidence.len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
