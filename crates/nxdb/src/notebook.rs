@@ -357,6 +357,7 @@ const DAY_FIRST_MONTHS: &[&str] = &[
     "Februar",
     "Feb",
     "M\u{e4}rz",
+    "M\u{e4}r",
     "Mrz",
     "April",
     "Apr",

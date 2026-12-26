@@ -101,6 +101,7 @@ const UNITS: &[(&str, &[&str], &[&str])] = &[
             "jahre",
             "jahren",
             "ans",
+            "annum",
             "ann\u{e9}e",
             "ann\u{e9}es",
             "a\u{f1}o",
@@ -138,9 +139,16 @@ const UNITS: &[(&str, &[&str], &[&str])] = &[
     ("mph", &[], &["mph"]),
     ("in", &["\u{2033}"], &["inch", "inches"]),
     ("ft", &["\u{2032}"], &["ft", "foot", "feet"]),
-    ("yd", &[], &["yard", "yards"]),
-    ("mi", &[], &["mile", "miles"]),
-    ("m^2", &["m2", "sqm"], &[]),
+    ("yd", &[], &["yd", "yard", "yards"]),
+    ("mi", &[], &["mi", "mile", "miles"]),
+    ("m^2", &["m2", "sqm", "qm"], &["quadratmeter"]),
+    ("km^2", &["km2"], &["quadratkilometer"]),
+    ("ft^2", &["sqft"], &[]),
+    (
+        "business day",
+        &[],
+        &["werktage", "werktagen", "arbeitstage", "arbeitstagen"],
+    ),
     ("m^3", &["m3"], &[]),
     ("cm^2", &["cm2"], &[]),
     ("cm^3", &["cm3"], &[]),
@@ -233,7 +241,7 @@ const UNITS: &[(&str, &[&str], &[&str])] = &[
     ("\u{b0}C", &["\u{b0}C", "\u{b0}c"], &["celsius"]),
     ("\u{b0}F", &["\u{b0}F", "\u{b0}f"], &["fahrenheit"]),
     ("\u{b0}", &["\u{b0}", "Grad"], &["degree", "degrees", "deg"]),
-    ("$", &["$"], &["usd", "dollar", "dollars"]),
+    ("$", &["$"], &["usd", "dollar", "dollars", "us-dollar", "us-dollars"]),
     ("\u{20ac}", &["\u{20ac}"], &["eur", "euro", "euros"]),
     ("\u{a3}", &["\u{a3}"], &["gbp"]),
     ("\u{a5}", &["\u{a5}"], &["jpy", "yen"]),
@@ -260,6 +268,36 @@ const CODES: &[&str] = &[
 /// The units of time that a rate can have ("60 requests per minute", "$20 a month").
 const TIMES: &[&str] = &["s", "min", "h", "day", "week", "month", "year"];
 
+/// The words for one unit of time ("a day" can also mean "one day", see [`Passage::has`]).
+const ONE_TIME: &[&str] = &[
+    "second",
+    "minute",
+    "hour",
+    "day",
+    "week",
+    "month",
+    "year",
+    "sekunde",
+    "stunde",
+    "tag",
+    "woche",
+    "monat",
+    "jahr",
+    "seconde",
+    "heure",
+    "jour",
+    "semaine",
+    "mois",
+    "ann\u{e9}e",
+    "segundo",
+    "minuto",
+    "hora",
+    "d\u{ed}a",
+    "semana",
+    "mes",
+    "a\u{f1}o",
+];
+
 /// Words that say a rate in one word.
 const ADVERBS: &[(&str, &str)] = &[
     ("hourly", "h"),
@@ -269,6 +307,7 @@ const ADVERBS: &[(&str, &str)] = &[
     ("yearly", "year"),
     ("annually", "year"),
     ("annual", "year"),
+    ("p.a", "year"),
     ("t\u{e4}glich", "day"),
     ("w\u{f6}chentlich", "week"),
     ("monatlich", "month"),
@@ -278,6 +317,84 @@ const ADVERBS: &[(&str, &str)] = &[
 /// Words between the two ends of a range or before the last of a list ("5 to 8 bar", "200, 400 and 600 mg").
 const JOINERS: &[&str] = &[
     "to", "and", "or", "through", "until", "bis", "und", "oder", "et", "\u{e0}", "ou", "y", "o",
+];
+
+/// Words that may stand between a number and its unit and change nothing: "3 consecutive days" are 3 days.
+const QUALIFIERS: &[&str] = &[
+    "additional",
+    "calendar",
+    "consecutive",
+    "extra",
+    "full",
+    "further",
+    "more",
+    "straight",
+    "successive",
+    "whole",
+];
+
+/// Words in front of a number that only says which one is meant: "In group 2, 10 mg was given" does not say 2 mg.
+const LABELS: &[&str] = &[
+    "arm", "article", "chapter", "class", "cohort", "cycle", "day", "days", "figure", "group", "groups", "gruppe",
+    "item", "level", "line", "month", "months", "no", "number", "page", "part", "patient", "phase", "point",
+    "question", "room", "row", "schritt", "section", "seite", "stage", "step", "steps", "tabelle", "table", "tag",
+    "task", "test", "version", "visit", "week", "weeks", "woche", "year", "years",
+];
+
+/// Numbers written as words. A passage may say "three pumps" where the sentence says "3 pumps"; "one" counts only in
+/// front of a unit or a scale word ("one million"), because it is also a pronoun.
+const NUMBER_WORDS: &[(&str, u8)] = &[
+    ("zero", 0),
+    ("one", 1),
+    ("two", 2),
+    ("three", 3),
+    ("four", 4),
+    ("five", 5),
+    ("six", 6),
+    ("seven", 7),
+    ("eight", 8),
+    ("nine", 9),
+    ("ten", 10),
+    ("eleven", 11),
+    ("twelve", 12),
+    ("thirteen", 13),
+    ("fourteen", 14),
+    ("fifteen", 15),
+    ("sixteen", 16),
+    ("seventeen", 17),
+    ("eighteen", 18),
+    ("nineteen", 19),
+    ("twenty", 20),
+    ("thirty", 30),
+    ("forty", 40),
+    ("fifty", 50),
+    ("sixty", 60),
+    ("seventy", 70),
+    ("eighty", 80),
+    ("ninety", 90),
+];
+
+/// Words behind a number word that make another number of it ("two thirds", "three dozen", "four point five").
+const NOT_WHOLE: &[&str] = &[
+    "third",
+    "thirds",
+    "quarter",
+    "quarters",
+    "fifth",
+    "fifths",
+    "sixth",
+    "sixths",
+    "eighth",
+    "eighths",
+    "tenth",
+    "tenths",
+    "half",
+    "halves",
+    "hundredth",
+    "hundredths",
+    "dozen",
+    "point",
+    "score",
 ];
 
 /// Words that multiply a number, with their zeros. They are part of the number: "$5" is never found in "$5 billion".
@@ -336,21 +453,28 @@ const MONTHS: &[(&str, &str)] = &[
     ("december", "12"),
 ];
 
-/// The months in German, French and Spanish, where they are written differently.
+/// The months in German, French and Spanish and their short forms, where they are written differently. The Spanish "ago"
+/// is left out: "5 ago" is English, too.
 const MORE_MONTHS: &[(&str, &[&str])] = &[
-    ("01", &["januar", "janvier", "enero"]),
-    ("02", &["februar", "f\u{e9}vrier", "febrero"]),
-    ("03", &["m\u{e4}rz", "mars", "marzo"]),
-    ("04", &["avril", "abril"]),
+    ("01", &["januar", "janvier", "janv", "enero", "ene"]),
+    ("02", &["februar", "f\u{e9}vrier", "f\u{e9}vr", "f\u{e9}v", "febrero"]),
+    ("03", &["m\u{e4}rz", "m\u{e4}r", "mrz", "mars", "marzo"]),
+    ("04", &["avril", "avr", "abril", "abr"]),
     ("05", &["mai", "mayo"]),
     ("06", &["juni", "juin", "junio"]),
-    ("07", &["juli", "juillet", "julio"]),
+    ("07", &["juli", "juillet", "juil", "julio"]),
     ("08", &["ao\u{fb}t", "agosto"]),
     ("09", &["septembre", "septiembre"]),
-    ("10", &["oktober", "octobre", "octubre"]),
+    ("10", &["oktober", "okt", "octobre", "octubre"]),
     ("11", &["novembre", "noviembre"]),
-    ("12", &["dezember", "d\u{e9}cembre", "diciembre"]),
+    (
+        "12",
+        &["dezember", "dez", "d\u{e9}cembre", "d\u{e9}c", "diciembre", "dic"],
+    ),
 ];
+
+/// The signs of money.
+const SIGNS: [char; 5] = ['$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}'];
 
 /// Words that may follow a number that stands for itself ("30 by default"). Another word after a number without a unit
 /// names what is counted, so "5 retries" is not supported by "5 seconds".
@@ -522,7 +646,7 @@ fn superscript(c: char) -> Option<char> {
 
 /// A text in the one spelling in which passages and sentences are compared: the digits 0 to 9, one minus sign, one space
 /// for any white space, `1200` for "1,200" and "1 200", `1.8` for "1,8", `10^-6` for a superscript, `1+1/2` for one and a
-/// half.
+/// half, `$5` for "$ 5", and the sign of an inch for a straight quote behind a number ("a 27\" monitor").
 fn canonical(text: &str) -> Vec<char> {
     let mut src: Vec<char> = Vec::with_capacity(text.len());
     let mut raised = false;
@@ -555,9 +679,34 @@ fn canonical(text: &str) -> Vec<char> {
     }
     let digit = |i: usize| src.get(i).is_some_and(char::is_ascii_digit);
     let mut out: Vec<char> = Vec::with_capacity(src.len());
+    // True while a quotation in straight marks is open: the mark at its end is not the sign of an inch.
+    let mut quoted = false;
     let mut i = 0;
     while i < src.len() {
         let c = src[i];
+        if c == '"' {
+            if !quoted && i > 0 && digit(i - 1) && !src.get(i + 1).is_some_and(|n| is_word(*n)) {
+                out.push('\u{2033}');
+            } else {
+                quoted = !quoted;
+                out.push(c);
+            }
+            i += 1;
+            continue;
+        }
+        if SIGNS.contains(&c) {
+            // "$ 5,000" and "R$ 50" are written like "$5,000". In "5 $ 100" the sign belongs to the number before it.
+            // SECURITY: without this the sum had no currency, and the same number of euros got the source (OWASP LLM09).
+            out.push(c);
+            let mut k = i + 1;
+            while k < i + 3 && src.get(k).is_some_and(|s| s.is_whitespace()) {
+                k += 1;
+            }
+            let before = src[..i].iter().rev().take(3).find(|b| !b.is_whitespace());
+            let own = !before.is_some_and(char::is_ascii_digit);
+            i = if own && digit(k) { k } else { i + 1 };
+            continue;
+        }
         if c.is_ascii_digit() {
             let start = i;
             while digit(i) {
@@ -576,6 +725,24 @@ fn canonical(text: &str) -> Vec<char> {
                     };
                     let is_mark = matches!(mark, ',' | '\'' | '_' | '\u{a0}' | '\u{202f}' | '\u{2007}' | '\u{2009}')
                         || (mark == ' ' && len < 3);
+                    // "12,50,000": groups of two digits before the last one of three, as in India. "8,16,320" can also
+                    // be a list, so a rupee sign or a group that starts with 0 must show that it is one number.
+                    let mut end = i;
+                    while mark == ','
+                        && src.get(end) == Some(&',')
+                        && digit(end + 1)
+                        && digit(end + 2)
+                        && !digit(end + 3)
+                    {
+                        end += 3;
+                    }
+                    if len < 3 && end > i && group(end, ',') && src.get(end + 4) != Some(&',') {
+                        let sign = start > 0 && src[start - 1] == '\u{20b9}';
+                        if sign || src[end + 1] == '0' || (i..end).step_by(3).any(|k| src[k + 1] == '0') {
+                            out.extend(src[i..end + 4].iter().filter(|c| **c != ','));
+                            i = end + 4;
+                        }
+                    }
                     while is_mark && group(i, mark) {
                         out.extend(&src[i + 1..i + 4]);
                         i += 4;
@@ -708,10 +875,11 @@ fn tokens(text: &[char]) -> Vec<Token> {
         // Marks at the end of a word belong to the sentence, and so do most at its start. ".8" and "-5" keep theirs.
         let kept = cur.trim_end_matches(['.', ':', '\'', '-', '/', '+', '^']);
         if kept.len() < cur.len() {
-            gap = if gap == Gap::Space && cur[kept.len()..] == *"." {
-                Gap::Dot
-            } else {
-                Gap::Mark
+            gap = match (&cur[kept.len()..], gap) {
+                (".", Gap::Space) => Gap::Dot,
+                // "5+ years": the unit behind belongs to the number.
+                ("+", Gap::Space) if kept.ends_with(|c: char| c.is_ascii_digit()) => Gap::Space,
+                _ => Gap::Mark,
             };
         }
         let mut t = kept.trim_start_matches([':', '\'', '/', '^']);
@@ -772,9 +940,12 @@ fn tokens(text: &[char]) -> Vec<Token> {
             }
             cur.push(c);
         } else {
+            // "thirty (30) days", the usual form of a contract: the unit stands behind the bracket.
+            let lone = || at > 0 && text[at - 1] == '(' && cur.chars().all(|c| c.is_ascii_digit() || c == '.');
             let gap = match c {
                 ' ' => Gap::Space,
                 ',' => Gap::Comma,
+                ')' if next == Some(' ') && !cur.is_empty() && lone() => Gap::Space,
                 _ => Gap::Mark,
             };
             end(&mut cur, at, gap, &mut out);
@@ -800,17 +971,42 @@ fn tokens(text: &[char]) -> Vec<Token> {
         }
     }
     let mut out = joined;
-    // "5 ms-10 ms": the dash behind a unit starts the other end of a range.
-    let mut k = 1;
+    // "5 ms-10 ms", "10 a.m.-5 p.m.": the dash behind a unit starts the other end of a range. "8GB/16GB", "250 mg/5 ml",
+    // "5 L/100 km": two amounts with a slash between them.
+    let mut k = 0;
     while k < out.len() {
-        let split = (out[k - 1].gap == Gap::Space && out[k - 1].text.ends_with(|c: char| c.is_ascii_digit()))
-            .then(|| out[k].text.split_once('-'))
-            .flatten()
-            .filter(|(u, more)| unit(u).is_some() && amount(more).is_some())
-            .map(|(u, more)| (u.to_string(), more.to_string()));
-        if let Some((u, more)) = split {
-            let (at, gap) = (out[k].at + u.chars().count() + 1, out[k].gap);
-            (out[k].text, out[k].gap) = (u, Gap::Mark);
+        let behind_number =
+            k > 0 && out[k - 1].gap == Gap::Space && out[k - 1].text.ends_with(|c: char| c.is_ascii_digit());
+        let next_unit = |t: &Token| {
+            let next = out.get(k + 1).filter(|_| t.gap == Gap::Space);
+            next.is_some_and(|n| unit(&n.text).is_some())
+        };
+        let t = &out[k];
+        let dash = t
+            .text
+            .split_once('-')
+            .filter(|(u, more)| behind_number && unit(u.trim_end_matches('.')).is_some() && amount(more).is_some());
+        let slash = || {
+            t.text.split_once('/').filter(|(a, more)| {
+                let first = more.split('/').next().unwrap_or(more);
+                let left = if behind_number {
+                    unit(a).is_some()
+                } else {
+                    matches!(amount(a), Some((_, Some(_), _)))
+                };
+                let right = first.starts_with(|c: char| c.is_ascii_digit())
+                    && match amount(first) {
+                        Some((_, None, _)) => first == *more && next_unit(t),
+                        right => right.is_some(),
+                    };
+                left && right
+            })
+        };
+        if let Some((a, more)) = dash.or_else(slash) {
+            let (a, more) = (a.to_string(), more.to_string());
+            let (at, gap) = (t.at + a.chars().count() + 1, t.gap);
+            out[k].text = a.trim_end_matches('.').to_string();
+            out[k].gap = Gap::Mark;
             out.insert(k + 1, Token { text: more, at, gap });
         }
         k += 1;
@@ -823,11 +1019,12 @@ fn unit(word: &str) -> Option<String> {
     if let Some((first, rest)) = word.split_once('/') {
         let mut out = unit(first)?;
         for part in rest.split('/') {
-            if part.is_empty() || !part.chars().all(|c| c.is_alphanumeric() || c == '^' || c == '-') {
+            // "8GB/16GB" and "5 L/100 km" are two amounts, not one unit.
+            let word = !part.starts_with(|c: char| c.is_ascii_digit());
+            if part.is_empty() || !word || !part.chars().all(|c| c.is_alphanumeric() || c == '^' || c == '-') {
                 return None;
             }
-            out.push('/');
-            out.push_str(&unit(part).unwrap_or_else(|| part.to_lowercase()));
+            out = per(&out, &unit(part).unwrap_or_else(|| part.to_lowercase()));
         }
         return Some(out);
     }
@@ -848,6 +1045,138 @@ fn unit(word: &str) -> Option<String> {
         .map(|(u, _, _)| u.to_string())
 }
 
+/// The unit `a` per `b`; miles per hour have a spelling of their own.
+fn per(a: &str, b: &str) -> String {
+    match (a, b) {
+        ("mi", "h") => "mph".to_string(),
+        _ => format!("{a}/{b}"),
+    }
+}
+
+/// The unit of two words, the second one known: "square metres", "nautical miles", "business days", "consecutive days".
+///
+/// Security: a word that is not known here hides the unit, and "5 long days" would support "5 long weeks"; for those see
+/// `far` of [`Value::Amount`] (OWASP LLM09).
+fn two_words(first: &str, unit: &str) -> Option<String> {
+    let low = first.to_lowercase();
+    let length = matches!(unit, "mm" | "cm" | "m" | "km" | "in" | "ft" | "yd" | "mi");
+    Some(match low.as_str() {
+        "square" | "sq" if length => format!("{unit}^2"),
+        "cubic" | "cu" if length => format!("{unit}^3"),
+        // Five of them are a week, not five days.
+        "business" | "working" if matches!(unit, "h" | "day" | "week") => format!("business {unit}"),
+        "nautical" if unit == "mi" => "nmi".to_string(),
+        "metric" if matches!(unit, "t" | "ton") => "t".to_string(),
+        "fluid" | "fl" if unit == "oz" => "fl oz".to_string(),
+        // "5 million US dollars"
+        w if first == "US" || QUALIFIERS.contains(&w) => unit.to_string(),
+        _ => return None,
+    })
+}
+
+/// True for the unit of a sum of money.
+fn is_money(unit: &str) -> bool {
+    unit.ends_with(SIGNS) || CODES.contains(&unit)
+}
+
+/// The scale and the currency in one word: "M\u{20ac}", "k\u{20ac}", "Mrd\u{20ac}", "MEUR".
+fn scale_and_money(word: &str) -> Option<(&'static str, String)> {
+    let (short, sign) = match word.strip_suffix(SIGNS) {
+        Some(short) => (short, unit(&word[short.len()..])?),
+        None => {
+            let code = CODES.iter().find(|c| word.ends_with(**c))?;
+            (word.strip_suffix(code)?, unit(code)?)
+        }
+    };
+    Some((scale(short, true)?, sign))
+}
+
+/// The scale of a sum of money in one letter, also with a space in front of it ("$5 M", "\u{a3}5 m", "$1.2T").
+fn money_scale(word: &str) -> Option<&'static str> {
+    match word {
+        "k" | "K" => Some("thousand"),
+        "m" | "M" => Some("million"),
+        "b" | "B" => Some("billion"),
+        "T" => Some("trillion"),
+        _ => None,
+    }
+}
+
+/// The number that a word stands for ("three", "twenty-five"), in digits.
+fn number_word(word: &str) -> Option<String> {
+    let low = word.to_lowercase();
+    let one = |w: &str| NUMBER_WORDS.iter().find(|(n, _)| *n == w).map(|(_, n)| *n);
+    let n = match low.split_once('-') {
+        Some((tens, ones)) => {
+            let (tens, ones) = (one(tens)?, one(ones)?);
+            (tens >= 20 && (1..=9).contains(&ones)).then_some(tens + ones)?
+        }
+        None => one(&low)?,
+    };
+    Some(n.to_string())
+}
+
+/// The tokens with digits for the number words, or `None` when there are none.
+///
+/// Security: only a number of one word, with at most one scale word behind it, is read ("three pumps", "two hundred
+/// bar"). A longer one ("two hundred and fifty", "three point five", "two thirds") is left as it is, because a part of it
+/// would be another number (OWASP LLM09).
+fn digits_for_words(toks: &[Token]) -> Option<Vec<Token>> {
+    // The number at the start of a token, and what stands behind it: "three", "three-day", "twenty-five-year".
+    fn head(text: &str) -> Option<(String, &str)> {
+        let first = text.find('-').unwrap_or(text.len());
+        let second = text[first..]
+            .get(1..)
+            .map_or(first, |r| first + 1 + r.find('-').unwrap_or(r.len()));
+        let cut = [second, first]
+            .into_iter()
+            .find_map(|e| Some((number_word(&text[..e])?, &text[e..])))?;
+        // "two-thirds"
+        (!NOT_WHOLE.contains(&cut.1.trim_start_matches('-'))).then_some(cut)
+    }
+    let scaled = |t: &Token| scale(&t.text, false).is_some();
+    let mut out: Option<Vec<Token>> = None;
+    let mut k = 0;
+    while k < toks.len() {
+        let Some((n, rest)) = head(&toks[k].text) else {
+            k += 1;
+            continue;
+        };
+        // The whole run of number words, scale words and "and" behind a scale word.
+        let (mut e, mut scales, mut numbers) = (k, 0, 1);
+        while toks[e].gap == Gap::Space {
+            let Some(next) = toks.get(e + 1) else { break };
+            let and =
+                next.text == "and" && scaled(&toks[e]) && toks.get(e + 2).is_some_and(|t| head(&t.text).is_some());
+            if scaled(next) {
+                scales += 1;
+                e += 1;
+            } else if and || head(&next.text).is_some() {
+                numbers += 1;
+                e += 1 + usize::from(and);
+            } else {
+                break;
+            }
+        }
+        let before = k.checked_sub(1).map(|b| &toks[b]).filter(|b| b.gap == Gap::Space);
+        // "5 two", "million two", "point five" and "May two" are something else.
+        let part = before.is_some_and(|b| {
+            b.text.ends_with(|c: char| c.is_ascii_digit()) || scaled(b) || b.text == "point" || month(&b.text).is_some()
+        });
+        let next = toks
+            .get(e + 1)
+            .filter(|_| toks[e].gap == Gap::Space)
+            .map_or("", |t| &t.text);
+        let half = matches!(next, "and" | "&") && toks.get(e + 3).is_some_and(|t| NOT_WHOLE.contains(&t.text.as_str()));
+        let one = n != "1" || scales == 1 || unit(next).is_some() || (rest.len() > 1 && unit(&rest[1..]).is_some());
+        if numbers == 1 && scales <= 1 && one && !part && !half && !NOT_WHOLE.contains(&next) {
+            out.get_or_insert_with(|| toks.to_vec())[k].text = format!("{n}{rest}");
+        }
+        k = e + 1;
+    }
+    out
+}
+
 /// The scale word `word` stands for. `glued`: written directly behind the number, where one letter is enough ("$5M").
 fn scale(word: &str, glued: bool) -> Option<&'static str> {
     let low = word.to_lowercase();
@@ -857,14 +1186,23 @@ fn scale(word: &str, glued: bool) -> Option<&'static str> {
         .map(|(s, _, _, _)| *s)
 }
 
-/// The number under which an amount is compared: "5 million", "5M" and "5000000" are one.
+/// The number under which an amount is compared: "5 million", "5M", "5x10^6" and "5000000" are one.
 ///
 /// Security: only digits are moved, nothing is parsed or rounded, and a long number stays as it is (CWE-190).
 fn key(num: &str) -> String {
-    let Some((n, zeros)) = num
-        .split_once(' ')
-        .and_then(|(n, s)| Some((n, usize::from(SCALES.iter().find(|x| x.0 == s)?.1))))
-    else {
+    let power = |p: &str| p.parse::<usize>().ok().filter(|p| *p <= 15 && !num.contains('+'));
+    let scaled = if let Some((n, s)) = num.split_once(' ') {
+        SCALES.iter().find(|x| x.0 == s).map(|x| (n, usize::from(x.1)))
+    } else if let Some(p) = num.strip_prefix("10^") {
+        power(p).map(|p| ("1", p))
+    } else {
+        let (n, p) = num
+            .split_once("x10^")
+            .or_else(|| num.split_once('e'))
+            .unwrap_or((num, ""));
+        power(p).map(|p| (n, p))
+    };
+    let Some((n, zeros)) = scaled else {
         return num.to_string();
     };
     let (sign, n) = n.strip_prefix('-').map_or(("", n), |n| ("-", n));
@@ -878,6 +1216,67 @@ fn key(num: &str) -> String {
         "" => num.to_string(),
         all => format!("{sign}{all}"),
     }
+}
+
+/// A decimal number without the zeros at its end ("20.00" is "20", "5.50" is "5.5"); `None` when there are none.
+///
+/// Used only for numbers with a unit: "version 3.10" is not "3.1".
+fn short(num: &str) -> Option<&str> {
+    let (_, part) = num.split_once('.')?;
+    let zeros = part.ends_with('0') && part.bytes().all(|b| b.is_ascii_digit());
+    zeros.then(|| num.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// A time of day without the zero in front of its hour: "09:00" is "9:00".
+fn hours(num: &str) -> &str {
+    let b = num.as_bytes();
+    let zero = b.first() == Some(&b'0') && b.get(1).is_some_and(u8::is_ascii_digit) && b.get(2) == Some(&b':');
+    if zero {
+        &num[1..]
+    } else {
+        num
+    }
+}
+
+/// The same time of day in its other spellings: "9:00 am" is also "9 am", "5 pm" also "5:00 pm" and "17:00".
+fn same_time(num: &str, unit: Option<&str>) -> Vec<Value> {
+    let (h, m) = num.split_once(':').unwrap_or((num, ""));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let hour = h.parse::<u8>().ok().filter(|_| h.len() <= 2 && digits(h));
+    let Some(hour) = hour.filter(|_| digits(m) && matches!(m.len(), 0 | 2)) else {
+        return Vec::new();
+    };
+    let full = if m.is_empty() { "00" } else { m };
+    let mut out = Vec::new();
+    let mut twelve = |hour: u8, half: &str| {
+        out.push(Value::amount(format!("{hour}:{full}"), Some(half)));
+        if full == "00" {
+            out.push(Value::amount(hour.to_string(), Some(half)));
+        }
+    };
+    match unit {
+        Some(half @ ("am" | "pm")) if (1..=12).contains(&hour) => {
+            twelve(hour, half);
+            let day = hour % 12 + if half == "pm" { 12 } else { 0 };
+            out.push(Value::amount(format!("{day}:{full}"), None));
+        }
+        // SECURITY: "17:00" does not say the bare number 5, so its other spellings are strict (OWASP LLM09).
+        None if !m.is_empty() && (13..=23).contains(&hour) => {
+            out.push(Value::strict(format!("{}:{full}", hour - 12), "pm"));
+            if full == "00" {
+                out.push(Value::strict((hour - 12).to_string(), "pm"));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// True when the first end of a range can take the unit of the second: not the "pm" of "9-5pm", because the first hour is
+/// the later one there.
+fn takes(a: &str, unit: &str, b: &str) -> bool {
+    let hour = |n: &str| n.split(':').next()?.parse::<u8>().ok().map(|h| h % 12);
+    !matches!(unit, "am" | "pm") || matches!((hour(a), hour(b)), (Some(a), Some(b)) if a <= b)
 }
 
 /// The unit of time that `word` stands for, one of [`TIMES`].
@@ -895,49 +1294,126 @@ fn rate_of(unit: &str) -> Option<(&str, &'static str)> {
     let time = *TIMES.iter().find(|t| **t == last)?;
     // The first part is the money, what it is paid for ("user") stands behind.
     let first = base.split('/').next().unwrap_or(base);
-    let money = first.ends_with(['$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}']) || CODES.contains(&first);
+    let money = is_money(first);
     let short = matches!(time, "s" | "min" | "h");
     (money || base.is_empty() || !short).then_some((if money { first } else { base }, time))
 }
 
-/// The time of a rate that starts at token `i`, and its last token: "per minute", "a month", "each day",
-/// "requests/minute"; not "a second" and "every second", which also mean the next one.
-fn rate_at(toks: &[Token], i: usize) -> Option<(&'static str, usize)> {
+/// What "$5/user" and "$10/user/month" are paid for: the first part behind the slash that is no unit. `None` also for a
+/// price by weight or energy ("$5/kg"), which is a unit of its own.
+fn counted_by(whole: &str) -> Option<&str> {
+    let (first, rest) = whole.split_once('/')?;
+    let word = rest.split('/').find(|p| unit(p).is_none())?;
+    (first.is_empty() || is_money(first)).then_some(word)
+}
+
+/// The time at token `k` that a rate counts by, and its last token: "day" ("day"), "4 hours" and "four hours" ("4 h"),
+/// "15-minute" ("15 min"), "4 to 6 hours" ("4-6 h"), "other day" ("2 day").
+fn period(toks: &[Token], k: usize) -> Option<(String, usize)> {
+    let t = toks.get(k)?;
+    if let Some(u) = time(&t.text) {
+        return Some((u.to_string(), k));
+    }
+    let after = |k: usize| toks.get(k + 1).filter(|_| toks[k].gap == Gap::Space);
+    if t.text.eq_ignore_ascii_case("other") {
+        return Some((format!("2 {}", time(&after(k)?.text)?), k + 1));
+    }
+    // The number at token `k` and its unit.
+    let number = |t: &Token| match number_word(&t.text) {
+        Some(n) => Some((n, None)),
+        None => match amount(&t.text) {
+            Some((n, u, _)) => Some((n, u)),
+            None => range(&t.text).map(|[(a, _), (b, u)]| (format!("{a}-{b}"), u)),
+        },
+    };
+    let (mut n, mut u) = number(t)?;
+    let mut to = k;
+    if u.is_none() {
+        let second = after(k)
+            .filter(|w| matches!(w.text.as_str(), "to" | "or" | "bis"))
+            .and_then(|_| number(after(k + 1)?));
+        if let Some((m, v)) = second {
+            (n, u, to) = (format!("{n}-{m}"), v, k + 2);
+        }
+    }
+    let u = match u {
+        Some(u) => TIMES.iter().find(|t| **t == u).copied()?,
+        None => {
+            let u = time(&after(to)?.text)?;
+            to += 1;
+            u
+        }
+    };
+    // "per 1 hour" is "per hour".
+    Some((if n == "1" { u.to_string() } else { format!("{n} {u}") }, to))
+}
+
+/// A rate in words ("per minute", "every 4 hours", "a month").
+struct Rate {
+    time: String,
+    /// Its last token.
+    to: usize,
+    /// It starts with "a": "a day" is also "one day".
+    article: bool,
+}
+
+/// The rate that starts at token `i`: "per minute", "a month", "each day", "every 4 hours", "requests/minute"; not "a
+/// second" and "every second", which also mean the next one.
+fn rate_at(toks: &[Token], i: usize) -> Option<Rate> {
     let t = toks.get(i)?;
     if let Some((first, last)) = t.text.rsplit_once('/') {
         // "MB/s" is a unit and was read with its number.
         let word = first.starts_with(char::is_alphabetic) && !first.contains(char::is_numeric);
-        return time(last).filter(|_| word && unit(&t.text).is_none()).map(|r| (r, i));
+        return time(last).filter(|_| word && unit(&t.text).is_none()).map(|r| Rate {
+            time: r.to_string(),
+            to: i,
+            article: false,
+        });
     }
     let low = t.text.to_lowercase();
     let per = matches!(low.as_str(), "per" | "pro" | "par" | "je");
-    if t.gap != Gap::Space || !(per || matches!(low.as_str(), "a" | "an" | "each" | "every")) {
+    let article = matches!(low.as_str(), "a" | "an");
+    if t.gap != Gap::Space || !(per || article || matches!(low.as_str(), "each" | "every" | "alle")) {
         return None;
     }
-    let r = time(&toks.get(i + 1)?.text)?;
-    (per || r != "s").then_some((r, i + 1))
+    // SECURITY: the count belongs to the rate: "every 4 hours" is not "every hour" (OWASP LLM09).
+    let (time, to) = if article {
+        (time(&toks.get(i + 1)?.text)?.to_string(), i + 1)
+    } else {
+        period(toks, i + 1)?
+    };
+    (per || time != "s").then_some(Rate { time, to, article })
 }
 
-/// The time of the rate that the amount up to token `at` belongs to: "60 requests per minute", "$20 per user per month",
-/// "500 mg three times a day", "2 tablets daily". A few words may stand between, but no other number and no "and".
-fn rate_behind(toks: &[Token], at: usize) -> Option<&'static str> {
+/// The time and the word that the amount up to token `at` is counted by: "60 requests per minute", "$20 per user per
+/// month" (month, user), "500 mg three times a day", "2 tablets daily". A few words may stand between, but no other number
+/// and no "and".
+fn rate_behind(toks: &[Token], at: usize) -> (Option<String>, Option<String>) {
+    let mut by = None;
     for k in at + 1..(at + 6).min(toks.len()) {
         let t = &toks[k];
         let low = t.text.to_lowercase();
         if toks[k - 1].gap != Gap::Space || low.contains(char::is_numeric) {
-            return None;
+            break;
         }
-        if let Some((r, _)) = rate_at(toks, k) {
-            return Some(r);
+        if let Some(r) = rate_at(toks, k) {
+            return (Some(r.time), by);
         }
         if let Some((_, r)) = ADVERBS.iter().find(|(w, _)| *w == low) {
-            return Some(r);
+            return (Some(r.to_string()), by);
+        }
+        if by.is_none() && t.gap == Gap::Space && matches!(low.as_str(), "per" | "pro") {
+            by = toks
+                .get(k + 1)
+                .map(|t| t.text.to_lowercase())
+                .filter(|w| w.chars().all(|c| c.is_alphabetic() || c == '-') && unit(w).is_none())
+                .filter(|w| !FUNCTION_WORDS.contains(&w.as_str()));
         }
         if FUNCTION_WORDS.contains(&low.as_str()) && !matches!(low.as_str(), "of" | "the" | "per" | "a" | "an") {
-            return None;
+            break;
         }
     }
-    None
+    (None, by)
 }
 
 /// The number of a month ("12") from its English name or the usual short form.
@@ -971,12 +1447,20 @@ enum Value {
         word: Option<String>,
         /// The bare number does not stand for this amount ("5" for "section 5A", "22" for "22 December").
         strict: bool,
-        /// The time of the rate the amount belongs to, one of [`TIMES`] ("60 requests per minute").
-        rate: Option<&'static str>,
+        /// The time of the rate the amount belongs to: one of [`TIMES`], with its count when that is not one ("min" for
+        /// "60 requests per minute", "4 h" for "500 mg every 4 hours").
+        rate: Option<String>,
+        /// The word the amount is counted by when it is no unit: "user" for "$5 per user".
+        by: Option<String>,
+        /// Without a unit: the unit behind `word` ("day" for "3 long days").
+        far: Option<String>,
     },
     Name(String),
-    /// A rate in words ("three times a day"): the passage must speak of the same time.
-    Rate(&'static str),
+    /// A rate in words ("three times a day"): the passage must speak of the same time. `article`: see [`Rate`].
+    Rate {
+        time: String,
+        article: bool,
+    },
 }
 
 impl Value {
@@ -987,16 +1471,16 @@ impl Value {
             word: None,
             strict: false,
             rate: None,
+            by: None,
+            far: None,
         }
     }
     fn strict(num: impl Into<String>, unit: &str) -> Value {
-        Value::Amount {
-            num: num.into(),
-            unit: Some(unit.into()),
-            word: None,
-            strict: true,
-            rate: None,
+        let mut value = Value::amount(num, Some(unit));
+        if let Value::Amount { strict, .. } = &mut value {
+            *strict = true;
         }
+        value
     }
 }
 
@@ -1009,6 +1493,7 @@ impl Found {
             any,
             also,
             near: None,
+            given: Vec::new(),
         }
     }
 }
@@ -1026,6 +1511,8 @@ struct Found {
     /// A word that a passage must hold somewhere when it holds the bare number only: "SHA" for "SHA 256", "alpha" for
     /// "1.2.3-alpha", "core" for "24-core".
     near: Option<String>,
+    /// The number and unit that it took from the next value ("200, 400 and 600 mg"); they go on to the value before it.
+    given: Vec<(String, String)>,
 }
 
 /// How many bytes at the start of `s` are a number: digits with `.`, `:`, `/`, `+` or `x` between them, and an exponent.
@@ -1066,7 +1553,7 @@ fn amount(token: &str) -> Option<(String, Option<String>, bool)> {
             (minus, s) = (true, rest);
         } else if let Some(rest) = s.strip_prefix('+') {
             s = rest;
-        } else if let (Some(at), None) = (s.find(['$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}']), &money) {
+        } else if let (Some(at), None) = (s.find(SIGNS), &money) {
             // "$5", "US$5"; another country's dollar is another currency.
             let country = &s[..at];
             if country.len() > 3 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
@@ -1088,7 +1575,7 @@ fn amount(token: &str) -> Option<(String, Option<String>, bool)> {
         return None;
     }
     let (digits, rest) = s.split_at(n);
-    let mut num = digits.to_ascii_lowercase().replace("e+", "e").replace("^+", "^");
+    let mut num = hours(digits).to_ascii_lowercase().replace("e+", "e").replace("^+", "^");
     if num.starts_with('.') {
         num.insert(0, '0');
     }
@@ -1099,8 +1586,20 @@ fn amount(token: &str) -> Option<(String, Option<String>, bool)> {
         return Some((num, money, false));
     }
     // "\u{20ac}5m" is money, "5m" a length.
-    if let Some(sc) = scale(rest, true).or((money.is_some() && rest == "m").then_some("million")) {
+    if let Some(sc) = scale(rest, true).or_else(|| money.as_ref().and_then(|_| money_scale(rest))) {
         return Some((format!("{num} {sc}"), money, false));
+    }
+    // "5M\u{20ac}"
+    if let (None, Some((sc, sign))) = (&money, scale_and_money(rest)) {
+        return Some((format!("{num} {sc}"), Some(sign), false));
+    }
+    // "$5-million", "a 5-million-dollar contract"
+    if let Some((sc, more)) = rest.strip_prefix('-').and_then(|body| {
+        let (first, more) = body.split_once('-').unwrap_or((body, ""));
+        Some((scale(first, false)?, more))
+    }) {
+        let more = unit(more.split('-').next().unwrap_or(more));
+        return Some((format!("{num} {sc}"), money.or(more), false));
     }
     if let Some(per) = rest.strip_prefix('/') {
         // "5/day", "$5/h", "$10/user/month"
@@ -1140,7 +1639,7 @@ fn amount(token: &str) -> Option<(String, Option<String>, bool)> {
 fn range(token: &str) -> Option<[(String, Option<String>); 2]> {
     for (p, _) in token.match_indices('-').filter(|(p, _)| *p > 0) {
         if let (Some((a, ua, _)), Some((b, ub, _))) = (amount(&token[..p]), amount(&token[p + 1..])) {
-            let first = ua.clone().or_else(|| ub.clone());
+            let first = ua.clone().or_else(|| ub.clone().filter(|unit| takes(&a, unit, &b)));
             // "$5-8M"
             let a = same_scale(&a, &b).unwrap_or(a);
             return Some([(a, first), (b, ub.or(ua))]);
@@ -1237,50 +1736,134 @@ fn values(toks: &[Token]) -> Vec<Found> {
                 let (_, r) = ADVERBS.iter().find(|(w, _)| *w == low)?;
                 let before = &toks[i.checked_sub(1)?];
                 let times = matches!(before.text.to_lowercase().as_str(), "once" | "twice" | "times" | "mal");
-                (times && before.gap == Gap::Space).then_some((*r, i))
+                (times && before.gap == Gap::Space).then_some(Rate {
+                    time: r.to_string(),
+                    to: i,
+                    article: false,
+                })
             });
-            found.extend(rate.map(|(r, to)| Found::new(i, to, vec![Value::Rate(r)], vec![])));
+            found.extend(rate.map(|Rate { time, to, article }| {
+                // "every 4 hours" also says 4 hours, which are read as a value of their own.
+                let digits = toks[i..=to].iter().any(|t| t.text.contains(char::is_numeric));
+                let to = if digits { i } else { to };
+                Found::new(i, to, vec![Value::Rate { time, article }], vec![])
+            }));
         }
         i = found.iter().map(|f| f.to + 1).max().unwrap_or(i + 1);
         out.extend(found);
     }
-    // "5 to 8 bar", "200, 400 and 600 mg": the unit and scale of the last number are those of the others, too.
-    for k in (1..out.len()).rev() {
+    share_units(toks, &mut out);
+    out
+}
+
+/// "5 to 8 bar", "200, 400 and 600 mg", "EUR 5 to 10 million": the unit and scale of the last number are those of the
+/// others, too.
+///
+/// Security: a comma alone joins nothing, because "In 2024, 15%" and "In group 2, 10 mg" hold two values that have
+/// nothing in common. A list has "and" or "to" in it, or three members (OWASP LLM09).
+fn share_units(toks: &[Token], out: &mut [Found]) {
+    /// What stands between a value and the one before it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Link {
+        No,
+        Comma,
+        Word,
+    }
+    let mut links: Vec<Link> = (0..out.len())
+        .map(|k| {
+            let (Some(a), b) = (k.checked_sub(1).map(|a| &out[a]), &out[k]) else {
+                return Link::No;
+            };
+            let (gap, word) = (toks[a.to].gap, toks.get(a.to + 1));
+            let joiner = word.is_some_and(|w| w.gap == Gap::Space && JOINERS.contains(&w.text.as_str()));
+            // "group 2 and 10 mg"
+            let label = a
+                .from
+                .checked_sub(1)
+                .map(|t| &toks[t])
+                .is_some_and(|t| t.gap == Gap::Space && LABELS.contains(&t.text.to_lowercase().as_str()));
+            let year = matches!(&a.any[0], Value::Amount { num, unit: None, .. } if is_year(num));
+            if label {
+                Link::No
+            } else if b.from == a.to + 2 && gap <= Gap::Comma && joiner {
+                Link::Word
+            } else if b.from == a.to + 1 && gap == Gap::Comma && !year {
+                Link::Comma
+            } else {
+                Link::No
+            }
+        })
+        .collect();
+    let mut k = 0;
+    while k < links.len() {
+        let end = (k..links.len()).find(|e| links[*e] == Link::No).unwrap_or(links.len());
+        // Two numbers with only a comma between them.
+        if end == k + 1 && links[k] == Link::Comma {
+            links[k] = Link::No;
+        }
+        k = end + 1;
+    }
+    for k in (1..out.len()).rev().filter(|k| links[*k] != Link::No) {
         let (a, b) = out.split_at_mut(k);
-        let (Some(a), Some(b)) = (a.last_mut(), b.first()) else {
+        let (Some(a), Some(b)) = (a.last_mut(), b.first_mut()) else {
             continue;
         };
-        let (gap, word) = (toks[a.to].gap, toks.get(a.to + 1));
-        let joined = (b.from == a.to + 1 && gap == Gap::Comma)
-            || (b.from == a.to + 2
-                && gap <= Gap::Comma
-                && word.is_some_and(|w| w.gap == Gap::Space && JOINERS.contains(&w.text.as_str())));
+        // "EUR 5 to 10 million": the second has the scale, the first the currency.
+        if let (
+            Some(Value::Amount {
+                num: na,
+                unit: Some(ua),
+                ..
+            }),
+            Some(Value::Amount {
+                num: nb,
+                unit: ub @ None,
+                word: None,
+                ..
+            }),
+        ) = (a.any.first_mut(), b.any.first_mut())
+        {
+            if let Some(num) = same_scale(na, nb).filter(|_| is_money(ua)) {
+                *na = num;
+                *ub = Some(ua.clone());
+                continue;
+            }
+        }
         let Some(Value::Amount { num, unit: ua, .. }) = a.any.first() else {
             continue;
         };
         // The unit that `b` took from its right neighbour goes on to the left.
-        let taken = b.also.last();
-        let bare = matches!(b.any.first(), Some(Value::Amount { unit: None, .. }));
-        let Some(Value::Amount {
-            num: nb,
-            unit: Some(ub),
-            strict: false,
-            ..
-        }) = (if bare { taken } else { b.any.first() })
-        else {
-            continue;
-        };
-        let degrees = ua.as_deref() == Some("\u{b0}") && ub.starts_with('\u{b0}') && ua.as_ref() != Some(ub);
-        if joined && (ua.is_none() || degrees) {
-            let num = same_scale(num, nb).unwrap_or_else(|| num.clone());
-            let value = Value::amount(num, Some(ub));
-            if degrees {
-                a.any.push(value.clone());
+        let mut given = b.given.clone();
+        for v in &b.any {
+            if let Value::Amount {
+                num,
+                unit: Some(unit),
+                strict: false,
+                ..
+            } = v
+            {
+                given.push((num.clone(), unit.clone()));
             }
-            a.also.push(value);
+        }
+        for (nb, ub) in given {
+            let degrees = ua.as_deref() == Some("\u{b0}") && ub.starts_with('\u{b0}') && ua.as_ref() != Some(&ub);
+            if !(ua.is_none() || degrees) || !takes(num, &ub, &nb) {
+                continue;
+            }
+            let num = same_scale(num, &nb).unwrap_or_else(|| num.clone());
+            a.also.extend(same_time(&num, Some(&ub)));
+            a.also.push(Value::amount(num.clone(), Some(&ub)));
+            a.given.push((num, ub));
+        }
+        if let Some((num, unit)) = a.given.first().filter(|_| ua.is_some()) {
+            a.any.push(Value::amount(num.clone(), Some(unit)));
         }
     }
-    out
+}
+
+/// True for a number that is most likely a year.
+fn is_year(num: &str) -> bool {
+    num.len() == 4 && matches!(num.get(..2), Some("19" | "20")) && num.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The dates in words that start at token `i`: "22 December 2026", "Dec. 22, 2026", "the 22nd of December", "December
@@ -1379,34 +1962,52 @@ fn date_at(toks: &[Token], i: usize) -> Option<Vec<Found>> {
 struct Behind {
     /// The last token of the amount.
     to: usize,
-    /// The word that follows when there is no unit.
+    /// The word that follows when there is no unit, and the unit behind that word.
     word: Option<String>,
-    rate: Option<&'static str>,
+    far: Option<String>,
+    rate: Option<String>,
+    by: Option<String>,
 }
 
-/// Reads the scale, the unit and the rate behind token `i` into `num`, `u` and the answer.
-fn behind(toks: &[Token], i: usize, num: &mut String, u: &mut Option<String>) -> Behind {
+/// Reads the scale, the unit and the rate behind token `i` into `num`, `u` and the answer. `code`: the currency that
+/// stands in front of the number ("EUR 120 million"); it is the unit when there is none behind.
+fn behind(toks: &[Token], i: usize, num: &mut String, u: &mut Option<String>, code: Option<String>) -> Behind {
     let mut at = i;
     let next = |at: usize| {
         let t = toks.get(at)?;
-        // "5 Mio. Euro"
-        let short = t.gap == Gap::Dot && matches!(t.text.as_str(), "Mio" | "Mrd");
+        // "5 Mio. Euro", "20 sq. ft"
+        let short = t.gap == Gap::Dot && matches!(t.text.as_str(), "Mio" | "Mrd" | "sq" | "cu" | "fl");
         toks.get(at + 1)
             .filter(|_| t.gap == Gap::Space || short)
             .map(|t| t.text.as_str())
     };
-    if let Some(sc) = next(at).and_then(|w| scale(w, false)) {
+    // SECURITY: "$5 M" is not $5, and "5 M\u{20ac}" not 5 k\u{20ac} (OWASP LLM09).
+    let money = code.is_some() || u.as_deref().is_some_and(is_money);
+    if let Some((sc, sign)) = next(at).and_then(scale_and_money).filter(|_| u.is_none()) {
+        *num = format!("{num} {sc}");
+        *u = Some(sign);
+        at += 1;
+    } else if let Some(sc) =
+        next(at).and_then(|w| scale(w, false).or_else(|| money_scale(w).filter(|_| money && !num.contains(' '))))
+    {
         num.push(' ');
         num.push_str(sc);
         at += 1;
     }
     let head =
         |w: &str| unit(w).or_else(|| unit(w.split_once('-').filter(|(_, r)| r.chars().all(char::is_lowercase))?.0));
-    // "5 million US dollars"
-    if next(at) == Some("US") && next(at + 1).and_then(unit).as_deref() == Some("$") {
-        at += 1;
+    // "20 square metres", "3 consecutive days", "5 million US dollars"
+    let two = next(at).and_then(|w| two_words(w, &head(next(at + 1)?)?));
+    if let Some(two) = two.filter(|w| u.is_none() || u.as_ref() == Some(w)) {
+        *u = Some(two);
+        at += 2;
     }
     match next(at).map(|w| (w, head(w))) {
+        // "25 C" on a label is a temperature.
+        Some((w @ ("C" | "F"), None)) if u.is_none() => {
+            *u = Some(format!("\u{b0}{w}"));
+            at += 1;
+        }
         Some(("per", _)) if u.is_none() && next(at + 1).is_some_and(|w| w == "cent") => {
             *u = Some("%".into());
             at += 2;
@@ -1430,36 +2031,50 @@ fn behind(toks: &[Token], i: usize, num: &mut String, u: &mut Option<String>) ->
         }
     }
     // "5 mg per kg", "100 MB per second", "5 km an hour", "$20 a month"
-    let per = next(at)
+    let per_word = next(at)
         .map(str::to_lowercase)
         .filter(|w| matches!(w.as_str(), "per" | "pro" | "par" | "je" | "a" | "an"));
-    if let Some((w, per)) = per.and_then(|p| Some((unit(next(at + 1)?)?, p == "per"))) {
-        if per || TIMES.contains(&w.as_str()) {
-            *u = Some(format!("{}/{w}", u.as_deref().unwrap_or("")));
+    if u.is_none() {
+        *u = code;
+    }
+    if let Some((w, is_per)) = per_word.and_then(|p| Some((unit(next(at + 1)?)?, p == "per"))) {
+        if is_per || TIMES.contains(&w.as_str()) {
+            *u = Some(per(u.as_deref().unwrap_or(""), &w));
             at += 2;
         }
     }
+    let mut by = u.as_deref().and_then(counted_by).map(str::to_string);
     let direct = u.as_deref().and_then(rate_of).map(|(own, r)| (own.to_string(), r));
+    if let (None, Some(_)) = (&direct, &by) {
+        // "$5/user" is "$5 per user".
+        let own = u.as_deref().and_then(|u| u.split('/').next()).unwrap_or("");
+        *u = (!own.is_empty()).then(|| own.to_string());
+    }
     let speed = u.as_deref().is_some_and(|u| u.contains('/')) && direct.is_none();
-    let rate = match &direct {
-        Some((own, r)) => {
-            *u = (!own.is_empty()).then(|| own.clone());
-            Some(*r)
-        }
-        None if speed => None,
-        None => rate_behind(toks, at),
-    };
-    // "9:00 AM" is "9 AM".
-    if matches!(u.as_deref(), Some("am" | "pm")) {
-        if let Some(hour) = num.strip_suffix(":00") {
-            *num = hour.to_string();
-        }
+    let mut rate = None;
+    if !speed {
+        let more = rate_behind(toks, at);
+        (rate, by) = (more.0, by.or(more.1));
+    }
+    if let Some((own, r)) = &direct {
+        *u = (!own.is_empty()).then(|| own.clone());
+        rate = Some(r.to_string());
     }
     let word = next(at)
         .map(str::to_lowercase)
         .filter(|w| u.is_none() && w.contains(char::is_alphabetic) && !w.contains(char::is_numeric))
         .filter(|w| direct.is_none() && !FUNCTION_WORDS.contains(&w.as_str()));
-    Behind { to: at, word, rate }
+    let far = word
+        .as_ref()
+        .and_then(|_| next(at + 1).filter(|w| w.chars().count() > 1))
+        .and_then(unit);
+    Behind {
+        to: at,
+        word,
+        far,
+        rate,
+        by,
+    }
 }
 
 /// The values of token `i` (with the unit behind it); empty when there is no digit in it.
@@ -1477,16 +2092,24 @@ fn token_values(toks: &[Token], i: usize) -> Vec<Found> {
         )];
         if let Some(time) = time.map(|t| t.trim_end_matches(['Z', 'z'])).filter(|t| !t.is_empty()) {
             // "10:30:00+01:00" says 10:30, too; the distance to UTC is no value of its own.
-            let local = time.split(['+', '-']).next().unwrap_or(time);
+            let local = hours(time.split(['+', '-']).next().unwrap_or(time));
             let mut also = clock(local);
             also.push(Value::amount(local, None));
-            out.push(one(vec![Value::amount(time, None)], also, i));
+            out.push(one(vec![Value::amount(hours(time), None)], also, i));
         }
         return out;
     }
     if let Some([y, m, d]) = numeric_date(t) {
         let date = Value::amount(format!("{y}-{m}-{d}"), None);
         return vec![one(vec![date], date_parts(Some(&y), &m, Some(&d)), i)];
+    }
+    // "22-Dec-2026"
+    if let [d, m, y] = t.split('-').collect::<Vec<_>>()[..] {
+        let day = (1..=2).contains(&d.len()) && d.parse::<u8>().is_ok_and(|n| (1..=31).contains(&n));
+        if let Some(m) = month(m).filter(|_| day && is_year(y)) {
+            let date = Value::amount(format!("{y}-{m}-{d:0>2}"), None);
+            return vec![one(vec![date], date_parts(Some(y), m, Some(d)), i)];
+        }
     }
     // "2026-12"
     if let Some((y, m)) = t.split_once('-').filter(|(y, m)| {
@@ -1501,22 +2124,36 @@ fn token_values(toks: &[Token], i: usize) -> Vec<Found> {
         let month = Value::strict(y, &format!("month {m}"));
         return vec![one(vec![month], date_parts(Some(y), m, None), i)];
     }
+    let before = i.checked_sub(1).map(|b| &toks[b]).filter(|b| b.gap == Gap::Space);
+    // "EUR 120 million", "EUR 5-10 million"
+    let code = before
+        .filter(|b| CODES.contains(&b.text.as_str()))
+        .and_then(|b| unit(&b.text));
     if let Some((mut num, mut u, letter)) = amount(t) {
-        let Behind { to, word, rate } = behind(toks, i, &mut num, &mut u);
-        let before = i.checked_sub(1).map(|b| &toks[b]).filter(|b| b.gap == Gap::Space);
-        // "EUR 120 million"
-        let code = before.filter(|b| u.is_none() && CODES.contains(&b.text.as_str()));
-        if let Some(code) = code {
-            u = unit(&code.text);
-        }
-        let mut any = vec![Value::Amount {
-            num: num.clone(),
-            word: word.filter(|_| u.is_none()),
-            unit: u.clone(),
-            strict: letter,
+        let Behind {
+            to,
+            word,
+            far,
             rate,
-        }];
+            by,
+        } = behind(toks, i, &mut num, &mut u, code);
+        let value = |unit: Option<String>| Value::Amount {
+            num: num.clone(),
+            word: word.clone().filter(|_| u.is_none()),
+            unit,
+            strict: letter,
+            rate: rate.clone(),
+            by: by.clone(),
+            far: far.clone().filter(|_| u.is_none()),
+        };
+        let mut any = vec![value(u.clone())];
+        // "5 million pounds" are a weight or money.
+        let pounds = |t: &Token| matches!(t.text.to_lowercase().as_str(), "pound" | "pounds");
+        if u.as_deref() == Some("lb") && toks[i + 1..=to].iter().any(pounds) {
+            any.push(value(Some("\u{a3}".to_string())));
+        }
         let mut also = clock(&num);
+        also.extend(same_time(&num, u.as_deref()));
         also.extend(factors(&num, u.as_deref()));
         // "the 1990s" are ten years, "1800s" alone may also be seconds; neither says "1990".
         if to == i && num.len() == 4 && num.ends_with('0') && num.starts_with(['1', '2']) && t.ends_with("0s") {
@@ -1542,7 +2179,7 @@ fn token_values(toks: &[Token], i: usize) -> Vec<Found> {
         let mut near = None;
         if u.is_none() {
             // SECURITY: "GTX 3060" and "DIN 9001" are names: 3060 alone does not support them (OWASP LLM09).
-            let year = num.len() == 4 && matches!(&num[..2], "19" | "20");
+            let year = is_year(&num);
             near = before
                 .map(|b| b.text.as_str())
                 .filter(|b| !year && (2..=6).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_uppercase()))
@@ -1565,27 +2202,49 @@ fn token_values(toks: &[Token], i: usize) -> Vec<Found> {
         }];
     }
     if let Some([(mut a, mut ua), (mut b, mut ub)]) = range(t) {
-        let Behind { to, rate, .. } = behind(toks, i, &mut b, &mut ub);
+        let Behind { to, rate, by, .. } = behind(toks, i, &mut b, &mut ub, code);
         // "20\u{b0}-25 \u{b0}C" and "5-8 million"
         if ua.as_deref().is_none_or(|u| u == "\u{b0}") {
-            ua = ub.clone();
+            ua = ub.clone().filter(|unit| takes(&a, unit, &b));
         }
         a = same_scale(&a, &b).unwrap_or(a);
-        if let (Some("am" | "pm"), Some(hour)) = (ua.as_deref(), a.strip_suffix(":00")) {
-            a = hour.to_string();
-        }
-        let end = |num: String, unit: Option<String>| Value::Amount {
-            num,
-            unit: unit.and_then(|u| match rate_of(&u) {
+        let end = |num: String, unit: Option<String>| {
+            let unit = unit.and_then(|u| match rate_of(&u) {
                 Some(("", _)) => None,
                 Some((own, _)) => Some(own.to_string()),
                 None => Some(u),
-            }),
-            word: None,
-            strict: false,
-            rate,
+            });
+            let also = same_time(&num, unit.as_deref());
+            let value = Value::Amount {
+                num,
+                unit,
+                word: None,
+                strict: false,
+                rate: rate.clone(),
+                by: by.clone(),
+                far: None,
+            };
+            one(vec![value], also, to)
         };
-        return vec![one(vec![end(a, ua)], vec![], to), one(vec![end(b, ub)], vec![], to)];
+        return vec![end(a, ua), end(b, ub)];
+    }
+    // "3x faster" is "3 times faster", and "25C" on a label a temperature; both can also be names.
+    let letter = t.chars().next_back().unwrap_or(' ');
+    let digits = &t[..t.len() - letter.len_utf8()];
+    if let ('x' | 'C' | 'F', Some((num, None, _))) = (letter, amount(digits)) {
+        let value = match letter {
+            'x' => Value::Amount {
+                num,
+                unit: None,
+                word: Some("times".to_string()),
+                strict: false,
+                rate: None,
+                by: None,
+                far: None,
+            },
+            _ => Value::strict(num, &format!("\u{b0}{letter}")),
+        };
+        return vec![one(vec![Value::Name(name(t)), value], vec![], i)];
     }
     // "8-core", "24-port": the number, and the word that says what is counted.
     if let Some((n, word)) = t
@@ -1595,12 +2254,15 @@ fn token_values(toks: &[Token], i: usize) -> Vec<Found> {
         if let (Some((num, None, _)), true) = (amount(n), word.chars().all(|c| c.is_alphabetic() || c == '-')) {
             // SECURITY: the word belongs to the value: "1.2.3-alpha" is not "1.2.3-beta" (OWASP LLM09).
             let near = word.split('-').find(|w| !w.is_empty()).map(str::to_lowercase);
+            let (rate, by) = rate_behind(toks, i);
             let value = Value::Amount {
                 num,
                 unit: None,
                 word: Some(word.to_lowercase()),
                 strict: false,
-                rate: rate_behind(toks, i),
+                rate,
+                by,
+                far: None,
             };
             return vec![Found {
                 near,
@@ -1643,12 +2305,17 @@ fn token_values(toks: &[Token], i: usize) -> Vec<Found> {
 
 /// What "4x8 GB" and "10x20x30 cm" say as well: each number, with the unit when it is one of length, else only the last.
 fn factors(num: &str, unit: Option<&str>) -> Vec<Value> {
-    // "50/60 Hz" are two frequencies; other numbers with a slash are fractions ("1/2 inch").
-    if let (Some("Hz"), Some((a, b))) = (unit, num.split_once('/')) {
+    // "50/60 Hz" and "110/220 V" are two values; other numbers with a slash are fractions ("1/2 inch").
+    if let (Some("Hz" | "V"), Some((a, b))) = (unit, num.split_once('/')) {
         return [a, b].map(|p| Value::amount(p, unit)).into();
     }
     let parts: Vec<&str> = num.split('x').collect();
-    if parts.len() < 2 || parts.iter().any(|p| p.is_empty() || amount(p).is_none()) {
+    // SECURITY: "5 x 10^6 cells" is one number; it says neither 5 nor 10^6 (OWASP LLM09).
+    if parts.len() < 2
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || p.contains(['^', 'e']) || amount(p).is_none())
+    {
         return Vec::new();
     }
     let length = matches!(unit, Some("mm" | "cm" | "m" | "\u{b5}m" | "in" | "ft"));
@@ -1660,6 +2327,8 @@ fn factors(num: &str, unit: Option<&str>) -> Vec<Value> {
         word: (!length && i < last).then(|| "x".to_string()),
         strict: false,
         rate: None,
+        by: None,
+        far: None,
     };
     parts.iter().enumerate().map(one).collect()
 }
@@ -1844,17 +2513,19 @@ pub(super) fn spans(sentence: &str) -> Vec<Span> {
             continue;
         }
         let text = match &f.any[0] {
-            Value::Amount { num, unit, rate, .. } => {
+            Value::Amount {
+                num, unit, rate, by, ..
+            } => {
                 let unit = match unit {
                     None => String::new(),
                     Some(u) if u.starts_with(['%', '\u{b0}', '/']) => u.clone(),
                     Some(u) => format!(" {u}"),
                 };
-                let rate = rate.map(|r| format!("/{r}")).unwrap_or_default();
-                format!("{num}{unit}{rate}")
+                let per = |r: &Option<String>| r.as_ref().map(|r| format!("/{r}")).unwrap_or_default();
+                format!("{num}{unit}{}{}", per(by), per(rate))
             }
             Value::Name(n) => n.clone(),
-            Value::Rate(r) => format!("per {r}"),
+            Value::Rate { time, .. } => format!("per {time}"),
         };
         let words: Vec<&str> = toks[f.from..=f.to].iter().map(|t| t.text.as_str()).collect();
         out.push(Span {
@@ -1871,14 +2542,17 @@ pub(super) fn plain(text: &str) -> String {
     canonical(text).into_iter().collect()
 }
 
-/// An amount of a passage: its unit, whether a word follows the bare number, and `strict` and `rate` of
+/// An amount of a passage: whether a word follows the bare number, the sentence it stands in, and the other parts of
 /// [`Value::Amount`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Held {
     unit: Option<String>,
     word: bool,
     strict: bool,
-    rate: Option<&'static str>,
+    rate: Option<String>,
+    by: Option<String>,
+    far: Option<String>,
+    line: usize,
 }
 
 /// A shown passage, ready for [`Passage::holds`].
@@ -1890,8 +2564,11 @@ pub(super) struct Passage {
     names: HashSet<String>,
     /// Units that stand alone: "Weight (kg)", "| ms |", "Timeout in seconds:".
     column_units: HashSet<String>,
-    /// The words, for [`Found::near`], and the units of time that the passage speaks of.
+    /// The words, for [`Found::near`].
     words: HashSet<String>,
+    /// The rates that the passage speaks of ("daily", "per month", "every 4 hours"), with the sentences they stand in.
+    rates: HashMap<String, HashSet<usize>>,
+    /// The units of time that stand there as one ("it takes one day"), for "a day".
     times: HashSet<&'static str>,
 }
 
@@ -1901,11 +2578,17 @@ impl Passage {
         let chars = canonical(text);
         let toks = tokens(&chars);
         let found = values(&toks);
+        // The same text once more with digits for the number words: "three pumps" also says "3 pumps".
+        let in_words = digits_for_words(&toks).map(|t| values(&t)).unwrap_or_default();
+        let lines = sentences(&chars, &toks);
         let (mut amounts, mut names) = (HashMap::<String, Vec<Held>>::new(), HashSet::new());
-        let mut times = HashSet::new();
+        let mut rates = HashMap::<String, HashSet<usize>>::new();
         let mut in_value = vec![false; toks.len()];
-        for f in found {
+        for f in &found {
             in_value[f.from..=f.to].fill(true);
+        }
+        for f in found.into_iter().chain(in_words) {
+            let line = lines[f.from];
             for v in f.any.into_iter().chain(f.also) {
                 match v {
                     Value::Amount {
@@ -1914,27 +2597,39 @@ impl Passage {
                         word,
                         strict,
                         rate,
+                        by,
+                        far,
                     } => {
-                        let in_unit = |t: &&&'static str| unit.as_ref().is_some_and(|u| u.split('/').any(|p| p == **t));
-                        times.extend(TIMES.iter().find(in_unit).copied());
-                        times.extend(rate);
-                        amounts.entry(key(&num)).or_default().push(Held {
+                        if let Some(r) = &rate {
+                            rates.entry(r.clone()).or_default().insert(line);
+                        }
+                        let num = key(&num);
+                        let held = Held {
                             unit,
                             word: word.is_some(),
                             strict,
                             rate,
-                        });
+                            by,
+                            far,
+                            line,
+                        };
+                        // "$20.00" is $20, but "version 3.10" is not 3.1.
+                        if let Some(num) = short(&num).filter(|_| held.unit.is_some()) {
+                            amounts.entry(num.to_string()).or_default().push(held.clone());
+                        }
+                        amounts.entry(num).or_default().push(held);
                     }
                     Value::Name(n) => {
                         names.insert(n);
                     }
-                    Value::Rate(r) => {
-                        times.insert(r);
+                    Value::Rate { time, .. } => {
+                        rates.entry(time).or_default().insert(line);
                     }
                 }
             }
         }
-        let column_units = (0..toks.len())
+        let mut column_units = HashSet::new();
+        let heads = (0..toks.len())
             .filter(|&k| {
                 // "Mass, kg |" and "Latency ms |" are heads of a column.
                 let mut behind = chars[toks[k].at..].iter().skip(toks[k].text.chars().count());
@@ -1945,8 +2640,27 @@ impl Passage {
                 let ending = at > 1 && chars[at - 1] == '(' && chars[at - 2].is_alphanumeric();
                 !in_value[k] && alone && !ending && toks[k].gap == Gap::Mark
             })
-            .filter_map(|k| unit(&toks[k].text))
-            .collect();
+            .filter_map(|k| Some((k, unit(&toks[k].text)?)));
+        for (k, u) in heads {
+            // "Price ($/month)": the numbers below have the unit and the rate.
+            if let Some((own, r)) = rate_of(&u) {
+                column_units.insert(own.to_string());
+                rates.entry(r.to_string()).or_default().insert(lines[k]);
+            }
+            column_units.insert(u);
+        }
+        let mut times = HashSet::new();
+        for (k, t) in toks.iter().enumerate() {
+            let low = t.text.to_lowercase();
+            for w in low.split(|c: char| !c.is_alphanumeric() && c != '.') {
+                if let Some((_, r)) = ADVERBS.iter().find(|(a, _)| *a == w) {
+                    rates.entry(r.to_string()).or_default().insert(lines[k]);
+                }
+            }
+            if ONE_TIME.contains(&low.as_str()) && !in_value[k] {
+                times.extend(time(&low));
+            }
+        }
         let text: String = chars.into_iter().collect();
         let lower = text.to_lowercase();
         let words: HashSet<String> = toks
@@ -1955,13 +2669,10 @@ impl Passage {
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase)
             .collect();
-        for w in words.iter().filter(|w| w.chars().count() > 2) {
-            times.extend(time(w));
-            times.extend(ADVERBS.iter().find(|(a, _)| a == w).map(|(_, t)| *t));
-        }
         Passage {
             lower,
             words,
+            rates,
             times,
             text,
             amounts,
@@ -1998,38 +2709,100 @@ impl Passage {
         has(w)
             || has(&format!("{w}s"))
             || has(&format!("{w}es"))
+            // "nightly", "quarterly"
+            || has(&format!("{w}ly"))
             || w.strip_suffix('s').is_some_and(has)
             || w.strip_suffix('y').is_some_and(|w| has(&format!("{w}ies")))
+    }
+
+    /// True when the time of a rate has a count ("4 h") and the passage holds that much time ("The interval is 4 hours").
+    fn has_period(&self, rate: &str) -> bool {
+        let held = |n: &str, u: &str| {
+            let all = self.amounts.get(n);
+            all.is_some_and(|all| all.iter().any(|p| p.unit.as_deref() == Some(u)))
+        };
+        rate.split_once(' ')
+            .is_some_and(|(n, u)| n.split('-').all(|n| held(n, u)))
     }
 
     fn has(&self, v: &Value) -> bool {
         match v {
             Value::Name(n) => self.names.contains(n),
-            Value::Rate(r) => self.times.contains(r),
-            Value::Amount {
-                num, unit, word, rate, ..
-            } => self.amounts.get(&key(num)).is_some_and(|all| {
-                all.iter().any(|p| {
-                    // SECURITY: "60 requests per hour" is not supported by "60 requests per minute" (OWASP LLM09). When
-                    // the passage has no rate at the number, it must speak of the time somewhere ("the daily dose is").
-                    let rates = match (rate, p.rate) {
-                        (None, _) => true,
-                        (Some(a), Some(b)) => *a == b,
-                        (Some(a), None) => self.times.contains(a),
-                    };
-                    rates
-                        && match (unit, &p.unit) {
-                            (Some(a), Some(b)) => a == b,
-                            // A table: the unit stands in the head of the column.
-                            (Some(a), None) => !p.word && self.column_units.contains(a),
-                            // "It is 30." says less than "30 seconds", but nothing else.
-                            (None, Some(_)) => word.is_none() && !p.strict,
-                            (None, None) => true,
-                        }
-                })
-            }),
+            Value::Rate { time, article } => {
+                self.rates.contains_key(time)
+                    || self.has_period(time)
+                    || (*article && self.times.contains(time.as_str()))
+            }
+            Value::Amount { num, unit, .. } => {
+                let num = key(num);
+                let of = |num: &str| self.amounts.get(num).into_iter().flatten();
+                // "$20.00" for "$20" adds nothing; for "5%", "5.00%" says more than the source.
+                let money = unit.as_deref().is_some_and(is_money);
+                let round = short(&num).filter(|_| money).map_or("", |n| n);
+                of(&num).chain(of(round)).any(|p| self.equal(v, p))
+            }
         }
     }
+
+    /// True when the amount `v` of a sentence says nothing that the amount `p` of the passage with the same number does
+    /// not say.
+    fn equal(&self, v: &Value, p: &Held) -> bool {
+        let Value::Amount {
+            unit,
+            word,
+            rate,
+            by,
+            far,
+            ..
+        } = v
+        else {
+            return false;
+        };
+        // SECURITY: "60 requests per hour" is not supported by "60 requests per minute", nor "every hour" by "every 4
+        // hours" (OWASP LLM09). When the passage has no rate at the number, its sentence must speak of the same one ("the
+        // daily dose is"); a duration ("$30 for 3 months") is none.
+        let rates = match (rate, &p.rate) {
+            (None, _) => true,
+            (Some(a), Some(b)) => a == b,
+            (Some(a), None) => self.rates.get(a).is_some_and(|l| l.contains(&p.line)) || self.has_period(a),
+        };
+        // SECURITY: "$100 per night" is not "$100 per week".
+        let counted = match (by, &p.by) {
+            (None, _) => true,
+            (Some(a), Some(b)) => a == b || a.strip_suffix('s') == Some(b) || b.strip_suffix('s') == Some(a),
+            (Some(a), None) => self.has_word(a) && (p.rate.is_none() || p.rate == *rate),
+        };
+        rates
+            && counted
+            && match (unit, &p.unit) {
+                (Some(a), Some(b)) => a == b,
+                // "3 days" from "3 long days", or a table: the unit stands in the head of the column.
+                (Some(a), None) => p.far.as_ref() == Some(a) || (!p.word && self.column_units.contains(a)),
+                // "It is 30." says less than "30 seconds", but nothing else.
+                (None, Some(b)) => (word.is_none() && !p.strict) || far.as_ref() == Some(b),
+                // "3 long weeks" is not "3 long days".
+                (None, None) => far.is_none() || p.far.is_none() || *far == p.far,
+            }
+    }
+}
+
+/// The number of the sentence that each token stands in. A full stop behind a short word ("approx. 5 mg", "Dec. 22") or in
+/// front of a small letter ends none.
+fn sentences(text: &[char], toks: &[Token]) -> Vec<usize> {
+    let mut line = 0;
+    let mut out = Vec::with_capacity(toks.len());
+    for (k, t) in toks.iter().enumerate() {
+        out.push(line);
+        let Some(next) = toks.get(k + 1) else { break };
+        let between = text.get(t.at + t.text.chars().count()..next.at).unwrap_or(&[]);
+        let end = match t.gap {
+            Gap::Dot => t.text.chars().count() > 3 || t.text.contains(char::is_numeric) || unit(&t.text).is_some(),
+            _ => between.iter().any(|c| matches!(c, '.' | '!' | '?' | '\u{3002}')),
+        };
+        let small = text.get(next.at).is_some_and(|c| c.is_lowercase());
+        line += usize::from(end && !small);
+    }
+    out
 }
 
 /// True when `code` is not a piece of a longer command, name, option or path: white space, a quote, a bracket or the end
