@@ -9,6 +9,19 @@
 - **Why it is secure now:** a formula is a closed expression language with its own parser; it can't call a program, open a file or use the network. Every size, depth and number of digits has a limit before work starts, and arithmetic that would overflow becomes a rounded number or an error. A view names its row file with a relative path inside its own folder. The Parquet reader is safe Rust, checks every length against the file and stops unpacking at a limit; what it does not know (nested columns, other codecs) is refused by name. Table files are nxdb partitions, so their checksums are checked before use. Details: [features/tables.md](features/tables.md), section 3 (NIST SI-10, SC-5, SSDF PW.5).
 - **Dependencies:** none added or changed.
 - **Verification:** on 2026-12-26 with Rust 1.97.0, the commands of the repository's CI run locally: `cargo test --locked -p nxdb --tests --examples` 833 passed, 0 failed, 3 ignored; `cargo clippy --locked -p nxdb --all-targets -- -D warnings` clean; `cargo audit --deny warnings` (0.23.0) and `gitleaks` 8.30.1 (history and files) without a finding.
+
+## 2026-12-26 — The secret scan blocks on the tested commit and warns about other branches
+- **Type:** patch
+- **CVE / CWE / advisory:** none; CWE-798, CWE-540
+- **Severity:** none; no real credential was found. The finding was a made-up token in a test
+- **Affected:** `.github/workflows/ci.yml`, job `secrets`
+- **What changed:** the scan read every branch, so a finding on one unfinished branch failed every pull request. The blocking scan
+  now reads the tested commit with its whole history, and the files. A second scan reads all other branches and warns.
+- **Why it is secure now:** nothing can reach `main` without the blocking scan (NIST SP 800-53 SI-4, IA-5(7)), and a credential on
+  another branch is still reported. Residual: a warning does not stop anyone, so read it.
+- **Verification:** gitleaks 8.30.1 in the cloud. The old command found 1 value, the made-up token, on the branch of another
+  change, and none in this one. That value is in `.gitleaksignore` by now; both new scans end without a finding.
+
 ## 2026-12-26 — Damage that was silent is refused, and names, keys and approvals stay with their body
 - **Type:** patch and hardening
 - **CVE / CWE / advisory:** no CVE requested. CWE-354 and CWE-345 (journal records, bridge digest), CWE-359 (names from other
@@ -42,12 +55,14 @@
     noted one. Every removal of a warm copy first checks the current file. Archives of another state of the store are listed, named by a
     forget, and never replaced.
   - The position of a skill run in the journal, with its time, is read again under the body's lock before a step is handed out, so two
-    servers cannot both hand out a step, for example one that cannot be undone, also when both stand at the same one.
+    servers cannot go on with one run side by side, also when both stand at the same step. A server that takes a run over with
+    `skill_resume` gets the step that the run waits at once more, but never one that sends, pays or deletes: a person is asked.
   - Only a person ends a step that sends, pays or deletes and that the screen does not show (`body skill step-done`, a command and no tool
     for agents). It names the step by its number, so the same command given twice does not pass over the next one.
   - A skill that would leave out typed text is not compiled until the person decides. A lesson whose text in the store cannot be
     corrected, and a key that may hide behind a damaged record of an engram table, are said, not passed over.
-  - A pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is
+  - A pack names no screen of an app that the person did not choose: neither a step nor a skill that goes there is in it (CWE-200). A
+    pack holds both ends of every step, a snapshot is not made of a store with parts elsewhere, and a list of checksums is
     not taken for the log of a code index.
   - Damage in the old history of a body stops neither its use nor the command that removes that history; a name whose origin
     lies behind the damage is not shared.

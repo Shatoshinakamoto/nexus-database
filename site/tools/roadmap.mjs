@@ -21,6 +21,7 @@ export const PLAN = 'docs/roadmap/NXDB-ARCHITECTURE-PLAN.md';
 /** Status of a row as shown on the page: key -> [label, meaning, class suffix of `.status-*` in assets/site.css]. */
 export const ROW_STATUS = {
   done: ['Built', 'The plan marks it as built. That is what the plan says, not a second check of the code.', 'tested'],
+  library: ['Built, not used yet', 'Library code with its own unit tests. No nxdb command, server route or other module calls it yet.', 'untested'],
   missed: ['Built, goal missed', 'It was built and measured, and at least one goal of the row was not met or brought no gain.', 'untested'],
   partial: ['Partly', 'Some of it is built or checked. The plan names what is missing.', 'partial'],
   open: ['Open', 'Planned, being studied, or waiting for something. Not built.', 'planned'],
@@ -31,18 +32,12 @@ export const ROW_STATUS = {
  * Where this site knows better than the plan. Each entry must still match the plan row, or the build stops: once the
  * plan is corrected, the entry has to go.
  */
-export const CORRECTIONS = {
-  'NXDB-9b..d': {
-    match: '/v1/nexus/nxdb/guards',
-    status: 'partial',
-    note: 'The plan says that NEXUS Engine has a guards web route. It is not in the engine\'s main branch (looked for on 2026-12-22). The guards work through the nxdb command and the Rust library.',
-  },
-};
+export const CORRECTIONS = {}; // The only entry (NXDB-9b..d, guard routes) went when the plan was corrected on 2026-12-26.
 
 /**
- * Built parts that no command, server route or other module calls yet: plan row -> [names, source file]. Only the unit
- * tests in the same file use them. checkLibraryOnly() reads the sources and stops the build when one of the names turns
- * up in another file, so this list cannot outlive the truth.
+ * The rows that the plan marks "library, nothing calls it yet": plan row -> [names, source file]. Only unit tests
+ * use them. The build stops when the plan and this list name different rows, and checkLibraryOnly() stops it
+ * when one of the names turns up in another file, so neither the plan nor this list can outlive the truth.
  */
 export const LIBRARY_ONLY = {
   'NXDB-4': [['read_batch'], 'storage.rs'],
@@ -59,8 +54,8 @@ export const LIBRARY_ONLY = {
   'NXDB-30': [['EpisodicConsolidator'], 'knowledge.rs'],
   'NXDB-33': [['DocVersionStore'], 'knowledge.rs'],
   'NXDB-62': [['SharedStore'], 'sharing.rs'],
+  'NXDB-78': [['attach_evidence'], 'lineage.rs'],
 };
-const LIBRARY_ONLY_NOTE = 'Library code with its own unit tests. No nxdb command or server route uses it yet.';
 
 /** Rows whose evidence is a small test, not a measurement: plan row -> [test name that must be in the plan row, note]. */
 export const SMALL_EVIDENCE = {
@@ -87,12 +82,14 @@ const capital = (t) => (/^(?:nxdb|nexus)/.test(t) ? t : t.charAt(0).toUpperCase(
  * Reads a status out of the plan's words. Only the first words count, so "done 2026-12-12 (PC check open)" is done and
  * "not planned yet" is not read as planned.
  * @param {string} cell A "Status" cell, or the last words of a row that has no such column.
- * @returns {'done'|'missed'|'partial'|'open'|'no'}
+ * @returns {'done'|'library'|'missed'|'partial'|'open'|'no'}
  */
 export function statusOf(cell) {
   const t = plain(cell, 4000).toLowerCase();
   const start = t.slice(0, 400);
   if (/^(not planned|not needed|closed)/.test(t)) return 'no';
+  // A row may keep the day it was finished and say behind it that nothing uses the part (NXDB-78).
+  if (/^(?:done\b[^|]{0,200}?\. )?library, nothing calls it yet/.test(t)) return 'library';
   if (/^(partly|partial|harness done|40a and 40b done)/.test(t) || /^done [\d-]+ except/.test(t)) return 'partial';
   if (/^(done|built|passed|study done)/.test(t)) return /(?:goal|targets?) not met|no gain on every shape|\bnegative\b/.test(start.slice(0, 160)) ? 'missed' : 'done';
   if (/^router part tested [\d-]+: negative/.test(t)) return 'missed';
@@ -108,9 +105,10 @@ function outcomeInText(cells) {
 /**
  * Reads every row table of the plan (tables whose first column is "Id" and whose rows start with an NXDB or TWL id).
  * @param {string} md The plan's text.
+ * @param {object} corrections Rows where the site knows better (CORRECTIONS; another list only in tests).
  * @returns {{group:string, id:string, text:string, status:string, note:string}[]}
  */
-export function parsePlan(md) {
+export function parsePlan(md, corrections = CORRECTIONS) {
   const rows = []; let section = ''; let head = null;
   for (const line of String(md).replace(/\r\n/g, '\n').split('\n')) {
     const h = /^#{2,3} (.{1,200})$/.exec(line);
@@ -140,7 +138,7 @@ export function parsePlan(md) {
       raw: line,
     });
   }
-  for (const [id, fix] of Object.entries(CORRECTIONS)) {
+  for (const [id, fix] of Object.entries(corrections)) {
     const row = rows.find((r) => r.id === id);
     if (!row || !row.raw.includes(fix.match)) throw new Error(`roadmap page: the plan row ${id} changed; remove or update its entry in CORRECTIONS`);
     row.status = fix.status; row.note = fix.note;
@@ -151,16 +149,24 @@ export function parsePlan(md) {
     row.note = note;
   }
   for (const id of Object.keys(LIBRARY_ONLY)) {
-    const row = rows.find((r) => r.id === id);
-    if (!row || row.status !== 'done') throw new Error(`roadmap page: the plan row ${id} is gone or no longer marked built; update LIBRARY_ONLY`);
-    row.note = LIBRARY_ONLY_NOTE;
+    if (!rows.some((r) => r.id === id && r.status === 'library')) throw new Error(`roadmap page: the plan no longer marks ${id} as a library without a caller; update LIBRARY_ONLY`);
   }
+  const extra = rows.find((r) => r.status === 'library' && !Object.hasOwn(LIBRARY_ONLY, r.id));
+  if (extra) throw new Error(`roadmap page: the plan marks ${extra.id} as a library without a caller; add its names to LIBRARY_ONLY`);
   for (const r of rows) delete r.raw;
   return rows;
 }
 
 /**
- * Checks the LIBRARY_ONLY list against the Rust sources: each name must exist in its file and in no other .rs file.
+ * Takes the unit tests out of a Rust source, because a test is not a caller: every `#[cfg(test)] mod name { ... }` that
+ * starts at the left edge, up to its closing brace at the left edge (the form that rustfmt writes). `mod name;` stays.
+ * @param {string} text A .rs file. @returns {string} The same text without these modules.
+ */
+export const withoutTests = (text) => text.replace(/\r\n/g, '\n').replace(/^#\[cfg\(test\)\]\nmod \w{1,60} \{\n[^]*?^\}$/gm, '');
+
+/**
+ * Checks the LIBRARY_ONLY list against the Rust sources: each name must exist in its file and, apart from unit tests, in
+ * no other .rs file.
  * @param {Map<string,string>} files Path of each .rs file (with /) -> its text.
  * @throws When a name is missing or has a caller in another file.
  */
@@ -169,7 +175,7 @@ export function checkLibraryOnly(files) {
     for (const name of names) {
       // SECURITY: the names are constants of this file with word characters only, so the pattern is safe (CWE-1333).
       const word = new RegExp(`\\b${name}\\b`);
-      const users = [...files].filter(([, text]) => word.test(text)).map(([path]) => path);
+      const users = [...files].filter(([, text]) => word.test(text) && word.test(withoutTests(text))).map(([path]) => path);
       if (!users.some((p) => basename(p) === file)) throw new Error(`roadmap page: ${name} (${id}) is not in ${file}; update LIBRARY_ONLY`);
       const other = users.filter((p) => basename(p) !== file);
       if (other.length) throw new Error(`roadmap page: ${name} (${id}) is now used in ${other[0]}; take it out of LIBRARY_ONLY`);
@@ -221,6 +227,7 @@ export function planHtml(rows, planUrl) {
   return `
 <div class="stats">
   <span class="stat"><b>${n.done}</b> rows marked built</span>
+  <span class="stat"><b>${n.library}</b> built, not used yet</span>
   <span class="stat"><b>${n.missed}</b> built, goal missed</span>
   <span class="stat"><b>${n.partial}</b> partly done</span>
   <span class="stat"><b>${n.open}</b> open</span>
@@ -229,6 +236,10 @@ export function planHtml(rows, planUrl) {
 
 <h2>Still open, partly done, or built without reaching the goal</h2>
 ${table(notDone)}
+
+<h2>Built, but nothing uses it yet</h2>
+<p>These parts are library code with their own unit tests. No <code>nxdb</code> command, server route or other module calls them.</p>
+${table(rows.filter((r) => r.status === 'library'))}
 
 <h2>Marked as built</h2>
 <p>A row says what the plan says. The <a href="${escAttr(planUrl)}">full plan</a> has the measurements, the files and the limits of each row.</p>

@@ -2543,8 +2543,10 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
         flag(args, "--code-index").map(Path::new),
         allow_write,
     )
-    .map_err(|e| match flag(args, "--code-root") {
-        Some(d) if e == "bad_root" => rt(no_folder("--code-root ", d)),
+    // `mcp` takes several folders, so the message says which option it is about.
+    .map_err(|e| match (flag(args, "--code-root"), flag(args, "--body")) {
+        (Some(d), _) if e == "bad_root" => rt(no_folder("--code-root ", d)),
+        (_, Some(d)) if e.starts_with("no nxdb body there") => rt(format!("--body {d}: {e}")),
         _ => rt(code_index_error(e, flag(args, "--code-index"))),
     })?
     // NXDB-58.17..58.31: store tools, each off unless the operator names it (deny by default, NIST CM-7).
@@ -2569,6 +2571,12 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
             None => rt(vault_key_error(e)),
         }
     })?;
+    // Said in words here; the server still opens both folders itself and refuses what it cannot open.
+    for option in ["--partitions", "--pack-inbox"] {
+        if let Some(d) = flag(args, option).filter(|d| !Path::new(d).is_dir()) {
+            return Err(rt(no_folder(&format!("{option} "), d)));
+        }
+    }
     let mut srv = mcp::Server::new(stores, flag(args, "--partitions").map(Path::new), trusted, reg)
         .map_err(rt)?
         .with_body(body_tools);
@@ -3658,6 +3666,19 @@ fn body_witness_pack_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8
                     };
                     let b = Body::open(d).map_err(rt)?;
                     let p = body_pack::export(&b, &apps, opt, &k, pq.as_ref()).map_err(rt)?;
+                    // A pack that holds less than the person made says so, also when the pack itself goes to stdout.
+                    let stay = match opt.skills {
+                        true => body_pack::skills_left_out(&b, &apps).map_err(rt)?,
+                        false => Vec::new(),
+                    };
+                    if !stay.is_empty() {
+                        eprintln!(
+                            "nxdb: {} skill(s) stay here, because they touch a screen of an app that this pack is not for: {}. \
+                             Name that app with --app too, if you want to share both",
+                            stay.len(),
+                            stay.join(", ")
+                        );
+                    }
                     // NXDB-58.15: `--out -` writes the pack to stdout (the runtime's swarm share reads it
                     // from a jailed child that may not create files).
                     if out == "-" {
@@ -3667,7 +3688,7 @@ fn body_witness_pack_cmd(args: &[String], sub: &str, d: &Path) -> Result<(), (u8
                     body_pack::write_file(Path::new(out), &p).map_err(rt)?;
                     let segs: Vec<&String> = p.segments.keys().collect();
                     let mut rep = serde_json::json!({"written": out, "publisher": p.public_key,
-                        "post_quantum": p.pq_signature.is_some(), "segments": segs});
+                        "post_quantum": p.pq_signature.is_some(), "segments": segs, "skills_left_out": stay});
                     if opt.atlas && opt.include_labels {
                         // The person asked for the names: say how many are not theirs, so they are not looked for.
                         let left = b.labels_left_out(&apps).map_err(rt)?;
@@ -5663,8 +5684,9 @@ fn store_tiers_cli(args: &[String]) -> Result<(), (u8, String)> {
     let kept = |rep: &tiers::ApplyReport| match rep.kept_copies.len() {
         0 => Ok(()),
         n => Err(rt(format!(
-            "{n} partitions in parts/ are damaged, so their copies in the warm folder were kept (see \"kept_copies\" above): \
-             check both files with `nxdb verify FILE` and put a good one in parts/"
+            "{} in parts/, so the copy in the warm folder was kept (see \"kept_copies\" above): check both files with \
+             `nxdb verify FILE` and put a good one in parts/",
+            if n == 1 { "1 partition is damaged".into() } else { format!("{n} partitions are damaged") }
         ))),
     };
     match args.get(3).map(String::as_str) {

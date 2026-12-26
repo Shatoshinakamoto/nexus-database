@@ -8,12 +8,9 @@
  * Security: pure arithmetic on bounded numbers (CWE-20 handled by the caller); text only (CWE-79).
  * Source of every rule and constant:
  *          - `valid_id`: 1 to 128 bytes, letters, digits, ".", "_" and "-" only, and not "." or "..".
- *          - `write_seg` asks for a block size of 1 MiB (1 << 20), or the content's own size when that is larger.
- *            `PartitionWriter::create_replacing` in partition.rs only takes a power of two from 64 KiB to 64 MiB,
- *            so content over 1 MiB is refused unless its size is an exact power of two. No slider position of
- *            this lab gives such a size: the content is pages x (1,024 x KiB + 16) + 1 bytes, an odd number.
- *          - `query`: page name or text holds the words, upper and lower case treated the same, no ranking. It
- *            reads at most 32 MiB (32 << 20), a limit that the 1 MiB rule keeps out of reach.
+ *          - `MAX_DOC_VERSION` (32 << 20 = 32 MiB): `put` refuses more with `check_size` before anything is written,
+ *            and `query` reads no more. The content is stored in chunks of 1 MiB, each with its hash.
+ *          - `query`: page name or text holds the words, upper and lower case treated the same, no ranking.
  * Content size: the pages are written as {"name":"text",...}. With a 10 letter page name (install.md) a page is
  *          10 + text + 5 bytes, plus a comma between pages and 2 brackets: pages x (text + 16) + 1.
  * Status: library code. No nxdb command and no crawler calls `DocVersionStore`; its only caller is a unit test.
@@ -22,8 +19,8 @@
  */
 
 const KIB = 1024;
-/** `1u64 << 20` in `write_seg`: the largest content that fits one block of the usual size. */
-const BLOCK = 1024 * KIB;
+/** `MAX_DOC_VERSION` in knowledge.rs: 32 << 20. */
+const MOST = 32 * 1024 * KIB;
 /** Bytes of one page in the content besides its text: 10 (name) + 5 (quotes and colon) + 1 (comma). */
 const PAGE_EXTRA = 16;
 
@@ -41,14 +38,14 @@ export default {
   status: 'experimental',
   statusNote: 'Library code only: no nxdb command and no web crawler uses DocVersionStore yet. Its only caller is a unit test.',
   sources: [
-    { path: 'crates/nxdb/src/knowledge.rs', symbols: ['DocVersionStore', 'put', 'query', 'valid_id', 'write_seg', 'read_seg'] },
-    { path: 'crates/nxdb/src/partition.rs', symbols: ['create_replacing', 'MIN_CHUNK', 'MAX_CHUNK'] },
+    { path: 'crates/nxdb/src/knowledge.rs', symbols: ['DocVersionStore', 'put', 'query', 'valid_id', 'MAX_DOC_VERSION', 'check_size', 'write_seg', 'read_seg'] },
+    { path: 'crates/nxdb/src/partition.rs', symbols: ['create_replacing', 'DEFAULT_CHUNK'] },
   ],
-  formula: 'file = library@version.nxdbp;  content = pages × (page text + 16) + 1 bytes;  refused when a name has other characters than letters, digits, ".", "_", "-", or when content > 1 MiB;  found = page name or text holds the words',
+  formula: 'file = library@version.nxdbp;  content = pages × (page text + 16) + 1 bytes;  refused when a name has other characters than letters, digits, ".", "_", "-", or when content > 32 MiB;  found = page name or text holds the words',
   archetype: 'tiers',
-  nodes: ['Library and version', 'Pages in one block', 'One file per version', 'Pages found'],
+  nodes: ['Library and version', 'Pages packed together', 'One file per version', 'Pages found'],
   controls: [
-    { id: 'pages', label: 'Pages in this version', min: 1, max: 400, step: 1, value: 50, unit: 'pages' },
+    { id: 'pages', label: 'Pages in this version', min: 1, max: 1000, step: 1, value: 50, unit: 'pages' },
     { id: 'size', label: 'Text of one page', min: 1, max: 64, step: 1, value: 8, unit: 'KiB' },
     { id: 'hits', label: 'Pages that hold the words', min: 0, max: 50, step: 1, value: 5, unit: 'pages' },
   ],
@@ -68,8 +65,8 @@ export default {
     const nameOk = !c.stored.includes('/');
     // put(): the pages as one JSON object. A refused name stops before the pages are packed.
     const content = nameOk ? p.pages * (p.size * KIB + PAGE_EXTRA) + 1 : 0;
-    // write_seg + create_replacing: over 1 MiB the block size is no power of two, so the writer refuses it.
-    const fits = nameOk && content <= BLOCK;
+    // check_size: over MAX_DOC_VERSION the pages are refused before a file is touched.
+    const fits = nameOk && content <= MOST;
     const stored = fits;
     const found = stored && c.asked === c.stored;
     const hits = found ? Math.min(p.hits, p.pages) : 0;
@@ -90,7 +87,7 @@ export default {
     else hitText = 'Every page is tested: does its name or its text hold the words, just as typed? Capital letters do not matter. All matching pages come back whole, in the order of their names. They are not ranked.';
 
     return {
-      metric: { label: 'Packed size of the pages', value: content / KIB, unit: 'KiB', limit: BLOCK / KIB },
+      metric: { label: 'Packed size of the pages', value: content / KIB, unit: 'KiB', limit: MOST / KIB },
       steps: [
         {
           title: 'Check the two names',
@@ -102,22 +99,22 @@ export default {
           kv: [['Library', 'serde'], ['Version', c.stored], ['Names', nameOk ? 'allowed' : 'refused', nameOk ? 'good' : 'bad']],
         },
         {
-          title: 'Pack the pages into one block',
+          title: 'Pack the pages together',
           text: !nameOk
             ? 'Not reached.'
             : (fits
-              ? `The ${pagesText} are packed together: ${kib}. They must fit in one block of 1 MiB, and they do.`
-              : `The ${pagesText} are packed together: ${kib}. As the code is today, they must fit in one block of 1 MiB. They do not, so the file writer refuses them.`),
+              ? `The ${pagesText} are packed together: ${kib}. One version may have up to 32 MiB, and this one fits. It is stored in chunks of 1 MiB, each with its own hash.`
+              : `The ${pagesText} are packed together: ${kib}. One version may have up to 32 MiB, because a question reads no more than that. This one is larger, so it is refused before anything is written.`),
           node: 1,
           state: fits ? 'ok' : 'bad',
-          kv: [['Pages', p.pages], ['Packed size', kib, fits ? 'good' : 'bad'], ['Most that fits', '1,024 KiB']],
+          kv: [['Pages', p.pages], ['Packed size', kib, fits ? 'good' : 'bad'], ['Most that fits', '32,768 KiB']],
           meter: {
-            title: 'Packed size against 1 MiB',
-            total: Math.max(BLOCK, content),
+            title: 'Packed size against 32 MiB',
+            total: Math.max(MOST, content),
             parts: [{ value: content, cls: fits ? 'ok' : 'over' }],
-            marks: [{ value: BLOCK }],
+            marks: [{ value: MOST }],
             left: nameOk ? kib : 'nothing packed',
-            right: 'Limit 1,024 KiB',
+            right: 'Limit 32,768 KiB',
           },
         },
         {
@@ -147,18 +144,18 @@ export default {
     };
   },
 
-  // Worked by hand. A page of 8 KiB takes 8,192 + 16 = 8,208 bytes in the packed content.
+  // Worked by hand. A page of 8 KiB takes 8,192 + 16 = 8,208 bytes in the packed content, one of 64 KiB 65,552.
   // 1. 50 pages: 50 * 8,208 + 1 = 410,401 bytes = 400.782 KiB. Fits, stored, 5 pages found.
   // 2. The same with 0 pages that hold the words: an empty list.
-  // 3. 127 pages: 127 * 8,208 + 1 = 1,042,417 bytes, under 1,048,576. 1,017.985 KiB, fits.
-  // 4. 128 pages: 128 * 8,208 + 1 = 1,050,625 bytes, over 1,048,576. 1,026.001 KiB, refused, nothing stored.
+  // 3. 511 pages of 64 KiB: 511 * 65,552 + 1 = 33,497,073 bytes, under 33,554,432. 32,711.985 KiB, fits.
+  // 4. 512 pages of 64 KiB: 512 * 65,552 + 1 = 33,562,625 bytes, over 33,554,432. 32,776.001 KiB, refused.
   // 5. 50 pages, but version 1.0.231 is asked for: stored, yet the question gets an error.
   // 6. A slash in the version: refused before anything is packed. 0.
   checks: [
     { params: { pages: 50, size: 8, hits: 5 }, mode: 'same', metric: 400.782, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { pages: 50, size: 8, hits: 0 }, mode: 'same', metric: 400.782, states: ['ok', 'ok', 'ok', 'ok', 'warn'] },
-    { params: { pages: 127, size: 8, hits: 5 }, mode: 'same', metric: 1017.985, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
-    { params: { pages: 128, size: 8, hits: 5 }, mode: 'same', metric: 1026.001, states: ['ok', 'bad', 'bad', 'bad', 'bad'] },
+    { params: { pages: 511, size: 64, hits: 5 }, mode: 'same', metric: 32711.985, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
+    { params: { pages: 512, size: 64, hits: 5 }, mode: 'same', metric: 32776.001, states: ['ok', 'bad', 'bad', 'bad', 'bad'] },
     { params: { pages: 50, size: 8, hits: 5 }, mode: 'other', metric: 400.782, states: ['ok', 'ok', 'ok', 'bad', 'bad'] },
     { params: { pages: 50, size: 8, hits: 5 }, mode: 'slash', metric: 0, states: ['bad', 'bad', 'bad', 'bad', 'bad'] },
   ],

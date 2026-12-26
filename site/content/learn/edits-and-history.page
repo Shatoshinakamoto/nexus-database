@@ -1,6 +1,6 @@
 ---
 title: Teach, forget and look back
-description: Add one text to a store or remove one, without building it again. Every change is written to a log that shows later tampering, and you can ask what the store had learned at a moment in the past.
+description: Add one text to a store or remove one, without building it again. Every change is written to a log that shows when a line was changed or lost, and you can ask what the store had learned at a moment in the past.
 group: History, branches and sharing
 order: 10
 status: tested
@@ -87,6 +87,16 @@ refuses to open and says that it is damaged. We tried this by putting an old fil
 nxdb: p000001.nxdbp does not match the committed edit and no finished copy exists: the store is damaged (restore it from a backup or rebuild it)
 ```
 
+The journal is checked, too. A record that a crash cut short never counted, so it is left out. Every other record that
+does not fit is damage, and the store refuses to open:
+
+```text title="answer"
+nxdb: edits.journal is damaged; the store is inconsistent
+```
+
+Then restore the whole folder from a copy, and never cut the file by hand. Before 26 December 2026 some of this damage was
+read as the end of the file, and the later edits were left out without a word.
+
 The changes stay beside the router file until you fold them in with `compact`. It keeps the store quick to open after
 many edits, and a [shared copy](sharing-and-serving.html) needs it:
 
@@ -143,8 +153,8 @@ At our moment the note was taught and not yet forgotten:
 }
 ```
 
-`history` makes the same two checks of the log. If one fails, it still prints its numbers, but it ends with an error: do
-not rely on them then.
+`history` makes the same two checks of the log. If one fails, it still prints its numbers, but it ends with an error. Do
+not rely on them then: with a lost line about a forget, `learned_live` is too high.
 
 And `nxdb store stats notes` counts what is there today, while `nxdb explain notes "your question"` shows why a question
 led to certain topics: which words the store knew, which topics were weighed and how close they were.
@@ -171,8 +181,8 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
 - Only one edit runs at a time (CWE-362). A question never sees half an edit: a file has either its old or its new
   content (CWE-367).
 - An edited file must have exactly the root hash that the journal names. A swapped file is refused (NIST SI-7).
-- The log and the journal are chains of hashes, so a changed line shows (NIST AU-10). The store counts its edits, so a cut
-  or deleted log shows too (CWE-778).
+- The log and the journal are chains of hashes, so a damaged line shows (NIST AU-9, CWE-354). The store counts its edits, so
+  a cut or deleted log shows too (CWE-778).
 - Texts are limited in size, and topic names may hold only certain characters (CWE-20, CWE-400).
 - A source that is a link with a secret in it is refused, because the source is shown with every answer (CWE-522). The
   check goes by the names and the look of the parts after `?` and `#`. It does not see a secret in the path of a link or
@@ -180,15 +190,15 @@ All of this ran on a Linux computer with 4 cores and the files already in memory
 :::
 
 :::honest What it does not do
-- The log has no signature. Someone who can write to the folder and knows the format can write the whole log anew, with
-  other times and topics in it, and make all the hashes fit again. As long as the number of edits is the same, both
-  checks pass. Someone who replaces the store together with its log can hide an edit completely. Keep a copy of the log
-  on another machine if that matters to you.
+- The log shows damage and mistakes, not a person who changes it on purpose. It has no signature. Someone who can write to
+  the folder and knows the format can write the whole log anew, with other times and topics in it, and make all the hashes
+  fit again. As long as the number of edits is the same, both checks pass. Someone who replaces the store together with its
+  log can hide an edit completely. Keep a copy of the log on another machine if that matters to you.
 - *Forget* changes the live file of this store and deletes an older copy in the store's own
   [warm folder](storage-physics.html). A sealed archive is never changed. The answer lists under `text_may_remain_in`
-  each archive, and a warm copy that could not be deleted, and the program prints what to do about them. Backups, other
-  stores, snapshots and copies are not reached and not listed. A drive may also keep old blocks for a while. The log
-  keeps the hash and the topic of the forgotten text.
+  each archive, and `warm` when a copy there could not be deleted or was not put there by this store. The program prints
+  what to do about them. Backups, other stores, snapshots and copies are not reached and not listed. A drive may also
+  keep old blocks for a while. The log keeps the hash and the topic of the forgotten text.
 - `nxdb store history` gives numbers, not old texts. Texts that were in the store when it was built are not counted as
   learned.
 - `nxdb serve` and `nxdb mcp` see an edit by another program at the next question. A Rust program of your own that keeps a

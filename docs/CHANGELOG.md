@@ -15,6 +15,34 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
   keeps its unit and its uncertainty.
 - Guide with measurements: [features/tables.md](features/tables.md). Format: [files/nxdb-table-format.md](files/nxdb-table-format.md).
   Idea source credited in [CREDITS.md](../CREDITS.md). No new dependency.
+
+## 2026-12-26 — The secret scan judges the change, not the branches of others
+
+### Changed
+- CI: the secret scan fails for a finding in the history of the tested commit or in its files. A finding on another branch is a
+  warning in the log. Before, a made-up test token on one unfinished branch failed all pull requests
+  ([commands/ci.md](commands/ci.md)).
+
+## 2026-12-26 — A release holds the licence texts
+
+### Fixed
+- `release.yml` adds `LICENSE-MIT` and `LICENSE-APACHE` to the files of a release. Until now the programs were published without
+  them. The next release has them; published releases are unchanged ([commands/ci.md](commands/ci.md)). The licences of the
+  packages inside the program are named in its SBOM file (`nxdb-*.cdx.json`), without their full texts.
+
+## 2026-12-26 — Public site: pages and labs follow the database code of 26 December
+
+### Added
+- A guide for engram tables (`site/content/learn/engram-tables.page`): what they are for, the commands, and what is checked when.
+
+### Changed
+- 35 guides, tutorials, examples and library pages and 12 labs of the public site were compared with the entries of 26 December
+  below and corrected. Examples: typed text in skills, runs that were cut, older copies in the warm folder, the vault without its key,
+  damaged records, snapshots of stores with tiers, waiting for a busy server, and the answers to replay reports. A second reader
+  tried the changed commands with a program built from main.
+- The roadmap page shows plan rows that are a library without a caller as "Built, not used yet". It reads the code to check this,
+  and does not count unit tests as callers ([features/site-home-and-roadmap.md](features/site-home-and-roadmap.md)).
+
 ## 2026-12-26 — Data of any size is kept, damage is always named, and a body keeps to its own names, keys and approvals
 
 ### Fixed
@@ -39,6 +67,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb body pack export --labels`** also leaves out names from other machines in a body that an older nxdb wrote, and
   says how many (`names_left_out`). `nxdb body verify` no longer calls such a body damaged. A step into a screen of an app that is
   not exported is left out, because no import takes a pack with one end of a step, and an app named twice counts once.
+- **`nxdb body pack export`** also leaves out a skill that touches a screen of an app that was not named with `--app`, and says which ones
+  (`skills_left_out`, and a line on stderr). Before, the pack named a screen of that app, and no import could use the skill
+  ([features/body-pack.md](features/body-pack.md)).
 - **`nxdb body fork`:** an approval that was given and not used yet stays with the source; the copy asks again
   (`approvals_withdrawn`).
 - **`nxdb serve --packs`** checks the screen map of a pack like its skills: a step that cannot be undone refuses the pack.
@@ -76,17 +107,21 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb serve --count-uses`** writes the counts of the last minute without waiting for the next question, so a stopped server
   no longer loses them.
 - **`nxdb replica pull-packs`** ends with exit 1 when packs were refused or could not be fetched.
-- **A folder without a store, database or body** is named in words by every command that opens one (`no nxdb store there: ...`), a project
-  folder that does not exist too, and `nxdb mcp` says which option it is about. `lessons query`, `db commit` and `body journal --root` do the
+- **A folder without a store, database or body** is named in words by every command that opens one (`no nxdb store there: ...`, also
+  `snapshot create`), a project folder that does not exist too, and `nxdb mcp` says for each of its folders which option it is about.
+  `lessons query`, `db commit` and `body journal --root` do the
   same, `db show | verify --generation N` name the current generation, and `tiers verify-seals` refuses a folder that has no such
   seals. Before, the message was "entity not found", or for `store tiers` the advice to run `init`.
-- **Two programs with one body never carry out the same step of a skill twice.** Before, two MCP servers that had both opened a run could
-  each hand out its next step. The position in the journal now decides, also between two that stand at the same step; the other program
-  answers `run_moved`.
+- **Two programs with one body do not go on with the same skill run side by side.** Before, two MCP servers that had both opened a run
+  could each hand out its next step. The position in the journal now decides, also between two that stand at the same step; the other
+  program answers `run_moved`. The one step that a run waits at is handed out again to a program that takes the run over with
+  `skill_resume`, so do that only when the other program has stopped. A step that sends, pays or deletes is never handed out again: a
+  person is asked ([features/body-skills.md](features/body-skills.md#2-how-it-works)).
 - **A skill never leaves out typed text without a word.** Text that was typed without changing the screen, such as a filled field, was
   not on the compiled route, so the skill pressed "Save" on an empty form. `body skill compile` and `skill_compile` now stop with
   `typing_left_out` and ask for `--typing include` or `--typing skip`. Text that opens another screen for a moment, such as a list of
-  suggestions, cannot be part of a skill: it is named in `left_out`, with a warning
+  suggestions, cannot be part of a skill: it is named in `left_out`, with a warning. When the way back has more than one step (pick,
+  then confirm), the skill is compiled without a question, and the text is named in the same way
   ([features/body-skills.md](features/body-skills.md#2-how-it-works)).
 - **A lesson whose fix failed**: when the store's own text about it cannot be changed, `nxdb lessons record-failure` says so
   (`summary_not_updated`) and warns. Before, the store went on recommending the fix without a word. `lessons lookup` and `list` always show
@@ -99,6 +134,9 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - **`nxdb body skill runs`** lists the skill runs that were cut, and **`nxdb body skill step-done`** lets the person say that the step a run
   waits at was done. It is needed for a step that sends, pays or deletes and does not change the screen: `skill_resume` asks a person about it,
   and there was no way to answer. In Rust: `Body::skill_step_done`. There is no tool for agents.
+- Rust programs that keep links and document numbers beside a store can call the store's own two checks: `store::link_secret` names the
+  part of a link that lets its holder in, and `EditStore::forget_from` / `Store::forget_from` forget a document only when it came from the
+  named source (the parts of a long document count as that source). Both are held by `tests/shared_checks.rs`.
 - A page for engram tables, which had commands and no page ([features/engram-table.md](features/engram-table.md), plan row
   NXDB-103). `nxdb snapshot serve` sends the seconds to wait (`Retry-After`) with 429 and 503 `busy`.
 

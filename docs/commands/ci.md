@@ -9,7 +9,7 @@ runs are a second check, not the first. No step needs root.
 | `test` | `cargo test --locked -p nxdb --tests --examples` | any unit or integration test fails, or an example no longer builds |
 | `clippy` | `cargo clippy --locked -p nxdb --all-targets -- -D warnings` | any clippy or compiler warning in any target |
 | `supply-chain` | `cargo audit --deny warnings` (cargo-audit 0.23.0) | any RustSec advisory, unmaintained or yanked crate in `Cargo.lock` |
-| `secrets` | `gitleaks detect --no-banner --redact --source .` and `... --no-git --source .` (gitleaks 8.30.1) | a secret in git history or the working tree that `.gitleaksignore` does not list |
+| `secrets` | `gitleaks detect --no-banner --redact --log-opts="--full-history --diff-filter=tuxdb HEAD" --source .` and `... --no-git --source .` (gitleaks 8.30.1) | a secret in the history of the tested commit or in the working tree that `.gitleaksignore` does not list. A finding on another branch gives a warning only (since 2026-12-26) |
 
 ## Flags used
 | Flag | Tool | What it does | Security note |
@@ -23,6 +23,8 @@ runs are a second check, not the first. No step needs root.
 | `--deny warnings` | cargo audit | unmaintained / yanked / unsound crates fail too, not only vulnerabilities | NIST RA-5 |
 | `--no-banner` | gitleaks | quieter output | |
 | `--redact` | gitleaks | never print a found secret in the log | CWE-532 (secrets in logs) |
+| `--log-opts` | gitleaks | which commits git lists: `HEAD` is the tested commit with everything before it, `--all --not HEAD` the other branches | without it a finding on any branch fails every pull request |
+| `--verbose` | gitleaks | names commit, file and line of a finding | together with `--redact` only |
 | `--no-git` | gitleaks | scan files on disk instead of history | |
 | `--source .` | gitleaks | folder to scan | |
 

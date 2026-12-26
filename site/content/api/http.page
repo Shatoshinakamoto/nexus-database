@@ -5,7 +5,7 @@ group: Servers
 order: 20
 status: partial
 status_note: Both servers have tests, and every example on this page was run on one Linux computer. A run between two computers over a real network is still open.
-ref: docs/features/network-server.md, docs/features/snapshot-sharing.md, docs/features/embodied-network.md, docs/files/nxdb-serve-tenants.md, docs/commands/nxdb-snapshot.md
+ref: docs/features/network-server.md, docs/features/snapshot-sharing.md, docs/features/embodied-network.md, docs/features/body-gaps.md, docs/files/nxdb-serve-tenants.md, docs/commands/nxdb-snapshot.md
 lab: nxdb-serve-snapshot
 ---
 # HTTP routes
@@ -14,8 +14,7 @@ lab: nxdb-serve-snapshot
 HTTP is the way a browser talks to a web site, and other programs can use it too. `nxdb` has two servers that speak it.
 `nxdb serve` keeps your store and answers questions about it. `nxdb snapshot serve` hands out a frozen copy, which you
 can sign. A *route* is one address of a server together with what you may do there: `GET` asks for something, `POST`
-sends something. This page lists every route. To set a server up step by step, take the
-[tutorial](../tutorials/snapshot-http-server.html).
+sends something. To set a server up, take the [tutorial](../tutorials/snapshot-http-server.html).
 :::
 
 | | `nxdb serve` | `nxdb snapshot serve` |
@@ -58,8 +57,8 @@ NXDB_SERVE_TOKEN="$(cat token.txt)" nxdb serve notes
 ```
 
 The server does not start on a folder without a store (exit 1). With `--packs`, `--embodied`, `--tenants`, a key option
-or loose partition files there it has other work, and a missing store is only a warning. If there is a store that does
-not open, the server never starts. `--count-uses` counts which files the answers used, for the
+or loose partition files there it has other work, and a missing store is only a warning. If the folder does not exist, or
+its store does not open, the server never starts. `--count-uses` counts which files the answers used, for the
 [storage tiers](../tutorials/storage-tier-plan.html).
 
 ## nxdb serve: every route
@@ -80,14 +79,17 @@ given answers 404.
 | `GET /v1/packs/{sha256}` | main, reader | `--packs` | The pack, byte for byte |
 | `GET /v1/packs/{sha256}/votes` | main, reader | `--packs` | How often it worked for others |
 | `POST /v1/packs/{sha256}/votes` | main, reader | `--packs` | Takes one signed vote |
+| `GET /v1/packs/{sha256}/replays` | main, reader | `--packs` | How many keys said that each skill worked |
+| `POST /v1/packs/{sha256}/replays` | main, reader | `--packs` | Takes one signed report on one skill |
 | `GET /v1/pack-warnings?app=` | main, reader | `--packs` | Packs that several voters report as broken |
 | `GET /v1/pack-consensus?kind=&app=&name=` | main, reader | `--packs` | Skills or recipes that several publishers share. `kind` is `skills` or `recipes` |
 | `GET /v1/bodies?capability=&app=&os=&sandbox=&device=&after=&limit=` | main, reader | `--embodied` | Machines that offer help, from their signed notices. `limit` up to 200, 50 without it |
 | `POST /v1/bodies` | main, reader | `--embodied` | Takes one signed notice |
 | `GET /v1/reputation/{node key}` | main, reader | `--embodied` | Counts of finished and disputed tasks of one machine |
 | `POST /v1/reputation` | main | `--embodied` | Reports the outcome of one task |
-| `GET /v1/embodied/gaps` | main, reader | `--embodied` | What agents could not do, once at least 3 different keys reported it |
-| `POST /v1/embodied/gaps` | main, reader | `--embodied` | Takes one such report |
+| `GET /v1/embodied/gaps?kind=&app=` | main, reader | `--embodied` | What agents could not do (`cannot_do`), and controls without a name (`a11y`), once enough keys reported it |
+| `POST /v1/embodied/gaps` | main, reader | `--embodied` | Takes one such report, signed |
+| `GET /v1/embodied/gaps/board?app=&intent=&status=` | main, reader | `--embodied` | These gaps, `open` or `closed`, with the packs that answer them |
 | `GET /v1/receipt-heads` | main, reader | `--receipt-log-key HEX` | The newest signed state of a receipt log |
 | `POST /v1/receipt-heads` | main | `--receipt-log-key HEX` | Takes a newer state, with proof that it only grew |
 | `GET /v1/revocations` | main, reader | `--revocations-key HEX` | The signed list of keys that no longer count |
@@ -192,9 +194,9 @@ curl -H @header.txt http://127.0.0.1:8787/v1/revocations
 {"error":"no list held"}
 ```
 
-`min_reporters` and `min_publishers` say how many different keys must agree before something shows; `--warn-k` sets it,
-from 3 to 1000. A vote or a new list of revoked keys counts from the next request on. In place of `PACK-SHA256` put the
-whole word after `sha256`, in place of `NODE-KEY` a machine's public key:
+`min_reporters` and `min_publishers` say how many different keys must agree before something shows: 5, or what `--warn-k`
+sets, from 3 to 1000. A vote or a new list of revoked keys counts from the next request on. In place of `PACK-SHA256` put
+the whole word after `sha256`, in place of `NODE-KEY` a machine's public key:
 
 ```sh
 curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
@@ -203,54 +205,54 @@ curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY
 ```
 
 ```json title="answers of the last two, the hash and the key are shortened"
-{"fail_votes":0,"ok_votes":0,"pack":"92951978...","score":0.0,"versions":[]}
+{"fail_votes":0,"more_versions":0,"ok_votes":0,"pack":"92951978...","reporters":0,"score":0.0,"versions":[]}
 {"node_key":"ab48d40d...","reputation":{"disputed":0,"done":0,"good":0,"logged":0,"score":0.0,"tasks":0,"witness_rejected":0,"witnessed":0}}
 ```
 
-`versions` lists, for each version of the program, how many keys voted "works" and how many "fails".
+`versions` lists, for at most 32 versions of the program, how many keys voted "works" and how many "fails". `more_versions`
+counts the versions left out. In the `score` each key is one voice.
 
 A pack can carry a second signature, made to hold against quantum computers. Start the server with `NEXUS_REQUIRE_PQ=1`
 in its environment if it should take only such packs. Any other pack then gets `pq_required`.
 
 ### Examples: what agents could not do
 
-A *gap* is something an agent wanted to do in a program and had no skill for. Many machines can report their gaps to one
-server, so that you see which skill is missing most. In place of `REPORTER-KEY` put 64 characters of 0-9 and a-f, for
-example the public key of the machine:
+A *gap* is something an agent wanted to do in a program and had no skill for. `nxdb body gap reports` with `--key-dir`
+prints signed reports under `signed`. With one of them saved as `report.json`:
 
 ```sh
-curl -H @header.txt \
-  -d '{"kind":"cannot_do","app":"notes","intent":"print","reporter_key":"REPORTER-KEY","count":2}' \
-  http://127.0.0.1:8787/v1/embodied/gaps
+curl -H @header.txt -d @report.json http://127.0.0.1:8787/v1/embodied/gaps
 curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps
 ```
 
 ```json title="answers"
-{"accepted":true,"reporters":1}
-{"gaps":[]}
+{"recorded":true,"reporters_needed":5}
+{"data":[],"min_reporters":5,"object":"list"}
 ```
 
-One report is not enough to show up. After two more keys had reported the same with the counts 4 and 6, the list said:
+One report does not show up. After four more keys had reported the same, and five keys that a skill for it worked,
+the board named the pack:
 
-```json title="answer"
-{"gaps":[{"app":"notes","intent":"print","kind":"cannot_do","median_count":4,"reporters":3}]}
+```sh
+curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps/board
 ```
 
-`median_count` is the one in the middle when the counts are sorted, and with an even number of reports the larger of the
-two in the middle. A new report from a key replaces its older one.
-`--warn-k` does not change the 3. Take the list as a hint and not as proof.
-`nxdb body gap reports` prints the gaps of a body, but not in this form: add `reporter_key` and `count`, and leave
-`app_version` out.
+```json title="answer, the hash and the key are shortened"
+{"data":[{"answers":[{"closed_since":1798304728729,"fail_reporters":0,"ok_reporters":5,"pack":"b79ace99...","publisher":"763e12b4..."}],"app":"notes","app_version":"1.0","intent":"print","reporters":5,"status":"closed"}],"min_reporters":5,"object":"list"}
+```
+
+The lists are hints, not proof. `POST .../replays` answers with the same counts as the board, also with `--warn-k`.
 
 What the other `POST` routes take:
 
 | Route | Body | At most |
 |---|---|---|
 | `/v1/packs` | the pack file as it is | 4 MiB |
-| `/v1/packs/{sha256}/votes` | `pack`, `app_version`, `ok`, `fail`, `signed_at`, `voter`, `signature` | 4 KiB, 120 votes an hour for each token |
+| `/v1/packs/{sha256}/votes` | `pack`, `app_version`, `ok`, `fail`, `signed_at`, `voter`, `signature` | 4 KiB, 120 an hour for each token |
+| `/v1/packs/{sha256}/replays` | the same and `app`, `intent` | 4 KiB, within the same 120 |
 | `/v1/bodies` | `advert` and `sig`, as `nxdb body advert` prints them | 8 KiB of advert, 120 an hour for each token |
 | `/v1/reputation` | `op` (`outcome`, `logged`, `dispute` or `witness`), `node`, `task` and the values of that kind | 256 KiB |
-| `/v1/embodied/gaps` | `kind` (`cannot_do`, or `a11y` for controls without a name), `app`, `intent` (a kind of skill such as `print`; for `a11y` also `a11y`), `reporter_key`, `count` from 1 to 100,000 | 256 KiB, 50 a day for each reporter key |
+| `/v1/embodied/gaps` | `report` (its text), `node_key`, `signed_at`, `sig` | 2 KiB of report, 200 a day for each key, 120 an hour for each token |
 | `/v1/receipt-heads` | a signed log state with its proof | 64 KiB |
 | `/v1/revocations` | a signed list | 8 MiB |
 
@@ -272,16 +274,16 @@ curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
 | 400 | `invalid partition name`, `range not readable` | Wrong name; a range that is empty, too long or outside the file |
 | 400 | `the last message has no text content` | Chat: `content` is missing or not plain text |
 | 400 | `malformed request line`, `malformed header`, `unreadable header`, `truncated header`, `truncated body`, `transfer-encoding not supported` | The request itself is broken, or sent in pieces (*chunked*) |
-| 400 | `bad_pack`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `pq_required`, `bad_id`, `bad_vote`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_gap`, `bad_head`, `bad_list`, `list_from_future`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
+| 400 | `bad_pack`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `pq_required`, `bad_id`, `bad_vote`, `bad_report`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_gap`, `bad_head`, `bad_list`, `list_from_future`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
 | 401 | `unauthorized` | No token, or a wrong one |
 | 403 | `forbidden` | This token may not do that |
-| 403 | `own_pack`, `revoked` | A vote for your own pack, or a key that was called back |
+| 403 | `own_pack`, `revoked` | A vote or report for your own pack, or a key that was called back |
 | 404 | `not found`, `partition not found`, `not_found`, `unknown_task`, `no list held` | No such address, file, pack or task. Also a known address with the wrong method |
-| 409 | `stale_vote`, `stale_advert`, `stale_list`, `limit_reached`, `rollback`, `inconsistent` | It does not fit what the server already has, for example an older list |
-| 409 | `daily_cap_exceeded` | This reporter key has sent 50 gaps today |
+| 409 | `stale_vote`, `stale_report`, `stale_advert`, `stale_list`, `no_such_pair`, `limit_reached`, `rollback`, `inconsistent` | It does not fit what the server already has, for example an older list, or a report on a skill that the pack lacks |
 | 409 | `already_recorded`, `receipt_reused`, `not_done`, `already_disputed`, `dispute_closed`, `already_witnessed`, `witness_limit`, `log_not_configured`, `head_not_witnessed` | From `POST /v1/reputation`: this step was done before, comes too early or too late, or needs a receipt log that the server does not know |
 | 413 | `header too large`, `body too large`, `too_large` | Over the limits below |
-| 429 | `rate limit exceeded`, `vote budget exceeded`, `advert budget exceeded` | Too many requests with this token; wait |
+| 429 | `rate limit exceeded`, `vote budget exceeded`, `advert budget exceeded`, `gap report budget exceeded` | Too many requests with this token; wait |
+| 429 | `daily_limit` | 200 gap reports from one key in 24 hours |
 | 429 | `tenant rate limit exceeded`, `tenant busy`, `tenant byte quota exceeded` | The limits in the tenants file |
 | 500 | `io`, `pack_damaged` | A file on the server cannot be read or written |
 | 503 | `store unavailable`, `context unavailable` | The store cannot be opened or read |
@@ -352,7 +354,7 @@ curl http://127.0.0.1:8457/v1/snapshot/signature
 curl -H "Range: bytes=0-63" -o piece.bin http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 ```
 
-These save the list of files, show the signature, and save the first 64 bytes of one file.
+They save the list of files, show the signature, and save 64 bytes of one file.
 
 ### A token for each reader
 
@@ -380,9 +382,11 @@ change; `chmod 600 users.txt` helps. Start with `nxdb snapshot serve shared --us
 | Header, body | 16 KiB and 64 lines, 65 KiB | fixed |
 | Waiting for a slow sender | 10 seconds | fixed |
 
-Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Connection: close`. Behind a tunnel
-all requests seem to come from one address; `--client-ip-header` names the header in which your tunnel writes the real
-one. Use it only if the tunnel always sets that header itself.
+Every answer has `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Connection: close`. With 429 and 503
+`busy` comes `Retry-After`, the seconds to wait. `nxdb snapshot pull` and `query` follow it, but wait at least one second,
+and go on for at most 75 seconds for one request. Behind a tunnel all requests seem to come from one address;
+`--client-ip-header` names the header in which your tunnel writes the real one. Use it only if the tunnel always sets
+that header itself.
 
 ### Errors
 
@@ -419,7 +423,7 @@ curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 :::honest What it does not do
 - You cannot teach or forget over HTTP. Do that with `nxdb store` on the computer with the store. `nxdb serve` answers
   from the new state at once, a snapshot stays as it was.
-- The token is the only lock. Take a long random one, as in the example above, and not a word of your own.
+- The token is the only lock. Take a long random one, not a word of your own.
 - `/v1/chat/completions` looks like a model but is a search for a few words that stand next to each other. For a real
   question use `POST /v1/snapshot/query`.
 - The files with your texts are in a sub-folder of the store, and the partition routes do not reach them. To hand out a
@@ -432,6 +436,7 @@ curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 :::code Where this lives in the code
 - `nxdb serve`: [serve.rs](repo:crates/nxdb/src/serve.rs), with [tenants](repo:crates/nxdb/src/serve_tenants.rs),
   [packs](repo:crates/nxdb/src/serve_packs.rs), [votes](repo:crates/nxdb/src/serve_votes.rs),
+  [gaps](repo:crates/nxdb/src/serve_gaps.rs), [the board](repo:crates/nxdb/src/serve_intents.rs),
   [machines](repo:crates/nxdb/src/serve_embodied.rs) and [receipts](repo:crates/nxdb/src/serve_witness.rs)
 - `nxdb snapshot serve`: [snapshot_server.rs](repo:crates/nxdb/src/snapshot_server.rs)
 :::
@@ -439,6 +444,6 @@ curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 ## Next
 
 - [Serve a store over HTTP](../tutorials/snapshot-http-server.html), step by step.
-- [Serving and sharing a store](../learn/sharing-and-serving.html): which way fits you.
+- [Serving and sharing a store](../learn/sharing-and-serving.html).
 - [An HTTP client in Python](../examples/http-client.html).
 - [MCP tools](mcp.html), for agents.

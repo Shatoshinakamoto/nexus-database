@@ -83,13 +83,16 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb39-chat-forms.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb54-notebook-vs-catdb.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb58-30b-waits-study.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb77-paraphrase-study.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb91-notebook-retrieval.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/nxdb97-word-forms.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-dbpedia.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/prepare-fact-eval.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-browse.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-ecosystem.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-labs.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/commands/site-check-pages.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/commands/win-cross-check.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-live-workflow.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-tools-package.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/configuration/site-vercel.html</loc></url>
@@ -128,6 +131,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/document-import.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/embodied-body.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/embodied-network.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/reference/features/engram-table.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/escalation.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/experience-memory.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/reference/features/explain-and-history.html</loc></url>
@@ -309,6 +313,7 @@
   <url><loc>https://nexus-database-docs.vercel.app/learn/lineage.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/speed-limits.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/image-stores.html</loc></url>
+  <url><loc>https://nexus-database-docs.vercel.app/learn/engram-tables.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/embodied-faculties.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/agent-tasks-and-skills.html</loc></url>
   <url><loc>https://nexus-database-docs.vercel.app/learn/agent-safety.html</loc></url>

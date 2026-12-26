@@ -45,14 +45,14 @@ differs, the test fails and says where. Tests find mistakes that somebody though
 no others, so this page also says what is not tested.</p>
 </div></aside>
 <h2 id="the-tests-in-the-code">The tests in the code</h2>
-<p>The source code of this version holds 802 tests. You can count them yourself in the folder of the
+<p>The source code of this version holds 878 tests. You can count them yourself in the folder of the
 repository. The first line counts the tests that stand next to the code, the second those in the folder for whole
 parts. The third counts the tests among them that a normal run skips.</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">grep -rhE <span class="hljs-string">&#x27;^\s*#\[test\]&#x27;</span> crates/nxdb/src | <span class="hljs-built_in">wc</span> -l
 grep -rhE <span class="hljs-string">&#x27;^\s*#\[test\]&#x27;</span> crates/nxdb/tests | <span class="hljs-built_in">wc</span> -l
 grep -rhE <span class="hljs-string">&#x27;^\s*#\[ignore&#x27;</span> crates/nxdb | <span class="hljs-built_in">wc</span> -l</code></pre></div>
-<div class="code" data-lang="text" data-title="answer on 22 December 2026"><div class="code-title">answer on 22 December 2026</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">510
-140
+<div class="code" data-lang="text" data-title="answer on 26 December 2026"><div class="code-title">answer on 26 December 2026</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">643
+235
 3</code></pre></div>
 <ul>
 <li><strong>Tests next to the code</strong> check one function or one file format at a time, also with wrong and hostile input.</li>
@@ -102,9 +102,14 @@ set the number of tries and a start number:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">NXDB_FUZZ_ITERS=20000 NXDB_FUZZ_SEED=42 \
   cargo <span class="hljs-built_in">test</span> --locked -p nxdb --<span class="hljs-built_in">test</span> fuzz_untrusted_bytes -- --nocapture</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th>Files with random damage</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Short run, part of every test run</td><td>3,700 damaged files in about 1.4 s</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr><tr><td>Long run, 20,000 for each kind of file</td><td>No crash, no changed text handed out, 70 s</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr><tr><td>Damaged partition files that were still accepted</td><td>About 24 %. The texts in all of them were right</td><td><a href="../reference/SECURITY-LOG.html">SECURITY-LOG</a></td></tr></tbody></table></div>
-<p>Those files were accepted because the damage sat in unused space between the parts or behind the last one. For the files
-of a store, the memory of an agent and signatures, this test only looks for a crash and does not compare answers. And
-the damage is simple and random: it does not steer towards unusual code the way special tools do.</p>
+<p>Those files were accepted because the damage sat in unused space between the parts or behind the last one. Opening such a
+file still works. Since 26 December 2026 <code>nxdb verify</code> looks at that space too and refuses the file, unless the space holds
+only zeros. For the files of a store, the memory of an agent and signatures, this test only looks for a crash and does
+not compare answers. And the damage is simple and random: it does not steer towards unusual code the way special tools do.</p>
+<p><a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/crates/nxdb/tests/fuzz_network_records.rs" rel="noopener noreferrer" class="src-link">A second test</a> does the same with what other computers send: packs of
+skills, votes, lists of withdrawn keys and proofs. Some of its records are changed before they are signed, because a right
+signature does not make the content harmless. A small model of the rules says for many of them what the answer must be.</p>
+<div class="table-wrap"><table><thead><tr><th>Records from other computers</th><th>Result</th><th>Study</th></tr></thead><tbody><tr><td>Short run, part of every test run</td><td>About 4 s</td><td><a href="../reference/commands/ci.html">commands/ci</a></td></tr><tr><td>Long run, 5,000 for each of the nine tests</td><td>Passed, 101 s</td><td><a href="../reference/commands/ci.html">commands/ci</a></td></tr></tbody></table></div>
 <h2 id="the-checks-on-github">The checks on GitHub</h2>
 <p>GitHub runs <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/.github/workflows/ci.yml" rel="noopener noreferrer" class="src-link">four checks</a> on a fresh Linux computer for every proposed change and again
 when a change reaches the main version. The tools have fixed versions.</p>
@@ -138,7 +143,8 @@ when a change reaches the main version. The tools have fixed versions.</p>
 <p>What GitHub does not check:</p>
 <ul>
 <li>It does not run the tests on Windows or macOS. When a version is released, GitHub <a href="https://github.com/Shatoshinakamoto/nexus-database/blob/main/.github/workflows/release.yml" rel="noopener noreferrer" class="src-link">builds the
-program</a> for both, but building is not testing.</li>
+program</a> for both, but building is not testing. A
+<a href="../reference/commands/win-cross-check.html">script</a> checks by hand, on Linux, that the code still compiles for Windows.</li>
 <li>It does not check the layout of the code (<code>cargo fmt</code>), because not all files follow it yet.</li>
 <li>It does not run the checks of this website. We run them by hand.</li>
 </ul>
@@ -213,7 +219,7 @@ computer.</li>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
     <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (235)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>
