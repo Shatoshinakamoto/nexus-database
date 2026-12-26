@@ -665,6 +665,11 @@ pub fn check(args: &[String]) -> Result<(), Refused> {
     Ok(())
 }
 
+/// The name in the table of the command that `args` calls.
+pub fn command_of(args: &[String]) -> Option<&'static str> {
+    find(args).map(|(cmd, _)| cmd.name)
+}
+
 /// The lines of the help text `usage` that are about `command` (a name from the table), so that a person who mistyped
 /// one option sees the options of that command and not all of them.
 pub fn help_lines(usage: &str, command: &str) -> String {

@@ -865,7 +865,9 @@ impl LightRoots {
             return Err("the research cache names a partition that is not in the store".into());
         };
         let path = self.dir.join("parts").join(name);
-        let failed = || format!("partition {name} failed its check");
+        let failed = || {
+            super::tiers::unreadable_hint(&self.dir, name).unwrap_or_else(|| format!("partition {name} failed its check"))
+        };
         let mut r = PartitionReader::open(&path).map_err(|_| failed())?;
         if r.manifest().root != want {
             if edited.is_none() {
@@ -953,10 +955,12 @@ impl Store {
             )?;
             // SECURITY: verified read; a damaged partition is an error, not "forgotten" (fail closed, NIST SI-7).
             let (part, _, _) = self.read_docs(p).ok_or_else(|| {
-                format!(
-                    "partition {} failed its check (damaged, or changed by another writer: open the store again)",
-                    d.partition
-                )
+                super::tiers::unreadable_hint(&self.dir, &d.partition).unwrap_or_else(|| {
+                    format!(
+                        "partition {} failed its check (damaged, or changed by another writer: open the store again)",
+                        d.partition
+                    )
+                })
             })?;
             match part.into_iter().find(|(id, _, _)| *id == d.id) {
                 Some((_, text, _)) if sha_hex(&text) == d.sha256 => out.push(text),

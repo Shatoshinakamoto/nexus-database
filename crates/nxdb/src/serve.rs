@@ -1335,6 +1335,14 @@ pub fn check_token(addr: &SocketAddr, name: &str, token: &str) -> Result<Option<
 /// Security: a wrong or damaged folder is noticed by the person who starts the server, not by its clients (CWE-636,
 /// NIST SI-7). The text names no file contents.
 pub fn check_root(root: &Path, other: bool) -> Result<Option<String>, String> {
+    // SECURITY: a mistyped path, or a drive that is not connected, must not become a new and empty pack commons or
+    // reputation book, because `--packs` and `--embodied` make the folders they need (CWE-636).
+    if !root.is_dir() {
+        return Err(format!(
+            "there is no folder {}: check the path, or make the folder first",
+            root.display()
+        ));
+    }
     if crate::store::state_stamp(root).is_some() {
         // The open does not read the word table of the router file, and without it every question gets 503: check the
         // whole file. Partition files are not read here: the answers name one that cannot be read.
@@ -2262,7 +2270,8 @@ mod tests {
         let d = tmp("root");
         let no = |r: Result<Option<String>, String>| r.unwrap_err();
         assert!(no(check_root(&d, false)).contains("is not a store"));
-        assert!(no(check_root(&d.join("missing"), false)).contains("is not a store"));
+        assert!(no(check_root(&d.join("missing"), false)).contains("there is no folder"));
+        assert!(no(check_root(&d.join("missing"), true)).contains("there is no folder"));
         // Other uses without a store: a warning.
         assert!(check_root(&d, true).unwrap().unwrap().contains("503"));
         sample_partition(&d);

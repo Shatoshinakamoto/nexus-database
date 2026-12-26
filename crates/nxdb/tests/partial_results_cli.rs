@@ -8,6 +8,8 @@
 //!   - `nxdb store query`, `compose` and the tiers: which readers count, and that a count which cannot be written never
 //!     costs the answer.
 //!   - `nxdb store tiers apply | verify`: exit code 1 when nothing could be moved or a check found an error.
+//!   - A part of a store that is in an archive is not called damaged: the commands that need it say how to bring it back.
+//!   - A mistake that a command finds late shows the help of that command, not all of it.
 //!
 //! Inputs / outputs: a private temporary folder per test, removed at the end. No network, no keys.
 //!
@@ -556,4 +558,79 @@ fn tier_apply_and_verify_end_with_an_error_when_they_must() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v["ok"] == false && !v["errors"].as_array().unwrap().is_empty(), "{v}");
     assert!(err_of(&out).contains("problems were found"), "{}", err_of(&out));
+}
+
+/// A part in an archive is not damaged. The commands that need every part of a store stop, name the command that brings
+/// it back, and work after it.
+#[test]
+fn an_archived_part_is_named_with_the_way_back() {
+    let t = tmp("away");
+    let st = small_store(&t);
+    // A lesson with a summary in the store.
+    let sig = ok(&["lessons", "record-failure", s(&st), "cargo", "error[E0433]: failed to resolve"]);
+    let sig = sig["signature"].as_str().unwrap().to_string();
+    let fix = ["lessons", "record-fix", s(&st), &sig, "add the crate to Cargo.toml"];
+    ok(&[&fix[..], &["--source", "person"]].concat());
+    ok(&["lessons", "verify", s(&st), &sig]);
+    ok(&["store", "compact", s(&st)]);
+    let (_, _, led) = with_tiers(&t, &st);
+    let to = |place: &str| {
+        let head = ["store", "tiers", s(&st), "move", "--to", place, "--all"];
+        ok(&[&head[..], &["--wear-ledger", s(&led)]].concat());
+    };
+    let (repo, page) = (t.0.join("repo"), t.0.join("page.txt"));
+    std::fs::write(&page, "tide tables of the northern harbour").unwrap();
+    ok(&["branch", "init", s(&repo)]);
+    ok(&["branch", "snapshot", s(&repo), "main", s(&st)]);
+    to("archive");
+
+    let before = files_of(&st);
+    let snapshot = ["branch", "snapshot", s(&repo), "main", s(&st)];
+    let apply = ["branch", "apply", s(&repo), "main", s(&st)];
+    let teach = ["store", "teach", s(&st), "--leaf", "A/X/x", "--file", s(&page)];
+    let delete = ["lessons", "delete", s(&st), &sig];
+    for args in [&snapshot[..], &apply, &teach, &delete] {
+        let out = nxdb(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", err_of(&out));
+        let e = err_of(&out);
+        assert!(e.contains(" archive ") && e.contains("move --to hot"), "{args:?}: {e}");
+        assert!(!e.contains("failed its check"), "{args:?}: {e}");
+    }
+    assert_eq!(files_of(&st), before, "a refused step changed the store");
+    to("hot");
+    for args in [&apply[..], &teach, &delete, &snapshot] {
+        ok(args);
+    }
+}
+
+/// A mistake that only the command itself can find is shown with the lines of that command. All 230 lines of the help
+/// would push the message off the screen.
+#[test]
+fn a_late_usage_error_shows_the_help_of_its_command() {
+    let t = tmp("late");
+    let st = small_store(&t);
+    let (_, _, led) = with_tiers(&t, &st);
+    let router = st.join("router.nxdbp");
+    let token = "0123456789abcdef0123456789abcdef";
+    let serve = ["serve", s(&st), "--packs", "--addr", "127.0.0.1:0", "--token", token, "--warn-k", "2"];
+    let cases: [(&[&str], &str); 4] = [
+        (&["store", "tiers", s(&st), "apply"], "--wear-ledger"),
+        (&["cat", s(&router), "x", "--offset", "1"], "--offset needs --len"),
+        (&["wear", "set", s(&led), s(&t.0), "--endurance-tb", "0.0001"], "--endurance-tb"),
+        (&serve, "--warn-k"),
+    ];
+    for (args, names) in cases {
+        let out = nxdb(args);
+        let e = err_of(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {e}");
+        assert!(e.lines().next().unwrap().contains(names), "{args:?}: {e}");
+        assert!(e.lines().count() < 20 && e.contains(&format!("nxdb {} ", args[0])), "{args:?}: {e}");
+        assert!(!e.contains(token), "{e}");
+    }
+    // A server for a folder that does not exist: no new and empty commons is made at a mistyped place.
+    let gone = t.0.join("stroe");
+    let args = ["serve", s(&gone), "--packs", "--embodied", "--addr", "127.0.0.1:0", "--token", token];
+    let out = nxdb(&args);
+    assert_eq!(out.status.code(), Some(1), "{}", err_of(&out));
+    assert!(err_of(&out).contains("there is no folder") && !gone.exists());
 }

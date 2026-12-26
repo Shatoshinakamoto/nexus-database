@@ -121,7 +121,8 @@ const SAMPLE_SLACK: usize = 64;
 pub const STATUSES: &[&str] = &["open", "learned", "verified", "regressed", "unresolved"];
 
 /// A fixed error code (as catdb's `CatDbError`): `bad_tool`, `bad_signature`, `bad_status`, `bad_label`,
-/// `empty_text`, `not_found`, `no_fix`, `not_a_store`, `busy`, `io`, `damaged`, `store`, `too_many`.
+/// `empty_text`, `not_found`, `no_fix`, `not_a_store`, `busy`, `io`, `damaged`, `store`, `store_part_away`,
+/// `store_needs_two_topics`, `too_many`.
 ///
 /// Security: codes are static strings, never paths or file contents (CWE-209).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -707,10 +708,14 @@ fn chain_build(k: &ChainKind, header: &[String], lines: &[(u64, String)]) -> (Ve
 ///
 /// The store's own text can hold a file name, so only fixed codes leave this module (CWE-209). The one cause a
 /// person can fix by themselves gets its own code: a store with a single topic cannot route (`EditStore::open`
-/// refuses it), which PC run 2026-12-20 showed as a bare `store` after 3 lessons.
+/// refuses it), which PC run 2026-12-20 showed as a bare `store` after 3 lessons. So does a part of the store that is in
+/// an archive or on a warm drive that is not connected (the texts of `store::tiers::unreadable_hint`): it is not damaged
+/// and can be brought back.
 fn store_error(e: &str) -> LessonError {
     if e.contains("at least two topics") {
         LessonError("store_needs_two_topics")
+    } else if e.starts_with("partition ") && (e.contains(" is in archive ") || e.contains(" is on the warm drive")) {
+        LessonError("store_part_away")
     } else {
         LessonError("store")
     }
@@ -1699,7 +1704,7 @@ impl Lessons {
             }
             match self.delete_inner(sig) {
                 Ok(()) => gone += 1,
-                Err(LessonError("store")) if *taught => store_ok = false,
+                Err(LessonError("store" | "store_part_away")) if *taught => store_ok = false,
                 Err(e) => return Err(e),
             }
         }

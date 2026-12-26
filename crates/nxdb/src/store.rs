@@ -1931,6 +1931,19 @@ impl Store {
         Some((docs, data.len() as u64, root))
     }
 
+    /// Why partition `p` could not be read, for a command that needs every partition: its tier with the next step (it is
+    /// in an archive, or on a warm drive that is not connected), else that it failed its check.
+    pub(crate) fn unread(&self, p: usize) -> String {
+        let name = &self.index.partitions[p].name;
+        self.tier_hint(p)
+            .unwrap_or_else(|| format!("partition {name} failed its check"))
+    }
+
+    /// The next step when the file of partition `p` is in an archive or on a warm drive that is not connected.
+    pub(crate) fn tier_hint(&self, p: usize) -> Option<String> {
+        tiers::unreadable_hint(&self.dir, self.files.get(p)?.file_name()?.to_str()?)
+    }
+
     /// NXDB-57: sets the fetcher used for partition files that are not on disk (a remote snapshot mirror).
     pub fn set_fetcher(&mut self, f: std::sync::Arc<dyn PartFetch>) {
         self.fetcher = Some(f);

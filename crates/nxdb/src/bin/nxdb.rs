@@ -4843,7 +4843,12 @@ fn main() -> ExitCode {
             let msg = if msg == "key_not_private" {
                 sign::KEY_NOT_PRIVATE_HELP.to_string()
             } else {
-                msg
+                // A command that finds a mistake later than cli_options.rs does adds the whole help text (over 200 lines,
+                // the message far above them). Shown are the lines of that command, as for a mistyped option.
+                match msg.strip_suffix(USAGE).zip(cli_options::command_of(&args)) {
+                    Some((text, command)) => format!("{text}{}", cli_options::help_lines(USAGE, command)),
+                    None => msg,
+                }
             };
             // SECURITY: one-line message, no internals (CWE-209).
             eprintln!("nxdb: {msg}");
@@ -5051,6 +5056,14 @@ fn lessons_cli(sub: &str, args: &[String]) -> Result<(), (u8, String)> {
             "store_needs_two_topics" => {
                 "store_needs_two_topics: the store has one topic, so it cannot route and nothing can be taught to it; build \
                  a new store from a corpus with two or more topics"
+            }
+            "store_part_away" => {
+                "store_part_away: a part of the store that this step needs is in an archive or on a warm drive that is not \
+                 connected, so the step was not done; `nxdb store tiers <store> status` shows where it is, and \
+                 `nxdb store tiers <store> move --to hot --part NAME --wear-ledger FILE` (or --all) brings it back"
+            }
+            "store" => {
+                "store: the store did not take this step (a damaged file, or a disk that is full or read-only)"
             }
             c => c,
         };

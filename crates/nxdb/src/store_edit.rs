@@ -2695,7 +2695,8 @@ impl Store {
             };
             if slots[k].jsonl.is_none() {
                 let p = slots[k].p.expect("only existing partitions start unread");
-                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)?;
+                let rp = read_raw_sketch(&self.files[p], self.sketch_bits)
+                    .map_err(|e| super::tiers::unreadable_hint(&self.dir, &slots[k].name).unwrap_or(e))?;
 
                 // SECURITY: append only to the partition state the store committed (NIST SI-7, CWE-345).
                 if rp.root != self.metas[p].root {
@@ -2881,10 +2882,10 @@ impl Store {
         let key = text_key(text);
         let parts = &self.index.by_leaf[l];
         let failed = |p: usize| {
-            format!(
-                "partition {} of this topic failed its check; cannot look for a duplicate",
-                self.index.partitions[p].name
-            )
+            let name = &self.index.partitions[p].name;
+            self.tier_hint(p).unwrap_or_else(|| {
+                format!("partition {name} of this topic failed its check; cannot look for a duplicate")
+            })
         };
         let small = parts.len() <= OWN_SKETCH_TOPIC_PARTS;
         let cands: Vec<usize> = if small {
