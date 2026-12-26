@@ -264,8 +264,10 @@ impl Server {
         Ok(st)
     }
 
-    /// Adds the embodied body's tools (NXDB-58.4). An empty set (no body, no code root) adds nothing.
-    pub fn with_body(mut self, tools: BodyTools) -> Server {
+    /// Adds the embodied body's tools (NXDB-58.4). An empty set (no body, no code root) adds nothing. From here on the
+    /// body's writer lock is held only while a tool runs.
+    pub fn with_body(mut self, mut tools: BodyTools) -> Server {
+        tools.rest();
         self.body = (!tools.is_empty()).then(|| Mutex::new(tools));
         self
     }

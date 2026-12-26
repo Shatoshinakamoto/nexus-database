@@ -2795,6 +2795,10 @@ struct Writer {
     journal: File,
 }
 
+/// The error of [`lock`] when another program keeps the lock for the whole wait.
+pub(crate) const BODY_BUSY: &str = "another process is writing this body; wait for it and try again (reading commands \
+    such as `nxdb body status` work meanwhile)";
+
 /// Takes the body's writer lock, waiting up to 5 s (also used by the catalog to capture a body consistently).
 pub(crate) fn lock(dir: &Path) -> Result<File, String> {
     let p = dir.join(LOCK_FILE);
@@ -2814,7 +2818,7 @@ pub(crate) fn lock(dir: &Path) -> Result<File, String> {
         match f.try_lock() {
             Ok(()) => return Ok(f),
             Err(TryLockError::WouldBlock) if t0.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(2)),
-            Err(TryLockError::WouldBlock) => return Err("another process is writing this body".into()),
+            Err(TryLockError::WouldBlock) => return Err(BODY_BUSY.into()),
             Err(TryLockError::Error(_)) => return Err("cannot lock the body".into()),
         }
     }
@@ -3088,6 +3092,73 @@ impl Body {
             b.fold()?;
         }
         Ok(b)
+    }
+
+    /// Lets go of the writer lock and keeps the state in memory, so that other programs can write this body until
+    /// [`Body::wake`]. Until then every write answers `read_only`. For a server that waits for its next request
+    /// (`nxdb mcp --allow-write`): the person approves an irreversible step with `nxdb body journal approve` while the
+    /// agent that asked is still running.
+    ///
+    /// Security: session ends that were kept back are written first, so nothing is lost. A poisoned writer keeps the
+    /// lock, because its memory may be ahead of the disk (fail closed, CWE-667).
+    pub(crate) fn rest(&mut self) {
+        if self.writer.is_none() || self.poisoned || self.flush_ends().is_err() {
+            return;
+        }
+        // Closing the file releases the lock of the operating system.
+        self.writer = None;
+    }
+
+    /// Takes the writer lock back after [`Body::rest`]. When another program wrote meanwhile, the body is read again.
+    /// The settings stay, and so do the open runs of skills whose steps are still the same.
+    ///
+    /// # Errors
+    /// [`BODY_BUSY`] when another writer keeps the lock for 5 s, and the errors of [`Body::open_rw`]. The body stays
+    /// without the lock then, so it cannot write.
+    ///
+    /// Security: the lock is taken before the files are compared, so nothing can change in between (CWE-367). The
+    /// checkpoint's root covers every byte of it, and the journal only grows: the same root and the same length mean
+    /// that nothing was written.
+    pub(crate) fn wake(&mut self) -> Result<(), String> {
+        if self.writer.is_some() {
+            return Ok(());
+        }
+        check_plain(&self.dir, true)?;
+        let l = lock(&self.dir)?;
+        let (c, _, _) = read_checkpoint(&self.dir.join(CHECKPOINT_FILE))?;
+        if c == self.ckpt {
+            let (journal, len) = open_plain(&self.dir.join(c.journal_name()), true)?;
+            if len == self.journal_len {
+                self.writer = Some(Writer { _lock: l, journal });
+                return Ok(());
+            }
+        }
+        let mut b = Body::open_inner(&self.dir, Some(l), false)?;
+        b.cleanup()?;
+        b.auto_fold = self.auto_fold;
+        b.undo_budget = self.undo_budget;
+        b.half_life_ms = self.half_life_ms;
+        b.tail_on = self.tail_on;
+        b.durable_ends = self.durable_ends;
+        b.history_keep = self.history_keep;
+        if !self.runs.0.is_empty() {
+            // SECURITY: a skill that the person removed or replaced meanwhile is not replayed any further (OWASP LLM06).
+            let (old, new) = (self.fac.0.skills()?, b.fac.0.skills()?);
+            let same = |n: &str| match (old.skills.get(n), new.skills.get(n)) {
+                (Some(x), Some(y)) => {
+                    (&x.start_state, &x.goal_state, &x.steps, &x.params)
+                        == (&y.start_state, &y.goal_state, &y.steps, &y.params)
+                }
+                _ => false,
+            };
+            b.runs.0 = std::mem::take(&mut self.runs.0);
+            b.runs.0.retain(|_, r| same(&r.name));
+        }
+        if b.fold_due() {
+            b.fold()?;
+        }
+        *self = b;
+        Ok(())
     }
 
     /// Opens a body: a writer with `lock`, else a reader, which uses a valid tail index when `use_tail`
