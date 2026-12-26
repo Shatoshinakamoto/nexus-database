@@ -81,7 +81,8 @@ serde, serde_json and ring (CSPRNG temp names), all pinned already; crate::body_
 
 * `bad_path`: the path is absolute, has `..`, `:` or a link, leaves the root, or points into the body folder.
 * `no_parent`: create the parent folder first (`mkdir`).
-* `needs_approval`: the step is waiting in `pending`; the person must approve it, then call again with its id.
+* `needs_approval`: the step is waiting in `pending`; the person must approve it (`nxdb body journal approve`, also while the
+  agent's MCP server runs), then call again with its id.
 * `approval_mismatch`: the id is for another saga or intent, not approved, or already used.
 * `journal_full` / `too_many_steps`: undo or finish old sagas, then run `body_saga::files_gc`.
 * Undo stopped (`stopped_at`): the file changed after the step; look at it, then undo the remaining steps by hand or leave them.

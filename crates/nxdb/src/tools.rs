@@ -365,7 +365,8 @@ pub struct CachePolicy {
 pub struct Selection {
     /// Names, in catalog order.
     pub names: Vec<String>,
-    /// True when nothing matched well and every tool was kept.
+    /// True when every tool was kept: nothing matched well, or routing was off. Never true after a cut
+    /// ([`ToolCatalog::route_capped`]).
     pub all_kept: bool,
     /// Tools kept only because the conversation already called them.
     pub kept_called: usize,
@@ -588,6 +589,8 @@ impl ToolCatalog {
         (
             Selection {
                 names,
+                // The cap left tools out, so not every tool was kept, also when nothing matched.
+                all_kept: false,
                 kept_called,
                 ..sel
             },
@@ -1100,7 +1103,10 @@ mod tests {
         assert!(s.all_kept && s.names.len() == 120);
         // PC-NXDB-43-1: the fallback stays under the runtime's 64-tool cap, called tools first.
         let (c, cut) = cat.route_capped("hmm", &["get_photo"], RecallMode::Lean, 64);
-        assert!(cut && c.all_kept && c.names.len() == 64 && c.names.contains(&"get_photo".to_string()));
+        assert!(cut && !c.all_kept && c.names.len() == 64 && c.names.contains(&"get_photo".to_string()));
+        // Without a cap nothing is left out.
+        let (c, cut) = cat.route_capped("hmm", &[], RecallMode::Lean, 0);
+        assert!(!cut && c.all_kept && c.names.len() == 120);
         let (c, cut) = cat.route_capped("delete the invoice with id 9", &[], RecallMode::Lean, 64);
         assert!(!cut && c == cat.route("delete the invoice with id 9", &[], RecallMode::Lean));
     }

@@ -195,12 +195,13 @@ state id, so the same screen with or without it is the same state.
 |---|---|---|
 | A changed, deleted, reordered or inserted record | Every line is chained by SHA-256 over its sequence, time, previous hash and operation; open checks the tail, verify the whole chain; a bad whole line is an error, never cut | NIST SI-7, AU-10, CWE-345, CWE-353 |
 | Impossible or misplaced accessibility counts planted in a record or checkpoint (NXDB-58.W7) | Counts are accepted only for a tree state, never above that tree's node count (the 20,000-node cap on checkpoint load), with `unlabeled <= controls`, `reach_reported <= controls`, `unreachable <= reach_reported`; checked on write, on every journal replay and on checkpoint load (`atlas_state: bad record`, `atlas checkpoint: bad state`). They are numbers only: no name, text or picture is stored, read or returned (the counting never sees more than role, "is the name blank" and the flag) | CWE-20, CWE-359, CWE-200 |
+| Records cut off the end of the journal after the last checkpoint | The chain alone cannot show it. Note the `head` that `body status` or `body verify` prints on another machine, and give it to `body verify --head HEX` later: `head_found` false and exit 1 when the record is gone | NIST AU-9, AU-10, CWE-345 |
 | A checkpoint that disagrees with the journal | Checkpoints are chunk-verified partitions; verify re-applies the journal and compares the state byte for byte; the checkpoint must sit on the chain at its sequence and offset | NIST SI-7 |
 | A forged record that breaks a faculty rule (a lease without its token, a cycle, an edge between apps) | Replays re-run every faculty check; such a record is refused when its faculty is first used (`body_damaged`, on every use) and by verify. Skills read from a checkpoint or the journal tail get shape checks only (whether their screens are in the atlas was checked when written); verify replays in journal order with every check | CWE-20, CWE-639, CWE-835 |
 | A tail index (`body.tail`) that is stale, torn, swapped in from another body or edited | Used only when its SHA-256 header checks, it covers only keyed faculties that have tail records, it names the checkpoint just read (root, sequence, journal length) and the record it names lies at its offset with its sequence, time and hash; blocks hashed when read; each entry merged over the checkpoint's must pass that faculty's checkpoint checks (NXDB-58.5e); any failure = full tail scan; the records it skips are chain-checked whenever anything else reads them; `verify` compares it with a replay byte for byte and fails on a mismatch; written only after its record is synced, never by a poisoned writer, created new and owner-only | NIST SI-7, CWE-345, CWE-367, CWE-59, CWE-732 |
 | A damaged checkpoint chunk | Each faculty's chunks are SHA-checked against the verified manifest when first read; a failure is `body_damaged` on every use, never an empty faculty; a fold refuses to carry damaged bytes on; other faculties keep working | NIST SI-7, CWE-345 |
 | A killed writer | Write + `fdatasync` per record (a trails session end: written with the next record, a fold or close, NXDB-58.11c; a checkpoint or tail index is written only after the ends it holds are on the journal); a torn last line is ignored and cut; checkpoints are replaced atomically; trim writes new files before it removes old ones | CWE-662 |
-| Two writers | OS advisory lock on `body.lock`, released by the OS when a writer dies; a second writer waits 5 s, then fails | CWE-362, CWE-667 |
+| Two writers | OS advisory lock on `body.lock`, released by the OS when a writer dies; a second writer waits 5 s, then fails. The MCP server takes it for each tool call and first reads what others wrote ([mcp-server](mcp-server.md)) | CWE-362, CWE-667 |
 | Finishing someone else's step | Only the lease holder's token finishes a step; the files hold only a hash of it, so reading them does not help | CWE-639, CWE-522, CWE-256 |
 | Weak tokens | 128-bit tokens from the OS CSPRNG | CWE-330, CWE-338 |
 | Screen text or typed text leaking | Names become 16 hex characters of SHA-256 of their digit-masked form; names under password roles are dropped; typed text is never part of an action; frames become a 64-bit hash | CWE-200, CWE-359 |
@@ -238,7 +239,8 @@ nxdb body skill export ~/agent-body export_pdf > export_pdf.skill.json
 nxdb body competence assess ~/agent-body app:editor
 
 nxdb body status ~/agent-body
-nxdb body verify ~/agent-body
+nxdb body verify ~/agent-body                            # prints the head: note it on another machine
+nxdb body verify ~/agent-body --head "$NOTED_HEAD"       # later: exit 1 when that record is gone
 nxdb body history ~/agent-body --at 2026-12-13T09:00:00Z
 nxdb body log ~/agent-body --from 2026-12-13T08:00:00Z --limit 50
 nxdb body fold ~/agent-body      # checkpoint now (also automatic every 20,000 records)
@@ -298,11 +300,15 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
 * **A long-lived reader keeps a handle on the checkpoint it opened** until each faculty is decoded, so a writer's fold
   renames a new checkpoint over a file still open. Linux allows it; on Windows `std::fs::rename` replaces an open file
   only with POSIX rename semantics (Windows 10 1607 and later): PC check NXDB-PC-10.
-* **Single writer**: one process writes at a time (5 s wait); readers need no lock.
+* **Single writer**: one process writes at a time (5 s wait); readers need no lock. An `nxdb mcp --allow-write` server holds
+  the lock only while a tool runs, also when the tool failed, so the command line and other servers can write between its
+  calls. After a failed write the next call reads the body from the disk again. A program that uses
+  the library and keeps a `Body` open for writing still keeps the lock until it drops it.
 * **Picture radius** is a runtime setting (`set_radius`, default 6), never journaled; a replay does not depend on it.
 * **Lease tokens on the command line** (`task finish --token`) are visible to other processes of the same user while
   the command runs; the token only finishes one step, and the MCP tools (58.4) will take it in the request body.
-* Time travel stops at the last `trim`, and so does `body fork` (`history_trimmed`).
+* Time travel stops at the last `trim`, and so do `body fork` (`history_trimmed`) and `body verify --head`: a head
+  from before it is not found.
 * **A copy of a body holds what the body holds**: task texts, file bytes for undo, and the payloads of the file journal.
   Look at it before you hand it to someone; there is no option that leaves parts out. Undoing the same file step in both
   bodies does not work: the second one finds another file than it wrote and refuses.
@@ -318,7 +324,7 @@ see [body-pack.md](body-pack.md)); `std::fs::File::try_lock` (Rust 1.89, the cra
 
 | Message | Cause | Fix |
 |---|---|---|
-| `another process is writing this body` | a writer holds `body.lock` for more than 5 s | Wait for it, or stop it; readers (`status`, `plan`, `verify`) need no lock |
+| `another process is writing this body` | a writer holds `body.lock` for more than 5 s | Wait and try again; readers (`status`, `plan`, `verify`) need no lock. An `nxdb mcp --allow-write` server from before 2026-12-26 keeps the lock until it ends: update it or stop it |
 | `journal record N does not match its hash` / `does not continue the chain` | a whole line was changed, removed or inserted | The body was tampered with or damaged: restore it from a copy or a catalog member; never edit the journal |
 | `the body journal is shorter than its checkpoint says (damaged)` | the journal was truncated below the folded offset | Restore from a copy |
 | `the body checkpoint does not equal a replay of the journal` | a checkpoint that disagrees with the journal | Restore; or, if the journal verifies, remove nothing and ask before rebuilding |

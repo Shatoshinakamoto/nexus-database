@@ -14,7 +14,7 @@ committed in this repository, so Vercel runs no build step and installs nothing.
 | Format | JSON, checked against the schema named in `$schema`. No comments. |
 | Precedence | A key in this file wins over the same setting in the Vercel dashboard. Settings that are not in the file (Root Directory, the connected repository, the production branch, which must be `site-live`) live in the dashboard. |
 | Reload | Merge the change to `main`. The [`site-live` workflow](site-live-workflow.md) then moves the branch `site-live` to that commit and Vercel deploys it. Nothing is reloaded in place. |
-| Local preview | A local preview serves the files in `site/` and does not apply `redirects`. The header rules below are tested by `node site/tools/check.mjs`. |
+| Local preview | `node site/tools/serve.mjs` serves the files in `site/` with these redirects, slashes and headers. `node site/tools/check.mjs` tests the header rules, and `node --test site/tools/browse.test.mjs` follows every old address to a page. |
 | Not published | The files named in [`site/.vercelignore`](site-vercelignore.md). |
 | Secrets | None. The file must never hold a token, a key or a private host name. |
 
@@ -55,16 +55,23 @@ Branch Tracking). While it is still `main`, a deployment of `site-live` is a pre
 | `source` (path pattern) | `destination` | `permanent` | Why |
 |---|---|---|---|
 | `/site/:path*` | `/:path*` | `false` | Pages were once served under `/site/` because the project's root folder was the repository root. Old links keep working. |
-| `/wiki(\.html)?` | `/reference/` | `false` | An address of an earlier version of the site. |
-| `/visuals(\.html)?` | `/lab/` | `false` | An address of an earlier version of the site. |
-| `/status(\.html)?` | `/roadmap/` | `false` | An address of an earlier version of the site. |
-| `/screenshots(\.html)?` | `/lab/` | `false` | An address of an earlier version of the site. It led to `/gallery/`, which this site does not have, until 2026-12-22. |
-| `/architecture(\.html)?` | `/learn/architecture.html` | `false` | An address of an earlier version of the site. |
-| `/whitepaper(\.html)?` | `/learn/` | `false` | An address of an earlier version of the site. |
-| `/(api|tutorials|examples)\.html` | `/$1/` | `false` | An address of an earlier version of the site. |
+| `/site/` | `/` | `false` | The same for the first page. |
+| `/site/:path+/` | `/:path+/` | `false` | The same for folders. The rule names folders one by one, so a double slash does not match it (CWE-601). |
+| `/wiki(\.html\|/)?` | `/reference/` | `false` | An address of an earlier version of the site. |
+| `/visuals(\.html\|/)?` | `/lab/` | `false` | An address of an earlier version of the site. |
+| `/status(\.html\|/)?` | `/roadmap/` | `false` | An address of an earlier version of the site. |
+| `/screenshots(\.html\|/)?` | `/lab/` | `false` | An address of an earlier version of the site. It led to `/gallery/`, which this site does not have, until 2026-12-22. |
+| `/architecture(\.html\|/)?` | `/learn/architecture.html` | `false` | An address of an earlier version of the site. |
+| `/whitepaper(\.html\|/)?` | `/learn/` | `false` | An address of an earlier version of the site. |
+| `/(api\|tutorials\|examples)\.html` | `/$1/` | `false` | An address of an earlier version of the site. |
 | `/example/(.*)` | `/examples/` | `false` | An address of an earlier version of the site. |
 | `/examples/apps/(guards-console\|snapshot-explorer)/(.*)` | `/examples/` | `false` | Two example apps removed on 2026-12-22: they called addresses that `nxdb serve` does not answer from another origin. |
-| `/lab/nxdb-runtime-guards(\.html)?` | `/lab/nxdb-guard-registry.html` | `false` | The lab was removed on 2026-12-22 because the routes it showed are not in this repository. The guard registry lab shows the guards that are. |
+| `/lab/nxdb-runtime-guards(\.html\|/)?` | `/lab/nxdb-guard-registry.html` | `false` | The lab was removed on 2026-12-22 because the routes it showed are not in this repository. The guard registry lab shows the guards that are. |
+| `/lab/nxdb-prefix-disk-cache(\.html\|/)?` | `/lab/` | `false` | The lab was removed on 2026-12-26: the disk cache for prompt starts it showed is part of the NEXUS engine, not of this repository. |
+
+Vercel does the slash step of `trailingSlash` first: `/wiki` becomes `/wiki/`, and only then the redirects are looked at.
+A pattern must therefore allow the slash at the end, `(\.html|/)?`. Until 2026-12-26 it did not, and every old address
+without `.html` ended at "not found".
 
 `permanent: false` answers 307, so a redirect can be changed later without browsers remembering the old one.
 
@@ -94,7 +101,7 @@ The comments are for this page only; remove them in a real file.
   "cleanUrls": false,            // keep .html in addresses
   "trailingSlash": true,         // folder addresses end in /
   "git": { "deploymentEnabled": { "**": false, "site-live": true, "site-preview/**": true } }, // deploy site-live and asked-for previews only
-  "redirects": [ { "source": "/old(\\.html)?", "destination": "/new/", "permanent": false } ],
+  "redirects": [ { "source": "/old(\\.html|/)?", "destination": "/new/", "permanent": false } ],
   "headers": [ { "source": "/(.*)", "headers": [
     { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'" }
   ] } ]

@@ -43,6 +43,10 @@ flowchart LR
   re-indexed on its next `read` / `replace`, and that file's entry is appended to `FILE.log` (each line carries its
   SHA-256); the log is folded away when it passes 512 KiB (into the delta below; a v1 index: into the partition
   at 64 MiB) or at the next `index`.
+* **Without a stored index** the commands that ask (`outline`, `find`, `refs`, `callers`, `read`, `replace`, `bench`) read the
+  folder themselves and keep the index in memory for that one answer. That takes a moment on a big folder; `--index FILE`
+  saves it. When FILE is given but missing, damaged or of another folder, the command ends with exit 1 instead of an empty
+  answer that would look like "there is no such symbol".
 * **Stored index, read lazily (NXDB-58.3b, format `nxdb-codegraph-v2`)**: four keyed-block segments
   ([files/nxdb-embodied.md](../files/nxdb-embodied.md#code-index-nxdb-codegraph-v2-nxdb-583b-written-now)): `outline/kb` (each file's
   record under `path:` and its symbols under their handles, a file's keys kept in one block when they fit),
@@ -155,6 +159,7 @@ already pinned in `crates/nxdb/Cargo.toml` and checked with OSV on 2026-12-12 (n
 |---|---|---|
 | `bad_root` | the root is not a folder | pass the project folder |
 | `bad_store` | the index path is a link or a special file | use a plain file path you own |
+| `FILE is no usable code index of this folder` | the file given with `--index` is missing, damaged or was made for another folder | make it with `nxdb code index ROOT --index FILE`, or leave `--index` out |
 | `index_damaged` | a stored block or block index does not match its hash (v2), or the delta (`FILE.delta`) does not verify | run `nxdb code index` again (the root's files are never touched; it removes the delta and the log) |
 | `bad_name` | the name asked of `find` / `refs` / `callers` is empty, longer than 256 bytes or holds a NUL | ask a real symbol name |
 | `unknown_symbol` | the handle is not in the index (or the file changed and the symbol is gone) | `outline` / `find` again, or `index` |

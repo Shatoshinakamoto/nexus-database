@@ -15,7 +15,9 @@
 // Security controls:
 //   - Deny by default (OWASP LLM06, NIST AC-6): write tools are neither listed nor accepted without
 //     `--allow-write`; without it the body is opened read-only (no lock, no journal write) and refreshed from disk
-//     when its files change. With it the server holds the body's writer lock for its lifetime (one writer).
+//     when its files change. With it the server takes the body's writer lock for each call and lets go of it after the
+//     answer (one writer at a time, CWE-362), so the person can approve a step on the command line meanwhile; a body
+//     that another program wrote in between is read again before the call.
 //   - Arguments checked against each tool's schema server-side (unknown / missing arguments, types, ranges,
 //     lengths, enums, the fixed id / hash / app patterns, nested action objects and id arrays; CWE-20), then again
 //     by the faculty rules the journal applies on every write and replay.
@@ -261,6 +263,7 @@ const PASSED_CODES: &[&str] = &[
     "too_many_gaps",
     "damaged_gap",
     // body
+    "body_busy",
     "read_only",
     "body_poisoned",
     "record_too_large",
@@ -657,7 +660,7 @@ fn stamp(dir: &Path) -> Stamp {
 pub struct BodyTools {
     body: Option<Body>,
     body_dir: Option<PathBuf>,
-    /// Files of a read-only body at its last open (None for a writer, which holds the lock).
+    /// Files of a read-only body at its last open (None for a writer, which looks at them when it takes the lock).
     stamp: Option<Stamp>,
     code: Option<CodeGraph>,
     allow_write: bool,
@@ -686,12 +689,24 @@ pub struct StoreOptions {
     pub doctwin_root: Option<PathBuf>,
 }
 
+/// A server that ends takes the lock once more, so that the body folds or gets its tail index as for every writer.
+/// When another program holds it, that is left to the next writer; nothing is lost.
+impl Drop for BodyTools {
+    fn drop(&mut self) {
+        // SECURITY: a panicking thread writes nothing (see the drop of `Body`).
+        if !std::thread::panicking() {
+            let _ = self.wake();
+        }
+    }
+}
+
 impl BodyTools {
     /// Opens the faculties the operator named.
     ///
     /// * `body_dir` - a body folder (`nxdb body init`): atlas and ledger tools, and the journal of code edits.
-    ///   With `allow_write` it is opened for writing and its writer lock is held until the server exits; without,
-    ///   it is opened read-only (no lock) and reopened when its files change.
+    ///   With `allow_write` it is opened for writing; its writer lock is held until [`BodyTools::rest`] (called when the
+    ///   tools are given to a server), and then only during a call. Without, it is opened read-only (no lock) and
+    ///   reopened when its files change.
     /// * `code_root` / `code_index` - a project root and an optional stored index (`nxdb code --index`); the root
     ///   is indexed at start, as embodb does.
     ///
@@ -786,14 +801,15 @@ impl BodyTools {
 
     /// NXDB-58.15: verifies and imports a signed embodied pack (swarm share, EMB-15) into this server's body. Not a
     /// tool: only the runtime that spawned this server reaches it, through the `nxdb/pack_import` method that
-    /// `nxdb mcp --pack-inbox DIR` turns on (mcp.rs), because this process holds the body's writer lock.
+    /// `nxdb mcp --pack-inbox DIR` turns on (mcp.rs), because this process writes the body.
     ///
     /// `pack` is a file the caller placed in the inbox (read with a size cap, links refused); `trusted` are the
     /// publisher keys the person listed (only those are trusted).
     ///
     /// # Errors
-    /// `unknown_tool` without `--allow-write` (no writer, nothing may change), `not_configured` without a body, and
-    /// every code of [`body_pack::import`] (`untrusted_publisher`, `bad_pack`, `pq_required`, ...).
+    /// `unknown_tool` without `--allow-write` (no writer, nothing may change), `not_configured` without a body,
+    /// `body_busy` while another program writes the body, and every code of [`body_pack::import`] (`untrusted_publisher`,
+    /// `bad_pack`, `pq_required`, ...).
     ///
     /// Security: the pack is untrusted bytes; [`body_pack::import`] checks both signatures, the publisher against
     /// `trusted` (deny by default), every segment digest and the Merkle root, then each row, with peer counts capped
@@ -808,12 +824,15 @@ impl BodyTools {
         if !self.allow_write {
             return Err("unknown_tool".into());
         }
+        self.wake().map_err(|e| e.0.to_string())?;
         let body = self.body.as_mut().ok_or_else(|| "not_configured".to_string())?;
-        let p = crate::body_pack::read_file(pack)?;
-        crate::body_pack::import(body, &p, trusted, None, None, policy)
+        let done = crate::body_pack::read_file(pack)
+            .and_then(|p| crate::body_pack::import(body, &p, trusted, None, None, policy));
+        self.rest();
+        done
     }
 
-    /// True when this server holds a body with its writer lock (`--allow-write`).
+    /// True when this server writes a body (`--allow-write`).
     pub fn can_write(&self) -> bool {
         self.allow_write && self.body.is_some()
     }
@@ -853,8 +872,25 @@ impl BodyTools {
         Ok(())
     }
 
+    /// Lets go of the body's writer lock until the next call (nothing to do for a read-only server).
+    pub(crate) fn rest(&mut self) {
+        if let Some(b) = self.body.as_mut() {
+            b.rest();
+        }
+    }
+
+    /// Takes the body's writer lock for a call and reads the body again when another program wrote it.
+    fn wake(&mut self) -> Result<(), McpError> {
+        match self.body.as_mut().filter(|_| self.allow_write).map(Body::wake) {
+            // SECURITY: no answer from an old state and no write without the lock (fail closed, CWE-667).
+            Some(Err(e)) if e == crate::body::BODY_BUSY => Err(McpError("body_busy")),
+            Some(Err(_)) => Err(McpError("refused")),
+            _ => Ok(()),
+        }
+    }
+
     /// Reopens a read-only body whose files changed since the last open (another process wrote it), so reads
-    /// see the latest journal. A writer holds the lock, so nothing else can change its body.
+    /// see the latest journal. A writer does the same in [`BodyTools::wake`].
     fn refresh(&mut self) -> Result<(), McpError> {
         let (Some(dir), Some(old)) = (self.body_dir.as_ref(), self.stamp.as_ref()) else {
             return Ok(());
@@ -868,11 +904,23 @@ impl BodyTools {
         Ok(())
     }
 
-    /// Runs one body tool. The caller (mcp.rs) has found `def` by name and validated the arguments against its
-    /// schema; this re-checks the gate and maps every faculty error to a fixed code.
+    /// Runs one body tool with the writer lock held for this call only (NXDB findings 2026-12-22, C12). The caller
+    /// (mcp.rs) has found `def` by name and validated the arguments against its schema; this re-checks the gate.
+    ///
+    /// # Errors
+    /// The gate's codes, `body_busy` when another program keeps the lock for 5 s, `refused` when the body does not open
+    /// again, and the codes of the tool.
     pub(crate) fn call(&mut self, def: &BodyToolDef, args: &Map<String, Value>) -> Result<Value, McpError> {
         self.gate(def)?;
         self.refresh()?;
+        self.wake()?;
+        let answer = self.run(def, args);
+        self.rest();
+        answer
+    }
+
+    /// The tool itself; maps every faculty error to a fixed code.
+    fn run(&mut self, def: &BodyToolDef, args: &Map<String, Value>) -> Result<Value, McpError> {
         let bad = McpError("bad_arguments");
         let s = |k: &str| args.get(k).and_then(Value::as_str);
         let u = |k: &str| args.get(k).and_then(Value::as_u64);
@@ -970,7 +1018,7 @@ impl BodyTools {
             }
             "task_start" => {
                 let body = body.ok_or(McpError("not_configured"))?;
-                let secs = u("lease_seconds").unwrap_or(1800).clamp(1, 86_400);
+                let secs = u("lease_seconds").unwrap_or(crate::body_ledger::DEFAULT_LEASE_SECS).clamp(1, 86_400);
                 Ok(json!(body.task_start(req_u("id")?, secs * 1000).map_err(fail)?))
             }
             "task_finish" => {

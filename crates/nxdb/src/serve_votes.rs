@@ -4,9 +4,11 @@
 //          commons. Nodes report how often a pack's skills replayed and failed on an app version (counts only). The
 //          server keeps one vote per node key, pack and app version, scores each pack with the Wilson lower bound
 //          over the KEYS (each is one voice) and lists an early warning when at least k distinct nodes see a pack
-//          fail on a version while it worked on another. Same rules as the P2P-AI gateway commons
-//          (embodied_commons.go), with two changes: a vote is SIGNED by the node's Ed25519 key, so the voter is a
-//          key, not a server token; and the limit on app versions holds per voter, not per pack.
+//          fail on a version while it worked on another. Modelled on the P2P-AI gateway commons
+//          (embodied_commons.go), with four differences: a vote is SIGNED by the node's Ed25519 key, so the voter is
+//          a key, not a server token; the limit on app versions holds per voter, not per pack; versions are compared
+//          by number (the gateway compares them as text); and only versions with ok votes count as working (the
+//          gateway also counts the version a pack was published for).
 // Inputs:  signed vote JSON from any token holder (UNTRUSTED), `app` filter (UNTRUSTED), the store folder.
 // Outputs: `<store>/packs/votes.json` (owner-only, temp + rename), per-pack tallies, warnings.
 // Trust boundary: everything in a vote. A signature proves which key voted, not that the count is true; scores are
@@ -184,38 +186,6 @@ fn wilson_share(voices: f64, n: usize) -> f64 {
     (lb.max(0.0) * 1000.0).round() / 1000.0
 }
 
-/// Orders app versions the way people read them: runs of digits compare as numbers of any length ("9.4" before
-/// "10.0"), everything else byte by byte, and a label comes before a longer one that starts with it. Labels that are
-/// equal in this sense ("1.0" and "1.00") are ordered by their text, so only equal labels compare equal.
-///
-/// It is a rule for free text, not for semantic versions: "2.0-beta" comes after "2.0".
-fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
-    /// The first run of digits, or of other bytes, and what follows it.
-    fn run(s: &[u8]) -> (&[u8], &[u8]) {
-        let digits = s[0].is_ascii_digit();
-        s.split_at(s.iter().position(|c| c.is_ascii_digit() != digits).unwrap_or(s.len()))
-    }
-    fn number(s: &[u8]) -> &[u8] {
-        &s[s.iter().position(|c| *c != b'0').unwrap_or(s.len())..]
-    }
-    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
-    while !x.is_empty() && !y.is_empty() {
-        let ((p, x_rest), (q, y_rest)) = (run(x), run(y));
-        let order = if p[0].is_ascii_digit() && q[0].is_ascii_digit() {
-            // Without leading zeros the longer number is the larger one: no parsing, so no overflow (CWE-190).
-            let (p, q) = (number(p), number(q));
-            p.len().cmp(&q.len()).then_with(|| p.cmp(q))
-        } else {
-            p.cmp(q)
-        };
-        if order.is_ne() {
-            return order;
-        }
-        (x, y) = (x_rest, y_rest);
-    }
-    x.len().cmp(&y.len()).then_with(|| a.cmp(b))
-}
-
 /// Tally of one pack: totals, score and per-version counts (never voter keys).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Tally {
@@ -227,8 +197,9 @@ pub struct Tally {
     /// Wilson lower bound over the voters. Each voter is one voice: the share of its versions on which the pack
     /// worked.
     pub score: f64,
-    /// (app_version, ok votes, fail votes), oldest version first: the [`MAX_VERSIONS`] versions with the most weight,
-    /// where a voter's voice is split evenly over the versions it reported on.
+    /// (app_version, ok votes, fail votes), oldest version first (`cmp_versions`: numbers as numbers): the
+    /// [`MAX_VERSIONS`] versions with the most weight, where a voter's voice is split evenly over the versions it
+    /// reported on.
     pub versions: Vec<(String, usize, usize)>,
     /// How many more versions have votes than `versions` lists.
     pub more_versions: usize,
@@ -295,9 +266,9 @@ impl<'a> Count<'a> {
             .filter(|(v, c)| keep(v, c))
             .map(|(v, c)| (*v, c.weight))
             .collect();
-        l.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| version_order(b.0, a.0)));
+        l.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| cmp_versions(b.0, a.0)));
         l.truncate(MAX_VERSIONS);
-        l.sort_unstable_by(|a, b| version_order(a.0, b.0));
+        l.sort_unstable_by(|a, b| cmp_versions(a.0, b.0));
         l.into_iter().map(|x| x.0).collect()
     }
 
@@ -305,6 +276,51 @@ impl<'a> Count<'a> {
         // The whole voices apart from the rest, so that a sum that is a whole number is exactly that number.
         let voices = (self.voices / VOICE) as f64 + (self.voices % VOICE) as f64 / VOICE as f64;
         wilson_share(voices, self.reporters)
+    }
+}
+
+/// Takes the leading digits off `s` and returns them without leading zeros.
+fn number<'a>(s: &mut &'a [u8]) -> &'a [u8] {
+    let cur: &'a [u8] = s;
+    let (d, rest) = cur.split_at(cur.iter().take_while(|c| c.is_ascii_digit()).count());
+    *s = rest;
+    &d[d.iter().take_while(|c| **c == b'0').count()..]
+}
+
+/// Order of two app versions, oldest first: runs of digits compare as numbers (9.0 before 10.0, 1.9 before 1.10), the
+/// rest as text. A version that goes on with `-` and a letter is a pre-release and older (2.0-beta before 2.0).
+/// Versions that are equal by this rule (1.1 and 1.01) fall back to text, so the order is total. Versions are free
+/// text, so no rule is always right: 1.0a counts as newer than 1.0.
+///
+/// Security: digits are compared by length and then as text, never parsed: a long number cannot overflow (CWE-190).
+fn cmp_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering::Equal;
+    // How a version goes on: 0 = pre-release tag, 1 = it ends here, 2 = anything else.
+    let class = |s: &[u8]| match s {
+        [] => 1u8,
+        [b'-', c, ..] if c.is_ascii_alphabetic() => 0,
+        _ => 2,
+    };
+    let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
+    loop {
+        let c = class(x).cmp(&class(y));
+        if c != Equal {
+            return c;
+        }
+        let (Some(&p), Some(&q)) = (x.first(), y.first()) else {
+            return a.cmp(b); // both ended
+        };
+        if p.is_ascii_digit() && q.is_ascii_digit() {
+            let (m, n) = (number(&mut x), number(&mut y));
+            let o = m.len().cmp(&n.len()).then_with(|| m.cmp(n));
+            if o != Equal {
+                return o;
+            }
+        } else if p != q {
+            return p.cmp(&q);
+        } else {
+            (x, y) = (&x[1..], &y[1..]);
+        }
     }
 }
 
@@ -447,7 +463,7 @@ pub(crate) fn scores(root: &Path) -> Result<std::collections::HashMap<String, f6
         .collect())
 }
 
-/// One early warning: the newest app version ([`version_order`]) on which at least k distinct voters reported, at
+/// One early warning: the newest app version ([`cmp_versions`]) on which at least k distinct voters reported, at
 /// least half failing, while the pack worked (ok votes) on another version. `worked_on` lists at most
 /// [`MAX_VERSIONS`] of those, oldest first.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -477,7 +493,7 @@ pub fn warnings(root: &Path, app: Option<&str>, k: usize) -> Result<Vec<Warning>
             // one vote per version, so the votes on a version are as many as its voters.
             n >= k && v.fail * 2 >= n && c.versions.iter().any(|(other, o)| other != *ver && o.ok > 0)
         });
-        let Some((ver, v)) = failing.max_by(|a, b| version_order(a.0, b.0)) else {
+        let Some((ver, v)) = failing.max_by(|a, b| cmp_versions(a.0, b.0)) else {
             continue;
         };
         let Some(s) = serve_packs::summary(root, id) else {
@@ -707,13 +723,59 @@ mod tests {
         assert_eq!(l.len(), 16);
         for (i, a) in l.iter().enumerate() {
             for (j, b) in l.iter().enumerate() {
-                assert_eq!(version_order(a, b), i.cmp(&j), "{a} against {b}");
+                assert_eq!(cmp_versions(a, b), i.cmp(&j), "{a} against {b}");
             }
         }
-        assert!(
-            version_order("2.0", "2.0-beta").is_lt(),
-            "free text, not semantic versions"
+        // A pre-release is older than its release (the rule `cmp_versions` follows), which the list above does not
+        // cover: every label there ends either at a digit or at another label.
+        assert!(cmp_versions("2.0-beta", "2.0").is_lt(), "a pre-release comes first");
+    }
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        let long = format!("{}.1", "9".repeat(40));
+        let want = [
+            "1.01",
+            "1.1",
+            "1.9",
+            "1.10",
+            "2.0-beta2",
+            "2.0-beta10",
+            "2.0-rc1",
+            "2.0",
+            "2.0.1",
+            "9.0",
+            "10.0",
+            &long,
+        ];
+        let mut got = want.to_vec();
+        got.reverse();
+        got.sort_by(|a, b| cmp_versions(a, b));
+        assert_eq!(got, want);
+    }
+
+    /// B5 of the findings of 2026-12-22: "10.0" sorted before "9.0", so the warning named the older version.
+    #[test]
+    fn warning_names_the_newest_version_by_number() {
+        let d = tmp("newest");
+        let v: serde_json::Value = serde_json::from_str(include_str!("../tests/data/nxdb-pack-vectors.json")).unwrap();
+        let (s, _) = serve_packs::publish(&d, &serde_json::to_vec(&v["ed25519"]).unwrap(), Default::default()).unwrap();
+        let now = 1_800_000_000_000i64;
+        for i in 1..=3u8 {
+            for (ver, ok, fail) in [("8.0", 5, 0), ("9.0", 0, 3), ("10.0", 0, 3)] {
+                let vote = sign(&key(i), &s.sha256, ver, ok, fail, now - 500);
+                record(&d, &s.sha256, &serde_json::to_vec(&vote).unwrap(), now).unwrap();
+            }
+        }
+        let t = tally(&d, &s.sha256).unwrap();
+        let order: Vec<&str> = t.versions.iter().map(|v| v.0.as_str()).collect();
+        assert_eq!(order, ["8.0", "9.0", "10.0"]);
+        let w = warnings(&d, None, 3).unwrap();
+        assert_eq!(
+            (w[0].app_version.as_str(), &w[0].worked_on),
+            ("10.0", &vec!["8.0".to_string()])
         );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -36,7 +36,7 @@ flowchart LR
 * **One edit**: every part goes through `teach_many`; each changed partition is written once, the log synced once
   and the edits file committed once. The result equals teaching the parts one by one.
 * **Re-import fast path** (`imports.nxdbp`, layout in
-  [files/nxdb-store-edits.md](../files/nxdb-store-edits.md#importsnxdbp)): after a committed import the record
+  [files/nxdb-store-edits.md](../files/nxdb-store-edits.md#importsnxdbp-nxdb-imports-v1-nxdb-38b)): after a committed import the record
   `key -> (topic, name, ids, added ids, parts, truncated)` is saved, bound to the router root, at most 10,000
   records (oldest dropped). The key is SHA-256 over length-prefixed fields: topic, citation name, part size, format
   label, converter identity (`text` for files read directly; else the converter's path, size and modification
@@ -51,7 +51,8 @@ flowchart LR
   holds a quarter of the part size; a part that would exceed the size is closed at a line boundary; one over-long
   line is cut. Each part starts with `title › heading` and `Source: name`, so a part says where it came from when
   shown alone and two documents never share a part (the duplicate rule cannot merge them). At most 1,024 parts
-  (`truncated` reports a longer document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
+  (`truncated` is true only when text was left out; the command then warns and names the last document, so that you can
+  import the rest as a second document). Part size 500 to 12,000 characters (default 4,000): at most 48,000
   bytes of text plus the context lines, under the 64 KiB document cap, so no part is ever cut (catdb allows 64,000
   characters and cuts parts at its 256 KiB cap).
 * **Citation name**: the file name only (folders stripped, control characters removed, 512 characters), or

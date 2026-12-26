@@ -225,7 +225,10 @@ rewritten or folded by compaction, so the SHA-256 of a forgotten text stays in i
 | `hash` | 64 hex | SHA-256 of this entry's JSON with `hash` set to `""` |
 
 `nxdb store log <dir>` checks every line (4 KiB cap, file 1 GiB cap): consecutive `seq`, `prev` = previous
-`hash`, `hash` recomputed. Editors check the last entry before appending and stop when it does not verify.
+`hash`, `hash` recomputed. It also compares the `generation` of the entries with the store: `missing_edits` counts edits
+without an entry, a last entry that is not the edit the store has, and a last compaction without an entry. More than 0 ends
+with exit 1, and so does a store whose state cannot be read (`missing_edits` is null then). Editors check the last entry before appending and stop when it does
+not verify; a last line that is whole and only lost its line end gets one first.
 
 Example (placeholder hashes):
 
@@ -284,8 +287,9 @@ these files by hand: any byte change breaks the chunk hash.
   the store refuses to open (by design). Restore the whole folder instead.
 * Restoring an old `router.nxdbp` without its `ids.nxdbp`, `edits.nxdbp` and `edits.journal` leaves them bound to
   another root: run `nxdb store index-ids` (no edits in force) or restore all of them together.
-* Deleting or truncating `edits-log.jsonl` loses the audit trail (a truncated tail stops edits; a deleted log
-  starts a new chain): keep copies or forward entries to a central log where removals must stay accountable.
+* Deleting or truncating `edits-log.jsonl` loses the audit trail (an entry cut in the middle stops edits; after whole lines
+  were removed or the log was deleted, edits go on, and `nxdb store log` and `store history` report `missing_edits` from
+  then on): keep copies or forward entries to a central log where removals must stay accountable.
 * Removing `edits.nxdbp` or `edits.journal` while edits are in force drops them while the edited partitions stay:
   the store then refuses to open (an edited partition's root no longer matches) or, for edits whose partitions were
   forgotten back, routes on stale counts. Never delete them by hand; run `nxdb store compact`.

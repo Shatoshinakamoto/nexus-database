@@ -127,23 +127,23 @@ const COMMANDS: &[Command] = &[
         2,
         2,
         "--budget= --partitions= --per-leaf= --chunks= --k= --max-sketch= --sketch-stop= --span-reads= --min-overlap= \
-         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced= --render --chat",
+         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced= --count-uses --render --chat",
     ),
     c(
         "compose-batch",
         2,
         2,
         "--budget= --partitions= --per-leaf= --chunks= --k= --max-sketch= --sketch-stop= --span-reads= --min-overlap= \
-         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced=",
+         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced= --count-uses",
     ),
     c(
         "explain",
         2,
         2,
         "--budget= --partitions= --per-leaf= --chunks= --k= --max-sketch= --sketch-stop= --span-reads= --min-overlap= \
-         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced=",
+         --scoring= --no-compress --dedupe --sketch-ram-mb= --sliced= --count-uses",
     ),
-    c("sweep-slices", 2, 2, "--max-docs= --max-bytes="),
+    c("sweep-slices", 2, 2, "--max-docs= --max-bytes= --count-uses"),
     c("compose-bench", 0, 0, "--store= --dir= --queries= --budget="),
     c("route-calib", 0, 0, "--dir= --store="),
     c("route-bench", 0, 0, "--dir= --sketch-bits= --store="),
@@ -153,7 +153,7 @@ const COMMANDS: &[Command] = &[
         0,
         "--store=* --partitions= --trust=* --trust-file= --guards= --sketch-ram-mb= --cache-mb= --sliced= \
          --allow-store-write --max-writes= --body= --code-root= --code-index= --allow-write --stores= --vault-key-dir= \
-         --journal-root= --doctwin-root= --lessons= --pack-inbox=",
+         --journal-root= --doctwin-root= --lessons= --pack-inbox= --count-uses",
     ),
     c("db init", 1, 1, "--name="),
     c("db commit", 1, 1, "--add=* --remove=*"),
@@ -163,7 +163,7 @@ const COMMANDS: &[Command] = &[
     // The body of an embodied agent.
     c("body init", 1, 1, ""),
     c("body status", 1, 1, ""),
-    c("body verify", 1, 1, ""),
+    c("body verify", 1, 1, "--head="),
     c("body fold", 1, 1, ""),
     c("body trim", 1, 1, "--keep="),
     c("body observe", 1, 1, "--app= --tree= --frame= --width= --height="),
@@ -375,9 +375,9 @@ const COMMANDS: &[Command] = &[
         1,
         1,
         "--addr= --token= --tls-cert= --tls-key= --max-conns= --tenants= --revocations-key= --packs \
-         --receipt-log-key= --embodied --warn-k=",
+         --receipt-log-key= --embodied --warn-k= --count-uses",
     ),
-    c("serve-audit verify", 1, 1, ""),
+    c("serve-audit verify", 1, 1, "--head="),
     c("serve-tenants digest", 0, 0, ""),
     c("serve-tenants check", 2, 2, ""),
     c("snapshot create", 2, 2, "--label~ --key-dir="),

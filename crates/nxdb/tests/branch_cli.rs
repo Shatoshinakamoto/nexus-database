@@ -117,3 +117,59 @@ fn branch_snapshot_teach_diff_merge_through_the_cli() {
     assert!(!base.join("escape").exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// C9 of 2026-12-22: two copies of a store each learn a document without `--id`, so both use the next free number. The
+/// merge said "merged" with exit code 0, and only `branch apply` refused the result.
+#[test]
+fn stores_that_learned_apart_merge_with_a_named_conflict() {
+    let base = std::env::temp_dir().join(format!("nxdb_branch_apart_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let path = |n: &str| base.join(n).to_str().unwrap().to_string();
+    let docs: String = [("nvme", "Page aligned reads"), ("security", "Merkle verification")]
+        .iter()
+        .enumerate()
+        .map(|(i, (l3, text))| {
+            serde_json::json!({"id": i + 1, "l1": "rust", "l2": "systems", "l3": l3,
+                               "shard": format!("rust/systems/{l3}/s000"), "text": text})
+            .to_string()
+                + "\n"
+        })
+        .collect();
+    std::fs::write(base.join("corpus.jsonl"), docs).unwrap();
+    let (a, b, r) = (path("a"), path("b"), path("repo"));
+    // The same corpus twice gives two equal stores.
+    ok(&["store", "build", &path("corpus.jsonl"), &a]);
+    ok(&["store", "build", &path("corpus.jsonl"), &b]);
+    ok(&["branch", "init", &r]);
+    ok(&["branch", "snapshot", &r, "main", &a]);
+    ok(&["branch", "create", &r, "side"]);
+    for (store, leaf, text) in [
+        (&a, "rust/systems/nvme", "Queue depth notes"),
+        (&b, "rust/systems/security", "Key rotation notes"),
+    ] {
+        std::fs::write(base.join("t.txt"), text).unwrap();
+        ok(&["store", "teach", store, "--leaf", leaf, "--file", &path("t.txt")]);
+    }
+    ok(&["branch", "snapshot", &r, "main", &a]);
+    ok(&["branch", "snapshot", &r, "side", &b]);
+
+    let refused = nxdb(&["branch", "merge", &r, "side", "main"]);
+    assert_eq!(refused.status.code(), Some(1));
+    let rep: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(
+        rep["conflicts"],
+        serde_json::json!(["rust/systems/nvme#3", "rust/systems/security#3"])
+    );
+    let text = String::from_utf8(refused.stderr).unwrap();
+    assert!(text.contains("--strategy") && text.contains("--id"), "{text}");
+
+    // One side is kept; applying the result needs the store that holds the texts, and says so.
+    let m = ok(&["branch", "merge", &r, "side", "main", "--strategy", "theirs"]);
+    assert_eq!(m["outcome"], "merged");
+    let out = nxdb(&["branch", "apply", &r, "main", &a]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("--from STORE"));
+    assert_eq!(ok(&["branch", "apply", &r, "main", &a, "--from", &b])["matches"], true);
+    let _ = std::fs::remove_dir_all(&base);
+}

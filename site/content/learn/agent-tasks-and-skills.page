@@ -4,7 +4,7 @@ description: How an agent's memory keeps a task list with proof, replays routes 
 group: Memory for agents
 order: 20
 status: partial
-status_note: Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. Promises for later are library code without a command. Nothing on this page was tried on Windows.
+status_note: Tasks, proof, skills, track record, trails and waiting times have commands, tests and studies on Linux. Promises for later and continuing an interrupted skill run are library code without a command. Nothing on this page was tried on Windows.
 ref: docs/features/body-done.md, docs/features/body-skills.md, docs/features/body-competence.md, docs/features/body-trails.md, docs/features/body-waits.md, docs/features/body-prospective.md
 tutorial: embodied-body-ledger
 ---
@@ -118,6 +118,34 @@ An agent runs a skill over MCP, one step at a time. `skill_begin` gives the firs
 the screen and calls `skill_observe`. The answer is the next click, `done`, or `diverged` when a different screen
 came up, together with a new route if the map has one. Each whole run counts for or against the skill.
 
+**A run that was interrupted.** The MCP server keeps a run in its memory only. A program of your own can note the place
+in the body with the Rust library: `save_run_checkpoint` stores the skill's hash, the step number, a hash of the
+screen and the reason for the pause. Both hashes must have 64 digits and letters (SHA-256), so the shorter screen id
+that `observe` prints does not fit. Later your program reads the screen again and calls `resume_run_checkpoint`. If the
+hash of the screen is the same, it gets the step number back and can do the remaining steps itself. If not, the run is
+marked `diverged` and that note cannot be used any more. It has no field for typed text, so your program has to supply
+such text again. The library compares the screen only, so let your program check that the skill is still the same,
+and ask a person before a step that is final, such as Send. There is no command and no MCP tool for this; `skill_begin` always starts at the first
+step.
+
+**Routes and skills from another computer.** They can come in a signed [pack](sharing-between-agents.html). The program
+uses such a route as a hint when it plans, but not as proof: `skill compile` answers `not_proven` until the route has
+worked here often enough. A step whose button name says that it sends, pays, publishes, deletes or touches passwords is
+left out of the shared map. A shared skill with such a step is refused. Here `send.json` is a skill that a friend saved
+with `nxdb body skill export`:
+
+```sh
+nxdb body skill import my-agent send.json --peer
+```
+
+```text title="answer for a skill that clicks on Send, shortened"
+nxdb: irreversible_step: nothing was imported.
+```
+
+The name of a screen that came with a pack is marked as borrowed. `nxdb body pack export --labels` leaves it out until
+you name the screen yourself with `nxdb body label`, so you do not pass on another person's words as your own. If an
+`nxdb` from before 24 December 2026 imported packs into this body, leave `--labels` away.
+
 ## Track record: when to ask a person
 
 ```sh
@@ -178,6 +206,7 @@ your own program must report each one.
   without a proof that fits.
 - Only a hash of the lease token is stored, so the files do not give it away.
 - Skills hold no typed text. A step that types asks for the text each time.
+- A trail does not take a link that carries a token, a key or a password (`link_secret`, CWE-522).
 - Triggers are signed with Ed25519, checked at every event and may fire at most once a second (CWE-347, CWE-770).
 :::
 
@@ -185,9 +214,11 @@ your own program must report each one.
 - The proof is what the agent reports. The program checks that the hash or the "yes" is there and fits. It does not
   open the mail program to look. A rule also covers only tasks that were added with its type.
 - Advice such as `ask_person` stops nobody. The program around the model has to follow it.
-- A skill may contain a click on a button named Send or Delete. Nothing on this page stops that. The
-  [safety guide](agent-safety.html) shows what can.
-- A skill run is kept in memory. If the MCP server stops, the run is gone and starts again from the first screen.
+- A skill that you made on this computer may contain a click on a button named Send or Delete. Nothing on this page
+  stops that. The [safety guide](agent-safety.html) shows what can. Only packs and skills imported with `--peer` are
+  checked for such steps, and only by English button names.
+- If the MCP server stops, its skill runs are gone. Without a program of your own that notes the place, a run starts
+  again from the first screen.
 - After an app update, screens can look new. Then the old skill does not start (`wrong_start`) and has to be learned
   again.
 - The waiting test used made-up times for simulated buttons, not real apps.
@@ -198,6 +229,7 @@ your own program must report each one.
 - Proof rules: [body_done.rs](repo:crates/nxdb/src/body_done.rs)
 - Map of screens and skills: [body_atlas.rs](repo:crates/nxdb/src/body_atlas.rs),
   [body_skills.rs](repo:crates/nxdb/src/body_skills.rs)
+- The place of an interrupted run: `save_run_checkpoint` in [body_saga.rs](repo:crates/nxdb/src/body_saga.rs)
 - Track record, trails, waiting times: [body_competence.rs](repo:crates/nxdb/src/body_competence.rs),
   [body_trails.rs](repo:crates/nxdb/src/body_trails.rs), [body_waits.rs](repo:crates/nxdb/src/body_waits.rs)
 - Triggers: [body_prospective.rs](repo:crates/nxdb/src/body_prospective.rs)

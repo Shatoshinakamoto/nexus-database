@@ -79,19 +79,29 @@ first passage holds the run exactly. The topic model leans to its first topic mo
    `seq`, `prev` = previous `hash`, `hash` recomputed). At most 4,000,000 entries are folded.
 2. The fold stops at the first line that does not verify: `chain_ok` false, `first_bad_line` set, and nothing after
    it is counted (fail closed).
-3. An entry whose edit did not commit (the next entry repeats its generation and neither is a compaction) is skipped
+3. An entry whose edit did not commit (a later entry uses its generation again, or the store never reached it) is skipped
    and counted in `uncommitted`.
+   After a crash in the middle of an import these can be many in a row; all are found.
 4. Each committed entry is counted before or after `--at` by its `unix_ms`. Teaches and forgets up to `--at` are
    folded into a map of live document ids to topics; a forget of an id never taught through the log is a built
    document (`built_forgotten`).
 5. `learned_live` is that map counted per topic.
+6. The store itself knows how many edits it has had (`store_generation`), which root the last one gave its partition, and
+   which root the last compaction gave the router. Edits and compactions that no entry names are counted in
+   `missing_edits`: lines were cut off the end, the log was deleted, or the edits are older than the log. Then the counts
+   above are too low, and the exit code is 1. When the state of the store cannot be read, nothing can be compared:
+   `missing_edits` is null, and the exit code is 1 as well.
+7. `edits_before_log` counts the edits before the first entry. A store that was pulled from a snapshot starts without a log.
+   The snapshot says how many edits the store had had when it was made (attribute `edits_generation` of `snapshot.nxdbp`),
+   and only those are not missing. Another file of that name excuses nothing.
 
 Output (the 2,000-page learned store of NXDB-38j, asked about a moment before its first edit):
 
 ```json
 {"at_unix_ms": 1797120000000, "log_started_unix_ms": 1797132427648, "chain_ok": true, "first_bad_line": null,
  "taught_until": 0, "forgotten_until": 0, "compactions_until": 0, "learned_live": {}, "built_forgotten": 0,
- "taught_since": 2000, "forgotten_since": 0, "compactions_since": 1, "uncommitted": 0}
+ "taught_since": 2000, "forgotten_since": 0, "compactions_since": 1, "uncommitted": 0, "store_generation": 2000,
+ "edits_before_log": 0, "missing_edits": 0}
 ```
 
 `--at` takes `YYYY-MM-DDTHH:MM:SSZ`, `YYYY-MM-DDTHH:MM:SS.mmmZ` (UTC, years 1970..9999) or a whole number of
@@ -104,7 +114,7 @@ milliseconds since 1970 (at most 16 digits). Without `--at` the moment is now.
 | Explaining changes the store | Both commands only open files for reading; explain calls the composer, which never writes | NIST AC-6 (least privilege) |
 | Passage text leaks into logs next to a chat | Explain prints sources, citations and numbers, never passage text; history prints counts, topics and times, never document text (the log itself only holds text hashes) | CWE-532, CWE-200 |
 | Oversized question or output | The composer's question checks (64 KiB, no NUL; `-` reads stdin with the same cap); every list is capped (words 32, runs 16, topics 5, gap words 8, passages as composed) | CWE-20, CWE-400 |
-| A changed or truncated audit log is believed | History verifies the hash chain line by line and stops at the first bad line (`chain_ok` false, exit 1) | NIST AU-9, AU-10, CWE-345 |
+| A changed or truncated audit log is believed | History verifies the hash chain line by line and stops at the first bad line (`chain_ok` false, exit 1); a cut end or a deleted log shows against the store's own count of edits (`missing_edits`, exit 1) | NIST AU-9, AU-10, CWE-345, CWE-778 |
 | A huge log exhausts memory or time | 4 KiB per line, 1 GiB per file, 4,000,000 entries folded at most | CWE-400 |
 | A crafted moment string | `parse_moment` accepts only the two documented forms and digit counts; anything else is a usage error (exit 2) | CWE-20 |
 | A half-done edit counts as learned | Entries whose edit did not commit are skipped and counted separately | NIST SI-7 |
@@ -124,7 +134,8 @@ nxdb store history /data/my-store            # now
 ```
 
 Explain takes every `compose` flag except `--render` and `--chat` (they are refused, exit 2). History's exit code
-is 1 when the chain breaks (the JSON is still printed), 2 on a usage error.
+is 1 when the chain breaks or edits have no entry (the JSON is still printed), or when the folder holds no store; 2 on a
+usage error.
 
 ## 5. Dependencies
 
@@ -138,6 +149,10 @@ No new dependency. `serde` / `serde_json` and `sha2` as already pinned in `crate
   `knowledge_at` has the same limit.
 * Edits made before the log existed (stores edited before NXDB-35b) and documents from `store build` are not in the
   log: `learned_live` counts only documents taught through it.
+* `missing_edits` compares the log with the store in the same folder. Someone who can replace both can hide an edit: keep
+  copies of the log elsewhere when that matters (NIST AU-9 (2)). Of the compactions only the last one is compared.
+* A snapshot from before 2026-12-26 does not say how many edits the store had had. In a store pulled from one, edits made
+  before the first entry are not reported as missing.
 * The log's times are the editing machine's clock (`unix_ms`); a clock set wrong puts entries on the wrong side of
   `--at`.
 * Explain explains one run of the composer with the given flags; different flags (budget, reads, span reads) can
@@ -156,6 +171,7 @@ No new dependency. `serde` / `serde_json` and `sha2` as already pinned in `crate
 | `runs` is empty | The sketch path was taken, a document held the whole question, or `--span-reads 0` | Expected |
 | `--at must be YYYY-MM-DDTHH:MM:SSZ (UTC) or milliseconds since 1970` (exit 2) | The moment is not one of the two forms | Use `2026-12-12T12:00:00Z` or milliseconds |
 | `chain_ok: false` (exit 1) | A log line was changed, removed or cut | Run `nxdb store log` for the bad line; restore the log from a backup. Counts after the bad line are not shown |
+| `N edit(s) of this store have no entry in edits-log.jsonl` (exit 1) | The end of the log was cut off, the log was deleted, or the store was edited before the log existed (NXDB-35b) | Compare with a backup of the log. For edits older than the log nothing is wrong, but the message stays, because the two look the same |
 | All counts are 0 | No `edits-log.jsonl` (no edits since NXDB-35b) | Expected for a store never edited |
 
 ## 8. Test evidence

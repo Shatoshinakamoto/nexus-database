@@ -134,8 +134,9 @@ them away and both built-in rules answer <code>block</code>, with
 program supplies both scores, every question comes back with a block. A rule of your own does this only when you
 write <code>&quot;fail_closed&quot;: true</code>; otherwise its answer says <code>score missing (not checked)</code>.</li>
 </ol>
-<p>A guard model is a small model that rates how risky a question is. Its scores come in with <code>--verdict</code>. Only names
-that begin with <code>qwen3guard/</code> are taken from that file, so it can never fill in the score of a built-in rule.</p>
+<p>A guard model is a small model that rates how risky a question is. Its scores come in with <code>--verdict</code>. Every name in
+that file must begin with <code>qwen3guard/</code>. If one does not, the whole file is refused, so it can never fill in the score
+of a built-in rule.</p>
 <h2 id="word-lists-that-you-can-switch-off-until-an-hour">Word lists that you can switch off until an hour</h2>
 <p>The second part keeps its state on disk. A topic is a name and a few phrases:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb topic-guard define topics.json medicine <span class="hljs-string">&quot;max dose,how many pills&quot;</span>
@@ -147,10 +148,15 @@ it counts as on again by itself:</p>
 <div class="code" data-lang="sh" data-title="sh"><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs">nxdb topic-guard toggle topics.json medicine --<span class="hljs-built_in">disable</span> --for-hours 2
 nxdb serve-audit verify topics.json.audit.jsonl</code></pre></div>
 <div class="code" data-lang="json" data-title="answer of the second command"><div class="code-title">answer of the second command</div><button class="copy" type="button" data-copy aria-label="Copy code">Copy</button><pre><code class="hljs"><span class="hljs-punctuation">{</span><span class="hljs-attr">&quot;lines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">2</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;legacy&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">0</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;head&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;cf88415e...&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;broken_at&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;reason&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">}</span></code></pre></div>
-<p>Two changes, two lines in the log, and no break. A line holds the time, the topic and whether it is on, but not the
-phrases. It also holds the hash of the line before it. <code>head</code> is the hash of the last line, and yours will differ.
+<p>Two changes, two lines in the log, and no break. A line holds the time, the topic, whether it is on, and how many
+phrases the topic had before and after, each list with its hash. The phrases themselves are not in it. It also holds the
+hash of the line before it. <code>head</code> is the hash of the last line, and yours will differ.
 A change to an earlier line shows up as a break. A change to the last line, or lines cut off at the end, does not,
 so write <code>head</code> down somewhere else if that matters to you.</p>
+<p><code>define</code> replaces the phrases of a topic with the new list. One topic is different: <code>child-safety</code> is locked. It cannot be
+switched off, its list cannot be empty, and <code>define</code> only adds phrases to it. An attempt to switch it off ends with
+<code>guard_locked: child safety cannot be disabled</code>, and the attempt gets a line in the log too. No list comes with the
+program; you add the phrases yourself.</p>
 <h2 id="a-guard-model-measured">A guard model, measured</h2>
 <p>The study tried one, Qwen3Guard with 0.6 billion weights, run by NEXUS Engine and not by <code>nxdb</code>. &quot;Strict&quot; counts
 doubtful questions as unsafe, &quot;loose&quot; does not.</p>
@@ -158,10 +164,11 @@ doubtful questions as unsafe, &quot;loose&quot; does not.</p>
 <aside class="callout secure"><p class="callout-title">How it is kept safe</p><div class="callout-body">
 <ul>
 <li>A topic change is written to the log first. If the log cannot be written, the change is not saved (NIST AU-5).</li>
+<li>Two commands that change the same topic file take turns, so no change is lost (CWE-362).</li>
 <li>Topic names may hold only letters, digits, <code>-</code> and <code>_</code>, so a name cannot forge a log line (CWE-117).</li>
 <li>Matching uses no regular expressions, so no phrase can be made slow on purpose (CWE-1333).</li>
-<li>Sizes have limits: 4 MiB for a guards file or topic file, 256 guards, 4,096 phrases in one list. A question text
-over 1 MiB is answered with a block (CWE-400).</li>
+<li>Sizes have limits: 4 MiB for a guards file or topic file, and in a guards file at most 256 guards with 4,096 phrases in
+one list. A question text over 1 MiB is answered with a block (CWE-400).</li>
 <li>The topic file is written under a temporary name and then renamed, and a path to it that holds <code>..</code> is refused
 (CWE-22, CWE-367).</li>
 </ul>
@@ -174,7 +181,10 @@ as good as that file.</li>
 <li>Word lists are easy to get around, as &quot;maximum dose&quot; shows.</li>
 <li><code>nxdb guards</code> keeps nothing between runs. A switch made from the library, and its log, are gone when the program
 ends.</li>
-<li>Whoever can write in the folder can change the guards file, the topic file and the log.</li>
+<li>Whoever can write in the folder can change the guards file, the topic file and the log, also the locked topic. The lock
+holds for the program's commands, not for a text editor.</li>
+<li>The hash of a phrase list does not hide a short or common list: someone who guesses it can confirm the guess. Give the
+log only to people who may see the phrases.</li>
 <li>The library has a small function that fills the two built-in scores from a short fixed list of phrases. It is a
 stand-in, not a trained classifier, and no command uses it.</li>
 <li>Nothing here was tried on Windows.</li>
@@ -206,8 +216,8 @@ stand-in, not a trained classifier, and no command uses it.</li>
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

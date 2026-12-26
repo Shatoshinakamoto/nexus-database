@@ -271,8 +271,9 @@ Mix 500 g of flour with 350 g of water, 10 g of salt and 2 g of yeast. ... Bake 
 ```
 
 `operator` is what you started yourself, here building the store. `background` is what the moves wrote. A move that would
-go over the daily limit is refused, and the file stays where it is. So look at the numbers `done` and `refused` in the
-answer. This brings all files back:
+go over the daily limit is refused, and the file stays where it is. `apply` ends as a success all the same, so look at
+the numbers `done` and `refused` in the answer. This brings all files back, and it ends with an error if a move was
+refused:
 
 ```sh
 nxdb store tiers notes move --to hot --all --wear-ledger wear.json

@@ -742,23 +742,37 @@ fn model_vote(
     Ok(())
 }
 
-/// A sort key for app versions in the order people read them: numbers by value, other text by its bytes. (Class 0
-/// and 2 are texts that start before and after the digits in ASCII, class 1 is a number: its length without leading
-/// zeros, then its digits. The label itself decides between "1.0" and "1.00".)
+/// A sort key for app versions, written from the documented rule of `serve_votes::cmp_versions` without looking at
+/// its code: before every step the two labels are told apart by how they go on (0 = a pre-release tag `-` plus a
+/// letter, 1 = the label ends here, 2 = anything else), so a pre-release is older than its release and a label is
+/// older than any longer one that starts with it. Then a run of digits compares by its length without leading zeros
+/// and by its digits, and anything else by its first byte. Every digit run carries the same stand-in byte `b'5'`,
+/// which answers like the real digit against any other byte, because no other byte lies between `0` and `9`. Labels
+/// that are equal by all of this ("1.0" and "1.00") are decided by the label itself.
 fn version_key(label: &str) -> (Vec<(u8, usize, String)>, String) {
     let mut parts: Vec<(u8, usize, String)> = Vec::new();
-    let mut rest = label;
-    while let Some(first) = rest.chars().next() {
-        let digits = first.is_ascii_digit();
-        let end = rest.find(|c: char| c.is_ascii_digit() != digits).unwrap_or(rest.len());
-        let (run, tail) = rest.split_at(end);
-        parts.push(if digits {
-            let n = run.trim_start_matches('0');
-            (1, n.len(), n.to_string())
+    let mut rest = label.as_bytes();
+    loop {
+        parts.push((
+            match rest {
+                [] => 1,
+                [b'-', c, ..] if c.is_ascii_alphabetic() => 0,
+                _ => 2,
+            },
+            0,
+            String::new(),
+        ));
+        let Some(&first) = rest.first() else { break };
+        if first.is_ascii_digit() {
+            let end = rest.iter().position(|c| !c.is_ascii_digit()).unwrap_or(rest.len());
+            let (run, tail) = rest.split_at(end);
+            let n = &run[run.iter().take_while(|c| **c == b'0').count()..];
+            parts.push((b'5', n.len(), String::from_utf8_lossy(n).into_owned()));
+            rest = tail;
         } else {
-            (if first < '0' { 0 } else { 2 }, 0, run.to_string())
-        });
-        rest = tail;
+            parts.push((first, 0, String::new()));
+            rest = &rest[1..];
+        }
     }
     (parts, label.to_string())
 }
@@ -956,6 +970,14 @@ fn fuzz_votes_match_an_independent_model() {
                 tally.score,
                 m.score
             );
+            // Also as `main` checked it before this merge: the labels that are plain numbers come in rising
+            // order, whatever else is listed between them.
+            let plain = |v: &str| -> Option<Vec<u64>> {
+                let digits = |p: &&str| p.bytes().all(|b| b.is_ascii_digit());
+                v.split('.').map(|p| Some(p).filter(digits)?.parse().ok()).collect()
+            };
+            let numbers: Vec<Vec<u64>> = tally.versions.iter().filter_map(|v| plain(&v.0)).collect();
+            assert!(numbers.is_sorted(), "{:?}", tally.versions);
             assert_eq!(sv::tally(&d, &post_to), Ok(tally));
             // The warnings are the model's too, at the smallest k and at one that few versions reach.
             let sizes: &[usize] = if r.chance(25) { &[3, 5] } else { &[] };

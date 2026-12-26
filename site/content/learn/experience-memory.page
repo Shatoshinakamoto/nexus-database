@@ -145,7 +145,8 @@ These errors were made for the test. How often a fix helps with real errors was 
   matches, but they are only hints.
 - Error texts can hold names of folders and people. Only secrets are cut out, and one example stays in the summary.
 - After `nxdb lessons delete` a copy can remain in older parts of the files. `nxdb lessons fold` and
-  `nxdb store compact` write them new without it.
+  `nxdb store compact` write them new without it. If the store has an [archive folder](storage-physics.html), a warning
+  names the sealed archives that may still hold the summary, with the steps to remove it.
 :::
 
 :::code Where this lives in the code

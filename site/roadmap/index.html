@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Roadmap &amp; Status · NEXUS Database</title>
-<meta name="description" content="What is built, partly built and open in NEXUS Database: 197 rows of the plan with their status.">
+<meta name="description" content="What is built, partly built and open in NEXUS Database: 200 rows of the plan with their status.">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0b0f17">
 <meta property="og:title" content="Roadmap &amp; Status">
-<meta property="og:description" content="What is built, partly built and open in NEXUS Database: 197 rows of the plan with their status.">
+<meta property="og:description" content="What is built, partly built and open in NEXUS Database: 200 rows of the plan with their status.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../favicon.png" type="image/png">
 <link rel="icon" href="../favicon.ico" sizes="any">
@@ -41,10 +41,10 @@
 <p>This page is made from the <a href="../reference/roadmap/NXDB-ARCHITECTURE-PLAN.html">architecture plan</a> each time the site is built. "Built" means that the plan marks the row as built. Where the code shows less than the plan says, a remark stands under the row.</p>
 
 <div class="stats">
-  <span class="stat"><b>145</b> rows marked built</span>
+  <span class="stat"><b>166</b> rows marked built</span>
   <span class="stat"><b>7</b> built, goal missed</span>
   <span class="stat"><b>7</b> partly done</span>
-  <span class="stat"><b>28</b> open</span>
+  <span class="stat"><b>10</b> open</span>
   <span class="stat"><b>10</b> not planned</span>
 </div>
 
@@ -54,27 +54,9 @@
   <tbody><tr><td><code>NXDB-58.11b</code></td><td>A reader that opens while a writer runs pays about 0.55 us per tail record at open (chain + SHA-256) and about 0.2 us per waiting touch on each recall, plus one block per session the tail touches: carry the tail replay across …</td><td><span class="status status-partial" title="Some of it is built or checked. The plan names what is missing.">Partly</span></td></tr>
 <tr><td><code>NXDB-58.30b</code></td><td>With few samples p95 is about the largest seen, so new or rarely used edges stay flaky (13 % of steps at 20 samples per edge on bench M; same in embodb): study a small-sample bound (an upper quantile with a margin that shrinks …</td><td><span class="status status-untested" title="It was built and measured, and at least one goal of the row was not met or brought no gain.">Built, goal missed</span></td></tr>
 <tr><td><code>NXDB-58.33b</code></td><td>Per-kind history retention: keep only the newest records of a key for high-rate kinds (turn, bschema_m, ...) so their folders come near embodb's</td><td><span class="status status-untested" title="It was built and measured, and at least one goal of the row was not met or brought no gain.">Built, goal missed</span></td></tr>
-<tr><td><code>NXDB-68</code></td><td>Gap rows on nxdb serve --embodied</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-70</code></td><td>Skill run resume</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-71</code></td><td>Harder executor items</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-73</code></td><td>Evidence on lineage records</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
 <tr><td><code>NXDB-74</code></td><td>Escalation picks the next model by a score floor</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-75</code></td><td>NXDB model folders in "smallest model that meets a score"</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-77</code></td><td>Paraphrase hits for stored teacher answers</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-78</code></td><td>Self-train generations carry distillation record ids in the same evidence list as NXDB-73</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-80</code></td><td>Repack keeps K-quant tensors</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
 <tr><td><code>NXDB-81</code></td><td>Prefix KV files (NXDB-32, f32 rows today) in the int8 latent form for DeepSeek-style models</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-82</code></td><td>Lookup rows (NXDB-61) read straight from low-bit blocks</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-83</code></td><td>Recipe packages for store-built models</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-84</code></td><td>nxdb lineage kinship A B</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-87</code></td><td>Body fork at a moment</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
 <tr><td><code>NXDB-88</code></td><td>Body read replicas inside one owner's fleet by journal shipping</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-92</code></td><td>Fuzz the network record parsers</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-93</code></td><td>A "needs" list in a body, so a reader that lacks a feature says which one instead of reporting an unknown field</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-94</code></td><td>Windows cross-check of the whole crate (mingw target) as one script, run before PC rows are sent</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-95</code></td><td>Atlas bench re-run after 58.W7 (journal bytes, write p99 against embodb)</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-96</code></td><td>Merge sanity probe</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
-<tr><td><code>NXDB-97</code></td><td>Notebook ranking finds other word forms ("importer" finds "import", "polls" finds "poll"), with the inflection rules store query --variants already has</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
 <tr><td><code>NXDB-98</code></td><td>A notebook gate with a real model on NXDB: the engine's gate questions through nxdb notebook prompt, a local model, then check</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
 <tr><td><code>TWL-5</code></td><td>Eval harness: LCB v6 with the version/window recorded, vendor sampling settings, code executed in a sandbox (no network, CPU/time caps); HumanEval+ / MBPP+ sanity first</td><td><span class="status status-partial" title="Some of it is built or checked. The plan names what is missing.">Partly</span></td></tr>
 <tr><td><code>TWL-7</code></td><td>Claude Opus 5.5 on the same LCB problems via the API, same sandbox and scoring; cost estimated and shown before the run</td><td><span class="status status-planned" title="Planned, being studied, or waiting for something. Not built.">Open</span></td></tr>
@@ -167,8 +149,29 @@
 <div class="table-wrap"><table class="fields">
   <thead><tr><th>Row</th><th>What it is</th><th>Status in the plan</th></tr></thead>
   <tbody><tr><td><code>NXDB-67</code></td><td>"Cannot do yet" counts in the body</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-68</code></td><td>Gap rows on nxdb serve --embodied</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
 <tr><td><code>NXDB-69</code></td><td>Skills found by intent</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
-<tr><td><code>NXDB-91</code></td><td>Notebook ranking keeps pace with catdb</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr></tbody>
+<tr><td><code>NXDB-70</code></td><td>Skill run resume</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-71</code></td><td>Harder executor items</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-73</code></td><td>Evidence on lineage records</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-75</code></td><td>NXDB model folders in "smallest model that meets a score"</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-77</code></td><td>Paraphrase hits for stored teacher answers</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-78</code></td><td>Self-train generations carry distillation record ids in the same evidence list as NXDB-73</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-80</code></td><td>Repack keeps K-quant tensors</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-82</code></td><td>Lookup rows (NXDB-61) read straight from low-bit blocks</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-83</code></td><td>Recipe packages for store-built models</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-84</code></td><td>nxdb lineage kinship A B</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-87</code></td><td>Body fork at a moment</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-91</code></td><td>Notebook ranking keeps pace with catdb</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-92</code></td><td>Fuzz the network record parsers</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-93</code></td><td>A "needs" list in a body, so a reader that lacks a feature says which one instead of reporting an unknown field</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-94</code></td><td>Windows cross-check of the whole crate (mingw target) as one script, run before PC rows are sent</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-95</code></td><td>Atlas bench re-run after 58.W7 (journal bytes, write p99 against embodb)</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-96</code></td><td>Merge sanity probe</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-97</code></td><td>Notebook ranking finds other word forms ("importer" finds "import", "polls" finds "poll"), with the inflection rules store query --variants already has</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-99</code></td><td>A mark on labels that came from a peer</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-100</code></td><td>One accepted text per signed record</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr>
+<tr><td><code>NXDB-101</code></td><td>The seven NXDB-92 fixes checked against nexus-engine's nexus-embodb (app ids in the head, peer counts as proof, consensus ties)</td><td><span class="status status-tested" title="The plan marks it as built. That is what the plan says, not a second check of the code.">Built</span></td></tr></tbody>
 </table></div>
 <h3 id="twil-8b-conversion-and-benchmark-track">TwIL-8B conversion and benchmark track</h3>
 <div class="table-wrap"><table class="fields">
@@ -295,8 +298,8 @@
 <h2 id="build">Site build</h2>
 <ul>
   <li>Repository: <a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-database">https://github.com/Shatoshinakamoto/nexus-database</a></li>
-  <li>Commit: <code>510b3c0</code> (2026-12-22)</li>
-  <li>Pages: 338, with a search index that runs in your browser</li>
+  <li>Commit: <code>d4df7a8</code> (2026-12-26)</li>
+  <li>Pages: 341, with a search index that runs in your browser</li>
   <li>The site loads nothing from other servers and runs no inline script. <code>site/tools/check.mjs</code> checks this before each merge.</li>
 </ul>
 
@@ -311,8 +314,8 @@
     <div class="foot-col"><p class="foot-brand"><img src="../assets/logo.png" alt="" class="logo-mark" width="28" height="28"> NEXUS Database</p>
       <p>Storage-aware knowledge, model-container, and embodied-memory database (<code>nxdb</code>): Merkle-verified <code>NXDBPRT1</code> partitions, physical-disk wear budgets, and locked child-safety guards. Dual licensed MIT or Apache-2.0.</p>
       <p class="foot-meta">This site is static: no cookies, no third-party origins, and strict Content-Security-Policy. Live browser panels connect only to loopback servers on your own computer. <a href="../roadmap/index.html#build">Build details</a>.</p></div>
-    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (55)</a></div>
-    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (227)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
+    <div class="foot-col"><p class="foot-h">Learn</p><a href="../learn/index.html">Architecture guides</a><a href="../tutorials/index.html">Tutorials</a><a href="../examples/index.html">Example apps</a><a href="../lab/index.html">Visual Lab (54)</a></div>
+    <div class="foot-col"><p class="foot-h">Reference</p><a href="../api/index.html">CLI, MCP &amp; HTTP API</a><a href="../reference/index.html">Repository docs (231)</a><a href="../reference/files/nxdb-partition-format.html">Partition format</a><a href="../reference/commands/nxdb.html">nxdb CLI spec</a></div>
     <div class="foot-col"><p class="foot-h">Project</p><a href="../benchmarks/index.html">Benchmarks</a><a href="../test-history/index.html">TestHistory archive</a><a href="../roadmap/index.html">Roadmap &amp; status</a><a href="../learn/credits.html">Credits &amp; licences</a></div>
     <div class="foot-col foot-col-eco"><p class="foot-h">NEXUS Ecosystem</p><p class="foot-eco"><b>NEXUS Engine</b><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-engine-docs-sigma.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-engine">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P Network</b><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://p2p-ai-docs.vercel.app/lab/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-network">GitHub</a></p><p class="foot-eco"><b>NEXUS P2P IDE</b><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/">Docs</a><a rel="noopener noreferrer" href="https://nexus-p2p-ide-docs.vercel.app/visuals/">Visual lab</a><a rel="noopener noreferrer" href="https://github.com/Shatoshinakamoto/nexus-p2p-ide">GitHub</a></p></div>
   </div>

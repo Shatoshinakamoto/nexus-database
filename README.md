@@ -25,7 +25,7 @@ The `nxdb` command has 48 command groups. The ones below are the entry points; e
 | `nxdb key` / `sign` / `verify` / `snapshot` | Keys, signatures, partition verification, signed read-only snapshots |
 
 ```sh
-cargo test --locked -p nxdb --tests --examples   # 763 tests, 3 of them measurements that run only when asked
+cargo test --locked -p nxdb --tests --examples   # 831 tests, 3 of them measurements that run only when asked
 cargo clippy --locked -p nxdb --all-targets -- -D warnings
 cargo build --release
 target/release/nxdb bound --model deepseek-v3 --machine low-end-laptop

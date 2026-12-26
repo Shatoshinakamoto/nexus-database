@@ -354,7 +354,7 @@ fn agent_flow_over_all_faculties() {
 }
 
 #[test]
-fn code_edits_need_the_body_and_a_writer_holds_the_lock() {
+fn code_edits_need_the_body() {
     let root = tmp("nobody-root");
     std::fs::create_dir_all(&root.0).unwrap();
     std::fs::write(root.0.join("lib.rs"), LIB).unwrap();
@@ -372,14 +372,71 @@ fn code_edits_need_the_body_and_a_writer_holds_the_lock() {
         json!("not_configured")
     );
     assert_eq!(std::fs::read_to_string(root.0.join("lib.rs")).unwrap(), LIB);
-    // A writing server holds the body's lock: a second writer is refused until it exits.
-    let b = tmp("lock-body");
+}
+
+/// C12 of the findings of 2026-12-22: a writing server holds the body's lock only while a tool runs, so the person's
+/// commands and a second server write the same body in turn. Each sees what the other wrote, an open skill run goes on,
+/// and one journal chain holds everything.
+#[test]
+fn a_writing_server_lets_others_write_between_its_calls() {
+    let b = tmp("turns-body");
     Body::create(&b.0).unwrap();
-    let w = server(Some(&b.0), None, true);
-    assert!(Body::open_rw(&b.0).is_err());
-    assert!(BodyTools::open(Some(&b.0), None, None, true).is_err());
-    drop(w);
-    assert!(Body::open_rw(&b.0).is_ok());
+    let s = server(Some(&b.0), None, true);
+    // Two screens, one proven step, one skill, and a run of it that waits for its first step.
+    let screen = |s: &Server, name: &str| {
+        let tree = json!({"role": "window", "name": name, "children": [{"role": "button", "name": "Next"}]});
+        call(s, "atlas_observe", json!({"app": "ed", "tree": tree}))["id"].clone()
+    };
+    let (home, prefs) = (screen(&s, "Home"), screen(&s, "Preferences"));
+    let step = json!({"from": home, "action": {"kind": "click", "target": "button:Next"}, "to": prefs, "ok": true});
+    let _ = call(&s, "atlas_record", step);
+    let compile = json!({"name": "open", "from": home, "goal": prefs, "min_successes": 1});
+    assert_eq!(call(&s, "skill_compile", compile)["name"], json!("open"));
+    let begin = json!({"name": "open", "current": home});
+    let run = call(&s, "skill_begin", begin.clone())["run"].clone();
+    assert!(run.is_string(), "{run}");
+
+    // The person's program and a second writing server, while the first one runs.
+    let mut p = Body::open_rw(&b.0).expect("the server is idle");
+    let first = p.task_add(None, "from the person", None, 1).unwrap();
+    // While the lock is taken by another program, a call says so and changes nothing.
+    assert_eq!(
+        call(&s, "task_add", json!({"title": "too early"})),
+        json!({"error": "body_busy"})
+    );
+    drop(p);
+    let s2 = server(Some(&b.0), None, true);
+    let second = call(&s2, "task_add", json!({"title": "from the other agent"}))["id"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(second, first + 1);
+    let list = call(&s, "task_status", json!({}))["checklist"].to_string();
+    assert!(
+        list.contains("from the person") && list.contains("from the other agent"),
+        "{list}"
+    );
+    assert!(!list.contains("too early"), "{list}");
+    assert_eq!(call(&s, "task_add", json!({"title": "third"}))["id"], json!(second + 1));
+
+    // The run survived the other writes and ends counted.
+    let done = call(&s, "skill_observe", json!({"run": run, "observed": prefs}));
+    assert_eq!(done["status"], json!("done"), "{done}");
+    // SECURITY: a skill that the person removed meanwhile is not replayed any further (OWASP LLM06).
+    let run = call(&s, "skill_begin", begin)["run"].clone();
+    Body::open_rw(&b.0).unwrap().skill_forget("open").unwrap();
+    let gone = call(&s, "skill_observe", json!({"run": run, "observed": prefs}));
+    assert_eq!(gone, json!({"error": "unknown_run"}));
+
+    // Another program may fold the journal and drop its history; the server goes on from there.
+    Body::open_rw(&b.0).unwrap().trim().unwrap();
+    assert_eq!(
+        call(&s, "task_add", json!({"title": "after the trim"}))["id"],
+        json!(second + 2)
+    );
+    drop((s, s2));
+    let v = Body::verify(&b.0).unwrap();
+    assert!(v.checkpoint_matches && !v.torn_tail, "{v:?}");
+    assert_eq!(Body::open(&b.0).unwrap().ledger().unwrap().progress().pending, 4);
 }
 
 #[test]

@@ -149,18 +149,19 @@ pub fn bound_with(m: &ModelShape, hw: &Machine, cache: CacheModel, tokens_per_pa
     let routed_tok = m.routed_active_params * m.bytes_per_param;
     let ram_left = (hw.model_ram_bytes - always_bytes).max(0.0);
     let fits_always = always_bytes <= hw.model_ram_bytes;
-    let hit = if routed_total_bytes <= 0.0 {
-        1.0
-    } else {
-        match cache {
-            CacheModel::Uniform => (ram_left / routed_total_bytes).min(1.0),
-            CacheModel::Measured(h) => {
-                if !(h.is_finite() && (0.0..=1.0).contains(&h)) {
-                    return Err("measured hit rate must be within 0..=1".into());
-                }
-                h
-            }
+    if let CacheModel::Measured(h) = cache {
+        // Checked for every model, and said when it changes nothing.
+        if !(h.is_finite() && (0.0..=1.0).contains(&h)) {
+            return Err("measured hit rate must be within 0..=1".into());
         }
+        if routed_total_bytes <= 0.0 {
+            notes.push("the hit rate was not used: this model has no routed experts".into());
+        }
+    }
+    let hit = match cache {
+        _ if routed_total_bytes <= 0.0 => 1.0,
+        CacheModel::Uniform => (ram_left / routed_total_bytes).min(1.0),
+        CacheModel::Measured(h) => h,
     };
     let active = m.always_params + m.routed_active_params;
     let compute_s = 2.0 * active / (hw.gflops * 1e9);
@@ -333,6 +334,21 @@ mod tests {
         assert!(bound(&m, &hw, CacheModel::Uniform).is_err());
         let m = model_preset("deepseek-v3", 0.5625).unwrap();
         assert!(bound(&m, &hw, CacheModel::Measured(1.5)).is_err());
+    }
+
+    /// B7 of the findings of 2026-12-22: a hit rate for a model without experts was neither checked nor mentioned.
+    #[test]
+    fn hit_rate_is_checked_and_noted_for_dense_models() {
+        let m = model_preset("twil-8b", 0.5625).unwrap();
+        let hw = machine_preset("low-end-laptop").unwrap();
+        for wrong in [7.0, -0.1, f64::NAN] {
+            assert!(bound(&m, &hw, CacheModel::Measured(wrong)).is_err(), "{wrong}");
+        }
+        let b = bound(&m, &hw, CacheModel::Measured(0.1)).unwrap();
+        assert!(b.notes.iter().any(|n| n.contains("not used")), "{:?}", b.notes);
+        let plain = bound(&m, &hw, CacheModel::Uniform).unwrap();
+        assert_eq!(b.best_case_s_per_token, plain.best_case_s_per_token);
+        assert!(!plain.notes.iter().any(|n| n.contains("not used")));
     }
 
     #[test]

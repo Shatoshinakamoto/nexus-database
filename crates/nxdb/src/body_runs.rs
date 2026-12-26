@@ -35,6 +35,25 @@ const KIND: &str = "skill_run";
 #[derive(Default)]
 pub(super) struct Runs(BTreeMap<String, Run>);
 
+impl Runs {
+    /// Whether this body holds no open run.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Moves every run of `from` into this body and keeps only the runs that `keep` accepts, by the name of the
+    /// skill the run was begun with and the digest the skill had then.
+    ///
+    /// Used when a body is opened again after a fold: the positions live in memory, so they would be lost.
+    ///
+    /// Security: a skill that the person removed or replaced meanwhile is not replayed any further (OWASP LLM06);
+    /// `keep` asks the body being opened whether that skill still has that digest.
+    pub(super) fn take_matching(&mut self, from: &mut Runs, keep: impl Fn(&str, &str) -> bool) {
+        self.0 = std::mem::take(&mut from.0);
+        self.0.retain(|_, r| keep(&r.skill.name, &r.digest));
+    }
+}
+
 impl std::fmt::Debug for Runs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Runs({})", self.0.len())

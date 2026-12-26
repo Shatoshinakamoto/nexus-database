@@ -61,7 +61,7 @@ verified. `nxdb lineage evidence` keeps such lines in the record of the model:
 
 Caps and wear are checked before writes (NIST SC-5, CWE-400); sources are opened with strict schema checks and verified
 chunk reads (SI-7, CWE-345); shared partitions are named by Merkle root and re-checked on open; kinship check (cosine
-at least 0.8, the engine's measured threshold) refuses unrelated parents; no paths in records (CWE-22, CWE-200); child
+at least 0.8, the engine's measured threshold) refuses unrelated parents, and parents that cannot be compared; no paths in records (CWE-22, CWE-200); child
 safety guard must be on and fails closed on missing scores (owner D10); teach examples must match the edit log by text
 hash; adapters are Ed25519-signed (IA-9) and the log is append-only (AU-10). No formal compliance is claimed.
 
@@ -147,6 +147,8 @@ scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 
 * A merge of two separate GGUF imports shares no partitions (the source SHA-256 is a partition attribute, so it is in
   every root): merge writes the full tensor bytes. Fix would be a format change (not done).
+* The kinship check compares `attn_output.weight` and `ffn_down.weight` stored as F32, F16 or BF16. Compressed
+  (quantised) files cannot be compared, so they are refused: combine the F16 or BF16 files and compress the result.
 * Source models that are themselves composed cannot be sources yet (they need their own sources to open). A recipe
   cannot be opened or exported: build it first.
 * A recipe saves disk, not time: making it reads every source once, and building it again reads them once more.
@@ -164,10 +166,11 @@ scan not run in this container; run `cargo audit` / `osv-scanner` on Cargo.lock.
 
 ## 7. Troubleshooting
 
-"unrelated to source 0": sources are not fine-tunes of one parent (`nxdb lineage kinship` tells before a merge). "this
-folder is a recipe": run `nxdb lineage materialize` first. "the merged model is not the one the recipe names": other
-sources than the recipe's, or a damaged one. `line 2: bad_evidence_line`: the second line is not one that
-`nexus-bench evidence` prints. `evidence_needs_subject`: a line names no model file; add `--subject`.
+"unrelated to source 0": sources are not fine-tunes of one parent (`nxdb lineage kinship` tells before a merge).
+"cannot tell whether source N is related": no tensor could be compared, most often because the files are compressed; use
+the F16 or BF16 files. "this folder is a recipe": run `nxdb lineage materialize` first. "the merged model is not the one
+the recipe names": other sources than the recipe's, or a damaged one. `line 2: bad_evidence_line`: the second line is
+not one that `nexus-bench evidence` prints. `evidence_needs_subject`: a line names no model file; add `--subject`.
 `evidence_other_model`: the line is about a model that is neither the output nor a source. "storage cap" / "parameter cap" / "kept free":
 raise the cap or free disk. "wear budget": wait for the next UTC day or raise the rating. "child-safety guard is not
 on" or everything dropped by the guard: the scorer returned no scores (fail closed). "chain is broken": the log was

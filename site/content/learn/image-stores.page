@@ -50,8 +50,11 @@ nxdb verify style.nxdbp
 ```
 
 ```json title="answer, fingerprint shortened"
-{"bytes": 260, "ok": true, "root": "da261af4...", "segments": 3}
+{"bytes": 260, "not_checked": ["who made it: pass --sig FILE --trust HEX"], "ok": true,
+ "root": "da261af4...", "segments": 3, "signature_checked": false}
 ```
+
+The file is whole. Who made it was not checked, because it has no [signature](integrity-and-signatures.html).
 
 ```sh
 nxdb ls style.nxdbp
@@ -74,7 +77,8 @@ nxdb cat style.nxdbp tensor/lora.up.weight --out up.f32
 ```
 
 This writes the 32 bytes of one table. After one byte of the stored table was changed, the same command answered
-`integrity check failed: segment chunk 0 does not match its hash`, and none of the bytes were written.
+`integrity check failed: segment chunk 0 does not match its hash`. None of the bytes were written, but an empty file with
+the new name was left behind.
 
 | Part | State | Name in the library |
 |---|---|---|

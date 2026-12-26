@@ -37,10 +37,10 @@ openssl rand -hex 32 > token.txt
 printf 'Authorization: Bearer %s\n' "$(cat token.txt)" > header.txt
 ```
 
-`umask 077` means that only you can read the files you make in this window. `openssl rand` takes the token from the random
-source of your computer; do not think one up yourself. `header.txt` holds the line that goes with each question. Neither
-file belongs in a mail or in a repository. Without `openssl`, `nxdb snapshot new-token` prints a token that is just as
-random.
+`umask 077` means that only you can read the files you make in this window. `openssl rand` takes the token from the
+random source of your computer; do not think one up yourself. `header.txt` holds the line that goes with each question.
+Neither file belongs in a mail or in a repository. Without `openssl`, `nxdb snapshot new-token` prints a token that is
+just as random.
 ::::
 
 ::::step Start the server
@@ -131,7 +131,8 @@ nxdb snapshot create notes shared --label notes-2026-12 --key-dir keys
 ```
 
 The folder `keys` holds your private key and stays with you. The *public key* is the long word in the answer. Everyone
-may see it; it lets others check your signature. The folder `shared` is what you give away. The server's log is not in it.
+may see it; it lets others check your signature. The folder `shared` is what you give away. The server's log is not in
+it.
 ::::
 
 ::::step Take the copy over and check it
@@ -203,7 +204,8 @@ curl --cacert cert.pem -H @header.txt "https://127.0.0.1:18932/v1/snapshot/query
 
 The answer is the same as before. For a real second computer three things change. In the certificate stands the name or
 address under which the others reach yours. After `--addr` stands your address in the network. And the others get
-`cert.pem`, but never `key.pem`. Stop the server with Ctrl+C when you are done.
+`cert.pem`, but never `key.pem`. On such an address the server also insists on a token of at least 16 characters; the one
+from step 1 is long enough. Stop the server with Ctrl+C when you are done.
 ::::
 
 :::honest What this tutorial leaves out

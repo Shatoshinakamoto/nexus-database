@@ -13,8 +13,9 @@ lab: nxdb-serve-snapshot
 :::plain What this page is
 HTTP is the way a browser talks to a web site, and other programs can use it too. `nxdb` has two servers that speak it.
 `nxdb serve` keeps your store and answers questions about it. `nxdb snapshot serve` hands out a frozen copy, which you
-can sign. A *route* is one address of a server together with what you may do there: `GET` asks for something, `POST` sends something.
-This page lists every route. To set a server up step by step, take the [tutorial](../tutorials/snapshot-http-server.html).
+can sign. A *route* is one address of a server together with what you may do there: `GET` asks for something, `POST`
+sends something. This page lists every route. To set a server up step by step, take the
+[tutorial](../tutorials/snapshot-http-server.html).
 :::
 
 | | `nxdb serve` | `nxdb snapshot serve` |
@@ -41,6 +42,10 @@ Authorization: Bearer PUT-A-LONG-RANDOM-TOKEN-HERE
 | Main token | environment, `NXDB_SERVE_TOKEN` | everything, also publish. The log calls it `admin` | 120 requests a minute |
 | Reader token | environment, `NXDB_SERVE_READER_TOKEN`; must differ from the main one | everything but the routes marked "main" | 600 requests a minute |
 | Tenant token | a [tenants file](doc:docs/files/nxdb-serve-tenants.md), as a hash | the store routes only, and only in the folder of its tenant | set in the file |
+
+On an address that other computers can reach, the main and the reader token must have at least 16 characters. On
+`127.0.0.1` the server only warns about a shorter one. It cannot see how long a tenant's token is, because the file holds
+just the hash. `nxdb serve-tenants digest`, which makes that hash, warns about a short one.
 
 `--token` puts the main token on the command line, where other users of the computer can see it. Use it for tests only.
 The examples below read the header line from a file, so that the token does not show in the list of programs. On Linux
@@ -77,6 +82,8 @@ given answers 404.
 | `POST /v1/bodies` | main, reader | `--embodied` | Takes one signed notice |
 | `GET /v1/reputation/{node key}` | main, reader | `--embodied` | Counts of finished and disputed tasks of one machine |
 | `POST /v1/reputation` | main | `--embodied` | Reports the outcome of one task |
+| `GET /v1/embodied/gaps` | main, reader | `--embodied` | What agents could not do, once at least 3 different keys reported it |
+| `POST /v1/embodied/gaps` | main, reader | `--embodied` | Takes one such report |
 | `GET /v1/receipt-heads` | main, reader | `--receipt-log-key HEX` | The newest signed state of a receipt log |
 | `POST /v1/receipt-heads` | main | `--receipt-log-key HEX` | Takes a newer state, with proof that it only grew |
 | `GET /v1/revocations` | main, reader | `--revocations-key HEX` | The signed list of keys that no longer count |
@@ -180,8 +187,9 @@ curl -H @header.txt http://127.0.0.1:8787/v1/revocations
 ```
 
 A fresh server knows little, so most lists are empty. `min_reporters` and `min_publishers` say how many different keys
-must agree before something shows; `--warn-k` sets it, from 3 to 1000. The two addresses with a hash take it whole. In
-place of `PACK-SHA256` put the long word after `sha256`, in place of `NODE-KEY` a machine's public key:
+must agree before something shows; `--warn-k` sets it, from 3 to 1000. A vote or a new list of revoked keys counts from
+the next request on. The two addresses with a hash take it whole. In place of `PACK-SHA256` put the long word after
+`sha256`, in place of `NODE-KEY` a machine's public key:
 
 ```sh
 curl -H @header.txt -o got.pack http://127.0.0.1:8787/v1/packs/PACK-SHA256
@@ -197,6 +205,36 @@ curl -H @header.txt http://127.0.0.1:8787/v1/reputation/NODE-KEY
 A pack can carry a second signature, made to hold against quantum computers. Start the server with `NEXUS_REQUIRE_PQ=1`
 in its environment if it should take only such packs. Any other pack then gets `pq_required`.
 
+### Examples: what agents could not do
+
+A *gap* is something an agent wanted to do in a program and had no skill for. Many machines can report their gaps to one
+server, so that you see which skill is missing most. In place of `REPORTER-KEY` put 64 characters of 0-9 and a-f, for
+example the public key of the machine:
+
+```sh
+curl -H @header.txt \
+  -d '{"kind":"cannot_do","app":"notes","intent":"print","reporter_key":"REPORTER-KEY","count":2}' \
+  http://127.0.0.1:8787/v1/embodied/gaps
+curl -H @header.txt http://127.0.0.1:8787/v1/embodied/gaps
+```
+
+```json title="answers"
+{"accepted":true,"reporters":1}
+{"gaps":[]}
+```
+
+One report is not enough to show up. After two more keys had reported the same with the counts 4 and 6, the list said:
+
+```json title="answer"
+{"gaps":[{"app":"notes","intent":"print","kind":"cannot_do","median_count":4,"reporters":3}]}
+```
+
+`median_count` is the one in the middle when the counts are sorted, and with an even number of reports the larger of the
+two in the middle. A new report from a key replaces its older one.
+`--warn-k` does not change the 3. Take the list as a hint and not as proof.
+`nxdb body gap reports` prints the gaps of a body, but not in this form: add `reporter_key` and `count`, and leave
+`app_version` out.
+
 What the other `POST` routes take:
 
 | Route | Body | At most |
@@ -205,6 +243,7 @@ What the other `POST` routes take:
 | `/v1/packs/{sha256}/votes` | `pack`, `app_version`, `ok`, `fail`, `signed_at`, `voter`, `signature` | 4 KiB, 120 votes an hour for each token |
 | `/v1/bodies` | `advert` and `sig`, as `nxdb body advert` prints them | 8 KiB of advert, 120 an hour for each token |
 | `/v1/reputation` | `op` (`outcome`, `logged`, `dispute` or `witness`), `node`, `task` and the values of that kind | 256 KiB |
+| `/v1/embodied/gaps` | `kind` (`cannot_do`, or `a11y` for controls without a name), `app`, `intent` (a kind of skill such as `print`; for `a11y` also `a11y`), `reporter_key`, `count` from 1 to 100,000 | 256 KiB, 50 a day for each reporter key |
 | `/v1/receipt-heads` | a signed log state with its proof | 64 KiB |
 | `/v1/revocations` | a signed list | 8 MiB |
 
@@ -225,13 +264,14 @@ curl -H "Authorization: Bearer wrong" http://127.0.0.1:8787/v1/snapshot/query
 |---|---|---|
 | 400 | `invalid json`, `bad question`, `out of range`, `invalid query encoding` | The question is not in the form described above |
 | 400 | `invalid partition name`, `range not readable` | Wrong name; a range that is empty, too long or outside the file, or no such file |
-| 400 | `malformed request line`, `malformed header`, `truncated header`, `truncated body`, `transfer-encoding not supported` | The request itself is broken, or sent in pieces (*chunked*) |
-| 400 | `bad_pack`, `irreversible_step`, `pq_required`, `bad_id`, `bad_vote`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_head`, `bad_list`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
+| 400 | `malformed request line`, `malformed header`, `unreadable header`, `truncated header`, `truncated body`, `transfer-encoding not supported` | The request itself is broken, or sent in pieces (*chunked*) |
+| 400 | `bad_pack`, `irreversible_step`, `recipe_has_values_or_bad_step`, `needs_consent`, `consent_not_share`, `consent_expired`, `pq_required`, `bad_id`, `bad_vote`, `bad_app`, `bad_kind`, `bad_filter`, `bad_advert`, `bad_event`, `bad_node`, `bad_task`, `bad_gap`, `bad_head`, `bad_list`, `list_from_future`, `wrong_key`, `not_independent`, `receipt_mismatch` and other words with `bad_` | What was sent to the pack, machine or receipt routes is refused |
 | 401 | `unauthorized` | No token, or a wrong one |
 | 403 | `forbidden` | This token may not do that |
 | 403 | `own_pack`, `revoked` | A vote for your own pack, or a key that was called back |
 | 404 | `not found`, `partition not found`, `not_found`, `unknown_task`, `no list held` | No such address, file, pack or task. Also a known address with the wrong method |
 | 409 | `stale_vote`, `stale_advert`, `stale_list`, `limit_reached`, `rollback`, `inconsistent` | It does not fit what the server already has, for example an older list |
+| 409 | `daily_cap_exceeded` | This reporter key has sent 50 gaps today |
 | 409 | `already_recorded`, `receipt_reused`, `not_done`, `already_disputed`, `dispute_closed`, `already_witnessed`, `witness_limit`, `log_not_configured`, `head_not_witnessed` | From `POST /v1/reputation`: this step was done before, comes too early or too late, or needs a receipt log that the server does not know |
 | 413 | `header too large`, `body too large`, `too_large` | Over the limits below |
 | 429 | `rate limit exceeded`, `vote budget exceeded`, `advert budget exceeded` | Too many requests with this token; wait |
@@ -255,9 +295,10 @@ the seconds a slow sender gets for each piece. Each connection carries one reque
 (`Connection: close`). The server sends no headers for web pages of other sites, so a browser page cannot use it
 directly.
 
-**The log.** `audit.jsonl` in the store folder gets one line for each request that was read, also for a refused token:
-time, method, path, kind of token and status. The question is not in it. `nxdb serve-audit verify notes/audit.jsonl`
-checks the chain of hashes between the lines.
+**The log.** `audit.jsonl` in the store folder gets one line for each request, also for a refused token or a request
+that the server could not read: time, method, path, kind of token and status. The question, the part of an address after
+`?` and the address of the caller are not in it. Connections turned away with `server busy` are counted together, in at
+most one line every 10 seconds. `nxdb serve-audit verify notes/audit.jsonl` checks the chain of hashes between the lines.
 
 ## nxdb snapshot serve: every route
 
@@ -266,8 +307,10 @@ nxdb snapshot serve shared
 ```
 
 At the start it checks every file against the list in the snapshot and prints a report. Then it prints one line on the
-error channel for each request it could read, with the reader's name if there is one. Who may call the routes is the same
-for all: every program on this computer, or with `--users FILE` everyone with a token from that file.
+error channel for each request: time, address, reader's name, method, route, status, size and duration. Requests that it
+could not read are there too. Connections it turned away because it was full are only counted, in at most one line every
+10 seconds. Who may call the routes is the same for all: every program on this computer, or with `--users FILE` everyone
+with a token from that file.
 
 | Route | Answer |
 |---|---|
@@ -315,7 +358,8 @@ nxdb snapshot new-token
 ```
 
 Give the token to the reader. Put the line into a file, with the reader's name in place of `NAME`, one line for each.
-The file holds only the hash of the token. Start with `nxdb snapshot serve shared --users users.txt`. A reader sets
+The file holds only the hash of the token. On Linux and on a Mac the server refuses a file that other accounts can
+change; `chmod 600 users.txt` helps. Start with `nxdb snapshot serve shared --users users.txt`. A reader sets
 `NXDB_SNAPSHOT_TOKEN` before `nxdb snapshot pull` or `query`, or sends the same `Authorization` line as above. With
 `--public` the server refuses to start without that file.
 
@@ -356,7 +400,8 @@ curl http://127.0.0.1:8457/v1/snapshot/files/router.nxdbp
 | 503 | `router_unreadable`, `busy` |
 
 :::secure How it is kept safe
-- `nxdb serve` does not start without a token and compares tokens without giving hints through timing (CWE-208).
+- `nxdb serve` does not start without a token. On an address that others can reach, it refuses a short main or reader
+  token (CWE-521). It compares tokens without giving hints through timing (CWE-208).
 - Without encryption both servers listen on your own computer only (CWE-319). `nxdb serve` speaks TLS 1.3.
 - A tenant's folder comes from the token, never from the request (CWE-639).
 - `POST /v1/snapshot/query`, `/v1/query` and `/v1/context` refuse values they do not know, and every size and number has

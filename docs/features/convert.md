@@ -25,6 +25,11 @@ nxdb convert import <file> <out.nxdbp>  # detect, split, store
 nxdb convert export <in.nxdbp> <file>   # rebuild; deleted again if its SHA-256 differs from the source
 nxdb convert tensor <in.nxdbp> <name>   # one tensor's bytes to stdout (verified chunks only)
 ```
+`export` and `tensor` also read the partitions that the image and adapter stores make
+([image-vision-stores.md](image-vision-stores.md)); those name a tensor's segment `t/<name>`, `convert import` names it `tensor/<name>`. The
+stores themselves take only their own layout: rebuild the file with `convert export` and import that. A tensor whose name
+cannot be a segment name (a space, for example) is found by its real name.
+
 Export never overwrites. Tensor names for zip entries use `:` for `/` (`a/data/0` is `a:data:0`).
 
 ## Safety

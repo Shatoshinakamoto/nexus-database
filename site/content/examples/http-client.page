@@ -88,9 +88,10 @@ exit code 1.
 
 ## Over https
 
-The server speaks without encryption only inside one computer. For every other address it needs a certificate, and this
-program needs `https`. The last step of [Serve a store](../tutorials/snapshot-http-server.html) shows how to make the
-two files `cert.pem` and `key.pem` yourself. The program trusts such a certificate only when you name its file:
+The server speaks without encryption only inside one computer. For every other address it needs a certificate and, if
+others can reach that address, a token of at least 16 characters. This program then needs `https`. The last step of
+[Serve a store](../tutorials/snapshot-http-server.html) shows how to make the two files `cert.pem` and `key.pem`
+yourself. The program trusts such a certificate only when you name its file:
 
 ```sh
 nxdb serve notes --addr 127.0.0.1:18932 --tls-cert cert.pem --tls-key key.pem

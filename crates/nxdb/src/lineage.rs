@@ -37,7 +37,7 @@
 //     root to equal the recorded root. Every chunk read afterwards is verified against that partition's manifest.
 //   - Kinship check (measured 2026-11-29 in nexus-engine: unrelated parents with weight cosine 0.45 gave 0/8
 //     answers): sources must agree on shapes, and their sampled weight cosine must reach 0.8 (the engine's
-//     KINSHIP_MIN); a source with no comparable tensor is unrelated (fail closed).
+//     KINSHIP_MIN); a source with no comparable tensor is refused as not comparable (fail closed).
 //   - No paths in records (CWE-200, CWE-22): sources are named by model root and partition root, never by path;
 //     partition paths come from the allow-list pattern; the lineage text is capped at 16 MiB and strict-parsed.
 //   - Writes go to a new folder, removed on any failure; partitions are published no-clobber (partition.rs).
@@ -667,7 +667,16 @@ fn kinship_all(ms: &[Model]) -> Result<Vec<KinshipRec>, String> {
     let mut out = Vec::new();
     for (i, m) in ms.iter().enumerate().skip(1) {
         let (c, n) = kinship(&ms[0], m);
-        if n == 0 || c < KINSHIP_MIN {
+        // SECURITY: nothing could be compared, so it is unknown whether the source is related: refuse (fail closed,
+        // CWE-636), but do not call it unrelated, because no weight was looked at.
+        if n == 0 {
+            return Err(format!(
+                "cannot tell whether source {i} is related to source 0: no tensor could be compared. The check reads \
+                 attn_output.weight and ffn_down.weight as F32, F16 or BF16; compressed (quantised) files cannot be \
+                 compared. Import the F16 or BF16 files of the same models, combine those and compress the result"
+            ));
+        }
+        if c < KINSHIP_MIN {
             return Err(format!(
                 "source {i} is unrelated to source 0 (weight cosine {c:.2} over {n} tensors, need {KINSHIP_MIN}): combine only models of the same parent"
             ));
@@ -1918,6 +1927,19 @@ mod tests {
                 .map(|c| bf16_to_f32(u16::from_le_bytes([c[0], c[1]])))
                 .collect(),
         }
+    }
+
+    /// B8 of the findings of 2026-12-22: when no tensor can be compared, that is what the message says.
+    #[test]
+    fn sources_that_cannot_be_compared_are_refused_without_calling_them_unrelated() {
+        let d = tmp("no-compare");
+        let e1 = model(&d, "e1", &[], &globals(1), T_F32, None);
+        let e2 = model(&d, "e2", &[], &globals(5), T_F32, None);
+        let caps = GrowthCaps::default();
+        let e = merge_linear(&[&e1, &e2], &[1.0, 1.0], &d.join("m"), &open_lim(&caps)).unwrap_err();
+        assert!(e.contains("could be compared") && !e.contains("is unrelated"), "{e}");
+        assert!(!d.join("m").exists());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

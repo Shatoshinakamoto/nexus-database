@@ -74,7 +74,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Tier state file in a store folder.
 pub const TIERS_FILE: &str = "tiers.nxdbt";
@@ -841,22 +841,100 @@ impl UseTally {
     /// Counts one query: every partition it selected (read, listed or unreadable) is used once. Cost: a hash lookup
     /// per selected partition.
     pub fn add(&mut self, r: &QueryReport) {
+        let used: BTreeSet<String> = r
+            .order
+            .iter()
+            .chain(&r.partitions_unreadable)
+            .filter_map(|s| self.shard_file.get(s).cloned())
+            .collect();
+        self.add_files(used.iter().map(String::as_str));
+    }
+
+    /// Counts one question that used these partition files (each name once).
+    fn add_files<'a>(&mut self, files: impl IntoIterator<Item = &'a str>) {
         self.queries += 1;
-        let mut seen = BTreeSet::new();
-        for s in r.order.iter().chain(&r.partitions_unreadable) {
-            if let Some(f) = self.shard_file.get(s) {
-                if seen.insert(f) {
-                    let e = self.counts.entry(f.clone()).or_insert((0, 0));
-                    e.0 = e.0.saturating_add(1);
-                    e.1 = self.queries;
-                }
-            }
+        for f in files {
+            let e = match self.counts.get_mut(f) {
+                Some(e) => e,
+                None => self.counts.entry(f.to_string()).or_insert((0, 0)),
+            };
+            e.0 = e.0.saturating_add(1);
+            e.1 = self.queries;
         }
     }
 
     /// Queries counted so far.
     pub fn queries(&self) -> u64 {
         self.queries
+    }
+}
+
+/// Questions after which a program that stays open writes its use counts.
+const USES_FLUSH_AFTER: u64 = 64;
+/// Longest time between two such writes, and the pause after one that failed.
+const USES_FLUSH_EVERY: Duration = Duration::from_secs(60);
+/// How long a command that is about to end waits for another editor before it gives up its counts.
+pub const USES_WAIT: Duration = Duration::from_millis(250);
+
+/// The use counts of one open store that writes them itself ([`Store::count_uses`]).
+///
+/// Security: memory is bounded by the number of partitions (CWE-400). A write takes the store's edit lock without
+/// waiting, so that counting never holds up an answer; counts that could not be written are kept and tried again.
+pub struct UseLog {
+    dir: PathBuf,
+    tally: UseTally,
+    /// When a write was last tried, and whether it failed.
+    last: Instant,
+    failed: bool,
+}
+
+impl UseLog {
+    /// An empty log for the store folder `dir`.
+    pub(super) fn new(dir: &Path) -> UseLog {
+        UseLog {
+            dir: dir.to_path_buf(),
+            tally: UseTally {
+                shard_file: HashMap::new(),
+                queries: 0,
+                counts: BTreeMap::new(),
+            },
+            last: Instant::now(),
+            failed: false,
+        }
+    }
+
+    /// Counts one question that used the partition files `files`, and writes the counts when it is time.
+    pub(super) fn note<'a>(&mut self, files: impl IntoIterator<Item = &'a str>) {
+        self.tally.add_files(files);
+        let waited = self.last.elapsed() >= USES_FLUSH_EVERY;
+        if waited || (!self.failed && self.tally.queries >= USES_FLUSH_AFTER) {
+            // A failure (another editor, a folder that cannot be written) is tried again after USES_FLUSH_EVERY.
+            let _ = self.flush(Duration::ZERO);
+        }
+    }
+
+    /// Writes the counts now, waiting at most `wait` for another editor. A store without tiers has no use for them:
+    /// they are dropped, and no file is made.
+    ///
+    /// # Errors
+    /// As for [`flush_uses`]; the counts are kept.
+    pub(super) fn flush(&mut self, wait: Duration) -> Result<(), String> {
+        self.last = Instant::now();
+        if self.tally.queries > 0 && self.dir.join(TIERS_FILE).is_file() {
+            let written = flush_uses_within(&self.dir, &self.tally, wait);
+            self.failed = written.is_err();
+            written?;
+        }
+        self.tally.queries = 0;
+        self.tally.counts.clear();
+        Ok(())
+    }
+}
+
+impl Drop for UseLog {
+    fn drop(&mut self) {
+        // The program ends or closes the store: the last chance. Nobody is left to tell when it fails.
+        let _ = self.flush(Duration::ZERO);
     }
 }
 
@@ -870,6 +948,11 @@ pub struct FlushReport {
 
 /// Adds a tally to `tiers-uses.json` (under the store's edit lock; atomic replace).
 pub fn flush_uses(dir: &Path, t: &UseTally) -> Result<FlushReport, String> {
+    flush_uses_within(dir, t, Duration::from_secs(5))
+}
+
+/// [`flush_uses`], waiting at most `wait` for another editor of the store.
+pub fn flush_uses_within(dir: &Path, t: &UseTally, wait: Duration) -> Result<FlushReport, String> {
     if t.queries == 0 {
         return Ok(FlushReport {
             queries: 0,
@@ -877,7 +960,7 @@ pub fn flush_uses(dir: &Path, t: &UseTally) -> Result<FlushReport, String> {
             bytes_written: 0,
         });
     }
-    let _lock = edit::lock_once(dir)?;
+    let _lock = edit::lock_once_within(dir, wait)?;
     let mut u = Uses::load(dir)?;
     let base = u.queries;
     for (n, (c, last)) in &t.counts {
@@ -1268,7 +1351,12 @@ pub struct SealReport {
 /// What an apply / move did.
 #[derive(Debug, Clone, Serialize)]
 pub struct ApplyReport {
-    pub queries: u64,
+    /// Questions counted so far; left out for `move`, which does not look at the counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queries: Option<u64>,
+    /// Whose questions the plan rests on ([`USES_COUNTED`]); left out for `move`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uses_counted: Option<&'static str>,
     pub moves: Vec<MoveResult>,
     pub done: usize,
     pub refused: usize,
@@ -1303,7 +1391,7 @@ struct Ctx {
 
 impl Ctx {
     fn load(dir: &Path) -> Result<Ctx, String> {
-        let st = TierState::load(dir)?.ok_or("the store has no tiers: run `nxdb store tiers <store> init` first")?;
+        let st = TierState::load(dir)?.ok_or(NO_TIERS)?;
         // Edit-only open: committed roots and partition files without the word models (cheap, NXDB-38b).
         let store = Store::open_inner(dir, 0, SlicedUse::OneShot, false)?;
         if store.router_format != super::ROUTER_FORMAT {
@@ -1498,7 +1586,7 @@ pub struct ClaimReport {
 /// Security: the person's explicit word is needed before anything in the folders can be removed (CWE-459, NIST AC-3).
 pub fn claim(dir: &Path) -> Result<ClaimReport, String> {
     let _lock = edit::lock(dir)?;
-    let st = TierState::load(dir)?.ok_or("the store has no tiers")?;
+    let st = TierState::load(dir)?.ok_or(NO_TIERS)?;
     let (warm, arch) = (st.warm_folder(dir), st.archive_folder(dir));
     for f in [&warm, &arch] {
         if let Folder::Other(p) = f {
@@ -1525,7 +1613,7 @@ pub fn claim(dir: &Path) -> Result<ClaimReport, String> {
 /// Changes the policy.
 pub fn set_policy(dir: &Path, policy: Policy) -> Result<TierState, String> {
     let _lock = edit::lock(dir)?;
-    let mut st = TierState::load(dir)?.ok_or("the store has no tiers")?;
+    let mut st = TierState::load(dir)?.ok_or(NO_TIERS)?;
     st.policy = policy;
     st.save(dir)?;
     Ok(st)
@@ -1543,7 +1631,8 @@ pub fn plan(dir: &Path) -> Result<ApplyReport, String> {
 }
 
 /// Plans moves from the use counts and does them (charging the wear ledger; refused over budget), then resets the
-/// `recent` counts so a promotion needs fresh use.
+/// `recent` counts so a promotion needs fresh use. A partition whose move was refused (the budget of the day, a folder
+/// that is not connected) keeps its count, so the next apply tries again.
 pub fn apply(dir: &Path, opts: &MoveOptions) -> Result<ApplyReport, String> {
     let _lock = edit::lock(dir)?;
     let mut cx = Ctx::load(dir)?;
@@ -1553,11 +1642,15 @@ pub fn apply(dir: &Path, opts: &MoveOptions) -> Result<ApplyReport, String> {
     let mut moves = plan_moves(&cx.st.policy, uses.queries, &views, &uses.parts);
     moves.sort_by(|a, b| a.file.cmp(&b.file));
     let mut rep = execute(&mut cx, moves, opts)?;
-    rep.queries = uses.queries;
+    rep.queries = Some(uses.queries);
+    rep.uses_counted = Some(USES_COUNTED);
     if !opts.dry_run {
         let mut u = uses;
-        for r in u.parts.values_mut() {
-            r.recent = 0;
+        let refused: BTreeSet<&str> = rep.moves.iter().filter(|m| !m.done).map(|m| m.file.as_str()).collect();
+        for (file, r) in u.parts.iter_mut() {
+            if !refused.contains(file.as_str()) {
+                r.recent = 0;
+            }
         }
         rep.state_bytes_written += u.save(dir)?;
     }
@@ -1631,7 +1724,8 @@ fn execute(cx: &mut Ctx, moves: Vec<Move>, opts: &MoveOptions) -> Result<ApplyRe
         })
         .collect();
     let mut rep = ApplyReport {
-        queries: 0,
+        queries: None,
+        uses_counted: None,
         moves: Vec::new(),
         done: 0,
         refused: 0,
@@ -2020,7 +2114,7 @@ pub fn detach(dir: &Path, archive: &str, to_dir: &Path) -> Result<AttachReport, 
         return Err("archive names look like a000001.nxar".into());
     }
     let _lock = edit::lock(dir)?;
-    let mut st = TierState::load(dir)?.ok_or("the store has no tiers")?;
+    let mut st = TierState::load(dir)?.ok_or(NO_TIERS)?;
     let rec = st.seal(archive).ok_or("no such archive in this store")?.clone();
     if !rec.attached {
         return Err("the archive is already detached".into());
@@ -2082,7 +2176,7 @@ pub fn detach(dir: &Path, archive: &str, to_dir: &Path) -> Result<AttachReport, 
 /// Errors: refused while the archive is attached, and while partitions are only in it: they would be lost.
 pub fn deleted(dir: &Path, archive: &str) -> Result<SealRec, String> {
     let _lock = edit::lock(dir)?;
-    let mut st = TierState::load(dir)?.ok_or("the store has no tiers")?;
+    let mut st = TierState::load(dir)?.ok_or(NO_TIERS)?;
     let only = st.only_in(archive);
     let i = st
         .seals
@@ -2205,6 +2299,14 @@ pub fn attach(dir: &Path, file: &Path, ledger: Option<&Path>) -> Result<AttachRe
     })
 }
 
+/// Said wherever use counts decide or are shown: a partition that only an uncounted program reads looks unused.
+pub const USES_COUNTED: &str = "questions of `nxdb store query` and of commands started with --count-uses (compose, \
+     explain, compose-batch, sweep-slices, serve, mcp); a partition that only other programs read looks unused";
+
+/// What a command says when the store was never given tiers.
+pub const NO_TIERS: &str =
+    "the store has no tiers: run `nxdb store tiers <store> init --warm DIR --archive DIR` first";
+
 /// Tier summary.
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusReport {
@@ -2216,6 +2318,8 @@ pub struct StatusReport {
     pub archive_folder: String,
     pub policy: Policy,
     pub queries: u64,
+    /// Whose questions `queries` counts ([`USES_COUNTED`]).
+    pub uses_counted: &'static str,
     pub hot: (usize, u64),
     pub warm: (usize, u64),
     pub archive: (usize, u64),
@@ -2245,6 +2349,7 @@ pub fn status(dir: &Path) -> Result<StatusReport, String> {
         archive_folder: cx.st.archive_folder(dir).word(),
         policy: cx.st.policy.clone(),
         queries: uses.queries,
+        uses_counted: USES_COUNTED,
         hot,
         warm,
         archive: arch,
@@ -2255,6 +2360,8 @@ pub fn status(dir: &Path) -> Result<StatusReport, String> {
 /// Result of a full check.
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyReport {
+    /// True when nothing in `errors`: every partition and archive that could be looked at is as committed.
+    pub ok: bool,
     pub warm_checked: usize,
     pub archives_checked: usize,
     pub archives_detached: usize,
@@ -2272,6 +2379,7 @@ pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
     let t0 = Instant::now();
     let cx = Ctx::load(dir)?;
     let mut rep = VerifyReport {
+        ok: false,
         warm_checked: 0,
         archives_checked: 0,
         archives_detached: 0,
@@ -2322,6 +2430,7 @@ pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
             Err(e) => rep.errors.push(e),
         }
     }
+    rep.ok = rep.errors.is_empty();
     rep.ms = t0.elapsed().as_secs_f64() * 1e3;
     Ok(rep)
 }
@@ -2363,8 +2472,11 @@ mod tests {
         (d.join("store"), d)
     }
 
+    /// Documents that hold all words of `q` in a row, not the ones that a query names for a shorter run of them.
     fn found(st: &Store, q: &str) -> Vec<u64> {
-        st.query(q, 8, 4, 8, true).matches.iter().map(|m| m.id).collect()
+        let r = st.query(q, 8, 4, 8, true);
+        let whole = r.path != "span" || r.span_words == q.split_whitespace().count();
+        r.matches.iter().filter(|_| whole).map(|m| m.id).collect()
     }
 
     fn policy() -> Policy {
