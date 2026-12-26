@@ -653,7 +653,8 @@ fn a_late_usage_error_shows_the_help_of_its_command() {
     let st = small_store(&t);
     let (_, _, led) = with_tiers(&t, &st);
     let router = st.join("router.nxdbp");
-    let token = "0123456789abcdef0123456789abcdef";
+    let token = "t".repeat(32);
+    let token = token.as_str();
     let serve = ["serve", s(&st), "--packs", "--addr", "127.0.0.1:0", "--token", token, "--warn-k", "2"];
     let cases: [(&[&str], &str); 4] = [
         (&["store", "tiers", s(&st), "apply"], "--wear-ledger"),
