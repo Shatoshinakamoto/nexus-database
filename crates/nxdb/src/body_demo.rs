@@ -38,7 +38,7 @@ use crate::body_atlas::Action;
 use crate::body_receipts::{now_ms, printable};
 use crate::body_records::{get_as, to_value, RecSet, RecordsView};
 use crate::body_saga::{keep, kept_bytes, Kept};
-use crate::body_skills::{check_name, text_beside, Compiled, Typing};
+use crate::body_skills::{Compiled, Typing, WayStep};
 use crate::body_vault::Vault;
 
 /// Demo records (listed in `body_saga::SAGA_FILE_KINDS`: the steps are kept bytes).
@@ -224,15 +224,15 @@ fn load(body: &Body, id: &str) -> Result<Option<(DemoRec, Vec<SanitizedStep>)>, 
     Ok(Some((rec, steps)))
 }
 
-/// Records a demo's steps as proven atlas transitions and compiles skill `skill_name` from its first to its last
-/// state (one success needed, as embodb). The states must already be in the body's atlas. `typing` says what happens to
+/// Records a demo's steps as proven atlas transitions and makes skill `skill_name` of exactly these steps, also when the
+/// atlas knows a shorter way. The states must already be in the body's atlas. `typing` says what happens to
 /// text that was typed on those screens at another time and that the demo does not hold ([`Typing`]); the answer names what
 /// the skill leaves out.
 ///
 /// # Errors
 /// `bad_demo`, `unknown_demo`, `store`, atlas errors (`unknown_state`, `cross_app`, `bad_action`), skill errors
-/// (`bad_name`, `skill_exists`, `typing_left_out` with [`Typing::Ask`], `no_route`, ...), journal errors. The first three
-/// skill errors come before anything is recorded, so a compile that is tried again does not count the demo twice.
+/// (`bad_name`, `skill_exists`, `typing_left_out` with [`Typing::Ask`], `too_long`, `already_there`), journal errors. All
+/// but the last come before anything is recorded, so a compile that is tried again does not count the demo twice.
 pub fn compile_to_skill(
     body: &mut Body,
     demo_id: &str,
@@ -244,21 +244,8 @@ pub fn compile_to_skill(
     if steps.is_empty() {
         return Err("bad_demo".into());
     }
-    check_name(skill_name)?;
-    if body.skills()?.get(skill_name).is_some() {
-        return Err("skill_exists".into());
-    }
-    let atlas = body.atlas()?;
-    // SECURITY: a skill that would go on without a text is never made without a word (OWASP LLM06).
-    if typing == Typing::Ask && steps.iter().any(|s| text_beside(atlas, &s.from_state, &s.action)) {
-        return Err("typing_left_out".into());
-    }
-    for s in &steps {
-        body.record(&s.from_state, &s.action, &s.to_state, true)?;
-    }
-    let start = steps[0].from_state.clone();
-    let goal = steps[steps.len() - 1].to_state.clone();
-    let made = body.skill_compile_with(skill_name, &start, &goal, 1, None, typing)?;
+    let way: Vec<WayStep> = steps.into_iter().map(|s| (s.from_state, s.action, s.to_state)).collect();
+    let made = body.skill_compile_shown(skill_name, &way, typing)?;
     rec.compiled_skill = Some(skill_name.to_string());
     body.stores_write(vec![RecSet::put(KIND_DEMO, demo_id, to_value(&rec)?)])?;
     Ok(made)

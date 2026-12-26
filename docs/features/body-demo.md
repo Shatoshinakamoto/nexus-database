@@ -16,7 +16,7 @@ Code: `crates/nxdb/src/body_demo.rs`. Records (kind, key -> value):
 
 * `demo_trace` `<demo id>` -> app, steps JSON (embodb's `steps_json` text, kept with `body_saga::keep`), compiled skill name, created time
 
-`compile_to_skill` records each step as a proven transition in the body's screen atlas and calls `Body::skill_compile_with` from the first to the last screen. Its last argument says what happens to text that was typed on one of these screens at another time and that the demo does not hold ([`Typing`](body-skills.md#2-how-it-works)): `Ask` refuses with `typing_left_out`, `Include` and `Skip` answer the steps left out. This refusal, a taken name and a bad one come before anything is recorded, so a compile that is tried again does not count the demo twice. Atlas, skills, vault and demos are one body, so they cannot drift apart across files.
+`compile_to_skill` makes a skill of exactly the steps that were shown, also when the atlas knows a shorter way, and records each step as a proven transition in the body's screen atlas. Its last argument says what happens to text that was typed on one of these screens at another time and that the demo does not hold ([`Typing`](body-skills.md#2-how-it-works)): `Ask` refuses with `typing_left_out`, `Include` and `Skip` answer the steps left out. Every refusal of the skill comes before anything is recorded, so a compile that is tried again does not count the demo twice. Atlas, skills, vault and demos are one body, so they cannot drift apart across files.
 
 Every change goes through `Body::stores_change`: the module reads the current records, decides, and returns the sets
 it wants; the body checks them and writes them as one journal record under the writer lock (all or none).

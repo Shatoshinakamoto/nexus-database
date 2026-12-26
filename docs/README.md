@@ -12,6 +12,7 @@
 | [features/partition-reader-web.md](features/partition-reader-web.md) | Web page and JavaScript module that open a partition file, draw it and check its hashes in the browser |
 | [commands/site-check-pages.md](commands/site-check-pages.md) | `site/tools/check-pages.mjs`: checks a page's commands, links, figures and wording |
 | [files/site-example-programs.md](files/site-example-programs.md) | The Python and Rust programs a reader copies from the site: what they do, options, security |
+| [configuration/gitattributes.md](configuration/gitattributes.md) | `.gitattributes`: the same line ends on every system, and files that git never converts |
 | [configuration/site-tools-package.md](configuration/site-tools-package.md) | `site/tools/package.json`: the pinned packages of the site builder and their check |
 | [configuration/site-vercelignore.md](configuration/site-vercelignore.md) | `site/.vercelignore`: what is not published, and why |
 | [features/site-visual-lab.md](features/site-visual-lab.md) | Visual Lab: labs that run a model taken from the code, with source links, an honest status and a checker |

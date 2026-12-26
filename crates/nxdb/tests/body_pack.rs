@@ -881,6 +881,26 @@ fn a_skill_that_touches_an_app_that_was_not_chosen_stays_here() {
     assert_eq!((rep.skills_added.len(), rep.skills_skipped.len()), (3, 0));
 }
 
+/// The pack `p` with another text of segment `name`, signed again with `key` (envelope v1): what an older version, or
+/// another program with that key, could have written.
+fn resigned(mut p: Pack, name: &str, text: String, key: &ring::signature::Ed25519KeyPair) -> Pack {
+    use sha2::{Digest, Sha256};
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    p.segments.insert(name.to_string(), text);
+    let mut head: body_pack::Head = serde_json::from_str(&p.head).unwrap();
+    let mut leaves = Vec::new();
+    for s in &mut head.segments {
+        let text = &p.segments[&s.name];
+        let sum: [u8; 32] = Sha256::digest(text).into();
+        (s.bytes, s.sha256) = (text.len() as u64, hex(&sum));
+        leaves.push((s.name.clone(), sum));
+    }
+    head.merkle_root = hex(&body_pack::merkle_root(&leaves));
+    p.head = serde_json::to_string(&head).unwrap();
+    p.signature = hex(key.sign(p.head.as_bytes()).as_ref());
+    p
+}
+
 /// NXDB-58.W12: a pack whose skill sends something is signed and valid, but import skips that skill
 /// (`irreversible_step`) and keeps the rest; the atlas still imports.
 #[test]
@@ -899,8 +919,17 @@ fn import_skips_a_skill_with_an_irreversible_step() {
         }
     }
     a.skill_compile("mail-out", &ids[0], &ids[2], 3).unwrap();
+    a.skill_compile("compose", &ids[0], &ids[1], 3).unwrap();
     let (k, _) = keys(&t.0.join("keys"), &da);
     let p = body_pack::export(&a, &apps(), ExportOptions::default(), &k, None).unwrap();
+    // This version keeps such a skill here and names it; the others go.
+    assert_eq!(body_pack::skills_left_out(&a, &apps()).unwrap(), ["mail-out"]);
+    let skills: serde_json::Value = serde_json::from_str(&p.segments["skills"]).unwrap();
+    let names: Vec<_> = skills["skills"].as_array().unwrap().iter().map(|s| &s["skill"]["name"]).collect();
+    assert_eq!(names, ["compose"]);
+    // An older version signed it into the pack.
+    let skills = serde_json::json!({"skills": [a.skills().unwrap().export("mail-out").unwrap()]});
+    let p = resigned(p, "skills", skills.to_string(), &k);
     let pk = vec![body_pack::public_key_hex(&k)];
     let mut b = Body::create(&t.0.join("b")).unwrap();
     let rep = body_pack::import(&mut b, &p, &pk, None, None, OFF).unwrap();
