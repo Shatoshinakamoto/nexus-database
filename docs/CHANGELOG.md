@@ -11,7 +11,7 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `.gitattributes`, `docs/project-memory/` and `scripts/sync_project_memory.py`, which the entry of 2026-12-23 below names, had
   not reached this repository. They are here now. The memory is the public, redacted copy that nexus-engine publishes.
 - **Windows checkouts:** `tests/help_text.rs` failed when Git had written the sources with CRLF. Rust sources now keep LF.
-- Clippy of Rust 1.100 reported 19 uses of `chunks_exact` with a fixed size. They are `as_chunks` now, which the pinned 1.97.0
+- Clippy of Rust 1.99.1 reported 19 uses of `chunks_exact` with a fixed size. They are `as_chunks` now, which the pinned 1.97.0
   also has.
 - Plan row NXDB-20 said that nexus-engine has a module `nxdb_bridge.rs`. It does not, so the row is "partial" again.
 
