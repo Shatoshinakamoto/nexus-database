@@ -1806,13 +1806,14 @@ pub(crate) mod tests {
         st.forget(3).unwrap();
         drop(st);
         assert_eq!(found().as_deref(), Some(text));
-        // A changed copy is refused, and the text says what to connect or bring back when it is not there at all.
+        // A changed copy is refused. When the drive is away, the text says so.
         let copy = tiers::relocate(&dir, &part).unwrap();
         let bytes = std::fs::read(&copy).unwrap();
         std::fs::write(&copy, &bytes[..bytes.len() / 2]).unwrap();
         assert!(research_lookup_dir(&dir, url, false).is_err());
-        std::fs::remove_file(&copy).unwrap();
-        assert!(research_lookup_dir(&dir, url, false).unwrap_err().contains("warm"));
+        std::fs::rename(base.join("warm"), base.join("away")).unwrap();
+        let e = research_lookup_dir(&dir, url, false).unwrap_err();
+        assert!(e.contains("warm") && e.contains("connect"), "{e}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
