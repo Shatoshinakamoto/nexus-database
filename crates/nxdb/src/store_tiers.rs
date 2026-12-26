@@ -2115,16 +2115,14 @@ fn move_one(cx: &mut Ctx, m: &Move, ledger: Option<&Path>) -> Result<(u64, u64, 
     let dest_dir = dest.parent().unwrap_or(Path::new(".")).to_path_buf();
     // SECURITY: a file there that the state does not name, with other content, may be the only copy of another state of this
     // store: it is not replaced without the person's word (CWE-459, NIST CP-9).
-    if m.to == Tier::Warm && cx.st.tier_of(&m.file) != Tier::Warm && !cx.leftover.contains(&m.file) && dest.exists() {
-        if file_root(&dest).as_deref() != Some(root.as_str()) {
-            // `apply` removes such a file only for a partition that is whole in `parts/`.
-            let first = if m.from == Tier::Hot { "" } else { "bring the partition back with `move --to hot`, then " };
-            return Err(format!(
-                "the warm folder holds another file of this name, which this store does not use (`unlisted_warm`), so it \
-                 is left alone. If no other state of the store needs it: {first}`apply --remove-unlisted` removes such \
-                 files"
-            ));
-        }
+    let unknown = cx.st.tier_of(&m.file) != Tier::Warm && !cx.leftover.contains(&m.file);
+    if m.to == Tier::Warm && unknown && dest.exists() && file_root(&dest).as_deref() != Some(root.as_str()) {
+        // `apply` removes such a file only for a partition that is whole in `parts/`.
+        let first = if m.from == Tier::Hot { "" } else { "bring the partition back with `move --to hot`, then " };
+        return Err(format!(
+            "the warm folder holds another file of this name, which this store does not use (`unlisted_warm`), so it is \
+             left alone. If no other state of the store needs it: {first}`apply --remove-unlisted` removes such files"
+        ));
     }
     // The source and its exact size (the charge must be known before writing).
     let (src_path, mut src, len, entry_sha): (Option<PathBuf>, File, u64, Option<String>) = match m.from {
