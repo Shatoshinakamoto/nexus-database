@@ -177,15 +177,22 @@ answer names `warm` under `text_may_remain_in`. A sealed archive that was made w
 The answer then names the archive, and the program prints the steps that remove the text. While the file that holds the
 text lies in the archive itself, `forget` refuses and prints the command that brings the file back first.
 
+**Adding a text.** `nxdb store teach`, `import` and `research-remember` refuse in the same way when the file of that topic is
+in the archive. `nxdb store compact` needs all files in the store folder, so it refuses as long as one is warm or archived.
+
 **Copying or moving a store.** The warm and the archive folder belong to one store. A plain copy of the store folder
 can read them but never changes or deletes anything there. If you moved the store itself to another folder, or if an
-`nxdb` from before 22 December 2026 set up the two folders, say so once, and do it before you move any files.
-The next `apply` then deletes the older copies in the warm folder. Until then nothing is moved to the two folders, and
-older copies in them stay, also those with a text you have forgotten:
+`nxdb` from before 22 December 2026 set up the two folders, say so once, and do it before any other `tiers` command.
+Until then nothing is moved to the two folders, and older copies in them stay, also those with a text you have forgotten:
 
 ```sh
 nxdb store tiers notes claim
 ```
+
+`verify` lists older copies in the warm folder: under `outdated_warm` those that the store still knows, and under
+`unlisted_warm` those that it had lost track of. `claim` lists the second kind, too. The next `apply` deletes each one
+whose file is in the store folder. If you moved a store with an `nxdb` from before 26 December 2026 and then forgot a
+text, run `claim`, `apply` and `verify` once: such a copy could stay there without a word.
 
 ```gen measured head="Moving 60 files of a store|Result"
 Files moved from hot to warm | 37 of 60, so the fast drive held 62 % fewer bytes || 37 of 60 ;; -62 % || docs/research/nxdb56-tiers.md
@@ -212,8 +219,9 @@ not the speed of a slower drive.
 - Age is counted in questions, not in days, and only questions that were counted. `nxdb notebook`, `nxdb store batch` and
   the benchmarks never count. A Rust program of your own counts when it calls `Store::count_uses`. Look at the plan before
   you apply it.
-- A program that stays open writes its counts after every 64 questions, or with the first question after a minute. If you
-  stop `nxdb serve`, also with Ctrl+C, the questions since the last write are not counted.
+- A program that stays open does not write its counts after every question. `nxdb serve` writes them after a minute or after
+  64 questions, so when you stop it, also with Ctrl+C, at most the questions of the last minute are not counted. `nxdb mcp`
+  writes the rest when its input ends; only when it is killed, up to 63 questions are lost.
 - On Windows, moving files worked and the answers stayed the same. Hot and warm were equally fast there, because the
   files were still in memory. A test with empty memory is open. Forgetting a text with these folders, copying or
   moving such a store, and `--count-uses` were tried on Linux only for this page.

@@ -172,7 +172,9 @@ apart, so this is not built in: a remembered page comes back only for its own li
   in the path of a link, or under an ordinary name, passes. So do not store private links.
 - **A very long document is cut off after 1,024 parts**, about 4 million characters. The answer then says
   `"truncated": true`, and the command ends with exit code 1. Its message shows how to find the place where it stopped, so
-  that you can import the rest as a second document. Larger parts, up to `--chunk-chars 12000`, let more in.
+  that you can import the rest as a second document. Larger parts, up to `--chunk-chars 12000`, let more in. If you
+  import the same long file again, the program knows it and does not convert it a second time. The rest is still missing,
+  so the answer and the exit code are the same.
 - One file for each command. Scanned pages without text need text recognition first.
 - The parts are text. Pictures and layout are not kept.
 :::

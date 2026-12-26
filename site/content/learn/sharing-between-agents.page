@@ -4,8 +4,8 @@ description: One agent learns the way through a program. It can hand that knowle
 group: Memory for agents
 order: 60
 status: partial
-status_note: Making, checking and reading packs works from the command line on Linux, and so does the server that collects them. Votes are sent by library code. Making packs with the second signature was not checked on Windows.
-ref: docs/features/body-pack.md, docs/features/embodied-network.md
+status_note: Making, checking and reading packs works from the command line on Linux, and so does the server that collects them. Votes and test reports on single skills are sent by library code. Making packs with the second signature was not checked on Windows.
+ref: docs/features/body-pack.md, docs/features/embodied-network.md, docs/features/body-gaps.md
 ---
 # Sharing experience between agents
 
@@ -101,9 +101,9 @@ A pack is a readable text file, so look through it before you give it away.
 4. An imported skill starts at zero runs, and each step is compared with the real screen when it runs.
 5. A skill with a step on a button called Send, Pay, Delete or the like is left out, with the note
    `irreversible_step`. Such a step in the map of screens is left out too, and `edges_refused` in the answer counts
-   them. A server refuses the whole pack that holds such a skill.
+   them. A server refuses the whole pack if a skill or the map holds such a step.
 6. A name for a screen that came with a pack is marked as borrowed. `--labels` does not pass it on until you name the
-   screen yourself with `nxdb body label`.
+   screen yourself with `nxdb body label`. The command says how many names it left out (`names_left_out`).
 
 ## A server that collects packs
 
@@ -114,8 +114,8 @@ export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
 nxdb serve notes --packs
 ```
 
-`notes` is a store, as in the [first tutorial](../tutorials/quickstart-store.html). In a second terminal, with the
-same token set, publish the pack and list what is there:
+`notes` is a store, as in the [first tutorial](../tutorials/quickstart-store.html). An empty folder works too, with a
+warning, but it has to exist. In a second terminal, with the same token set, publish the pack and list what is there:
 
 ```sh
 curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" --data-binary @notes.pack.json http://127.0.0.1:8787/v1/packs
@@ -139,25 +139,33 @@ curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/pa
 
 `GET /v1/packs/` followed by the full `sha256` gives the file back. Set `NXDB_SERVE_READER_TOKEN` to a second token
 for people who may read and vote, but not publish. The server checks that a pack is whole and signed. It
-refuses a pack with a skill that sends or pays, and a pack from another program that holds a voice sample without the
-speaker's signed consent. The answer names the reason in one word. The map of screens is checked by the program of each
-reader, which leaves out steps on buttons such as Send. Whether to trust the maker is also up to each reader.
+refuses a pack with a step that sends, pays or deletes, in a skill or in the map of screens, and a pack from another
+program that holds a voice sample without the speaker's signed consent. The answer names the reason.
+
+To copy all packs into another folder, put the token in `NXDB_PULL_TOKEN` and run
+`nxdb replica pull-packs copy --from 127.0.0.1:8787`. It checks every pack again. Exit code 1 means that at least one was
+refused or not fetched. Votes and reports are not copied.
 
 | Question to the server | What it answers |
 |---|---|
-| `GET /v1/packs/ID/votes` | How many keys, one for each voting computer, reported that the pack worked or failed, for each version of the app, and a careful score |
+| `GET /v1/packs/ID/votes` | How many votes say that the pack worked or failed, for each version of the app, how many different keys sent them (`reporters`), and a careful score |
 | `GET /v1/pack-warnings` | Packs that worked on one version of an app and now fail on another |
 | `GET /v1/pack-consensus?kind=skills&app=notes` | Skills that several publishers have, and whether they agree on every step |
 
 A **vote** is a signed count such as "five times fine, never failed, on version 1.0". The library has the code that
 signs and sends it; there is no command for it. For each version, a newer vote from the same key replaces the older
-one. The key that signed a pack cannot vote on it.
+one. The key that signed a pack cannot vote on it or report on its skills (see below).
+
+In the score, one key is one voice, however many versions it votes on. If the pack worked on one version and failed on
+another, that is half a voice. A key can hold votes on 32 versions of a pack; one more replaces its own oldest vote.
+`more_versions` counts the versions that the answer leaves out.
 
 A **warning** appears when at least five keys voted on a version and the pack failed for at least half of them, while it
 worked on another version. If this holds for several versions, the warning names the newest one, and 10.0 counts as newer
 than 9.0. A vote with as many failures as successes counts as a failure. In a trial for this page, three keys reported
 success on 1.0 and five reported failure on 2.0. The score fell from 0.438 to 0.137, and the warning came with the fifth
-report. `--warn-k` changes the number five; three is the smallest. The same number holds for the consensus.
+report. `--warn-k` changes the number five; three is the smallest. The same number holds for the consensus and for the two
+lists below.
 
 With `--embodied`, the server also keeps a list of computers that offer to do work, and a **reputation** for each. It
 rises with each finished task that has a receipt in a public log and no complaint. A new computer starts at 0. Only the
@@ -165,40 +173,66 @@ administrator can add results.
 
 If a computer is stolen, its key has to go. Start the server with `--revocations-key` and the public key of the person
 who runs the group. It then takes lists of withdrawn keys that this person signed, and hides these computers from the
-next request on. A list that is not newer than the one it holds is refused, and so is a list dated more than two minutes
-ahead of the server's clock. No `nxdb` command writes such a list.
+next request on. A list that is not newer than the last one, or dated more than two minutes ahead, is refused. No `nxdb`
+command writes such a list.
 
 ### What nobody can do yet
 
-An agent also learns what it could not do. `nxdb body gap list my-agent` shows such *gaps*. With `--embodied`, the
-server collects them, so that a group sees which skill is missing most. Start it with `nxdb serve notes --embodied` and
-report one:
+A body folder also counts what the agent could not do, its *gaps*, once the agent or you note them.
+`nxdb body gap list my-agent` shows them. With `--embodied`, a server collects the gaps of a group, to show which skill is
+missing most:
 
 ```sh
-KEY=$(openssl rand -hex 32)
-curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/embodied/gaps \
-  --data '{"kind":"cannot_do","app":"notes","intent":"print","reporter_key":"'$KEY'","count":2}'
+nxdb serve notes --packs --embodied
+```
+
+Note a gap, print the reports signed with the key of this computer, and send them (the loop needs `jq`):
+
+```sh
+nxdb body gap note my-agent --app notes --intent print --reason no_skill
+nxdb body gap reports my-agent --app notes --app-version 1.0 --key-dir pack-keys > gaps.json
+jq -c '.signed[]' gaps.json | while IFS= read -r report; do
+  curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" --data-raw "$report" http://127.0.0.1:8787/v1/embodied/gaps
+done
 curl -s -H "Authorization: Bearer $NXDB_SERVE_TOKEN" http://127.0.0.1:8787/v1/embodied/gaps
 ```
 
-```json title="both answers"
-{"accepted":true,"reporters":1}
-{"gaps":[]}
+```json title="answers, one line each"
+{"recorded":true,"reporters_needed":5}
+{"recorded":true,"reporters_needed":5}
+{"data":[],"min_reporters":5,"object":"list"}
 ```
 
-The second answer is empty on purpose. A gap is listed only when at least three different reporters sent it, so one
-person's work does not show. After two more reports, with other keys and the counts 4 and 6, the list is:
+Two reports went out: the gap, and a count of the controls without a name. The list is empty on purpose. It shows a gap
+only when at least five keys reported it for the same version of the app, so one person's work does not show. After four
+more keys had reported it, the list was:
 
-```json title="answer after three reporters"
-{"gaps":[{"app":"notes","intent":"print","kind":"cannot_do","median_count":4,"reporters":3}]}
+```json title="answer after five keys"
+{"data":[{"app":"notes","app_version":"1.0","intent":"print","kind":"cannot_do","reporters":5}],"min_reporters":5,"object":"list"}
 ```
 
-`median_count` is the middle one of the counts, so one huge number does not move it much. A newer report from the same
-key replaces the older one, and a key can send 50 reports a day. `intent` is a word from a fixed list, such as `print`,
-`read` or `create_file`; a text of your own is refused.
+A newer report from the same key replaces the older one. A report counts for 90 days, and a key can send 200 a day.
+`intent` is a word from a fixed list, such as `print`, `read` or `create_file`; a text of your own is refused. Without
+`--key-dir` the reports are not signed, and the server refuses them (`bad_gap`).
 
-No `nxdb` command sends these reports. `nxdb body gap reports` prints some, but in the form of another server; this one
-answers `bad_gap` to them.
+### Which pack closes a gap
+
+The same server can say whether a pack now fills the gap. The skill must carry the word, so its maker adds
+`--intent print` to `nxdb body skill compile`, under a new name if the skill exists already. A pack that the server stored
+before 26 December 2026 has to be published again. A computer that tried the skill reports whether it worked in this
+version of the app. The library signs and sends this report; there is no command for it. `GET /v1/embodied/gaps/board`
+shows the result:
+
+```json title="answer after five keys reported success, shortened"
+{"data":[{"app":"notes","app_version":"1.0","intent":"print","reporters":5,"status":"closed",
+  "answers":[{"pack":"b79ace99...","publisher":"763e12b4...","ok_reporters":5,"fail_reporters":0,"closed_since":1798304728729}]}],
+ "min_reporters":5,"object":"list"}
+```
+
+A gap is `closed` when at least five keys say that the skill worked. It is `open` again when at least five say that it
+failed and they are not outnumbered. Votes on the whole pack do not count here: in a
+[simulation](doc:docs/features/body-gaps.md) they closed 13 to 23 of 100 gaps with a skill that does not work. With reports
+that name the skill, this happened to none.
 
 ```gen measured head="Test on a Linux server|Result"
 Sign and write a pack with 3,000 screens and 50 skills | 22.4 to 25.1 thousandths of a second || 22.4 / 31.8 ;; 25.1 / 33.3 || docs/research/nxdb58-packs.md
@@ -220,11 +254,15 @@ agents. A collection from many real people does not exist yet.
   [MCP server](../api/mcp.html) with `--pack-inbox` can the program that runs the model hand in packs. It takes them from
   that one folder, and names the trusted keys itself.
 - The server stores a pack under its own hash and checks it again each time it hands it out (NIST SI-7).
+- Votes and reports are signed (CWE-347), and an old one sent again is refused (CWE-294). The lists show numbers, never
+  the keys of those who reported (CWE-359).
+- A pack, vote or report without the names of its fields is refused, because two programs could read it differently
+  (CWE-436).
 :::
 
 :::honest What it does not do
 - A signature shows who made a pack and that it is unchanged. It does not show that the routes are good.
-- One person can make many keys. Votes, consensus, reputation and the list of gaps are hints, not proof.
+- One person can make many keys. Votes, consensus, reputation, gaps and closed gaps are hints, not proof.
 - The check for buttons such as Send knows English words only and looks at names, so an icon without a name passes.
 - An app update can make a pack useless, because its screens no longer match.
 :::
@@ -235,7 +273,9 @@ agents. A collection from many real people does not exist yet.
   [serve_votes.rs](repo:crates/nxdb/src/serve_votes.rs)
 - Consensus and reputation: [serve_consensus.rs](repo:crates/nxdb/src/serve_consensus.rs),
   [body_reputation.rs](repo:crates/nxdb/src/body_reputation.rs)
-- Gaps and the list of computers: [serve_embodied.rs](repo:crates/nxdb/src/serve_embodied.rs)
+- Gaps: [serve_gaps.rs](repo:crates/nxdb/src/serve_gaps.rs), which pack closes them:
+  [serve_intents.rs](repo:crates/nxdb/src/serve_intents.rs), the list of computers:
+  [serve_embodied.rs](repo:crates/nxdb/src/serve_embodied.rs)
 - The study: [network records, measured](doc:docs/research/nxdb58-network-records.md)
 :::
 

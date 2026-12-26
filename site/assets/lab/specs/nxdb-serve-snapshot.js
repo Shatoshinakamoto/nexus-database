@@ -3,13 +3,15 @@
  * Purpose: Visual Lab spec for sharing a store as a read-only snapshot. It follows `fetch_file` in
  *          crates/nxdb/src/snapshot.rs (a file is asked for in byte ranges of at most `MAX_RANGE`, checked as a
  *          whole and only then kept), `open_remote` and `pull` (one question fetches the partitions it needs, a
- *          full copy fetches all), and the request limit of the server in crates/nxdb/src/snapshot_server.rs.
+ *          full copy fetches all), `HttpSource::request` (a busy server is asked again after a wait), and the request
+ *          limit of the server in crates/nxdb/src/snapshot_server.rs.
  * Inputs:  slider values (size of a partition, partitions a question needs, partitions in the snapshot) cleaned
  *          by ../studio-model.js, and the case (a question, a question with one changed byte, a full copy).
  * Outputs: plain numbers and text for the two lab views. No page access, no network, no imports.
  * Security: pure arithmetic on bounded numbers (CWE-20 handled by the caller); text only (CWE-79).
  * Source of every constant: `MAX_RANGE` (8 << 20 bytes = 8 MiB) in snapshot.rs; `per_ip_per_min` (1,200) in
- *          `ServeCfg::default` and `WINDOW` (60 seconds) in snapshot_server.rs. The second slider stops at 64
+ *          `ServeCfg::default` and `WINDOW` (60 seconds) in snapshot_server.rs; `BUSY_WAIT` (75 seconds) in snapshot.rs.
+ *          The second slider stops at 64
  *          because `snapshot query` in bin/nxdb.rs lets the word-pair sketch pick at most 64 partitions
  *          (`st.query(q, 64, 20, 10, false)`). When none of those holds the words, the store may read up to 32 more
  *          (`DEFAULT_SPAN_READS` in compose.rs); the lab leaves that second try out.
@@ -23,6 +25,8 @@
 const MAX_RANGE_MIB = 8;
 /** `per_ip_per_min` in `ServeCfg::default` (snapshot_server.rs). */
 const PER_ADDRESS_PER_MINUTE = 1200;
+/** `BUSY_WAIT` in snapshot.rs: how long one request may wait in total for a busy server, in seconds. */
+const BUSY_WAIT_S = 75;
 
 /** Writes a whole number with thousands separators, the same on every machine. */
 const num = (v) => v.toLocaleString('en-US');
@@ -36,11 +40,11 @@ export default {
   status: 'opt-in',
   statusNote: 'Separate commands: nxdb snapshot create makes the copy, nxdb snapshot serve offers it on this machine only (127.0.0.1), nxdb snapshot query or pull reads it. --per-ip-per-min N changes the request limit.',
   sources: [
-    { path: 'crates/nxdb/src/snapshot.rs', symbols: ['MAX_RANGE', 'fetch_file', 'fetch_trusted', 'open_remote', 'pull', 'Mirror', 'Trust', 'FetchStats'] },
+    { path: 'crates/nxdb/src/snapshot.rs', symbols: ['MAX_RANGE', 'BUSY_WAIT', 'fetch_file', 'fetch_trusted', 'open_remote', 'pull', 'Mirror', 'Trust'] },
     { path: 'crates/nxdb/src/snapshot_server.rs', symbols: ['per_ip_per_min', 'WINDOW', 'serve_range', 'Limiter', 'ServeCfg'] },
     { path: 'crates/nxdb/src/bin/nxdb.rs', symbols: ['snapshot_cli'] },
   ],
-  formula: 'files = partitions the question needs, or all for a full copy;  range requests = files × ceil(partition size ÷ 8 MiB);  the server refuses request number 1,201 from one address inside one minute',
+  formula: 'files = partitions the question needs, or all for a full copy;  range requests = files × ceil(partition size ÷ 8 MiB);  the server refuses request number 1,201 from one address inside one minute, and the reader waits for the next minute',
   archetype: 'tiers',
   nodes: ['File list', 'Files to fetch', 'Byte ranges', 'Check, then keep'],
   controls: [
@@ -66,17 +70,18 @@ export default {
     const last = p.size - (perFile - 1) * MAX_RANGE_MIB;
     const ranges = files * perFile;
     const data = files * p.size;
-    // Limiter::allow: request number 1,201 of one address inside one window of 60 seconds is refused.
+    // Limiter::take: request number 1,201 of one address inside one window of 60 seconds is refused, with the seconds
+    // until the window ends (Retry-After). HttpSource::request waits that long and asks again, so no file is lost.
     const over = ranges > PER_ADDRESS_PER_MINUTE;
     const changed = mode === 'changed';
     // The changed file is read to its end, fails its check and is thrown away. The others are kept.
     const kept = changed ? files - 1 : files;
 
     const limitState = over ? 'warn' : 'ok';
-    const checkState = changed ? 'bad' : limitState;
+    const checkState = changed ? 'bad' : 'ok';
 
     let limitText;
-    if (over) limitText = `The server takes ${num(PER_ADDRESS_PER_MINUTE)} requests a minute from one address. If these ${num(ranges)} all come within one minute, the rest are refused with code 429, and a file that is refused part-way is not kept.${pull ? ' A copy then stops and leaves nothing behind.' : ''}`;
+    if (over) limitText = `The server takes ${num(PER_ADDRESS_PER_MINUTE)} requests a minute from one address. If these ${num(ranges)} come faster, it answers with code 429, and the reader waits and asks again. It gives up when one request would wait more than ${BUSY_WAIT_S} seconds in all.${pull ? ' Then the copy leaves nothing behind.' : ''}`;
     else limitText = `The server takes ${num(PER_ADDRESS_PER_MINUTE)} requests a minute from one address. These ${num(ranges)} alone stay within that. Before them, the file list, the router and the sketch file are asked for, and those requests count too.`;
 
     let checkText;
@@ -122,7 +127,7 @@ export default {
           text: limitText,
           node: 2,
           state: limitState,
-          kv: [['Requests', num(ranges)], ['Limit per minute', num(PER_ADDRESS_PER_MINUTE)], ['Within the limit', over ? 'not within one minute' : 'yes', over ? 'warn' : 'good']],
+          kv: [['Requests', num(ranges)], ['Limit per minute', num(PER_ADDRESS_PER_MINUTE)], ['Within the limit', over ? 'no, so it takes more than a minute' : 'yes', over ? 'warn' : 'good']],
           meter: {
             title: 'Requests and the limit',
             total: Math.max(ranges, PER_ADDRESS_PER_MINUTE),
@@ -137,23 +142,24 @@ export default {
           text: checkText,
           node: 3,
           state: checkState,
-          kv: [['Files that match', over && !changed ? 'all, if spread over time' : num(kept), checkState === 'ok' ? 'good' : 'warn'], ['Refused and deleted', changed ? 1 : 0, changed ? 'bad' : 'good']],
+          kv: [['Files that match', num(kept), checkState === 'ok' ? 'good' : 'warn'], ['Refused and deleted', changed ? 1 : 0, changed ? 'bad' : 'good']],
         },
       ],
     };
   },
 
-  // Worked by hand from fetch_file, open_remote, pull and ServeCfg::default.
+  // Worked by hand from fetch_file, open_remote, pull, HttpSource::request and ServeCfg::default.
   // 20 MiB in ranges of 8 MiB: 8 + 8 + 4 = 3 requests. A question that needs 3 partitions: 3 x 3 = 9.
   //   With one changed byte the same 9 requests are made, then 1 file is refused.
   // Full copy of 200: 200 x 3 = 600, under 1,200. With 64 MiB: 64 / 8 = 8 requests each, 200 x 8 = 1,600, over
-  //   1,200. With 48 MiB: 6 each, 200 x 6 = 1,200, exactly at the limit, which is still allowed.
+  //   1,200: the reader has to wait (warn), but every file arrives and matches (ok). With 48 MiB: 6 each,
+  //   200 x 6 = 1,200, exactly at the limit, which is still allowed.
   // 8 MiB fits one request; a question that needs 5 of only 2 partitions gets 2: 2 x 1 = 2.
   checks: [
     { params: { size: 20, need: 3, all: 200 }, mode: 'query', metric: 9, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { size: 20, need: 3, all: 200 }, mode: 'changed', metric: 9, states: ['ok', 'ok', 'ok', 'ok', 'bad'] },
     { params: { size: 20, need: 3, all: 200 }, mode: 'pull', metric: 600, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
-    { params: { size: 64, need: 3, all: 200 }, mode: 'pull', metric: 1600, states: ['ok', 'ok', 'ok', 'warn', 'warn'] },
+    { params: { size: 64, need: 3, all: 200 }, mode: 'pull', metric: 1600, states: ['ok', 'ok', 'ok', 'warn', 'ok'] },
     { params: { size: 48, need: 3, all: 200 }, mode: 'pull', metric: 1200, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
     { params: { size: 8, need: 5, all: 2 }, mode: 'query', metric: 2, states: ['ok', 'ok', 'ok', 'ok', 'ok'] },
   ],

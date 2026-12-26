@@ -31,8 +31,8 @@ the download.
 ## Help
 
 `nxdb help` prints every command. `--help` or `-h` anywhere on a line does the same and nothing else: the command on
-that line is not run. After a mistake in the options you see only the lines of the command you typed, as shown under
-[errors](#errors-and-exit-codes).
+that line is not run. To see only the lines of one command, type it without its folder or file, as shown under
+[errors](#errors-and-exit-codes). A command that needs neither starts at once: `nxdb mcp` alone waits for input.
 
 ```gen cli prefix="nxdb help"
 ```
@@ -101,34 +101,26 @@ nxdb store stats nope
 ```
 
 ```text title="answer on standard error, exit code 1"
-nxdb: i/o error: entity not found
+nxdb: no nxdb store there: the folder is missing or holds no router.nxdbp
 ```
 
 ```sh
 nxdb store stats
 ```
 
-```text title="answer on standard error, first line, exit code 2"
-nxdb: store stats needs a store folder
-```
-
-Here the whole help text follows. For a mistake in the options only the lines of that command follow. `nxdb` compares the
-line with the options of the command before it reads or writes anything, so a mistyped option does not get lost in
-silence. Only `nxdb body fork` does not have this check yet. An example:
-
-```sh
-nxdb store stats notes --k 3
-```
-
 ```text title="answer on standard error, exit code 2"
-nxdb: this command has no option --k
+nxdb: store stats needs a store folder
 usage:
   nxdb store stats <store-dir>
   (all commands: nxdb help)
 ```
 
+Only the lines of that command follow. The whole help text comes when `nxdb` cannot tell which command you mean. The options
+are checked before anything is read or written, so a mistyped one does not get lost in silence:
+
 | Mistake | What `nxdb` says |
 |---|---|
+| An option that the command does not have, here `--k` for `nxdb store stats` | `this command has no option --k` |
 | An option without its value | `--k needs a value` |
 | The same option twice, where only one can count | `--k can be given only once` |
 | `--k=1` | `write --k and its value as two words, with a space instead of the =` |
@@ -140,8 +132,8 @@ Some commands print their full report first and then end with exit code 1:
 - when a check found a fault: `nxdb store log` and `history`, `nxdb db verify` and `log`, `nxdb snapshot verify`,
   `nxdb serve-audit verify`, `nxdb body verify` with `--head`, and `nxdb store tiers` with `verify`,
 - when a part was not done: `nxdb store tiers` with `apply` or `move`, `nxdb store import` of a very long document,
-  `nxdb roles import`, `nxdb compose-batch`, `nxdb escalate decide`, `nxdb branch apply`, and `nxdb branch merge` when
-  both sides changed the same thing.
+  `nxdb roles import`, `nxdb compose-batch`, `nxdb escalate decide`, `nxdb replica pull-packs`, `nxdb branch apply`, and
+  `nxdb branch merge` when both sides changed the same thing.
 
 A check that leaves something out says so in its answer, in a list called `not_checked`. For example, `nxdb verify`
 without `--sig` names there who made the file.
@@ -305,8 +297,8 @@ The [model guide](../learn/model-schema.html) and the [tutorial](../tutorials/im
 `nxdb lineage` makes a new model by mixing or stacking existing ones and writes down where each part came from.
 `merge --recipe-only` keeps only the recipe of a mix, a small file without weights. While it works, it needs room for the
 whole mix. `materialize` works the mix out again from the same sources and refuses when the result is another one.
-`kinship` measures how close two models are before you mix them. See the [lineage guide](../learn/lineage.html) for
-examples.
+`kinship` measures how close two models are before you mix them. `evidence` keeps test results with the new model. See the
+[lineage guide](../learn/lineage.html) for examples.
 
 ```gen cli prefix="nxdb lineage"
 ```
@@ -347,24 +339,17 @@ result. See
 ```gen cli prefix="nxdb body pack,nxdb body advert,nxdb body witness"
 ```
 
-See why a task went as it did, and what the body knew at an earlier time:
+See why a task went as it did, and what the body knew at an earlier time. `fork` makes a new body that holds only what was
+written up to a moment; the [guide](../learn/embodied-faculties.html) has an example.
 
-```gen cli prefix="nxdb body explain,nxdb body history,nxdb body log"
+```gen cli prefix="nxdb body explain,nxdb body history,nxdb body fork,nxdb body log"
 ```
-
-One command is missing in the help text. It makes a new body that holds only what was written up to a moment:
-
-```text
-nxdb body fork <body-dir> <new-body-dir> --at MOMENT
-```
-
-It prints the time, the new folder and its status. The new folder must be empty or not exist, and a body that was
-shortened with `nxdb body trim` cannot be copied this way. The [guide](../learn/embodied-faculties.html) has an example.
 
 ## An index of source code
 
 The index lists functions and where they are used, so that an agent reads or replaces one function instead of a whole
-file. Without `--index` a lookup reads the whole folder first. See the [code graph guide](../learn/code-graph.html).
+file. Without `--index` a lookup reads the whole folder first. A file that is no index is never overwritten. See the
+[code graph guide](../learn/code-graph.html).
 
 ```gen cli prefix="nxdb code"
 ```
@@ -439,15 +424,14 @@ changes the store, so give it a copy.
 
 ## Special files
 
-`nxdb engram` keeps texts under a number, each with its own hash. `nxdb catdb-bridge` writes a list of a store's texts
-in the form of the older category database of NEXUS Engine, and searches such a list.
+`nxdb engram` keeps texts under a number, each with its own hash ([how it works](doc:docs/features/engram-table.md)).
+`nxdb catdb-bridge` writes a list of a store's texts, at most 64 MiB, in the form of the older category database of NEXUS
+Engine, and searches such a list.
 
 ```gen cli prefix="nxdb engram,nxdb catdb-bridge"
 ```
 
 :::honest What to know before you rely on it
-- The help text is one long list. `--help` after a command prints all of it, not only that command; this page and the
-  guides fill that gap.
 - A command in this list exists and runs. It does not mean that it was measured or tried on every system. Each guide
   says what was tested, and the [tests page](../test-history/index.html) says how.
 - Read the JSON, not only the exit code. `"blocked": true` from `nxdb topic-guard eval` is a normal answer with exit code

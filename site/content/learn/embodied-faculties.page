@@ -58,7 +58,7 @@ Every body has all parts. They are empty until something is written.
 | Tasks | Steps, their order, who works on them, what came out | `nxdb body task`, MCP |
 | Proof rules | What must be shown before a kind of task counts as done | `nxdb body done`; MCP can only check |
 | Screens | Which screen follows which click in an app | `nxdb body observe`, `record`, `plan`; MCP |
-| Skills | Ways through those screens that worked | `nxdb body skill`; MCP to run one, with `--allow-write` |
+| Skills | Ways through those screens that worked | `nxdb body skill`; MCP to run one, and to go on with a run that was cut, with `--allow-write` |
 | Track record | How often a kind of work went well | `nxdb body competence`, MCP |
 | Trails | Which files, links and tasks were used together | `nxdb body trail`, MCP |
 | Waiting times | How long an app needs after a click | `nxdb body wait`, MCP |
@@ -72,6 +72,11 @@ Every body has all parts. They are empty until something is written.
 MCP is the Model Context Protocol, a common way to offer tools to a language model. A few more parts cover
 [maps of devices](doc:docs/features/body-world.md), [exploring in a sandbox](doc:docs/features/body-curiosity.md) and
 [voice](doc:docs/features/body-voice.md).
+
+`nxdb body gap reports` prints short reports about one app: each gap, and how many controls have no name. It also counts
+the controls that the keyboard cannot reach, but only when the app really tells this. With `--key-dir` it prints the
+reports signed as well. It sends nothing. The [sharing guide](sharing-between-agents.html) shows a server that collects
+such reports.
 
 ## How it works
 
@@ -133,14 +138,15 @@ nxdb body verify my-agent --head 630a79d72b172677656520ef440f38756d7f4eebbb4c749
 `"head_found": true` means that the line you noted is still there. If it is gone, the answer is `false` and the command
 ends with exit code 1. Your own `head` looks different from ours, because the time is part of it.
 
-Use the same or a newer `nxdb` for a body that a newer one has written. An older program does not open what it does not
-know, and it may call a healthy body damaged. A body can carry a list of the features a program must know. `nxdb` reads
-this list when it opens the body and names the first feature that it lacks. So far no command writes an entry into it.
+Use the same or a newer `nxdb` for a body that a newer one has written. A body names the features that a program must
+know to read it. A program that lacks one says `body_needs` and the name, and does not call the body damaged. So far
+there is one such name, `peer_labels`: the body holds a screen name that came in a
+[pack](sharing-between-agents.html) from another computer. An `nxdb` from before 24 December 2026 does not read this
+list. It calls such a healthy body damaged.
 
-There is one known false alarm in the other direction. If an `nxdb` from before 24 December 2026 imported a
-[pack](sharing-between-agents.html) with screen names and folded the body, today's `verify` says
-`the body checkpoint does not equal a replay of the journal`, although nothing is damaged. The body still opens and
-works, and the older program still verifies it.
+In the other direction it works: this `nxdb` opens and checks the bodies of older ones. If `verify` also prints
+`values_rounded`, that many stored values hold a fraction that an `nxdb` from before 26 December 2026 wrote slightly
+wrong, in its very last digits. The body is sound.
 
 ## A copy from an earlier moment
 
@@ -163,9 +169,18 @@ in UTC such as `2026-12-26T13:04:41Z` works too.
 ```
 
 From then on the two folders go their own ways, and the first one stays as it was. The copy takes the lines of the
-journal up to that moment, also sealed secrets, which open with the same key. The files with earlier versions of what
-the agent changed stay behind. So take back a change to a file with the first body and not with the copy. The new folder
-must be empty or not exist, and after `nxdb body trim` a fork is not possible. There is no MCP tool for it.
+journal up to that moment, also sealed secrets, which open with the same key. It also takes the earlier versions of
+files that the agent changed. So you can take back such a change with either folder, but only once: the other one then
+finds a different file and refuses. The answer counts in `files_missing` the earlier versions that the first body no
+longer had.
+
+A yes that you gave to a [final step](agent-safety.html) and that was not used yet stays with the first body. The copy
+asks you again, and the answer counts this in `approvals_withdrawn`.
+
+The new folder must be empty or not exist, and it cannot lie inside the body. If the copy fails, nothing of it is left
+behind. After `nxdb body trim` you can still fork at any moment since the trim; an earlier one answers
+`history_trimmed`. There is no MCP tool for it. The copy holds every text and every kept version of a file that the body
+held at that moment, so look at it before you give it to someone.
 
 ## Give it to an agent
 
@@ -176,7 +191,7 @@ nxdb mcp --body my-agent --allow-write
 
 An MCP client starts one of these lines and talks to it through standard input and output. The first is **read only**:
 15 body tools that ask, and none that write. An agent that calls `task_add` anyway gets `unknown_tool`. The second
-line offers 30 body tools. More parts are switched on by name with `--stores`, for example
+line offers 31 body tools. More parts are switched on by name with `--stores`, for example
 `--stores saga,gaps`, or all with `--stores all`. The [MCP page](../api/mcp.html) lists every tool.
 
 :::secure How it is kept safe
@@ -185,6 +200,8 @@ line offers 30 body tools. More parts are switched on by name with `--stores`, f
   sets an access list for the owner; that was not tried for this page.
 - Each line is tied to the one before, so `verify` notices a line that was changed, moved or taken out of the middle
   (CWE-345, NIST SI-7).
+- A copy made with `fork` is read back and must end with the same hash as the first body at that moment. A yes that was
+  not used yet never counts in both (CWE-345, CWE-862).
 - Names on screens are hashed and typed text is not stored. A line holds at most 32 KiB, so a runaway program cannot
   write one huge record (CWE-400).
 - One program writes at a time. A second one waits five seconds and then gives up with
@@ -205,7 +222,8 @@ line offers 30 body tools. More parts are switched on by name with `--stores`, f
 :::
 
 :::code Where this lives in the code
-- The folder, journal, folding and opening: [body.rs](repo:crates/nxdb/src/body.rs)
+- The folder, journal, folding and opening: [body.rs](repo:crates/nxdb/src/body.rs); the copy at a moment:
+  [body_fork.rs](repo:crates/nxdb/src/body_fork.rs)
 - Fast lookups inside a checkpoint: [body_kb.rs](repo:crates/nxdb/src/body_kb.rs)
 - The tools for agents: [mcp_body.rs](repo:crates/nxdb/src/mcp_body.rs)
 - Every file and record: [file format](doc:docs/files/nxdb-embodied.md)

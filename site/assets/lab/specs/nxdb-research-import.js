@@ -21,9 +21,10 @@
  *          `whole_document` in nxdb.rs then ends `nxdb store import` with exit code 1, after the report.
  * Same file again (`import_unchanged`): the key of the record (`import_key`) holds the topic, the name, the part
  *          size, the kind of file, the converter and the hash of the file. The record belongs to one state of the
- *          main index (`router_root` in imports.nxdbp), so a compaction voids it, and the record of a truncated
- *          import is not used at all. Then the file is converted again and the duplicate rule of `teach_many`
- *          finds every part.
+ *          main index (`router_root` in imports.nxdbp), so a compaction voids it. Then the file is converted again
+ *          and the duplicate rule of `teach_many` finds every part. The record of a truncated import is used, too: it
+ *          has the mark `cut` since 26 December 2026. A truncated record without that mark (made by an older nxdb) is
+ *          not used once. The answer still says "truncated", and the command still ends with exit code 1.
  * Assumptions of this lab: every line has 63 plain characters and a line end (64 bytes), and there are no heading
  *          lines. (A heading starts a new part once the part is a quarter full.)
  */
@@ -105,10 +106,10 @@ export default {
       last = {
         title: 'Import the same file again',
         text: truncated
-          ? 'A document that was cut is converted and cut again each time. Its parts are found and not stored twice, and the dropped rest stays missing. Use a larger part size, or put the rest into a second document and import that.'
+          ? 'The import is remembered, so nothing is converted or written again. The dropped rest stays missing, and the command ends with exit code 1 again. Use a larger part size, or import the rest as a second document.'
           : 'With the same file, name, topic, part size and converter, and all parts still there, nothing is converted or written again. After nxdb store compact the file is converted once more, but its parts are found and not stored twice.',
         state: truncated ? 'warn' : 'ok',
-        kv: [['Converted again', truncated ? 'yes' : 'no'], ['New parts', 0]],
+        kv: [['Converted again', 'no'], ['New parts', 0], ['Dropped rest', truncated ? 'still missing' : 'none', truncated ? 'warn' : 'good']],
       };
     } else if (!fits) {
       last = {

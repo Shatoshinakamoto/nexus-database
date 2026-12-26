@@ -82,15 +82,19 @@ memory, lessons and files, `--allow-store-write` for your stores.
 | `--body DIR` | a folder made with `nxdb body init` | off | Switches on the memory tools |
 | `--allow-write` | | off | Switches on writing for memory, lessons, code, journal and documents |
 | `--code-root DIR` | a folder with source code | off | Switches on the code tools |
-| `--code-index FILE` | the file for the index | the index is kept in memory | Keeps the index of the code in this file, made if missing. Name a file that holds nothing else. Needs `--code-root` |
+| `--code-index FILE` | the file for the index | the index is kept in memory | Keeps the index of the code in this file, made if missing. A file here that is no code index stops the start, untouched. Needs `--code-root` |
 | `--stores LIST` | names with commas between them, or `all` | none | More parts of the memory, see below. Needs `--body` |
-| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. Without stored values a key is made there; with some, a missing key stops the start. Needs `--body` |
+| `--vault-key-dir DIR` | a folder for the key | off | Lists names of stored form values, never the values. Without stored values a key is made there; with some, a missing key (`no_key`) or one that fits none of them (`wrong_key`) stops the start. Needs `--body` |
 | `--journal-root DIR` | a folder | off | File changes in this folder that can be undone, for files up to 16 MiB. Needs `--body` |
 | `--doctwin-root DIR` | a folder | off | Reads and changes single cells, keys or sections of documents in this folder. Needs `--body` |
 | `--pack-inbox DIR` | an existing folder | off | Switches on the method `nxdb/pack_import`. Needs `--body` and `--allow-write`. With `NEXUS_REQUIRE_PQ=1` in its environment the server refuses packs that carry only the older kind of signature |
 
-If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. The list
-of tools shows what is really switched on.
+If a folder is missing or a value is not allowed, the server does not start and says why on the error channel. It
+names the wrong `--store` or `--lessons`:
+
+```text title="error for a folder that is no store"
+nxdb: --store notes=missing: no nxdb store there: the folder is missing or holds no router.nxdbp
+```
 
 ## The messages
 
@@ -104,8 +108,8 @@ The messages are JSON-RPC 2.0: JSON objects with a method name and a number. The
 | `tools/call` | The result of one tool |
 | `nxdb/pack_import` | Not a tool, and never listed for the model. The agent program uses it to hand over a [pack](../learn/sharing-between-agents.html) of skills and screens from another agent. Only with `--pack-inbox` |
 
-**Version.** The server knows one protocol version and answers with it also when a client asks for another one. The
-client then decides whether it goes on. We tried it with the official MCP library for Python, version 2.4.0.
+**Version.** The server knows one protocol version and answers with it whatever the client asks for. The client
+then decides whether it goes on. We tried it with the official MCP library for Python, version 2.4.0.
 
 **Order.** `initialize` comes first by the rules of MCP; this server also answers without it. A message without `id` is a
 notice and gets no answer.
@@ -143,8 +147,8 @@ These come with `--store`, `--partitions` and `--guards`:
 ```
 
 The values they take. `store` is always one of the names you gave. A `topic` is 1 to 6 words with `/` between them, like
-`home/kitchen/bread`; the words may hold letters, digits and `_`. Sizes of texts are in bytes: a plain letter is one
-byte, a letter with an accent is two. Where it says *characters*, each letter counts as one.
+`home/kitchen/bread`; the words may hold letters, digits and `_`. Sizes of texts are in bytes; a letter with an
+accent has two. Where it says *characters*, each letter counts as one.
 
 | Tool | Must have | May have |
 |---|---|---|
@@ -215,6 +219,8 @@ There are {{tools.body}} of them, in parts. The values that each one takes stand
 ```gen mcp set=body faculty=skills,competence
 ```
 
+`skill_resume` goes on with a run that a restart cut. The [task guide](../learn/agent-tasks-and-skills.html) shows how.
+
 **Trails**, what was used together:
 
 ```gen mcp set=body faculty=trails
@@ -269,8 +275,8 @@ A message that breaks the rules of JSON-RPC gets an `error` with a number:
 | -32602 | `invalid params` | Only for `nxdb/pack_import`: a wrong value |
 | -32603 | `internal error` | Only for `nxdb/pack_import`: a fault inside |
 
-A tool that refuses answers with a normal result, `"isError":true` and a short code, as in the exchange above. A value
-that the tool does not know is refused too, not skipped. The codes of the store tools:
+A tool that refuses answers with a normal result, `"isError":true` and a short code, as in the exchange above. The
+codes of the store tools:
 
 | Code | Meaning |
 |---|---|
@@ -302,10 +308,10 @@ The lesson tools have these codes of their own:
 | `lessons_unavailable` | The lessons cannot be read or written |
 
 The memory tools say what is wrong in the same way: `not_ready` for a task that is taken or waits, `proof_required`,
-`criteria_unmet`, `not_proven`, `irreversible_step`, `needs_approval` and more. `body_busy`: another program was writing
-in the memory folder for more than 5 seconds, so call again. `not_configured`: this part was not switched on. `refused`,
-`internal` and `io` stand for a fault inside, whose details go to nobody. When `nxdb/pack_import` refuses a pack, the
-result is `{"error": ...}` with a code.
+`criteria_unmet`, `not_proven`, `unknown_run`, `irreversible_step`, `needs_approval` and more. `body_busy`: another
+program was writing in the memory folder for more than 5 seconds, so call again. `not_configured`: this part was not
+switched on. `refused`, `internal` and `io` stand for a fault inside, whose details go to nobody. When
+`nxdb/pack_import` refuses a pack, the result is `{"error": ...}` with a code.
 
 ## Sizes and limits
 

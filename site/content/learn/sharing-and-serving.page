@@ -39,8 +39,8 @@ nxdb serve notes
 
 These lines are for a Linux shell. The server prints nothing and runs until you press Ctrl+C. If the folder holds no
 store, or one that does not open, it stops at once and says so. A few options give it other work, such as `--tenants`
-below. With them it also starts in a folder without a store, and prints a warning. It listens at `127.0.0.1:8787`, which
-only programs on this computer can reach. In a second window:
+below. With them it also starts in a folder without a store, and prints a warning. The folder itself has to exist; the
+server never makes it. It listens at `127.0.0.1:8787`, which only programs on this computer can reach. In a second window:
 
 ```sh
 export NXDB_SERVE_TOKEN=PUT-A-LONG-RANDOM-TOKEN-HERE
@@ -155,6 +155,10 @@ once and fetch only the index and the files that the question needs:
 nxdb snapshot query http://127.0.0.1:8457 cache "shop server" --trust PUBLIC-KEY-HERE
 ```
 
+If that server is busy, or you sent more requests than it takes in a minute, `pull` and `query` do not fail at once. They
+print a line such as `nxdb: the server is busy; asking again in 60.0 s`, wait as long as the server says and ask again. If
+one request would have to wait more than 75 seconds in all, they stop with an error.
+
 ```gen measured head="A store of 18 MB, 300 questions|Result"
 Same text found as in the original store | 300 of 300 || 300 / 300 || docs/research/nxdb57-sharing.md
 First answer when fetching only what is needed | 68 ms; a full copy first took 1,072 ms || 68 ms ;; 1,072 ms || docs/research/nxdb57-sharing.md
@@ -207,7 +211,7 @@ store keeps its texts in a sub-folder, so both commands refuse a store. Use `nxd
 - Tokens are read when the server starts. To change one, start it again.
 - If the store has [tiers](../tutorials/storage-tier-plan.html), questions to the server do not count as use, so files that
   it reads every day can be planned for the archive. Start it with `--count-uses` to have them counted. The counts are
-  saved every 64 questions or once a minute, so stopping the server can lose the last ones.
+  saved every 64 questions or after a minute, so stopping the server loses at most those of the last minute.
 - The servers were not tried between two computers yet, and web pages cannot call `nxdb serve` directly.
 :::
 

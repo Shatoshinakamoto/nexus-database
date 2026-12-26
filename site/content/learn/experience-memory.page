@@ -150,6 +150,12 @@ These errors were made for the test. How often a fix helps with real errors was 
 - File names stay in the shape. The same error in `app.js` is a second lesson. `nxdb lessons similar` lists near
   matches, but they are only hints.
 - Error texts can hold names of folders and people. Only secrets are cut out, and one example stays in the summary.
+- `verify` and `delete` have to change the summary in the store. If that part of the store is in an
+  [archive](storage-physics.html), or on a drive that is not connected, the step is not done. The command says
+  `store_part_away` and names the command that brings the part back.
+- `lookup`, `record-failure` and `record-fix` go on working then. But when a proven fix fails in that time, the summary in
+  the store still says "verified", without a warning, until the next `record-failure` or `verify` after the part is back.
+  The `status` in the answer of `lookup` is right at once.
 - After `nxdb lessons delete` a copy can remain in older parts of the files. `nxdb lessons fold` and
   `nxdb store compact` write them new without it. If the store has an [archive folder](storage-physics.html), a warning
   names the sealed archives that may still hold the summary, with the steps to remove it.

@@ -106,15 +106,27 @@ The router of `nxdb` | 95.70 % | 187.9 || **hybrid** | **95.70 %** | **187.9** |
 for such questions is the topic row of the first comparison above.
 
 One changed word ending is a smaller difference. The option `--variants` of `nxdb store query` tries other endings, at
-the price of time. In this test each search has three words from a text, one of them in another form.
+the price of time. In this test each search has three words from a text, one of them in another form. It was made on
+21 December 2026 with the first set of rules.
 
 ```gen measured head="Search among 13,188 paragraphs of documentation|Text found|Middle time"
 Without `--variants` | 50 of 200 | 11.6 ms || 13,188 paragraphs ;; 200 samples per seed ;; one word inflected | 50 hits, 11.6 ms || docs/research/nxdb-word-variants.md
 With `--variants 8` | 185 of 200 | 53.9 ms || 185 hits, 53.9 ms || docs/research/nxdb-word-variants.md
 ```
 
+Since 26 December 2026 each form of a word leads to every other one, also *loading* to *loader* and back. A second test, with
+the newer texts of the same documentation, swapped just such pairs:
+
+```gen measured head="Search with a word such as loader in place of loading|Text found|Middle time"
+`--variants 8`, first set of rules | 2 of 200 | 23 ms || `loader` for `loading` or the other way round (`--swap agent`) | 2 / 2 and 3 / 3 | ;; 23 and 29 ms with the rules of 2026-12-21 || docs/research/nxdb-word-variants.md
+`--variants 8`, rules of today | 136 of 200 | 29 ms || 136 / 192 and 150 / 189 ;; 29 ms with 8 variants || docs/research/nxdb-word-variants.md
+`--variants 16`, rules of today | 192 of 200 | 34 ms || 136 / 192 and 150 / 189 ;; 34 ms with 16 || docs/research/nxdb-word-variants.md
+The words of the text, nothing swapped | 193 of 200 | 14 ms || | 193 and 190 | ;; 14 ms plain || docs/research/nxdb-word-variants.md
+```
+
 The rules are for English only and do not know irregular words. Script:
-[nxdb_word_variants.py](repo:scripts/bench/nxdb_word_variants.py).
+[nxdb_word_variants.py](repo:scripts/bench/nxdb_word_variants.py). The notebook uses the same rules by itself; its figures
+are in the [guide to checked answers](../learn/notebook-and-roles.html#what-was-measured).
 
 And when the store holds nothing about the question? By default you still get the texts that fit best, even if they do
 not fit at all. The option `--min-overlap` of `nxdb compose` sets which share of the question's words a text must hold.

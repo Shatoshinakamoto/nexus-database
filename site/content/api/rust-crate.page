@@ -121,7 +121,8 @@ still holds the old state, forgotten texts included.
 ```rust title="nxdb::partition"
 PartitionReader::open(path: &Path) -> Result<PartitionReader, PartitionError>
 
-// Reads every block and compares it with its hash. Gives the number of segments and of bytes.
+// Reads every block and compares it with its hash, and refuses data that belongs to no segment.
+// Gives the number of segments and of bytes.
 PartitionReader::verify_all(&mut self) -> Result<(usize, u64), PartitionError>
 ```
 
@@ -135,12 +136,13 @@ with `NxdbClient::new` refuses other addresses before it connects.
 
 | Function | What it does | Command |
 |---|---|---|
-| `lineage::merge_linear_with` | Merges models; with `recipe_only` it keeps only the recipe, but needs room for the whole mix while it works | `nxdb lineage merge --recipe-only` |
+| `lineage::merge_linear_with` | Merges models; with `recipe_only` it writes only the recipe | `nxdb lineage merge --recipe-only` |
 | `lineage::materialize_recipe` | Works such a recipe out from the same sources and refuses another result | `nxdb lineage materialize` |
-| `lineage::kinship_folders` | Measures how close two models are | `nxdb lineage kinship` |
-| `lineage::attach_evidence` | Adds test scores to the record of a merged or grown model. It checks no signature | none; `nxdb lineage show` prints them and marks an output with fewer points than its best source |
-| `Body::fork_at` | Makes a new body as it was at a moment | `nxdb body fork` |
-| `body_saga::save_run_checkpoint`, `resume_run_checkpoint` | The first notes where a skill run stopped. The second says if the screen is still the same, so that the run may go on | none |
+| `lineage::kinship_folders` | Says if a merge takes two models, and if not, why | `nxdb lineage kinship` |
+| `lineage::attach_results` | Keeps test results with a merged or grown model. It checks no signature | `nxdb lineage evidence` |
+| `Body::fork_at` | Makes a new body as it was at a moment, and reports what it copied | `nxdb body fork` |
+| `Body::skill_resume` | Goes on with a skill run that a restart cut. A step that cannot be undone is not given out twice | the agent tool `skill_resume` |
+| `body_saga::save_run_checkpoint`, `resume_run_checkpoint` | The same idea for runs of your own program: go on only when the screen is still the same | none |
 
 The guides on [lineage](../learn/lineage.html) and [skills](../learn/agent-tasks-and-skills.html) say what each does not
 do.
@@ -148,7 +150,7 @@ do.
 ## Every public module
 
 A *module* is one drawer of the library, and each has a file of the same name. **A star means that no command, no agent
-tool and no web address uses the module.** Only a Rust program can reach it.
+tool and no web address uses the module.**
 
 ### Stores and answers
 
@@ -171,7 +173,7 @@ tool and no web address uses the module.** Only a Rust program can reach it.
 | [tools](repo:crates/nxdb/src/tools.rs) | Pick the few tools a request needs |
 | [tiers](repo:crates/nxdb/src/tiers.rs) | Hot, warm and archive folders |
 | [catdb_bridge](repo:crates/nxdb/src/catdb_bridge.rs) | A list of a store's texts for readers of an older format |
-| [knowledge](repo:crates/nxdb/src/knowledge.rs)\* | Move confirmed notes to long-term files; documents by library and version |
+| [knowledge](repo:crates/nxdb/src/knowledge.rs)\* | Move confirmed notes to long-term files; documents by library and version, up to 32 MiB |
 | [distil](repo:crates/nxdb/src/distil.rs)\* | Store an answer of a larger model after your own check accepts it |
 | [lightning_route](repo:crates/nxdb/src/lightning_route.rs)\* | A second way to walk a topic tree; a licence filter for source code |
 
@@ -194,6 +196,7 @@ blocks.
 | [replica](repo:crates/nxdb/src/replica.rs) | Read many files at once; copy partition files |
 | [sweep_slices](repo:crates/nxdb/src/sweep_slices.rs) | Give out all files in order, best first, with a receipt |
 | [nxm_interop](repo:crates/nxdb/src/nxm_interop.rs) | Pack folders into one `.nxm` file |
+| [named_json](repo:crates/nxdb/src/named_json.rs) | Read a signed record only when its fields have names |
 | [partition_map](repo:crates/nxdb/src/partition_map.rs)\* | Read a sealed file through a memory map; each block is checked at its first use |
 | [sharing](repo:crates/nxdb/src/sharing.rs)\* | Store equal parts of several models once |
 | [branch_proof](repo:crates/nxdb/src/branch_proof.rs)\* | Versions in memory; proofs for citations |
@@ -208,7 +211,8 @@ blocks.
 | [serve_packs](repo:crates/nxdb/src/serve_packs.rs) | Exchange packs of agent skills |
 | [serve_votes](repo:crates/nxdb/src/serve_votes.rs) | Votes on packs: did it work? |
 | [serve_consensus](repo:crates/nxdb/src/serve_consensus.rs) | Steps on which several packs agree |
-| [serve_embodied](repo:crates/nxdb/src/serve_embodied.rs) | A directory of machines and their record; a list of what agents could not do |
+| [serve_embodied](repo:crates/nxdb/src/serve_embodied.rs) | A directory of machines and their record |
+| [serve_gaps](repo:crates/nxdb/src/serve_gaps.rs), [serve_intents](repo:crates/nxdb/src/serve_intents.rs) | What agents could not do yet; which packs closed such a gap |
 | [serve_witness](repo:crates/nxdb/src/serve_witness.rs) | Heads of receipt logs and lists of withdrawn keys |
 | [mcp](repo:crates/nxdb/src/mcp.rs) | The [tool server for agents](mcp.html) |
 | [mcp_body](repo:crates/nxdb/src/mcp_body.rs), [mcp_lessons](repo:crates/nxdb/src/mcp_lessons.rs) | Its tools for agent memory and for lessons |
@@ -220,9 +224,9 @@ blocks.
 | [model](repo:crates/nxdb/src/model.rs) | A GGUF model as records with keys, and back |
 | [gguf](repo:crates/nxdb/src/gguf.rs) | Put a GGUF file into a sealed file, and back |
 | [formats](repo:crates/nxdb/src/formats.rs) | The same for other model formats |
-| [lineage](repo:crates/nxdb/src/lineage.rs) | Merge or grow models and record their parents |
+| [lineage](repo:crates/nxdb/src/lineage.rs), [lineage_evidence](repo:crates/nxdb/src/lineage_evidence.rs) | Merge or grow models and record their parents; test results beside them |
 | [growth_caps](repo:crates/nxdb/src/growth_caps.rs) | Limits for size and free space |
-| [engram_nvme_table](repo:crates/nxdb/src/engram_nvme_table.rs) | A lookup table on a fast drive |
+| [engram_nvme_table](repo:crates/nxdb/src/engram_nvme_table.rs) | [Small records under a number](../learn/engram-tables.html), in one file |
 | [decision](repo:crates/nxdb/src/decision.rs) | Does a stated confidence match how often it was right? |
 | [escalate](repo:crates/nxdb/src/escalate.rs) | When a small model should ask a larger one, once |
 | [feasibility](repo:crates/nxdb/src/feasibility.rs) | How fast a model can run at best on given hardware |
@@ -230,7 +234,7 @@ blocks.
 | [lookup](repo:crates/nxdb/src/lookup.rs)\* | Read rows and experts of a model by key |
 | [hetero](repo:crates/nxdb/src/hetero.rs)\* | Note the kind of each model part; many models in one folder |
 | [bundle](repo:crates/nxdb/src/bundle.rs)\* | A simpler form of the same idea |
-| [families](repo:crates/nxdb/src/families.rs)\* | Stored states, packed weights and adapters for special model kinds |
+| [families](repo:crates/nxdb/src/families.rs)\* | Stored states, packed weights and adapters for special model kinds, also larger than 1 MiB |
 | [imagegen](repo:crates/nxdb/src/imagegen.rs)\* | Caches and adapters for models that make images |
 | [vision](repo:crates/nxdb/src/vision.rs)\* | Store images by their hash and find similar ones |
 | [selftrain](repo:crates/nxdb/src/selftrain.rs)\* | Training examples and signed steps you can undo; it trains nothing itself |
@@ -300,7 +304,7 @@ The functions carry comments in the code. This makes web pages from them, in a c
 cargo doc --release --locked --no-deps -p nxdb
 ```
 
-Open `target/doc/nxdb/index.html` afterwards. The warnings about links that `cargo` prints do no harm.
+Open `target/doc/nxdb/index.html` afterwards. Warnings about links do no harm.
 
 ## What is stable
 
@@ -308,7 +312,7 @@ Open `target/doc/nxdb/index.html` afterwards. The warnings about links that `car
 |---|---|
 | File formats | Sealed files and the router file of a store carry the name of their format, such as `nxdb-partition-v1`. A file with an unknown name is refused, not guessed at |
 | Functions and types | Nothing is promised. At 0.1.0 a name or a parameter can change at any time, so fix the commit |
-| Texts of errors | They can change. Most errors are plain text, so do not make your program depend on the wording |
+| Texts of errors | They can change, so do not make your program depend on the wording |
 | Starred modules | The same. They have tests of their own, but no command uses them, so they have been used least |
 
 The [change log](doc:docs/CHANGELOG.md) lists what was changed.
@@ -329,7 +333,6 @@ library has such blocks in seven files:
 The libraries for signing, encryption and compression bring their own `unsafe` blocks and C code.
 
 :::honest What to know before you build on it
-- The library is young: this is its first version, and nothing about its functions is promised.
 - Our automatic tests run on Linux. The programs for Windows and macOS are built from the same code.
 - It trusts your program. Which folder is opened, and who may teach or forget, is for you to decide. The library does not
   ask.
