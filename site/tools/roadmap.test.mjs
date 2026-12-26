@@ -69,10 +69,16 @@ test('a plan row that no longer fits its remark stops the build (CWE-754)', () =
   assert.deepEqual(parsePlan(plan, fix).filter((r) => r.id === 'NXDB-999').map((r) => [r.status, r.note]), [['partial', 'Not there.']]);
   assert.throws(() => parsePlan(plan.replace('/some/route', '/other'), fix), /CORRECTIONS/);
   assert.throws(() => parsePlan(fakePlan().replace(SMALL_EVIDENCE['NXDB-8'][0], 'real_eval')), /SMALL_EVIDENCE/);
-  assert.throws(() => parsePlan(fakePlan().replace('| NXDB-24 |', '| NXDB-2400 |')), /LIBRARY_ONLY/);
+  assert.throws(() => parsePlan(fakePlan().replace('| NXDB-23 |', '| NXDB-2300 |')), /LIBRARY_ONLY/);
   // A part that got a caller, and a new part without one: the plan and the list must say the same.
-  assert.throws(() => parsePlan(fakePlan().replace(/(\| NXDB-24 \| Library part \| \*\*)library, nothing calls it yet/, '$1done')), /no longer marks NXDB-24/);
+  assert.throws(() => parsePlan(fakePlan().replace(/(\| NXDB-23 \| Library part \| \*\*)library, nothing calls it yet/, '$1done')), /no longer marks NXDB-23/);
   assert.throws(() => parsePlan(fakePlan('| NXDB-998 | New part | library, nothing calls it yet | - |\n')), /marks NXDB-998/);
+});
+
+test('a measured library without a gain counts as a missed goal', () => {
+  assert.equal(statusOf('**DONE 2026-12-24** (a field). **library in this repository (noted 2026-12-26):** only a test calls it'), 'library');
+  assert.equal(statusOf('**library, measured 2026-12-26, no gain here.** It fits one line'), 'missed');
+  assert.equal(statusOf('library, measured 2026-12-26. No gain here'), 'open');
 });
 
 test('the "no command uses it" remark is refused as soon as another file uses the part', () => {

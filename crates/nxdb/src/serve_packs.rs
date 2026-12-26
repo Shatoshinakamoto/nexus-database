@@ -345,6 +345,13 @@ pub struct PullReport {
     pub already: usize,
     /// Packs the primary listed but that failed the id check or verification here (never stored).
     pub refused: usize,
+    /// NXDB-105: signed votes the primary handed over that this store verified and kept.
+    pub votes_kept: usize,
+    /// Votes the primary handed over that this store did not keep: a bad or unsigned vote, a vote on a pack this
+    /// store does not hold, one the publisher cast on its own pack, an older vote than the one already here, or a
+    /// voter at its limit. The reason is not counted separately on purpose: a replica applies the same rules as a
+    /// primary, so a refusal here is normal and says nothing about the primary.
+    pub votes_skipped: usize,
 }
 
 /// Copies every pack the primary lists into this store's commons. Each pack is re-hashed against its id and then
@@ -354,6 +361,9 @@ pub struct PullReport {
 ///
 /// # Errors
 /// A transport or list error stops the pull (packs already stored stay).
+/// NXDB-105: pages of signed votes one pull mirrors at most (500 votes a page), so a pull ends (CWE-400).
+const MAX_VOTE_PAGES: usize = 64;
+
 pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Result<PullReport, String> {
     let mut rep = PullReport::default();
     let mut after: Option<String> = None;
@@ -393,7 +403,49 @@ pub fn pull(cli: &crate::serve::NxdbClient, root: &Path, policy: Policy) -> Resu
             break;
         }
     }
+    pull_votes(cli, root, &mut rep)?;
     Ok(rep)
+}
+
+/// NXDB-105: mirrors the primary's signed votes into this store, verifying each one here.
+///
+/// * `cli` — the client for the primary.
+/// * `root` — this store's folder.
+/// * `rep` — the report whose `votes_kept` and `votes_skipped` are filled in.
+///
+/// # Errors
+/// A transport or answer error stops the mirroring; votes already stored stay.
+///
+/// Security: every vote goes through [`crate::serve_votes::record`], the same path a vote from a node takes, so the
+/// signature, the counts, the time window, the "a publisher cannot vote on its own pack" rule and every cap are
+/// checked here and not taken from the primary (CWE-345, CWE-347, CWE-294). The walk is bounded by the cursor the
+/// primary returns and by `MAX_VOTE_PAGES`, so a primary that keeps answering cannot hold this replica for ever
+/// (CWE-400, CWE-835).
+fn pull_votes(cli: &crate::serve::NxdbClient, root: &Path, rep: &mut PullReport) -> Result<(), String> {
+    let now = crate::body_receipts::now_ms();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_VOTE_PAGES {
+        let (votes, next) = cli.export_votes(after.as_deref(), crate::serve_votes::MAX_EXPORT)?;
+        if votes.is_empty() {
+            break;
+        }
+        for v in &votes {
+            let Ok(body) = serde_json::to_vec(v) else {
+                rep.votes_skipped += 1;
+                continue;
+            };
+            match crate::serve_votes::record(root, &v.pack, &body, now) {
+                Ok(_) => rep.votes_kept += 1,
+                Err(_) => rep.votes_skipped += 1,
+            }
+        }
+        match next {
+            // SECURITY: the cursor must move forward, or a primary could loop this replica for ever (CWE-835).
+            Some(n) if after.as_deref().is_none_or(|a| n.as_str() > a) => after = Some(n),
+            _ => break,
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

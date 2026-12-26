@@ -146,7 +146,9 @@ program that holds a voice sample without the speaker's signed consent. The answ
 
 To copy all packs into another folder, put the token in `NXDB_PULL_TOKEN` and run
 `nxdb replica pull-packs copy --from 127.0.0.1:8787`. It checks every pack again. Exit code 1 means that at least one was
-refused or not fetched. Votes and reports are not copied.
+refused or not fetched. Since 26 December 2026 it copies the signed
+votes too, and the copy checks every vote itself. Reports on single skills are not copied. Votes that were stored before that
+day have no signature and stay on the first server.
 
 | Question to the server | What it answers |
 |---|---|

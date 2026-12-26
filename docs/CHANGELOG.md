@@ -12,6 +12,75 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 ### Changed
 - The pages on skills and on sharing say that a pack leaves out skills that send, pay or delete, and that text typed on the last
   screen is named. The library, command and MCP pages are built from the current source.
+- After #61: a copy of a server copies the signed votes, `GET /v1/pack-votes-export` is listed, and the roadmap shows
+  NXDB-24 as built without a gain and NXDB-78 as not used yet in this repository.
+## 2026-12-26 — NXDB-24 measured: a learned index needs 100,000 evenly spread keys, which nothing here has
+
+### Added
+- `crates/nxdb/tests/nxdb24_learned_index.rs` (ignored, a measurement) and
+  `docs/research/nxdb24-learned-index.md`: `tiers::LearnedCdfIndex` against `binary_search` at equal recall, 1,000
+  to 1,000,000 keys, uniform and clustered. It pays only from about 100,000 keys and only when the keys are spread
+  evenly (+22 % at 100k, +20 % at 1M); it is 43 to 60 % slower at 1,000 keys and loses at every size on clustered
+  keys, where one straight line fits badly (window 121,343 of 970,632).
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-24 from "library, nothing calls it yet" to "library, measured,
+  no gain here", with the two conditions that would have to hold and the lookups that do not meet them (router
+  postings are bounded by the leaf count, keyed-block first keys are prefixed names, partition files are found by
+  name). The row also said the index computes a piecewise-linear fit; it fits one line, and the row now says so.
+
+## 2026-12-26 — Replay votes keep their signature, so a replica can mirror them (NXDB-105)
+
+### Added
+- `GET /v1/pack-votes-export?after=&limit=`: the stored votes as their voters signed them (pack, app version,
+  counts, time, voter key, signature), ordered by `pack|voter|version`, at most 500 a page with a cursor.
+  `NxdbClient::export_votes` is the client side.
+- `nxdb replica pull-packs` now mirrors votes as well as packs, and prints `votes_kept` and `votes_skipped`. Every
+  vote goes through `serve_votes::record` on the replica, the same path a node's vote takes, so the signature, the
+  counts, the time window, the publisher-cannot-vote rule and every cap are checked there and not taken from the
+  primary. At most 64 pages a pull, and the cursor must move forward.
+
+### Changed
+- `serve_votes::Stored` keeps the counts and the signature of the vote it came from. Entries written before today
+  have neither (both fields default), still score where they are, and are never handed to a replica: a server
+  cannot prove they were ever signed, so `export` leaves them out.
+
+### Fixed
+- The plan's note on rows NXDB-58.40..47, "votes are not replicated (stored unsigned)", was the last open gap in the
+  pack commons. A replica could copy every pack but no vote, so it could not show a pack's score or an app-update
+  warning without asking the primary.
+
+## 2026-12-26 — NXDB-88 design: body read replicas by journal shipping
+
+### Added
+- `docs/research/nxdb88-body-read-replicas.md`: the design for read replicas of a body inside one owner's fleet.
+  One writer, several readers; a replica bootstraps from a signed checkpoint, catches up by journal records since
+  its own head, refuses a batch whole if it does not chain onto that head, carries how far behind it is in every
+  answer, and refuses every write with the writer's address. It names the four things that must land first,
+  starting with SHP-N1 (a signed fleet list, which does not exist), and the three things the design refuses: no
+  multi-writer, no automatic failover, no partial batches. Nothing is built; the row stays open.
+
+## 2026-12-26 — NXDB-81: prefix files in the KV cache's own format, 7.2 times smaller for DeepSeek-style models
+
+### Added
+- `docs/research/nxdb81-latent-prefix-bytes.md`: bytes and times per prefix for every KV page format, measured through
+  nexus-engine's own caches, writer and reader. A latent prefix takes 639 bytes a token a layer in `int8c`; as `f32`
+  it took 4,608, because the row was written twice. Sessions with `int8c` or `k8v5` pages got no prefix file at all
+  before. The code is in nexus-engine pull request 603.
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-81 from "study" to built, with the check on a real DeepSeek-style
+  model still open.
+
+## 2026-12-26 — Plan row NXDB-78 is true again: something writes the distillation id
+
+### Changed
+- `docs/roadmap/NXDB-ARCHITECTURE-PLAN.md` row NXDB-78. The row was ticked DONE on 2026-12-24 because
+  `EvidenceRec.distillation_id` exists in `crates/nxdb/src/lineage.rs`, but a caller search over this repository and
+  over nexus-engine found that nothing ever wrote one: the engine's merge probe filled in `None` and only unit tests
+  set a value. `nexus-runtime merge-probe --distillation-id ID` in nexus-engine now writes the `nexus-distil`
+  record's content id into every evidence record it attaches, so the row describes something a program does. The row
+  says plainly that it was ticked early.
 
 ## 2026-12-26 — Skills hold what was shown, and skills that send stay here
 
@@ -193,7 +262,6 @@ All notable changes, [Keep a Changelog](https://keepachangelog.com) format, newe
 - `nxdb serve` no longer makes its folder: make it first (`mkdir`) for a new pack commons.
 - A store whose journal was damaged in a way that was silent before does not open now. Restore it from a copy; the edits
   after the damaged record were already missing.
-
 ## 2026-12-26 — The gap board says which pack closed a gap (NXDB-104)
 
 ### Added
