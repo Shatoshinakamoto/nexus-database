@@ -431,10 +431,33 @@ fn write_uses(st: &store::Store) {
     }
 }
 
-/// An open wear charge for one operator job (NXDB-25).
+/// An open wear charge for one operator job (NXDB-25): [`wear_end`] settles it when the job is done. When it is dropped
+/// before that, the job ended with an error, and it is settled to what the job had sent to the drive until then: nothing
+/// for a request that was refused. A program that is killed drops nothing, so its planned bytes stay charged.
 struct WearCharge {
     ledger: PathBuf,
     decision: wear::Decision,
+    /// [`wear::bytes_sent`] when the job began.
+    sent: u64,
+    open: bool,
+}
+
+impl WearCharge {
+    /// Replaces the planned bytes with `actual`. A ledger error only warns: the job is over.
+    fn settle(&mut self, actual: u64) {
+        self.open = false;
+        if let Err(e) = wear::with_ledger(&self.ledger, |l| l.settle(&self.decision, actual)) {
+            eprintln!("nxdb: warning: wear ledger not updated: {e}");
+        }
+    }
+}
+
+impl Drop for WearCharge {
+    fn drop(&mut self) {
+        if self.open {
+            self.settle(wear::bytes_sent().saturating_sub(self.sent));
+        }
+    }
 }
 
 /// Maps a legacy Windows ledger key `vol-X` to the physical-disk key that letter is on now (`pd<N>`), for
@@ -483,8 +506,8 @@ fn wear_begin_edit(args: &[String], store: &Path, planned: u64) -> Result<Option
 /// Charges `planned` bytes to the drive that holds folder `dir`, in the ledger file `ledger`.
 ///
 /// The job is refused when it would pass the drive's daily budget and `--enforce-wear` is set; otherwise it is
-/// allowed with a warning on stderr. A job that later fails keeps its planned bytes charged (pessimistic: a
-/// half-written temp file wore the drive too).
+/// allowed with a warning on stderr. A job that fails later is charged what it had written by then ([`WearCharge`]): a
+/// half-written temp file wore the drive too, but a refused request must not use up the day (CWE-400).
 fn wear_charge(args: &[String], ledger: &str, dir: &Path, planned: u64) -> Result<WearCharge, (u8, String)> {
     let enforce = args.iter().any(|a| a == "--enforce-wear");
     let drive = wear::DriveRef::of(&storage::detect_class(dir), dir);
@@ -499,43 +522,44 @@ fn wear_charge(args: &[String], ledger: &str, dir: &Path, planned: u64) -> Resul
         l.charge(&drive, wear::WriteKind::Operator, planned, wear::now_ms(), enforce)
     })
     .map_err(|e| (1u8, format!("wear ledger: {e}")))?;
-    let gb = |b: u64| b as f64 / 1e9;
+    let size = wear::human_bytes;
     if !d.allowed {
         return Err((
             1,
             format!(
-                "wear budget: drive {} has {:.2} of {:.2} GB used today and this job plans {:.2} GB \
+                "wear budget: drive {} has used {} of {} today and this job plans {} \
                  (see `nxdb wear status`; drop --enforce-wear or raise --share-pct)",
                 d.drive,
-                gb(d.used_before),
-                gb(d.budget.unwrap_or(0)),
-                gb(planned)
+                size(d.used_before),
+                size(d.budget.unwrap_or(0)),
+                size(planned)
             ),
         ));
     }
     if d.over_budget {
         eprintln!(
-            "nxdb: warning: this job takes drive {} past NXDB's daily wear budget ({:.2} + {:.2} of {:.2} GB)",
+            "nxdb: warning: this job takes drive {} past NXDB's daily wear budget ({} + {} of {})",
             d.drive,
-            gb(d.used_before),
-            gb(planned),
-            gb(d.budget.unwrap_or(0))
+            size(d.used_before),
+            size(planned),
+            size(d.budget.unwrap_or(0))
         );
     }
     Ok(WearCharge {
         ledger: PathBuf::from(ledger),
         decision: d,
+        sent: wear::bytes_sent(),
+        open: true,
     })
 }
 
-/// Replaces the planned charge with the bytes the job really wrote. A ledger error only warns: the job is done.
+/// Replaces the planned charge with the bytes the job really wrote.
 fn wear_end(c: Option<WearCharge>, actual: u64) {
-    if let Some(c) = c {
-        if let Err(e) = wear::with_ledger(&c.ledger, |l| l.settle(&c.decision, actual)) {
-            eprintln!("nxdb: warning: wear ledger not updated: {e}");
-        }
+    if let Some(mut c) = c {
+        c.settle(actual);
     }
 }
+
 /// The result of `store import` once its report is printed: an error when only the beginning of a long document was
 /// stored, so that a script does not take the document as imported (CWE-754). What was stored stays.
 ///
@@ -1155,13 +1179,19 @@ fn cmd_probe_write(args: &[String]) -> Result<(), (u8, String)> {
         max_time: Duration::from_secs(bounded("--max-secs", 10, 1, 60)?),
     };
     let planned = lim.max_bytes + u64::from(lim.appends) * write_probe::APPEND_BYTES as u64;
-    let charge = wear_begin(args, Path::new(p), planned)?;
+    let mut charge = wear_begin(args, Path::new(p), planned)?;
     let dir = Path::new(p)
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let prof = storage::detect_class(dir);
-    let r = write_probe::probe_writes(Path::new(p), lim).map_err(|e| rt(format!("write probe failed: {e}")))?;
+    let r = write_probe::probe_writes(Path::new(p), lim).map_err(|e| {
+        // The probe's own writes are not counted one by one, so a probe that failed stays charged as planned.
+        if let Some(c) = &mut charge {
+            c.open = false;
+        }
+        rt(format!("write probe failed: {e}"))
+    })?;
     let wear = charge.as_ref().map(|c| c.decision.clone());
     wear_end(charge, r.bytes_total);
     print(&serde_json::json!({ "profile": prof, "write_probe": r, "wear": wear })).map_err(rt)
@@ -2089,6 +2119,15 @@ fn cmd_compose(cmd: &str, args: &[String]) -> Result<(), (u8, String)> {
             print(&chat_answer(&c)).map_err(rt)?;
         } else if args.iter().any(|a| a == "--render") {
             say(&compose::render(&c)).map_err(rt)?;
+            // Correctness: the text alone cannot show that a part of the store was not looked at (CWE-754); the two JSON
+            // forms carry this number.
+            if c.partitions_unreadable > 0 {
+                eprintln!(
+                    "nxdb: warning: {} partition files could not be read, so what they hold is missing in this \
+                     context; `nxdb verify` checks a file, `nxdb store tiers DIR verify` the warm and archived ones",
+                    c.partitions_unreadable
+                );
+            }
         } else {
             print(&c).map_err(rt)?;
         }
@@ -2245,7 +2284,7 @@ fn cmd_mcp(args: &[String]) -> Result<(), (u8, String)> {
         flag(args, "--code-index").map(Path::new),
         allow_write,
     )
-    .map_err(rt)?
+    .map_err(|e| rt(code_index_error(e, flag(args, "--code-index"))))?
     // NXDB-58.17..58.31: store tools, each off unless the operator names it (deny by default, NIST CM-7).
     .with_stores(&nxdb::mcp_body::StoreOptions {
         stores: flag(args, "--stores")
@@ -3347,7 +3386,7 @@ fn cmd_code(args: &[String]) -> Result<(), (u8, String)> {
         }
         let root = pos(2, "a root folder")?;
         let index = flag(args, "--index").map(Path::new);
-        let mut g = CodeGraph::open(root, index).map_err(rt)?;
+        let mut g = CodeGraph::open(root, index).map_err(|e| rt(code_index_error(e, flag(args, "--index"))))?;
         let asks = matches!(
             sub,
             Some("outline" | "find" | "refs" | "callers" | "read" | "replace" | "bench")
@@ -4839,6 +4878,19 @@ fn vault_key_error(e: String) -> String {
         "no_key" => VAULT_NO_KEY.into(),
         "wrong_key" => VAULT_WRONG_KEY.into(),
         "key_not_private" => VAULT_KEY_NOT_PRIVATE.into(),
+        _ => e,
+    }
+}
+
+/// Says in plain words what `not_a_code_index` means for the file named with `--index` or `--code-index`; every other
+/// code is passed on as it is.
+fn code_index_error(e: String, file: Option<&str>) -> String {
+    match (e.as_str(), file) {
+        ("not_a_code_index", Some(f)) => format!(
+            "{f}, or {f}.log, {f}.delta or {f}.next, is there already and is no code index, so nothing was written. Make \
+             an index in a new file with `nxdb code index <root> --index FILE`; if this one is a damaged index, delete it \
+             yourself first"
+        ),
         _ => e,
     }
 }

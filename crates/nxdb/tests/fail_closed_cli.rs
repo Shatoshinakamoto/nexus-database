@@ -93,6 +93,7 @@ fn the_locked_topic_keeps_its_words_and_refusals_are_logged() {
     // Another topic is still replaced and switched freely.
     ok(&["topic-guard", "define", s(&g), "medical_rx", "prescribe"]);
     ok(&["topic-guard", "define", s(&g), "medical_rx", "dosage"]);
+    assert!(refused(1, &["topic-guard", "define", s(&g), "medical_rx", ","]).contains("at least one word"));
     assert_eq!(blocked("prescribe"), Value::Null);
     ok(&["topic-guard", "toggle", s(&g), "medical_rx", "--disable"]);
     assert_eq!(blocked("dosage"), Value::Null);

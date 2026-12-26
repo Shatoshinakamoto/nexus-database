@@ -1066,7 +1066,7 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
             }
             let file = OpenOptions::new().write(true).create_new(true).open(&out_path)?;
             let mut hw = HashingWriter {
-                inner: std::io::BufWriter::with_capacity(4 << 20, file),
+                inner: std::io::BufWriter::with_capacity(4 << 20, crate::wear::Counted(file)),
                 hasher: Sha256::new(),
                 n: 0,
             };
@@ -1075,7 +1075,7 @@ pub fn export_dir(part: &Path, dest: &Path) -> Result<AnyExport> {
             }
             let HashingWriter { inner, hasher, n } = hw;
             let file = inner.into_inner().map_err(|e| PartitionError::Io(e.into_error()))?;
-            file.sync_all()?;
+            file.0.sync_all()?;
             let sha = hex(&hasher.finalize());
             if sha != entry.sha256 || n != entry.len {
                 return Err(PartitionError::Integrity(format!(
@@ -1304,13 +1304,14 @@ pub fn export_any(part: &Path, dest: &Path) -> Result<AnyExport> {
     let tmp = temp_path_for(dest)?;
     let result = (|| -> Result<AnyExport> {
         let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let file = crate::wear::Counted(file);
         let mut out = HashingWriter { inner: std::io::BufWriter::with_capacity(4 << 20, file), hasher: Sha256::new(), n: 0 };
         for s in &m.segments {
             r.copy_segment(&s.name, &mut out)?;
         }
         let HashingWriter { inner, hasher, n } = out;
         let file = inner.into_inner().map_err(|e| PartitionError::Io(e.into_error()))?;
-        file.sync_all()?;
+        file.0.sync_all()?;
         let sha = hex(&hasher.finalize());
         if sha != want_sha || n != want_len {
             return Err(PartitionError::Integrity("exported bytes do not match the source SHA-256".into()));

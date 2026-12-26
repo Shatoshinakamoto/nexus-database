@@ -1396,6 +1396,21 @@ fn handle_tcp(stream: TcpStream, sh: &Shared) {
     }
 }
 
+/// Writes the use counts of the open stores that have waited for a minute ([`Store::write_uses_when_due`]), so that a
+/// server which is stopped or killed loses the uses of at most the last minute, also when no more questions come.
+fn write_uses(sh: &Shared) {
+    if !sh.cfg.count_uses {
+        return;
+    }
+    for slot in &sh.stores {
+        // A store that is being opened is left for the next turn. The slot is free again before anything is written.
+        let st = slot.try_lock().ok().and_then(|c| c.store.clone());
+        if let Some(st) = st {
+            st.write_uses_when_due();
+        }
+    }
+}
+
 /// Runs the blocking `nxdb serve` loop on `listener` until `stop` is set.
 ///
 /// Errors: plain HTTP on a non-loopback listener (see `check_listener`), or a listener that cannot be polled.
@@ -1445,6 +1460,7 @@ pub fn run_server(listener: TcpListener, cfg: ServeConfig, stop: Arc<AtomicBool>
             while !ended.load(Ordering::Acquire) {
                 std::thread::park_timeout(Duration::from_secs(1));
                 log_busy(&sh, false);
+                write_uses(&sh);
             }
         })
     };

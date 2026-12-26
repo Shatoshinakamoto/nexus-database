@@ -510,7 +510,7 @@ pub fn export_gguf(part: &Path, dest: &Path) -> Result<ExportReport> {
     let result = (|| -> Result<ExportReport> {
         let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         let mut out = HashingWriter {
-            inner: std::io::BufWriter::with_capacity(4 << 20, file),
+            inner: std::io::BufWriter::with_capacity(4 << 20, crate::wear::Counted(file)),
             hasher: Sha256::new(),
             n: 0,
         };
@@ -519,7 +519,7 @@ pub fn export_gguf(part: &Path, dest: &Path) -> Result<ExportReport> {
         }
         let HashingWriter { inner, hasher, n } = out;
         let file = inner.into_inner().map_err(|e| PartitionError::Io(e.into_error()))?;
-        file.sync_all()?;
+        file.0.sync_all()?;
         let sha = hex(&hasher.finalize());
         if sha != want_sha || n != want_len {
             return Err(PartitionError::Integrity(

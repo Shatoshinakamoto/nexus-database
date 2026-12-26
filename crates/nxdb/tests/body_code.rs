@@ -692,6 +692,47 @@ fn stored_index_reopens_logs_and_ignores_damage() {
     assert!(g.find("helper", 10).unwrap().is_empty());
 }
 
+/// Findings of 2026-12-26, 39: `--index FILE` wrote over any file at that path, and removed `FILE.next`. Only a free
+/// path, an empty file or an index of ours, also a damaged one, is written now.
+#[test]
+fn a_file_that_is_no_code_index_is_never_replaced() {
+    let root = tmp("foreign");
+    let st = tmp("foreign-idx");
+    write(&root.0, "src/a.rs", RUST);
+    let idx = st.0.join("notes");
+    let part = |p: &Path, text: &[u8]| {
+        let mut w = nxdb::partition::PartitionWriter::create(p, 1 << 16, 4096).unwrap();
+        let kind = nxdb::partition::SegmentKind::Table;
+        w.add_segment("docs", kind, Default::default(), &mut &text[..], text.len() as u64)
+            .unwrap();
+        w.finish().unwrap();
+    };
+    for end in ["", ".log", ".delta", ".next"] {
+        let f = st.0.join(format!("notes{end}"));
+        // A document, and a partition of a store whose text speaks of the index format.
+        std::fs::write(&f, "my notes\n").unwrap();
+        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index", "{end}");
+        assert_eq!(std::fs::read(&f).unwrap(), b"my notes\n", "{end}");
+        std::fs::remove_file(&f).unwrap();
+        part(&f, br#"{"code_format":"nxdb-codegraph-v2"}"#);
+        let had = std::fs::read(&f).unwrap();
+        assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap_err(), "not_a_code_index", "{end}");
+        assert_eq!(std::fs::read(&f).unwrap(), had, "{end}");
+        std::fs::remove_file(&f).unwrap();
+    }
+    // An empty file (as `mktemp` makes) is free to use, and an index of ours is written again, also when it is damaged.
+    std::fs::write(&idx, "").unwrap();
+    assert_eq!(CodeGraph::open(&root.0, Some(&idx)).unwrap().index().unwrap().files, 1);
+    let mut b = std::fs::read(&idx).unwrap();
+    let cut = b.len() / 2;
+    b.truncate(cut);
+    std::fs::write(&idx, &b).unwrap();
+    let mut g = CodeGraph::open(&root.0, Some(&idx)).unwrap();
+    assert!(!g.indexed());
+    g.index().unwrap();
+    assert!(CodeGraph::open(&root.0, Some(&idx)).unwrap().indexed());
+}
+
 /// Asserts every answer of `a` and `b` is the same over `files` (outline, find, refs, callers, stats, read).
 fn assert_same(a: &mut CodeGraph, b: &mut CodeGraph, files: &[String]) {
     assert_eq!(a.stats(), b.stats());

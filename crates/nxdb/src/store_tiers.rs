@@ -205,8 +205,9 @@ struct OwnerNote {
 enum Folder {
     /// This store.
     Ours,
-    /// Another path: this store is a copy of that one, or was moved from there.
-    Other(String),
+    /// The store at another path (`at`). With `there` that store still uses the folder, so this one is its copy; without,
+    /// this store was moved from there, or is the copy of a store that cannot be seen now.
+    Other { at: String, there: bool },
     /// The folder is there but holds no (readable) note.
     NoNote,
     /// The folder is not there (drive not connected), or is a link.
@@ -219,10 +220,15 @@ impl Folder {
     fn refusal(&self, which: &str) -> Option<String> {
         match self {
             Folder::Ours => None,
-            Folder::Other(p) => Some(format!(
-                "the {which} folder belongs to the store at {p}: this store is a copy of it, or was moved from there. \
-                 A copy leaves those files alone: bring its partitions back with `move --to hot --all`. If the store \
-                 was moved, run `nxdb store tiers <store> claim` once"
+            Folder::Other { at, there: true } => Some(format!(
+                "the {which} folder belongs to the store at {at}, and this store is a copy of it. A copy leaves those \
+                 files alone: bring its partitions back with `move --to hot --all`"
+            )),
+            // `claim` comes first: only the owner removes older copies, which may hold text that was forgotten since.
+            Folder::Other { at, there: false } => Some(format!(
+                "the {which} folder belongs to the store at {at}, which is not there now. If this store was moved from \
+                 there, run `nxdb store tiers <store> claim` once, before anything else. If it is a copy, leave the \
+                 folder to that store: bring this one's partitions back with `move --to hot --all`"
             )),
             Folder::NoNote => Some(format!(
                 "the {which} folder does not say which store it belongs to (an older nxdb made it): if no copy of \
@@ -239,7 +245,7 @@ impl Folder {
     fn word(&self) -> String {
         match self {
             Folder::Ours => "own".into(),
-            Folder::Other(p) => format!("belongs to {p}"),
+            Folder::Other { at, .. } => format!("belongs to {at}"),
             Folder::NoNote => "unclaimed".into(),
             Folder::Away => "not connected".into(),
         }
@@ -576,7 +582,10 @@ impl TierState {
         match note {
             None => Folder::NoNote,
             Some(n) if store_path(dir).is_ok_and(|p| p == n.store) => Folder::Ours,
-            Some(n) => Folder::Other(n.store),
+            Some(n) => {
+                let there = TierState::load(Path::new(&n.store)).is_ok_and(|o| o.is_some_and(|o| o.tag == self.tag));
+                Folder::Other { at: n.store, there }
+            }
         }
     }
 
@@ -586,6 +595,27 @@ impl TierState {
 
     fn archive_folder(&self, dir: &Path) -> Folder {
         self.folder(dir, &self.archive_dir)
+    }
+
+    /// Partition files in this store's own warm folder that the state does not name as warm: older copies that a program
+    /// lost sight of (a store that was moved, nxdb before 2026-12-26), or that a crash left. Empty when the folder is not
+    /// this store's own or cannot be read.
+    ///
+    /// Security: such a file may hold text that was forgotten since, so it must not stay unseen (CWE-212, CWE-459).
+    fn unlisted_warm(&self, dir: &Path) -> Vec<String> {
+        if self.warm_folder(dir) != Folder::Ours {
+            return Vec::new();
+        }
+        let Some(d) = tier_sub(&self.warm_dir, &self.tag, false).ok().and_then(|s| std::fs::read_dir(s).ok()) else {
+            return Vec::new();
+        };
+        let mut v: Vec<String> = d
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| super::is_part_file(n) && self.tier_of(n) != Tier::Warm)
+            .collect();
+        v.sort();
+        v
     }
 
     /// Partitions that are only in archive `a` (their place, not every partition it was made from).
@@ -909,6 +939,15 @@ impl UseLog {
         let waited = self.last.elapsed() >= USES_FLUSH_EVERY;
         if waited || (!self.failed && self.tally.queries >= USES_FLUSH_AFTER) {
             // A failure (another editor, a folder that cannot be written) is tried again after USES_FLUSH_EVERY.
+            let _ = self.flush(Duration::ZERO);
+        }
+    }
+
+    /// Writes counts that have waited for [`USES_FLUSH_EVERY`]; for a program that waits for questions, so that the last
+    /// ones before a pause are not kept in memory only.
+    pub(super) fn write_when_due(&mut self) {
+        if self.tally.queries > 0 && self.last.elapsed() >= USES_FLUSH_EVERY {
+            // As in `note`: a failure is tried again after USES_FLUSH_EVERY.
             let _ = self.flush(Duration::ZERO);
         }
     }
@@ -1466,8 +1505,14 @@ impl Ctx {
     /// crash came after the state was saved) is hot; placements of files no longer in the store are dropped.
     ///
     /// The outdated warm copy of a hot partition is left to `execute`, which removes it and only then drops the
-    /// placement (`leftover`): a copy on a drive that is not connected is remembered until it can be removed.
+    /// placement (`leftover`): a copy on a drive that is not connected is remembered until it can be removed. So is one
+    /// that the state does not name (`unlisted_warm`): `parts/` holds the committed file, so nothing is lost with it.
     fn reconcile(&mut self) {
+        for n in self.st.unlisted_warm(&self.dir) {
+            if self.hot_is_committed(&n) {
+                self.leftover.insert(n);
+            }
+        }
         let names: Vec<String> = self.st.placed.keys().cloned().collect();
         for n in names {
             if self.root(&n).is_err() {
@@ -1575,6 +1620,10 @@ pub struct ClaimReport {
     /// Who the warm and archive folder belonged to before (`own`, `unclaimed`, `not connected`, `belongs to PATH`).
     pub warm_folder_was: String,
     pub archive_folder_was: String,
+    /// Partition files in the warm folder that this store does not use (older copies). The next `apply` removes each one
+    /// whose partition is in `parts/`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unlisted_warm: Vec<String>,
 }
 
 /// Makes this store the owner of its tier folders: for a store that was moved, for one whose tiers an older program
@@ -1589,15 +1638,12 @@ pub fn claim(dir: &Path) -> Result<ClaimReport, String> {
     let st = TierState::load(dir)?.ok_or(NO_TIERS)?;
     let (warm, arch) = (st.warm_folder(dir), st.archive_folder(dir));
     for f in [&warm, &arch] {
-        if let Folder::Other(p) = f {
-            let same = TierState::load(Path::new(p)).is_ok_and(|o| o.is_some_and(|o| o.tag == st.tag));
-            if same {
-                return Err(format!(
-                    "the store at {p} is still there and uses these tier folders; this store is a copy of it. Bring \
-                     the copy's partitions back with `move --to hot --all`, delete tiers.nxdbt in the copy, and run \
-                     `init` there with folders of its own"
-                ));
-            }
+        if let Folder::Other { at, there: true } = f {
+            return Err(format!(
+                "the store at {at} is still there and uses these tier folders; this store is a copy of it. Bring \
+                 the copy's partitions back with `move --to hot --all`, delete tiers.nxdbt in the copy, and run \
+                 `init` there with folders of its own"
+            ));
         }
     }
     let me = store_path(dir)?;
@@ -1607,6 +1653,7 @@ pub fn claim(dir: &Path) -> Result<ClaimReport, String> {
         store: me,
         warm_folder_was: warm.word(),
         archive_folder_was: arch.word(),
+        unlisted_warm: st.unlisted_warm(dir),
     })
 }
 
@@ -1852,12 +1899,13 @@ fn remove_old_copies(cx: &mut Ctx, old: Vec<OldCopy>, warm: &Folder, rep: &mut A
         }
         let gone = match warm {
             // A copy has no claim on the original's file: it only stops counting on it.
-            Folder::Other(_) => {
+            Folder::Other { there: true, .. } => {
                 foreign += 1;
                 true
             }
-            // `claim` may settle this later, so the entry stays.
-            Folder::NoNote => {
+            // `claim` may settle this later, so the entry stays: a store that was moved must not lose sight of its own
+            // older copies, which may hold text that is forgotten later (CWE-212).
+            Folder::NoNote | Folder::Other { there: false, .. } => {
                 foreign += 1;
                 false
             }
@@ -2369,6 +2417,10 @@ pub struct VerifyReport {
     /// read the hot copy, and the next apply removes the other.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outdated_warm: Vec<String>,
+    /// Partition files in the store's own warm folder that the state does not name: older copies, maybe with text that
+    /// was forgotten since. The next apply removes each one whose partition is in `parts/`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unlisted_warm: Vec<String>,
     pub bytes: u64,
     pub ms: f64,
     pub errors: Vec<String>,
@@ -2384,6 +2436,7 @@ pub fn verify(dir: &Path) -> Result<VerifyReport, String> {
         archives_checked: 0,
         archives_detached: 0,
         outdated_warm: Vec::new(),
+        unlisted_warm: cx.st.unlisted_warm(dir),
         bytes: 0,
         ms: 0.0,
         errors: Vec::new(),
@@ -2612,6 +2665,35 @@ mod tests {
         assert!(super::super::edit::compact(&dir, false).unwrap_err().contains("tier"));
         move_parts(&dir, &[], true, Tier::Hot, &MoveOptions::default()).unwrap();
         assert!(TierState::load(&dir).unwrap().unwrap().placed.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Findings of 2026-12-26, 46: a program that waits for the next question kept the counts of the last ones in memory,
+    /// and a stopped server lost them. The clock is looked at without a question now.
+    #[test]
+    fn counts_that_waited_a_minute_are_written_without_a_question() {
+        let (dir, base) = store("due");
+        init(&dir, &base.join("warm"), &base.join("arch"), policy()).unwrap();
+        let mut st = Store::open(&dir, 64).unwrap();
+        st.count_uses();
+        st.query("red apple", 8, 4, 8, true);
+        st.note_use([0]);
+        let written = || Uses::load(&dir).unwrap().queries;
+        st.write_uses_when_due();
+        assert_eq!(written(), 0, "not due yet");
+        if let Some(l) = &st.uses {
+            let mut l = l.lock().unwrap();
+            // `None`: the machine is on for less than a minute.
+            let Some(t) = l.last.checked_sub(USES_FLUSH_EVERY) else { return };
+            l.last = t;
+        }
+        st.write_uses_when_due();
+        let n = written();
+        assert!(n >= 1);
+        st.write_uses_when_due();
+        assert_eq!(written(), n, "each count once");
+        drop(st);
+        assert_eq!(written(), n);
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -3086,6 +3168,47 @@ mod tests {
         apply(&moved, &o).unwrap();
         assert!(!s.warm_path(&river).unwrap().exists());
         answers(&moved, &[("green apple", 101), ("river flows", 104)]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Findings of 2026-12-26, 37: a moved store that brought its partitions back before `claim` lost sight of the old warm
+    /// copies, and a text forgotten later stayed readable there without a word.
+    #[test]
+    fn a_moved_store_never_loses_sight_of_its_older_copies() {
+        let (dir, base) = store("movedfirst");
+        let o = MoveOptions::default();
+        let warm = base.join("warm");
+        init(&dir, &warm, &base.join("arch"), policy()).unwrap();
+        move_parts(&dir, &[], true, Tier::Warm, &o).unwrap();
+        let moved = base.join("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        let r = move_parts(&moved, &[], true, Tier::Hot, &o).unwrap();
+        let said = r.left_in_place.as_ref().unwrap();
+        assert!(r.refused == 0 && said.contains("claim") && said.contains("before anything else"), "{r:?}");
+        let f = Store::open(&moved, 64).unwrap().forget(100).unwrap();
+        assert!(f.text_may_remain_in.contains(&"warm".to_string()));
+        assert!(!verify(&moved).unwrap().outdated_warm.is_empty());
+        claim(&moved).unwrap();
+        apply(&moved, &o).unwrap();
+        assert!(!on_disk(&warm, "apple") && !on_disk(&warm, "river"));
+        answers(&moved, &[("green apple", 101), ("river flows", 104)]);
+
+        // The state of an older nxdb names no such copy: `verify` and `claim` tell, and `apply` removes it.
+        let river = part_of(&Store::open(&moved, 64).unwrap(), "river flows");
+        let left = TierState::load(&moved).unwrap().unwrap().warm_path(&river).unwrap();
+        let hot = moved.join("parts").join(&river);
+        std::fs::copy(&hot, &left).unwrap();
+        assert_eq!(verify(&moved).unwrap().unlisted_warm, std::slice::from_ref(&river));
+        assert_eq!(claim(&moved).unwrap().unlisted_warm, std::slice::from_ref(&river));
+        apply(&moved, &o).unwrap();
+        assert!(!left.exists() && verify(&moved).unwrap().unlisted_warm.is_empty());
+        // Never the only good one: with a damaged file in `parts/` the copy stays.
+        std::fs::copy(&hot, &left).unwrap();
+        let good = std::fs::read(&hot).unwrap();
+        std::fs::write(&hot, b"damaged").unwrap();
+        let _ = apply(&moved, &o);
+        assert!(left.exists());
+        std::fs::write(&hot, good).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 

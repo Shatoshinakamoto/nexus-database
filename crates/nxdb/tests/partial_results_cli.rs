@@ -10,6 +10,7 @@
 //!   - `nxdb store tiers apply | verify`: exit code 1 when nothing could be moved or a check found an error.
 //!   - A part of a store that is in an archive is not called damaged: the commands that need it say how to bring it back.
 //!   - A mistake that a command finds late shows the help of that command, not all of it.
+//!   - `nxdb compose --render`: a partition file that cannot be read is named on stderr (findings of 2026-12-26).
 //!   - A text that is one word of the longest length does not make the store unreadable afterwards.
 //!
 //! Inputs / outputs: a private temporary folder per test, removed at the end. No network, no keys.
@@ -602,6 +603,24 @@ fn an_archived_part_is_named_with_the_way_back() {
     for args in [&apply[..], &teach, &delete, &snapshot] {
         ok(args);
     }
+}
+
+/// The text form of a context has no field for it, so a file that was not read is named on stderr (findings of 2026-12-26,
+/// 42): before, the answer looked whole.
+#[test]
+fn a_context_as_text_says_that_a_file_was_not_read() {
+    let t = tmp("render");
+    let st = small_store(&t);
+    let ask = ["compose", s(&st), "river flows into the sea", "--render"];
+    let good = nxdb(&ask);
+    assert!(good.status.success() && good.stderr.is_empty(), "{}", err_of(&good));
+    for (p, bytes) in files_of(&st.join("parts")) {
+        std::fs::write(&p, &bytes[..bytes.len() / 2]).unwrap();
+    }
+    let out = nxdb(&ask);
+    assert!(err_of(&out).contains("could not be read"), "{}", err_of(&out));
+    let v = ok(&ask[..3]);
+    assert!(v["partitions_unreadable"].as_u64().unwrap() > 0, "{v}");
 }
 
 /// A mistake that only the command itself can find is shown with the lines of that command. All 230 lines of the help

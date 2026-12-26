@@ -1592,6 +1592,15 @@ impl Store {
         }
     }
 
+    /// Writes the counts of [`Store::count_uses`] when the last write is a minute ago. A program that waits for questions
+    /// calls it from time to time; by itself the handle only looks at the clock when a question comes. Never waits: not for
+    /// another editor of the store, and not for a question that is being noted.
+    pub fn write_uses_when_due(&self) {
+        if let Some(Ok(mut log)) = self.uses.as_ref().map(|l| l.try_lock()) {
+            log.write_when_due();
+        }
+    }
+
     /// Writes the counts of [`Store::count_uses`] now. Nothing to do without them.
     ///
     /// # Errors

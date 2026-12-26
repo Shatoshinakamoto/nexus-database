@@ -83,7 +83,7 @@
 // =============================================================================
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -1662,6 +1662,41 @@ fn write_store(p: &Path, attrs: &[(&str, String)], segs: &[(&str, Vec<u8>)]) -> 
     restrict(p)
 }
 
+/// How a code index and its helper files name themselves in their manifest (`nxdb-codegraph-v1`, `-v2`, `-delta-v1`).
+const INDEX_MARK: &[u8] = b"\"code_format\":\"nxdb-codegraph-";
+
+/// True when the file at `p` may be written over as part of a code index: there is none, it is empty, or it is an index
+/// of this kind: a partition whose manifest names the format (also when the file is damaged, since `index` repairs
+/// that), or, for the log (`log`), a file whose first line starts as an entry of the log does.
+///
+/// Security: `--index FILE` names any path; a mistyped one must not cost the person a document or a store partition
+/// (CWE-73, CWE-694). Only the manifest is searched, never the text a partition holds. At most 4 MiB are read (CWE-400).
+fn may_replace(p: &Path, log: bool) -> bool {
+    let f = match std::fs::File::open(p) {
+        Ok(f) => f,
+        // Not there: free to write. Anything else that cannot be read is not known to be an index.
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    let mut head = Vec::new();
+    if f.take(4 << 20).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    if head.is_empty() {
+        return true;
+    }
+    if log {
+        // A torn first entry (a crash in the middle of it) is shorter: what is there must still be its hash.
+        let hash = &head[..head.len().min(64)];
+        return hash.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) && head.get(64).is_none_or(|c| *c == b' ');
+    }
+    // The header: 8 bytes that name the format, version, flags, then the manifest's length at byte 16; JSON from byte 24.
+    let Some(Ok(len)) = head.get(16..24).map(<[u8; 8]>::try_from) else {
+        return false;
+    };
+    let end = usize::try_from(u64::from_le_bytes(len)).map_or(head.len(), |n| n.saturating_add(24).min(head.len()));
+    head.starts_with(&crate::partition::MAGIC) && head[24..end].windows(INDEX_MARK.len()).any(|w| w == INDEX_MARK)
+}
+
 /// Removes `p` if it is there.
 fn remove_if_there(p: &Path) -> Result<(), String> {
     match std::fs::remove_file(p) {
@@ -1690,7 +1725,9 @@ impl CodeGraph {
     /// index that does not open is ignored and rebuilt by the next [`CodeGraph::index`].
     ///
     /// # Errors
-    /// `bad_root` when the root is not a directory; `bad_store` when `store` is a link or not a regular file.
+    /// `bad_root` when the root is not a directory; `bad_store` when `store` is a link or not a regular file;
+    /// `not_a_code_index` when a file that is no code index stands at `store`, or at the name of its log, delta or next
+    /// base: nothing of it is changed.
     pub fn open(root: impl AsRef<Path>, store: Option<&Path>) -> Result<Self, String> {
         let root = std::fs::canonicalize(root.as_ref()).map_err(|_| "bad_root".to_string())?;
         if !root.is_dir() {
@@ -1717,6 +1754,11 @@ impl CodeGraph {
                     if !m.file_type().is_file() {
                         return Err("bad_store".into());
                     }
+                }
+                // SECURITY: `index`, an edit and the removal below would replace or delete these files, so each of them
+                // must be free or an index of ours (CWE-73, CWE-694).
+                if !may_replace(&f, f == log_path(p)) {
+                    return Err("not_a_code_index".into());
                 }
             }
             // NXDB-58.3d: a new base left by a process that ended before swapping it in is dropped (the delta it
